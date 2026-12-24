@@ -4,6 +4,8 @@
 //! its device's session commit, the order of the texts of a device, the rollback of a move that
 //! cannot be stored, and the drop of everything when this device is removed.
 
+use std::sync::Arc;
+
 use pigeon_core::{
     history::charge::Scope,
     outbox::{
@@ -16,17 +18,23 @@ use pigeon_core::{
 use pigeon_store::error::{HistoryError, StoreError};
 
 use super::{
-    history::fill_to_the_conversation_bound,
-    outbox_resend::{refusal, texts_of},
+    confirmation::{alices_devices, alices_list},
+    history::{OneNode, fill_to_the_conversation_bound},
+    outbox_paths::{roles, set_before_directory},
+    outbox_resend::{card_at, refusal, texts_of},
     pending_scene::{Kept, both_devices_list, parties, remove_own_device, start, two_devices},
+    revoked_support::key_of,
+    send_conflict::OtherHandle,
     sender_time::open_and_read_times,
     *,
 };
 use pigeon_crypto::log_forms::Watched;
 
 use crate::{
-    DeliveryState, FailedReason,
+    DeliveryState, FailedReason, Messenger,
     error::IntroSendError,
+    faulty::{FaultPlan, Faulty, Op, Rule},
+    hook_slot::{self, Hook, HookSlot},
     messenger::Delivery,
     profile::{
         CopyRoute, HistoryWriteError, QueueCopy, history::fault_hook, tests::log_capture::Capture,
@@ -281,18 +289,19 @@ async fn a_removed_device_drops_every_kept_queued_and_awaiting_copy_and_asks_no_
         .queue_copy_for_tests(&carol.remote(), &strangers, &[7; 100], now)
         .unwrap();
     let rows = texts_of(&alice, &bob);
-    remove_own_device(&alice);
     let requests = run.requests();
 
-    let refused = run.resend().await;
+    remove_own_device(&alice);
 
-    assert_eq!(refused, Err(SdkError::OwnDeviceRemoved));
-    for id in [&taken, &kept] {
-        assert_eq!(
-            run.core(id),
-            Some(CoreState::Dropped(DropReason::Revoked)),
-            "pending and awaiting copies"
-        );
+    // No send and no resend ran: the observation of the removal drops them.
+    for (id, end) in [
+        (&taken, CoreState::Sent),
+        (
+            &kept,
+            CoreState::Dropped(DropReason::OwnDeviceRemovedUnsent),
+        ),
+    ] {
+        assert_eq!(run.core(id), Some(end), "pending and awaiting copies");
     }
     for (device, id) in [(bob.remote(), queued.id), (carol.remote(), strangers.id)] {
         assert_eq!(
@@ -300,14 +309,221 @@ async fn a_removed_device_drops_every_kept_queued_and_awaiting_copy_and_asks_no_
                 .profile
                 .queue_state(&SessionRecordAddress::of(&device).unwrap(), &id)
                 .unwrap(),
-            Some(CoreState::Dropped(DropReason::Revoked)),
+            Some(CoreState::Dropped(DropReason::OwnDeviceRemovedQueued)),
             "queued copies of both accounts"
         );
     }
     assert!(!alice.profile.queues_account(&bob.account_id()).unwrap());
     assert!(!alice.profile.queues_account(&carol.account_id()).unwrap());
-    assert_eq!(run.requests(), requests, "no node was asked");
     assert_eq!(texts_of(&alice, &bob), rows, "the history rows stay");
+
+    // The next resend is refused, and it drops a copy that is there all the same.
+    let late = QueueCopy::fresh(CopyRoute::Mailbox {
+        network: b"public".to_vec(),
+    });
+    alice
+        .profile
+        .queue_copy_for_tests(&bob.remote(), &late, &[7; 100], now)
+        .unwrap();
+    assert_eq!(run.resend().await, Err(SdkError::OwnDeviceRemoved));
+    assert_eq!(
+        alice
+            .profile
+            .queue_state(&address_of(&bob), &late.id)
+            .unwrap(),
+        Some(CoreState::Dropped(DropReason::OwnDeviceRemovedQueued))
+    );
+    assert_eq!(run.requests(), requests, "no node was asked");
+}
+
+/// Another handle of the profile of `alice` that learns, at the call number `at` of the hook, that
+/// this device was removed.
+fn removal_at(alice: &Party, bob: &Party, at: usize) -> impl FnMut() + 'static {
+    alice
+        .profile
+        .keep_created_records(
+            &alice.account_id(),
+            &alice.identity_doc,
+            &alice.device_list,
+            &crate::identity::AccountCreation::for_tests(),
+        )
+        .unwrap();
+    let mut devices = alices_devices(alice);
+    devices
+        .add(
+            DeviceId::new(2).unwrap(),
+            pigeon_crypto::mothers::device_auth_public_key(),
+        )
+        .unwrap();
+    devices.revoke(&key_of(alice)).unwrap();
+    let list = alices_list(alice, FIRST_VERSION + 1, &devices);
+    let (account, keys) = (alice.account_id(), alice.account.keys().unwrap().clone());
+    let other = OtherHandle::of(alice, bob);
+    let mut calls = 0;
+    move || {
+        calls += 1;
+        if calls == at {
+            other
+                .profile
+                .observe_received_own_list(&account, &keys, &list)
+                .unwrap();
+        }
+    }
+}
+
+/// Alice sends Bob, who has one device, a text: `dials` connections to a directory open, and the
+/// next one fails while the removal of her device is stored.
+async fn assert_a_removal_keeps_nothing_after(dials: usize) {
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut run = Kept::stored(&alice, &bob, node, clock).await;
+    run.directory_budget
+        .store(dials, std::sync::atomic::Ordering::SeqCst);
+    let hook = set_before_directory(removal_at(&alice, &bob, dials + 1));
+
+    let refused = run.send(b"to bob").await;
+    drop(hook);
+
+    assert_eq!(refused.err(), Some(SdkError::OwnDeviceRemoved));
+    assert_eq!(run.pending_names().len(), 0);
+    assert_eq!(texts_of(&alice, &bob).len(), 0);
+}
+
+#[tokio::test]
+async fn a_removal_stored_while_the_list_is_fetched_keeps_nothing_of_the_text() {
+    assert_a_removal_keeps_nothing_after(0).await;
+}
+
+#[tokio::test]
+async fn a_removal_stored_while_the_only_device_is_routed_keeps_nothing_of_the_text() {
+    assert_a_removal_keeps_nothing_after(1).await;
+}
+
+#[tokio::test]
+async fn a_removal_stored_while_the_second_device_is_routed_keeps_no_text_for_it() {
+    let clock = start();
+    let (alice, bob, _second, node, _directory) = two_devices(&clock).await;
+    let mut run = Kept::stored(&alice, &bob, node, clock).await;
+    run.directory_budget
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    let hook = set_before_directory(removal_at(&alice, &bob, 3));
+
+    let sent = run.send(b"to bob").await.unwrap();
+    drop(hook);
+
+    assert!(
+        matches!(
+            sent.devices(),
+            [
+                (_, Delivery::Intro),
+                (_, Delivery::Failed(SdkError::OwnDeviceRemoved))
+            ]
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(run.pending_names().len(), 0);
+    assert_eq!(sent.copies().len(), 1);
+    assert_eq!(
+        run.core(&sent.copies()[0].id),
+        Some(CoreState::Sent),
+        "the copy a node took before the removal was learned"
+    );
+}
+
+thread_local! {
+    /// What runs when a node is handed an intro blob, before it takes it.
+    static AT_THE_INTRO: HookSlot<Hook> = const { hook_slot::empty() };
+}
+
+/// `node`, which runs the armed [`AT_THE_INTRO`] at each intro blob it is handed.
+fn watched_at_the_intro(node: OneNode) -> Faulty<OneNode> {
+    let hook = Rule::on(Op::SendIntro).runs(Arc::new(|| {
+        hook_slot::run(&AT_THE_INTRO, |hook| hook());
+    }));
+    Faulty::new(node, FaultPlan::new([hook]))
+}
+
+#[tokio::test]
+async fn a_removal_stored_while_a_node_is_handed_a_copy_ends_it_and_the_late_answer_moves_nothing()
+{
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mesh = node.mesh.clone();
+    let messenger = Messenger::new(
+        watched_at_the_intro(node),
+        &alice.profile,
+        Arc::new(clock.wall_clock()),
+    )
+    .unwrap();
+    let network = SdkNetworkId::from_proto(public());
+    let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
+    let hook = hook_slot::arm(&AT_THE_INTRO, Box::new(removal_at(&alice, &bob, 1)));
+
+    let sent = messenger
+        .send(&mut inbox, &card_at(&bob, 1), &network, b"to bob")
+        .await
+        .unwrap();
+    drop(hook);
+
+    assert_eq!(mesh.stored_intros().len(), 1, "the node took the copy");
+    assert_eq!(
+        alice
+            .profile
+            .copy_state(&sent.copies()[0].id.to_core())
+            .unwrap(),
+        Some(CoreState::Dropped(DropReason::OwnDeviceRemovedQueued))
+    );
+}
+
+#[tokio::test]
+async fn a_text_behind_a_copy_reports_the_removal_that_is_stored_while_either_is_handed_over() {
+    let queued = CoreState::Dropped(DropReason::OwnDeviceRemovedQueued);
+    // The removal is stored while the copy ahead is handed over, then while the new text is.
+    for (handed, ahead_ends) in [(1, queued), (2, CoreState::Sent)] {
+        let clock = start();
+        let (alice, bob, node) = parties(&clock).await;
+        let mesh = node.mesh.clone();
+        mesh.answer_intros([refusal()]);
+        let messenger = Messenger::new(
+            watched_at_the_intro(node),
+            &alice.profile,
+            Arc::new(clock.wall_clock()),
+        )
+        .unwrap();
+        let network = SdkNetworkId::from_proto(public());
+        let mut inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
+        let card = card_at(&bob, 1);
+        let ahead = messenger.send(&mut inbox, &card, &network, b"ahead").await;
+        let ahead = ahead.unwrap();
+        assert!(
+            matches!(ahead.devices(), [(_, Delivery::Queued)]),
+            "{ahead:?}"
+        );
+        let hook = hook_slot::arm(&AT_THE_INTRO, Box::new(removal_at(&alice, &bob, handed)));
+
+        let behind = messenger.send(&mut inbox, &card, &network, b"behind").await;
+        drop(hook);
+
+        let behind = behind.unwrap();
+        assert!(
+            matches!(
+                behind.devices(),
+                [(_, Delivery::Failed(SdkError::OwnDeviceRemoved))]
+            ),
+            "handed over {handed}: {behind:?}"
+        );
+        assert_eq!(mesh.stored_intros().len(), handed);
+        for (sent, end) in [(&ahead, ahead_ends), (&behind, queued)] {
+            assert_eq!(
+                alice
+                    .profile
+                    .copy_state(&sent.copies()[0].id.to_core())
+                    .unwrap(),
+                Some(end),
+                "handed over {handed}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

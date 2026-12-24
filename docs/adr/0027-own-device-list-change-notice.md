@@ -119,7 +119,11 @@ There is no second writer of the observed set except the keep of section 2.3. Th
    observed from its bytes before the path verifies it: `verify` joins with the held list and, at
    the cap, drops the additions this step must see, so a list with evidence may be verified twice, once here and once
    by the path, both bounded by the evidence test. A list a gated operation keeps is joined through its verified form
-   and verified once.
+   and verified once. So is a list a node serves on a learning exit (the re-check, the fetch of a send to a sibling, the
+   fetch a refused sibling message triggers), which may replace the kept list: it is verified on its own first, with no held
+   list, so nothing is joined or dropped, and then observed through that verified form
+   (`ObservedTransition::observe_verified`). It costs its signature check even with no evidence, and a list that does not
+   verify costs that check and no read of a stored record.
 4. **Classify and commit.** Each evidence entry is classified (section 2.4; a displacing entry against the own key's
    listing id and the baseline tombstone set, on this list alone, never on the joined set), the observed set is joined with the list,
    and the resulting notices are written, in the same transaction as the update of the held list that the same list
@@ -307,6 +311,13 @@ deletes nothing), and linking again from a
 remaining device (a normal linking with a new key; a revoked key is never valid again, ADR 0011 point 1). The
 same holds for `ThisDeviceDisplaced` while the displacing key is not revoked, where the existing standby path applies
 (the device revokes its own key behind the gate and links again).
+
+**What the refusal reads.** The removed state is a yes or no, and it gives out no key, so it reads the observed set and the
+anchor for their layout and checks no key for canonical form (`RawObservation`, section 10.2). The layout keeps every rule
+of both records and every relation between them but that one, and any fault refuses the send. The own key is compared by its
+canonical bytes. A removal therefore refuses every send also when the key of another device
+in the set is damaged, and a set whose only fault is such a key stops no send; only a writer that holds the database key can
+make one, and that writer could as well store the state it wants.
 
 **In the desktop client.** The commit of a removal locks the app, as soon as the calls asked before have ended: the
 session closes, nothing is wiped, and the notice is the first screen after the next unlock. Waiting for the answer would
@@ -781,7 +792,7 @@ The limits and stored forms of the own-device notice. The rules that raise a not
 
 - **Observed set (section 2.1).** For every device authentication key that any verified `DeviceList` of the account has ever shown to the device: the key, the smallest device id any such list gave it, one state, `listed` or `revoked`, and a **displacement mark**. The mark is defined in section 2.1. The set has at most 1 024 entries, the cap of the `DeviceList` (ADR 0011), and keeps the highest floor it observed: a commit that raises it drops every key but the own key that the set holds as revoked with an `added_at` below it (section 2.10, point 2), so the cap holds per floor, not over the life of the account.
 - **Cost of a lower id (section 2.2 step 2).** Device ids run from 1 to 127 (ADR 0011) and a held key's id only moves down, so lists that lower ids can make the device verify at most 126 lists per held key, about 129 000 over the life of the set and not per fetch; a displacing entry of rule (a) or (c) costs at most one verification per key (its mark), and one of rule (b) at most one per device id of the own key, 126 in all.
-- **Fixed anchor (section 2.6).** The store record `own.observation_anchor.v1` holds the own key, its listing id L and the baseline tombstone set T. L is one byte, 1 to 127. T is a count and the keys in canonical form (ADR 0001 section 2.9.1), strictly ascending, each larger than the own key and each held by the observed set as revoked, at most 1 024; a key the observed set drops under a floor leaves T in the same transaction (section 2.10). Every field is decoded strictly on read; a record that fails, or a T that does not match the observed set, is local corruption (`SdkError::OwnRecordInvalid`), never skipped or rebuilt.
+- **Fixed anchor (section 2.6).** The store record `own.observation_anchor.v1` holds the own key, its listing id L and the baseline tombstone set T. L is one byte, 1 to 127. T is a count and the keys in canonical form (ADR 0001 section 2.9.1), strictly ascending, each larger than the own key and each held by the observed set as revoked, at most 1 024; a key the observed set drops under a floor leaves T in the same transaction (section 2.10). The observed set and the anchor are read together, from one read of the store. Every field is decoded strictly on read, but for the canonical form of the keys in a read that gives out none of them (section 2.4, "What the refusal reads"); a record that fails, or a T that does not match the observed set, is local corruption (`SdkError::OwnRecordInvalid`), never skipped or rebuilt.
 - **Notice record (section 2.4).** A local notice id, a **change id** shared by every notice of one commit, the kind, the key and its device id, the version of the list that carried it, the local time it was raised (display only, never used for a decision) and an answer state (`pending`, `mine`, `not mine`). Every field is decoded strictly on read (one byte value per kind and per state); a record that fails is local corruption and is reported as for an own record that does not verify (`SdkError::OwnRecordInvalid`), never skipped.
 - **Bound on notices (section 2.4).** Each key other than the own key can cause at most three notices: its entry, one `ThisDeviceDisplaced` and its removal. The own key can cause one `ThisDeviceDisplaced` of rule (b) per device id other than L, at most 126 (ids run from 1 to 127, ADR 0011), instead of one, so 125 more. The observed set holds at most 1 024 keys and `ObservationFull` is one record, so the store holds at most 3 × 1 024 + 125 + 1 = 3 198 notices of keys the observed set holds, a bound derived from existing values. **Under a floor** (keeping the pending notices would leave the count unbounded across floors): in the commit that drops keys, the answered notices of a dropped key are deleted and its pending ones, those the same commit raises included, fold into the pending aggregate (section 2.10, point 2), so every keyed notice names a key the observed set holds. **The aggregate notice** (section 2.10, point 4) adds one record: at most one is pending at a time. So the store holds at most 3 199 notices by construction, and `OwnDeviceNoticesFull`, which would refuse every later observation, is unreachable. No other notice is deleted or folded by the code.
 - **Intended changes (section 2.3).** A change counts as made by this device only when it is the intended change of an operation the user performed on this device behind the gate of ADR 0025 section 10:
@@ -962,7 +973,10 @@ and lets a stale list that lowers the own key's id in the set hide nothing
 `OwnDeviceAnchor` is made only by the baseline constructors of
 `super::transition::ObservedTransition` (account creation, recovery,
 activation of a linked device) and by the strict decode of its stored
-form, `OwnDeviceAnchor::from_bytes`.
+form, `OwnDeviceAnchor::from_bytes`. That decode takes the observed set
+that was read with it and gives the own key and the keys of T as the set
+holds them: each was checked when the set was read, so none is checked
+twice, and a key that the set does not hold refuses the anchor.
 
 The stored form, all integers big endian:
 
@@ -984,6 +998,7 @@ would change the observed set or raise a notice. It runs before any
 signature and costs map lookups only, so a list with no evidence (a
 replay, an identical copy, an older list already learned, a list this
 device signed itself) costs a decode and those lookups and nothing else.
+A list served on a learning exit is verified before it (section 2.2 step 3).
 It shares its lookups with the stale step's `new_tombstones`
 (`HeldStates`, `identity_records::device_join::stale`).
 
@@ -1086,6 +1101,22 @@ anchor that names it
 (`OwnDeviceAnchor::from_bytes`). The version stored in the single
 `ObservationFull` notice (ADR 0027 section 2.6) is not part of these bytes:
 the notice record is its one home, and the reader passes it in.
+
+**Module notes: `crates/crypto/src/identity_records/device_list/observation/raw.rs`.**
+
+The layout of the observed set and of the anchor, in one place for every
+reader. `RawObservation::from_rows` reads the two records together and
+applies every rule of `ObservedSet::from_bytes` and
+`OwnDeviceAnchor::from_bytes` but one: it does not check a key for canonical
+form, which is a curve operation for each of up to 1 024 keys. The typed
+reads go through the same step first, so no rule stands in two places.
+
+It answers questions and hands out no key it did not check: whether the own
+device is removed (`is_revoked`), whether a key the caller holds is revoked,
+and which revoked keys match the key hashes of stored rows (`revoked_in`),
+each checked before it is returned. It has no getter of a key, no bytes out
+and no `Debug`. A read that hands out keys, writes the set or classifies a
+list uses the typed records.
 
 **Module notes: `crates/crypto/src/identity_records/device_list/observation/transition.rs`.**
 

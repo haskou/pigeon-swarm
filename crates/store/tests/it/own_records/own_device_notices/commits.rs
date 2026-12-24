@@ -21,7 +21,7 @@ use pigeon_proto::identity_records::{
 use pigeon_store::contacts::SignedRecord;
 use pigeon_store::error::{OwnDeviceError, OwnRecordError, StoreError};
 use pigeon_store::own_device_notices::{
-    ChangeId, answer, commit_in, load_observed_set, load_own_anchor, notices, pending_notices,
+    ChangeId, answer, commit_in, load_observation, notices, pending_notices,
 };
 use pigeon_store::own_records::{Observed, OwnRecords, replace_in};
 
@@ -276,7 +276,7 @@ fn a_malformed_stored_record_is_refused_and_never_overwritten() {
         .put(OBSERVED_SET_RECORD, &planted)
         .expect("planted");
     assert_eq!(
-        load_observed_set(&profile.database, owner.keys().account_id()),
+        load_observation(&profile.database, owner.keys().account_id()),
         Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))
     );
     assert_eq!(
@@ -375,8 +375,9 @@ fn a_floor_that_drops_a_baseline_tombstone_writes_the_anchor_without_it_in_that_
 
     commit(&profile.database, &transition, RAISED_AT).expect("committed");
 
-    let stored = load_own_anchor(&profile.database, owner.keys().account_id())
+    let stored = load_observation(&profile.database, owner.keys().account_id())
         .expect("loads")
+        .1
         .expect("stored");
     assert_eq!(&stored, transition.next_anchor());
     assert_eq!(stored.baseline_tombstones(), []);

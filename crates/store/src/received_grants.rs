@@ -24,8 +24,10 @@ mod loaded;
 mod records;
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
@@ -35,7 +37,8 @@ use pigeon_proto::identity_records::NetworkId;
 pub use self::address::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 pub use self::loaded::ReceivedGrant;
 use self::records::{
-    GRANT_PREFIX, GrantRecord, account_prefix, account_range, grant_name, name_parts, sender_range,
+    GRANT_PREFIX, GrantRecord, account_prefix, account_range, grant_name, name_parts,
+    sender_and_network_text, sender_range,
 };
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{MailboxError, StoreError};
@@ -261,8 +264,8 @@ pub fn held_version(
 }
 
 /// The sender and network of every grant held, in name order, from the record names alone: no
-/// record is read, so it counts and lists grants for the removal preview and for the check of the
-/// own grants of a revoked device. What the linking provisioning walks is [`held_with_nodes`].
+/// record is read, so it counts and lists grants for the removal preview. What the linking
+/// provisioning walks is [`held_with_nodes`].
 ///
 /// # Errors
 ///
@@ -328,6 +331,27 @@ pub fn holds_any_of_account(
         }
     }
     Ok(!names.is_empty())
+}
+
+/// The device key hashes of the devices of the account `account_id` that gave a grant, from the
+/// names of the grants of that account alone. A name counts for every device whose range of
+/// [`delete_sender_in`] reaches it, so one whose network is not canonical counts too and hides no
+/// other; a name whose sender is not canonical is in no such range and is skipped.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn sender_key_hashes_of(
+    database: &Database,
+    account_id: &AccountId,
+) -> Result<BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>, StoreError> {
+    let names =
+        database.names_with_prefix(&account_prefix(&SenderAccountId(*account_id.as_bytes())))?;
+    Ok(names
+        .iter()
+        .filter_map(|name| sender_and_network_text(name))
+        .map(|(sender, _)| sender.key_hash_part().0)
+        .collect())
 }
 
 /// Removes, inside `transaction`, every grant of `sender` in every network, and

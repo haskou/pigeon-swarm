@@ -27,6 +27,7 @@ use crate::support::{
     message, networks::network, node_process::NodeProcess, recording_connector::Recording,
 };
 
+mod dead_grant;
 mod delivery_ack;
 mod identity_change;
 mod inbox_first;
@@ -34,6 +35,7 @@ mod kept_nodes;
 pub(crate) mod nodes;
 mod pending;
 mod refused_ticket;
+mod replaced_card;
 mod request_ack;
 mod request_texts;
 mod reseal;

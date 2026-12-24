@@ -5,6 +5,7 @@
 //! again. The layout of the row is tested in `pigeon-store`; what a send, a grant and a fan-out do
 //! is in the session tests.
 
+use pigeon_proto::identity_records::RecordEncodingError;
 use pigeon_store::error::{ContactError, StoreError};
 
 use super::*;
@@ -209,16 +210,22 @@ async fn an_older_list_that_only_teaches_a_revocation_leaves_the_kept_nodes() {
 }
 
 #[tokio::test]
-async fn an_add_by_username_keeps_no_node_and_deletes_the_ones_of_a_card() {
+async fn an_add_by_username_keeps_no_node_and_says_that_it_deleted_the_ones_of_a_card() {
     let scene = device_of_an_account();
     let (bob, carol) = (Known::new(BOB_SEED), Known::new(CAROL_SEED));
     add_by_card(&scene, &bob, &[1]).await;
     add_by_card(&scene, &carol, &[2]).await;
 
     let added = add_by_username(&scene, &bob).await;
+    let again = add_by_username(&scene, &bob).await;
     let scene = scene.restart();
 
-    assert_eq!(added.kept_nodes(), KeptNodesChange::None);
+    assert_eq!(added.kept_nodes(), KeptNodesChange::Removed);
+    assert_eq!(
+        again.kept_nodes(),
+        KeptNodesChange::None,
+        "nothing was kept"
+    );
     assert_eq!(target(&scene, &bob), at_the_own_node());
     assert_eq!(target(&scene, &carol), at_kept(&[2]), "another contact");
 }
@@ -299,15 +306,29 @@ async fn a_refused_add_and_a_card_with_no_answer_leave_the_kept_nodes() {
     let scene = device_of_an_account();
     let (bob, carol) = (Known::new(BOB_SEED), Known::new(CAROL_SEED));
     add_by_card(&scene, &bob, &[1]).await;
-    let mut forged = bob.served.clone();
-    *forged.device_list.last_mut().unwrap() ^= 1;
+    let mut damaged = bob.served.clone();
+    *damaged.device_list.last_mut().unwrap() ^= 1;
     let lying = serving(&address(2), &bob.account_id(), &carol.served);
-    let forging = serving(&address(2), &bob.account_id(), &forged);
+    let damaging = serving(&address(2), &bob.account_id(), &damaged);
 
-    for mesh in [lying, forging, mesh_of(&bob, &[], &[2])] {
+    let refusal_of = async |mesh: Mesh| {
         let refused = messenger(mesh, &scene).add_contact(&card(&bob, &[2])).await;
-        assert!(refused.is_err());
-    }
+        refused.unwrap_err()
+    };
+    assert_eq!(
+        refusal_of(lying).await,
+        SdkError::PeerRecord(RecordCause(RecordError::WrongAccount))
+    );
+    assert_eq!(
+        refusal_of(damaging).await,
+        SdkError::PeerRecord(RecordCause(RecordError::Encoding(
+            RecordEncodingError::UnknownFormat(3)
+        )))
+    );
+    assert_eq!(
+        refusal_of(mesh_of(&bob, &[], &[2])).await,
+        SdkError::Transport(TransportError::TimedOut)
+    );
     let scene = scene.restart();
 
     assert_eq!(target(&scene, &bob), at_kept(&[1]));

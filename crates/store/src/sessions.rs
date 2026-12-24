@@ -16,9 +16,10 @@
 //! ids; merge list, point 6.5). The address format is `pigeon-crypto`'s. Notes: ADR 0011
 //! section 2.6.7, `sessions.rs`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
 use pigeon_crypto::session::record::{
     ExportedSessionRecord, SessionRecordAddress, SessionRecordKeyPrefix, SessionRecordStore,
     SessionStoreFailure, StoredAddressKey, StoredRowReader,
@@ -26,6 +27,7 @@ use pigeon_crypto::session::record::{
 
 use crate::database::{Database, RawRecords, Transaction, range_of_prefix};
 use crate::error::StoreError;
+use crate::record_hex::unhex;
 
 /// The prefix of a row name; the address of the device follows. Every name that
 /// starts with it is closed to the generic writers.
@@ -244,15 +246,12 @@ fn account_range(account_id: &AccountId) -> (String, String) {
 /// row value is read, and it names a contact's devices, so it has no `Debug`. The
 /// names are read only through `pigeon-crypto` (`StoredAddressKey`).
 pub struct HeldSessionKeys {
-    /// `<account>` of every row.
-    accounts: BTreeSet<String>,
-    /// `<account>.<device key hash>.` of every row: the text of a
-    /// [`SessionRecordKeyPrefix`].
-    keys: BTreeSet<String>,
+    /// The device key hashes of the rows of each account, by the account in hex.
+    keys: BTreeMap<String, BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>>,
 }
 
 /// Reads which accounts and device keys hold session rows (ADR 0011 section
-/// 2.6, merge list, point 6.5): the start-up sweep asks it before it
+/// 2.6, merge list, point 6.5): the sweep of the contacts asks it before it
 /// deletes, so a contact whose account has no session row costs no delete (one
 /// pass over the names instead of one range delete per revoked key).
 ///
@@ -266,33 +265,65 @@ pub struct HeldSessionKeys {
 /// [`StoreError::BackendFault`].
 pub fn held_session_keys(database: &Database) -> Result<HeldSessionKeys, StoreError> {
     let mut held = HeldSessionKeys {
-        accounts: BTreeSet::new(),
-        keys: BTreeSet::new(),
+        keys: BTreeMap::new(),
     };
     for name in database.names_with_prefix(NAME_PREFIX)? {
         let address = name.strip_prefix(NAME_PREFIX).unwrap_or_default();
-        let Some(key) = StoredAddressKey::parse(address) else {
+        let Some((account, hash)) = account_and_key_hash(address) else {
             continue;
         };
-        held.accounts.insert(key.account_part().to_owned());
-        held.keys.insert(key.key_prefix().to_owned());
+        held.keys
+            .entry(account.to_owned())
+            .or_default()
+            .insert(hash);
     }
     Ok(held)
+}
+
+/// The device address hashes of the keys of the session rows of the account `account_hex` names (its
+/// identifier in hex), from the names of those rows alone: [`held_session_keys`] for one account, a
+/// range read that no row of another account is in.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn session_key_hashes_of(
+    database: &Database,
+    account_hex: &str,
+) -> Result<BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>, StoreError> {
+    let names = database.names_with_prefix(&format!("{NAME_PREFIX}{account_hex}."))?;
+    Ok(names
+        .iter()
+        .filter_map(|name| account_and_key_hash(name.strip_prefix(NAME_PREFIX)?))
+        .map(|(_, hash)| hash)
+        .collect())
+}
+
+/// The account part and the device key hash of the text of a session address, or `None` for one
+/// that holds no key.
+fn account_and_key_hash(address: &str) -> Option<(&str, [u8; DEVICE_ADDRESS_HASH_LEN])> {
+    let key = StoredAddressKey::parse(address)?;
+    let hash = unhex(key.key_hash_part())?.try_into().ok()?;
+    Some((key.account_part(), hash))
 }
 
 impl HeldSessionKeys {
     /// Whether any session row belongs to `account`.
     #[must_use]
     pub fn holds_account(&self, account: &AccountId) -> bool {
-        self.accounts
-            .contains(&StoredAddressKey::account_part_of(account))
+        self.keys
+            .contains_key(&StoredAddressKey::account_part_of(account))
     }
 
-    /// Whether any session row, under any device id, belongs to the key `prefix`
-    /// names.
-    #[must_use]
-    pub fn holds_key(&self, prefix: &SessionRecordKeyPrefix) -> bool {
-        self.keys.contains(prefix.as_str())
+    /// The accounts that hold session rows, in hex and in ascending order, each with the device
+    /// address hashes of the keys of its rows
+    /// (`DeviceAuthPublicKey::device_address_hash`).
+    pub fn by_account(
+        &self,
+    ) -> impl Iterator<Item = (&str, &BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>)> {
+        self.keys
+            .iter()
+            .map(|(account, hashes)| (account.as_str(), hashes))
     }
 }
 

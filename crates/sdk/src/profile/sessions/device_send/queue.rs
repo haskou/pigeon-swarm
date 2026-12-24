@@ -12,11 +12,12 @@
 //!   a control copy (a grant-only answer, an acknowledgement) carries none and ends when a node
 //!   takes it.
 //! - A copy ends once: [`Profile::end_queued_copy`] for a node that took it, an age limit, a
-//!   custodian that refused for good, a holder that changed; the copy of the next route takes
-//!   its place under the same id and ends nothing; and `QueueDrop` (`directory/queue_drop.rs`)
-//!   for the revocation of its key and the seal of its account, inside the transaction that
-//!   deletes the session rows. A copy of a text a node took awaits its acknowledgement, which
-//!   [`Profile::acknowledge_copy`] reads.
+//!   refusal for good by every node of the target, a control copy that nothing can take (no ticket
+//!   or room while a grant is held, or its grant withheld or refused), a holder that changed; the
+//!   copy of the next route takes its place under the same id and ends nothing; and `QueueDrop`
+//!   (`directory/queue_drop.rs`) for the revocation of its key and the seal of its account, inside
+//!   the transaction that deletes the session rows. A copy of a text a node took awaits its
+//!   acknowledgement, which [`Profile::acknowledge_copy`] reads.
 //! - Every address is computed from the active holder of a device id in the stored contact, never
 //!   read from a row (`SessionRecordAddress::of`).
 
@@ -277,9 +278,10 @@ impl Profile {
     }
 
     /// Ends the queued copy `id` of `device` with `trigger`, in a transaction of
-    /// its own: a node took it, its age passed, its custodian refused it for
-    /// good, the holder of the device id changed, or the copy of the next route
-    /// replaced it. A copy that is not queued
+    /// its own: a node took it, its age passed, every node of the target refused
+    /// it for good, nothing can take a control copy (no ticket or room while a grant is held, or
+    /// its grant withheld or refused), the holder of the device id changed, or the copy of the
+    /// next route replaced it. A copy that is not queued
     /// (already ended by a drop) is not an error: the end of a copy happens
     /// once, and a drop that came first is the end.
     pub(crate) fn end_queued_copy(
@@ -325,6 +327,7 @@ impl Profile {
         account: &AccountId,
         mailboxes: &OwnMailboxes,
     ) -> Result<outbox::ExpiredCopies, SdkError> {
+        self.sweep_contact(account)?;
         let settings = self.outbox_settings();
         let now = self.outbox_now()?;
         Ok(self.database.transaction(|transaction| {
@@ -341,6 +344,7 @@ impl Profile {
         address: &SessionRecordAddress,
         mailboxes: &OwnMailboxes,
     ) -> Result<Option<QueuedCopy>, SdkError> {
+        self.sweep_contact_of(address)?;
         let now = self.outbox_now()?;
         let held =
             |copy: &QueuedCopy| self.age_at_send(copy, now, mailboxes) == QueuedAge::WaitsForInbox;
@@ -387,6 +391,7 @@ impl Profile {
     /// What `account` still holds in the outbox, from the rows: the copies and kept texts to
     /// send of each device address, and the copies that wait for their acknowledgement.
     pub(crate) fn outbox_left_rows(&self, account: &AccountId) -> Result<AccountLeft, SdkError> {
+        self.sweep_contact(account)?;
         Ok(outbox::left_of_account(&self.database, account)?)
     }
 

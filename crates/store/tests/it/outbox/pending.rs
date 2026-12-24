@@ -12,15 +12,18 @@ use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
     PendingCopy, QueuedCopy, Route, check_room, delivery_state, drop_address_in,
     drop_every_copy_in, drop_key_in, drop_outside_in, drop_queued_for_account, finish_in,
-    head_of_line, keep_pending_in, pending_of_address, queued_accounts, state_of_copy,
+    head_of_line, keep_pending_in, pending_of_address, queued_accounts, reseal_in, state_of_copy,
+    terminal_record,
 };
 
 use super::support::{
     NOW, SEED_A, SEED_B, SEED_C, account, address, awaiting_first, awaiting_rows, copy,
     copy_of_len, enqueue, enqueue_admitted, finished_rows, id, keep, key, key_prefix, message_copy,
-    pending_copy, pending_rows, queued_rows, reseal_copy, settings,
+    pending_copy, pending_rows, queued_rows, reseal_copy, settings, take,
 };
 use crate::shared::Profile;
+
+type Address = pigeon_crypto::session::record::SessionRecordAddress;
 
 const PENDING: Option<DeliveryState> = Some(DeliveryState::Pending);
 const QUEUED_FIRST: Option<DeliveryState> =
@@ -45,7 +48,7 @@ fn small() -> OutboxSettings {
 fn seal(
     profile: &Profile,
     settings: &OutboxSettings,
-    address: &pigeon_crypto::session::record::SessionRecordAddress,
+    address: &Address,
     copy: &QueuedCopy,
 ) -> Result<(), StoreError> {
     enqueue_admitted(&profile.database, settings, address, copy, Admission::Kept)
@@ -976,37 +979,82 @@ fn a_pending_text_under_an_address_that_is_not_kept_is_dropped_and_the_kept_one_
     }
 }
 
+/// One copy of every kind and round that waits under `device`: its id is `id(1, low)`, by its place
+/// in [`WAITING_ENDS`].
+fn plant_every_waiting_copy(profile: &Profile, all: &OutboxSettings, device: &Address) {
+    let database = &profile.database;
+    let reseal = |message| {
+        database
+            .transaction(|transaction| {
+                reseal_in(transaction, all, device, &reseal_copy(message, NOW, 0))
+            })
+            .unwrap();
+    };
+    keep(database, all, device, pending_copy(id(1, 0), NOW, 0)).unwrap();
+    enqueue(database, all, device, &copy(id(1, 1), NOW)).unwrap();
+    enqueue(database, all, device, &message_copy(id(1, 2), NOW, 0)).unwrap();
+    awaiting_first(database, all, device, id(1, 3), NOW, 0);
+    reseal(id(1, 3));
+    awaiting_first(database, all, device, id(1, 4), NOW, 0);
+    awaiting_first(database, all, device, id(1, 5), NOW, 0);
+    reseal(id(1, 5));
+    take(database, all, device, &id(1, 5), NOW);
+}
+
+/// Each copy of [`plant_every_waiting_copy`] before and after this device is removed.
+const WAITING_ENDS: [(DeliveryState, DeliveryState); 6] = [
+    (
+        DeliveryState::Pending,
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent),
+    ),
+    (
+        DeliveryState::Queued(CopyKind::Control),
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued),
+    ),
+    (
+        DeliveryState::Queued(CopyKind::Message(Round::First)),
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued),
+    ),
+    (
+        DeliveryState::Queued(CopyKind::Message(Round::Reseal)),
+        DeliveryState::Sent,
+    ),
+    (
+        DeliveryState::AwaitingAck(Round::First),
+        DeliveryState::Sent,
+    ),
+    (
+        DeliveryState::AwaitingAck(Round::Reseal),
+        DeliveryState::Sent,
+    ),
+];
+
+/// The states of the copies of [`plant_every_waiting_copy`] under `device`.
+fn states_of_waiting(profile: &Profile, device: &Address) -> Vec<Option<DeliveryState>> {
+    (0..6)
+        .map(|low| delivery_state(&profile.database, device, &id(1, low)).unwrap())
+        .collect()
+}
+
 #[test]
 fn a_removed_device_of_this_profile_ends_every_pending_queued_and_awaiting_copy_of_every_account() {
     let profile = Profile::new();
     let all = settings(|_| {});
     let (one, two) = (address(SEED_A, 1, key()), address(SEED_B, 1, key()));
     for device in [&one, &two] {
-        keep(
-            &profile.database,
-            &all,
-            device,
-            pending_copy(id(1, 0), NOW, 0),
-        )
-        .unwrap();
-        enqueue(
-            &profile.database,
-            &all,
-            device,
-            &message_copy(id(1, 1), NOW, 0),
-        )
-        .unwrap();
-        awaiting_first(&profile.database, &all, device, id(1, 2), NOW, 0);
+        plant_every_waiting_copy(&profile, &all, device);
+        assert_eq!(
+            states_of_waiting(&profile, device),
+            WAITING_ENDS.map(|(held, _)| Some(held))
+        );
     }
 
     let removed = profile
         .database
-        .transaction(|transaction| {
-            drop_every_copy_in(transaction, &all, DropReason::Revoked, NOW + 1)
-        })
+        .transaction(|transaction| drop_every_copy_in(transaction, &all, NOW + 1))
         .unwrap();
 
-    assert_eq!(removed, 6);
+    assert_eq!(removed, 12);
     assert_eq!(
         (
             pending_rows(&profile.database),
@@ -1015,16 +1063,47 @@ fn a_removed_device_of_this_profile_ends_every_pending_queued_and_awaiting_copy_
         ),
         (0, 0, 0)
     );
-    assert_eq!(finished_rows(&profile.database), 6);
+    assert_eq!(finished_rows(&profile.database), 12);
     for device in [&one, &two] {
-        for low in 0..3 {
-            assert_eq!(
-                delivery_state(&profile.database, device, &id(1, low)).unwrap(),
-                Some(DeliveryState::Dropped(DropReason::Revoked))
-            );
+        assert_eq!(
+            states_of_waiting(&profile, device),
+            WAITING_ENDS.map(|(_, ended)| Some(ended))
+        );
+        for low in 0..6 {
+            let record = terminal_record(&profile.database, device, &id(1, low));
+            assert_eq!(record.unwrap().unwrap().finished_at(), NOW + 1);
         }
     }
     assert!(queued_accounts(&profile.database).unwrap().is_empty());
+}
+
+#[test]
+fn a_range_drop_for_a_reason_of_the_removal_of_this_device_is_refused_and_removes_nothing() {
+    let profile = Profile::new();
+    let all = settings(|_| {});
+    let device = address(SEED_A, 1, key());
+    plant_every_waiting_copy(&profile, &all, &device);
+    let refused = Err(StoreError::Outbox(OutboxError::NotAnEnding));
+
+    for reason in [
+        DropReason::OwnDeviceRemovedUnsent,
+        DropReason::OwnDeviceRemovedQueued,
+    ] {
+        let by_address = profile
+            .database
+            .transaction(|transaction| drop_address_in(transaction, &all, &device, reason, NOW));
+        assert_eq!(by_address, refused, "{reason:?}");
+        let outside = profile.database.transaction(|transaction| {
+            drop_outside_in(transaction, &all, &account(SEED_A), &[], reason, NOW)
+        });
+        assert_eq!(outside, refused, "{reason:?}");
+    }
+
+    assert_eq!(
+        states_of_waiting(&profile, &device),
+        WAITING_ENDS.map(|(held, _)| Some(held))
+    );
+    assert_eq!(finished_rows(&profile.database), 0);
 }
 
 #[test]

@@ -196,13 +196,14 @@ impl Profile {
 
     /// Whether this device was removed from the account: its own key is revoked
     /// in the observed set (ADR 0027 section 2.4); a removed device sends
-    /// nothing. Reads the set under the account id derived at open. Errors:
-    /// [`SdkError`] on a read.
+    /// nothing. Reads the set under the account id derived at open and checks
+    /// no key of it; a set or an anchor whose layout is wrong is an error, so
+    /// nothing is sent. Errors: [`SdkError`] on a read.
     pub(crate) fn own_device_is_removed(&self) -> Result<bool, SdkError> {
         let own_key = self.signer().public_key()?;
         Ok(self
-            .observed_device_set(&self.account_id)?
-            .is_revoked(&own_key))
+            .raw_observation()?
+            .is_some_and(|observed| observed.is_revoked(&own_key)))
     }
 }
 

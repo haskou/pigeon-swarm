@@ -3,14 +3,15 @@
 //! sealed nothing, the reads the drain makes of those rows, and the wipe of a removed device.
 //!
 //! A keep is one transaction on the contact it was decided on ([`Profile::keep_pending`]): the
-//! send gate is read again in it, the history row of the text is written by it (or the row an
-//! earlier copy of the send wrote is checked), and one pending row per device is stored under the
-//! caps of the outbox, or none. The text stays in the history row alone: a pending row holds the
-//! index of that row and no text. A pending row becomes a queued copy in the transaction of its
-//! device's session commit ([`CopyLine::Kept`](super::copy::CopyLine::Kept)).
+//! removal of this device and the send gate are read again in it, the history row of the text is
+//! written by it (or the row an earlier copy of the send wrote is checked), and one pending row per
+//! device is stored under the caps of the outbox, or none. The text stays in the history row alone:
+//! a pending row holds the index of that row and no text. A pending row becomes a queued copy in
+//! the transaction of its device's session commit
+//! ([`CopyLine::Kept`](super::copy::CopyLine::Kept)).
 
 use pigeon_core::history::settings::HistorySettings;
-use pigeon_core::outbox::{MessageId, state::DropReason};
+use pigeon_core::outbox::MessageId;
 use pigeon_crypto::{
     account::AccountId, device::DeviceId, identity_records::device_list::RemoteDevice,
     session::record::SessionRecordAddress,
@@ -20,6 +21,7 @@ use pigeon_store::{
     error::{ContactError, StoreError},
     history,
     outbox::{self, PendingCopy},
+    own_device_notices,
 };
 
 use super::{EnqueueError, SentRow, refusal_of};
@@ -66,6 +68,8 @@ impl Profile {
     /// the user never saw).
     ///
     /// # Errors
+    /// [`SdkError::OwnDeviceRemoved`] when this device was removed from its account, also while
+    /// the send was under way (nothing is written);
     /// [`SdkError::OutboxFull`] for a keep that passes a cap (nothing is written);
     /// [`SdkError::HistoryWrite`] for a row that cannot be written; [`SdkError::Store`] for the
     /// rest, and the contact that kept changing for [`SWAP_ROUNDS`] rounds.
@@ -113,6 +117,7 @@ impl Profile {
         let settings = self.outbox_settings();
         let history = self.history_settings();
         let peer = basis.contact.account_id_crypto();
+        let own_key = self.signer().public_key()?;
         let copies = devices
             .iter()
             .map(|device| {
@@ -123,10 +128,18 @@ impl Profile {
                 ))
             })
             .collect::<Result<Vec<_>, SdkError>>()?;
+        let mut removed = false;
         let mut closed = false;
         let mut written = None;
         let mut history_failed = None;
         let committed = self.commit_on_unchanged_contact(basis, |transaction| {
+            // The removal may have been stored since the send began, and its drop is over: a text
+            // kept now would wait for ever.
+            removed = own_device_notices::load_raw_observation_in(transaction, self.account_id())?
+                .is_some_and(|observed| observed.is_revoked(&own_key));
+            if removed {
+                return Ok(());
+            }
             // Nothing is kept for a contact whose identity is marked changed, verified or not.
             if !matches!(send_gate_in(transaction, peer)?, Ok(gate) if !gate.warns()) {
                 closed = true;
@@ -171,6 +184,9 @@ impl Profile {
         committed.map_err(refusal_of)?;
         if let Some(index) = written {
             keep.row.written(index);
+        }
+        if removed {
+            return Err(SdkError::OwnDeviceRemoved);
         }
         if closed {
             return Ok(None);
@@ -223,17 +239,19 @@ impl Profile {
         &self,
         address: &SessionRecordAddress,
     ) -> Result<Vec<PendingCopy>, SdkError> {
+        self.sweep_contact_of(address)?;
         Ok(outbox::pending_of_address(&self.database, address)?.copies)
     }
 
-    /// Drops every pending text, queued copy and copy awaiting its acknowledgement of the profile
-    /// as `Revoked`, in one transaction: this device was removed from its account, so none of
-    /// them can ever be sent. The history rows stay. Returns how many rows it removed.
+    /// Ends every pending text, queued copy and copy awaiting its acknowledgement of the profile
+    /// as what this device knows of it, in one transaction: this device was removed from its
+    /// account, so none of them can ever be sent. The history rows stay. Returns how many rows it
+    /// removed.
     pub(crate) fn drop_every_copy_of_removed_device(&self) -> Result<usize, SdkError> {
         let settings = self.outbox_settings();
         let now = self.stamp_seconds();
-        Ok(self.database.transaction(|transaction| {
-            outbox::drop_every_copy_in(transaction, &settings, DropReason::Revoked, now)
-        })?)
+        Ok(self
+            .database
+            .transaction(|transaction| outbox::drop_every_copy_in(transaction, &settings, now))?)
     }
 }

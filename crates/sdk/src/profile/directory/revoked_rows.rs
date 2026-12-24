@@ -10,15 +10,17 @@
 //! `devices/own_revoked_rows.rs`). Rows are named only through
 //! [`SessionRecordKeyPrefix`]. The transaction that stores a list deletes the
 //! rows of [`newly_revoked_by_store`] (a diff by key: a replay deletes nothing,
-//! and the holder of a reused id is another address). [`sweep`] runs when a
-//! profile opens and deletes the rows of every key a stored contact holds as
-//! revoked from the raw records, unverified: a wrong set only costs a new
-//! session. Cost is bounded by `MAX_REVOKED_KEYS`.
+//! and the holder of a reused id is another address). [`sweep_account`] deletes
+//! the rows of every key a stored contact holds as revoked, from the raw record,
+//! unverified: a wrong set only costs a new session. It checks only the keys it
+//! deletes for.
 
 use std::collections::BTreeSet;
 
 use pigeon_crypto::{
-    account::AccountId, device_auth::DeviceAuthPublicKey, session::record::SessionRecordKeyPrefix,
+    account::AccountId,
+    device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
+    session::record::SessionRecordKeyPrefix,
 };
 use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
@@ -67,17 +69,6 @@ pub(in crate::profile) fn newly_revoked_by_store(
     entries
 }
 
-/// The keys of [`newly_revoked_entries`].
-pub(in crate::profile) fn newly_revoked(
-    held: Option<&ContactRecord>,
-    new: &ContactRecord,
-) -> Vec<DeviceAuthPublicKey> {
-    newly_revoked_entries(held, new)
-        .into_iter()
-        .map(|(_, key)| key)
-        .collect()
-}
-
 /// Deletes, inside `transaction`, every session row of each of `keys` of the
 /// account `account_id`, under any device id, the write grant each key gave in
 /// every network, and the queued copies of the key (the outbox, ADR 0021
@@ -99,35 +90,59 @@ pub(in crate::profile) fn delete_rows(
     Ok(())
 }
 
-/// Deletes the session rows of every revoked key of every stored contact, one
-/// transaction per contact. A contact whose account holds no session row is not
-/// read ([`sessions::held_session_keys`]). A contact the store cannot read is
-/// skipped, a contact beside a tombstone included (the sweep only removes rows; its refusal comes when it is read); a
-/// database failure stops the open. Errors: `StoreError::BackendFault`.
-pub(in crate::profile) fn sweep(database: &Database, queue: &QueueDrop) -> Result<(), StoreError> {
-    let held = sessions::held_session_keys(database)?;
-    for listed in contacts::stored_account_ids(database)? {
-        let Ok(account_id) = listed else { continue };
-        if !held.holds_account(&account_id) {
-            continue;
-        }
-        let record = match contacts::load(database, &account_id) {
-            Ok(Some(record)) => record,
-            Ok(None)
-            | Err(StoreError::Contact(
-                ContactError::ContactMalformed | ContactError::ContactTombstoneMalformed,
-            )) => continue,
-            Err(other) => return Err(other),
-        };
-        let with_rows: Vec<DeviceAuthPublicKey> = newly_revoked(None, &record)
-            .into_iter()
-            .filter(|key| held.holds_key(&SessionRecordKeyPrefix::of(&account_id, key)))
-            .collect();
-        if with_rows.is_empty() {
-            continue;
-        }
-        database
-            .transaction(|transaction| delete_rows(transaction, &account_id, &with_rows, queue))?;
+/// Deletes the rows of every revoked key of the stored contact of `account_hex`
+/// that holds a session row, in one transaction. `held` is the key hashes of
+/// the session names of the account: the revoked keys are compared with them
+/// ([`contacts::revoked_keys_held_in`]), so the contact costs a key check only
+/// for a key that is deleted. A contact the store cannot read is skipped, one
+/// beside a tombstone included (the sweep only removes rows; the refusal comes
+/// when the contact is read). When it runs: `contact_sweep`. Errors:
+/// `StoreError::BackendFault`.
+pub(super) fn sweep_account(
+    database: &Database,
+    account_hex: &str,
+    held: &BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>,
+    queue: &QueueDrop,
+) -> Result<(), StoreError> {
+    match contacts::revoked_keys_held_in(database, account_hex, held) {
+        Ok(Some((account_id, keys))) => database.transaction(|transaction| {
+            delete_rows(transaction, &account_id, &keys, queue)?;
+            #[cfg(test)]
+            fault_hook::fail_when_armed()?;
+            Ok(())
+        }),
+        Ok(None)
+        | Err(StoreError::Contact(
+            ContactError::ContactMalformed | ContactError::ContactTombstoneMalformed,
+        )) => Ok(()),
+        Err(other) => Err(other),
     }
-    Ok(())
+}
+
+#[cfg(test)]
+pub(in crate::profile) mod fault_hook {
+    //! The test hook of a sweep: a test arms the failure that the sweep of a contact with a row to
+    //! delete meets inside its transaction, after the rows went.
+
+    use super::StoreError;
+    use crate::hook_slot::{self, Armed, HookSlot};
+
+    type Fault = Box<dyn FnMut() -> Result<(), StoreError>>;
+
+    thread_local! {
+        static AFTER_ROWS: HookSlot<Fault> = const { hook_slot::empty() };
+    }
+
+    /// Makes every such sweep of this test thread meet `fault` until the guard drops; an error it
+    /// returns rolls the sweep back.
+    pub(in crate::profile) fn set(
+        fault: impl FnMut() -> Result<(), StoreError> + 'static,
+    ) -> Armed<Fault> {
+        hook_slot::arm(&AFTER_ROWS, Box::new(fault))
+    }
+
+    /// The failure the armed hook returns, if one is armed.
+    pub(super) fn fail_when_armed() -> Result<(), StoreError> {
+        hook_slot::run(&AFTER_ROWS, |fault| fault()).unwrap_or(Ok(()))
+    }
 }

@@ -5,7 +5,9 @@
 //!
 //! Two writers of the observed set, and only two. A received list goes through
 //! `ObservedTransition::observe_received` before it is verified or joined,
-//! since a verify-then-join would drop keys at the cap of 1 024; no received
+//! since a verify-then-join would drop keys at the cap of 1 024. A learning
+//! exit verifies the list it was served first, with no held list and so with no
+//! join, and observes the `VerifiedOwnList` that proves it; no other received
 //! path may call `observe_verified`. The keep (`Profile::keep_byte_records`
 //! for a list of bytes, `Profile::keep_signed_records` for a list a gated
 //! operation signed) joins the list before its first request leaves; only a
@@ -17,6 +19,7 @@
 //! device are refused.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::{
     account::AccountId,
     device_auth::DeviceAuthPublicKey,
@@ -182,7 +185,11 @@ impl Profile {
         keys: &AccountKeys,
         bytes: &[u8],
     ) -> Result<(), SdkError> {
-        self.observe_attempts(account_id, keys, bytes, None)
+        self.observe_attempts(|transaction| {
+            Ok(self
+                .observe_received_own_list_in(transaction, account_id, keys, bytes)?
+                .change)
+        })
     }
 
     /// As [`Profile::observe_received_own_list`], inside `transaction`, for a
@@ -197,11 +204,9 @@ impl Profile {
         bytes: &[u8],
     ) -> Result<Kept, SdkError> {
         let own_key = self.signer.public_key()?;
-        let observed = own_device_notices::load_observed_set_in(transaction, account_id)
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, account_id)
             .map_err(own_store_error)?;
-        let Some(anchor) = own_device_notices::load_own_anchor_in(transaction, account_id)
-            .map_err(own_store_error)?
-        else {
+        let Some(anchor) = anchor else {
             return Ok(Kept::default());
         };
         check_anchor_key(&anchor, &own_key)?;
@@ -213,6 +218,33 @@ impl Profile {
             }
             Err(other) => return Err(own_record_error(other)),
         };
+        let change = self.commit_transition_in(transaction, &transition)?;
+        Ok(Kept {
+            change,
+            transition: Some(transition),
+        })
+    }
+
+    /// Observes `served`, a list of a learning exit, inside `transaction`, with
+    /// no second check of what its verification checked. [`VerifiedOwnList`]
+    /// verifies with no held list, so the list is whole: the step sees every key
+    /// of it, also at the cap of the observed set. Returns as
+    /// [`Profile::observe_received_own_list_in`].
+    fn observe_served_list_in(
+        &self,
+        transaction: &Transaction<'_>,
+        account_id: &AccountId,
+        served: &VerifiedOwnList,
+    ) -> Result<Kept, SdkError> {
+        let own_key = self.signer.public_key()?;
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, account_id)
+            .map_err(own_store_error)?;
+        let Some(anchor) = anchor else {
+            return Ok(Kept::default());
+        };
+        check_anchor_key(&anchor, &own_key)?;
+        let transition = ObservedTransition::observe_verified(served.list(), &observed, &anchor)
+            .map_err(own_record_error)?;
         let change = self.commit_transition_in(transaction, &transition)?;
         Ok(Kept {
             change,
@@ -234,9 +266,7 @@ impl Profile {
         offered_before: Option<&OfferedKeys>,
     ) -> Result<(Kept, KeptDeviceList), SdkError> {
         let own_key = self.signer.public_key()?;
-        let observed = own_device_notices::load_observed_set_in(transaction, account_id)
-            .map_err(own_store_error)?;
-        let anchor = own_device_notices::load_own_anchor_in(transaction, account_id)
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, account_id)
             .map_err(own_store_error)?;
         let Some(anchor) = anchor else {
             return Ok((Kept::default(), keep.into_intended().without_exemption()));
@@ -269,9 +299,7 @@ impl Profile {
         keep: ByteKeep<'_>,
     ) -> Result<Kept, SdkError> {
         let own_key = self.signer.public_key()?;
-        let observed = own_device_notices::load_observed_set_in(transaction, account_id)
-            .map_err(own_store_error)?;
-        let anchor = own_device_notices::load_own_anchor_in(transaction, account_id)
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, account_id)
             .map_err(own_store_error)?;
         let transition = match (&anchor, keep) {
             (None, ByteKeep::Creation(_)) => {

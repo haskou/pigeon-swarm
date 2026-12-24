@@ -29,7 +29,7 @@ where
         }
         let changed = self
             .profile
-            .change_password_telling_the_end(current.as_bytes(), new.as_bytes());
+            .change_password(current.as_bytes(), new.as_bytes());
         drop((current, new));
         reply.send(changed.map_err(HandleError::PasswordUnchanged));
     }

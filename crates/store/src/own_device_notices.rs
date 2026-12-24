@@ -21,9 +21,12 @@ use pigeon_crypto::identity_records::device_list::observation::notice::{
     NoticeAnswer, NoticeAnswerState, OwnDeviceNotice, OwnDeviceNoticeKind,
 };
 use pigeon_crypto::identity_records::device_list::observation::observed_set::ObservedSet;
+use pigeon_crypto::identity_records::device_list::observation::raw::RawObservation;
 use pigeon_crypto::identity_records::device_list::observation::transition::ObservedTransition;
 
 use std::collections::BTreeSet;
+
+use zeroize::Zeroizing;
 
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{OwnDeviceError, StoreError};
@@ -41,9 +44,16 @@ const NOTICES_RECORD: &str = "own.device_list_notices.v1";
 /// The name of the anchor record.
 const ANCHOR_RECORD: &str = "own.observation_anchor.v1";
 
+/// The observed set of an account and the anchor stored with it.
+pub type Observation = (ObservedSet, Option<OwnDeviceAnchor>);
+
 /// The observed set of the profile's own account `account_id`, with the
-/// version the `ObservationFull` record stores; the empty set when nothing
-/// was observed yet. The anchor stored with it is checked too.
+/// version the `ObservationFull` record stores, and its anchor (own key,
+/// listing id L, baseline tombstone set T), the input of every observation
+/// step after the baseline: the empty set and no anchor while nothing was
+/// observed yet. One read of the two records, each strictly decoded, the
+/// anchor against the set; each key of the set is checked for canonical form
+/// once and the anchor takes its keys from the set.
 ///
 /// # Errors
 ///
@@ -51,51 +61,50 @@ const ANCHOR_RECORD: &str = "own.observation_anchor.v1";
 /// canonical, an anchor that does not match the set, or one of the two
 /// without the other; [`OwnDeviceError::OwnDeviceNoticesMalformed`],
 /// [`StoreError::BackendFault`].
-pub fn load_observed_set(
+pub fn load_observation(
     database: &Database,
     account_id: &AccountId,
-) -> Result<ObservedSet, StoreError> {
-    Ok(observation_on(database, account_id)?.0)
+) -> Result<Observation, StoreError> {
+    observation_on(database, account_id)
 }
 
-/// As [`load_observed_set`], inside a [`Transaction`] (it sees the
+/// As [`load_observation`], inside a [`Transaction`] (it sees the
 /// transaction's own writes).
 ///
 /// # Errors
 ///
-/// As [`load_observed_set`].
-pub fn load_observed_set_in(
+/// As [`load_observation`].
+pub fn load_observation_in(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
-) -> Result<ObservedSet, StoreError> {
-    Ok(observation_on(transaction, account_id)?.0)
+) -> Result<Observation, StoreError> {
+    observation_on(transaction, account_id)
 }
 
-/// The anchor of the profile's own account `account_id` (own key, listing id
-/// L, baseline tombstone set T), strictly decoded against the observed set
-/// stored with it: the input of every observation step after the baseline.
-/// `None` while nothing was observed yet.
+/// The two records of [`load_observation`] with every rule of their layout
+/// checked and no key, for a read that only denies: the send permit and the
+/// sweep of the own rows. `None` while nothing was observed yet.
 ///
 /// # Errors
 ///
-/// As [`load_observed_set`].
-pub fn load_own_anchor(
+/// As [`load_observation`], but a key that is not canonical is no error.
+pub fn load_raw_observation(
     database: &Database,
     account_id: &AccountId,
-) -> Result<Option<OwnDeviceAnchor>, StoreError> {
-    Ok(observation_on(database, account_id)?.1)
+) -> Result<Option<RawObservation>, StoreError> {
+    raw_observation_on(database, account_id)
 }
 
-/// As [`load_own_anchor`], inside a [`Transaction`].
+/// As [`load_raw_observation`], inside a [`Transaction`].
 ///
 /// # Errors
 ///
-/// As [`load_observed_set`].
-pub fn load_own_anchor_in(
+/// As [`load_raw_observation`].
+pub fn load_raw_observation_in(
     transaction: &Transaction<'_>,
     account_id: &AccountId,
-) -> Result<Option<OwnDeviceAnchor>, StoreError> {
-    Ok(observation_on(transaction, account_id)?.1)
+) -> Result<Option<RawObservation>, StoreError> {
+    raw_observation_on(transaction, account_id)
 }
 
 /// Every notice, answered ones included, in ascending notice id order. Every
@@ -170,11 +179,14 @@ pub fn commit_in(
     raised_at_unix_seconds: u64,
 ) -> Result<Option<ChangeId>, StoreError> {
     let stored_notices = transaction.get(NOTICES_RECORD)?;
-    let mut notices = stored_notices
+    // The layout first: a step that changes nothing checks no key of a notice.
+    let raw_notices = stored_notices
         .as_deref()
-        .map(|record| Notices::decode(record))
-        .transpose()?
-        .unwrap_or_default();
+        .map(|record| RawNotices::parse(record))
+        .transpose()?;
+    let full_version = raw_notices
+        .as_ref()
+        .and_then(RawNotices::observation_full_version);
     let previous = transition.previous();
     let is_baseline = previous.is_empty();
     let expected_set = (!is_baseline).then(|| previous.to_bytes());
@@ -184,13 +196,17 @@ pub fn commit_in(
     let stored_anchor = transaction.get(ANCHOR_RECORD)?;
     if stored_set.as_deref().map(Vec::as_slice) != expected_set.as_deref()
         || stored_anchor.as_deref().map(Vec::as_slice) != expected_anchor
-        || notices.observation_full_version() != previous.observation_full_version()
+        || full_version != previous.observation_full_version()
     {
         return Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetChanged));
     }
     if transition.changes_nothing() {
         return Ok(None);
     }
+    let mut notices = raw_notices
+        .map(|raw| raw.checked(|_| true))
+        .transpose()?
+        .unwrap_or_default();
     let next_anchor = transition.next_anchor().to_bytes();
     if is_baseline || next_anchor != anchor {
         write(
@@ -498,30 +514,61 @@ fn notices_on(reader: &impl RawRecords) -> Result<Notices, StoreError> {
         .map(Option::unwrap_or_default)
 }
 
-/// The stored observed set and its anchor, each strictly decoded, the
-/// anchor against the set; both absent while nothing was observed.
+/// The two records of the observation, read once, with the version the
+/// `ObservationFull` record stores: `None` while nothing was observed.
+struct StoredObservation {
+    set: Zeroizing<Vec<u8>>,
+    anchor: Zeroizing<Vec<u8>>,
+    full_version: Option<u64>,
+}
+
+/// The stored observation: both records, or neither with no `ObservationFull`
+/// notice.
+fn stored_observation(reader: &impl RawRecords) -> Result<Option<StoredObservation>, StoreError> {
+    let full_version = full_version_on(reader)?;
+    match (
+        reader.get(OBSERVED_SET_RECORD)?,
+        reader.get(ANCHOR_RECORD)?,
+        full_version,
+    ) {
+        (Some(set), Some(anchor), full_version) => Ok(Some(StoredObservation {
+            set,
+            anchor,
+            full_version,
+        })),
+        (None, None, None) => Ok(None),
+        (Some(_), None, _) | (None, Some(_), _) | (None, None, Some(_)) => Err(malformed_set()),
+    }
+}
+
+const fn malformed_set() -> StoreError {
+    StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed)
+}
+
 fn observation_on(
     reader: &impl RawRecords,
     account_id: &AccountId,
-) -> Result<(ObservedSet, Option<OwnDeviceAnchor>), StoreError> {
-    let full_version = full_version_on(reader)?;
-    let observed = match reader.get(OBSERVED_SET_RECORD)? {
-        Some(record) => ObservedSet::from_bytes(&record, account_id, full_version)
-            .map_err(|_| StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))?,
-        None if full_version.is_none() => ObservedSet::empty(*account_id),
-        None => return Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed)),
+) -> Result<Observation, StoreError> {
+    let Some(stored) = stored_observation(reader)? else {
+        return Ok((ObservedSet::empty(*account_id), None));
     };
-    let anchor = match (observed.is_empty(), reader.get(ANCHOR_RECORD)?) {
-        (true, None) => None,
-        (false, Some(record)) => Some(
-            OwnDeviceAnchor::from_bytes(&record, &observed)
-                .map_err(|_| StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed))?,
-        ),
-        (true, Some(_)) | (false, None) => {
-            return Err(StoreError::OwnDevice(OwnDeviceError::ObservedSetMalformed));
-        }
-    };
-    Ok((observed, anchor))
+    let observed = ObservedSet::from_bytes(&stored.set, account_id, stored.full_version)
+        .map_err(|_| malformed_set())?;
+    let anchor =
+        OwnDeviceAnchor::from_bytes(&stored.anchor, &observed).map_err(|_| malformed_set())?;
+    Ok((observed, Some(anchor)))
+}
+
+fn raw_observation_on(
+    reader: &impl RawRecords,
+    account_id: &AccountId,
+) -> Result<Option<RawObservation>, StoreError> {
+    stored_observation(reader)?
+        .map(|stored| {
+            RawObservation::from_rows(&stored.set, &stored.anchor, account_id, stored.full_version)
+        })
+        .transpose()
+        .map_err(|_| malformed_set())
 }
 
 #[cfg(test)]

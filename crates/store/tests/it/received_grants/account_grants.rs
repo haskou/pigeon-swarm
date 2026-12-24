@@ -3,10 +3,16 @@
 //! device or of another network counts, an account whose hex shares a prefix does not, a name that
 //! is not canonical is an error and never "no grant", and no value is read.
 
+use std::collections::BTreeSet;
+
 use super::support::{fresh_mailbox_id, record_name, sender, store};
 use crate::mailbox_common::{error_of, network, new_database, real_keys, received_grant};
+use pigeon_crypto::mothers;
 use pigeon_store::error::{MailboxError, StoreError};
-use pigeon_store::received_grants::{SenderAccountId, SenderDeviceAddress, holds_any_of_account};
+use pigeon_store::received_grants::{
+    SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash, holds_any_of_account,
+    sender_key_hashes_of,
+};
 
 fn account_of(address: &SenderDeviceAddress) -> SenderAccountId {
     address.account_part()
@@ -134,4 +140,38 @@ fn the_read_opens_no_key_and_reads_no_value() {
         .unwrap();
 
     assert!(holds_any_of_account(&database, &account_of(&from)).unwrap());
+}
+
+#[test]
+fn the_devices_that_gave_a_grant_are_named_once_each_and_none_of_another_account() {
+    let (_, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let account = *mothers::account_keys_a().unwrap().account_id();
+    let device = |account: [u8; 32], hash: u8| {
+        SenderDeviceAddress::from_parts(SenderAccountId(account), SenderDeviceKeyHash([hash; 32]))
+    };
+    assert_eq!(
+        sender_key_hashes_of(&database, &account),
+        Ok(BTreeSet::new())
+    );
+    let own = *account.as_bytes();
+    let mut other = own;
+    other[31] ^= 1;
+    for (from, in_network) in [
+        (device(own, 1), b"public".as_slice()),
+        (device(own, 1), b"private"),
+        (device(own, 2), b"public"),
+        (device(other, 3), b"public"),
+    ] {
+        database
+            .put(&record_name(&from, in_network), b"not a grant record")
+            .unwrap();
+    }
+
+    assert_eq!(
+        sender_key_hashes_of(&database, &account),
+        Ok(BTreeSet::from([[1; 32], [2; 32]])),
+        "from the names alone"
+    );
 }

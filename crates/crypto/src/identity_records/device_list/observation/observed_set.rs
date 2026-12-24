@@ -8,7 +8,7 @@
 //! A state moves only from absent to listed or revoked, or from listed to
 //! revoked; an id only moves down; a mark only sets and the id set only grows;
 //! floor and count only go up. The set shrinks only by its floor (row D22 of
-//! spec section 3.2.1), so it holds at most [`MAX_DEVICE_ENTRIES`] keys per
+//! spec section 3.2.1), so it holds at most `MAX_DEVICE_ENTRIES` keys per
 //! floor. It is for notices only: it never feeds a signature, an authorisation,
 //! a session or a published list, and no rule reads its ids.
 //! [`ObservedSet::from_bytes`] refuses anything [`ObservedSet::to_bytes`] would
@@ -17,33 +17,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pigeon_proto::identity_records::{
-    DEVICE_AUTH_PUBLIC_KEY_BYTES, DeviceEntry, DeviceState, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID,
-};
+use pigeon_proto::identity_records::DeviceEntry;
 
 use super::super::checkpoint::Checkpoint;
 use super::super::entry::{Entry, KeyBytes, added_at_of};
 use super::error::ObservationError;
-use crate::account::{ACCOUNT_ID_LEN, AccountId};
+use super::raw::{
+    ENTRY_BYTES, MARK_SET, MARK_UNSET, RawSet, SET_FORMAT, SET_HEADER_BYTES, STATE_LISTED,
+    STATE_REVOKED,
+};
+use crate::account::AccountId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
-
-/// Format byte of the stored set.
-const FORMAT: u8 = 0x02;
-/// State byte of a listed key (the `DeviceList` layout's value, ADR 0011 section 2.2).
-const STATE_LISTED: u8 = 0x01;
-/// State byte of a revoked key.
-const STATE_REVOKED: u8 = 0x02;
-/// Mark byte of a key that has not raised `ThisDeviceDisplaced`.
-const MARK_UNSET: u8 = 0x00;
-/// Mark byte of a key that has raised `ThisDeviceDisplaced`.
-const MARK_SET: u8 = 0x01;
-/// Bytes before the entries: format, account, floor, compacted count, count.
-const HEADER_BYTES: usize = 1 + ACCOUNT_ID_LEN + 8 + 4 + 2;
-/// Bytes of one entry: key, device id, state, mark, `added_at`.
-const ENTRY_BYTES: usize = DEVICE_AUTH_PUBLIC_KEY_BYTES + 1 + 1 + 1 + 8;
-
-const _: () = assert!(MAX_DEVICE_ENTRIES <= u16::MAX as usize);
 
 /// What the observed set holds for one key.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -134,7 +119,7 @@ impl ObservedSet {
         &self.account_id
     }
 
-    /// How many keys the set holds (at most [`MAX_DEVICE_ENTRIES`]).
+    /// How many keys the set holds (at most `MAX_DEVICE_ENTRIES`).
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -244,8 +229,8 @@ impl ObservedSet {
     /// an empty start, and the store writes nothing then).
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(HEADER_BYTES + self.entries.len() * ENTRY_BYTES);
-        bytes.push(FORMAT);
+        let mut bytes = Vec::with_capacity(SET_HEADER_BYTES + self.entries.len() * ENTRY_BYTES);
+        bytes.push(SET_FORMAT);
         bytes.extend_from_slice(self.account_id.as_bytes());
         bytes.extend_from_slice(&self.checkpoint.floor.to_be_bytes());
         bytes.extend_from_slice(&self.checkpoint.compacted_count.to_be_bytes());
@@ -280,7 +265,8 @@ impl ObservedSet {
     }
 
     /// Reads a stored set of `account_id` back, with every check of the
-    /// module documentation, and attaches the version the `ObservationFull`
+    /// module documentation (the layout first, `raw.rs`, then each key for
+    /// canonical form, once), and attaches the version the `ObservationFull`
     /// notice stores (`None` when there is no such notice).
     ///
     /// # Errors
@@ -298,80 +284,21 @@ impl ObservedSet {
         account_id: &AccountId,
         observation_full_version: Option<u64>,
     ) -> Result<Self, ObservationError> {
-        let invalid = |_| ObservationError::InvalidObservedSet;
-        let (header, body) = bytes
-            .split_at_checked(HEADER_BYTES)
-            .ok_or(ObservationError::InvalidObservedSet)?;
-        let (format, header) = header.split_at(1);
-        let (stored_account, header) = header.split_at(ACCOUNT_ID_LEN);
-        let (floor, header) = header.split_at(8);
-        let (compacted_count, count) = header.split_at(4);
-        let checkpoint = Checkpoint::stored(
-            u64::from_be_bytes(floor.try_into().map_err(invalid)?),
-            u32::from_be_bytes(compacted_count.try_into().map_err(invalid)?),
-        )
-        .ok_or(ObservationError::InvalidObservedSet)?;
-        let count = usize::from(u16::from_be_bytes(count.try_into().map_err(invalid)?));
-        if format != [FORMAT]
-            || stored_account != account_id.as_bytes()
-            || !(1..=MAX_DEVICE_ENTRIES).contains(&count)
-            || (observation_full_version.is_some() && count != MAX_DEVICE_ENTRIES)
-        {
-            return Err(ObservationError::InvalidObservedSet);
-        }
-        let (body, own_ids) = body
-            .split_at_checked(count * ENTRY_BYTES)
-            .ok_or(ObservationError::InvalidObservedSet)?;
-        let mut entries = BTreeMap::new();
-        let mut marks = Marks {
-            keys: BTreeSet::new(),
-            own_key_ids: own_key_ids_from(own_ids)?,
-        };
-        for chunk in body.as_chunks::<ENTRY_BYTES>().0 {
-            let (entry, marked) = entry_from_chunk(chunk)?;
-            let key_bytes = entry.key.serialize();
-            if entries
-                .last_key_value()
-                .is_some_and(|(previous, _)| *previous >= key_bytes)
-            {
-                return Err(ObservationError::InvalidObservedSet);
-            }
-            if marked {
-                marks.keys.insert(key_bytes);
-            }
-            entries.insert(key_bytes, entry);
-        }
+        let raw = RawSet::parse(bytes, account_id, observation_full_version)?;
+        let entries = raw
+            .entries
+            .iter()
+            .map(|(key_bytes, record)| Entry::from_record(record).map(|entry| (*key_bytes, entry)))
+            .collect::<Result<_, _>>()
+            .map_err(|_| ObservationError::InvalidObservedSet)?;
         Ok(Self::from_parts(
             *account_id,
             entries,
-            marks,
-            checkpoint,
+            raw.marks,
+            raw.checkpoint,
             observation_full_version,
         ))
     }
-}
-
-/// The own key's id set: a count, then that many ids in `1..=127`, strictly
-/// ascending, and nothing after them.
-fn own_key_ids_from(bytes: &[u8]) -> Result<BTreeSet<DeviceId>, ObservationError> {
-    let (count, ids) = bytes
-        .split_first()
-        .ok_or(ObservationError::InvalidObservedSet)?;
-    if *count > MAX_DEVICE_ID || ids.len() != usize::from(*count) {
-        return Err(ObservationError::InvalidObservedSet);
-    }
-    let mut own_key_ids = BTreeSet::new();
-    for id in ids {
-        let device_id = DeviceId::new(*id).map_err(|_| ObservationError::InvalidObservedSet)?;
-        if own_key_ids
-            .last()
-            .is_some_and(|previous| *previous >= device_id)
-        {
-            return Err(ObservationError::InvalidObservedSet);
-        }
-        own_key_ids.insert(device_id);
-    }
-    Ok(own_key_ids)
 }
 
 /// The state of one entry.
@@ -381,37 +308,4 @@ const fn state_of(entry: &Entry) -> ObservedKeyState {
     } else {
         ObservedKeyState::Listed
     }
-}
-
-/// One stored entry and whether its mark is set, with its key in canonical
-/// form (ADR 0001 section 2.9), its id, state and mark in range and an
-/// `added_at` of 1 or more.
-fn entry_from_chunk(chunk: &[u8; ENTRY_BYTES]) -> Result<(Entry, bool), ObservationError> {
-    let (key, rest) = chunk.split_at(DEVICE_AUTH_PUBLIC_KEY_BYTES);
-    let (rest, added_at) = rest.split_at(3);
-    let added_at = u64::from_be_bytes(
-        added_at
-            .try_into()
-            .map_err(|_| ObservationError::InvalidObservedSet)?,
-    );
-    if added_at == 0 {
-        return Err(ObservationError::InvalidObservedSet);
-    }
-    let (device_id, state, marked) = match *rest {
-        [device_id, STATE_LISTED, MARK_UNSET] => (device_id, DeviceState::Listed, false),
-        [device_id, STATE_LISTED, MARK_SET] => (device_id, DeviceState::Listed, true),
-        [device_id, STATE_REVOKED, MARK_UNSET] => (device_id, DeviceState::Revoked, false),
-        [device_id, STATE_REVOKED, MARK_SET] => (device_id, DeviceState::Revoked, true),
-        _ => return Err(ObservationError::InvalidObservedSet),
-    };
-    let record = DeviceEntry {
-        auth_public_key: key
-            .try_into()
-            .map_err(|_| ObservationError::InvalidObservedSet)?,
-        device_id,
-        state,
-        added_at,
-    };
-    let entry = Entry::from_record(&record).map_err(|_| ObservationError::InvalidObservedSet)?;
-    Ok((entry, marked))
 }

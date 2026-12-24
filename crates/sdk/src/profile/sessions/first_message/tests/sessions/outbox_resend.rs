@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The resend of the durable outbox on a messenger over real profiles (ADR 0021 section
-//! 2.6.2): an intro copy no node took stays queued, shows once in the history, goes only to the
-//! custodian it was sealed for, waits between two failed tries, and is sent once. The node is the
+//! 2.6.2): an intro copy no node took stays queued, shows once in the history, waits between two
+//! failed tries, and is sent once. The node is the
 //! mesh double; the keys, sessions and records are real.
 
 use std::{
@@ -176,43 +176,6 @@ async fn a_queued_intro_copy_is_sent_by_the_resend_once_and_ends_as_sent() {
         1,
         "the resend writes no history row"
     );
-}
-
-#[tokio::test]
-async fn an_intro_copy_goes_only_to_the_custodian_it_was_sealed_for() {
-    let clock = StepClock::new();
-    let (alice, bob, node) = scene(true).await;
-    let mesh = node.mesh.clone();
-    let messenger = Messenger::new(node, &alice.profile, clock.clone()).unwrap();
-    let network = SdkNetworkId::from_proto(public());
-    let mut inbox = messenger
-        .publish_inbox(&network, &NodeRoles::choose(&[node_address(1)]).unwrap())
-        .await
-        .unwrap();
-    let sent = messenger
-        .send(&mut inbox, &card_at(&bob, 1), &network, b"to bob")
-        .await
-        .unwrap();
-    assert!(matches!(sent.devices(), [(_, Delivery::Queued)]));
-    let account = SdkAccountId::from_crypto(bob.account_id());
-
-    // The card now names another node only: the copy was sealed with the bundle of node 1.
-    let elsewhere = messenger
-        .resend_queued(&mut inbox, &account, &card_at(&bob, 2), &network)
-        .await
-        .unwrap();
-
-    assert_eq!((elsewhere.sent(), elsewhere.still_queued()), (0, 1));
-    assert!(
-        !mesh.intro_addresses().contains(&node_address(2)),
-        "no intro went to a node the copy was not sealed for"
-    );
-    clock.pass(Duration::from_hours(1));
-    let custodian = messenger
-        .resend_queued(&mut inbox, &account, &card_at(&bob, 1), &network)
-        .await
-        .unwrap();
-    assert_eq!(custodian.sent(), 1, "the custodian takes it");
 }
 
 #[tokio::test]

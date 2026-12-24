@@ -443,6 +443,7 @@ async fn a_new_seal_that_gets_no_ticket_waits_in_its_second_round() {
         Err(IntroSendError::TicketRefused),
         Err(IntroSendError::QueueFull),
         Err(IntroSendError::TicketRefused),
+        Err(IntroSendError::QueueFull),
     ]);
     let card = ContactCard::new_crypto(
         &bob.account_id(),
@@ -455,8 +456,8 @@ async fn a_new_seal_that_gets_no_ticket_waits_in_its_second_round() {
     assert_eq!(counts(&report), (0, 1, 0, 0));
     assert_eq!(
         run.mesh.intro_addresses().split_off(1),
-        [node_address(3), node_address(4), node_address(4)],
-        "each intro node was asked, then the flush of the address tried the queued copy once"
+        [3, 4, 4, 3].map(node_address),
+        "each intro node was asked, then the flush of the address offered the queued copy to each"
     );
     assert_eq!(
         run.core(),
@@ -465,9 +466,9 @@ async fn a_new_seal_that_gets_no_ticket_waits_in_its_second_round() {
     run.pass(Duration::from_hours(1));
     assert_eq!(counts(&run.resend_for(&card).await), (1, 0, 0, 0));
     assert_eq!(
-        run.mesh.intro_addresses().split_off(4),
+        run.mesh.intro_addresses().split_off(5),
         [node_address(4)],
-        "it stayed bound to the last node it was sealed for"
+        "the last node it was sealed for is asked first"
     );
     assert_eq!(run.core(), AWAITING_RESEALED);
 }

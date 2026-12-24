@@ -103,6 +103,7 @@ impl Profile {
             lists_fetched: _,
             intro_answers: _,
             seen_sweep: _,
+            contact_sweep: _,
             reading_nodes: _,
             empty_reads: _,
             history_retention_schedule: _,
@@ -149,8 +150,9 @@ pub(super) fn only_a_creation(names: &[String], drawn_ids: usize) -> bool {
 
 /// Removes the profile of the closed database at `database_path` under `lock`,
 /// its lock, in the order of `KeyFiles::remove_profile`, and releases the lock
-/// after the last removal. The one body of every removal of a profile: of an open
-/// one ([`Profile::remove_files`]) and of a closed one ([`Profile::remove_in`]).
+/// after the last removal. The one body of every removal of a whole profile: of an
+/// open one ([`Profile::remove_files`]) and of a closed one ([`Profile::remove_in`]).
+/// A key file that is alone goes by [`Profile::remove_key_file_alone_in`].
 ///
 /// # Errors
 /// `ProfileError::Store` as `KeyFiles::remove_profile`.

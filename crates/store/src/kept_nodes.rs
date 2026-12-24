@@ -149,14 +149,17 @@ pub fn set_in(
 }
 
 /// Removes the kept nodes of `account_id`, inside `transaction`, whether or not the account holds
-/// a contact. An account with none changes nothing; a row that is not canonical goes too.
+/// a contact, and says whether it had any. An account with none changes nothing; a row that is not
+/// canonical goes too.
 ///
 /// # Errors
 ///
 /// [`StoreError::BackendFault`] and the authentication errors of a row.
-pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
-    RawRecords::delete(transaction, &record_name(account_id))?;
-    Ok(())
+pub fn delete_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<bool, StoreError> {
+    RawRecords::delete(transaction, &record_name(account_id))
 }
 
 /// Stores `row` as the kept nodes of `account_id` with no check, for a test of a damaged row. It

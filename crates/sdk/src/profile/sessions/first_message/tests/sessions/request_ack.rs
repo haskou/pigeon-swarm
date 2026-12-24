@@ -7,7 +7,7 @@
 //! libsignal sessions; the only double is the directory connection.
 
 use pigeon_core::payload::BlobSource;
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::{account::AccountId, work_count};
 use pigeon_store::seen_messages::{Seen, owed_row_name, watermark_row_name};
 
 use super::delivery_ack::fill_the_acknowledgement_share;
@@ -429,4 +429,23 @@ async fn a_damaged_contact_of_a_stranger_is_not_read_and_does_not_stop_the_settl
         "Alice's first text; the stranger's contact is not read"
     );
     assert!(matches!(entry(&bob, &carol, &id(3)), Some(Seen::Owed(_))));
+}
+
+#[tokio::test]
+async fn an_account_that_is_owed_nothing_costs_no_check_of_its_contact() {
+    let (alice, bob) = bob_read_a_request(&[7]).await;
+    let mut carol = party("carol", 3).await;
+    send(&bob, &mut carol, b"hello").await.unwrap();
+    let owed_and_signature_checks = |peer: &Party| {
+        bob.profile.accept_request_for_a_test(&peer.account_id());
+        work_count::reset();
+        let owed = bob.profile.owed_acks(Some(&peer.account_id()));
+        (owed.len(), work_count::take().classical_signature_checks)
+    };
+
+    assert_eq!(owed_and_signature_checks(&carol), (0, 0));
+
+    // Control: the contact of an account that is owed something is read and verified.
+    let (owed, checks) = owed_and_signature_checks(&alice);
+    assert!(owed > 0 && checks > 0, "{owed} owed, {checks} checks");
 }

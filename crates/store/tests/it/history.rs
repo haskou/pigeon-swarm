@@ -12,6 +12,7 @@ mod bound;
 mod conversations;
 mod conversations_cost;
 mod deletion;
+mod page_key_checks;
 mod paging;
 mod retention;
 mod states;

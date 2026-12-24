@@ -24,7 +24,7 @@ use pigeon_store::{own_mailboxes::OwnMailbox, received_grants::ReceivedGrant};
 
 use self::cursor::{Digest, SourceCursor};
 use self::notice::Notices;
-use super::pacing::OutboxPacing;
+use super::pacing::{GrantGiver, GrantedMailbox, OutboxPacing};
 use crate::{
     contact_card::CardNodes,
     device_account::DeviceAccount,
@@ -110,8 +110,8 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// This receiver's place in the sweep state of the profile: the expired seen message ids are
     /// swept once every receiver has caught up (`Profile::sweep_seen_ids`).
     seat: SweepSeat<'profile>,
-    /// The waits of the outbox of the messenger that made this receiver: an
-    /// acknowledgement this receiver queues holds its address back (`ack`).
+    /// The waits and the refused grants of the outbox of the messenger that made this receiver:
+    /// an acknowledgement this receiver queues holds its address back (`ack`).
     pacing: Arc<OutboxPacing>,
     /// The class U node of the own mailbox when the roles are split, else `None`: a `Put`
     /// never goes there (ADR 0021 section 2.13.1, Q3; see [`Receiver::withholds_put_at`]).
@@ -308,10 +308,21 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
                 .is_some_and(|peer_id| CardNodes::peer_id_bytes(class_u) == Some(peer_id))
     }
 
-    /// Whether a `Put` with `grant` is withheld: the grant names a node that
-    /// [`Receiver::withholds_put_at`] withholds.
+    /// Whether a `Put` with `grant` is withheld, so that the grant counts as none: it names a node
+    /// that [`Receiver::withholds_put_at`] withholds, or it was refused in this open
+    /// ([`Receiver::refuse_put_with`]).
     pub(crate) fn withholds_put_with(&self, grant: &ReceivedGrant) -> bool {
-        address_of_node(grant.node()).is_some_and(|address| self.withholds_put_at(&address))
+        self.pacing
+            .is_grant_refused(&GrantGiver::of(grant), &GrantedMailbox::of(grant))
+            || address_of_node(grant.node()).is_some_and(|address| self.withholds_put_at(&address))
+    }
+
+    /// Withholds every `Put` with `grant` until the device that gave it gives another one or the
+    /// profile is opened again (ADR 0021 section 2.6.2, rule 11): its node refused it for good, or
+    /// this device may not dial the address it names. The grants of other devices stay usable.
+    pub(super) fn refuse_put_with(&self, grant: &ReceivedGrant) {
+        self.pacing
+            .refuse_grant(GrantGiver::of(grant), GrantedMailbox::of(grant));
     }
 
     /// This receiver reading the time of its confirms from `clock`.

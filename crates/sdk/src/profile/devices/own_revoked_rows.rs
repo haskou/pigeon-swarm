@@ -12,24 +12,21 @@
 //!   deletes the rows of an observed revocation; with none no transition
 //!   exists, so the keep deletes them here.
 //! - [`sweep_own`]: the start-up sweep of the own account. It covers a restored
-//!   file and a profile of an older build, and is bounded like the contact sweep
-//!   (`revoked_rows::sweep`): when no session row and no grant of the own account
-//!   exists, no list is read at all.
+//!   file and a profile of an older build, and starts from the names of the own rows: when
+//!   no session row and no grant of the own account exists, no list is read at
+//!   all.
 
 use pigeon_crypto::{
-    account::AccountId, device_auth::DeviceAuthPublicKey, session::record::SessionRecordKeyPrefix,
+    account::AccountId, device_auth::DeviceAuthPublicKey, session::record::StoredAddressKey,
 };
 use pigeon_store::{
     database::{Database, Transaction},
-    error::{MailboxError, StoreError},
-    received_grants::{self, SenderAccountId, SenderDeviceAddress},
-    sessions,
+    error::StoreError,
+    received_grants, sessions,
 };
 
 use super::own_records::{PublishedRecords, holder::revoked_own_keys};
-use crate::profile::directory::{
-    address::sender_address, queue_drop::QueueDrop, revoked_rows::delete_rows,
-};
+use crate::profile::directory::{queue_drop::QueueDrop, revoked_rows::delete_rows};
 
 /// Deletes, inside the keep `transaction` of a profile with no anchor, the rows
 /// and grants of every key `new` revokes that the replaced list (`held`) did
@@ -59,119 +56,26 @@ pub(in crate::profile) fn delete_keep_revocations(
 }
 
 /// The start-up sweep for the own account: deletes the session rows and
-/// received grants of every key the own lists hold as revoked
-/// ([`revoked_own_keys`]), in one transaction. Bounded like the contact sweep:
-/// with no row and no grant of the own account no list is read. A list that
-/// cannot be read is skipped; the next open retries.
+/// received grants of every key the own lists hold as revoked, in one
+/// transaction. It starts from the names of the own rows: their key hashes say
+/// which keys hold one, and only a revoked key among them is checked and
+/// deleted ([`revoked_own_keys`]). With no row and no grant of the own account
+/// no list is read. A list that cannot be read is skipped; the next open
+/// retries.
 pub(in crate::profile) fn sweep_own(
     database: &Database,
     own: &AccountId,
     queue: &QueueDrop,
 ) -> Result<(), StoreError> {
-    let held = sessions::held_session_keys(database)?;
-    let grants = own_grant_addresses(database, own)?;
-    if !held.holds_account(own) && grants.as_ref().is_some_and(Vec::is_empty) {
+    let mut held =
+        sessions::session_key_hashes_of(database, &StoredAddressKey::account_part_of(own))?;
+    held.extend(received_grants::sender_key_hashes_of(database, own)?);
+    if held.is_empty() {
         return Ok(());
     }
-    let mut with_rows = Vec::new();
-    for key in revoked_own_keys(database, own) {
-        let has_row = held.holds_key(&SessionRecordKeyPrefix::of(own, &key));
-        let has_grant = match &grants {
-            Some(addresses) => addresses.contains(&sender_address(own, &key)),
-            None => true,
-        };
-        if has_row || has_grant {
-            with_rows.push(key);
-        }
-    }
+    let with_rows = revoked_own_keys(database, own, &held);
     if with_rows.is_empty() {
         return Ok(());
     }
     database.transaction(|transaction| delete_rows(transaction, own, &with_rows, queue))
-}
-
-/// The sender addresses of the received grants that name a device of `own`.
-/// `None` when a grant record has a name that is not canonical: the held grants
-/// cannot be listed, so the sweep assumes every revoked key may hold one and
-/// deletes by range (the sweep only removes, and a range delete of an absent
-/// grant removes nothing).
-fn own_grant_addresses(
-    database: &Database,
-    own: &AccountId,
-) -> Result<Option<Vec<SenderDeviceAddress>>, StoreError> {
-    let own_part = SenderAccountId(*own.as_bytes());
-    let held = match received_grants::held(database) {
-        Ok(held) => held,
-        Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)) => return Ok(None),
-        Err(other) => return Err(other),
-    };
-    Ok(Some(
-        held.into_iter()
-            .map(|(sender, _network)| sender)
-            .filter(|sender| sender.account_part() == own_part)
-            .collect(),
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use pigeon_crypto::mothers;
-    use pigeon_store::received_grants::SenderDeviceKeyHash;
-
-    use super::*;
-    use crate::{linking::test_support::received_write_grant, profile::Profile};
-
-    const PASSWORD: &str = "own grant addresses test password";
-
-    /// A real profile of mother account A in `directory`.
-    fn profile(directory: &tempfile::TempDir) -> Profile {
-        Profile::open_or_create(
-            &directory.path().join("profile.db"),
-            PASSWORD.as_bytes(),
-            mothers::provisioning_a(),
-        )
-        .unwrap()
-    }
-
-    fn address(account: [u8; 32], key_hash: [u8; 32]) -> SenderDeviceAddress {
-        SenderDeviceAddress::from_parts(SenderAccountId(account), SenderDeviceKeyHash(key_hash))
-    }
-
-    #[test]
-    fn the_own_grant_addresses_are_those_whose_account_part_is_the_own_account() {
-        let directory = tempfile::tempdir().unwrap();
-        let profile = profile(&directory);
-        let own = *profile.account_id.as_bytes();
-        let first_own = address(own, [0x11; 32]);
-        let second_own = address(own, [0x22; 32]);
-        // Another account whose device part is the own account bytes: a swap of
-        // the two parts would take it for an own address.
-        let swapped_twin = address([0x33; 32], own);
-        for sender in [&first_own, &second_own, &swapped_twin] {
-            profile
-                .vault
-                .store_received_grant(&profile.database, sender, &received_write_grant(b"public"))
-                .unwrap();
-        }
-
-        let addresses = own_grant_addresses(&profile.database, &profile.account_id).unwrap();
-
-        assert_eq!(addresses, Some(vec![first_own, second_own]));
-    }
-
-    #[test]
-    fn a_grant_name_that_is_not_canonical_leaves_the_own_grant_addresses_unknown() {
-        let directory = tempfile::tempdir().unwrap();
-        let profile = profile(&directory);
-        assert!(
-            profile
-                .database
-                .put_if_absent("grant.v1.not-an-address.7075626c6963", &[0; 135])
-                .unwrap()
-        );
-
-        let addresses = own_grant_addresses(&profile.database, &profile.account_id).unwrap();
-
-        assert_eq!(addresses, None);
-    }
 }

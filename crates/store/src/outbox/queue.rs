@@ -25,7 +25,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_crypto::session::record::StoredAddressKey;
 
-use super::address_rows::{AddressRows, read_address_rows};
+use super::address_rows::read_address_rows;
 use super::copy::QueuedCopy;
 use super::held::{Held, held_copy};
 use super::names::{
@@ -163,24 +163,25 @@ pub fn enqueue_in(
             transition(existing, sealed).map_err(OutboxError::from)?;
         }
     }
-    put_queued(transaction, settings, address, &rows, copy, admission)
+    let sequence = rows.next_sequence()?;
+    put_queued(transaction, settings, address, sequence, copy, admission)
 }
 
 /// The one write of a queued row: the caps of `admission` and the byte cap are checked against
-/// the rows of this transaction, the copy takes the next sequence of `address` (`rows` are its
-/// queued names as read before the caller's own deletes, so the sequence is above every row it
-/// replaces) and is stored under its name.
+/// the rows of this transaction, and the copy is stored under its name at `sequence` of
+/// `address`: the next one for a copy that goes last (read before the caller's own deletes, so it
+/// is above every row the copy replaces), the one of the row it replaces for a copy that keeps the
+/// turn of that row.
 pub(super) fn put_queued(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
     address: &SessionRecordAddress,
-    rows: &AddressRows,
+    sequence: u64,
     copy: &QueuedCopy,
     admission: Admission,
 ) -> Result<(), StoreError> {
     let names = counted_names(transaction)?;
     check_admission(transaction, &names, settings, address, admission)?;
-    let sequence = rows.next_sequence()?;
     let value = copy.encode_at(sequence);
     check_bytes(counted_bytes(transaction)?, value.len(), settings)?;
     RawRecords::put(

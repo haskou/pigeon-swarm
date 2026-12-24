@@ -4,7 +4,9 @@
 //! address and every round due.
 //!
 //! - [`OutboxPacing`]: the wait of each address of the outbox after a failed
-//!   send, and the hold on the first try of an acknowledgement (ADR 0013 row 36).
+//!   send, and the hold on the first try of an acknowledgement (ADR 0013 row 36). It also
+//!   remembers the grant of each contact device that is of no use (ADR 0021 section 2.6.2, rule
+//!   11).
 //! - [`RotationPacing`]: when a pending rotation round is tried again (ADR 0021
 //!   sections 2.3.1 and 2.6.1; ADR 0025 rows W6 and W8). No round waits for the
 //!   next open and no tick asks a node while a round waits: 60 s after a failure,
@@ -25,7 +27,8 @@ use pigeon_core::rotation::rounds::DueRound;
 use pigeon_crypto::{
     account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey, write_grant::GrantNode,
 };
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
+use pigeon_store::received_grants::{ReceivedGrant, SenderDeviceAddress};
 
 use crate::{
     identifiers::{DeviceId, NetworkId as SdkNetworkId},
@@ -40,17 +43,80 @@ struct Backoff {
     due_ms: u64,
 }
 
-/// What the messenger remembers of the addresses it sent to in this open of the profile: only the
-/// backoff, in memory. Nothing is stored, so at every open every address with a copy is due.
+/// Who gave a grant: the contact device, and the network of the grant.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(in crate::messenger) struct GrantGiver {
+    sender: SenderDeviceAddress,
+    network: NetworkId,
+}
+
+impl GrantGiver {
+    pub(in crate::messenger) fn of(grant: &ReceivedGrant) -> Self {
+        Self {
+            sender: grant.sender().clone(),
+            network: grant.network().clone(),
+        }
+    }
+}
+
+/// What a grant names. A giver that names another mailbox, version or node gave another grant.
+#[derive(Clone, PartialEq)]
+pub(in crate::messenger) struct GrantedMailbox {
+    mailbox: MailboxId,
+    version: u64,
+    node: GrantNode,
+}
+
+impl GrantedMailbox {
+    pub(in crate::messenger) fn of(grant: &ReceivedGrant) -> Self {
+        Self {
+            mailbox: *grant.mailbox_id(),
+            version: grant.registration_version(),
+            node: grant.node().clone(),
+        }
+    }
+}
+
+/// What the messenger remembers of the addresses it sent to in this open of the profile: the
+/// backoff and the refused grants, in memory. Nothing is stored, so at every open every address
+/// with a copy is due and every held grant is tried.
 pub(crate) struct OutboxPacing {
     waits: Mutex<HashMap<String, Backoff>>,
+    /// The last refused grant: at most one entry for each contact device and network that gave a
+    /// grant in this open; the entry of a removed device stays until the close and matches no
+    /// other device. The key is who gave the grant and never the mailbox id it names: all the
+    /// contacts of a device hold the same id, so one of them could give it with a wrong key and
+    /// make the good grant of the device count as refused.
+    refused_grants: Mutex<HashMap<GrantGiver, GrantedMailbox>>,
 }
 
 impl OutboxPacing {
     pub(in crate::messenger) fn new() -> Self {
         Self {
             waits: Mutex::new(HashMap::new()),
+            refused_grants: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn refused_grants(&self) -> MutexGuard<'_, HashMap<GrantGiver, GrantedMailbox>> {
+        self.refused_grants
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers that the grant of `mailbox` that `giver` gave is of no use.
+    pub(in crate::messenger) fn refuse_grant(&self, giver: GrantGiver, mailbox: GrantedMailbox) {
+        self.refused_grants().insert(giver, mailbox);
+    }
+
+    /// Whether the grant of `mailbox` is the last one of `giver` that was refused. A refused grant
+    /// of another contact device never counts, also when it names the same mailbox.
+    pub(in crate::messenger) fn is_grant_refused(
+        &self,
+        giver: &GrantGiver,
+        mailbox: &GrantedMailbox,
+    ) -> bool {
+        self.refused_grants().get(giver) == Some(mailbox)
     }
 
     fn waits(&self) -> MutexGuard<'_, HashMap<String, Backoff>> {

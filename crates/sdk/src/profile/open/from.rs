@@ -20,6 +20,7 @@ use pigeon_key_protection::{
     password::password_text,
 };
 use pigeon_store::{
+    contact_device_notices,
     database::Database,
     key_files::{FileSystem, KeyFiles},
     own_device_notices,
@@ -33,7 +34,9 @@ use crate::profile::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
         rotation_schedule::CoreRotationDelay,
     },
-    directory::{contact_device_notices::ContactEventHub, queue_drop::QueueDrop, revoked_rows},
+    directory::{
+        contact_device_notices::ContactEventHub, contact_sweep::ContactSweep, queue_drop::QueueDrop,
+    },
     environment::Environment,
     open::staging::{self, CreatedBy, StagedDevice},
     own_mailbox_reads::EmptyReads,
@@ -126,7 +129,7 @@ impl Profile {
         // After the device state: it proves the root key, so a held set that
         // does not open is a mismatch of ids, not a wrong password.
         mark_held_ids_used(&database, &vault, device.registration_id(), device_id)?;
-        // The sweeps drop queued copies with the defaults of the outbox, which
+        // The sweep drops queued copies with the defaults of the outbox, which
         // a profile holds until a setting is made: the settings only bound the
         // status records the drop leaves.
         let outbox_settings = OutboxSettings::default();
@@ -153,6 +156,7 @@ impl Profile {
             lists_fetched: ListsFetched::default(),
             intro_answers: IntroAnswers::default(),
             seen_sweep: SeenSweep::default(),
+            contact_sweep: ContactSweep::default(),
             reading_nodes: ReadingNodes::default(),
             empty_reads: EmptyReads::default(),
             history_retention_schedule: RetentionSchedule::default(),
@@ -163,11 +167,12 @@ impl Profile {
     }
 }
 
-/// The layout check of the own-device notices, the notices of the contacts
-/// reported at every unlock and the sweeps of revoked rows, from the store
-/// only, before the profile is returned and the key files are cleaned up;
-/// returns the two event hubs. Errors: the store errors of a read or a
-/// sweep.
+/// The layout checks of the own-device notices and of the notices of the
+/// contacts, and the sweep of the rows of revoked own keys, from the store only,
+/// before the profile is returned and the key files are cleaned up; returns the
+/// two event hubs. The rows of the contacts are swept after the open
+/// (`directory/contact_sweep.rs`): their number has no cap. Errors: the store
+/// errors of a read or of the sweep.
 fn read_notices_and_sweep(
     database: &Database,
     account_id: &AccountId,
@@ -179,16 +184,14 @@ fn read_notices_and_sweep(
     // store only (ADR 0027 section 2.4).
     own_device_notices::check_notices_layout(database)?;
     let events = EventHub::new();
-    // The notices of removed contact devices too, from the store only (ADR
-    // 0011 section 2.6, merge list, point 6.6).
-    let contact_events = ContactEventHub::at_unlock(database)?;
-    // The sessions of every key a contact holds as revoked go before the
-    // profile is returned: no send or receive can meet one (ADR 0011 section
-    // 2.6 point 6.5). Still before the key files are cleaned up.
-    revoked_rows::sweep(database, queue_drop)?;
-    // The same for the keys the own lists hold as revoked: a sibling that
-    // was revoked keeps no session and no grant here either (point 6 for an
-    // owner device; the transaction of an observation covers the rest).
+    // The notices of removed contact devices too: a stranger can fill them, and
+    // no key of theirs is checked here. A record of no contact refuses the open.
+    contact_device_notices::check_notices_layout(database)?;
+    let contact_events = ContactEventHub::new();
+    // The sessions and grants of every key the own lists hold as revoked go
+    // before the profile is returned: no send to a sibling and no receive from
+    // one can meet one (ADR 0011 section 2.6 point 6.5; the transaction of an
+    // observation covers the rest).
     own_revoked_rows::sweep_own(database, account_id, queue_drop)?;
     Ok((events, contact_events))
 }

@@ -13,6 +13,11 @@
 //! The key file is the commit of a removal. A removal that stopped before it
 //! leaves the key file, one that stopped after it leaves a locator or the
 //! attempt list with no key file and no database: both are taken up again.
+//!
+//! [`Profile::remove_key_file_alone_in`] is the call for a front end that found a
+//! key file with no database and asked the user about that alone. The user may
+//! put the database back while they answer, so the call decides under the lock
+//! and never removes a database.
 
 use std::{fs, io, path::Path};
 
@@ -52,7 +57,8 @@ impl Profile {
     /// the same as a database that was moved away. A database that was moved or
     /// copied without its key file, its locators and its key-store item can never
     /// be opened after this call. A caller that finds no database file says so when
-    /// it asks.
+    /// it asks, and calls [`Profile::remove_key_file_alone_in`], which never removes
+    /// a database that comes back in the meantime.
     ///
     /// It does not ask what the profile is: a published account goes like any
     /// other. A caller that holds the profile open must not close it to call this:
@@ -97,6 +103,67 @@ impl Profile {
     ) -> Result<ProfileRemoved, ProfileError> {
         remove_closed(database_path, environment.environment(), &PlatformFiles)
     }
+
+    /// Removes a key file that is alone at `database_path`, with no database and no
+    /// staging database, and what belongs to it: the side files of a database, the
+    /// locators and the item in the key store. It is the state that
+    /// [`Profile::stored_in`] calls `KeyFileWithoutDatabase`. A database that was moved
+    /// or copied without its key file can never be opened after this call, and no
+    /// password is asked: the caller asks the user first.
+    ///
+    /// `None` for every other state, with no file changed: nothing there, a profile,
+    /// an unusable key file beside a database, a database alone, a creation that did
+    /// not finish, or a locator or an attempt list alone, which
+    /// [`Profile::remove_in`] finishes.
+    ///
+    /// No database is ever removed. The path is looked at twice, and the look under
+    /// the lock decides, so a database that came back before it keeps its key file. One
+    /// that comes back after that look keeps its bytes, but its key file goes, and so
+    /// does a side file (`-wal`, `-shm`, `-journal`) that comes back with it.
+    ///
+    /// A call that failed or was stopped can be made again. Once the key file is gone
+    /// the answer is `None`, and [`Profile::remove_in`] finishes what is left.
+    ///
+    /// # Errors
+    /// Those of [`Profile::remove_in`] for a key file without a database.
+    /// `ProfileError::AlreadyOpen` while a handle or another process holds the lock,
+    /// with nothing removed. `ProfileError::Store` with `InvalidPath` for a path that
+    /// is a link or no file name, and with `Io` for a name that cannot be read, both
+    /// with nothing removed.
+    pub fn remove_key_file_alone_in(
+        database_path: &Path,
+        environment: &ProfileEnvironment,
+    ) -> Result<Option<ProfileRemoved>, ProfileError> {
+        remove_closed_key_file_alone(database_path, environment.environment(), &PlatformFiles)
+    }
+}
+
+/// [`Profile::remove_key_file_alone_in`] through `files`, so a test can write or
+/// stop between two steps.
+pub(super) fn remove_closed_key_file_alone(
+    database_path: &Path,
+    environment: &Environment,
+    files: &dyn FileSystem,
+) -> Result<Option<ProfileRemoved>, ProfileError> {
+    refuse_a_link(database_path)?;
+    let key_files = KeyFiles::with_kdf_cost(database_path, files, environment.kdf_cost())?;
+    // Before the lock too, so a path with anything else gets no lock file.
+    if !key_files.key_file_is_alone()? {
+        return Ok(None);
+    }
+    let mut lock = take_the_lock(database_path)?.into_profile_lock()?;
+    // Before the clean-up, which may write the attempt list and ask the key store.
+    if !key_files.key_file_is_alone()? {
+        return Ok(None);
+    }
+    let ports = environment.ports();
+    clean_up_under_lock(&key_files, &mut lock, &ports);
+    let removed = ports
+        .os_keychain
+        .remove_key_file_alone(&key_files, &mut lock)?;
+    // Released only now, after the last removal.
+    drop(lock);
+    Ok(removed)
 }
 
 /// [`Profile::remove_in`] through `files`, so a test can stop it at a file.

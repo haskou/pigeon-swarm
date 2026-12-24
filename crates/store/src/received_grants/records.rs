@@ -66,20 +66,21 @@ fn sender_prefix(sender: &SenderDeviceAddress) -> String {
 
 /// The sender and network a grant record name stands for.
 pub(super) fn name_parts(name: &str) -> Result<(SenderDeviceAddress, NetworkId), StoreError> {
-    let rest = name
-        .strip_prefix(GRANT_PREFIX)
-        .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
-    let (address, network) = rest
-        .get(..SenderDeviceAddress::LEN)
-        .zip(rest.get(SenderDeviceAddress::LEN..))
-        .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
-    let network = network
-        .strip_prefix(END_OF_SENDER)
-        .and_then(network_from_hex)
-        .ok_or(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
-    let sender = SenderDeviceAddress::parse(address)
-        .map_err(|_| StoreError::Mailbox(MailboxError::ReceivedGrantMalformed))?;
-    Ok((sender, network))
+    sender_and_network_text(name)
+        .and_then(|(sender, network)| Some((sender, network_from_hex(network)?)))
+        .ok_or_else(malformed)
+}
+
+/// The sender a grant record name stands for and the text of its network, which may be no network:
+/// the range of [`sender_range`] reaches the name all the same.
+pub(super) fn sender_and_network_text(name: &str) -> Option<(SenderDeviceAddress, &str)> {
+    let (address, network) = name
+        .strip_prefix(GRANT_PREFIX)?
+        .split_at_checked(SenderDeviceAddress::LEN)?;
+    Some((
+        SenderDeviceAddress::parse(address).ok()?,
+        network.strip_prefix(END_OF_SENDER)?,
+    ))
 }
 
 /// The value of a grant record.

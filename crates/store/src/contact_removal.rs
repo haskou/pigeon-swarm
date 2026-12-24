@@ -56,6 +56,12 @@ impl<'a> Removal<'a> {
             listed_base_keys,
         }
     }
+
+    /// Whether the removal writes the tombstone of the contact, which is made from its whole
+    /// record.
+    pub(crate) const fn writes_tombstone(&self) -> bool {
+        self.tombstone
+    }
 }
 
 /// Removes every record of `account_id` and writes its tombstone, inside `transaction`; the
@@ -94,7 +100,7 @@ pub(crate) fn remove_account_in(
     now: u64,
     removal: &Removal<'_>,
 ) -> Result<(), StoreError> {
-    if removal.tombstone {
+    if removal.writes_tombstone() {
         contacts::delete_in(transaction, account_id)?;
     } else {
         contacts::delete_without_tombstone_in(transaction, account_id)?;

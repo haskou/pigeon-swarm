@@ -4,6 +4,8 @@
 //! store. The rules that decide are in [`crate::contacts`]; this module only
 //! moves the records between them and the database.
 
+use std::cell::Cell;
+
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::device_list::reload::StoredRevocations;
@@ -313,16 +315,21 @@ impl Profile {
     /// found: the contact is also labelled with `username`, the name of that entry, in the same
     /// write that makes it a correspondent. A refused add stores no label. The label is not an
     /// identity: the account is the one the answers prove. An entry names no node, so the nodes
-    /// kept with the contact are deleted with that write.
+    /// kept with the contact are deleted with that write; the answer says whether there were any.
     pub(crate) fn add_contact_from_entry_answers(
         &self,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
         username: &HandleName,
-    ) -> Result<Accepted, SdkError> {
-        self.add_contact_answered(account_id, answers, Some(username), &|writes, _| {
-            stored_kept_nodes::delete_in(writes, account_id)
-        })
+    ) -> Result<(Accepted, bool), SdkError> {
+        // Read after the commit only: a transaction that rolls back is the error of the add.
+        let removed = Cell::new(false);
+        let accepted =
+            self.add_contact_answered(account_id, answers, Some(username), &|writes, _| {
+                removed.set(stored_kept_nodes::delete_in(writes, account_id)?);
+                Ok(())
+            })?;
+        Ok((accepted, removed.get()))
     }
 
     /// The body of every add: the contact with what the answers taught of it, whose active devices
@@ -343,7 +350,8 @@ impl Profile {
     }
 
     /// The username of the contact `account_id`, read from the contact record with no signature
-    /// check, or `None` for a contact that has none and for an account with no contact.
+    /// check and no check of a device key, or `None` for a contact that has none and for an
+    /// account with no contact.
     ///
     /// # Errors
     /// [`SdkError::Store`] for a record the store cannot read (`ContactMalformed` for a stored
@@ -352,8 +360,7 @@ impl Profile {
         &self,
         account_id: &AccountId,
     ) -> Result<Option<HandleName>, SdkError> {
-        Ok(contacts::load(&self.database, account_id)?
-            .and_then(|record| record.username().cloned()))
+        Ok(contacts::username_of(&self.database, account_id)?)
     }
 
     /// The decision and the store behind every acceptance of records, as

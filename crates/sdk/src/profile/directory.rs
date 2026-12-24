@@ -9,12 +9,14 @@
 //! [`contact_device_notices`] holds the notice of a removed contact device;
 //! `revoked_rows` the deletion of the session rows and received grants of a
 //! revoked key (rows D19 and G11), called by the contact transaction and by the
-//! own-account paths of `devices`; `holder` the one rule of who holds a device
+//! own-account paths of `devices`; `contact_sweep` when the left-over rows of a
+//! contact are swept; `holder` the one rule of who holds a device
 //! id of a contact; `address` the sender address a received grant is stored
 //! under.
 
 pub(crate) mod address;
 pub mod contact_device_notices;
+pub(in crate::profile) mod contact_sweep;
 pub(super) mod correspondents;
 pub(super) mod grantees;
 pub(in crate::profile) mod holder;

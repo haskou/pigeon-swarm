@@ -5,7 +5,8 @@
 //! acknowledgement-only copy, then holds the address of that copy back by the
 //! jittered first delay of the outbox (ADR 0013 row 36), so the drain of the
 //! messenger does not send it at the moment the text was read. No acknowledgement is queued
-//! while the grant of the sender names a node that is withheld.
+//! while the grant of the sender is withheld: it names the own class U node of split roles, or it
+//! was refused in this open of the profile (ADR 0021 section 2.6.2, rule 11).
 
 use pigeon_crypto::account::AccountId;
 
@@ -42,8 +43,9 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// connection nothing is acknowledged, as an answer is not sent then.
     pub(super) async fn queue_ack(&mut self, due: AckDue) {
         // A grant that names the own class U node of split roles is no grant for a `Put`
-        // (ADR 0021 sections 2.13.1, Q3, and 2.16.1, item 1): no copy is queued that could
-        // never go, and the acknowledgement stays owed like one with no grant.
+        // (ADR 0021 sections 2.13.1, Q3, and 2.16.1, item 1), and neither is one that was refused
+        // in this open (section 2.6.2, rule 11): no copy is queued that could never go, and the
+        // acknowledgement stays owed like one with no grant.
         let withheld = matches!(
             self.profile.held_grant(due.sender(), self.mailbox.network()),
             Ok(Some(grant)) if self.withholds_put_with(&grant)

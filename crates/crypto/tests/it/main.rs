@@ -105,6 +105,8 @@ mod public_surface_proofs;
 mod public_surface_session_record_key_prefix;
 mod r3_decision;
 mod r3_version;
+mod raw_observation;
+mod raw_reload_state;
 mod safety_number_vectors;
 mod seed_typed_input;
 mod session;

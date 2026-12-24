@@ -31,8 +31,7 @@ use crate::port::chat::{AccountKey, ChatEvent, Delivery, NotDeliveredWhy, Rest, 
 
 /// Whether the copy was dropped because its device is no longer one of the
 /// contact. `proven` says that this device still belongs to its own account:
-/// the library drops every open copy as revoked when it does not, and then the
-/// reason says nothing about the contact.
+/// when it does not, a revoked copy counts as a lost one.
 const fn left_out(copy: CopyOfRow, proven: bool) -> bool {
     match copy {
         CopyOfRow::State(DeliveryState::Dropped(DroppedReason::DeviceNotActive)) => true,
@@ -88,7 +87,9 @@ pub(super) fn fold(devices: usize, copies: &[CopyOfRow], proven: bool) -> Delive
             continue;
         }
         let why = match copy {
-            CopyOfRow::Gone => {
+            // Nobody can say of either whether a node had it.
+            CopyOfRow::Gone
+            | CopyOfRow::State(DeliveryState::Dropped(DroppedReason::OwnDeviceRemovedQueued)) => {
                 gone = true;
                 continue;
             }
@@ -119,11 +120,16 @@ pub(super) fn fold(devices: usize, copies: &[CopyOfRow], proven: bool) -> Delive
             CopyOfRow::State(DeliveryState::Dropped(DroppedReason::HistoryGone)) => {
                 Some(NotDeliveredWhy::HistoryGone)
             }
-            // No words: the first says no more than the line itself, and the
-            // others would tell about the devices of the contact.
+            // No words: the first and the last say no more than the line
+            // itself, and the others would tell about the devices of the
+            // contact.
             CopyOfRow::State(
                 DeliveryState::Failed(FailedReason::Unreachable)
-                | DeliveryState::Dropped(DroppedReason::Revoked | DroppedReason::DeviceNotActive),
+                | DeliveryState::Dropped(
+                    DroppedReason::Revoked
+                    | DroppedReason::DeviceNotActive
+                    | DroppedReason::OwnDeviceRemovedUnsent,
+                ),
             ) => None,
         };
         lost = lost.and(why);

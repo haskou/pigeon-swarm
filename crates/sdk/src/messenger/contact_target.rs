@@ -5,8 +5,9 @@
 //!
 //! The target names the nodes kept with the contact, the ones of its card that the add kept,
 //! or, for a contact with none, the directory node of this device: never both, and always as intro
-//! nodes. A node that is not the custodian of the contact's devices refuses an intro blob for good,
-//! which ends the copy, so a target never adds the own node to the kept ones. The node of a contact's
+//! nodes. A node that is not the custodian of the contact's devices gives no ticket for them. That
+//! is "not now" and no refusal for good (ADR 0021 section 2.6.2, rule 9), so a copy that no node of
+//! the target serves waits, and ends at its age limit. The node of a contact's
 //! mailbox is the one its held grant names (ADR 0021 section 2.16.1), so a send to this target is a
 //! `Put` at that node when a grant is held and goes through the intro queue otherwise; the nodes of
 //! the target are never sent the mailbox id (ADR 0021 section 2.13).

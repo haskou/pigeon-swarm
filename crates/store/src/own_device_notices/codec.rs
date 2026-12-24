@@ -66,14 +66,6 @@ impl Notices {
         self.stored.iter_mut().find(|stored| is_aggregate(stored))
     }
 
-    /// The version the single `ObservationFull` record stores, if it exists.
-    pub(super) fn observation_full_version(&self) -> Option<u64> {
-        self.stored
-            .iter()
-            .find(|stored| stored.notice.kind() == OwnDeviceNoticeKind::ObservationFull)
-            .map(|stored| stored.list_version)
-    }
-
     pub(super) fn encode(&self) -> Vec<u8> {
         let mut out = RecordWriter::new(FORMAT);
         out.put_u64(self.next_notice_id);

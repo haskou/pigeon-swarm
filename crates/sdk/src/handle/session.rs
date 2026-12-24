@@ -6,6 +6,7 @@
 //! 2.8.4), one database connection, and `&mut` receivers. The fields drop in declaration order,
 //! which is the order the claims need: receivers, re-check, the messenger of the caller.
 
+use pigeon_platform::error_chain::chain_text;
 use tokio::sync::mpsc;
 
 use super::{
@@ -66,6 +67,8 @@ where
     conversations: Revisions<Order>,
     /// The number of this owner thread: the first half of the id of an own-device change.
     owner: u64,
+    /// Whether contacts may be left whose rows of revoked keys this open did not sweep yet.
+    contacts_to_sweep: bool,
 }
 
 impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
@@ -101,6 +104,7 @@ where
             to_send: Revisions::new(owner),
             conversations: Revisions::new(owner),
             owner,
+            contacts_to_sweep: true,
         }
     }
 
@@ -122,7 +126,8 @@ where
     /// The next command, or `None` at shutdown and once a deletion was allowed. The shutdown comes
     /// first in the order of the branches and a request to delete the profile before the queue, so
     /// a queued command never starts once either was seen. What callers left unread comes before
-    /// the next command, so a call that read its answer has said so before its next call runs.
+    /// the next command, so a call that read its answer has said so before its next call runs. With
+    /// nothing to do, the rows that revoked keys of contacts left are swept, one contact at a time.
     async fn next_command(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
@@ -136,9 +141,19 @@ where
                 request = self.interrupts.deletions.asked() => self.interrupts.decide(request),
                 Some(told) = returned.recv() => self.take_back(told),
                 command = commands.recv() => return command,
+                () = tokio::task::yield_now(), if self.contacts_to_sweep => self.sweep_one_contact(),
             }
         }
         None
+    }
+
+    /// Sweeps one contact more. A failure ends the idle sweep of this thread and nothing else: each
+    /// use of a stored row sweeps before it and gives the failure to its caller.
+    fn sweep_one_contact(&mut self) {
+        self.contacts_to_sweep = self.profile.sweep_next_contact().unwrap_or_else(|error| {
+            tracing::warn!(error = %chain_text(&error), "the rows of revoked keys were not swept");
+            false
+        });
     }
 
     /// Runs one command and gives its answer.

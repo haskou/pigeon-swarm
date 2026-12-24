@@ -28,7 +28,7 @@ use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
 use crate::history::charge::{Usage, row_charge};
 
 /// The most message requests a profile holds. Derivation (ADR 0028 section 2.10): a worst request
-/// stores 510 556 bytes and adds 2.0 ms to the open. At the default caps 128 requests gave open
+/// stores 473 267 bytes and adds 2.0 ms to the open. At the default caps 128 requests gave open
 /// 977 ms and sum 1 172 ms (over 1 000), 64 gave 746 and 910; 1 024, 512 and 256 were predicted
 /// at 2 667, 1 643 and 1 131 ms of open and skipped. At the range maximum 64 gave 862 and 1 095
 /// ms, falling to 764 and 945 as the outbox maxima were lowered ("Lowered maximum" there).

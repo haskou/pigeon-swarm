@@ -20,6 +20,7 @@ impl Profile {
         &self,
         address: &SessionRecordAddress,
     ) -> Result<Vec<AwaitingRecord>, SdkError> {
+        self.sweep_contact_of(address)?;
         Ok(outbox::awaiting_of_address(&self.database, address)?.records)
     }
 
@@ -32,6 +33,7 @@ impl Profile {
         account: &AccountId,
         kept: &[SessionRecordAddress],
     ) -> Result<usize, SdkError> {
+        self.sweep_contact(account)?;
         let settings = self.outbox_settings();
         let now = self.stamp_seconds();
         Ok(self.database.transaction(|transaction| {
@@ -50,6 +52,7 @@ impl Profile {
     /// one read that picks the reason of a copy no acknowledgement answered. Names only, no key
     /// opened. An error is never "no grant".
     pub(crate) fn holds_grant_of_account(&self, account: &AccountId) -> Result<bool, SdkError> {
+        self.sweep_contact(account)?;
         let sender = SenderAccountId(*account.as_bytes());
         Ok(received_grants::holds_any_of_account(
             &self.database,

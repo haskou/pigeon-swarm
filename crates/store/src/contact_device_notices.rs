@@ -21,7 +21,7 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
 
-use self::codec::{Aggregate, Entry, Notices};
+use self::codec::{Aggregate, Entry, Notices, RawNotices};
 use crate::contacts::{self, ContactRecord, MAX_REVOKED_KEYS, RevokedKey};
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
@@ -273,10 +273,41 @@ fn fold_unheld(notices: &mut Notices, record: &ContactRecord, raised_at: u64) ->
     true
 }
 
+/// Refuses a notices record whose layout is not canonical and one that belongs
+/// to no stored contact, and checks no device key: what the open of a profile
+/// reads of the notices (ADR 0028 section 2.10). The contact row is looked for
+/// by its name alone, so what that row holds is not judged here. No record at
+/// all is fine.
+///
+/// # Errors
+///
+/// [`ContactError::ContactDeviceNoticesMalformed`]; [`StoreError::BackendFault`].
+pub fn check_notices_layout(database: &Database) -> Result<(), StoreError> {
+    let names = database.names_with_prefix(NAME_PREFIX)?;
+    if names.is_empty() {
+        return Ok(());
+    }
+    let contacts = contacts::stored_account_hexes(database)?;
+    for name in names {
+        let Some(record) = database.get(&name)? else {
+            continue;
+        };
+        RawNotices::parse(&record)?;
+        let account_hex = name.strip_prefix(NAME_PREFIX).unwrap_or_default();
+        if !contacts.contains(account_hex) {
+            return Err(StoreError::Contact(
+                ContactError::ContactDeviceNoticesMalformed,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every pending notice of every contact, in ascending order of the contact's
-/// account digits and then of the key: what the SDK reports at every unlock,
-/// before any network request. The notices of a contact whose record is not
-/// canonical are left out (see `attributed_account`).
+/// account digits and then of the key: what the SDK lists on request, before
+/// any network request. Each key it returns is checked. The notices of a
+/// contact whose record is not canonical are left out (see
+/// `attributed_account`).
 ///
 /// # Errors
 ///
@@ -311,9 +342,9 @@ pub fn pending(database: &Database) -> Result<ContactNotices, StoreError> {
 /// What `pending` does with the contact of a notices record. A contact that is
 /// not stored leaves a record that belongs to nobody, which is local corruption
 /// of the notices. A contact record that is not canonical is skipped: the
-/// notices wait, and the contact's own refusal comes when it is read, as with
-/// the sweep at open (a corrupt contact must not stop a profile from opening). A
-/// failure of the database stays what it is.
+/// notices wait, and the contact's own refusal comes when it is read (a corrupt
+/// contact must not hide the notices of the others). A failure of the database
+/// stays what it is.
 fn attributed_account(
     contact: Result<Option<AccountId>, StoreError>,
 ) -> Result<Option<AccountId>, StoreError> {

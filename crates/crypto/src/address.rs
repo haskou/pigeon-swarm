@@ -16,6 +16,8 @@
 //! An address never decides trust (`pigeon_keys::store`), and stays out of the
 //! message MAC. Notes: ADR 0011 section 2.6.8, `address.rs`.
 
+use std::collections::BTreeSet;
+
 use sha2::{Digest, Sha256};
 
 use crate::account::{ACCOUNT_ID_LEN, AccountId};
@@ -25,6 +27,7 @@ use crate::error::{CryptoError, keys_error};
 use crate::hex;
 use crate::identity_records::linking_bundle::temporary_id::LinkingTemporaryId;
 use pigeon_keys::session_store::{NAME_SEPARATOR, SignalAddress};
+use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
 
 /// Hash prefix of the device part of a [`device_address`] name: 24 ASCII
 /// bytes, no NUL, no length prefix (ADR 0001 section 2.3 [A4], A13; ADR 0011
@@ -63,13 +66,32 @@ fn account_only_address(
 /// [`device_address`] name (ADR 0011 section 2.6, S2) and the
 /// `sender_device_key_hash` of a provisioning entry (ADR 0025 section 2.8.2).
 ///
-/// The one place this hash is computed. It takes only a
+/// The one way this hash leaves this file. It takes only a
 /// [`DeviceAuthPublicKey`], which exists only after the canonical-form check
 /// of ADR 0001 section 2.9 (`DeviceAuthPublicKey::from_serialized`, or the
 /// validated public half of a `DeviceAuthKey`), so one device key has one
-/// hash: a second encoding of the same point never reaches the hasher.
+/// hash: a second encoding of the same point never gets one.
 pub(crate) fn device_key_hash(device_key: &DeviceAuthPublicKey) -> [u8; DEVICE_ADDRESS_HASH_LEN] {
-    let device_key_bytes = device_key.serialize();
+    hash_of_key_bytes(&device_key.serialize())
+}
+
+/// Whether the hash of `key`, the bytes of a stored device key that no
+/// canonical-form check has passed, is one of `held`, the hashes that session
+/// names hold (ADR 0011 section 2.6.8, `address.rs`). A filter only: the hash
+/// is never stored, returned, shown or signed, and the caller checks the
+/// canonical form of a hit before it uses the key. The names are written from
+/// canonical keys, so another encoding of a held key is no hit.
+pub(crate) fn is_hash_of_unchecked_key_in(
+    key: &[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES],
+    held: &BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>,
+) -> bool {
+    held.contains(&hash_of_key_bytes(key))
+}
+
+/// The hasher body of [`device_key_hash`] and [`is_hash_of_unchecked_key_in`].
+fn hash_of_key_bytes(
+    device_key_bytes: &[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES],
+) -> [u8; DEVICE_ADDRESS_HASH_LEN] {
     #[cfg(feature = "test-support")]
     crate::work_count::record_hashed_bytes(DEVICE_ADDRESS_PREFIX.len() + device_key_bytes.len());
     let mut hasher = Sha256::new();
@@ -270,11 +292,30 @@ mod tests {
         assert_ne!(hex::encode(&raw_hash), DEVICE_ADDRESS_KAT);
     }
 
-    /// The only input the hash takes is the validated key type: no byte slice
-    /// reaches the hasher without the canonical-form check.
+    /// The only input of a hash that leaves this file is the validated key
+    /// type; the bytes of a key that was not checked give a yes or a no.
     const _: fn(&DeviceAuthPublicKey) -> [u8; DEVICE_ADDRESS_HASH_LEN] = device_key_hash;
     const _: fn(&DeviceAuthPublicKey) -> [u8; DEVICE_ADDRESS_HASH_LEN] =
         DeviceAuthPublicKey::device_address_hash;
+    const _: fn(
+        &[u8; DEVICE_AUTH_PUBLIC_KEY_BYTES],
+        &BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>,
+    ) -> bool = is_hash_of_unchecked_key_in;
+
+    #[test]
+    fn only_the_bytes_of_the_held_key_itself_are_in_the_held_hashes() {
+        let held = BTreeSet::from([device_key_hash(&device_key())]);
+        let canonical = device_key().serialize();
+        assert!(is_hash_of_unchecked_key_in(&canonical, &held));
+        assert!(!is_hash_of_unchecked_key_in(&canonical, &BTreeSet::new()));
+        assert!(!is_hash_of_unchecked_key_in(
+            &vector_1_key().serialize(),
+            &held
+        ));
+        let mut second_encoding = canonical;
+        second_encoding[32] |= 0x80;
+        assert!(!is_hash_of_unchecked_key_in(&second_encoding, &held));
+    }
 
     #[test]
     fn two_keys_under_one_device_id_have_two_addresses() {

@@ -14,6 +14,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod checkpoint;
+mod key_checks;
 mod malformed;
 mod pins;
 mod readd;
@@ -21,7 +22,7 @@ mod removal;
 mod replacement;
 mod revoked_keys;
 mod stored_account_ids;
-mod support;
+pub(crate) mod support;
 mod username;
 
 /// The lookup of one held contact by the account bytes a card claims.

@@ -7,7 +7,7 @@ use pigeon_core::outbox::state::{CopyKind, Round};
 
 const ID: MessageId = MessageId::from_bytes([0x22; 16]);
 
-const STATES: [(DeliveryState, u8, u8); 11] = [
+const STATES: [(DeliveryState, u8, u8); 13] = [
     (DeliveryState::Sent, 0x02, 0),
     (DeliveryState::Acknowledged, 0x05, 0),
     (DeliveryState::Failed(FailureReason::Expired), 0x03, 1),
@@ -23,6 +23,16 @@ const STATES: [(DeliveryState, u8, u8); 11] = [
     (DeliveryState::Dropped(DropReason::DeviceNotActive), 0x04, 3),
     (DeliveryState::Dropped(DropReason::ContactGone), 0x04, 4),
     (DeliveryState::Dropped(DropReason::HistoryGone), 0x04, 5),
+    (
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent),
+        0x04,
+        6,
+    ),
+    (
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued),
+        0x04,
+        7,
+    ),
 ];
 
 #[test]
@@ -85,7 +95,7 @@ fn every_value_that_is_not_exactly_a_record_reads_as_none() {
     for (state, reasons) in [
         (0x02_u8, 1..=255_u8),
         (0x03, 6..=255),
-        (0x04, 6..=255),
+        (0x04, 8..=255),
         (0x05, 1..=255),
     ] {
         for reason in reasons.step_by(37).chain([255]) {
@@ -121,7 +131,7 @@ fn the_pairs_just_outside_the_closed_sets_are_refused() {
         (0x03, 0),
         (0x03, 6),
         (0x04, 0),
-        (0x04, 6),
+        (0x04, 8),
         (0x01, 0),
         (0x05, 1),
         (0x06, 0),
@@ -135,6 +145,8 @@ fn the_pairs_just_outside_the_closed_sets_are_refused() {
     assert!(read(0x03, 5).is_some());
     assert!(read(0x04, 4).is_some());
     assert!(read(0x04, 5).is_some());
+    assert!(read(0x04, 6).is_some());
+    assert!(read(0x04, 7).is_some());
     assert!(read(0x05, 0).is_some());
 }
 

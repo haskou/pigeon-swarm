@@ -41,7 +41,7 @@ impl Profile {
         account_id: &AccountId,
         kept: &VerifiedDeviceList,
     ) -> Result<Option<ObservedTransition>, SdkError> {
-        let anchor = own_device_notices::load_own_anchor_in(transaction, account_id)
+        let (_, anchor) = own_device_notices::load_observation_in(transaction, account_id)
             .map_err(own_store_error)?;
         if anchor.is_some() {
             return Ok(None);

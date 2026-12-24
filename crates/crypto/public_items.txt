@@ -1136,6 +1136,10 @@ fn identity_records::device_list::observation::observed_set::ObservedSet::revoke
 fn identity_records::device_list::observation::observed_set::ObservedSet::revokes(&self,key:&DeviceAuthPublicKey,added_at:u64)->bool
 fn identity_records::device_list::observation::observed_set::ObservedSet::status(&self,key:&DeviceAuthPublicKey)->Option<(DeviceId,ObservedKeyState)>
 fn identity_records::device_list::observation::observed_set::ObservedSet::to_bytes(&self)->Vec<u8>
+fn identity_records::device_list::observation::raw::RawObservation::from_rows(set:&[u8],anchor:&[u8],account_id:&AccountId,observation_full_version:Option<u64>)->Result<Self,ObservationError>
+fn identity_records::device_list::observation::raw::RawObservation::is_revoked(&self,key:&DeviceAuthPublicKey)->bool
+fn identity_records::device_list::observation::raw::RawObservation::revoked_in(&self,held:&BTreeSet<[u8;DEVICE_ADDRESS_HASH_LEN]>)->Vec<DeviceAuthPublicKey>
+fn identity_records::device_list::observation::raw::RawObservation::revokes(&self,key:&DeviceAuthPublicKey,added_at:u64)->bool
 fn identity_records::device_list::observation::transition::ObservedTransition::account_creation(first:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::activation(provisioning:&VerifiedDeviceList,activation:&VerifiedDeviceList,own_key:&DeviceAuthPublicKey)->Result<Self,ObservationError>
 fn identity_records::device_list::observation::transition::ObservedTransition::changes_nothing(&self)->bool
@@ -1157,6 +1161,9 @@ fn identity_records::device_list::reload::VerifiedDeviceList::admits_no_more_tha
 fn identity_records::device_list::reload::VerifiedDeviceList::held_entry_count(&self)->usize
 fn identity_records::device_list::reload::VerifiedDeviceList::reload_pairs(&self,newest:&Self)->Result<ReloadPairs,RecordError>
 fn identity_records::device_list::reload::VerifiedDeviceList::reload_state(&self,newest:&Self)->Result<StoredReloadState,RecordError>
+fn identity_records::device_list::reload::raw::RawReloadState::checked(self,account_id:&AccountId)->Result<StoredReloadState,RecordError>
+fn identity_records::device_list::reload::raw::RawReloadState::from_rows(revoked:Vec<RawPair>,guard:Option<(Vec<RawPair>,Vec<RawPair>)>,floor:u64,compacted_count:u32,added_at:&[(KeyBytes,u64)],_charter:&StoreCharter)->Result<Self,RecordError>
+fn identity_records::device_list::reload::raw::RawReloadState::revoked_in(&self,held:&BTreeSet<[u8;DEVICE_ADDRESS_HASH_LEN]>)->Vec<DeviceAuthPublicKey>
 fn identity_records::device_list::statuses::DeviceSet::statuses(&self)->Vec<(DeviceAuthPublicKey,DeviceStatus)>
 fn identity_records::fetched::FetchedAnswers::from_node(account_id:&AccountId,fetched:Vec<FetchedDeviceList>,asked:AskedNodes,_charter:&DirectoryCharter)->Result<Self,RecordError>
 fn identity_records::fetched::FetchedDeviceList::bytes(&self)->&[u8]
@@ -1436,6 +1443,7 @@ fn session::record::SessionRecordKeyPrefix::as_str(&self)->&str
 fn session::record::SessionRecordKeyPrefix::of(account:&AccountId,device_key:&DeviceAuthPublicKey)->Self
 fn session::record::StoredAddressKey<'_>::account_part_of(account:&AccountId)->String
 fn session::record::StoredAddressKey<'address>::account_part(&self)->&'address str in impl<'address>
+fn session::record::StoredAddressKey<'address>::key_hash_part(&self)->&'address str in impl<'address>
 fn session::record::StoredAddressKey<'address>::parse(address:&'address str)->Option<Self> in impl<'address>
 fn session::record::StoredRowReader<'_>::record(self,bytes:Zeroizing<Vec<u8>>)->ExportedSessionRecord
 fn session::send_ready::SendReadyConfirmation::decide(fetched:&FetchedDeviceList,held:&VerifiedDeviceList,held_bytes:&[u8],state:&StoredReloadState,keys:&AccountKeys,record:&SessionPeer)->Result<R3Outcome,RecordError>
@@ -1568,8 +1576,10 @@ mod identity_records::device_list::observation::error
 mod identity_records::device_list::observation::intended
 mod identity_records::device_list::observation::notice
 mod identity_records::device_list::observation::observed_set
+mod identity_records::device_list::observation::raw
 mod identity_records::device_list::observation::transition
 mod identity_records::device_list::reload
+mod identity_records::device_list::reload::raw
 mod identity_records::device_list::statuses
 mod identity_records::fetched
 mod identity_records::handle_entry
@@ -1690,11 +1700,13 @@ struct identity_records::device_list::observation::intended::KeptDeviceList
 struct identity_records::device_list::observation::intended::ListIntent
 struct identity_records::device_list::observation::notice::OwnDeviceNotice
 struct identity_records::device_list::observation::observed_set::ObservedSet
+struct identity_records::device_list::observation::raw::RawObservation
 struct identity_records::device_list::observation::transition::ObservedTransition
 struct identity_records::device_list::reload::ReloadPairs
 struct identity_records::device_list::reload::StoredCheckpoint
 struct identity_records::device_list::reload::StoredReloadState
 struct identity_records::device_list::reload::StoredRevocations
+struct identity_records::device_list::reload::raw::RawReloadState
 struct identity_records::fetched::FetchedAnswers
 struct identity_records::fetched::FetchedDeviceList
 struct identity_records::handle_entry::HandleEntryContext

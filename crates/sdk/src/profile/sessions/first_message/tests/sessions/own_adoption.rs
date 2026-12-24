@@ -112,8 +112,9 @@ pub(super) fn held_list(party: &Party) -> Vec<u8> {
 
 /// What the observed set of `party` shows for `key`.
 pub(super) fn observed_state(party: &Party, key: &DeviceAuthPublicKey) -> Option<ObservedKeyState> {
-    own_device_notices::load_observed_set(&party.profile.database, &party.account_id())
+    own_device_notices::load_observation(&party.profile.database, &party.account_id())
         .unwrap()
+        .0
         .status(key)
         .map(|(_, state)| state)
 }

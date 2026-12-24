@@ -14,6 +14,7 @@ use std::{
 };
 
 use pigeon_crypto::clock::timeout;
+use pigeon_crypto::work_count;
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
@@ -28,7 +29,9 @@ use pigeon_store::{
 };
 
 use super::{
-    super::{BOB_SEED, Disk, PUBLIC, Person, alice, fixture::device, revoked},
+    super::{
+        BOB_SEED, Disk, OWNER_SEED, PASSWORD, PUBLIC, Person, alice, fixture::device, revoked,
+    },
     Story,
     key_set::revoking_many_keys,
 };
@@ -36,7 +39,7 @@ use crate::{
     ContactDeviceEvent, ContactDeviceEvents, ContactDeviceNotice,
     contacts::StoredContact,
     error::{SdkError, StoreCause},
-    profile::{Profile, directory::revoked_rows::newly_revoked},
+    profile::{Profile, ProfileError, directory::revoked_rows::newly_revoked_entries},
 };
 
 /// The name prefix of the notices records, pinned here so a rename is a visible
@@ -278,7 +281,7 @@ fn the_first_sight_of_a_contact_whose_list_revokes_a_key_raises_no_notice() {
 // D5, D6
 
 #[test]
-fn a_notice_raised_before_a_restart_is_pending_and_is_the_first_event_of_the_next_unlock() {
+fn a_notice_raised_before_a_restart_is_still_pending_and_is_no_event_of_the_next_unlock() {
     let (disk, profile) = Disk::new();
     let story = Story::new();
     story.accept(&profile, &story.listing_v6).unwrap();
@@ -290,31 +293,12 @@ fn a_notice_raised_before_a_restart_is_pending_and_is_the_first_event_of_the_nex
     let reopened = disk.open();
     let mut events = events_of(&reopened);
 
-    assert_eq!(
-        events.try_next(),
-        Some(ContactDeviceEvent::PendingContactDeviceNotices {
-            notices: vec![notice.clone()],
-            removed: Vec::new(),
-        })
-    );
-    assert!(events.try_next().is_none());
+    assert!(events.try_next().is_none(), "the open fills no stream");
     assert!(reopened.contact_device_events().is_none());
     assert_eq!(
         reopened.pending_contact_device_notices().unwrap(),
         vec![notice]
     );
-}
-
-#[test]
-fn a_profile_with_no_notice_queues_no_pending_event_at_unlock() {
-    let (disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    drop(profile);
-
-    let reopened = disk.open();
-
-    assert!(events_of(&reopened).try_next().is_none());
 }
 
 #[test]
@@ -354,27 +338,6 @@ async fn the_stream_yields_the_removal_a_commit_raised_and_ends_when_the_profile
     );
 }
 
-#[tokio::test]
-async fn the_first_event_of_an_unlock_is_waited_for_with_the_pending_notices() {
-    let (disk, profile) = Disk::new();
-    let story = Story::new();
-    story.accept(&profile, &story.listing_v6).unwrap();
-    story.accept(&profile, &story.revoking_v4).unwrap();
-    let notice = the_notice_of_k(&profile, &story);
-    drop(profile);
-
-    let reopened = disk.open();
-    let mut events = events_of(&reopened);
-
-    assert_eq!(
-        next_event(&mut events).await,
-        Some(ContactDeviceEvent::PendingContactDeviceNotices {
-            notices: vec![notice],
-            removed: Vec::new(),
-        })
-    );
-}
-
 /// The contact of Alice as the store holds it.
 fn stored_record(profile: &Profile, story: &Story) -> contacts::ContactRecord {
     contacts::load(&profile.database, &story.alice.account_id())
@@ -391,31 +354,34 @@ fn the_keys_newly_revoked_are_the_revoked_keys_the_held_contact_lacks() {
     story.accept(&profile, &story.revoking_v4).unwrap();
     let revoking = stored_record(&profile, &story);
     let key = story.key.public_key().unwrap().serialize().to_vec();
-    let serialized = |keys: Vec<DeviceAuthPublicKey>| -> Vec<Vec<u8>> {
-        keys.iter().map(|key| key.serialize().to_vec()).collect()
+    let serialized = |entries: Vec<contacts::RevokedKey>| -> Vec<Vec<u8>> {
+        entries
+            .iter()
+            .map(|(_, key)| key.serialize().to_vec())
+            .collect()
     };
     let nothing = Vec::<Vec<u8>>::new();
 
     assert_eq!(
-        serialized(newly_revoked(Some(&listing), &revoking)),
+        serialized(newly_revoked_entries(Some(&listing), &revoking)),
         vec![key.clone()],
         "a key the held contact does not hold as revoked"
     );
     assert_eq!(
-        serialized(newly_revoked(None, &revoking)),
+        serialized(newly_revoked_entries(None, &revoking)),
         vec![key],
-        "with no contact held, every revoked key is new (the sweep at open)"
+        "with no contact held, every revoked key is new"
     );
     assert_eq!(
-        serialized(newly_revoked(Some(&revoking), &revoking)),
+        serialized(newly_revoked_entries(Some(&revoking), &revoking)),
         nothing,
         "a key already held is not new"
     );
     assert_eq!(
-        serialized(newly_revoked(Some(&revoking), &listing)),
+        serialized(newly_revoked_entries(Some(&revoking), &listing)),
         nothing
     );
-    assert_eq!(serialized(newly_revoked(None, &listing)), nothing);
+    assert_eq!(serialized(newly_revoked_entries(None, &listing)), nothing);
 }
 
 // D7
@@ -804,4 +770,74 @@ fn a_planted_record_at_the_cap_whose_keys_the_contact_does_not_hold_is_counted_a
         2,
         "the revocation is stored"
     );
+}
+
+/// The store error that refuses the next open of `disk` once `profile`, which holds it open, is
+/// closed.
+fn refusal_of_the_open(disk: &Disk, profile: Profile) -> StoreError {
+    drop(profile);
+    match Profile::open_or_create(&disk.path, PASSWORD.as_bytes(), OWNER_SEED) {
+        Err(ProfileError::Store(StoreCause(refused))) => refused,
+        Err(other) => panic!("another refusal: {other}"),
+        Ok(_) => panic!("the profile opened"),
+    }
+}
+
+/// A profile that holds one notice of Alice.
+fn profile_with_one_notice() -> (Disk, Profile) {
+    let (disk, profile) = Disk::new();
+    let story = Story::new();
+    story.accept(&profile, &story.listing_v6).unwrap();
+    story.accept(&profile, &story.revoking_v4).unwrap();
+    (disk, profile)
+}
+
+const NOTICES_REFUSED: StoreError =
+    StoreError::Contact(ContactError::ContactDeviceNoticesMalformed);
+
+#[test]
+fn a_notices_record_of_another_layout_refuses_the_open() {
+    let (disk, profile) = profile_with_one_notice();
+    let (name, mut record) = stored_notices(&profile);
+    record.push(0);
+    profile.database.put(&name, &record).unwrap();
+
+    assert_eq!(refusal_of_the_open(&disk, profile), NOTICES_REFUSED);
+}
+
+#[test]
+fn a_notices_record_of_no_contact_refuses_the_open() {
+    let (disk, profile) = profile_with_one_notice();
+    let (_, record) = stored_notices(&profile);
+    let other = format!("{NOTICE_PREFIX}{}", "ab".repeat(32));
+    profile.database.put(&other, &record).unwrap();
+
+    assert_eq!(refusal_of_the_open(&disk, profile), NOTICES_REFUSED);
+}
+
+/// The canonical key checks of an open of a profile whose one contact revoked `count` keys and has
+/// a pending notice for each.
+fn key_checks_of_an_open(count: usize) -> u32 {
+    let (disk, profile) = Disk::new();
+    let alice = alice();
+    let doc = alice.identity_doc(1, &[PUBLIC]);
+    let main = alice.device_list(20, &alice.first_devices());
+    profile
+        .accept_contact_crypto(&alice.account_id(), &doc, &main)
+        .unwrap();
+    let (revoking, _) = revoking_many_keys(&alice, 10, count);
+    profile
+        .accept_contact_crypto(&alice.account_id(), &doc, &revoking)
+        .unwrap();
+    assert_eq!(pending_count(&profile), count);
+    drop(profile);
+
+    work_count::reset();
+    let _reopened = disk.open();
+    work_count::take().canonical_key_checks
+}
+
+#[test]
+fn the_open_checks_no_key_of_the_revoked_keys_and_notices_of_a_contact() {
+    assert_eq!(key_checks_of_an_open(30), key_checks_of_an_open(1));
 }

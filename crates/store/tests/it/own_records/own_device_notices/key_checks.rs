@@ -15,8 +15,8 @@ use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_crypto::work_count;
 use pigeon_store::error::{OwnDeviceError, StoreError};
 use pigeon_store::own_device_notices::{
-    ChangeId, answer, check_notices_layout, load_observed_set, load_own_anchor, notices,
-    pending_notices,
+    ChangeId, answer, check_notices_layout, load_observation, load_raw_observation,
+    load_raw_observation_in, notices, pending_notices,
 };
 
 const KEY_LEN: usize = 33;
@@ -242,7 +242,7 @@ fn a_key_that_is_not_canonical_and_is_not_returned_is_not_checked() {
 }
 
 #[test]
-fn the_observed_set_and_the_anchor_load_with_no_key_check_of_the_notices() {
+fn the_observation_loads_with_one_check_a_key_of_the_set_and_the_raw_read_with_none() {
     let profile = Profile::new();
     let owner = Owner::new();
     let other = device_auth_public_key();
@@ -251,8 +251,8 @@ fn the_observed_set_and_the_anchor_load_with_no_key_check_of_the_notices() {
     let account = owner.keys();
     let loads = |database: &pigeon_store::database::Database| {
         key_checks(|| {
-            let set = load_observed_set(database, account.account_id()).expect("set");
-            let anchor = load_own_anchor(database, account.account_id()).expect("anchor");
+            let (set, anchor) =
+                load_observation(database, account.account_id()).expect("observation");
             (set.len(), anchor.is_some())
         })
     };
@@ -261,9 +261,23 @@ fn the_observed_set_and_the_anchor_load_with_no_key_check_of_the_notices() {
     let (with, with_checks) = loads(&profile.database);
     assert_eq!(with, without);
     assert_eq!(
-        with_checks, without_checks,
-        "the keys of the notices are not read"
+        (without_checks, with_checks),
+        (2, 2),
+        "the two keys of the set, and none of the anchor or of the notices"
     );
+    let (raw, raw_checks) = key_checks(|| {
+        load_raw_observation(&profile.database, account.account_id()).expect("observation")
+    });
+    assert!(raw.is_some_and(|raw| !raw.is_revoked(&other)));
+    assert_eq!(raw_checks, 0);
+    let (inside, inside_checks) = key_checks(|| {
+        profile
+            .database
+            .transaction(|transaction| load_raw_observation_in(transaction, account.account_id()))
+            .expect("observation")
+    });
+    assert!(inside.is_some_and(|raw| !raw.is_revoked(&other)));
+    assert_eq!(inside_checks, 0, "the same read inside a transaction");
     assert!(
         profile
             .database

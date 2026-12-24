@@ -315,13 +315,20 @@ impl<'a> CardNodes<'a> {
             .map(|(_address, peer)| peer.to_bytes())
     }
 
-    /// The address, among the intro nodes of the card, of the node whose peer
-    /// id is `custodian`.
-    pub(crate) fn custodian_address(&self, custodian: &[u8]) -> Option<&'a str> {
-        self.intro
-            .iter()
-            .copied()
-            .find(|address| Self::peer_id_bytes(address).is_some_and(|bytes| bytes == custodian))
+    /// The intro nodes in the one order in which a waiting copy is offered to them and a text
+    /// behind it is sealed for them (ADR 0021 section 2.6.2, rule 6): the node whose peer id is
+    /// `custodian` first, when it is one of them, then the others in card order. Each is there
+    /// once, because no card names a node twice.
+    pub(crate) fn starting_at(&self, custodian: Option<&[u8]>) -> Vec<&'a str> {
+        let is_custodian = |address: &&str| {
+            custodian.is_some_and(|custodian| {
+                Self::peer_id_bytes(address).is_some_and(|bytes| bytes == custodian)
+            })
+        };
+        let (mut first, others): (Vec<&'a str>, Vec<&'a str>) =
+            self.intro.iter().copied().partition(is_custodian);
+        first.extend(others);
+        first
     }
 
     /// Every address of `addresses` as an intro node: a target this device made of a held

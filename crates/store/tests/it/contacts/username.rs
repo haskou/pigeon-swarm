@@ -8,7 +8,7 @@ use pigeon_crypto::handle::name::HandleName;
 use pigeon_proto::handle_entry::MAX_HANDLE_NAME_BYTES;
 use pigeon_store::contacts::{
     ContactRecord, PlantedRow, held_account_of_claim, load, plant_row_for_a_test, replace,
-    stored_account_ids,
+    stored_account_ids, username_of,
 };
 use pigeon_store::error::{ContactError, StoreError};
 
@@ -38,6 +38,10 @@ fn a_contact_added_by_username_keeps_it_through_a_restart() {
     let held = stored(&profile.database, &alice);
     assert_eq!(held.username().map(HandleName::as_str), Some("alice.b_2"));
     assert!(held == named(Some("alice.b_2")));
+    assert_eq!(
+        username_of(&profile.database, &alice),
+        Ok(Some(name("alice.b_2")))
+    );
 }
 
 #[test]

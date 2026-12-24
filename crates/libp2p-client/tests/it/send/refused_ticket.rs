@@ -20,7 +20,7 @@ use crate::support::{
 
 /// Past the wait after two failed tries in a row (30 s, then 60 s, of which jitter only takes),
 /// and inside the time window in which the node accepts a `Put`.
-const PAST_THE_SECOND_WAIT: u64 = 61;
+pub(super) const PAST_THE_SECOND_WAIT: u64 = 61;
 
 /// The tickets the node gives at once to one sender for one device (its default).
 const TICKETS_AT_ONCE: usize = 5;

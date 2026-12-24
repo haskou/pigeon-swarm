@@ -323,9 +323,11 @@ impl DirectoryConnector for OneNode {
 
     fn connect_directory(
         &self,
-        _address: &str,
+        address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
-        std::future::ready(Ok(SharedDirectory(Arc::clone(&self.directory))))
+        // The mesh says whether the node at `address` answers.
+        let reached = pollster_ready(self.mesh.connect_directory(address));
+        std::future::ready(reached.map(|_| SharedDirectory(Arc::clone(&self.directory))))
     }
 }
 

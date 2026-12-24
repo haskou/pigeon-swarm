@@ -73,8 +73,11 @@ pub enum TargetProvenance {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum KeptNodesChange {
-    /// The contact keeps no node: it was added by its username.
+    /// The contact keeps no node and kept none before: it was added by its username.
     None,
+    /// The contact kept the nodes of a card, and this add by its username deleted them: its
+    /// messages go to the own directory node from now on, and the user should be told.
+    Removed,
     /// The contact kept no node before and keeps the ones of this card. When the profile held the
     /// contact before this add, its messages went to the own directory node until now, and the user
     /// should be told as for [`Replaced`](Self::Replaced).

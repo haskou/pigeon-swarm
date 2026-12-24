@@ -5,7 +5,8 @@
 //! observation step that raises the notices is in the parent module.
 
 use pigeon_crypto::{
-    account::AccountId, identity_records::device_list::observation::observed_set::ObservedSet,
+    account::AccountId,
+    identity_records::device_list::observation::{observed_set::ObservedSet, raw::RawObservation},
 };
 use pigeon_store::{
     error::{OwnDeviceError, StoreError},
@@ -111,7 +112,20 @@ impl Profile {
         &self,
         account_id: &AccountId,
     ) -> Result<ObservedSet, SdkError> {
-        own_device_notices::load_observed_set(&self.database, account_id).map_err(own_store_error)
+        own_device_notices::load_observation(&self.database, account_id)
+            .map(|(observed, _)| observed)
+            .map_err(own_store_error)
+    }
+
+    /// The observed set of the own account for a read that only denies, `None`
+    /// while the profile has no baseline: the layout of the set and of its
+    /// anchor is checked whole and no key is (ADR 0027 section 2.4).
+    ///
+    /// # Errors
+    /// `OwnRecordInvalid` for a set or anchor whose layout is wrong, `Store`.
+    pub(in crate::profile) fn raw_observation(&self) -> Result<Option<RawObservation>, SdkError> {
+        own_device_notices::load_raw_observation(&self.database, &self.account_id)
+            .map_err(own_store_error)
     }
 
     /// The anchor of the profile (own key, listing id L, baseline tombstone
@@ -124,6 +138,8 @@ impl Profile {
         Option<pigeon_crypto::identity_records::device_list::observation::anchor::OwnDeviceAnchor>,
         SdkError,
     > {
-        own_device_notices::load_own_anchor(&self.database, account_id).map_err(own_store_error)
+        own_device_notices::load_observation(&self.database, account_id)
+            .map(|(_, anchor)| anchor)
+            .map_err(own_store_error)
     }
 }

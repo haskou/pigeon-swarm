@@ -4,10 +4,10 @@
 //!
 //! A dependent holds a [`T1Store`] and gives it to the operations of this crate
 //! through [`crate::ports::Ports`]; it never gets the factor source out of it.
-//! The one call a dependent makes on the store itself is
-//! [`T1Store::remove_profile`], which runs the removal of a profile with the
-//! store this value holds. The charter that makes the source is minted here and
-//! nowhere else.
+//! The calls a dependent makes on the store itself are
+//! [`T1Store::remove_profile`] and [`T1Store::remove_key_file_alone`], which run
+//! a removal with the store this value holds. The charter that makes the source
+//! is minted here and nowhere else.
 
 use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_platform::{
@@ -61,6 +61,21 @@ impl T1Store {
     ) -> Result<ProfileRemoved, StoreError> {
         files.remove_profile(lock, self.source())
     }
+
+    /// Removes a key file of `files` that is alone, under `lock`: with it go the
+    /// side files of a database, the locators and the T1 item, through the store of
+    /// this value, in the order of `KeyFiles::remove_key_file_alone`. `None`, with
+    /// nothing removed, when the key file is not alone. No database is removed.
+    ///
+    /// # Errors
+    /// As `KeyFiles::remove_key_file_alone`.
+    pub fn remove_key_file_alone(
+        &self,
+        files: &KeyFiles<'_>,
+        lock: &mut ProfileLock,
+    ) -> Result<Option<ProfileRemoved>, StoreError> {
+        files.remove_key_file_alone(lock, self.source())
+    }
 }
 
 #[cfg(test)]
@@ -68,6 +83,8 @@ mod tests {
     use std::fmt;
 
     use pigeon_platform::keystore::FactorKind;
+    use pigeon_store::key_files::PlatformFiles;
+    use pigeon_test_support::files;
 
     use super::*;
     use crate::test_support::UnitKeyStore;
@@ -109,5 +126,25 @@ mod tests {
         let store = T1Store::of_this_target();
 
         assert_eq!(store.source().kind(), FactorKind::OsKeychain);
+    }
+
+    /// The answer of the store crate comes back, and what it removed is gone. The
+    /// second call finds no key file.
+    #[test]
+    fn a_key_file_that_is_alone_goes_through_the_store_of_this_value() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let database = folder.path().join("profile.db");
+        let key_file = folder.path().join("profile.db.rootkey");
+        files::write(&key_file, b"any bytes").expect("the key file");
+        let mut lock = ProfileLock::acquire(&database).expect("the lock");
+        let of_this_path = KeyFiles::new(&database, &PlatformFiles).expect("the key files");
+        let store = T1Store::for_a_test(Box::new(UnitKeyStore));
+
+        let first = store.remove_key_file_alone(&of_this_path, &mut lock);
+        let second = store.remove_key_file_alone(&of_this_path, &mut lock);
+
+        assert_eq!(first, Ok(Some(ProfileRemoved::Complete)));
+        assert!(!key_file.exists());
+        assert_eq!(second, Ok(None));
     }
 }

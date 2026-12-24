@@ -131,9 +131,10 @@ impl Profile {
         let maximum = self.stored_rotation_delay().maximum_seconds();
         let own_key = self.signer.public_key()?;
         self.transact(|transaction| {
-            let observed = own_device_notices::load_observed_set_in(transaction, &self.account_id)
-                .map_err(own_store_error)?;
-            if observed.is_revoked(&own_key) {
+            let observed =
+                own_device_notices::load_raw_observation_in(transaction, &self.account_id)
+                    .map_err(own_store_error)?;
+            if observed.is_some_and(|observed| observed.is_revoked(&own_key)) {
                 return Ok(Vec::new());
             }
             let mailboxes: Vec<NetworkId> =

@@ -16,7 +16,7 @@ use libp2p::PeerId;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
-    ContactCard, Messenger, NodeRoles,
+    AccountId, ContactCard, Messenger, NodeRoles, Profile,
     directory::DirectoryClient,
     error::SdkError,
     messenger::Delivery,
@@ -33,15 +33,11 @@ pub(crate) fn dead_address(port: u16) -> String {
     format!("/ip4/127.0.0.1/tcp/{port}/p2p/{}", PeerId::random())
 }
 
-/// Copies the identity record and the device list of `contact` to the node at
-/// `address`, which holds no bundle of it: a node that answers the directory
-/// for the account and cannot start a session with it.
-async fn publish_records_at(contact: &Contact, address: &str) {
-    let records = contact
-        .profile
-        .published_records(&contact.account_id)
-        .unwrap()
-        .unwrap();
+/// Copies the identity record and the device list of the account of `profile` to
+/// the node at `address`. A node that holds no bundle of it then answers the
+/// directory for the account and cannot start a session with it.
+pub(super) async fn publish_records_at(profile: &Profile, account_id: &AccountId, address: &str) {
+    let records = profile.published_records(account_id).unwrap().unwrap();
     let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
@@ -57,7 +53,7 @@ async fn publish_records_at(contact: &Contact, address: &str) {
             .publish_record(
                 kind,
                 bytes.to_vec(),
-                contact.profile.send_permit_for_test().unwrap(),
+                profile.send_permit_for_test().unwrap(),
             )
             .await
             .unwrap();
@@ -258,7 +254,7 @@ async fn a_session_starts_with_the_bundle_of_the_node_the_intro_is_sent_to() {
     );
     // The first intro node answers the directory with Bob's records and holds
     // no bundle of his; the second holds both.
-    publish_records_at(&bob, &records_address).await;
+    publish_records_at(&bob.profile, &bob.account_id, &records_address).await;
     let recording = Recording::new();
     let mut alice_device =
         Device::start(&alice, recording.clone(), &roles_of(&bundle_address)).await;

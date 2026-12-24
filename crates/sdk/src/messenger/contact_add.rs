@@ -83,7 +83,8 @@ impl AddedContact {
     }
 
     /// What the add did to the nodes kept with the contact: what a caller shows, so a second card
-    /// of a contact never replaces its nodes unseen.
+    /// of a contact never replaces its nodes unseen and an add by username never deletes them
+    /// unseen.
     #[must_use]
     pub const fn kept_nodes(&self) -> KeptNodesChange {
         self.kept_nodes
@@ -184,10 +185,15 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             })
             .collect();
         let (accepted, kept_nodes) = if let Some(username) = username {
-            let accepted =
+            let (accepted, removed) =
                 self.profile
                     .add_contact_from_entry_answers(&account_id, &served, username)?;
-            (accepted, KeptNodesChange::None)
+            let kept_nodes = if removed {
+                KeptNodesChange::Removed
+            } else {
+                KeptNodesChange::None
+            };
+            (accepted, kept_nodes)
         } else {
             let answered: Vec<String> = answers
                 .iter()

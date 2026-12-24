@@ -27,8 +27,9 @@ use super::terminal::TerminalRecord;
 use crate::database::{RawRecords, Transaction};
 use crate::error::{OutboxError, StoreError};
 
-/// The terminal state `trigger` ends a queued copy of either kind in, per the
-/// table: a range drop reads names only, never the kind of a copy.
+/// The terminal state `trigger` ends a queued copy of every kind in, per the
+/// table: the one end of a range drop by reason. The drop of a removed device
+/// ends each copy by its kind and does not ask this.
 pub(super) fn ending_of(trigger: Trigger) -> Result<DeliveryState, StoreError> {
     trigger
         .ends_any_queued()

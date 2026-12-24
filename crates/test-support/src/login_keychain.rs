@@ -9,7 +9,10 @@ pub const NOT_RUN: &str = "note: not run: the program would make an item in the 
                            run this test through ./dev";
 
 /// Whether a new profile of a product program on the system `os` (a
-/// `std::env::consts::OS` name) gets an item in the login keychain of the user.
+/// `std::env::consts::OS` name) can get an item in the login keychain of the
+/// user. On macOS a build without an Apple-issued signature gets none (ADR 0008
+/// section 2.3 rule 3), but a test does not know how its program was signed, so
+/// the answer goes by the system alone.
 #[must_use]
 pub fn is_the_key_store_of(os: &str) -> bool {
     os == "macos"

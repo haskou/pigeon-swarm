@@ -23,7 +23,7 @@ use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
     error::CryptoError,
-    identity_records::device_list::RemoteDevice,
+    identity_records::{AccountKeys, device_list::RemoteDevice},
     session::{
         Session, peer::SessionPeer, provenance::SessionProvenance, record::SessionRecordError,
     },
@@ -201,16 +201,19 @@ impl Profile {
         )
     }
 
-    /// The row of the device of `remote`, imported under this account's own
-    /// keys (R1, R2). A row that cannot be read is an error, never an empty
+    /// The row of the device `remote` of the account of `keys`, imported under
+    /// this account's own keys (R1, R2). A row that cannot be read is an error, never an empty
     /// answer: a record that is only unreadable must not make the next send
-    /// start a new session.
+    /// start a new session. The left-over rows of the account of `remote` are
+    /// swept first.
     fn stored_session(
         &self,
         account: &Account,
-        remote: &SessionPeer,
+        keys: &AccountKeys,
+        remote: &RemoteDevice,
         clock: &Arc<dyn Clock>,
     ) -> Result<Stored, SdkError> {
+        self.sweep_contact(remote.account_id())?;
         let table = SessionTable::new(&self.database);
         let session = match Session::import_stored(
             &table,
@@ -218,7 +221,7 @@ impl Profile {
             account.keys()?,
             account.device_id(),
             account.registration_id(),
-            remote,
+            &SessionPeer::new(keys, remote)?,
             Arc::clone(clock),
         ) {
             Ok(Some(session)) => session,

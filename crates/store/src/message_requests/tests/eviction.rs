@@ -9,8 +9,9 @@ use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::settings::OutboxSettings;
 
 use super::fixtures::{
-    FAMILIES, NOW, Stranger, accepted_with_its_head_kept, entries, entry, plant_other_families,
-    plant_request, plant_seen_row, plant_text, rows_of, seen_row_is_stored, session_bytes_of,
+    FAMILIES, NOW, Stranger, accepted_with_its_head_kept, entries, entry, plant_bad_device_key,
+    plant_other_families, plant_request, plant_seen_row, plant_text, plant_tombstone_beside,
+    rows_of, seen_row_is_stored, session_bytes_of,
 };
 use crate::database::{Database, RawRecords};
 use crate::error::{MessageRequestError, StoreError};
@@ -371,6 +372,44 @@ fn a_victim_whose_list_contact_or_history_does_not_read_back_is_unreadable_and_k
             sessions_before,
             "{what}"
         );
+    }
+}
+
+/// The tombstone is made from the whole record, so a record that a full read refuses is found
+/// before the first write; the caller then takes the next victim. Where no tombstone comes back
+/// nothing reads the keys, and the request goes.
+#[test]
+fn a_victim_that_only_a_full_read_refuses_is_unreadable_when_its_tombstone_comes_back() {
+    for (what, damage) in [
+        (
+            "a bad device key",
+            plant_bad_device_key as fn(&Database, &Stranger),
+        ),
+        ("a tombstone beside the contact", plant_tombstone_beside),
+    ] {
+        let (profile, victim) = one_request(10, true);
+        let database = &profile.database;
+        let token = token_for(database, cap(1), &Stranger::new(2).bytes());
+        damage(database, &victim);
+        let before = everything(database);
+
+        let refused = evict(database, token);
+
+        assert_eq!(
+            refused,
+            Err(StoreError::MessageRequest(
+                MessageRequestError::RequestUnreadable
+            )),
+            "{what}"
+        );
+        assert_eq!(everything(database), before, "{what}");
+
+        let (profile, victim) = one_request(10, false);
+        let database = &profile.database;
+        let token = token_for(database, cap(1), &Stranger::new(2).bytes());
+        damage(database, &victim);
+        evict(database, token).expect(what);
+        assert_eq!(count_in_database(database), 0, "{what}");
     }
 }
 

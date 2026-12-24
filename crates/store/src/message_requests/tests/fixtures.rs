@@ -16,10 +16,12 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::hex;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
+use pigeon_crypto::identity_records::device_list::reload::StoredReloadState;
 use pigeon_crypto::mothers::{self, device_auth_public_key};
 use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
+use pigeon_store_charter::StoreCharter;
 
 use crate::contacts::{ContactRecord, SignedRecord};
 use crate::database::{Database, RawRecords};
@@ -284,6 +286,44 @@ pub(super) fn accept(database: &Database, stranger: &Stranger) {
 /// A revoked-key entry of device `id`.
 pub(super) fn revoked_key(id: u8) -> (DeviceId, DeviceAuthPublicKey) {
     (DeviceId::new(id).unwrap(), device_auth_public_key())
+}
+
+/// Puts one revoked device key that is not canonical into the stored contact of `stranger`: its bit
+/// 255 is set, so the layout of the record reads back and only a full read refuses it.
+pub(super) fn plant_bad_device_key(database: &Database, stranger: &Stranger) {
+    let held = contacts::load(database, &stranger.account)
+        .unwrap()
+        .expect("the contact of the request");
+    let (device_id, key) = revoked_key(9);
+    let state = StoredReloadState::from_store(
+        &stranger.account,
+        vec![(device_id, key)],
+        None,
+        0,
+        0,
+        vec![(key, 1)],
+        &StoreCharter::mint(),
+    )
+    .unwrap();
+    let revoking = held.clone().with_reload_state(state).unwrap();
+    contacts::replace(database, &stranger.account, Some(&held), &revoking).unwrap();
+    let name = format!("contact.v1.{}", stranger.digits());
+    let mut record = database.get(&name).unwrap().unwrap().to_vec();
+    let bytes = key.serialize();
+    let at = record
+        .windows(bytes.len())
+        .position(|window| window == bytes)
+        .expect("the record holds the key");
+    record[at + bytes.len() - 1] |= 0x80;
+    contacts::plant_bytes_for_a_test(database, &name, &record).unwrap();
+}
+
+/// Puts a tombstone beside the stored contact of `stranger`, which no writer of the store does.
+pub(super) fn plant_tombstone_beside(database: &Database, stranger: &Stranger) {
+    let name = format!("contact.tombstone.v1.{}", stranger.digits());
+    database
+        .transaction(|transaction| RawRecords::put(transaction, &name, &[1; 3]))
+        .unwrap();
 }
 
 /// The message id whose bytes all hold `number`.

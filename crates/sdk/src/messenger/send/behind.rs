@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A message for a device that has copies queued ahead of it: [`Messenger::queue_behind`] seals
 //! it for the route of the copy ahead and sends it only after them, by the same resend as the
-//! copies it waits for. The route decision of a device with nothing queued is `routes.rs`.
+//! copies it waits for (for the intro queue, at the first node that answers, in the order in which
+//! the copy ahead is offered). The route decision of a device with nothing queued is `routes.rs`.
 
 use pigeon_core::outbox::state::{DeliveryState as CoreState, DropReason, FailureReason};
 use pigeon_crypto::session::record::SessionRecordAddress;
@@ -9,6 +10,7 @@ use pigeon_store::outbox::Route;
 
 use super::{
     CardNodes, Delivery, DeviceUnreachable, Target,
+    reseal::ResealPass,
     routes::{Ahead, CopyTrail, IntroSeal, IntroSent},
 };
 use crate::{
@@ -17,7 +19,7 @@ use crate::{
     identifiers::DeviceId as SdkDeviceId,
     messenger::{Messenger, Receiver},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    profile::CopyRoute,
+    profile::{CopyRoute, QueueCopy},
 };
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -48,7 +50,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         };
         let by_put =
             ahead_may_be_put && self.usable_grant(inbox, device, target.network)?.is_some();
-        let (queue, route_is_put) = if by_put {
+        let queue = if by_put {
             let queue = target.copy(CopyRoute::Mailbox {
                 network: target.network.as_bytes().to_vec(),
             });
@@ -59,40 +61,30 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 Some(&queue),
             )
             .await?;
-            (queue, true)
+            queue
         } else {
             let custodian = match ahead {
-                Route::Intro { custodian } => nodes.custodian_address(custodian),
+                Route::Intro { custodian } => Some(custodian.as_slice()),
                 Route::Mailbox { .. } => None,
-            }
-            .or_else(|| nodes.intro.first().copied())
-            .ok_or(SdkError::NoNodeAddress)?;
-            let bytes = CardNodes::peer_id_bytes(custodian).ok_or(SdkError::NoNodeAddress)?;
-            let queue = target.copy(CopyRoute::Intro { custodian: bytes });
-            match self.seal_for_intro(custodian, target, Some(&queue)).await? {
-                IntroSeal::Blob(_) => {}
-                IntroSeal::Ended(IntroSent::Unsealed(error)) => return Err(error),
-                IntroSeal::Ended(IntroSent::Unreached(error) | IntroSent::Failed(error)) => {
-                    return Ok(Delivery::Failed(SdkError::Transport(error)));
-                }
-                IntroSeal::Ended(IntroSent::Taken | IntroSent::NotNow | IntroSent::Refused) => {
-                    return Ok(Delivery::Failed(SdkError::NoNodeAddress));
-                }
-            }
-            (queue, false)
+            };
+            self.seal_behind(nodes, custodian, target).await?
         };
         trail.enqueued(queue.id);
         // The copies ahead go first, then this one, by the one resend.
-        let peer = target.peer;
-        self.flush_address(inbox, nodes, device, target.network, peer, mailboxes)
-            .await?;
+        let mut pass = ResealPass {
+            directory,
+            nodes,
+            network: target.network,
+            mailboxes,
+        };
+        let flushed = self.flush_address(inbox, &mut pass, device).await?;
         let address = SessionRecordAddress::of(device)?;
         let state = self.profile.queue_state(&address, &queue.id)?;
         Ok(match state {
-            // A node took it: a text awaits its acknowledgement from there.
+            // A node took it, last in its queue: a text awaits its acknowledgement from there.
             Some(CoreState::Sent | CoreState::AwaitingAck(_) | CoreState::Acknowledged) => {
                 trail.queued = false;
-                if route_is_put {
+                if flushed.last_was_put {
                     Delivery::Put
                 } else {
                     Delivery::Intro
@@ -126,6 +118,43 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     pigeon_crypto::error::DirectoryError::DeviceNotActive,
                 ))
             }
+            // The removal of this device was stored while a copy was handed to a node.
+            Some(CoreState::Dropped(
+                DropReason::OwnDeviceRemovedUnsent | DropReason::OwnDeviceRemovedQueued,
+            )) => {
+                trail.queued = false;
+                Delivery::Failed(SdkError::OwnDeviceRemoved)
+            }
         })
+    }
+
+    /// Seals `target` for the intro queue of the first node that gives what the seal needs, in the
+    /// order in which the copy ahead, sealed for `custodian`, is offered
+    /// ([`CardNodes::starting_at`]): a node that does not answer, or fails in the seal, passes
+    /// the text to the next. The seal queued the copy that is returned.
+    ///
+    /// # Errors
+    /// The failure of the last node when none gave it, with nothing queued; every other refusal of
+    /// the seal.
+    async fn seal_behind(
+        &self,
+        nodes: &CardNodes<'_>,
+        custodian: Option<&[u8]>,
+        target: &Target<'_>,
+    ) -> Result<QueueCopy, SdkError> {
+        let mut failure = SdkError::NoNodeAddress;
+        for address in nodes.starting_at(custodian) {
+            let custodian = CardNodes::peer_id_bytes(address).ok_or(SdkError::NoNodeAddress)?;
+            let queue = target.copy(CopyRoute::Intro { custodian });
+            match self.seal_for_intro(address, target, Some(&queue)).await? {
+                IntroSeal::Blob(_) => return Ok(queue),
+                IntroSeal::Ended(IntroSent::Unsealed(error)) => return Err(error),
+                IntroSeal::Ended(IntroSent::Unreached(error) | IntroSent::Failed(error)) => {
+                    failure = SdkError::Transport(error);
+                }
+                IntroSeal::Ended(IntroSent::Taken | IntroSent::NotNow | IntroSent::Refused) => {}
+            }
+        }
+        Err(failure)
     }
 }

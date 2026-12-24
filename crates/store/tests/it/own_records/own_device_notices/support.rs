@@ -14,7 +14,7 @@ use pigeon_crypto::mothers::device_auth_public_key;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
-use pigeon_store::own_device_notices::{ChangeId, commit_in, load_observed_set};
+use pigeon_store::own_device_notices::{ChangeId, commit_in, load_observation};
 use std::cell::RefCell;
 
 /// The names the store keeps the records under; pinned here so a rename is
@@ -116,7 +116,9 @@ impl Owner {
     }
 
     pub(crate) fn account_set(&self, database: &pigeon_store::database::Database) -> ObservedSet {
-        load_observed_set(database, self.keys().account_id()).expect("loads")
+        load_observation(database, self.keys().account_id())
+            .expect("loads")
+            .0
     }
 }
 

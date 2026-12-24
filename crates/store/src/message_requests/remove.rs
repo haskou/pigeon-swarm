@@ -161,7 +161,9 @@ pub(super) fn remove_request_in(
 }
 
 /// The one body of the two removals of a request that is not accepted: the contact and the history
-/// counter of `account` read back, then every family of it goes as `removal` says.
+/// counter of `account` read back, then every family of it goes as `removal` says. The account
+/// lookup checks no device key of the contact; a tombstone is made from the whole record, so where
+/// `removal` writes one the record is read in full too, before the first write.
 ///
 /// # Errors
 ///
@@ -174,6 +176,9 @@ fn remove_checked_in(
     removal: &Removal<'_>,
 ) -> Result<AccountId, StoreError> {
     let account = unreadable_contact(transaction, account)?;
+    if removal.writes_tombstone() {
+        unreadable(contacts::check_deletable_in(transaction, &account))?;
+    }
     unreadable(history::conversation_reads_back_in(transaction, &account))?;
     remove_account_in(transaction, settings, &account, now, removal)?;
     Ok(account)
@@ -209,7 +214,9 @@ fn unreadable<T>(result: Result<T, StoreError>) -> Result<T, StoreError> {
     result.map_err(|error| match error {
         StoreError::MessageRequest(MessageRequestError::RequestMalformed)
         | StoreError::Session(SessionError::BaseKeyListMalformed)
-        | StoreError::Contact(ContactError::ContactMalformed)
+        | StoreError::Contact(
+            ContactError::ContactMalformed | ContactError::ContactTombstoneMalformed,
+        )
         | StoreError::History(HistoryError::HistoryMalformed) => {
             refused(MessageRequestError::RequestUnreadable)
         }

@@ -319,6 +319,11 @@ async fn a_removed_device_ends_its_copy_that_waits_for_the_inbox_without_a_look(
     run.seal_again_with_the_node_down().await;
     run.pass(rest_of_the_age());
     remove_own_device(&alice);
+    assert_eq!(
+        run.core(),
+        Some(CoreState::Sent),
+        "a node took the first copy"
+    );
     let reads = run.reads();
 
     let refused = run
@@ -328,4 +333,5 @@ async fn a_removed_device_ends_its_copy_that_waits_for_the_inbox_without_a_look(
 
     assert_eq!(refused, Err(SdkError::OwnDeviceRemoved));
     assert_eq!(run.reads(), reads);
+    assert_eq!(run.core(), Some(CoreState::Sent));
 }

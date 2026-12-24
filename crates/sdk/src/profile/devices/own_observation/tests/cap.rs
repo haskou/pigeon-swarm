@@ -14,7 +14,7 @@ use super::{Scene, device, new_key};
 
 /// A list of the own key and `revoked` keys, each listed and revoked under
 /// one id (a revoked key frees its id).
-fn crowded(scene: &Scene, revoked: &[DeviceAuthPublicKey]) -> DeviceSet {
+pub(super) fn crowded(scene: &Scene, revoked: &[DeviceAuthPublicKey]) -> DeviceSet {
     let mut devices = scene.first_devices();
     for key in revoked {
         devices.add(device(2), *key).unwrap();
@@ -23,13 +23,12 @@ fn crowded(scene: &Scene, revoked: &[DeviceAuthPublicKey]) -> DeviceSet {
     devices
 }
 
-#[test]
-fn at_the_cap_a_received_list_with_an_unheld_key_raises_observation_full() {
-    let scene = Scene::new();
+/// Keeps a first list of 1 024 keys, the own key and revoked ones, as the baseline of `scene`, and
+/// returns the revoked ones.
+pub(super) fn full_baseline(scene: &Scene) -> Vec<DeviceAuthPublicKey> {
     let revoked: Vec<DeviceAuthPublicKey> =
         (0..MAX_DEVICE_ENTRIES - 1).map(|_| new_key()).collect();
-    // The baseline holds 1 024 keys: the own key and 1 023 revoked ones.
-    let baseline = scene.list(1, &crowded(&scene, &revoked));
+    let baseline = scene.list(1, &crowded(scene, &revoked));
     scene
         .profile
         .keep_created_records(
@@ -39,6 +38,13 @@ fn at_the_cap_a_received_list_with_an_unheld_key_raises_observation_full() {
             &crate::identity::AccountCreation::for_tests(),
         )
         .unwrap();
+    revoked
+}
+
+#[test]
+fn at_the_cap_a_received_list_with_an_unheld_key_raises_observation_full() {
+    let scene = Scene::new();
+    let revoked = full_baseline(&scene);
     assert_eq!(
         scene
             .profile
@@ -61,18 +67,7 @@ fn an_answer_to_a_replaced_change_leaves_the_new_one_pending() {
     use crate::profile::devices::own_observation::{AnswerError, ChangeId, NoticeAnswer};
 
     let scene = Scene::new();
-    let revoked: Vec<DeviceAuthPublicKey> =
-        (0..MAX_DEVICE_ENTRIES - 1).map(|_| new_key()).collect();
-    let baseline = scene.list(1, &crowded(&scene, &revoked));
-    scene
-        .profile
-        .keep_created_records(
-            &scene.account_id(),
-            &scene.identity_doc(),
-            &baseline,
-            &crate::identity::AccountCreation::for_tests(),
-        )
-        .unwrap();
+    let revoked = full_baseline(&scene);
     let unheld = new_key();
     let mut next = crowded(&scene, &revoked[..MAX_DEVICE_ENTRIES - 2]);
     next.add(device(3), unheld).unwrap();

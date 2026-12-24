@@ -57,6 +57,7 @@ mod report;
 mod reseal;
 mod routes;
 mod rows;
+mod waiting_copy;
 mod withheld;
 
 use std::sync::Arc;

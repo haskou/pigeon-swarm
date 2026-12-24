@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The notices record of one contact and its strict decoding (layout in the
-//! module documentation of `contact_device_notices`). Pure functions, no I/O.
+//! module documentation of `contact_device_notices`), in two steps: the layout,
+//! with no device key checked for canonical form ([`RawNotices::parse`]), and
+//! the check of each key ([`RawNotices::checked`]). Pure functions, no I/O.
 
-use pigeon_core::record::{LayoutError, RecordReader, RecordWriter, require_canonical};
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_proto::identity_records::DEVICE_AUTH_PUBLIC_KEY_BYTES;
+use pigeon_proto::mailbox_v1::limits::CURVE25519_KEY_TYPE;
 
 use crate::contacts::MAX_REVOKED_KEYS;
 use crate::error::{ContactError, StoreError};
@@ -81,41 +84,81 @@ pub(super) fn encode(notices: &Notices) -> Vec<u8> {
     out.finish()
 }
 
-/// Reads a record back, refusing anything [`encode`] would not have written:
-/// another format byte; a count of zero or above `MAX_ENTRIES`; a length that
-/// is neither the count of device notices nor that count with the aggregate
-/// last (checked before an entry is read); another subject byte; an aggregate
-/// that is not last, a second one, or a count of zero; more than
-/// `MAX_REVOKED_KEYS` device notices; a device id out of range, a key that is
-/// not canonical, keys that are not strictly ascending.
+/// Reads a record back: the layout ([`RawNotices::parse`]), then each key it
+/// holds ([`RawNotices::checked`]).
 pub(super) fn decode(record: &[u8]) -> Result<Notices, StoreError> {
-    let mut reader = RecordReader::open(record, FORMAT).map_err(layout)?;
-    let count = usize::from(reader.u16().map_err(layout)?);
-    if !(1..=MAX_ENTRIES).contains(&count) {
-        return Err(malformed());
-    }
-    let device_count = count - usize::from(has_aggregate(reader.rest().len(), count)?);
-    if device_count > MAX_REVOKED_KEYS {
-        return Err(malformed());
-    }
-    let mut devices: Vec<Entry> = Vec::new();
-    for _ in 0..device_count {
-        let entry = read_device_entry(&mut reader)?;
-        let ascending = devices
-            .last()
-            .is_none_or(|last| last.key.serialize() < entry.key.serialize());
-        if !ascending {
+    RawNotices::parse(record)?.checked()
+}
+
+/// One device notice whose key was not checked for canonical form.
+struct RawEntry {
+    device_id: DeviceId,
+    key: [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES],
+    raised_at_unix_seconds: u64,
+}
+
+/// A record whose layout was checked and whose keys were not.
+pub(super) struct RawNotices {
+    devices: Vec<RawEntry>,
+    aggregate: Option<Aggregate>,
+}
+
+impl RawNotices {
+    /// The first step of a read, refusing anything [`encode`] would not have
+    /// written but a key that is not canonical: another format byte; a count of
+    /// zero or above `MAX_ENTRIES`; a length that is neither the count of device
+    /// notices nor that count with the aggregate last (checked before an entry
+    /// is read); another subject byte; an aggregate that is not last, a second
+    /// one, or a count of zero; more than `MAX_REVOKED_KEYS` device notices; a
+    /// device id out of range, a key of another type, keys that are not strictly
+    /// ascending.
+    pub(super) fn parse(record: &[u8]) -> Result<Self, StoreError> {
+        let mut reader = RecordReader::open(record, FORMAT).map_err(layout)?;
+        let count = usize::from(reader.u16().map_err(layout)?);
+        if !(1..=MAX_ENTRIES).contains(&count) {
             return Err(malformed());
         }
-        devices.push(entry);
+        let device_count = count - usize::from(has_aggregate(reader.rest().len(), count)?);
+        if device_count > MAX_REVOKED_KEYS {
+            return Err(malformed());
+        }
+        let mut devices: Vec<RawEntry> = Vec::new();
+        for _ in 0..device_count {
+            let entry = read_device_entry(&mut reader)?;
+            if devices.last().is_some_and(|last| last.key >= entry.key) {
+                return Err(malformed());
+            }
+            devices.push(entry);
+        }
+        let aggregate = if device_count < count {
+            Some(read_aggregate(&mut reader)?)
+        } else {
+            None
+        };
+        reader.finish().map_err(layout)?;
+        Ok(Self { devices, aggregate })
     }
-    let aggregate = if device_count < count {
-        Some(read_aggregate(&mut reader)?)
-    } else {
-        None
-    };
-    reader.finish().map_err(layout)?;
-    Ok(Notices { devices, aggregate })
+
+    /// The second step of a read: the notices, each key checked for canonical
+    /// form once (the layout holds no key twice). The first that fails refuses
+    /// the record.
+    pub(super) fn checked(self) -> Result<Notices, StoreError> {
+        let devices = self
+            .devices
+            .into_iter()
+            .map(|raw| {
+                Ok(Entry {
+                    device_id: raw.device_id,
+                    key: DeviceAuthPublicKey::from_serialized(&raw.key).map_err(|_| malformed())?,
+                    raised_at_unix_seconds: raw.raised_at_unix_seconds,
+                })
+            })
+            .collect::<Result<_, StoreError>>()?;
+        Ok(Notices {
+            devices,
+            aggregate: self.aggregate,
+        })
+    }
 }
 
 /// Whether the last of `count` entries (at least 1) is the aggregate: the
@@ -137,16 +180,20 @@ fn has_aggregate(body_len: usize, count: usize) -> Result<bool, StoreError> {
 }
 
 /// One device notice of exactly [`DEVICE_ENTRY_LEN`] bytes.
-fn read_device_entry(reader: &mut RecordReader<'_>) -> Result<Entry, StoreError> {
+fn read_device_entry(reader: &mut RecordReader<'_>) -> Result<RawEntry, StoreError> {
     if reader.u8().map_err(layout)? != DEVICE_SUBJECT {
         return Err(malformed());
     }
     let device_id = DeviceId::new(reader.u8().map_err(layout)?).map_err(|_| malformed())?;
-    let key_bytes = reader.take(DEVICE_AUTH_PUBLIC_KEY_BYTES).map_err(layout)?;
-    let key = DeviceAuthPublicKey::from_serialized(key_bytes).map_err(|_| malformed())?;
-    // One key has one encoding: what parsed must serialize to the same bytes.
-    require_canonical(key_bytes, &key.serialize()).map_err(layout)?;
-    Ok(Entry {
+    let key: [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES] = reader
+        .take(DEVICE_AUTH_PUBLIC_KEY_BYTES)
+        .map_err(layout)?
+        .try_into()
+        .map_err(|_| malformed())?;
+    if key[0] != CURVE25519_KEY_TYPE {
+        return Err(malformed());
+    }
+    Ok(RawEntry {
         device_id,
         key,
         raised_at_unix_seconds: reader.u64().map_err(layout)?,

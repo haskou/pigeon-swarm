@@ -377,3 +377,24 @@ fn the_nodes_of_a_made_target_are_all_intro_nodes() {
         Err(SdkError::NoNodeAddress)
     ));
 }
+
+#[test]
+fn a_waiting_copy_starts_at_its_custodian_and_goes_on_in_card_order() {
+    let addresses = [address(1), address(2), address(3)];
+    let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
+    let nodes = CardNodes::intro_only(&addresses).unwrap();
+    let id_of = |address: &str| CardNodes::peer_id_bytes(address).unwrap();
+    let elsewhere = id_of(&address(4));
+
+    for (custodian, order) in [
+        (Some(id_of(addresses[1])), [1, 0, 2]),
+        (Some(id_of(addresses[0])), [0, 1, 2]),
+        (Some(elsewhere), [0, 1, 2]),
+        (None, [0, 1, 2]),
+    ] {
+        assert_eq!(
+            nodes.starting_at(custodian.as_deref()),
+            order.map(|index| addresses[index])
+        );
+    }
+}

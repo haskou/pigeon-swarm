@@ -9,7 +9,8 @@
 //! temporaries, which hold sealed wraps. A profile whose T1 attempt list holds an entry that is not
 //! retired is not removed ([`KeyFileError::KeyStoreNotReady`]). The T1 item goes with the profile
 //! (ADR 0008 section 2.3 rule 7 (d)): after the key file (the commit) its name is listed with
-//! origin `0x02` before the file goes, and the one clean-up of the list removes the item. A
+//! origin `0x02` before the file goes, and the one clean-up of the list removes the item. A key
+//! file that is alone has its own call, which keeps this order and never names the database. A
 //! clearing removes only what the files prove to be a creation's leftover (module
 //! `incomplete_creation`). `<db>.lock` is never removed. Reasons: ADR 0008 section 2.10.
 
@@ -106,14 +107,75 @@ impl KeyFiles<'_> {
         lock: &mut ProfileLock,
         source: &dyn FactorSource,
     ) -> Result<ProfileRemoved, StoreError> {
-        self.refuse_the_lock_of_another_database(lock)?;
-        if source.kind() != FactorKind::OsKeychain {
-            return Err(StoreError::KeyFile(KeyFileError::KindMismatch));
+        self.refuse_another_lock_or_source(lock, source)?;
+        self.remove_in_order(lock, source, Self::remove_database_files)
+    }
+
+    /// Whether the key file is alone: one is there, damaged or not, with no database
+    /// and no staging database. Reads only, takes no lock.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Io`] for a name that cannot be read, never taken for an
+    /// absence.
+    pub fn key_file_is_alone(&self) -> Result<bool, StoreError> {
+        match self.find_incomplete_creation() {
+            Err(StoreError::KeyFile(KeyFileError::KeyFileWithoutDatabase)) => Ok(true),
+            Ok(_) | Err(StoreError::StorageMissingOrPresent) => Ok(false),
+            Err(error) => Err(error),
         }
+    }
+
+    /// Removes a key file that is alone ([`KeyFiles::key_file_is_alone`], read under
+    /// `lock` before anything else) and what belongs to it, in the order of
+    /// [`KeyFiles::remove_profile`], but step 6 removes only the side files of the
+    /// database. The name of the database is never removed, so a database that
+    /// somebody puts back after the look keeps every byte; a side file put back then
+    /// goes. `None`, with nothing written or removed, when the key file is not alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`KeyFiles::remove_profile`], and [`StoreError::Io`], with nothing written
+    /// or removed, when the look cannot read a name.
+    pub fn remove_key_file_alone(
+        &self,
+        lock: &mut ProfileLock,
+        source: &dyn FactorSource,
+    ) -> Result<Option<ProfileRemoved>, StoreError> {
+        self.refuse_another_lock_or_source(lock, source)?;
+        if !self.key_file_is_alone()? {
+            return Ok(None);
+        }
+        self.remove_in_order(lock, source, Self::remove_database_side_files)
+            .map(Some)
+    }
+
+    /// Steps 1 and 2 of [`KeyFiles::remove_profile`].
+    fn refuse_another_lock_or_source(
+        &self,
+        lock: &ProfileLock,
+        source: &dyn FactorSource,
+    ) -> Result<(), StoreError> {
+        self.refuse_the_lock_of_another_database(lock)?;
+        if source.kind() == FactorKind::OsKeychain {
+            Ok(())
+        } else {
+            Err(StoreError::KeyFile(KeyFileError::KindMismatch))
+        }
+    }
+
+    /// Steps 3 to 10 of [`KeyFiles::remove_profile`], the one body of both removals:
+    /// `remove_the_database` is step 6.
+    fn remove_in_order(
+        &self,
+        lock: &mut ProfileLock,
+        source: &dyn FactorSource,
+        remove_the_database: fn(&Self, &mut ProfileLock) -> Result<(), StoreError>,
+    ) -> Result<ProfileRemoved, StoreError> {
         let pending = self.pending_attempts_of_a_removal()?;
         self.refuse_a_store_that_is_not_ready(source)?;
         self.drop_the_live_entry(lock, pending)?;
-        self.remove_database_files(lock)?;
+        remove_the_database(self, lock)?;
         self.files.remove(Self::key_file_target(lock))?;
         // The key file is the commit: from here on, no error.
         let hardware_kept = self.remove_the_hardware_locators(lock).is_err();
@@ -306,7 +368,15 @@ impl KeyFiles<'_> {
     /// The database and each of its sidecars, every one tried; the first
     /// failure is returned after the last attempt.
     fn remove_database_files(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
-        let mut first_failure = self.files.remove(lock.database_target()).err();
+        let database = self.files.remove(lock.database_target());
+        let side_files = self.remove_database_side_files(lock);
+        database.map_err(StoreError::from).and(side_files)
+    }
+
+    /// Each sidecar of the database, every one tried, and never the database; the
+    /// first failure is returned after the last attempt.
+    fn remove_database_side_files(&self, lock: &mut ProfileLock) -> Result<(), StoreError> {
+        let mut first_failure = None;
         for sidecar in DATABASE_SIDECARS {
             if let Err(failure) = self.files.remove(lock.sibling_target(sidecar)) {
                 first_failure.get_or_insert(failure);

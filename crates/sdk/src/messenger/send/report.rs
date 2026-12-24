@@ -12,13 +12,13 @@ use super::copies::MessageId;
 use super::copies::{HistoryRowId, QueuedCopyRef};
 use crate::{error::SdkError, identifiers::DeviceId};
 
-/// No card node of the card took the message for this device, and a node refused it for good:
-/// its size, or the put. A full queue, a spent ticket limiter and a device the node does not
+/// No intro node of the target took the message for this device, and each of them refused it for
+/// good: its size, or the put. A full queue, a spent ticket limiter and a device the node does not
 /// serve are not that on a send: the message waits in the outbox and is
 /// [`Delivery::Queued`], because a node answers one way for them (ADR 0021 sections 2.6.2,
-/// rule 9, and 2.7; ADR 0022 section 2.4, item 5). Two exceptions: a message that starts no
-/// session, while a grant of the device is held (rule 10), and a grant-only message of the
-/// rotation, which is never queued. It carries no cause.
+/// rule 9, and 2.7; ADR 0022 section 2.4, item 5). One exception: a grant-only message of the
+/// rotation, which is never queued, is this as soon as one node refused it, for good or not. It
+/// carries no cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no card node took the message for the device")]
 #[expect(
@@ -49,8 +49,8 @@ pub enum Delivery {
     /// sends it again ([`Messenger::resend_queued`](crate::Messenger::resend_queued)), also after a
     /// restart, and [`SendReport::copies`] names it.
     Queued,
-    /// The copy ended without a node taking it: the intro node it was last sealed for refused it
-    /// for good, or gave no ticket or had no room while a grant that cannot take this copy is held.
+    /// The copy ended without a node taking it: every intro node of the target refused it for
+    /// good.
     Unreachable(DeviceUnreachable),
     /// The message for this device could not be sealed or stored (a cap of the outbox is
     /// reached, no grant or bundle can be used, the device is not an active holder), or the
@@ -212,8 +212,10 @@ impl ResendReport {
     /// The copies that ended as `Failed` in this run: past their age limit at
     /// its start (every address of the account, before any node is asked; one
     /// sealed again only once the own mailboxes were read to empty),
-    /// refused for good by the node they were bound to (or left with no ticket or
-    /// no room there while a grant that cannot take them is held), or sent and never
+    /// refused for good by every intro node of the target (a copy with no text
+    /// that starts no session also when one had no ticket or no room for it while
+    /// a grant is held), a copy with no text whose own grant is of no use (its node refused
+    /// it, this device may not dial its address, or a `Put` there is withheld), or sent and never
     /// acknowledged (the re-sealed round, or a re-seal that found no queued
     /// room). A copy that crossed its age limit while the run was sending ends
     /// too and shows in `outbox_state`, but is not counted here.

@@ -3,9 +3,10 @@
 //!
 //! The notice of a removed contact device (ADR 0011 section 2.6, merge point
 //! 6.6): when a contact's revoked set gains a key, the profile keeps one
-//! notice, tells the front end after the commit and at every unlock until the
-//! user acknowledges it. The safety number stays and sending to the other
-//! devices goes on, so this notice is the only signal.
+//! notice until the user acknowledges it and tells the front end after the
+//! commit. The safety number stays and sending to the other devices goes on, so
+//! this notice is the only signal. The open of a profile reads the layout of the
+//! records only; the pending notices are read when they are listed.
 //!
 //! Like the own-device notice (ADR 0027 section 2.5), the store keeps the
 //! notices, written in the transaction that stores the revocation, so a front
@@ -24,7 +25,7 @@ use pigeon_store::{
         ContactDevicesRemoved as StoreContactDevicesRemoved, ContactNotices,
     },
     contacts::{ContactRecord, RevokedKey},
-    database::{Database, Transaction},
+    database::Transaction,
     error::StoreError,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -117,15 +118,6 @@ pub enum ContactDeviceEvent {
         /// The aggregates the commit added to, as stored after it.
         removed: Vec<ContactDevicesRemoved>,
     },
-    /// Every notice still pending, reported when the profile is unlocked, before
-    /// the main view and before any network request. Sent only while a notice is
-    /// pending.
-    PendingContactDeviceNotices {
-        /// The pending notices that name a device.
-        notices: Vec<ContactDeviceNotice>,
-        /// The pending aggregates, at most one per contact.
-        removed: Vec<ContactDevicesRemoved>,
-    },
 }
 
 /// The receiving end of the contact device events of one profile. One per
@@ -159,38 +151,27 @@ pub(in crate::profile) struct ContactEventHub {
 }
 
 impl ContactEventHub {
-    /// A hub whose queue starts with the pending notices of `database`, if any:
-    /// the report at every unlock. Read from the store only, so a notice raised
-    /// just before a crash or a lock is shown.
-    pub(in crate::profile) fn at_unlock(database: &Database) -> Result<Self, StoreError> {
+    /// A hub with an empty queue: it reads no notice of an earlier run.
+    pub(in crate::profile) fn new() -> Self {
         let (sender, receiver) = unbounded_channel();
-        let hub = Self {
+        Self {
             sender,
             receiver: Mutex::new(Some(receiver)),
-        };
-        let pending = contact_device_notices::pending(database)?;
-        if !pending.is_empty() {
-            let (notices, removed) = pending.into_parts();
-            let (notices, removed) = from_store(notices, removed);
-            hub.send(ContactDeviceEvent::PendingContactDeviceNotices { notices, removed });
         }
-        Ok(hub)
     }
 
     /// Queues the removal of `raised` (nothing when it is empty), after the
     /// commit that stored it. A stream that was taken and dropped swallows it:
-    /// the notices stay in the store and are reported at the next unlock.
+    /// the notices stay in the store, where the lists read them.
     pub(in crate::profile) fn removed(&self, raised: ContactNotices) {
         if !raised.is_empty() {
             let (notices, removed) = raised.into_parts();
             let (notices, removed) = from_store(notices, removed);
-            self.send(ContactDeviceEvent::ContactDeviceRemoved { notices, removed });
+            // A closed channel means the front end dropped its stream.
+            let _ = self
+                .sender
+                .send(ContactDeviceEvent::ContactDeviceRemoved { notices, removed });
         }
-    }
-
-    fn send(&self, event: ContactDeviceEvent) {
-        // A closed channel means the front end dropped its stream.
-        let _ = self.sender.send(event);
     }
 
     /// Hands out the stream the first time, `None` afterwards.
@@ -229,8 +210,10 @@ pub(in crate::profile) fn raise(
 
 impl Profile {
     /// The stream of the contact device events: one stream per profile, handed
-    /// out the first time and `None` afterwards. Its first event is the pending
-    /// notices of this unlock, when there are some.
+    /// out the first time and `None` afterwards. It holds the removals since this
+    /// profile was opened; a notice of an earlier run is only in
+    /// [`Profile::pending_contact_device_notices`] and
+    /// [`Profile::pending_contact_devices_removed`].
     #[must_use]
     pub fn contact_device_events(&self) -> Option<ContactDeviceEvents> {
         self.contact_events.take()

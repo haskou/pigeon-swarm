@@ -8,7 +8,8 @@
 //! failed and dropped it is one of the closed set below (ADR 0021 section
 //! 2.6.2): failed 1 expired, 2 unreachable, 4 unacknowledged, 5 unanswered
 //! (3 is never written and never read); dropped 1 revoked, 2 account sealed, 3
-//! device not active, 4 contact gone, 5 history gone. Anything else is not a
+//! device not active, 4 contact gone, 5 history gone, 6 own device removed
+//! before the seal, 7 own device removed while queued. Anything else is not a
 //! record.
 
 use pigeon_core::outbox::{
@@ -106,6 +107,8 @@ const fn state_bytes(state: DeliveryState) -> Option<(u8, u8)> {
         DeliveryState::Dropped(DropReason::DeviceNotActive) => Some((STATE_DROPPED, 3)),
         DeliveryState::Dropped(DropReason::ContactGone) => Some((STATE_DROPPED, 4)),
         DeliveryState::Dropped(DropReason::HistoryGone) => Some((STATE_DROPPED, 5)),
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent) => Some((STATE_DROPPED, 6)),
+        DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued) => Some((STATE_DROPPED, 7)),
     }
 }
 
@@ -124,6 +127,8 @@ const fn state_of_bytes(state: u8, reason: u8) -> Option<DeliveryState> {
         (STATE_DROPPED, 3) => Some(DeliveryState::Dropped(DropReason::DeviceNotActive)),
         (STATE_DROPPED, 4) => Some(DeliveryState::Dropped(DropReason::ContactGone)),
         (STATE_DROPPED, 5) => Some(DeliveryState::Dropped(DropReason::HistoryGone)),
+        (STATE_DROPPED, 6) => Some(DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent)),
+        (STATE_DROPPED, 7) => Some(DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued)),
         _ => None,
     }
 }

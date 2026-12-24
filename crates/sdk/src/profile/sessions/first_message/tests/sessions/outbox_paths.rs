@@ -705,13 +705,14 @@ async fn resend_a_put_copy(answer: TransportError) -> PutRun {
 pub(super) const DENIED: TransportError = TransportError::Rejected(ErrorCode::Denied);
 
 #[tokio::test]
-async fn a_denied_put_reads_the_own_mailbox_once_and_a_grant_that_did_not_change_is_not_tried_again()
+async fn a_denied_put_reads_the_own_mailbox_once_and_ends_a_control_copy_whose_grant_did_not_change()
  {
     let run = resend_a_put_copy(DENIED).await;
 
     assert_eq!(run.reads, 1, "the own mailbox is read after a DENIED");
     assert_eq!(run.puts, 1, "the same grant is not put with again");
-    assert_eq!((run.report.sent(), run.report.still_queued()), (0, 1));
+    assert_eq!((run.report.sent(), run.report.still_queued()), (0, 0));
+    assert_eq!(run.report.failed(), 1, "the ended copy is counted");
 }
 
 #[tokio::test]

@@ -8,7 +8,7 @@ use pigeon_core::outbox::settings::OutboxSettings;
 
 use super::fixtures::{
     NOW, Stranger, accepted_with_its_head_kept, entry, every_row_naming, message_id,
-    plant_other_families, plant_owed, plant_request, seen_entry,
+    plant_bad_device_key, plant_other_families, plant_owed, plant_request, seen_entry,
 };
 use crate::contact_removal::delete_contact_in;
 use crate::database::{Database, RawRecords};
@@ -223,6 +223,68 @@ fn a_request_with_a_damaged_head_is_deleted_as_a_contact_is_and_touches_no_other
         let settled = seen_entry(database, damaged, 1);
         assert!(matches!(settled, Some(Seen::Shown { .. })), "all: {all}");
     }
+}
+
+/// A request whose contact holds a device key that is not canonical: `flagged` says that its head
+/// asks for the tombstone, `head_damaged` that the head no longer says.
+fn request_with_a_bad_key(flagged: bool, head_damaged: bool) -> (Profile, Stranger) {
+    let profile = Profile::new();
+    let request = Stranger::new(1);
+    plant_request(&profile.database, &request, 10, flagged, &[entry(1)]);
+    plant_other_families(&profile, &request, 0xA1);
+    plant_bad_device_key(&profile.database, &request);
+    if head_damaged {
+        damage_head(&profile.database, &request);
+    }
+    (profile, request)
+}
+
+#[test]
+fn a_request_with_a_bad_device_key_is_unreadable_where_its_delete_writes_a_tombstone() {
+    for (flagged, head_damaged) in [(true, false), (false, true)] {
+        let (profile, request) = request_with_a_bad_key(flagged, head_damaged);
+        let before = everything(&profile.database);
+
+        assert_eq!(
+            delete(&profile.database, &request),
+            Err(StoreError::MessageRequest(
+                MessageRequestError::RequestUnreadable
+            )),
+            "flagged: {flagged}, head damaged: {head_damaged}"
+        );
+
+        assert_eq!(everything(&profile.database), before);
+    }
+    // Control: with no tombstone to write nothing reads the keys, and the request goes.
+    let (profile, request) = request_with_a_bad_key(false, false);
+    delete(&profile.database, &request).unwrap();
+    let left = every_row_naming(&profile.database, &request.digits());
+    assert!(left.iter().all(|(name, _)| may_stay(name)), "{left:?}");
+}
+
+#[test]
+fn delete_all_counts_a_request_with_a_bad_device_key_and_removes_the_others() {
+    let (profile, damaged) = request_with_a_bad_key(true, false);
+    let database = &profile.database;
+    let others = [Stranger::new(2), Stranger::new(3)];
+    for (stranger, tag) in others.iter().zip([0xA2, 0xA3]) {
+        plant_request(database, stranger, 20, true, &[]);
+        plant_other_families(&profile, stranger, tag);
+    }
+    let damaged_before = every_row_naming(database, &damaged.digits());
+
+    let report = delete_all(database).unwrap();
+
+    assert_eq!(report.unreadable(), 1);
+    let mut removed: Vec<_> = report.removed().iter().map(|id| *id.as_bytes()).collect();
+    removed.sort_unstable();
+    let mut expected = others.each_ref().map(Stranger::bytes);
+    expected.sort_unstable();
+    assert_eq!(removed, expected);
+    assert_eq!(
+        every_row_naming(database, &damaged.digits()),
+        damaged_before
+    );
 }
 
 fn damage_list(database: &Database, account: &Stranger) {

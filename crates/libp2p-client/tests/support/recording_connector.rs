@@ -59,6 +59,8 @@ enum IntroPolicy {
     RefuseDevice(DeviceId),
     /// Keep every blob back and answer it as stored.
     Hold,
+    /// Pass every one to the node and lose its answer.
+    LoseAnswers,
 }
 
 /// The switches of a [`Recording`]; each one is a rule of its plan.
@@ -80,6 +82,7 @@ impl Controls {
             IntroPolicy::RefuseAll => rules.push(intro.refuses_ticket()),
             IntroPolicy::RefuseDevice(device) => rules.push(intro.to(device).refuses_ticket()),
             IntroPolicy::Hold => rules.push(intro.holds()),
+            IntroPolicy::LoseAnswers => rules.push(intro.lose()),
         }
         if self.holding_puts {
             rules.push(Rule::on(Op::Put).holds());
@@ -163,6 +166,11 @@ impl Recording {
     /// returns what was kept.
     pub fn hold_intros(&self) {
         self.set(|controls| controls.intros = IntroPolicy::Hold);
+    }
+
+    /// From now on the node takes an intro blob and its answer is lost: the sender sees a time-out.
+    pub fn lose_intro_answers(&self) {
+        self.set(|controls| controls.intros = IntroPolicy::LoseAnswers);
     }
 
     /// The device and blob of every intro kept back since

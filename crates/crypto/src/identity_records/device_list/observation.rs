@@ -11,7 +11,8 @@
 //! ([`notice::OwnDeviceNoticeKind`]) unless it is the intended change that only
 //! the list's own signature mints ([`intended::IntendedDeviceList`]).
 //! Displacement is judged per list against the fixed anchor
-//! ([`anchor::OwnDeviceAnchor`]). The set is for notices only. No I/O: every
+//! ([`anchor::OwnDeviceAnchor`]). The set is for notices only; a read that only
+//! denies checks no key of it ([`raw::RawObservation`]). No I/O: every
 //! writer of `pigeon-store` takes the [`transition::ObservedTransition`] only
 //! this module makes. Notes: ADR 0027 section 10.2, `observation.rs`.
 
@@ -21,6 +22,7 @@ mod evidence;
 pub mod intended;
 pub mod notice;
 pub mod observed_set;
+pub mod raw;
 mod step;
 pub mod transition;
 

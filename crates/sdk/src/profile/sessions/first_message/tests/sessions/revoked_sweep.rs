@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sweep of the sessions of revoked keys when a profile opens (ADR 0011
-//! section 2.6 point 6.5): a row
-//! under a key the stored contact holds as revoked is deleted before the
-//! profile is returned, whatever left it there. The sweep verifies no
-//! signature, and a contact it cannot read does not stop it.
+//! The sweep of the sessions of revoked keys after a profile opens (ADR 0011
+//! section 2.6 point 6.5): a row under a key the stored contact holds as revoked
+//! is deleted, whatever left it there. The sweep verifies no signature, and a
+//! contact it cannot read does not stop it. When it runs: `lazy_sweep`.
 
 use pigeon_crypto::work_count;
 
@@ -17,7 +16,7 @@ fn plant_row_back(owner: &Party, of: &Party, row: &[u8]) -> String {
 }
 
 #[tokio::test]
-async fn sessions_of_revoked_keys_are_deleted_at_start_up() {
+async fn sessions_of_revoked_keys_are_deleted_by_the_sweep() {
     let (alice, mut bob) = bob_bound_alices_first_message().await;
     let row = bob.row_for(&alice).unwrap();
     learn(&bob, &alice, &revoking_list(&alice, FIRST_VERSION + 1)).unwrap();
@@ -26,10 +25,11 @@ async fn sessions_of_revoked_keys_are_deleted_at_start_up() {
     plant(&bob, &neighbour, &row);
 
     bob.restart();
+    bob.profile.sweep_contacts().unwrap();
 
     assert!(
         value_at(&bob, &left_over).is_none(),
-        "swept before open returns"
+        "swept once the contacts are swept"
     );
     assert!(
         value_at(&bob, &neighbour).as_deref() == Some(row.as_slice()),
@@ -38,11 +38,12 @@ async fn sessions_of_revoked_keys_are_deleted_at_start_up() {
 }
 
 #[tokio::test]
-async fn the_sessions_of_keys_that_are_not_revoked_survive_start_up() {
+async fn the_sessions_of_keys_that_are_not_revoked_survive_the_sweep() {
     let (alice, mut bob) = bob_bound_alices_first_message().await;
     let row = bob.row_for(&alice).unwrap();
 
     bob.restart();
+    bob.profile.sweep_contacts().unwrap();
 
     assert!(
         bob.row_for(&alice) == Some(row),
@@ -60,10 +61,12 @@ async fn the_sweep_checks_no_signature() {
     // An open with no contact is the baseline: whatever the open itself checks.
     work_count::reset();
     empty.restart();
+    empty.profile.sweep_contacts().unwrap();
     let baseline = work_count::take();
 
     work_count::reset();
     bob.restart();
+    bob.profile.sweep_contacts().unwrap();
     let swept = work_count::take();
 
     assert!(value_at(&bob, &left_over).is_none(), "the sweep did run");
@@ -102,6 +105,7 @@ async fn one_malformed_contact_stops_neither_the_sweep_of_the_others_nor_the_ope
     );
 
     bob.restart();
+    bob.profile.sweep_contacts().unwrap();
 
     for name in &left_overs {
         assert!(value_at(&bob, name).is_none(), "{name}");
@@ -129,6 +133,7 @@ async fn a_contact_beside_a_tombstone_is_skipped_by_the_sweep_and_stops_neither_
     let carol_left_over = plant_row_back(&bob, &carol, &carol_row);
 
     bob.restart();
+    bob.profile.sweep_contacts().unwrap();
 
     assert!(
         value_at(&bob, &carol_left_over).is_none(),

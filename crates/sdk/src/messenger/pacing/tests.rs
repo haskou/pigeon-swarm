@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wait of an address between two failed sends or before the first try of an
-//! acknowledgement; the memory of the devices whose grant-only message had its
-//! turn, per network and for one registration version.
+//! acknowledgement; the memory of the refused grants, by the device that gave them; the memory of
+//! the devices whose grant-only message had its turn, per network and for one registration version.
 
 use pigeon_crypto::{device_auth::DeviceAuthKey, mothers};
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
+use pigeon_store::received_grants::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 
-use super::{GrantRecipient, OutboxPacing, RotationPacing};
-use crate::{identifiers::DeviceId, test_support::seed};
+use super::{GrantGiver, GrantRecipient, GrantedMailbox, OutboxPacing, RotationPacing};
+use crate::{grant_node::node_for_tests, identifiers::DeviceId, test_support::seed};
 
 const LONGEST: u64 = 960_000;
 
@@ -59,6 +60,58 @@ fn the_wait_of_one_address_is_not_the_wait_of_another() {
     pacing.failed("a", 1, 61_000);
 
     assert!(pacing.is_due("b", 1_000, LONGEST));
+}
+
+/// Who gave a grant: device `device` of the contact, in the network `network`.
+fn giver(device: u8, network: &[u8]) -> GrantGiver {
+    GrantGiver {
+        sender: SenderDeviceAddress::from_parts(
+            SenderAccountId([1; 32]),
+            SenderDeviceKeyHash([device; 32]),
+        ),
+        network: NetworkId::new(network.to_vec()).unwrap(),
+    }
+}
+
+fn granted(mailbox: u8, version: u64, node: u8) -> GrantedMailbox {
+    GrantedMailbox {
+        mailbox: MailboxId::new([mailbox; 32]),
+        version,
+        node: node_for_tests(node),
+    }
+}
+
+#[test]
+fn a_refused_grant_is_the_last_one_of_the_device_that_gave_it() {
+    let pacing = OutboxPacing::new();
+    let bob = giver(1, b"public");
+    let first = granted(1, 3, 1);
+    assert!(!pacing.is_grant_refused(&bob, &first));
+
+    pacing.refuse_grant(bob.clone(), first.clone());
+
+    assert!(pacing.is_grant_refused(&bob, &first));
+    assert!(!pacing.is_grant_refused(&bob, &granted(1, 4, 1)), "version");
+    assert!(!pacing.is_grant_refused(&bob, &granted(1, 3, 2)), "node");
+    assert!(!pacing.is_grant_refused(&bob, &granted(2, 3, 1)), "mailbox");
+    pacing.refuse_grant(bob.clone(), granted(1, 4, 1));
+    assert!(pacing.is_grant_refused(&bob, &granted(1, 4, 1)));
+    assert!(!pacing.is_grant_refused(&bob, &first), "the last one");
+}
+
+#[test]
+fn a_refused_grant_counts_for_no_other_device_or_network_that_gave_the_same_mailbox() {
+    let pacing = OutboxPacing::new();
+    let mailbox = granted(1, 3, 1);
+    let bob = giver(1, b"public");
+    pacing.refuse_grant(bob.clone(), mailbox.clone());
+
+    let (mallory, elsewhere) = (giver(2, b"public"), giver(1, b"private"));
+    assert!(!pacing.is_grant_refused(&mallory, &mailbox), "device");
+    assert!(!pacing.is_grant_refused(&elsewhere, &mailbox), "network");
+
+    pacing.refuse_grant(mallory, granted(1, 9, 1));
+    assert!(pacing.is_grant_refused(&bob, &mailbox), "not replaced");
 }
 
 #[test]

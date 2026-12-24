@@ -2,8 +2,9 @@
 //! The cost of opening a profile whose capped families are all full (ADR 0028 section 2.10,
 //! "Cost of the whole open"): the chat history, the outbox (queued, pending, awaiting and
 //! finished records), the seen message ids with their counters, total, watermarks and floor,
-//! and the message requests of strangers with the one accepted account that holds the most seen
-//! base keys. `Database::open` reads and checks every row (ADR 0002 section 2.12), so the unlock
+//! the message requests of strangers with their texts and the one accepted account that holds the
+//! most seen base keys, and accepted contacts at the largest record, one for each row of a conversation page
+//! (`contact_reads.rs`). `Database::open` reads and checks every row (ADR 0002 section 2.12), so the unlock
 //! time is the sum of the families. Every family is filled through the public writers of
 //! `pigeon-store`, once at the default outbox caps and once at the range maximum of each cap, the
 //! file is reopened five times, and the median of the opens is printed with the time of one
@@ -16,15 +17,22 @@
 //! with the profile files in memory (`TMPDIR` on a tmpfs, where a commit costs no sync); the
 //! command is in ADR 0028 section 2.10. The asserts are on what the fill built.
 //!
-//! The own-device notices of the profile (ADR 0027 section 2.4) are measured at their maximum, by
-//! the delta of the open and the time of each call, in `measure_the_open_cost_of_the_own_device_notices`;
-//! `OPEN_COST_NOTICES=1` adds them to the fill of the two full-profile rows.
+//! The fill of the two full-profile rows holds the own account at its maximum too (`own_reads.rs`):
+//! the observed set of 1 024 keys with its anchor, the own-device notices (ADR 0027 section 2.4)
+//! and a session of the own account, for which the sweep at the open reads the observed set.
+//! `measure_the_open_cost_of_the_own_device_notices` gives the delta of the notices alone and the
+//! time of each call on them.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod contact_reads;
+mod own_reads;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use self::contact_reads::{accepted_contacts_in_fill, fill_accepted_contacts, print_contact_reads};
+use self::own_reads::{fill_own_account, print_own_reads};
 use crate::own_records::own_device_notices::planted::{Planted, Subject, record as planted_record};
 use pigeon_core::base_key_list::{
     ACCOUNT_BASE_KEY_CAP, AccountBaseKeyCap, REQUEST_BASE_KEY_CAP, base_key_room,
@@ -43,6 +51,7 @@ use pigeon_core::seen_messages::{EXPIRY, TOTAL_CAP};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::dual_signature::dual_sign;
 use pigeon_crypto::identity::IdentityPrivateKey;
 use pigeon_crypto::identity_pq::{IdentityPqKey, IdentityPqPublicKey};
 use pigeon_crypto::identity_records::RecordSigner;
@@ -56,7 +65,9 @@ use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordStore as _};
 use pigeon_crypto::session::seen_base_key::SeenBaseKey;
 use pigeon_proto::identity_records::{
-    DEVICE_AUTH_PUBLIC_KEY_BYTES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID, MAX_NETWORK_ID_BYTES,
+    DEVICE_AUTH_PUBLIC_KEY_BYTES, Extension, IdentityDoc, IdentityRecordFields as _,
+    MAX_CAPABILITIES, MAX_DEVICE_ENTRIES, MAX_DEVICE_ID, MAX_EXTENSION_BYTES, MAX_EXTENSIONS,
+    MAX_NETWORK_ID_BYTES, MAX_NETWORKS, NetworkId, RecordExtras, RecordSignature, Signed,
 };
 use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
@@ -115,6 +126,9 @@ const SMALL_ROW_ALLOWANCE_BYTES: usize = 64;
 /// never cover its watermark; the last step fills the set with one entry for each of `TOTAL_CAP`
 /// other accounts (one counter each).
 const COHORT: u32 = 2048;
+/// The variable that sets how many cohorts the fill of the seen message ids writes, for a short
+/// trial of the measurement; its figures are no figures of the full profile. Unset, all of them.
+const COHORTS_VARIABLE: &str = "OPEN_COST_COHORTS";
 const DRIVERS: u32 = 128;
 const FIRST_SEEN: u64 = 1_700_000_000;
 const SWEEP_AT_MS: u64 = (FIRST_SEEN + EXPIRY.as_secs() + 1) * 1_000;
@@ -245,7 +259,8 @@ fn insert_seen_entries<'a>(
 /// largest stored form of an entry, 50 bytes) and `sweep` only.
 fn fill_seen(database: &Database) {
     let total = u32::try_from(TOTAL_CAP).unwrap();
-    let cohorts = u32::try_from(WATERMARK_CAP).unwrap() / COHORT;
+    let cohorts = env_number(COHORTS_VARIABLE)
+        .unwrap_or_else(|| u32::try_from(WATERMARK_CAP).unwrap() / COHORT);
     assert_eq!(total % COHORT, 0);
     let pq_hash = *mothers::account_keys_a().unwrap().pq_key_hash();
     let started = Instant::now();
@@ -308,7 +323,8 @@ fn fill_seen(database: &Database) {
     insert_seen_entries(database, single, 1_000);
     assert_eq!(count(database, "seen-message.v1.o."), TOTAL_CAP);
     assert_eq!(count(database, "seen-message.v1.n."), TOTAL_CAP);
-    assert_eq!(count(database, "seen-message.v1.w."), WATERMARK_CAP);
+    let watermarks = usize::try_from(cohorts * COHORT).unwrap();
+    assert_eq!(count(database, "seen-message.v1.w."), watermarks);
     println!("seen: filled in {:?}", started.elapsed());
 }
 
@@ -822,14 +838,16 @@ fn page_shapes(outbox: &Outbox) -> Vec<PageShape> {
     ]
 }
 
-/// Plants one conversation for each group of `shape`, with a real accepted contact and a newest
-/// sent row of the longest text that lists the group as its copies, the contacts numbered from
-/// `first_number`; the conversation of the first account of the fill goes first, as in
+/// Plants one conversation for each group of `shape`, with an accepted contact and a newest sent
+/// row of the longest text that lists the group as its copies; the contacts are `contacts`, the
+/// ones of the fill at the largest record, and small ones numbered from `first_number` for the
+/// groups after them. The conversation of the first account of the fill goes first, as in
 /// [`plant_worst_rows`], so the planted rows have the room it held. Returns the accounts, newer
 /// than every conversation of the fill, so they are the page.
 fn plant_conversations(
     database: &Database,
     shape: &PageShape,
+    contacts: &[AccountId],
     first_number: u32,
 ) -> Vec<AccountId> {
     let first = *mothers::account_keys_a().unwrap().account_id();
@@ -839,10 +857,13 @@ fn plant_conversations(
         })
         .unwrap();
     let text = "a".repeat(MAX_TEXT_BYTES);
-    (first_number..)
+    let small = |number| store_real_contact(database, number);
+    contacts
+        .iter()
+        .copied()
+        .chain((first_number..).map(small))
         .zip(&shape.groups)
-        .map(|(number, group)| {
-            let account = store_real_contact(database, number);
+        .map(|(account, group)| {
             let sent = history::SentRow {
                 id: RowId::fresh(),
                 devices: u8::try_from(MAX_ROW_COPIES).unwrap(),
@@ -888,12 +909,12 @@ struct PageTimes {
 /// the newest rows and their delivery in one transaction) and the delivery of the same rows asked
 /// by the lasting id of each (the page of the history), median of five each, and deletes the
 /// conversations again.
-fn time_pages(database: &Database, shapes: &[PageShape]) -> Vec<PageTimes> {
+fn time_pages(database: &Database, shapes: &[PageShape], contacts: &[AccountId]) -> Vec<PageTimes> {
     (PAGE_ACCOUNT_BASE..)
         .step_by(1000)
         .zip(shapes)
         .map(|(first_number, shape)| {
-            let accounts = plant_conversations(database, shape, first_number);
+            let accounts = plant_conversations(database, shape, contacts, first_number);
             let rows = accounts.len();
             let read = |start: usize| {
                 database
@@ -953,9 +974,7 @@ fn time_pages(database: &Database, shapes: &[PageShape]) -> Vec<PageTimes> {
 
 /// Prints what the list of the open requests costs when it reads the contact of each (the list
 /// that a front end asks for) and when it reads the heads alone (what the order of the
-/// conversations needs), and how many requests the list returned and left out. The worst
-/// requests of the fill hold filler bytes as their identity document, so the list leaves every
-/// one of them out as unreadable and its time does not cover requests that read back.
+/// conversations needs). Every request of the fill reads back, so the list holds all of them.
 fn print_cost_of_the_request_list(database: &Database) {
     let started = Instant::now();
     let open = database
@@ -964,13 +983,12 @@ fn print_cost_of_the_request_list(database: &Database) {
     let heads = started.elapsed();
     let started = Instant::now();
     let listing = database.transaction(message_requests::listing_in).unwrap();
+    let listed = started.elapsed();
+    assert_eq!(listing.requests().len(), open.len());
+    assert_eq!(listing.unreadable(), 0);
     println!(
-        "{} open requests: by their heads {heads:?}, listed with their contacts {:?} ({} listed, \
-         {} left out as unreadable)",
+        "{} open requests: by their heads {heads:?}, listed with their contacts {listed:?}",
         open.len(),
-        started.elapsed(),
-        listing.requests().len(),
-        listing.unreadable()
     );
 }
 
@@ -988,10 +1006,20 @@ fn print_room(label: &str, what: &str, sum: Duration) {
 /// Opens the profile five times, then times one batched read of the delivery states of the
 /// worst page (`STATE_CALLS` messages whose copies are the largest queued ones) and of a page of
 /// finished records, one send and the check before the seal of a message copy, and prints each
-/// part and the sum with the worst page.
-fn measure(label: &str, profile: &mut Profile, outbox: &mut Outbox) {
+/// part and the sum with the worst page. The open of the sums holds the reads that the profile open
+/// makes after `Database::open`: the notices about the contacts and the rows of the own account
+/// `own`.
+fn measure(
+    label: &str,
+    profile: &mut Profile,
+    outbox: &mut Outbox,
+    contacts: &[AccountId],
+    own: &AccountId,
+) {
     let opens = timed_opens(profile);
-    let median = opens[REOPENS / 2];
+    let reads = print_contact_reads(label, &profile.database, 1)
+        + print_own_reads(label, &profile.database, own);
+    let median = opens[REOPENS / 2] + reads;
     let bytes = std::fs::metadata(&profile.path).unwrap().len();
     println!(
         "{label}: rows: {}; file of {bytes} bytes in {:?}",
@@ -1002,7 +1030,7 @@ fn measure(label: &str, profile: &mut Profile, outbox: &mut Outbox) {
     let worst = time_states(&profile.database, &page);
     let finished: Vec<MessageId> = finished_ids().take(STATE_CALLS).collect();
     let cheap = time_states(&profile.database, &finished);
-    let pages = time_pages(&profile.database, &page_shapes(outbox));
+    let pages = time_pages(&profile.database, &page_shapes(outbox), contacts);
     print_cost_of_the_request_list(&profile.database);
     let planted = plant_worst_rows(&profile.database, &page);
     let rows = median_of_five(|| time_rows(&profile.database, &planted));
@@ -1036,7 +1064,8 @@ fn measure(label: &str, profile: &mut Profile, outbox: &mut Outbox) {
         .collect::<Vec<_>>()
         .join("; ");
     println!(
-        "{label}: open median {median:?} of {REOPENS} (range {:?} to {:?}), {STATE_CALLS} delivery \
+        "{label}: open and the reads after it {median:?}, {REOPENS} opens (range {:?} to {:?}), \
+         {STATE_CALLS} delivery \
          states in one batch: worst page (the largest queued copies) {worst:?}, finished records \
          {cheap:?}; one send {send:?} (check_room {check:?}, enqueue_in {enqueue:?}), check_room \
          of a message copy {message_check:?}; open plus worst page plus the larger of the two \
@@ -1137,10 +1166,12 @@ impl SharedKeys {
     }
 }
 
-/// An account with a real identity, its pin and one device for each device id.
+/// An account with a real identity, its pin, its largest identity document and one device for each
+/// device id.
 struct Stranger {
     id: AccountId,
     pin: IdentityPqPublicKey,
+    doc: Vec<u8>,
     devices: Vec<RemoteDevice>,
 }
 
@@ -1160,6 +1191,7 @@ impl Stranger {
         Self {
             id: *signer.keys().account_id(),
             pin: signer.keys().identity_pq_public_key().clone(),
+            doc: largest_identity_doc(&identity, &identity_pq),
             devices: (1..=MAX_DEVICE_ID)
                 .map(|id| verified.active_device(DeviceId::new(id).unwrap()).unwrap())
                 .collect(),
@@ -1167,14 +1199,45 @@ impl Stranger {
     }
 }
 
-/// A signed record of `byte` at the size cap.
-fn signed_at_cap(byte: u8) -> SignedRecord {
-    SignedRecord::new(1, vec![byte; MAX_SIGNED_RECORD_BYTES]).unwrap()
+/// The largest `IdentityDoc` an account can sign and a reader accepts: every network, capability
+/// and extension that the limits of the record allow, each at its longest, with both signatures.
+fn largest_identity_doc(identity: &IdentityPrivateKey, identity_pq: &IdentityPqKey) -> Vec<u8> {
+    let networks = (0..MAX_NETWORKS)
+        .map(|index| {
+            let mut id = vec![b'n'; MAX_NETWORK_ID_BYTES];
+            id[0] = u8::try_from(index).unwrap() + 1;
+            NetworkId::new(id).unwrap()
+        })
+        .collect();
+    let small = RecordSigner::new(identity, identity_pq)
+        .unwrap()
+        .identity_doc(1, networks, None)
+        .unwrap();
+    let last = |count: usize| u32::MAX - u32::try_from(count).unwrap() + 1..=u32::MAX;
+    let value = vec![0x5A; MAX_EXTENSION_BYTES / MAX_EXTENSIONS];
+    let extras = RecordExtras::new(
+        last(MAX_CAPABILITIES).collect(),
+        last(MAX_EXTENSIONS)
+            .map(|kind| Extension::new(kind, false, value.clone()).unwrap())
+            .collect(),
+    )
+    .unwrap();
+    let fields = IdentityDoc {
+        extras,
+        ..Signed::<IdentityDoc>::decode(&small).unwrap().fields
+    };
+    let message = fields.signed_message().unwrap();
+    let layout = &message[IdentityDoc::DOMAIN.len()..];
+    let signature = dual_sign(identity, identity_pq, IdentityDoc::DOMAIN, layout).unwrap();
+    let signature =
+        RecordSignature::new(*signature.classical(), Box::new(*signature.post_quantum()));
+    Signed { fields, signature }.encode().unwrap()
 }
 
-/// The contact record at the codec maximum: both signed records at their cap, the entries of the
-/// record at `MAX_DEVICE_ENTRIES` in all (the reload guard with its allowed pairs at their cap,
-/// the rest revoked keys), each with its `added_at`.
+/// The largest contact record the product reads back: the largest identity document of the
+/// account, a device list of filler bytes at the size cap (no read of the store decodes it, and a
+/// real one is shorter), and entries at `MAX_DEVICE_ENTRIES` in all (the reload guard with its
+/// allowed pairs at their cap, the rest revoked keys), each with its `added_at`.
 fn worst_contact(stranger: &Stranger, keys: &SharedKeys) -> ContactRecord {
     let allowed = keys.pairs(0..MAX_ALLOWED_PAIRS);
     let revoked = keys.pairs(MAX_ALLOWED_PAIRS..MAX_DEVICE_ENTRIES);
@@ -1186,8 +1249,8 @@ fn worst_contact(stranger: &Stranger, keys: &SharedKeys) -> ContactRecord {
     let record = ContactRecord::new(
         &stranger.id,
         stranger.pin.clone(),
-        signed_at_cap(1),
-        signed_at_cap(2),
+        SignedRecord::new(1, stranger.doc.clone()).unwrap(),
+        SignedRecord::new(1, vec![2; MAX_SIGNED_RECORD_BYTES]).unwrap(),
     );
     Holding::revoking(revoked)
         .guard(allowed, Vec::new())
@@ -1319,17 +1382,21 @@ fn fill_accepted(database: &Database) {
         .unwrap();
 }
 
-/// What `requests` requests and one accepted account leave in the profile.
-fn assert_request_rows(database: &Database, requests: usize) {
+/// What `requests` requests, one accepted account and `contacts` accepted contacts leave in the
+/// profile.
+fn assert_request_rows(database: &Database, requests: usize, contacts: usize) {
     let base_keys = requests * REQUEST_BASE_KEY_CAP + ACCOUNT_BASE_KEY_CAP;
     for (prefix, rows) in [
-        ("contact.v1.", requests),
-        ("session.v1.", requests * usize::from(MAX_DEVICE_ID)),
-        ("contact.device_notices.v1.", requests),
+        ("contact.v1.", requests + contacts),
+        (
+            "session.v1.",
+            requests * usize::from(MAX_DEVICE_ID) + contacts,
+        ),
+        ("contact.device_notices.v1.", requests + contacts),
         ("message-request.v1.a.", requests),
         ("seen-base-key.list.v1.", requests + 1),
         ("seen-base-key.v1.", base_keys),
-        ("correspondent.v1.", 1),
+        ("correspondent.v1.", 1 + contacts),
     ] {
         assert_eq!(count(database, prefix), rows, "{prefix}");
     }
@@ -1400,26 +1467,26 @@ fn measure_full_profile(label: &str, settings: OutboxSettings) {
         alone[REOPENS / 2]
     );
     let requests = requests_in_fill();
-    fill_requests(&profile.database, requests, &SharedKeys::new());
+    let keys = SharedKeys::new();
+    fill_requests(&profile.database, requests, &keys);
+    let [_, (_, longest_text)] = full_request_texts();
+    fill_request_texts(&profile.database, requests, &keys, &longest_text);
     fill_accepted(&profile.database);
-    assert_request_rows(&profile.database, requests);
-    let with_notices = env_number::<u8>(NOTICES_VARIABLE).is_some();
-    if with_notices {
-        fill_full_notices(&profile.database);
-    }
+    let contacts = fill_accepted_contacts(&profile.database, accepted_contacts_in_fill(), &keys);
+    assert_request_rows(&profile.database, requests, contacts.len());
+    let own = fill_own_account(&profile.database);
     let with_requests = timed_opens(&mut profile);
     println!(
-        "{label}: open with {requests} worst message requests and one accepted account added, \
-         median {:?}",
+        "{label}: open with {requests} worst message requests and their texts, the own account, one accepted account and {} accepted \
+         contacts at the largest record added, median {:?}",
+        contacts.len(),
         with_requests[REOPENS / 2]
     );
     let mut outbox = Outbox::new(settings, 0);
     outbox.fill(&profile.database);
     outbox.next_id = 1 << 40;
-    measure(label, &mut profile, &mut outbox);
-    if with_notices {
-        print_notice_calls(label, &profile.database);
-    }
+    measure(label, &mut profile, &mut outbox, &contacts, &own);
+    print_notice_calls(label, &profile.database);
     println!("{label}: total {:?}", total.elapsed());
 }
 
@@ -1435,11 +1502,11 @@ fn the_fill_stores_worst_requests_and_an_accepted_account_through_the_writers() 
     fill_requests(&profile.database, 2, &keys);
     fill_accepted(&profile.database);
 
-    assert_request_rows(&profile.database, 2);
+    assert_request_rows(&profile.database, 2, 0);
     let database = &profile.database;
     for name in database.names_with_prefix("contact.v1.").unwrap() {
         let entries = MAX_DEVICE_ENTRIES * (1 + DEVICE_AUTH_PUBLIC_KEY_BYTES + 8);
-        assert!(value_len(database, &name) > 2 * MAX_SIGNED_RECORD_BYTES + entries);
+        assert!(value_len(database, &name) > MAX_SIGNED_RECORD_BYTES + entries);
     }
     let mut lists: Vec<usize> = database
         .names_with_prefix("seen-base-key.list.v1.")
@@ -1465,7 +1532,7 @@ fn the_fill_stores_worst_requests_and_an_accepted_account_through_the_writers() 
 /// measured at these figures: a red test below means a codec maximum (the contact record, the
 /// signed record, `SESSION_BYTES_BOUND`, the device notices) changed, so measure the open cost
 /// again with the ignored tests and update the ADR before changing the figure here.
-const WORST_REQUEST_BYTES: usize = 510_556;
+const WORST_REQUEST_BYTES: usize = 473_267;
 const FULL_LIST_BYTES: usize = 10_416;
 
 /// The bytes of the names and the bytes of the values of the rows `names` of `database`.
@@ -1615,7 +1682,7 @@ fn each_shape_of_the_request_texts_fills_a_request_to_its_bound() {
 }
 
 /// The open of the profile with `REQUEST_CAP` worst requests, without and with their texts at the
-/// bound, in both shapes. Each delta is added to the sums of ADR 0028 section 2.10.
+/// bound, in both shapes: the longest text costs the open more, so the full fill holds that one.
 #[test]
 #[ignore = "measurement of the open time of the request texts, run by hand in the release profile"]
 fn measure_the_open_cost_of_the_texts_of_the_message_requests() {
@@ -1634,10 +1701,6 @@ fn measure_the_open_cost_of_the_texts_of_the_message_requests() {
         );
     }
 }
-
-/// The variable that adds the own-device notices at their maximum to the fill of the two
-/// full-profile rows (any number): the open, the page and the sums then include them.
-const NOTICES_VARIABLE: &str = "OPEN_COST_NOTICES";
 
 /// The most notices a profile holds: `3 x 1 024 + 125 + 1 + 1` (ADR 0027 section 2.4, "Bound").
 const MAX_NOTICES: usize = 3_199;
@@ -1659,14 +1722,6 @@ const PLANTED_LIST_VERSION: u64 = 2;
 
 /// The reads of one call that are timed, as for the pages above.
 const CALL_READS: usize = 5;
-
-/// The open, the slowest page (the 50 history rows of 127 copies each) and the larger send of the
-/// range maximum of every outbox cap, in milliseconds: the last row of the table of ADR 0028 section 2.10, from which
-/// the delta of the notices predicts the sum. A run of the full fill with `OPEN_COST_NOTICES` prints
-/// the measured sum instead.
-const RANGE_MAXIMUM_OPEN_MS: f64 = 710.0;
-const RANGE_MAXIMUM_PAGE_MS: f64 = 161.0;
-const RANGE_MAXIMUM_SEND_MS: f64 = 23.7;
 
 /// A change of a planted notices record: its id, how many notices it holds, and its answer.
 struct PlantedChange {
@@ -1836,7 +1891,8 @@ fn store_full_observed_set(
         Ok(None),
         "a baseline raises no notice"
     );
-    let stored = own_device_notices::load_observed_set(database, &account.account_id()).unwrap();
+    let (stored, _) =
+        own_device_notices::load_observation(database, &account.account_id()).unwrap();
     assert_eq!(stored.len(), MAX_OBSERVED_KEYS);
     (keys, baseline)
 }
@@ -1887,18 +1943,6 @@ fn grouped(pending: &[StoredNotice]) -> usize {
     changes.len()
 }
 
-/// Adds the own-device notices at their maximum to a full profile: the observed set and anchor of
-/// `MAX_OBSERVED_KEYS` keys and `MAX_NOTICES` pending notices, each in a change of its own.
-fn fill_full_notices(database: &Database) {
-    let account = OwnAccount::new();
-    store_full_observed_set(database, &account);
-    store_notices(database, &changes_of_shape('a'));
-    assert_eq!(
-        own_device_notices::notices(database).unwrap().len(),
-        MAX_NOTICES
-    );
-}
-
 /// Prints the calls on the notices of a full profile: the list read (every pending notice, each
 /// distinct key checked once, converted), the list (that read and the grouping) and one answer.
 fn print_notice_calls(label: &str, database: &Database) {
@@ -1919,10 +1963,7 @@ fn print_notice_calls(label: &str, database: &Database) {
 
 /// The open of a profile that holds `rows` and the own-device notices of `shape`, with the call
 /// times of the shape.
-fn measure_notice_shape(
-    shape: char,
-    with_observed_set: bool,
-) -> (Duration, Duration, Duration, Duration) {
+fn measure_notice_shape(shape: char, with_observed_set: bool) -> Duration {
     let mut profile = Profile::new();
     if with_observed_set {
         store_full_observed_set(&profile.database, &OwnAccount::new());
@@ -1954,7 +1995,7 @@ fn measure_notice_shape(
             ids.len()
         },
     );
-    (opens[REOPENS / 2], layout, read, group)
+    opens[REOPENS / 2]
 }
 
 /// Shape (e): one answer on a full record, each of five answers on a change of its own.
@@ -2050,8 +2091,9 @@ fn the_notice_fill_stores_the_records_the_open_cost_is_measured_at() {
         assert_eq!(stored.len(), 21 + (MAX_NOTICES - 1) * keyed + 39, "{shape}");
     }
     assert_eq!(
-        own_device_notices::load_observed_set(&profile.database, &account.account_id())
+        own_device_notices::load_observation(&profile.database, &account.account_id())
             .unwrap()
+            .0
             .len(),
         MAX_OBSERVED_KEYS
     );
@@ -2063,10 +2105,10 @@ fn measure_the_open_cost_of_the_own_device_notices() {
     let empty = timed_opens(&mut Profile::new());
     println!("notices: open of the empty profile {empty:?}");
     let empty_ms = millis(empty[REOPENS / 2]);
-    let (a_open, ..) = measure_notice_shape('a', false);
-    let (b_open, ..) = measure_notice_shape('b', false);
-    let (c_open, layout, read, group) = measure_notice_shape('a', true);
-    let (d_open, ..) = measure_notice_shape('d', true);
+    let a_open = measure_notice_shape('a', false);
+    let b_open = measure_notice_shape('b', false);
+    let c_open = measure_notice_shape('a', true);
+    let d_open = measure_notice_shape('d', true);
     measure_answer_on_a_full_record();
     measure_a_raise_on_a_full_record();
     measure_a_list_of_the_most_entries();
@@ -2087,18 +2129,5 @@ fn measure_the_open_cost_of_the_own_device_notices() {
         delta(b_open),
         delta(c_open),
         delta(d_open)
-    );
-    let open = env_number("OPEN_COST_RANGE_MAXIMUM_OPEN_MS").unwrap_or(RANGE_MAXIMUM_OPEN_MS);
-    let page = env_number("OPEN_COST_RANGE_MAXIMUM_PAGE_MS").unwrap_or(RANGE_MAXIMUM_PAGE_MS);
-    let send = env_number("OPEN_COST_RANGE_MAXIMUM_SEND_MS").unwrap_or(RANGE_MAXIMUM_SEND_MS);
-    let (layout, list) = (millis(layout), millis(read + group));
-    let added = delta(c_open) + layout;
-    println!(
-        "notices: sum of the rule with the page: open {open} + c {:.3} + the layout read of the open {layout:.3} + page {page} + larger send {send} = {:.1} ms; \
-         with the list: open {open} + c {:.3} + the layout read of the open {layout:.3} + list {list:.3} + larger send {send} = {:.1} ms",
-        delta(c_open),
-        open + added + page + send,
-        delta(c_open),
-        open + added + list + send,
     );
 }

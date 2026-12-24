@@ -61,7 +61,7 @@ impl Add {
                     answers,
                     &HandleName::normalize("alice.a").unwrap(),
                 )
-                .map(|accepted| accepted.contact),
+                .map(|(accepted, _)| accepted.contact),
             Self::Plain => profile.add_contact_from_answers(&account, answers),
         }
     }
@@ -476,6 +476,7 @@ fn an_add_answers_how_many_texts_it_deleted_only_when_it_ended_a_request() {
         profile
             .add_contact_from_entry_answers(&alice.account_id(), &[(&doc, &list)], &label)
             .unwrap()
+            .0
             .ended_request
     };
 

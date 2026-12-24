@@ -5,15 +5,15 @@
 //! The own account has no contact row (it would hold the own list as a
 //! correspondent's, which `ServedDeviceList::of_contact` refuses by type), so
 //! this branch never reads or stores a contact. Order: fetch the own
-//! `DeviceList` and pass the bytes through `observe_to_learn` before anything
-//! verifies them; ask the removed state again (rows W11 and D16); verify under
-//! the account keys; the holder of the id is the one `Profile::own_holder_in`
-//! answers, never a key the own lists hold as revoked, so a stale node is not
-//! believed; fetch the bundle last, because the node removes a one-time prekey
-//! when it hands it out; commit the session record in one transaction that asks
-//! the revocation and removed questions again. The payload is the one-entry
-//! grant batch (kind `0x0D`) built from the own account and key, so no caller
-//! names the sender.
+//! `DeviceList` and pass the bytes through `observe_to_learn`, which observes
+//! them only when they verify; ask the removed state again (rows W11 and D16);
+//! verify the bytes it returned under the account keys; the holder of the id is
+//! the one `Profile::own_holder_in` answers, never a key the own lists hold as
+//! revoked, so a stale node is not believed; fetch the bundle last, because the
+//! node removes a one-time prekey when it hands it out; commit the session
+//! record in one transaction that asks the revocation and removed questions
+//! again. The payload is the one-entry grant batch (kind `0x0D`) built from the
+//! own account and key, so no caller names the sender.
 
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ use pigeon_crypto::{
     clock::Clock,
     error::DirectoryError,
     identity_records::device_list::RemoteDevice,
-    session::{binding::BindingError, peer::SessionPeer, record::SessionRecordError},
+    session::{binding::BindingError, record::SessionRecordError},
     write_grant::WriteGrant,
 };
 use pigeon_store::{
@@ -86,8 +86,8 @@ impl Profile {
     }
 
     /// Steps 1 and 2 of the module documentation: the own `DeviceList` the node
-    /// of `directory` serves, observed (the removed state is asked again
-    /// afterwards) and verified under the keys of `account`. Errors:
+    /// of `directory` serves, observed when it verifies (the removed state is
+    /// asked again afterwards) and verified under the keys of `account`. Errors:
     /// `OwnDeviceRemoved`, `PeerRecord`, and the fetch's and the observation
     /// step's.
     pub(in crate::profile) async fn served_own_list<N: DirectoryNode>(
@@ -152,8 +152,7 @@ impl Profile {
     ) -> Result<Vec<u8>, SdkError> {
         let keys = account.keys()?;
         let holder = &served.holder;
-        let peer = SessionPeer::new(keys, holder)?;
-        let stale = match self.stored_session(account, &peer, clock)? {
+        let stale = match self.stored_session(account, keys, holder, clock)? {
             Stored::Ready(mut conversation) => {
                 match self.seal_and_commit_sibling(&mut conversation, &served, message, own_records)
                 {

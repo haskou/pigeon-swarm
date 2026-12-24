@@ -7,19 +7,24 @@
 //! ([`VerifiedDeviceList::admits_no_more_than`]).
 //!
 //! The stored sets are the one input of a rebuild that no signature covers, so
-//! each carries its account and has two ways to be made: from the rows of the
-//! store ([`StoredReloadState::from_store`], which needs the [`StoreCharter`]
-//! that only `pigeon-store` can name) and from the two verified lists the
-//! profile holds ([`VerifiedDeviceList::reload_state`]); both run the same
-//! canonical checks, once, here. Why pins and their limits, and the layout the
-//! store reads: ADR 0011 sections 2.6.7 and 2.6.8, `device_list/reload.rs`.
+//! a [`StoredReloadState`] carries its account and has two ways to be made: from
+//! the rows of the store ([`StoredReloadState::from_store`], or a
+//! [`raw::RawReloadState`], which gets its account when its keys are checked;
+//! both need the [`StoreCharter`] that only `pigeon-store` can name) and from
+//! the two verified lists the profile holds
+//! ([`VerifiedDeviceList::reload_state`]); all run the one body of the rules in
+//! `raw.rs`. Why pins and their limits,
+//! and the layout the store reads: ADR 0011 sections 2.6.7 and 2.6.8,
+//! `device_list/reload.rs`.
 
-use std::cmp::Ordering;
+pub mod raw;
+
 use std::collections::{BTreeMap, BTreeSet};
 
-use pigeon_proto::identity_records::{MAX_DEVICE_ENTRIES, MAX_DEVICE_ID, floor_covers};
+use pigeon_proto::identity_records::MAX_DEVICE_ENTRIES;
 use pigeon_store_charter::StoreCharter;
 
+use self::raw::{StoredSets, check_set, checked_sets, raw_pairs};
 use super::checkpoint::{Checkpoint, never_lowers};
 use super::entry::{EntryState, KeyBytes, UNSIGNED_ADDED_AT};
 use super::{DeviceSet, VerifiedDeviceList};
@@ -39,24 +44,6 @@ const NO_CHECKPOINT: Checkpoint = match Checkpoint::stored(0, 0) {
     None => panic!("a floor of 0 and a count of 0 are a stored pair"),
 };
 
-/// Checks that `pairs` are strictly ascending by serialized key: one order,
-/// no repeated key, so one set has one encoding.
-///
-/// # Errors
-///
-/// [`RecordError::DeviceKeyKnown`] for a repeated key;
-/// [`RecordError::InvalidJoinState`] for any other order.
-fn check_ascending(pairs: &[Pair]) -> Result<(), RecordError> {
-    for pair in pairs.windows(2) {
-        match pair[0].1.serialize().cmp(&pair[1].1.serialize()) {
-            Ordering::Less => {}
-            Ordering::Equal => return Err(RecordError::DeviceKeyKnown),
-            Ordering::Greater => return Err(RecordError::InvalidJoinState),
-        }
-    }
-    Ok(())
-}
-
 /// The pairs a verifier stores to rebuild a joined list from the newest list
 /// it accepted ([`VerifiedDeviceList::reload_pairs`]). Each list is strictly
 /// ascending by serialized key; the two hold disjoint keys. Public data.
@@ -67,31 +54,6 @@ pub struct ReloadPairs {
 }
 
 impl ReloadPairs {
-    /// The pairs of two lists in the stored form.
-    ///
-    /// # Errors
-    ///
-    /// [`RecordError::DeviceListFull`] for more than 127 allowed pairs (one
-    /// per id) or more than [`MAX_DEVICE_ENTRIES`] pinned pairs;
-    /// [`RecordError::DeviceIdTaken`] when two allowed pairs share an id;
-    /// [`RecordError::DeviceKeyKnown`] for a repeated key within a list;
-    /// [`RecordError::InvalidJoinState`] when a list is not in ascending key
-    /// order.
-    fn checked(allowed: Vec<Pair>, pinned: Vec<Pair>) -> Result<Self, RecordError> {
-        if allowed.len() > usize::from(MAX_DEVICE_ID) || pinned.len() > MAX_DEVICE_ENTRIES {
-            return Err(RecordError::DeviceListFull);
-        }
-        let mut ids = BTreeSet::new();
-        for (device_id, _) in &allowed {
-            if !ids.insert(device_id.get()) {
-                return Err(RecordError::DeviceIdTaken(device_id.get()));
-            }
-        }
-        check_ascending(&allowed)?;
-        check_ascending(&pinned)?;
-        Ok(Self { allowed, pinned })
-    }
-
     /// The active pairs of the joined list that the newest list lists under
     /// the same id: they stay listed after the reload. One per id.
     #[must_use]
@@ -119,54 +81,6 @@ pub struct StoredCheckpoint {
 }
 
 impl StoredCheckpoint {
-    /// The checkpoint of `floor`, `compacted_count` and `added_at`, one entry
-    /// per key, for a state whose revoked keys are `revoked` and whose every
-    /// held key (revoked, allowed or pinned) is in `held`.
-    ///
-    /// # Errors
-    ///
-    /// [`RecordError::InvalidJoinState`] for a floor of 0 with a count that is
-    /// not 0 or the reverse, an `added_at` of 0, a held key without an entry,
-    /// an entry for a key that is not held, or a revoked key whose `added_at`
-    /// the floor covers (spec §3.10.4 points 7.1 and 7.7);
-    /// [`RecordError::DeviceKeyKnown`] for a key with two entries.
-    fn checked(
-        floor: u64,
-        compacted_count: u32,
-        added_at: Vec<(DeviceAuthPublicKey, u64)>,
-        revoked: &[Pair],
-        held: &BTreeSet<KeyBytes>,
-    ) -> Result<Self, RecordError> {
-        let checkpoint =
-            Checkpoint::stored(floor, compacted_count).ok_or(RecordError::InvalidJoinState)?;
-        let mut by_key = BTreeMap::new();
-        for (key, version) in added_at {
-            if version == 0 {
-                return Err(RecordError::InvalidJoinState);
-            }
-            if by_key.insert(key.serialize(), version).is_some() {
-                return Err(RecordError::DeviceKeyKnown);
-            }
-        }
-        // The held keys are pairwise different (`StoredReloadState::assemble`),
-        // so with every one of them present, equal sizes mean no other key.
-        let only_held =
-            by_key.len() == held.len() && held.iter().all(|key| by_key.contains_key(key));
-        let revoked_at_or_above_the_floor = revoked.iter().all(|(_, key)| {
-            by_key
-                .get(&key.serialize())
-                .is_some_and(|at| !floor_covers(floor, *at))
-        });
-        if only_held && revoked_at_or_above_the_floor {
-            Ok(Self {
-                checkpoint,
-                added_at: by_key,
-            })
-        } else {
-            Err(RecordError::InvalidJoinState)
-        }
-    }
-
     /// The stored floor of the joined list; 0 when no compaction reached it.
     #[must_use]
     pub const fn floor(&self) -> u64 {
@@ -230,10 +144,7 @@ impl StoredRevocations {
 
     /// The one body of the checks of the set, for both ways to make one.
     fn checked(account_id: AccountId, entries: Vec<Pair>) -> Result<Self, RecordError> {
-        if entries.len() > MAX_DEVICE_ENTRIES {
-            return Err(RecordError::DeviceListFull);
-        }
-        check_ascending(&entries)?;
+        check_set(&raw_pairs(&entries), MAX_DEVICE_ENTRIES)?;
         Ok(Self {
             account_id,
             entries,
@@ -289,11 +200,16 @@ impl StoredReloadState {
         added_at: Vec<(DeviceAuthPublicKey, u64)>,
         _charter: &StoreCharter,
     ) -> Result<Self, RecordError> {
-        let revocations = StoredRevocations::checked(*account_id, revoked)?;
-        let guard = guard
-            .map(|(allowed, pinned)| ReloadPairs::checked(allowed, pinned))
-            .transpose()?;
-        Self::assemble(revocations, guard, floor, compacted_count, added_at)
+        let revocations = StoredRevocations {
+            account_id: *account_id,
+            entries: revoked,
+        };
+        let guard = guard.map(|(allowed, pinned)| ReloadPairs { allowed, pinned });
+        let added_at: Vec<(KeyBytes, u64)> = added_at
+            .into_iter()
+            .map(|(key, version)| (key.serialize(), version))
+            .collect();
+        Self::assemble(revocations, guard, floor, compacted_count, &added_at)
     }
 
     /// The state of an account whose contact holds nothing yet: no revoked
@@ -314,41 +230,28 @@ impl StoredReloadState {
         }
     }
 
-    /// The one body of the checks across the three parts, for both ways to
-    /// make a state: the keys of the three sets are pairwise different and at
-    /// most [`MAX_DEVICE_ENTRIES`] in all, and the checkpoint holds exactly
-    /// them.
+    /// The state of typed sets, under the one body of the rules
+    /// ([`checked_sets`]).
     fn assemble(
         revocations: StoredRevocations,
         guard: Option<ReloadPairs>,
         floor: u64,
         compacted_count: u32,
-        added_at: Vec<(DeviceAuthPublicKey, u64)>,
+        added_at: &[(KeyBytes, u64)],
     ) -> Result<Self, RecordError> {
-        let held: Vec<KeyBytes> = revocations
-            .entries
-            .iter()
-            .chain(
-                guard
-                    .iter()
-                    .flat_map(|pairs| pairs.allowed.iter().chain(&pairs.pinned)),
-            )
-            .map(|(_, key)| key.serialize())
-            .collect();
-        if held.len() > MAX_DEVICE_ENTRIES {
-            return Err(RecordError::DeviceListFull);
-        }
-        let distinct: BTreeSet<KeyBytes> = held.iter().copied().collect();
-        if distinct.len() != held.len() {
-            return Err(RecordError::DeviceKeyKnown);
-        }
-        let checkpoint = StoredCheckpoint::checked(
+        let revoked = raw_pairs(&revocations.entries);
+        let raw_guard = guard
+            .as_ref()
+            .map(|pairs| (raw_pairs(&pairs.allowed), raw_pairs(&pairs.pinned)));
+        let checkpoint = checked_sets(&StoredSets {
+            revoked: &revoked,
+            guard: raw_guard
+                .as_ref()
+                .map(|(allowed, pinned)| (allowed.as_slice(), pinned.as_slice())),
             floor,
             compacted_count,
             added_at,
-            &revocations.entries,
-            &distinct,
-        )?;
+        })?;
         Ok(Self {
             revocations,
             guard,
@@ -379,17 +282,17 @@ impl StoredReloadState {
                 joined
                     .devices
                     .added_at(key)
-                    .map(|at| (*key, at))
+                    .map(|at| (key.serialize(), at))
                     .ok_or(RecordError::UnknownDevice)
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         let checkpoint = joined.devices.checkpoint;
         Self::assemble(
             revocations,
             guard,
             checkpoint.floor,
             checkpoint.compacted_count,
-            added_at,
+            &added_at,
         )
     }
 

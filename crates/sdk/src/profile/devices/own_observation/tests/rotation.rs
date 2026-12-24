@@ -93,11 +93,9 @@ fn receive_with_draw(scene: &Scene, bytes: &[u8], draw: &dyn DelayDraw) -> Resul
     let profile = &scene.profile;
     let account_id = scene.account_id();
     profile.transact(|transaction| {
-        let observed = own_device_notices::load_observed_set_in(transaction, &account_id)
+        let (observed, anchor) = own_device_notices::load_observation_in(transaction, &account_id)
             .map_err(own_store_error)?;
-        let anchor = own_device_notices::load_own_anchor_in(transaction, &account_id)
-            .map_err(own_store_error)?
-            .expect("a scene with a baseline");
+        let anchor = anchor.expect("a scene with a baseline");
         let transition =
             ObservedTransition::observe_received(bytes, &scene.keys(), &observed, &anchor)
                 .expect("a list that observes");
@@ -725,8 +723,9 @@ fn a_recovery_writes_its_anchor_and_observed_set_from_the_kept_list_and_joins_no
 
     assert!(transition.is_some(), "the baseline was written");
     let account_id = scene.account_id();
-    let anchor = own_device_notices::load_own_anchor(&scene.profile.database, &account_id)
+    let anchor = own_device_notices::load_observation(&scene.profile.database, &account_id)
         .unwrap()
+        .1
         .expect("the recovery wrote an anchor");
     assert_eq!(anchor.own_key(), &scene.own_key());
     assert!(observed_of(&scene).status(&scene.own_key()).is_some());

@@ -60,16 +60,16 @@ pub fn reseal_in(
         transaction,
         settings,
         address,
-        &rows,
+        rows.next_sequence()?,
         copy,
         Admission::Continuation,
     )
 }
 
 /// Stores `blob`, sealed for the next route `route` of the queued copy `id` of `address`, in the
-/// place of that copy: the old queued row is deleted and the new one, with the same id, attempt,
-/// history index and enqueue time, takes the next sequence of the address. The message keeps one
-/// live copy and one id, so the receiver shows it once.
+/// place of that copy: the old queued row is deleted and the new one has the same id, attempt,
+/// history index, enqueue time and sequence, so the message keeps its turn before the copies that
+/// were queued after it. It keeps one live copy and one id, so the receiver shows it once.
 ///
 /// # Errors
 /// [`OutboxError::Transition`] when the copy is not queued (a node took it, it ended or it is
@@ -97,7 +97,7 @@ pub fn reroute_in(
         transaction,
         settings,
         address,
-        &rows,
+        old.sequence(),
         &replacement,
         Admission::Continuation,
     )

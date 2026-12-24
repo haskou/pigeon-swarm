@@ -44,9 +44,10 @@ fn a_test_cost_profile_asks_the_key_store_nothing_in_its_whole_life() {
             &ProfileEnvironment::for_open().test_cost(),
         )
         .unwrap();
-        profile
+        let answer = profile
             .change_password(PASSWORD.as_bytes(), NEW_PASSWORD)
             .unwrap();
+        assert_eq!(answer, PasswordChanged::Changed);
         let _authorized = profile.authorize(NEW_PASSWORD).unwrap();
         profile.protection().level()
     });

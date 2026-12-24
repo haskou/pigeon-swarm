@@ -43,7 +43,7 @@ fn add_by_username(
 ) -> Result<StoredContact, SdkError> {
     profile
         .add_contact_from_entry_answers(&person.account_id(), &[(doc, list)], &name(username))
-        .map(|accepted| accepted.contact)
+        .map(|(accepted, _)| accepted.contact)
 }
 
 fn add_by_card(

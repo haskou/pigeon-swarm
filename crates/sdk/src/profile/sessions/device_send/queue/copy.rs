@@ -23,7 +23,7 @@ pub(crate) enum CopyRoute {
         network: Vec<u8>,
     },
     /// An intro blob sealed with the bundle of the node `custodian` (its peer
-    /// id) and sent to that node only.
+    /// id) and offered to that node first, then to the other nodes of the target.
     Intro {
         /// The node peer id of the custodian.
         custodian: Vec<u8>,

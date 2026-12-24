@@ -8,7 +8,8 @@ use std::num::NonZeroUsize;
 use super::*;
 use crate::error::PasswordCause;
 use crate::profile::environment::ProfileEnvironment;
-use crate::profile::{PasswordRefusal, PasswordRefusalKind};
+use crate::profile::test_environment::{CountingKeyStore, Script, StoreCall, with_key_store};
+use crate::profile::{PasswordRefusal, PasswordRefusalKind, UnlockRefusal};
 
 /// Fifteen scalar values or more, with a private-use character third.
 const WITH_A_PRIVATE_USE_CHARACTER: &str = "ab\u{E000} and more typed words";
@@ -116,4 +117,73 @@ fn an_error_that_is_no_password_refusal_has_no_kind() {
     let error = ProfileError::from(pigeon_crypto::error::SeedError::WrongLength);
 
     assert_eq!(error.password_refusal_kind(), None);
+}
+
+/// The folder is read first, then the empty password is refused, then the memory is read and the
+/// key store asked. An accepted password on the machine with too little memory is the control: it
+/// is refused for the memory.
+#[test]
+fn an_empty_password_is_refused_after_the_folder_and_before_the_memory_and_the_store() {
+    let too_little = || {
+        ProfileEnvironment::with_ports(
+            Box::new(super::unlock_refusal::LOW_MEMORY),
+            Box::new(fast_clock()),
+        )
+    };
+    for environment_of in [ProfileEnvironment::for_open as fn() -> _, too_little] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = database_path(&directory);
+        let store = CountingKeyStore::new(Script::present());
+        let check = |password: &[u8]| {
+            with_key_store(&store, || {
+                Profile::check_new_in(&path, password, &environment_of())
+            })
+        };
+
+        let over_nothing = check(b"").err().unwrap();
+        assert_eq!(
+            over_nothing.password_refusal_kind(),
+            Some(PasswordRefusalKind::Empty)
+        );
+        assert_eq!(file_names(directory.path()), Vec::<String>::new());
+
+        files::write(&path, b"a database without its key file").unwrap();
+        let over_a_database = check(b"").err().unwrap();
+        assert!(
+            matches!(over_a_database, ProfileError::AlreadyExists),
+            "{over_a_database:?}"
+        );
+        assert_eq!(file_names(directory.path()), ["profile.db"]);
+        assert_eq!(store.calls(), Vec::<StoreCall>::new());
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let control = Profile::check_new_in(
+        &database_path(&directory),
+        PASSWORD.as_bytes(),
+        &too_little(),
+    )
+    .err()
+    .unwrap();
+    assert!(matches!(
+        control.unlock_refusal(),
+        Some(UnlockRefusal::NotEnoughMemory(_))
+    ));
+}
+
+/// Bytes that are no text are refused before the folder is read.
+#[test]
+fn bytes_that_are_no_text_are_refused_before_the_folder_is_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = database_path(&directory);
+    files::write(&path, b"a database without its key file").unwrap();
+
+    let refused = Profile::check_new_in(&path, &[0xff, 0xfe], &ProfileEnvironment::for_open())
+        .err()
+        .unwrap();
+
+    assert!(
+        matches!(refused, ProfileError::PasswordEncoding),
+        "{refused:?}"
+    );
 }

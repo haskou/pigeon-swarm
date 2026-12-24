@@ -28,6 +28,8 @@ use crate::{
     test_files::{link_directory, sibling},
 };
 
+mod key_file_alone;
+
 fn present_store() -> CountingKeyStore {
     CountingKeyStore::new(Script::present())
 }
@@ -77,10 +79,7 @@ fn remove(store: &CountingKeyStore, path: &Path) -> Result<ProfileRemoved, Profi
     })
 }
 
-fn is_key_file_refusal(
-    result: &Result<ProfileRemoved, ProfileError>,
-    wanted: KeyFileError,
-) -> bool {
+fn is_key_file_refusal<T>(result: &Result<T, ProfileError>, wanted: KeyFileError) -> bool {
     matches!(result, Err(ProfileError::Store(StoreCause(StoreError::KeyFile(error)))) if *error == wanted)
 }
 

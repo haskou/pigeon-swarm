@@ -8,11 +8,13 @@
 //! `Profile::change_password`.
 
 use pigeon_crypto::error::LocalProtectionError;
+use pigeon_sdk::PasswordChanged;
 
 use super::*;
 use crate::{
     args::ChangePasswordArgs,
-    profile::credentials::{UNLOCKED_PASSWORD_ONLY, unlocked_line},
+    failure,
+    profile::credentials::{UNLOCKED_PASSWORD_ONLY, result_of_change, unlocked_line},
 };
 
 const NEW_PASSWORD: &str = "a different long passphrase 42";
@@ -288,11 +290,40 @@ fn an_empty_new_password_is_refused_and_the_old_password_still_opens() {
     // The open that proved the current password may raise the Argon2id cost and
     // store the raised wrap (ADR 0002 section 2.5), as every unlock does, so the
     // key file is compared by what opens it, not by its bytes.
-    assert!(matches!(
-        refused,
-        Err(CommandError::Profile(ProfileError::Password(_)))
-    ));
+    let error = refused.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            CommandError::PasswordUnchanged(ProfileError::Password(_))
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        failure::lines(&error),
+        [
+            "the password was not changed; the old password is still the one to use: the password \
+             is empty"
+        ]
+    );
     assert!(opens_with(&directory, PASSWORD));
+}
+
+#[test]
+fn a_change_that_was_not_confirmed_says_to_try_the_new_password_first() {
+    let told = result_of_change(Ok(PasswordChanged::NotConfirmed));
+
+    let error = told.expect_err("a change that was not confirmed is no success");
+    assert!(
+        matches!(error, CommandError::PasswordChangeNotConfirmed),
+        "{error:?}"
+    );
+    assert_eq!(
+        failure::lines(&error),
+        [
+            "the change of the password could not be confirmed: try the new password first; if it \
+             does not open the profile, use the old one, and keep both until one of them does"
+        ]
+    );
 }
 
 #[test]

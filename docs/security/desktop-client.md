@@ -869,9 +869,10 @@ can leave no notice. The saved node (rule 19) is read only when the list says th
 
 No text says who removed the device, whether messages were read, or that the account was deleted: the device does not
 know. When message requests are stored, or cannot be counted, a line says that they may be on this device and are not
-shown. An own message shows where it is, as the profile has it. One that still waits shows as not delivered, because
-this device never sends it; one that still waits for some places only shows that it may not have arrived in every
-place, with no word about sending it again. No message offers a second send. An app that is open when the removal
+shown. An own message shows where it is, as the profile has it. One that a node took shows as sent. One that was
+never sealed shows as not delivered. One that was queued shows that it is not known whether it arrived, because a node
+may have taken it. One that was kept for some places only shows that it may not have arrived in every place, with no
+word about sending it again. No message offers a second send. An app that is open when the removal
 arrives locks; rule 34b says which calls the lock waits for.
 
 **Why:** a removed device that starts tells its node when it is used, and a state that opens as normal when it cannot

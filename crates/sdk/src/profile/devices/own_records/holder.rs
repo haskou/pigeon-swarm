@@ -17,19 +17,18 @@
 //! connection of the profile, so a call inside a transaction sees its writes,
 //! which the commit of a receive and of a send rely on.
 
+use std::collections::BTreeSet;
+
 use pigeon_crypto::{
     account::AccountId,
     device::DeviceId,
-    device_auth::DeviceAuthPublicKey,
+    device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
     identity_records::device_list::{DeviceSet, RemoteDevice, VerifiedDeviceList},
 };
 use pigeon_store::{database::Database, own_device_notices, own_records};
 
 use super::PublishedRecords;
-use crate::{
-    error::SdkError,
-    profile::{Profile, devices::own_observation::own_store_error},
-};
+use crate::{error::SdkError, profile::Profile};
 
 impl Profile {
     /// The active holder of `device_id` for the own account in the kept list
@@ -89,41 +88,34 @@ impl Profile {
 
     /// Whether the kept list or the observed set revokes `key`, first listed at
     /// `added_at`: the one rule is `DeviceSet::revokes` for the kept list and
-    /// `ObservedSet::revokes` for the observed set, a tombstone or a floor that
+    /// `RawObservation::revokes` for the observed set, a tombstone or a floor that
     /// covers `added_at` (ADR 0011 point 7.2). The observed set never admits a
     /// key.
     fn own_list_revokes(&self, key: &DeviceAuthPublicKey, added_at: u64) -> Result<bool, SdkError> {
         let in_kept_list = self
             .published_records_crypto(&self.account_id)?
             .is_some_and(|kept| kept.device_list_crypto().devices().revokes(key, added_at));
-        let observed = own_device_notices::load_observed_set(&self.database, &self.account_id)
-            .map_err(own_store_error)?;
-        Ok(in_kept_list || observed.revokes(key, added_at))
+        let observed = self.raw_observation()?;
+        Ok(in_kept_list || observed.is_some_and(|observed| observed.revokes(key, added_at)))
     }
 }
 
-/// Every key the own lists of `account_id` hold as revoked, for the start-up
-/// sweep: the observed set's and, for a profile with no anchor, the kept list's
-/// (read through `PublishedRecords`, which verifies). Each source is read best
-/// effort: one that cannot be read is skipped, since the sweep only removes
-/// rows and the next open retries; decisions use the fail-closed `own_holder`.
+/// The keys of `held`, device address hashes, that the own lists of
+/// `account_id` hold as revoked, for the start-up sweep: the observed set's or,
+/// for a profile with no anchor, the kept list's (read through
+/// `PublishedRecords`, which verifies). Each source is read best effort: one
+/// that cannot be read is skipped, since the sweep only removes rows and the
+/// next open retries; decisions use the fail-closed `own_holder`.
 pub(in crate::profile) fn revoked_own_keys(
     database: &Database,
     account_id: &AccountId,
+    held: &BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>,
 ) -> Vec<DeviceAuthPublicKey> {
-    let anchored = matches!(
-        own_device_notices::load_own_anchor(database, account_id),
-        Ok(Some(_))
-    );
-    let mut revoked: Vec<DeviceAuthPublicKey> =
-        own_device_notices::load_observed_set(database, account_id)
-            .map(|observed| observed.revoked_keys())
-            .unwrap_or_default();
-    if !anchored {
-        revoked.extend(kept_revoked_keys(database, account_id));
+    if let Ok(Some(observed)) = own_device_notices::load_raw_observation(database, account_id) {
+        return observed.revoked_in(held);
     }
-    revoked.sort_by_key(DeviceAuthPublicKey::serialize);
-    revoked.dedup();
+    let mut revoked = kept_revoked_keys(database, account_id);
+    revoked.retain(|key| held.contains(&key.device_address_hash()));
     revoked
 }
 

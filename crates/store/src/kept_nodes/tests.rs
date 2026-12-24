@@ -234,9 +234,9 @@ fn a_delete_removes_the_row_of_its_account_alone_damaged_or_not() {
     plant_row_for_a_test(database, &deleted, &[9, 9, 9]).unwrap();
     set(database, &kept_account, &[b"stays"]).unwrap();
 
-    database
-        .transaction(|transaction| delete_in(transaction, &deleted))
-        .unwrap();
+    let delete = || database.transaction(|transaction| delete_in(transaction, &deleted));
+    assert_eq!(delete(), Ok(true));
+    assert_eq!(delete(), Ok(false), "no row is left");
 
     assert_eq!(raw(database, &deleted), None);
     assert_eq!(kept(database, &kept_account), [b"stays".to_vec()]);

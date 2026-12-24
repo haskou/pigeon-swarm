@@ -150,14 +150,15 @@ fn by_newest_first(first: &Head, second: &Head) -> std::cmp::Ordering {
 
 /// The most conversations one page of the list holds: the size that was measured (ADR 0028
 /// section 2.10, "Cost of the conversation list"), whose read, added to the open of a full
-/// profile and to the larger send, stays under 1 000 ms for contacts with the usual key list. A
-/// contact with a long key list is outside that figure.
+/// profile and to the larger send, stays under 1 000 ms for contacts with the usual key list. No
+/// device key of a contact is checked for a row, so a long key list adds the read of its bytes.
 pub const CONVERSATION_PAGE_ROWS: usize = 16;
 
 /// The conversations, newest first, and the rows of the page that starts at position `start` and
 /// holds at most `size` of them. A `start` past the end is an empty page. A conversation whose
-/// contact record is missing or does not read back is left out of the page, as the list of
-/// contacts to send leaves it out; it stays in `order`, which is the order of the counters.
+/// contact record is missing or whose layout does not read back is left out of the page, as the
+/// list of contacts to send leaves it out; it stays in `order`, which is the order of the counters.
+/// A row shows no device key, so a contact whose only fault is one that is not canonical is listed.
 ///
 /// # Errors
 /// [`HistoryError::PageSizeOutOfRange`] for a `size` of 0 or above [`CONVERSATION_PAGE_ROWS`],

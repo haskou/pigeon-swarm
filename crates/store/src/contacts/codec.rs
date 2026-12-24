@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wire form of a contact record: the layout of ADR 0011 section 2.6.7
 //! (module notes of `contacts.rs`), written by `encode` and read back strictly
-//! by `decode`.
+//! in two steps: the layout, with no device key checked for canonical form
+//! ([`Rows::read`]), and the check of each key ([`Rows::into_record`]). A read
+//! that returns no device key stops after the first.
+
+use std::collections::BTreeSet;
 
 use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
-use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_crypto::device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey};
 use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN};
-use pigeon_crypto::identity_records::device_list::reload::StoredReloadState;
+use pigeon_crypto::identity_records::device_list::reload::raw::RawReloadState;
 use pigeon_proto::handle_entry::MAX_HANDLE_NAME_BYTES;
 use pigeon_store_charter::StoreCharter;
 
-use super::checkpoint::KeyAddedAt;
 use super::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadPair};
 use super::revoked::KEY_LEN;
 use super::{ContactRecord, MAX_REVOKED_KEYS, MAX_SIGNED_RECORD_BYTES, SignedRecord, malformed};
@@ -53,33 +56,37 @@ const ENTRY_LEN: usize = 1 + KEY_LEN + VERSION_LEN;
 const HEADER_LEN: usize =
     1 + 3 * VERSION_LEN + LENGTH_LEN + USERNAME_LENGTH_LEN + PQ_PUBLIC_KEY_LEN + 2 * LENGTH_LEN;
 
-/// The sets a stored record holds, as `(allowed, pinned)` pairs of a reload guard.
-type GuardRows = (Vec<ReloadPair>, Vec<ReloadPair>);
+/// The bytes of a stored device key, not checked for canonical form.
+type RawKey = [u8; KEY_LEN];
 
-/// The fields of a stored contact record, read with every length and count checked against its
-/// cap before anything is read with it and no rule across the fields applied: the record is the
-/// contact of the account whose key it is pinned to, which only the caller knows
-/// ([`Rows::into_record`]).
+/// The device id and the key of a stored entry.
+type RawEntry = (DeviceId, RawKey);
+
+/// The sets of a reload guard as stored, the allowed and the pinned entries.
+type GuardRows = (Vec<RawEntry>, Vec<RawEntry>);
+
+/// The fields of a stored contact record whose layout holds every rule but one: no device key was
+/// checked for canonical form, and none leaves this type unchecked. The account of the contact is
+/// the one its two keys name, which only the caller knows ([`Rows::into_record`]).
 pub(super) struct Rows {
     identity_pq: IdentityPqPublicKey,
     identity_doc: SignedRecord,
     device_list: SignedRecord,
-    floor: u64,
-    compacted_count: u32,
-    revoked: Vec<ReloadPair>,
-    guard: Option<GuardRows>,
-    added_at: Vec<KeyAddedAt>,
+    state: RawReloadState,
     username: Option<HandleName>,
 }
 
 impl Rows {
-    /// The fields of `record`.
+    /// The fields of `record`, every length and count checked against its cap before anything is
+    /// read with it.
     ///
     /// # Errors
     ///
     /// [`ContactError::ContactMalformed`] for a record that is not exactly the layout (a format
-    /// byte, a length or a count over its cap, a key or a username that is not canonical, a
-    /// byte missing or left over).
+    /// byte, a length or a count over its cap, a key of another type, a username that is not
+    /// canonical, a byte missing or left over) and for sets or a checkpoint that break a rule of
+    /// the stored state (order, caps, a key in two sets, a floor above a revoked key, ...). A
+    /// device key that is not canonical is the one fault it does not see.
     pub(super) fn read(record: &[u8]) -> Result<Self, StoreError> {
         let mut reader = RecordReader::open(record, FORMAT).map_err(layout)?;
         let doc_version = reader.u64().map_err(layout)?;
@@ -108,15 +115,20 @@ impl Rows {
             _ => return Err(malformed()),
         };
         reader.finish().map_err(layout)?;
+        let state = RawReloadState::from_rows(
+            revoked,
+            guard,
+            floor,
+            compacted_count,
+            &added_at,
+            &StoreCharter::mint(),
+        )
+        .map_err(|_| malformed())?;
         Ok(Self {
             identity_pq,
             identity_doc,
             device_list,
-            floor,
-            compacted_count,
-            revoked,
-            guard,
-            added_at,
+            state,
             username,
         })
     }
@@ -131,25 +143,33 @@ impl Rows {
         &self.identity_pq
     }
 
-    /// The contact of `account_id` these fields hold: the stored state is made by the one reader
-    /// of the rows (the store charter), which refuses what the encoder would not write.
+    /// The username the record holds.
+    pub(super) fn into_username(self) -> Option<HandleName> {
+        self.username
+    }
+
+    /// The ML-DSA-87 key and the `IdentityDoc` of the record, moved out.
+    pub(super) fn into_identity(self) -> (IdentityPqPublicKey, SignedRecord) {
+        (self.identity_pq, self.identity_doc)
+    }
+
+    /// The revoked keys whose device address hash is in `held`, each checked for canonical form;
+    /// no other key is.
+    pub(super) fn revoked_in(
+        &self,
+        held: &BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>,
+    ) -> Vec<DeviceAuthPublicKey> {
+        self.state.revoked_in(held)
+    }
+
+    /// The contact of `account_id` these fields hold, each device key checked for canonical form
+    /// once.
     ///
     /// # Errors
     ///
-    /// [`ContactError::ContactMalformed`] when a set or the checkpoint breaks a rule of the stored
-    /// state (order, caps, a key in two sets, a held key without an `added_at`, a floor above a
-    /// revoked key, ...).
+    /// [`ContactError::ContactMalformed`] for a device key that is not canonical.
     pub(super) fn into_record(self, account_id: &AccountId) -> Result<ContactRecord, StoreError> {
-        let state = StoredReloadState::from_store(
-            account_id,
-            self.revoked,
-            self.guard,
-            self.floor,
-            self.compacted_count,
-            self.added_at,
-            &StoreCharter::mint(),
-        )
-        .map_err(|_| malformed())?;
+        let state = self.state.checked(account_id).map_err(|_| malformed())?;
         Ok(ContactRecord {
             identity_pq: self.identity_pq,
             identity_doc: self.identity_doc,
@@ -403,19 +423,19 @@ fn read_count(reader: &mut RecordReader<'_>, cap: usize) -> Result<usize, StoreE
     }
 }
 
-/// `count` entries, each a valid device id, a canonical device key and an
+/// `count` entries, each a valid device id, the bytes of a device key and an
 /// `added_at`, which goes to `added_at`. Each entry is read from the record,
 /// so a count the record cannot hold fails at the first missing entry.
 fn read_entries(
     reader: &mut RecordReader<'_>,
     count: usize,
-    added_at: &mut Vec<KeyAddedAt>,
-) -> Result<Vec<ReloadPair>, StoreError> {
+    added_at: &mut Vec<(RawKey, u64)>,
+) -> Result<Vec<RawEntry>, StoreError> {
     (0..count)
         .map(|_| {
             let device_id = reader.u8().map_err(layout)?;
             let key = reader.take(KEY_LEN).map_err(layout)?;
-            let key = DeviceAuthPublicKey::from_serialized(key).map_err(|_| malformed())?;
+            let key: RawKey = key.try_into().map_err(|_| malformed())?;
             added_at.push((key, reader.u64().map_err(layout)?));
             Ok((DeviceId::new(device_id).map_err(|_| malformed())?, key))
         })
@@ -426,7 +446,7 @@ fn read_entries(
 /// checked against its cap before the pairs are read.
 fn read_reload_guard(
     reader: &mut RecordReader<'_>,
-    added_at: &mut Vec<KeyAddedAt>,
+    added_at: &mut Vec<(RawKey, u64)>,
 ) -> Result<GuardRows, StoreError> {
     let allowed_count = usize::from(reader.u8().map_err(layout)?);
     if allowed_count > MAX_ALLOWED_PAIRS {

@@ -9,6 +9,7 @@ use pigeon_store::received_grants::ReceivedGrant;
 use super::super::{Messenger, Receiver};
 use crate::{
     error::{IntroSendError, SdkError, TransportError},
+    node_address::ConnectFailure,
     port::{DirectoryConnector, NodeConnector},
 };
 
@@ -16,8 +17,9 @@ use crate::{
 pub(super) enum PutOutcome {
     /// A node stored the blob.
     Taken,
-    /// The node refused every grant there was to try: the caller's next route is the intro queue,
-    /// or the copy waits for a new grant.
+    /// No grant there was to try is of use: its node refused it, or this device may not dial its
+    /// address. The last one counts as withheld from now on
+    /// ([`Receiver::withholds_put_with`]), so the caller's next route is the intro queue.
     Denied,
     /// Another failure than `DENIED`: nothing was refused for good, the caller decides what it
     /// means.
@@ -53,8 +55,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// `blob` put into the mailbox `grant` names, at the node it names, with the recovery of a
     /// `DENIED` (ADR 0021 section 2.15): read the own mailbox once through `inbox`, and put again
     /// only when the grant `device` holds for `network` is another mailbox or another registration
-    /// version, at the node of that grant. The rotation and the fan-out, which have no receiver,
-    /// never come here: they never `Put` (ADR 0021 section 2.16).
+    /// version, at the node of that grant. A grant that is refused after that, or whose address
+    /// this device may not dial, is remembered for this open: no `Put` goes by it again until the
+    /// contact sends another one (ADR 0021 section 2.6.2, rule 11). The rotation and the fan-out,
+    /// which have no receiver, never come here: they never `Put` (ADR 0021 section 2.16).
     ///
     /// # Errors
     /// The read of the own mailbox and of the held grants fail as they do elsewhere
@@ -68,33 +72,37 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         grant: &ReceivedGrant,
         blob: &[u8],
     ) -> Result<PutOutcome, SdkError> {
-        match self.put_once(grant, blob).await {
-            PutOutcome::Denied => {}
-            settled @ (PutOutcome::Taken | PutOutcome::Failed(_)) => return Ok(settled),
+        let mut answer = self.put(grant, blob.to_vec()).await;
+        let mut fresh = None;
+        if answer.as_ref().is_err_and(SdkError::is_denied) {
+            // The node refused the grant: the contact may have rotated its mailbox and written the
+            // new grant to ours.
+            inbox.take_grants_from_mailbox().await?;
+            fresh = self.profile.held_grant(device, network)?.filter(|held| {
+                (held.mailbox_id(), held.registration_version())
+                    != (grant.mailbox_id(), grant.registration_version())
+                    && !Self::put_withheld(inbox, held)
+            });
+            if let Some(fresh) = &fresh {
+                answer = self.put(fresh, blob.to_vec()).await;
+            }
         }
-        // The node refused the grant: the contact may have rotated its mailbox and written the
-        // new grant to ours.
-        inbox.take_grants_from_mailbox().await?;
-        let Some(fresh) = self.profile.held_grant(device, network)? else {
-            return Ok(PutOutcome::Denied);
-        };
-        if (fresh.mailbox_id(), fresh.registration_version())
-            == (grant.mailbox_id(), grant.registration_version())
-            || Self::put_withheld(inbox, &fresh)
-        {
-            return Ok(PutOutcome::Denied);
-        }
-        Ok(self.put_once(&fresh, blob).await)
-    }
-
-    /// One `Put` of `blob` with `grant`, its answer read once: `DENIED` is its own outcome.
-    async fn put_once(&self, grant: &ReceivedGrant, blob: &[u8]) -> PutOutcome {
-        match self.put(grant, blob.to_vec()).await {
+        Ok(match answer {
             Ok(()) => PutOutcome::Taken,
-            Err(error) if error.is_denied() => PutOutcome::Denied,
+            Err(error) if error.is_denied() || is_destination_refused(&error) => {
+                inbox.refuse_put_with(fresh.as_ref().unwrap_or(grant));
+                PutOutcome::Denied
+            }
             Err(error) => PutOutcome::Failed(error),
-        }
+        })
     }
+}
+
+/// Whether this device may not dial the address of the node: the destination rule or the dial
+/// filter refused it, so no later try helps.
+fn is_destination_refused(error: &SdkError) -> bool {
+    matches!(error, SdkError::Transport(error)
+        if ConnectFailure::of(error) == Some(ConnectFailure::DestinationRefused))
 }
 
 #[cfg(test)]

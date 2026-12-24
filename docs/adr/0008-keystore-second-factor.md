@@ -735,7 +735,9 @@ here.
     that only the new password opens it. `PasswordChanged::NotConfirmed` means that the change ended with an error and
     the key file, read again under the same lock, is not the one it was, or cannot be read (the failure of the last
     directory sync): it opens with exactly one of the two passwords, and a front end says to try the new one first. In
-    all three an old copy of the key file still opens with the old password (ADR 0002, R9).
+    all three an old copy of the key file still opens with the old password (ADR 0002, R9). `Profile::change_password`
+    and `Handle::change_password` give the same three answers. An error speaks of this call only: after `LockPoisoned`
+    an earlier change may have written the new file.
   - *Tier of a first run* (ADR 0008 §2.3 rule 3): the creation of a profile, the activation of a recovery and the activation of
     a linked device each ask the selection once; `Temporary` refuses with nothing written but, on T1, the record of the
     attempt. The caller's explicit `FirstRunChoice::PasswordOnlyIfStoreCannotAnswer` creates T2 in the same call only
@@ -841,6 +843,19 @@ here.
     user before it calls. A copy of the folder names the same item of the credential store: when that item was the second
     factor of the profile, the copy does not open after the removal, even with the right password. *Tests:*
     `crates/sdk/src/profile/tests/closed_removal.rs`.
+  - *Removal of a key file that is alone* (`Profile::remove_key_file_alone_in`): for a front end that found a key file with
+    no database and no staging database and asked the user about that state. The user may put the database back while they
+    answer, and `Profile::remove_in` would then remove a whole profile. This call never removes a database. It refuses a link as
+    `Profile::remove_in` does, looks before the lock (`KeyFiles::key_file_is_alone`), so no other state gets a lock file, and
+    looks again under it, before the clean-up of the attempt list. `KeyFiles::remove_key_file_alone` looks once more by itself,
+    under the same lock and before it writes anything. Every state but a key file that is alone, damaged or not, answers
+    `None` with nothing changed: nothing there, a profile, an unusable key file beside a database, a database alone, an
+    incomplete creation, a locator or an attempt list alone. Then the removal order above runs, but step 6 names only the
+    sidecars, never the database: a database that comes after the look keeps every byte, and its key file goes. *Bound:* a
+    sidecar (`-wal`, `-shm`, `-journal`) that somebody puts there by hand after the look goes with the key file; no program of
+    ours does that. A call that stopped before the key file went is made again; one that stopped after it answers `None`
+    the next time, and `Profile::remove_in` finishes what is left. *Tests:*
+    `crates/sdk/src/profile/tests/closed_removal/key_file_alone.rs`, `crates/store/tests/it/key_file_removal/key_file_alone.rs`.
   - *Removal of a never-signed profile* (`UnfinishedProfile::remove_never_signed`): for an open profile whose account was
     never signed and that holds only what a creation writes. The checks, the exact list of records and the reasons are ADR 0014
     section 2.9.1. No password is asked: the profile was opened with it. The checks and the removal order above run under
@@ -857,8 +872,9 @@ here.
     anything; the front end says that a database file is in the way and never offers to delete it. What a removal left
     after its key file went is finished by `Profile::remove_in`. *A profile*: a database beside a key file that decodes; a missing or
     damaged locator does not change that, since the unlock gives its reason. *A key file without its database* (and without a staging database),
-    answered from the names alone, so a damaged one counts: the user is asked, and `Profile::remove_in` finishes the
-    removal. *An unusable key file* beside a database: malformed, too large, or of a version this build does not know or
+    answered from the names alone, so a damaged one counts: the user is asked, and `Profile::remove_key_file_alone_in`
+    finishes the removal; `Profile::remove_in` stays the call for a whole closed profile and for what a removal left after its
+    key file went. *An unusable key file* beside a database: malformed, too large, or of a version this build does not know or
     no longer accepts; damage and another version cannot be told apart, so nothing is offered for deletion. An error
     says that the path, a name or a file could not be read and is none of the four. It takes no lock, creates no lock
     file and changes nothing. *Tests:* `crates/sdk/src/profile/tests/stored_profile.rs`.

@@ -31,6 +31,25 @@ pub(in crate::identity_records) struct Checkpoint {
     pub(super) compacted_count: u32,
 }
 
+/// What the rules of a floor read of a held entry, whether or not its key was checked for canonical
+/// form.
+pub(super) trait HeldEntry {
+    /// Whether the key is revoked.
+    fn is_revoked(&self) -> bool;
+    /// The version of the first list that listed the key.
+    fn added_at(&self) -> u64;
+}
+
+impl HeldEntry for Entry {
+    fn is_revoked(&self) -> bool {
+        Self::is_revoked(self)
+    }
+
+    fn added_at(&self) -> u64 {
+        self.added_at
+    }
+}
+
 impl Checkpoint {
     /// The checkpoint of a decoded list (its canonical rules were checked by
     /// the decoder).
@@ -69,16 +88,16 @@ impl Checkpoint {
     /// Whether a set that holds `entries` under this checkpoint revokes `key`,
     /// first listed at `added_at`: a tombstone of `entries`, or a key they do
     /// not hold whose `added_at` the floor covers (spec §3.10.4 point 7.2). The
-    /// one body of [`DeviceSet::revokes`] and `ObservedSet::revokes`.
-    pub(super) fn revokes(
+    /// one body of [`DeviceSet::revokes`], `ObservedSet::revokes` and `RawObservation::revokes`.
+    pub(super) fn revokes<E: HeldEntry>(
         self,
-        entries: &BTreeMap<KeyBytes, Entry>,
+        entries: &BTreeMap<KeyBytes, E>,
         key: &DeviceAuthPublicKey,
         added_at: u64,
     ) -> bool {
         entries
             .get(&key.serialize())
-            .map_or(self.covers(added_at), Entry::is_revoked)
+            .map_or(self.covers(added_at), HeldEntry::is_revoked)
     }
 
     /// Whether this checkpoint, of a node's served view, fits the join's

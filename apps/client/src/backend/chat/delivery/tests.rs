@@ -24,6 +24,15 @@ const REVOKED: CopyOfRow = CopyOfRow::State(DeliveryState::Dropped(DroppedReason
 const NOT_ACTIVE: CopyOfRow =
     CopyOfRow::State(DeliveryState::Dropped(DroppedReason::DeviceNotActive));
 
+/// A copy that ended because this device was removed from its account: never
+/// sealed, and queued with no word of a node.
+const REMOVED_KEPT: CopyOfRow = CopyOfRow::State(DeliveryState::Dropped(
+    DroppedReason::OwnDeviceRemovedUnsent,
+));
+const REMOVED_QUEUED: CopyOfRow = CopyOfRow::State(DeliveryState::Dropped(
+    DroppedReason::OwnDeviceRemovedQueued,
+));
+
 /// The state of a message with `copies`, one for each device of the contact.
 fn of(copies: &[CopyOfRow]) -> Delivery {
     fold(copies.len(), copies, true)
@@ -245,13 +254,46 @@ fn copies_dropped_because_this_device_was_removed_are_never_left_out() {
 }
 
 #[test]
+fn after_this_device_was_removed_a_message_says_what_is_known_of_each_copy() {
+    for proven in [true, false] {
+        for (copies, state) in [
+            (&[REMOVED_KEPT][..], Delivery::NotDelivered(None)),
+            (&[REMOVED_QUEUED], Delivery::NotKnown),
+            (&[TAKEN, REMOVED_KEPT], Delivery::Partly(Rest::Lost)),
+            (&[TAKEN, REMOVED_QUEUED], Delivery::NotKnown),
+            (
+                &[REMOVED_KEPT, REMOVED_QUEUED],
+                Delivery::Partly(Rest::Lost),
+            ),
+        ] {
+            assert_eq!(
+                fold(copies.len(), copies, proven),
+                state,
+                "{copies:?} {proven}"
+            );
+        }
+    }
+    // The question about this device is for the reason of the contact alone.
+    assert!(!needs_proof(&[REMOVED_KEPT, REMOVED_QUEUED]));
+}
+
+#[test]
 fn a_message_is_open_while_one_copy_can_change() {
     let open = |copies: &[CopyOfRow]| match seen(copies.len(), copies, true) {
         Seen::State { open, .. } => open,
         Seen::Unread => panic!("it was read"),
     };
     let confirmed = CopyOfRow::State(DeliveryState::Acknowledged);
-    let ended = [confirmed, UNANSWERED, LOST, REVOKED, NOT_ACTIVE, GONE];
+    let ended = [
+        confirmed,
+        UNANSWERED,
+        LOST,
+        REVOKED,
+        NOT_ACTIVE,
+        REMOVED_KEPT,
+        REMOVED_QUEUED,
+        GONE,
+    ];
     assert!(!open(&ended));
     assert!(!open(&[]));
     for copy in [CopyOfRow::State(DeliveryState::Pending), WAITS, TAKEN] {

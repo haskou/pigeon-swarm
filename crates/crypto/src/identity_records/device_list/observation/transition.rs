@@ -111,10 +111,11 @@ impl ObservedTransition {
 
     /// Observes a list whose signatures were already verified on the same
     /// path (ADR 0027 section 2.2 step 3: nothing is verified twice), with no
-    /// intended change: every change it carries raises its notice. Prefer
-    /// [`Self::observe_received`] for a received list:
-    /// [`VerifiedDeviceList::verify`] joins with the held list and, at its
-    /// cap, drops the additions it cannot hold, which this step must see. The
+    /// intended change: every change it carries raises its notice. A received
+    /// list may come here only when it was verified with no held list:
+    /// [`VerifiedDeviceList::verify`] joins with the one it is given and, at
+    /// its cap, drops the additions it cannot hold, which this step must see.
+    /// Any other goes through [`Self::observe_received`]. The
     /// list a gated operation keeps with its intended change goes through
     /// [`Self::observe_kept`].
     ///

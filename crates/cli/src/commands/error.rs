@@ -78,9 +78,22 @@ pub enum CommandError {
     #[error("standard input ended before the seed group was typed")]
     NoAnswer,
     /// The profile could not be opened or created: a wrong password, a damaged
-    /// profile or a password that cannot be used.
+    /// profile or a password that cannot be used. A failure of the change of
+    /// the password is never this one, because the profile opened before it.
     #[error("cannot open the profile")]
     Profile(#[from] ProfileError),
+    /// `change-password`: the change was refused or failed, and the key file is the one it was.
+    /// The cause is the `source`.
+    #[error("the password was not changed; the old password is still the one to use")]
+    PasswordUnchanged(#[source] ProfileError),
+    /// `change-password`: the change ended with an error and the new key file may be in place, so
+    /// exactly one of the two passwords opens the profile (ADR 0008 section 2.10). No cause is
+    /// kept: it could name a refused character of the password.
+    #[error(
+        "the change of the password could not be confirmed: try the new password first; if it \
+         does not open the profile, use the old one, and keep both until one of them does"
+    )]
+    PasswordChangeNotConfirmed,
     /// The account was not found on the node, or the recovery stopped.
     #[error(transparent)]
     Recovery(pigeon_sdk::RecoveryError),

@@ -71,6 +71,14 @@ fn every_state_of_the_core_has_one_public_name() {
             CoreState::Dropped(DropReason::HistoryGone),
             DeliveryState::Dropped(DroppedReason::HistoryGone),
         ),
+        (
+            CoreState::Dropped(DropReason::OwnDeviceRemovedUnsent),
+            DeliveryState::Dropped(DroppedReason::OwnDeviceRemovedUnsent),
+        ),
+        (
+            CoreState::Dropped(DropReason::OwnDeviceRemovedQueued),
+            DeliveryState::Dropped(DroppedReason::OwnDeviceRemovedQueued),
+        ),
     ];
 
     for (core, public) in table {

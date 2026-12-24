@@ -9,7 +9,10 @@
 //! (`revoked_rows::delete_rows`; ADR 0011 section 2.6, point 6.5). Any failure
 //! of the commit or the join rolls everything back, so the next observation of
 //! the same list tries again. A device whose own key is revoked writes no
-//! schedule. The keys are the newly revoked ones without the own key, decided
+//! schedule: it ends every kept text, queued copy and copy awaiting its
+//! acknowledgement of the profile instead, each as what this device knows of
+//! it, because it can never send them (ADR 0021 section 2.6.2, "Drops"). The
+//! keys of a schedule are the newly revoked ones without the own key, decided
 //! per mailbox (`pigeon_core::rotation::rounds::join`), so a replayed list draws
 //! nothing. One draw per mailbox through [`DelayDraw`] (its failure fails the
 //! step), one clock read (a notice time before 1970 reads 0, the schedule
@@ -27,6 +30,7 @@ use pigeon_platform::clock::Clock;
 use pigeon_store::{
     database::{Database, Transaction},
     error::StoreError,
+    outbox,
     own_device_notices::{self, ChangeId},
     own_mailboxes, rotation_mark,
 };
@@ -55,7 +59,8 @@ pub(crate) struct ScheduleInputs<'a> {
     /// The delay setting of the draws.
     pub(crate) delay: CoreRotationDelay,
     /// The outbox settings the queued copies of a revoked key are dropped
-    /// with, in the transaction that deletes its session rows.
+    /// with, in the transaction that deletes its session rows, and those of
+    /// the whole profile when the own key is the revoked one.
     pub(crate) outbox: OutboxSettings,
 }
 
@@ -98,8 +103,9 @@ pub(crate) fn commit_transition(
     Ok(change)
 }
 
-/// Deletes the rows of the revoked keys and writes the schedule for
-/// `transition`.
+/// Deletes the rows of the revoked keys, then writes the schedule for
+/// `transition` or, when it revokes the own key, drops everything that waits to
+/// be sent.
 fn join_in(
     transaction: &Transaction<'_>,
     transition: &ObservedTransition,
@@ -110,7 +116,7 @@ fn join_in(
     delete_revoked_rows(transaction, transition, &queue)?;
     let own_key = transition.anchor().own_key();
     if transition.observed().is_revoked(own_key) {
-        return Ok(());
+        return drop_every_copy(transaction, schedule).map_err(own_store_error);
     }
     let revoked: Vec<DeviceAuthPublicKey> = transition
         .newly_revoked()
@@ -140,6 +146,20 @@ fn join_in(
     if let Some(verdict) = verdict {
         rotation_mark::apply_in(transaction, verdict).map_err(own_store_error)?;
     }
+    Ok(())
+}
+
+/// Ends every kept text, queued copy and copy awaiting its acknowledgement of
+/// the profile as what this device knows of it, inside `transaction`: this
+/// device was removed. The history rows stay.
+fn drop_every_copy(
+    transaction: &Transaction<'_>,
+    schedule: &ScheduleInputs<'_>,
+) -> Result<(), StoreError> {
+    let now = seconds_or_zero(schedule.clock);
+    outbox::drop_every_copy_in(transaction, &schedule.outbox, now)?;
+    #[cfg(test)]
+    drop_fault::fail_when_armed()?;
     Ok(())
 }
 
@@ -180,5 +200,32 @@ impl Profile {
         };
         let draw = HedgedDelayDraw::new(&self.vault, self.wall_clock.as_ref());
         commit_transition(transaction, transition, &schedule, &draw)
+    }
+}
+
+#[cfg(test)]
+pub(super) mod drop_fault {
+    //! The test hook of the drop of a removed device: a test arms the failure that the drop meets
+    //! inside the transaction that stores the removal.
+
+    use super::StoreError;
+    use crate::hook_slot::{self, Armed, HookSlot};
+
+    type Fault = Box<dyn FnMut() -> Result<(), StoreError>>;
+
+    thread_local! {
+        static IN_THE_DROP: HookSlot<Fault> = const { hook_slot::empty() };
+    }
+
+    /// Makes every such drop of this test thread meet `fault` until the guard drops.
+    pub(in super::super) fn set(
+        fault: impl FnMut() -> Result<(), StoreError> + 'static,
+    ) -> Armed<Fault> {
+        hook_slot::arm(&IN_THE_DROP, Box::new(fault))
+    }
+
+    /// The failure the armed hook returns, if one is armed.
+    pub(super) fn fail_when_armed() -> Result<(), StoreError> {
+        hook_slot::run(&IN_THE_DROP, |fault| fault()).unwrap_or(Ok(()))
     }
 }

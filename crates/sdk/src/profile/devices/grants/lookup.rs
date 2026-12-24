@@ -6,7 +6,8 @@
 //! and a hash of that device's key (`sender_address`). The lookup takes a
 //! [`RemoteDevice`], the active holder of the id in a verified `DeviceList`, so
 //! a new holder of a reused device id has another key and another address: the
-//! grant of its revoked predecessor is never found for it.
+//! grant of its revoked predecessor is never found for it. The left-over rows of
+//! the account are swept before a lookup (`directory/contact_sweep.rs`).
 
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
 use pigeon_proto::identity_records::NetworkId;
@@ -25,6 +26,7 @@ impl Profile {
         device: &RemoteDevice,
         network: &NetworkId,
     ) -> Result<Option<ReceivedGrant>, SdkError> {
+        self.sweep_contact(device.account_id())?;
         let address = sender_address(device.account_id(), device.key());
         Ok(self
             .vault
@@ -53,6 +55,7 @@ impl Profile {
         device: &RemoteDevice,
         network: &NetworkId,
     ) -> Result<Option<u64>, SdkError> {
+        self.sweep_contact(device.account_id())?;
         let address = sender_address(device.account_id(), device.key());
         Ok(received_grants::held_version(
             &self.database,

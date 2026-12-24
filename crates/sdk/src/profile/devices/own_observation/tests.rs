@@ -45,6 +45,7 @@ mod cap;
 mod compaction;
 mod exemption;
 mod keep;
+mod key_checks;
 pub(crate) mod planted;
 mod revoking;
 mod rotation;

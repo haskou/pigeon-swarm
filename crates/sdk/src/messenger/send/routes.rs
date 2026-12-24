@@ -8,9 +8,10 @@
 //! mailbox id is never shown to a node the grantor did not name for it. With no grant held the
 //! route is the intro queue, and no seal is spent on a `Put`; a copy sealed for a `Put` waits for
 //! a grant, and goes where the grant of the moment says, also after the grant named another node.
-//! A grant that names the own class U node is no grant while the roles are split
-//! ([`Messenger::put_withheld`]): a new send takes the intro queue, no acknowledgement is queued
-//! for it, and a copy queued earlier is settled by the flush (`withheld.rs`).
+//! A grant that names the own class U node while the roles are split, or that was refused in this
+//! open, is no grant ([`Messenger::put_withheld`]): a new send takes the intro queue, no
+//! acknowledgement is queued for it, and a copy queued earlier is settled by the flush
+//! (`withheld.rs`).
 //!
 //! The grant-only messages of the rotation and the fan-out take the intro route only
 //! ([`Messenger::deliver_grant_by_intro`]): it takes intro nodes and no grant, so it has no `Put`
@@ -100,12 +101,9 @@ impl Routed {
 pub(super) struct CopyTrail {
     id: Option<CoreMessageId>,
     /// The copy is queued: no node took it and nothing ended it. A node that took it, or the end of
-    /// the route after a refusal for good, sets this to `false` (a delivery reported as failed is
-    /// then not shown as queued).
+    /// a route in which every node refused it for good, sets this to `false` (a delivery reported
+    /// as failed is then not shown as queued).
     pub(super) queued: bool,
-    /// The node the copy is sealed for refused it for good. The copy ends when the route has no
-    /// further node to seal it for ([`Messenger::intro_route`]).
-    refused: bool,
 }
 
 impl CopyTrail {
@@ -113,7 +111,6 @@ impl CopyTrail {
     pub(super) const fn enqueued(&mut self, id: CoreMessageId) {
         self.id = Some(id);
         self.queued = true;
-        self.refused = false;
     }
 
     /// The outcome of the route as it is reported: a copy that is still queued
@@ -294,8 +291,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// Whether a `Put` with `grant` is withheld: the grant names the node of this device's own
     /// mailbox while the roles are split, so the `Put` would show the contact's mailbox id and
     /// this device's account to the node that serves its class U reads (ADR 0021 sections 2.13.1,
-    /// Q3, and 2.16.1, item 1). Nothing is sealed or sent then: the grant counts as no grant, so a
-    /// new send takes the intro queue and a queued copy is settled by the flush (`withheld.rs`).
+    /// Q3, and 2.16.1, item 1), or it was refused in this open (section 2.6.2, rule 11). Nothing is
+    /// sealed or sent then: the grant counts as no grant, so a new send takes the intro queue and
+    /// a queued copy is settled by the flush (`withheld.rs`).
     pub(super) fn put_withheld(
         inbox: &Receiver<'profile, C::Own, C::Outbound>,
         grant: &ReceivedGrant,
@@ -356,11 +354,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// `trail` each seal queues its copy bound to its node; this copy takes the place
     /// of the one a route before it left queued ([`Messenger::intro_at`]).
     ///
-    /// When none took the blob, a route with a `trail` answers by its copy. The last node the copy
-    /// was sealed for decides: the copy ends and the device is [`Delivery::Unreachable`] when that
-    /// node refused it for good, whatever a later node that got no seal failed with; else it stays
-    /// queued for that node, [`Delivery::Queued`]. When no copy was ever committed (every node
-    /// refused or missed the bundle fetch) it is [`Delivery::Failed`] with the cause.
+    /// When none took the blob, a route with a `trail` answers by its copy: it ends and the device
+    /// is [`Delivery::Unreachable`] when every node refused it for good; while one gave no ticket,
+    /// had no room or was not reached it stays queued, bound to the last node it was sealed for,
+    /// and is [`Delivery::Queued`]. When no copy was ever committed (every node refused or missed
+    /// the bundle fetch) it is [`Delivery::Failed`] with the cause.
+    ///
+    /// Without a `trail` it is [`Delivery::Unreachable`] when a node answered with a refusal (no
+    /// ticket and no room included), and when no node answered at all the failure of the last one
+    /// is a [`Delivery::Failed`]: nothing was refused, so a later try can deliver (the rotation
+    /// waits for it, `rotation_run/grant_queue.rs`).
     pub(super) async fn intro_route(
         &self,
         nodes: &CardNodes<'_>,
@@ -368,46 +371,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         device: &RemoteDevice,
         mut trail: Option<&mut CopyTrail>,
     ) -> Result<Delivery, SdkError> {
-        let offered = self
-            .offer_to_intro_nodes(nodes, target, device, trail.as_deref_mut())
-            .await;
-        let Some(trail) = trail.filter(|trail| trail.queued && trail.refused) else {
-            return offered;
-        };
-        self.end_copy(device, trail, Trigger::CustodianRefused);
-        if trail.queued {
-            // The store could not write the end: the drain asks the node once more.
-            return offered;
-        }
-        Ok(Delivery::Unreachable(DeviceUnreachable {
+        let unreachable = Delivery::Unreachable(DeviceUnreachable {
             device: SdkDeviceId::from_crypto(target.device_id),
-        }))
-    }
-
-    /// The loop of [`Messenger::intro_route`] over the intro nodes, which ends no copy but one a
-    /// node took.
-    ///
-    /// When none took the blob, with a `trail`: [`Delivery::Queued`] when its copy is still queued,
-    /// bound to the last node it was sealed for, and [`Delivery::Failed`] with the cause when it
-    /// never committed one. Without a `trail` it is [`Delivery::Unreachable`] when a node answered
-    /// with a refusal (no ticket and no room included), and when no node answered at all the
-    /// failure of the last one is a [`Delivery::Failed`]: nothing was refused, so a later try can
-    /// deliver (the rotation waits for it, `rotation_run/grant_queue.rs`).
-    async fn offer_to_intro_nodes(
-        &self,
-        nodes: &CardNodes<'_>,
-        target: &Target<'_>,
-        device: &RemoteDevice,
-        mut trail: Option<&mut CopyTrail>,
-    ) -> Result<Delivery, SdkError> {
+        });
+        let mut refused_by_all = true;
         let mut refused = false;
         let mut refusal = None;
         let mut silent = None;
         for address in nodes.intro {
-            match self
+            let sent = self
                 .intro_at(address, target, device, trail.as_deref_mut())
-                .await?
-            {
+                .await?;
+            refused_by_all &= matches!(sent, IntroSent::Refused);
+            match sent {
                 IntroSent::Taken => return Ok(Delivery::Intro),
                 IntroSent::NotNow | IntroSent::Refused => refused = true,
                 IntroSent::Failed(error) if is_refusal(&error) => {
@@ -418,8 +394,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 IntroSent::Unsealed(error) => return Err(error),
             }
         }
-        if trail.as_deref().is_some_and(|trail| trail.queued) {
-            return Ok(Delivery::Queued);
+        if let Some(trail) = trail.as_deref_mut().filter(|trail| trail.queued) {
+            if refused_by_all {
+                self.end_copy(device, trail, Trigger::CustodianRefused);
+            }
+            // Also when the store could not write the end: the drain asks the nodes once more.
+            return Ok(if trail.queued {
+                Delivery::Queued
+            } else {
+                unreachable
+            });
         }
         if trail.is_some_and(|trail| trail.id.is_none()) {
             let cause = silent.or(refusal);
@@ -427,12 +411,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 cause.map_or(SdkError::NoNodeAddress, SdkError::Transport),
             ));
         }
-        match silent {
-            Some(error) if !refused => Ok(Delivery::Failed(SdkError::Transport(error))),
-            _ => Ok(Delivery::Unreachable(DeviceUnreachable {
-                device: SdkDeviceId::from_crypto(target.device_id),
-            })),
-        }
+        Ok(match silent {
+            Some(error) if !refused => Delivery::Failed(SdkError::Transport(error)),
+            _ => unreachable,
+        })
     }
 
     /// The one path of a blob to the intro queue of `device` at the node
@@ -442,8 +424,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// mailbox node; a grant-only message ([`Messenger::deliver_grant_by_intro`]) always takes it
     /// (ADR 0021 section 2.16). Each reads the [`IntroSent`] by its own rules. With a `trail` the
     /// seal queues its copy, bound to this node (the custodian), and the copy
-    /// ends here when the node took it; a refusal for good is noted in the `trail`, and the next
-    /// node gets a new seal under the same id.
+    /// ends here when the node took it; the next node gets a new seal under the same id.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device.
@@ -509,10 +490,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
     }
 
-    /// `blob`, sealed for the node `address`, sent to its intro queue. A copy of the `trail` ends
-    /// as `Sent` when the node took it and stays queued otherwise; a refusal for good is noted in
-    /// the `trail`, for the end of the route.
-    async fn send_intro_blob(
+    /// `blob` sent to the intro queue of `device` at the node `address`. A copy of the `trail` ends
+    /// as `Sent` when the node took it and stays queued otherwise.
+    pub(super) async fn send_intro_blob(
         &self,
         address: &str,
         device: &RemoteDevice,
@@ -534,12 +514,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 }
                 IntroQueueAnswer::Unanswered(error) => IntroSent::Failed(error),
                 IntroQueueAnswer::NotNow => IntroSent::NotNow,
-                IntroQueueAnswer::Refused => {
-                    if let Some(trail) = trail {
-                        trail.refused = true;
-                    }
-                    IntroSent::Refused
-                }
+                IntroQueueAnswer::Refused => IntroSent::Refused,
             },
         )
     }

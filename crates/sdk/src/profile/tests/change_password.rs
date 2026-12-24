@@ -20,7 +20,6 @@ use crate::profile::PasswordRefusal;
 
 use super::super::{
     key_protection::KeyStoreClass,
-    password_change::ChangeFailure,
     test_environment::{CountingKeyStore, Script, StoreCall, with_key_store},
 };
 use super::helpers::kind_on_disk;
@@ -64,7 +63,7 @@ fn change_on(
     profile: &Profile,
     current: &str,
     new: &str,
-) -> Result<(), ProfileError> {
+) -> Result<PasswordChanged, ProfileError> {
     with_key_store(store, || {
         profile.change_password(current.as_bytes(), new.as_bytes())
     })
@@ -110,9 +109,10 @@ fn a_changed_password_opens_the_profile_with_the_new_password() {
     let profile = t2_profile(&path);
     let first_key = public_key_of(&profile);
 
-    profile
+    let answer = profile
         .change_password(PASSWORD.as_bytes(), NEW_PASSWORD.as_bytes())
         .unwrap();
+    assert_eq!(answer, PasswordChanged::Changed);
     drop(profile);
     let reopened = Profile::open_existing_in(
         &path,
@@ -135,9 +135,10 @@ fn a_changed_password_refuses_the_old_password() {
     let path = database_path(&directory);
     let profile = t2_profile(&path);
 
-    profile
+    let answer = profile
         .change_password(PASSWORD.as_bytes(), NEW_PASSWORD.as_bytes())
         .unwrap();
+    assert_eq!(answer, PasswordChanged::Changed);
     drop(profile);
 
     let refused =
@@ -248,14 +249,12 @@ fn a_failed_key_file_write_keeps_the_old_password_valid() {
     let before = files_of(directory.path());
     let failing = Forwarding(WritesFail::new(true));
 
-    let failed = profile
-        .change_password_in(
-            PASSWORD.as_bytes(),
-            NEW_PASSWORD.as_bytes(),
-            &failing,
-            &Environment::without_raise(),
-        )
-        .map_err(ChangeFailure::into_error);
+    let failed = profile.change_password_in(
+        PASSWORD.as_bytes(),
+        NEW_PASSWORD.as_bytes(),
+        &failing,
+        &Environment::without_raise(),
+    );
 
     assert!(
         matches!(
@@ -292,7 +291,8 @@ fn a_t1_profile_changes_its_password_with_the_factor_and_keeps_item_and_locator(
     let items_before = store.item_names();
     let reads_before = store.count(is_raw_output);
 
-    change_on(&store, &profile, PASSWORD, NEW_PASSWORD).unwrap();
+    let answer = change_on(&store, &profile, PASSWORD, NEW_PASSWORD).unwrap();
+    assert_eq!(answer, PasswordChanged::Changed);
 
     assert_eq!(kind_on_disk(&path), T1_KIND, "the tier does not change");
     assert_eq!(
@@ -321,7 +321,8 @@ fn a_t1_profile_opens_with_the_new_password_and_refuses_the_old_one() {
     let path = database_path(&directory);
     let (profile, store) = t1_profile(&path);
     let first_key = public_key_of(&profile);
-    change_on(&store, &profile, PASSWORD, NEW_PASSWORD).unwrap();
+    let answer = change_on(&store, &profile, PASSWORD, NEW_PASSWORD).unwrap();
+    assert_eq!(answer, PasswordChanged::Changed);
     drop(profile);
 
     let reopened = open_with(&store, &path, NEW_PASSWORD).unwrap();

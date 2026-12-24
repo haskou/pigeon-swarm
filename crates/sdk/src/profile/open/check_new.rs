@@ -18,6 +18,10 @@ impl Profile {
     /// free memory and asks the credential store only if it answers (ADR 0008
     /// section 2.3 rule 3).
     ///
+    /// The folder is read before the password is judged, and an empty password is
+    /// refused before free memory is read or the key store is asked. Bytes that are
+    /// not UTF-8 are no password: they are refused before the folder is read.
+    ///
     /// # Errors
     /// `AlreadyExists`, `Password` (with the position of a character a new
     /// password cannot hold), `Store`, `Protection`; a refusal for memory is

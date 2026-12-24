@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The accounts a profile holds contacts of, for the start-up sweep: real signed `IdentityDoc`
+//! The accounts a profile holds contacts of, for the reads of every contact: real signed `IdentityDoc`
 //! bytes, because the id is derived from them.
 
 use super::support::{ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name};

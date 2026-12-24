@@ -154,6 +154,7 @@ fn remove_anyway::forget_key_store_attempts<E:std::error::Error+'static>(databas
 fn set_up::begin_linked_t1<'lock>(files:&KeyFiles<'_>,lock:&'lock mut ProfileLock,draft:&DraftKeys<'_>,ports:&Ports<'_>)->Result<KeyFileTier<'lock>,KeyProtectionError>
 fn staged::create_staged<M:Borrow<DatabaseKey>,E>(files:&KeyFiles<'_>,lock:&mut ProfileLock,ports:&Ports<'_>,begin:impl FnOnce(&mut ProfileLock)->Result<(KeyFileTier<'_>,M),E>,fill:impl FnOnce(&Database,&M)->Result<(),StoreError>)->Result<M,StagedFailure<E>>
 fn t1_store::T1Store::of_this_target()->Self
+fn t1_store::T1Store::remove_key_file_alone(&self,files:&KeyFiles<'_>,lock:&mut ProfileLock)->Result<Option<ProfileRemoved>,StoreError>
 fn t1_store::T1Store::remove_profile(&self,files:&KeyFiles<'_>,lock:&mut ProfileLock)->Result<ProfileRemoved,StoreError>
 impl FileLock for held_lock::HeldLock
 impl From<ClearingError> for clean_up::StoreError

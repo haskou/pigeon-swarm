@@ -205,7 +205,8 @@ impl Profile {
     }
 
     /// The owed acknowledgements of `account`: none for an account that is not an accepted
-    /// correspondent with a stored contact.
+    /// correspondent with a stored contact. The owed range is read first: the contact, whose
+    /// signatures and keys a read checks, is read only when something is owed.
     ///
     /// # Errors
     /// The store errors of a record that cannot be read, and a clock before 1970.
@@ -213,15 +214,18 @@ impl Profile {
         if !self.is_accepted_correspondent(account)? {
             return Ok(Vec::new());
         }
+        let now_ms = self.clock_millis()?;
+        let owed_ids = self
+            .database
+            .transaction(|transaction| owed_in(transaction, account, now_ms))?;
+        if owed_ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let Some(read) = self.read_contact(account)? else {
             return Ok(Vec::new());
         };
-        let now_ms = self.clock_millis()?;
         let mut due = Vec::new();
-        for (id, owed) in self
-            .database
-            .transaction(|transaction| owed_in(transaction, account, now_ms))?
-        {
+        for (id, owed) in owed_ids {
             let holder = read
                 .contact
                 .holder_of(owed.device_id())

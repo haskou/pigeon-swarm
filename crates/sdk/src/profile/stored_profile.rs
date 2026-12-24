@@ -7,7 +7,7 @@
 //! a front end would ask for a password that opens nothing. [`Profile::stored_in`] tells the two
 //! apart. It looks at the names [`Profile::remove_in`] looks at and decodes the key file only when
 //! a database is there. It takes no lock, creates no lock file and changes nothing, so its answer
-//! is the one of the moment: `remove_in` looks again under the lock.
+//! is the one of the moment: `remove_in` and `remove_key_file_alone_in` look again under the lock.
 
 use std::path::Path;
 
@@ -39,7 +39,8 @@ pub enum StoredProfile {
     Profile,
     /// A key file, damaged or not, with no database and no staging database: a removal that
     /// stopped, or a database that was moved away. The two cannot be told apart, so the user
-    /// decides, and [`Profile::remove_in`] finishes the removal.
+    /// decides, and [`Profile::remove_key_file_alone_in`] finishes the removal: it never removes a
+    /// database that somebody puts back while the user decides.
     KeyFileWithoutDatabase,
     /// A database beside a key file that this version cannot use: malformed, too large, or of a
     /// version it does not know or no longer accepts. Damage and another version cannot be told

@@ -84,7 +84,7 @@ use self::{
     capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
     devices::{own_observation::EventHub, rotation_schedule::CoreRotationDelay},
-    directory::contact_device_notices::ContactEventHub,
+    directory::{contact_device_notices::ContactEventHub, contact_sweep::ContactSweep},
     environment::{Environment, KeyStoreOf},
 };
 pub use crate::linking::{InboxOutcome, MessageSender};
@@ -176,6 +176,9 @@ pub struct Profile {
     /// When the expired seen message ids are swept (`sessions/owed_acks.rs`): in memory, one
     /// state for every receiver of this open.
     seen_sweep: SeenSweep,
+    /// The contacts whose left-over rows of revoked keys this open has swept
+    /// (`directory/contact_sweep.rs`): in memory, so every open sweeps each once.
+    contact_sweep: ContactSweep,
     /// The node that reads each own mailbox in this open (`own_node.rs`): in memory, so a
     /// grant names the node of this run and never a node an earlier run registered at.
     reading_nodes: ReadingNodes,

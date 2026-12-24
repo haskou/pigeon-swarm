@@ -27,40 +27,6 @@ pub enum PasswordChanged {
     NotConfirmed,
 }
 
-/// Why a change of the password gave an error, told apart by what the key file holds afterwards.
-pub(crate) enum ChangeFailure {
-    /// The key file is the one it was: the old password stays the one that opens the profile.
-    NothingChanged(ProfileError),
-    /// The key file is another one than before, or it cannot be read, so the write may have
-    /// happened.
-    NotConfirmed(ProfileError),
-}
-
-impl ChangeFailure {
-    /// The error alone, for a caller that tells the user to try the new password first after any
-    /// failure of the store.
-    pub(crate) fn into_error(self) -> ProfileError {
-        match self {
-            Self::NothingChanged(error) | Self::NotConfirmed(error) => error,
-        }
-    }
-
-    /// The answer of the handle: an error only when nothing was changed.
-    pub(crate) fn into_answer(self) -> Result<PasswordChanged, ProfileError> {
-        match self {
-            Self::NothingChanged(error) => Err(error),
-            Self::NotConfirmed(_) => Ok(PasswordChanged::NotConfirmed),
-        }
-    }
-}
-
-impl From<ProfileError> for ChangeFailure {
-    /// A refusal before the change started.
-    fn from(error: ProfileError) -> Self {
-        Self::NothingChanged(error)
-    }
-}
-
 impl Profile {
     /// Changes the local password from `current_password` to `new_password`,
     /// proving the current one (and the T1 factor) again. Only the key file's
@@ -69,29 +35,12 @@ impl Profile {
     /// 0002 R9; spec section 3.3).
     ///
     /// # Errors
-    /// `Protection`, `Password` (with the position of a character the new
-    /// password cannot hold), `PasswordEncoding`, `LockPoisoned`, `Store` (after the final
-    /// sync error try the new password first).
+    /// An error means that this call changed nothing; a write that was not
+    /// confirmed is [`PasswordChanged::NotConfirmed`]. `Protection`, `Password`
+    /// (with the position of a character the new password cannot hold),
+    /// `PasswordEncoding`, `Store`; `LockPoisoned`, after which an earlier
+    /// change may have written the new key file.
     pub fn change_password(
-        &self,
-        current_password: &[u8],
-        new_password: &[u8],
-    ) -> Result<(), ProfileError> {
-        self.change_password_in(
-            current_password,
-            new_password,
-            &PlatformFiles,
-            &self.confirmation_environment(),
-        )
-        .map_err(ChangeFailure::into_error)
-    }
-
-    /// As [`Profile::change_password`], for the handle: an error means that nothing was changed,
-    /// and a write that was not confirmed is an answer of its own.
-    ///
-    /// # Errors
-    /// As [`Profile::change_password`], only when the key file is the one it was.
-    pub(crate) fn change_password_telling_the_end(
         &self,
         current_password: &[u8],
         new_password: &[u8],
@@ -102,9 +51,6 @@ impl Profile {
             &PlatformFiles,
             &self.confirmation_environment(),
         )
-        .map_or_else(ChangeFailure::into_answer, |()| {
-            Ok(PasswordChanged::Changed)
-        })
     }
 
     /// The one body of every change, over the given file system and platform environment: a test
@@ -117,30 +63,33 @@ impl Profile {
         new_password: &[u8],
         file_system: &dyn FileSystem,
         environment: &Environment,
-    ) -> Result<(), ChangeFailure> {
-        let current = password_text(current_password).map_err(ProfileError::from)?;
-        let new = password_text(new_password).map_err(ProfileError::from)?;
+    ) -> Result<PasswordChanged, ProfileError> {
+        let current = password_text(current_password)?;
+        let new = password_text(new_password)?;
         let files =
-            KeyFiles::with_kdf_cost(&self.database_path, file_system, environment.kdf_cost())
-                .map_err(ProfileError::from)?;
+            KeyFiles::with_kdf_cost(&self.database_path, file_system, environment.kdf_cost())?;
         let mut lock = self.lock.lock().map_err(|_| ProfileError::LockPoisoned)?;
         #[cfg(test)]
         gap::change_started();
-        let (before, _) = files.read_for_unlock().map_err(ProfileError::from)?;
-        change_password(
+        let (before, _) = files.read_for_unlock()?;
+        let changed = change_password(
             &files,
             &mut **lock,
             &PasswordChange { current, new },
             self.protection,
             &environment.ports(),
-        )
-        .map_err(|error| {
-            let error = ProfileError::from(error).naming_the_refused_character(new_password);
-            match files.read_for_unlock() {
-                Ok((after, _)) if after == before => ChangeFailure::NothingChanged(error),
-                Ok(_) | Err(_) => ChangeFailure::NotConfirmed(error),
+        );
+        let Err(error) = changed else {
+            return Ok(PasswordChanged::Changed);
+        };
+        match files.read_for_unlock() {
+            Ok((after, _)) if after == before => {
+                Err(ProfileError::from(error).naming_the_refused_character(new_password))
             }
-        })
+            // The cause is dropped and never logged: it can name a refused character of the
+            // password.
+            Ok(_) | Err(_) => Ok(PasswordChanged::NotConfirmed),
+        }
     }
 }
 

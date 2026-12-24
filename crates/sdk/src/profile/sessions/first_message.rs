@@ -18,6 +18,7 @@
 
 use std::sync::Arc;
 
+use crate::error::StoreCause;
 use crate::profile::devices::grants::gate::{Held, IntroAnswer};
 use crate::profile::transaction::SWAP_ROUNDS;
 use crate::profile::{AckDue, Profile};
@@ -189,13 +190,18 @@ impl ProfileInbox<'_> {
     }
 
     /// [`ProfileInbox::open_from`] with the replies the open minted, for the
-    /// receiver ([`Opened`]).
+    /// receiver ([`Opened`]). The left-over rows of every contact are swept
+    /// before the first one of this open; a sweep that fails is the error of this
+    /// receive, which leaves the blob to be read again.
     pub(crate) fn open_handing(
         &mut self,
         account: &Account,
         blob: &[u8],
         source: BlobSource,
     ) -> Result<Opened, ReceiveError> {
+        self.profile
+            .sweep_contacts()
+            .map_err(|error| ReceiveError::Store(StoreCause(error)))?;
         for _ in 0..SWAP_ROUNDS {
             match self.open_once(account, blob, source) {
                 Err(ReceiveError::Contended) => {}

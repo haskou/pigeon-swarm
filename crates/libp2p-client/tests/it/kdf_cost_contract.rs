@@ -42,7 +42,7 @@ use pigeon_crypto::{
 use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock};
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
-    NetworkId, Profile, ProfileError, RecoveryError, UnlockBudget,
+    NetworkId, PasswordChanged, Profile, ProfileError, RecoveryError, UnlockBudget,
     directory::DirectoryClient,
     new_device_draft::ProfileEnvironment,
     port::DirectoryConnector,
@@ -162,7 +162,10 @@ fn contract(environment: fn() -> ProfileEnvironment) {
     assert!(is_wrong_password(&wrong), "a wrong password is refused");
 
     let changing = Profile::open_existing_in(&database, PASSWORD, &environment()).unwrap();
-    changing.change_password(PASSWORD, NEW_PASSWORD).unwrap();
+    assert_eq!(
+        changing.change_password(PASSWORD, NEW_PASSWORD).unwrap(),
+        PasswordChanged::Changed
+    );
     assert_eq!(changing.protection().level(), ProtectionLevel::PasswordOnly);
     drop(changing);
     let old = Profile::open_existing_in(&database, PASSWORD, &environment());
@@ -582,7 +585,10 @@ mod test_cost {
         .unwrap();
         assert_eq!(stored_tuple(&database), TEST_TUPLE);
 
-        profile.change_password(PASSWORD, NEW_PASSWORD).unwrap();
+        assert_eq!(
+            profile.change_password(PASSWORD, NEW_PASSWORD).unwrap(),
+            PasswordChanged::Changed
+        );
         drop(profile);
 
         assert_eq!(stored_tuple(&database), TEST_TUPLE);

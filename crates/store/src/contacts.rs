@@ -31,11 +31,15 @@ use pigeon_store_charter::StoreCharter;
 pub use self::checkpoint::KeyAddedAt;
 #[cfg(feature = "test-support")]
 pub use self::codec::PlantedRow;
-pub(crate) use self::listing::account_of_contact_named;
-pub use self::listing::{held_account_of_claim, stored_account_ids};
+pub use self::listing::{
+    ContactIdentity, held_account_of_claim, identity_of_claim_in, revoked_keys_held_in,
+    stored_account_ids, username_of,
+};
+pub(crate) use self::listing::{account_of_contact_named, stored_account_hexes};
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadPair};
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
 pub(crate) use self::tombstone::NAME_PREFIX as TOMBSTONE_PREFIX;
+pub(crate) use self::tombstone::check_deletable_in;
 pub use self::tombstone::{MAX_TOMBSTONE_BYTES, Tombstone, delete_in, load_tombstone};
 use self::tombstone::{admit_first_write, read_tombstone, remove_tombstone};
 use crate::database::{Database, RawRecords, Transaction};

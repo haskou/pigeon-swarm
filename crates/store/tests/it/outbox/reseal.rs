@@ -450,7 +450,7 @@ fn route(custodian: u8) -> Route {
 }
 
 #[test]
-fn the_copy_of_the_next_route_takes_the_place_of_the_queued_copy_under_the_same_id() {
+fn the_copy_of_the_next_route_takes_the_place_and_the_turn_of_the_queued_copy_under_the_same_id() {
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
     let all = settings(|_| {});
@@ -473,13 +473,8 @@ fn the_copy_of_the_next_route_takes_the_place_of_the_queued_copy_under_the_same_
     assert_eq!(queued_rows(&profile.database), 2, "one live copy per id");
     assert_eq!(finished_rows(&profile.database), 0, "no copy ended");
     let names = profile.database.names_with_prefix("outbox.q.v1.").unwrap();
-    assert!(names[0].contains(".0000000000000001."), "{names:?}");
-    assert!(names[1].contains(".0000000000000002."), "{names:?}");
-    let first = head_of_line(&profile.database, &device, |_| false)
-        .unwrap()
-        .copy
-        .unwrap();
-    assert_eq!(first.id(), &id(1, 1), "the older copy keeps its place");
+    assert!(names[0].contains(".0000000000000000."), "{names:?}");
+    assert!(names[1].contains(".0000000000000001."), "{names:?}");
     let replaced = QueuedCopy::new(
         id(1, 0),
         NOW - 30,
@@ -488,19 +483,6 @@ fn the_copy_of_the_next_route_takes_the_place_of_the_queued_copy_under_the_same_
         vec![7, 7],
     )
     .unwrap();
-    profile
-        .database
-        .transaction(|transaction| {
-            finish_in(
-                transaction,
-                &all,
-                &device,
-                &id(1, 1),
-                Trigger::NodeAccepted,
-                NOW,
-            )
-        })
-        .unwrap();
     let next = head_of_line(&profile.database, &device, |_| false)
         .unwrap()
         .copy
@@ -513,7 +495,8 @@ fn the_copy_of_the_next_route_takes_the_place_of_the_queued_copy_under_the_same_
             replaced.enqueued_at(),
             replaced.blob()
         ),
-        "same id, attempt, history index and enqueue time; new route and blob"
+        "first in the queue still: same id, attempt, history index and enqueue time; new route \
+         and blob"
     );
     assert!(next.route() == replaced.route());
 }

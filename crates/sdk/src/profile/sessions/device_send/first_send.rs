@@ -24,7 +24,7 @@ use pigeon_crypto::{
     device::DeviceId,
     error::{CryptoError, DirectoryError},
     identity_records::{device_list::RemoteDevice, fetched::FetchedDeviceList},
-    session::{peer::SessionPeer, record::SessionRecordAddress},
+    session::record::SessionRecordAddress,
 };
 
 use super::{Stored, commit::pin_holder, confirmation::fetched_once, resolve::Resolved};
@@ -110,8 +110,8 @@ impl Profile {
             .holder_of(device_id)
             .ok_or(DirectoryError::DeviceNotActive)?;
         pin_holder(learned.chosen, remote)?;
-        let peer = SessionPeer::new(read.contact.identity_doc_crypto().keys(), &remote)?;
-        match self.stored_session(account, &peer, clock)? {
+        let keys = read.contact.identity_doc_crypto().keys();
+        match self.stored_session(account, keys, &remote, clock)? {
             // No row: the resolution that follows fetches the records itself.
             Stored::Absent => Ok((read, None)),
             Stored::Ready(conversation) => {

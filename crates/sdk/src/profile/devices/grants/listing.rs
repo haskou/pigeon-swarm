@@ -55,12 +55,14 @@ impl Profile {
     /// planner works on these public fields, and the writer of the payload
     /// opens a row when it appends the entry ([`Profile::with_received_grant`]).
     /// A record name that is not a grant's fails the whole listing: no grant is
-    /// left out silently.
+    /// left out silently. The left-over rows of every contact are swept first, so
+    /// no grant of a revoked key travels.
     ///
     /// # Errors
     /// `ProfileError::Store` for a record name that is not the canonical name
     /// of a grant.
     pub(crate) fn received_grants(&self) -> Result<Vec<CarriedGrant>, ProfileError> {
+        self.sweep_contacts()?;
         Ok(received_grants::held_with_nodes(&self.database)?
             .into_iter()
             .map(|(address, network, node)| {

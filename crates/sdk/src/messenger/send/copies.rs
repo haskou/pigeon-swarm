@@ -104,7 +104,8 @@ pub struct QueuedCopyRef {
 pub enum FailedReason {
     /// The copy reached its age limit, or its age could not be proven.
     Expired,
-    /// The node its route is bound to refused it for good.
+    /// Every node it could go to refused it for good, or it held no text and nothing could take it:
+    /// no usable grant for a `Put` copy, or no ticket or room for an intro copy.
     Unreachable,
     /// A node took the message and its second seal too, and the device never said it opened
     /// either: the message may be lost, and the user may send it again by hand. The sender holds
@@ -119,10 +120,10 @@ pub enum FailedReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the closed set of the five ways a copy is dropped, which a chat screen words one by one"
+    reason = "the closed set of the seven ways a copy is dropped, which a chat screen words one by one"
 )]
 pub enum DroppedReason {
-    /// The key of the device was revoked.
+    /// The key of the device the copy was for was revoked.
     Revoked,
     /// The account was sealed.
     AccountSealed,
@@ -132,6 +133,11 @@ pub enum DroppedReason {
     ContactGone,
     /// The text of the copy is gone from the local chat history: nothing is left to send.
     HistoryGone,
+    /// This device was removed from its account before the text was sealed: no node ever had it.
+    OwnDeviceRemovedUnsent,
+    /// This device was removed from its account while the copy was queued: no node said that it
+    /// took the copy, and one may have.
+    OwnDeviceRemovedQueued,
 }
 
 /// Where a queued copy is in its life. A copy leaves `Queued` once and never
@@ -149,13 +155,14 @@ pub enum DeliveryState {
     /// Kept for a device whose keys have not arrived: nothing is sealed yet, and the text waits in
     /// the local history. It is sealed and queued once a node serves the keys, and ends as
     /// `Failed(Expired)` at the age limit, or as `Dropped` when the device, the contact or the
-    /// text is gone.
+    /// text is gone, or this device was removed from its account.
     Pending,
     /// Sealed and stored, not yet taken by a node: it is sent again, also after
     /// a restart.
     Queued,
     /// A node took the copy. A copy of a text stays here until the recipient's
-    /// device acknowledges it.
+    /// device acknowledges it. On a device that was removed from its account it stays here for
+    /// good.
     Sent,
     /// The recipient's device stored the text of the copy and acknowledged it; the exception is
     /// ADR 0021 section 2.6.2, "What stays open", item 3.
@@ -194,6 +201,12 @@ impl DeliveryState {
             }
             CoreState::Dropped(DropReason::HistoryGone) => {
                 Self::Dropped(DroppedReason::HistoryGone)
+            }
+            CoreState::Dropped(DropReason::OwnDeviceRemovedUnsent) => {
+                Self::Dropped(DroppedReason::OwnDeviceRemovedUnsent)
+            }
+            CoreState::Dropped(DropReason::OwnDeviceRemovedQueued) => {
+                Self::Dropped(DroppedReason::OwnDeviceRemovedQueued)
             }
         }
     }

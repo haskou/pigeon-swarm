@@ -17,7 +17,7 @@ use crate::{
     error::StoreCause,
     profile::{
         environment::ProfileEnvironment,
-        password_change::{ChangeFailure, PasswordChanged, gap},
+        password_change::{PasswordChanged, gap},
     },
     test_files::sibling,
 };
@@ -148,20 +148,16 @@ fn a_stop_at_any_step_leaves_one_password_that_opens_and_the_answer_tells_which(
                 .unwrap();
         let before = files_of(directory.path());
 
-        let ended = profile
-            .change_password_in(
-                PASSWORD.as_bytes(),
-                NEW_PASSWORD.as_bytes(),
-                &Forwarding(FailsAt {
-                    failing_read,
-                    write,
-                    reads: AtomicUsize::new(0),
-                }),
-                &Environment::without_raise(),
-            )
-            .map_or_else(ChangeFailure::into_answer, |()| {
-                Ok(PasswordChanged::Changed)
-            });
+        let ended = profile.change_password_in(
+            PASSWORD.as_bytes(),
+            NEW_PASSWORD.as_bytes(),
+            &Forwarding(FailsAt {
+                failing_read,
+                write,
+                reads: AtomicUsize::new(0),
+            }),
+            &Environment::without_raise(),
+        );
 
         let told = match &ended {
             Ok(PasswordChanged::Changed) => Answer::Changed,
@@ -179,17 +175,6 @@ fn a_stop_at_any_step_leaves_one_password_that_opens_and_the_answer_tells_which(
         assert_eq!(opens_with(&path, NEW_PASSWORD), new_opens, "{name}: new");
         assert_eq!(opens_with(&path, PASSWORD), !new_opens, "{name}: old");
     }
-}
-
-/// The call of the command line keeps the error of a write that was not confirmed.
-#[test]
-fn a_change_that_was_not_confirmed_is_an_error_of_the_store_for_the_call_on_the_profile() {
-    let failure = ChangeFailure::NotConfirmed(StoreError::Io(io::ErrorKind::Other).into());
-
-    assert!(matches!(
-        failure.into_error(),
-        ProfileError::Store(StoreCause(StoreError::Io(io::ErrorKind::Other)))
-    ));
 }
 
 #[test]

@@ -28,7 +28,7 @@ const FORMAT: u8 = 2;
 /// The route byte of a mailbox put.
 pub(super) const ROUTE_MAILBOX: u8 = 0x01;
 
-/// The route byte of an intro blob, sent only to the custodian it names.
+/// The route byte of an intro blob, offered first to the custodian it names.
 pub(super) const ROUTE_INTRO: u8 = 0x02;
 
 /// Where a queued copy goes.
@@ -41,8 +41,7 @@ pub enum Route {
         /// The network id bytes, 1 to 255.
         network: Vec<u8>,
     },
-    /// An intro blob, sealed with the bundle of this one custodian and sent to
-    /// no other.
+    /// An intro blob, sealed at this custodian, which is the node asked first.
     Intro {
         /// The node peer id of the custodian, 1 to 255 bytes.
         custodian: Vec<u8>,

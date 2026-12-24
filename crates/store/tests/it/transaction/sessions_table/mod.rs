@@ -20,23 +20,28 @@ mod key_rows {
     use pigeon_crypto::account::AccountId;
     use pigeon_crypto::device::DeviceId;
     use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+    use pigeon_crypto::hex;
     use pigeon_crypto::identity_records::RecordSigner;
     use pigeon_crypto::identity_records::device_list::{
         DeviceSet, RemoteDevice, VerifiedDeviceList,
     };
     use pigeon_crypto::mothers::device_auth_public_key;
     use pigeon_crypto::seed::Seed;
-    use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
+    use pigeon_crypto::session::record::{
+        SessionRecordAddress, SessionRecordKeyPrefix, StoredAddressKey,
+    };
     use pigeon_store::database::{Database, Transaction};
     use pigeon_store::error::{ContactError, StoreError};
     use pigeon_store::sessions::{
-        delete_key_rows_in, held_session_keys, plant_row_for_a_test, row_name,
+        HeldSessionKeys, delete_key_rows_in, held_session_keys, plant_row_for_a_test, row_name,
+        session_key_hashes_of,
     };
 
     use super::Profile;
     use super::support::SEED;
 
     const OTHER_SEED: &[u8] = b"zyxwvutsrqponmlkjihgfedcba9876543210zyxwvutsrqponmlkjihgfedcba98";
+    const THIRD_SEED: &[u8] = b"0123456789zyxwvutsrqponmlkjihgfedcba0123456789zyxwvutsrqponmlkji";
     const VALUE: &[u8] = b"\x02 an opaque record";
 
     /// `key` as the device `id` of the account of `seed`, from a real verified
@@ -167,6 +172,48 @@ mod key_rows {
         assert_untouched(&profile.database, &kept);
     }
 
+    /// Whether `held` names a row of the key of `prefix`.
+    fn holds_key(held: &HeldSessionKeys, prefix: &SessionRecordKeyPrefix) -> bool {
+        held.by_account().any(|(account, hashes)| {
+            hashes
+                .iter()
+                .any(|hash| prefix.as_str() == format!("{account}.{}.", hex::encode(hash)))
+        })
+    }
+
+    #[test]
+    fn the_key_hashes_of_an_account_are_those_of_the_held_view_and_of_no_other_account() {
+        let profile = Profile::new();
+        let (key, only_id_12) = (device_auth_public_key(), device_auth_public_key());
+        plant(&profile.database, &rows_of(key));
+        plant(&profile.database, &[row(SEED, 12, only_id_12)]);
+        plant(
+            &profile.database,
+            &[row(OTHER_SEED, 1, device_auth_public_key())],
+        );
+        // A name of the account that is no address of a key.
+        let own = StoredAddressKey::account_part_of(&account());
+        plant(
+            &profile.database,
+            &[format!("session.v1.{own}.{}.1", "AB".repeat(32))],
+        );
+
+        let hashes = session_key_hashes_of(&profile.database, &own).unwrap();
+
+        assert_eq!(
+            hashes,
+            [key, only_id_12]
+                .map(|key| key.device_address_hash())
+                .into()
+        );
+        let none = StoredAddressKey::account_part_of(&account_of(THIRD_SEED));
+        assert!(
+            session_key_hashes_of(&profile.database, &none)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn the_held_view_names_the_account_that_has_rows_and_no_other() {
         let profile = Profile::new();
@@ -188,7 +235,7 @@ mod key_rows {
         let held = held_session_keys(&profile.database).unwrap();
 
         assert!(!held.holds_account(&account()));
-        assert!(!held.holds_key(&prefix_of(&key)));
+        assert!(!holds_key(&held, &prefix_of(&key)));
     }
 
     #[test]
@@ -204,17 +251,20 @@ mod key_rows {
 
         let held = held_session_keys(&profile.database).unwrap();
 
-        assert!(held.holds_key(&prefix_of(&key)));
+        assert!(holds_key(&held, &prefix_of(&key)));
         assert!(
-            held.holds_key(&prefix_of(&only_id_12)),
+            holds_key(&held, &prefix_of(&only_id_12)),
             "one row, under an id that is not the lowest, holds the key"
         );
         assert!(
-            !held.holds_key(&prefix_of(&other)),
+            !holds_key(&held, &prefix_of(&other)),
             "another key of the same account holds no row"
         );
         assert!(
-            !held.holds_key(&SessionRecordKeyPrefix::of(&account_of(OTHER_SEED), &key)),
+            !holds_key(
+                &held,
+                &SessionRecordKeyPrefix::of(&account_of(OTHER_SEED), &key)
+            ),
             "the same key under another account holds no row"
         );
     }
@@ -237,11 +287,11 @@ mod key_rows {
         let held = held_session_keys(&profile.database).unwrap();
 
         assert!(
-            held.holds_key(&prefix_of(&key)) && held.holds_account(&account()),
+            holds_key(&held, &prefix_of(&key)) && held.holds_account(&account()),
             "a real row next to it is still read"
         );
         assert!(!held.holds_account(&account_of(OTHER_SEED)));
-        assert!(!held.holds_key(&stranger));
+        assert!(!holds_key(&held, &stranger));
         assert_untouched(&profile.database, &planted);
     }
 

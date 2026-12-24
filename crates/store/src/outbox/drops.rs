@@ -6,15 +6,17 @@
 //! A drop covers the three families that hold a copy that is not finished: the pending texts, the
 //! queued rows and the copies awaiting their acknowledgement. It lists the names of its range,
 //! deletes the range and writes one finished record per canonical name; a name that is not
-//! canonical is deleted with no record. A drop removes the blob in the same transaction, so the ciphertext of a revoked
-//! device is not kept at rest, and a full outbox never blocks a drop. A history that was deleted
-//! drops the copies that carry a text of it and keeps the control copies, which hold none.
+//! canonical is deleted with no record. A drop removes the blob in the same transaction, so the
+//! ciphertext of a revoked device is not kept at rest, and a full outbox never blocks a drop. A
+//! drop ends its whole range in one state, by its reason; the drop of a removed device takes no
+//! reason and ends each copy as what this device knows of it. A history that was deleted drops the
+//! copies that carry a text of it and keeps the control copies, which hold none.
 
 use pigeon_core::outbox::{
     MessageId,
     inbox_read::{OwnMailboxes, QueuedAge, queued_age},
     settings::OutboxSettings,
-    state::{DeliveryState, DropReason, Trigger, transition},
+    state::{DeliveryState, DropReason, Round, Trigger, transition},
 };
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
@@ -26,7 +28,7 @@ use super::names::{
 };
 use super::pruning::prune_over_cap;
 use crate::database::{RawRecords, Transaction};
-use crate::error::StoreError;
+use crate::error::{OutboxError, StoreError};
 
 /// The three ranges a drop covers for one address, key or account, or for the whole profile.
 struct DropRanges {
@@ -185,24 +187,28 @@ pub fn drop_outside_in(
     Ok(removed)
 }
 
-/// Drops every pending text, queued copy and copy awaiting its acknowledgement of the profile,
-/// for `reason`, in the caller's transaction: the device of this profile was removed from its
-/// account, so none of them can ever be sent. Returns how many rows were removed.
+/// Ends every pending text, queued copy and copy awaiting its acknowledgement of the profile, in
+/// the caller's transaction: the device of this profile was removed from its account, so none of
+/// them can ever be sent. Each ends as what this device knows of it
+/// ([`Trigger::OwnDeviceRemoved`]). Returns how many rows were removed.
 ///
 /// # Errors
 /// As [`drop_address_in`].
 pub fn drop_every_copy_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
-    reason: DropReason,
     now: u64,
 ) -> Result<usize, StoreError> {
-    drop_ranges(
+    end_ranges(
         transaction,
         settings,
         &DropRanges::of_profile(),
-        reason,
         now,
+        |held| {
+            transition(Some(held), Trigger::OwnDeviceRemoved)
+                .map_err(OutboxError::from)?
+                .ok_or_else(|| OutboxError::NotAnEnding.into())
+        },
     )
 }
 
@@ -360,34 +366,80 @@ fn drop_ranges(
     now: u64,
 ) -> Result<usize, StoreError> {
     let ending = ending_of(Trigger::Dropped(reason))?;
-    let pending = drop_range(transaction, &ranges.pending, now, ending, |name| {
-        pending_identity(name).map(|identity| (identity.terminal_name, identity.id))
+    end_ranges(transaction, settings, ranges, now, |_held| Ok(ending))
+}
+
+/// Ends every pending, queued and awaiting name in `ranges` in the state that `ending` gives for
+/// the state its name says. It reads names only, never a blob.
+fn end_ranges(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    ranges: &DropRanges,
+    now: u64,
+    ending: impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
+) -> Result<usize, StoreError> {
+    let pending = end_range(transaction, &ranges.pending, now, &ending, |name| {
+        let identity = pending_identity(name)?;
+        Some((identity.terminal_name, identity.id, DeliveryState::Pending))
     })?;
-    let queued = drop_range(transaction, &ranges.queued, now, ending, |name| {
-        queued_identity(name).map(|identity| (identity.terminal_name, identity.id))
+    let queued = end_range(transaction, &ranges.queued, now, &ending, |name| {
+        let identity = queued_identity(name)?;
+        let held = DeliveryState::Queued(identity.kind?);
+        Some((identity.terminal_name, identity.id, held))
     })?;
-    let awaiting = drop_range(transaction, &ranges.awaiting, now, ending, |name| {
-        awaiting_identity(name).map(|identity| (identity.terminal_name, identity.id))
+    let awaiting = end_range(transaction, &ranges.awaiting, now, &ending, |name| {
+        let identity = awaiting_identity(name)?;
+        // The round is in the value alone, and both rounds have one end in every range drop.
+        let held = DeliveryState::AwaitingAck(Round::First);
+        Some((identity.terminal_name, identity.id, held))
     })?;
     prune_over_cap(transaction, settings, now)?;
     Ok(pending + queued + awaiting)
 }
 
-/// Deletes the range and writes `ending` as the finished record of each name that `identity`
-/// reads as a canonical copy.
-fn drop_range(
+/// Deletes the range and writes the finished record of each name that `copy_of` reads as a
+/// canonical copy, in the state that `ending` gives for the one the copy was in.
+fn end_range(
     transaction: &Transaction<'_>,
     range: &NameRange,
     now: u64,
-    ending: DeliveryState,
-    identity: impl Fn(&str) -> Option<(String, MessageId)>,
+    ending: &impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
+    copy_of: impl Fn(&str) -> Option<(String, MessageId, DeliveryState)>,
 ) -> Result<usize, StoreError> {
     let names = RawRecords::names_with_prefix(transaction, &range.first)?;
     let removed = transaction.delete_name_range(&range.first, &range.end)?;
     for name in &names {
-        if let Some((terminal_name, id)) = identity(name) {
-            write_terminal(transaction, &terminal_name, &id, ending, now)?;
+        if let Some((terminal_name, id, held)) = copy_of(name) {
+            write_terminal(transaction, &terminal_name, &id, ending(held)?, now)?;
         }
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The rows only a unit test can plant.
+
+    use pigeon_core::outbox::settings::OutboxSettings;
+
+    use super::super::test_support::Profile;
+    use super::drop_every_copy_in;
+    use crate::database::RawRecords;
+
+    #[test]
+    fn the_drop_of_a_removed_device_deletes_a_malformed_name_with_no_finished_record() {
+        let profile = Profile::new();
+        let malformed = ["outbox.p.v1.junk", "outbox.q.v1.junk", "outbox.s.v1.junk"];
+        for name in malformed {
+            RawRecords::put(&profile.database, name, b"junk").unwrap();
+        }
+
+        let removed = profile.database.transaction(|transaction| {
+            drop_every_copy_in(transaction, &OutboxSettings::default(), 1)
+        });
+
+        assert_eq!(removed, Ok(3));
+        let left = profile.database.names_with_prefix("outbox.").unwrap();
+        assert!(left.is_empty(), "{left:?}");
+    }
 }

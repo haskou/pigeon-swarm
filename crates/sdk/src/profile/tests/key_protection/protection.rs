@@ -32,7 +32,7 @@ fn write_key_file(path: &Path, bytes: &[u8]) {
     pigeon_test_support::files::write(sibling(path, KEY_FILE), bytes).unwrap();
 }
 
-fn is_kind_mismatch(result: &Result<(), ProfileError>) -> bool {
+fn is_kind_mismatch(result: &Result<PasswordChanged, ProfileError>) -> bool {
     matches!(
         result,
         Err(ProfileError::Store(StoreCause(StoreError::KeyFile(

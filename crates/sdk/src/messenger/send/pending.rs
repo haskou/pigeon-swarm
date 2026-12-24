@@ -92,10 +92,10 @@ pub(super) struct DuePending {
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
-    /// Refuses the send or the drain of a removed device and, in the same call, drops every kept
-    /// text, queued copy and copy awaiting its acknowledgement of the profile as `Revoked`, in one
-    /// transaction: a removed device can never send them. The history rows stay. A wipe that
-    /// fails leaves the rows for the next call, and the refusal stands.
+    /// Refuses the send or the drain of a removed device and, in the same call, ends every kept
+    /// text, queued copy and copy awaiting its acknowledgement of the profile as what this device
+    /// knows of it, in one transaction: a removed device can never send them. The history rows
+    /// stay. A wipe that fails leaves the rows for the next call, and the refusal stands.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`], and the errors of reading the observed set.
@@ -121,8 +121,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// without the checks of an acceptance.
     ///
     /// # Errors
-    /// `error`; [`SdkError::OutboxFull`] and [`SdkError::HistoryWrite`] for a keep a cap
-    /// refuses; [`SdkError::Store`].
+    /// `error`; [`SdkError::OwnDeviceRemoved`] when this device was removed from its account;
+    /// [`SdkError::OutboxFull`] and [`SdkError::HistoryWrite`] for a keep a cap refuses;
+    /// [`SdkError::Store`].
     pub(super) fn keep_after_step_one(
         &self,
         card: &ContactCard,
@@ -217,7 +218,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// The text of `target` kept for `device`, reported as a queued copy; `None` when nothing may
-    /// be kept (the send gate is not open), and the failed result of a keep a cap refuses.
+    /// be kept (the send gate is not open), and the failed result of a keep that a cap refuses or
+    /// that finds this device removed from its account.
     fn keep_for_device(&self, target: &Target<'_>, device: &RemoteDevice) -> Option<Routed> {
         let Content::Text { text, row } = &target.content else {
             return None;

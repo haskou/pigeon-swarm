@@ -18,9 +18,7 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use pigeon_core::account::Account;
-use pigeon_crypto::{
-    clock::Clock, session::peer::SessionPeer, session::record::SessionRecordAddress,
-};
+use pigeon_crypto::{clock::Clock, session::record::SessionRecordAddress};
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{Stored, confirmation::fetch_device_list};
@@ -116,10 +114,9 @@ impl Profile {
         let Ok(Some(read)) = self.read_contact(sender.account_id()) else {
             return;
         };
-        let Ok(peer) = SessionPeer::new(read.contact.identity_doc_crypto().keys(), &sender) else {
-            return;
-        };
-        let Ok(Stored::NotConfirmed(mut conversation)) = self.stored_session(account, &peer, clock)
+        let keys = read.contact.identity_doc_crypto().keys();
+        let Ok(Stored::NotConfirmed(mut conversation)) =
+            self.stored_session(account, keys, &sender, clock)
         else {
             return;
         };

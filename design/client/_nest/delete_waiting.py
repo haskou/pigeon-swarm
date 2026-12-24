@@ -31,7 +31,7 @@ def frames(lang=ENGLISH):
     w = lambda key: TEXTS[key][lang]
 
     def page(name, *own, row, overlay=None):
-        chat = stream(day(TODAY[lang]), alice("17:40", "Are we still on for six?"), me("17:50", "Yes, six is good", under(w("shell-chat-sent"), "check")), me("17:55", *own))
+        chat = stream(day(TODAY[lang]), alice("17:40", "Are we still on for six?"), me("17:50", "Yes, six is good"), me("17:55", *own))
         return with_first_rows(desktop(name, [mac_header(), LINE(), chat, mac_composer()], 0, mac=True, chats="all", overlay=overlay), row)
 
     waiting = lambda: state_row("Alice Martin", ALICE, w("shell-chats-waiting"), "clock", preview=TEXT, time="17:55", open=True)
@@ -44,14 +44,6 @@ def frames(lang=ENGLISH):
             page("Chat / waiting message, deleted and may arrive", under(w("shell-chat-deleted-may-arrive"), "alert", "orange", style="support"), row=deleted()),
             page("Chat / waiting message, not deleted, it stopped waiting", TEXT, under(w("shell-chat-sent"), "check"), T(w("shell-chat-delete-stopped"), "support", "text/2"),
                  row=state_row("Alice Martin", ALICE, None, "check", preview=TEXT, time="17:55", open=True))]
-
-
-def below(others):
-    """`others` with these frames in a line of their own under them, on the same page."""
-    own = rows_of(frames())
-    for frame in own:
-        frame["y"] = max(other["y"] for other in others) + 1100
-    return others + own
 
 
 def spanish_screens():

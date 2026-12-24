@@ -81,7 +81,7 @@ impl Shell {
             .values()
             .any(|composer| composer.refill.is_some())
             || self.pending.values().flatten().any(|pending| {
-                pending.source.is_none() && pending.failed.is_some_and(SendFault::retryable)
+                pending.source.is_none() && pending.failed.is_some_and(SendFault::nothing_went_out)
             })
     }
 
@@ -92,7 +92,7 @@ impl Shell {
         self.pending
             .values()
             .flatten()
-            .any(|pending| pending.failed.is_none_or(|fault| !fault.retryable()))
+            .any(|pending| pending.failed.is_none_or(|fault| !fault.nothing_went_out()))
     }
 }
 
@@ -126,8 +126,9 @@ pub(super) fn closing(shell: &Shell, event: &ShellEvent) -> Step {
             ))
         }
         ShellEvent::User(_) => Err(Refusal::Busy),
-        ShellEvent::Port(_) | ShellEvent::Runtime(_) | ShellEvent::End { .. } => {
-            Err(Refusal::Unexpected)
-        }
+        ShellEvent::Port(_)
+        | ShellEvent::Runtime(_)
+        | ShellEvent::End { .. }
+        | ShellEvent::Field { .. } => Err(Refusal::Unexpected),
     }
 }

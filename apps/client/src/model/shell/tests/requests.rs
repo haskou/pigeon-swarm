@@ -311,7 +311,7 @@ fn an_act_of_this_app_during_a_read_drops_its_answer_so_no_row_comes_back() {
     moved(&mut shell, changed());
     let added = PortAnswer::Added {
         op: super::op(99),
-        answer: Ok(added(11, "Marta")),
+        answer: Ok(added(11, "Marta").into()),
     };
     moved(&mut shell, port(added));
     let effect = answered(&mut shell, Ok(request_list(vec![marta(), nobody()])));

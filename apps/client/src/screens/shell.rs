@@ -37,7 +37,7 @@ use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::PASSWORD_ONLY_BANNER;
 use crate::model::shell::account::own_username;
 use crate::model::shell::{EndPlace, Link, Main, Outcome, Page, Shell, ShellEffect, ShellEvent};
-use crate::port::chat::{ChatBackend, ChatEvent, LinkState};
+use crate::port::chat::{AccountKey, ChatBackend, ChatEvent, LinkState};
 use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
 use crate::port::username::TypedName;
@@ -73,6 +73,7 @@ pub mod request_modal;
 pub mod request_panel;
 pub mod request_texts;
 pub mod requests;
+mod saved_nodes;
 pub mod security;
 pub mod settings;
 pub mod side;
@@ -144,6 +145,9 @@ pub(crate) struct Desk {
     submit: Callback<(FieldForm, Rc<FormData>)>,
     /// The page said whether an end mark is in view.
     end: Callback<(EndPlace, bool)>,
+    /// The page said whether the message field of a form is empty: the contact
+    /// and the generation of the form.
+    field: Callback<(AccountKey, u32, bool)>,
 }
 
 impl Desk {
@@ -156,6 +160,12 @@ impl Desk {
     /// from it stays on this device: no receipt and no log line.
     pub(crate) fn end_seen(self, place: EndPlace, in_view: bool) {
         self.end.call((place, in_view));
+    }
+
+    /// The message field of the form drawn for `with` at `generation` is empty,
+    /// or is not. What is typed in it is not said.
+    pub(crate) fn field_seen(self, with: AccountKey, generation: u32, empty: bool) {
+        self.field.call((with, generation, empty));
     }
 
     /// The submit of the form `form`. The page never navigates.
@@ -394,7 +404,20 @@ pub fn ShellView(
             perform(shell, locks, &backend, &nodes, effect);
         }
     });
-    use_context_provider(|| Desk { press, submit, end });
+    let field = use_callback({
+        let backend = Rc::clone(&backend);
+        let nodes = Rc::clone(&nodes);
+        move |(with, generation, empty)| {
+            let effect = handlers::field_seen(with, generation, empty, &mut shell.write());
+            perform(shell, locks, &backend, &nodes, effect);
+        }
+    });
+    use_context_provider(|| Desk {
+        press,
+        submit,
+        end,
+        field,
+    });
     // The time between two spoken texts about messages that come. A wait that
     // is not the one of the open chat any more is refused by the model.
     let wait = use_memo(move || shell.read().spoken_wait());
@@ -550,6 +573,7 @@ pub fn ShellView(
                                 unread: state.unread(chat.with),
                                 unsaved: state.unsaved_notice(&chat),
                                 emptied: state.deleted == Some(chat.with),
+                                added_by: state.facts(chat.with).added_by,
                                 awaiting: state.awaits_answer(),
                                 app_retries: state.app_retries(&row),
                                 several_devices: state.active_devices.several(),

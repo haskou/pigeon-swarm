@@ -328,13 +328,6 @@ fn anything_but_sixty_digits_is_no_safety_number() {
 }
 
 #[test]
-fn a_contact_is_held_only_when_no_card_of_this_session_added_it() {
-    use crate::port::doubles::chat::{contact, held_only};
-    assert!(held_only(1, "Ada").is_held());
-    assert!(!contact(1, "Ada").is_held());
-}
-
-#[test]
 fn an_unnamed_contact_is_shown_by_the_whole_account_number() {
     let number = crate::port::doubles::chat::account_number(0x5A);
     let name = ContactName::unnamed(&number);

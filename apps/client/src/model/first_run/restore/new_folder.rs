@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A restore never runs in a folder that holds account data. This is the screen
-//! that says so, before a node, a password or a seed is asked, and tells how to
-//! start the app with a new folder.
+//! A restore never runs in a folder that holds account data, and no account is
+//! made in one that cannot take it. This is the screen that says so, before a
+//! node, a password or a seed is asked, and tells how to start the app with a new
+//! folder.
 //!
 //! Nothing starts from here: the backend is not called and no file changes. The
 //! one way on is "Back", to the screen the person came from, as it was. Only an
 //! open password form comes back empty.
 
 use super::{Restore, RestoreEvent, to};
-use crate::model::first_run::{Existing, Next, Refusal, Session, Stage, Step, Unlock};
+use crate::model::first_run::{
+    Existing, FolderPage, Next, Refusal, Session, Stage, Step, Unlock, Welcome,
+};
 use crate::port::first_run::{LeftBehind, RestoreFault};
 
 /// The screen that led here.
@@ -18,6 +21,8 @@ pub enum CameFrom {
     ExistingAccount,
     /// The unlock gate, in this state.
     Unlock(Unlock),
+    /// The page of a folder that takes no new account.
+    Folder(FolderPage),
     /// A restore that was kept and may never end, with why.
     Endless(RestoreFault),
 }
@@ -34,6 +39,7 @@ pub(super) fn on(from: &CameFrom, session: &Session, event: &RestoreEvent) -> St
             match from {
                 CameFrom::ExistingAccount => Stage::ExistingAccount(Existing::Choosing),
                 CameFrom::Unlock(unlock) => Stage::Unlock(*unlock),
+                CameFrom::Folder(page) => Stage::Welcome(Welcome::Folder(*page)),
                 CameFrom::Endless(fault) => Stage::Restore(Restore::Failed {
                     fault: fault.clone(),
                     left: LeftBehind::Kept,

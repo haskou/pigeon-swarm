@@ -62,7 +62,6 @@ pub(super) async fn delete_contact(
 /// can add the contact again from them.
 pub(super) fn forget<H: Account>(session: &mut ChatSession<H>, key: AccountKey) {
     session.accounts.remove(&key);
-    session.by_card.remove(&key);
     session.fetched.remove(&key);
     session.usernames.remove(&key);
     if session
@@ -74,6 +73,7 @@ pub(super) fn forget<H: Account>(session: &mut ChatSession<H>, key: AccountKey) 
     }
     session.due.forget(key);
     session.follow.forget(key);
+    session.trusts.remove(&key);
 }
 
 #[cfg(test)]

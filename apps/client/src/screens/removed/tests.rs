@@ -7,18 +7,22 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
+use super::deletion::ProfileFolder;
 use super::{RemovedControl, RemovedScreen};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::LockNote;
 use crate::model::shell::MessageKey;
 use crate::port::chat::{
-    ChatBackend, ContactLine, ContactName, ContactPage, ContactsCursor, Delivery, Direction,
-    HistoryFault, HistorySlice, ListFault, NotDeliveredWhy, Rest, StoredRequests, Trust,
+    ChatBackend, ChatPage, ContactLine, ContactName, ContactPage, ContactsCursor, Delivery,
+    Direction, HistoryFault, HistorySlice, ListFault, NotDeliveredWhy, Rest, StoredRequests, Trust,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatDouble, ChatScript, Waits, at, contact, key, line, me, own_line, row, slice, told,
+    ChatCall, ChatDouble, ChatScript, Waits, at, chat_row, contact, key, line, me, own_line, row,
+    slice, told,
 };
+use crate::port::doubles::{Script, ScriptedBackend};
 use crate::port::first_run::Tier;
+use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::handlers::{more_form, row_form};
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::test_probes::{
@@ -34,33 +38,91 @@ use crate::text::removed::reading as text;
 use crate::text::shell::{chat as chat_text, locking, notice, side};
 use crate::text::{Key, Language, NoArgs};
 
+mod deletion;
+
 /// The screens of a removed device over a double.
 struct Run {
     page: Page,
     chat: Rc<ChatDouble>,
+    /// It gives the pause of a question, and nothing else.
+    backend: Rc<ScriptedBackend>,
     locked: Rc<RefCell<Vec<LockNote>>>,
+    /// How many times the window was told that the data is gone.
+    deleted: Rc<RefCell<u32>>,
+    /// How many times it was told to read the folder again.
+    again: Rc<RefCell<u32>>,
+    /// How many times it was told to close.
+    closed: Rc<RefCell<u32>>,
 }
 
 impl Run {
     /// The first screen, over a double that answers from `script`.
     fn on_the_notice(script: ChatScript, language: Language) -> Self {
+        Self::with(script, language, ProfileFolder(None), true)
+    }
+
+    /// As [`Run::on_the_notice`], with the profile in `folder`.
+    fn with_folder(script: ChatScript, language: Language, folder: ProfileFolder) -> Self {
+        Self::with(script, language, folder, true)
+    }
+
+    /// As [`Run::on_the_notice`], where the pause of a question ends at once, or
+    /// not before the script says so.
+    fn with_pause(script: ChatScript, pause_ends: bool) -> Self {
+        Self::with(script, Language::DEFAULT, ProfileFolder(None), pause_ends)
+    }
+
+    fn with(
+        script: ChatScript,
+        language: Language,
+        folder: ProfileFolder,
+        pause_ends: bool,
+    ) -> Self {
         let chat = Rc::new(ChatDouble::new(script));
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            pause_ends,
+            ..Script::all_good()
+        }));
         let locked = Rc::new(RefCell::new(Vec::new()));
+        let told: [Rc<RefCell<u32>>; 3] = Default::default();
         let mut page = Page::open_in(catalogue().0, language, {
-            let (chat, locked) = (Rc::clone(&chat), Rc::clone(&locked));
+            let (chat, backend) = (Rc::clone(&chat), Rc::clone(&backend));
+            let (locked, told) = (Rc::clone(&locked), told.clone());
             move || {
                 let port: Rc<dyn ChatBackend> = chat.clone();
                 use_context_provider(|| ChatHandle(port));
+                use_context_provider(|| BackendHandle(backend.clone()));
+                use_context_provider(|| folder.clone());
                 use_context_provider(OffsetHandle::utc);
                 let locked = Rc::clone(&locked);
                 let on_locked = Callback::new(move |note| locked.borrow_mut().push(note));
+                let count = |told: &Rc<RefCell<u32>>| {
+                    let told = Rc::clone(told);
+                    Callback::new(move |()| *told.borrow_mut() += 1)
+                };
+                let [on_deleted, on_again, on_close] = told.each_ref().map(count);
                 rsx! {
-                    RemovedScreen { tier: Some(Tier::PasswordOnly), on_locked }
+                    RemovedScreen {
+                        tier: Some(Tier::PasswordOnly),
+                        on_locked,
+                        on_deleted,
+                        on_again,
+                        on_close,
+                    }
                 }
             }
         });
         page.redraw();
-        Self { page, chat, locked }
+        let [deleted, again, closed] = told;
+        Self {
+            page,
+            chat,
+            backend,
+            locked,
+            deleted,
+            again,
+            closed,
+        }
     }
 
     /// The stored chats, after "Read the messages on this device".
@@ -132,6 +194,31 @@ fn with_chats() -> ChatScript {
     )
 }
 
+/// The same profile whose list of chats was read too: an own message that
+/// waited, and one of Bruno the day after.
+fn with_last_messages() -> ChatScript {
+    let mut own = chat_row(
+        contact(1, "Alice Martin"),
+        Direction::Sent,
+        "Yes, six is good",
+        2_000,
+    );
+    own.last.delivery = Some(Delivery::Waiting);
+    let received = chat_row(
+        contact(2, "Bruno"),
+        Direction::Received,
+        "See you there",
+        90_000_000,
+    );
+    ChatScript {
+        chats: Ok(ChatPage {
+            rows: vec![received, own],
+            more: None,
+        }),
+        ..with_chats()
+    }
+}
+
 /// A profile with a chat with Alice whose one own message is in `state`. The
 /// runtime says that the app sends it again, which this app never does.
 fn with_own_message(state: Delivery) -> ChatScript {
@@ -156,12 +243,23 @@ fn long_form() -> String {
 }
 
 /// Every delivery state, and its line in English and Spanish as the page has it.
-/// A message that waits says that it is not delivered: this device never sends it.
-const DELIVERY_LINES: [(Delivery, &str, &str); 8] = [
+/// Nobody knows of one that waits whether a node has a copy, and this device
+/// never sends it.
+const DELIVERY_LINES: [(Delivery, &str, &str); 10] = [
     (
         Delivery::Waiting,
-        "Not delivered. This person may not have it.",
-        "No entregado. Puede que esta persona no lo tenga.",
+        "It is not known whether it arrived.",
+        "No se sabe si llegó.",
+    ),
+    (
+        Delivery::Paused,
+        "It is not known whether it arrived.",
+        "No se sabe si llegó.",
+    ),
+    (
+        Delivery::Partly(Rest::Paused),
+        "It may not have arrived in every place where this person uses Pigeon Swarm.",
+        "Puede que no haya llegado a todos los sitios donde esta persona usa Pigeon Swarm.",
     ),
     (
         Delivery::Partly(Rest::Waiting),
@@ -225,6 +323,7 @@ fn every_state() -> Vec<(&'static str, Run)> {
             Run::on_the_notice(with_chats(), Language::DEFAULT),
         ),
         ("no chat open", Run::reading(with_chats())),
+        ("last messages", Run::reading(with_last_messages())),
         ("requests", Run::reading(requests)),
         ("no chats", Run::reading(ChatScript::opened())),
         ("more contacts", Run::reading(more)),
@@ -439,8 +538,9 @@ fn only_a_chat_has_a_status_region_and_it_is_the_one_of_the_conversation() {
 
 #[test]
 fn no_state_offers_an_action_or_a_field() {
-    // Every form of every state is a control that reads, goes back or locks: no composer,
-    // request, contact, username or linking action, and no "Try again" under a message.
+    // Every form of every state is a control that reads, goes back, locks or opens the
+    // question before the deletion: no composer, request, contact, username or linking
+    // action, and no "Try again" under a message.
     let allowed: Vec<String> = RemovedControl::FIXED
         .iter()
         .filter_map(|control| control.form())
@@ -489,6 +589,7 @@ fn no_control_calls_anything_but_a_read_of_the_profile_and_the_lock() {
                     call,
                     ChatCall::OwnPerson
                         | ChatCall::StoredRequests
+                        | ChatCall::Chats(..)
                         | ChatCall::Contacts(..)
                         | ChatCall::Page(..)
                         | ChatCall::Lock
@@ -638,4 +739,30 @@ fn both_screens_of_a_removed_device_link_to_the_guide_of_an_exposed_seed() {
     let html = run.html();
     assert!(html.contains(&say(text::BAR)), "{html}");
     assert!(guide(&html), "{html}");
+}
+
+#[test]
+fn each_row_shows_the_last_message_of_its_chat_and_when_it_came() {
+    let run = Run::reading(with_last_messages());
+    let html = run.html();
+    let place = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
+    // The newest one first, each with its date.
+    assert!(place("See you there") < place("Yes, six is good"), "{html}");
+    for time in ["1 Jan 1970", "2 Jan 1970"] {
+        assert!(html.contains(time), "{time}: {html}");
+    }
+    // This device sends nothing: a message that waited is not said to wait.
+    assert!(!html.contains("Waiting"), "{html}");
+    // Nothing of the row is said to be missing any more.
+    assert!(!html.contains("not built"), "{html}");
+}
+
+#[test]
+fn chats_that_could_not_be_read_say_so() {
+    let html = Run::reading(ChatScript {
+        chats: Err(ListFault::Store),
+        ..with_chats()
+    })
+    .html();
+    assert!(html.contains(&say(side::CHATS_FAULT)), "{html}");
 }

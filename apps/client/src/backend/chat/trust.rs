@@ -7,13 +7,49 @@
 //! reconfirmed instead, as the library asks. The answer is the trust the
 //! library stores after the call, read back: the client never says
 //! "verified" on its own.
+//!
+//! The trust read last for each contact is kept while the account is open
+//! ([`trust_now`]): a read that finds another one tells the UI, so the lists, the
+//! warning over the composer and the lines of the messages say the same.
 
 use pigeon_sdk::error::TrustError;
 use pigeon_sdk::{AccountId, Handle, HandleError, TypedSafetyNumber};
 
+use super::account::Account;
+use super::delivery::follow_rows;
+use super::list::read_trust;
 use super::mapping::{number_fault, trust_read, typed_number_fault};
 use super::session::SharedState;
-use crate::port::chat::{AccountKey, NumberFault, SafetyNumber, Trust, TypedNumber};
+use crate::port::chat::{AccountKey, ChatEvent, NumberFault, SafetyNumber, Trust, TypedNumber};
+
+/// Keeps `trust`, just read for the contact `key`. The UI reads its lists again
+/// when it is another one than the one read before.
+pub(super) fn trust_found<A: Account>(shared: &SharedState<A>, key: AccountKey, trust: Trust) {
+    let mut state = shared.borrow_mut();
+    let Some(session) = state.session.as_mut() else {
+        return;
+    };
+    let before = session.trusts.insert(key, trust);
+    if before.is_some_and(|before| before != trust) {
+        state.emit(ChatEvent::ContactsChanged);
+    }
+}
+
+/// The trust in the contact `key` now, read from the store alone; `None` when it
+/// is no contact of the session or the account closed.
+pub(super) async fn trust_now(
+    shared: &SharedState,
+    handle: &Handle,
+    key: AccountKey,
+) -> Option<Trust> {
+    let account = {
+        let state = shared.borrow();
+        *state.session.as_ref()?.accounts.get(&key)?
+    };
+    let trust = read_trust(handle, &account).await.ok()?;
+    trust_found(shared, key, trust);
+    Some(trust)
+}
 
 /// The handle and the account of `key`: a contact, or the sender of a message
 /// request, whose number is compared before the accept.
@@ -70,5 +106,11 @@ pub(super) async fn verify(
         .contact_trust(&account)
         .await
         .map_err(|error| number_fault(&error))?;
-    Ok(trust_read(read))
+    let trust = trust_read(read);
+    // The answer tells the trust. What it held back says so no more.
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        session.trusts.insert(key, trust);
+    }
+    follow_rows(shared, &handle).await;
+    Ok(trust)
 }

@@ -16,6 +16,7 @@ use crate::components::logo::LOGO_PATH;
 use crate::components::texts::StartLanguage;
 use crate::model::first_run::{FirstRun, Ready, ReadyFor, ReadyPhase, Session, Stage};
 use crate::port::chat::{ChatBackend, ChatEvent, LinkState};
+use crate::port::deletion::{DeletionEnd, DeletionFault};
 use crate::port::doubles::chat::{ChatCall, ChatDouble, Waits};
 use crate::port::doubles::{
     Call, PLANTED_FINGERPRINT, Script, ScriptedBackend, account_number, held, in_account,
@@ -34,6 +35,8 @@ use crate::test_probes::{
     Page, catalogue, classes_of, english, has_rule_for, regions_of, render, without_comments,
 };
 use crate::text::{Key, Language, NoArgs};
+
+mod saved_nodes;
 
 /// The root as the window draws it, over a scripted backend in the place of
 /// the account library: the root takes its backend from the context.
@@ -557,6 +560,64 @@ fn a_folder_that_holds_an_account_opens_on_the_unlock_gate_at_the_launch() {
 }
 
 #[test]
+fn a_folder_that_takes_no_account_opens_on_its_page_and_never_on_the_welcome() {
+    for (start, said) in [
+        (
+            ProfileStart::KeyFileAlone,
+            "The account data in this folder is incomplete",
+        ),
+        (
+            ProfileStart::UnusableKeyFile,
+            "The key file in this folder cannot be used",
+        ),
+        (ProfileStart::DatabaseAlone, "The key file is missing"),
+        (
+            ProfileStart::Unclassified,
+            "The profile folder cannot be used",
+        ),
+        (
+            ProfileStart::FolderMissing,
+            "The profile folder does not exist",
+        ),
+    ] {
+        let (mut page, backend) = root_over(start);
+        page.redraw();
+        let html = page.html();
+        assert!(html.contains(said), "{html}");
+        assert!(!html.contains("welcome-create"), "{html}");
+        assert!(!html.contains("<input"), "{html}");
+        // The app asks and does nothing by itself.
+        assert_eq!(backend.calls(), [Call::ProfileStart]);
+        let sheet = without_comments(text(STYLESHEET_PATH));
+        for class in classes_of(&html) {
+            assert!(has_rule_for(&sheet, &class), "no rule for .{class}");
+        }
+    }
+}
+
+#[test]
+fn after_a_deletion_that_stopped_the_app_reads_the_folder_and_asks() {
+    // The open account was closed by a deletion that did not finish.
+    let stopped = Err(DeletionFault::Ended(DeletionEnd::NotFinished));
+    let (mut page, backend) = deleted_with(stopped, ProfileStart::KeyFileAlone);
+    assert!(page.submit("removed-delete-again", &[]));
+    page.redraw();
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("Delete what is left"), "{html}");
+    assert_eq!(backend.count(|call| *call == Call::DeleteRemains), 0);
+    backend.rewrite(|script| script.start = ProfileStart::Fresh);
+    assert!(page.submit("folder-delete", &[]));
+    page.redraw();
+    let html = page.html();
+    let done = "What was left of the account in this folder was deleted.";
+    assert!(html.contains(done), "{html}");
+    let account = "The account data was deleted from this device.";
+    assert!(!html.contains(account), "{html}");
+    assert!(html.contains("form=\"welcome-create\""), "{html}");
+}
+
+#[test]
 fn a_fresh_folder_opens_on_the_welcome_at_the_launch() {
     let (mut page, backend) = root_over(ProfileStart::Fresh);
     page.redraw();
@@ -790,6 +851,7 @@ fn the_app_of_a_removed_device_starts_nothing_and_its_lock_leads_to_the_unlock()
         [
             ChatCall::OwnPerson,
             ChatCall::StoredRequests,
+            ChatCall::Chats(None, 0),
             ChatCall::Contacts(None, 0),
         ]
     );
@@ -799,6 +861,59 @@ fn the_app_of_a_removed_device_starts_nothing_and_its_lock_leads_to_the_unlock()
     assert!(html.contains("id=\"unlock-submit\""), "{html}");
     assert!(html.contains("You locked Pigeon Swarm"), "{html}");
     assert_eq!(chat.calls().last(), Some(&ChatCall::Lock));
+}
+
+/// Asks on a removed device for the deletion, which answers `answer`; the folder
+/// then holds `left`.
+fn deleted_with(
+    answer: Result<(), DeletionFault>,
+    left: ProfileStart,
+) -> (Page, Rc<ScriptedBackend>) {
+    let (mut page, backend, chat) = root_over_with_chat(ProfileStart::ProfileExists { tier: None });
+    backend.rewrite(|script| script.unlock = Ok(removed_device(Ok(Vec::new()))));
+    unlock(&mut page);
+    chat.rewrite(|script| script.deletion = answer);
+    backend.rewrite(|script| script.start = left);
+    assert!(page.submit("removed-delete-offer", &[]));
+    page.redraw();
+    assert!(page.submit("removed-delete-form", &[("password", "planted")]));
+    page.redraw();
+    assert_eq!(chat.calls(), [ChatCall::DeleteProfile]);
+    (page, backend)
+}
+
+#[test]
+fn after_the_deletion_the_app_is_at_its_first_screen_and_says_what_happened() {
+    let (mut page, backend) = deleted_with(Ok(()), ProfileStart::Fresh);
+    let done = "The account data was deleted from this device.";
+    let html = page.html();
+    assert!(html.contains("form=\"welcome-create\""), "{html}");
+    assert!(html.contains(done), "{html}");
+    assert!(!html.contains("id=\"removed\""), "{html}");
+    assert!(!html.contains("You locked Pigeon Swarm"), "{html}");
+    let sheet = without_comments(text(STYLESHEET_PATH));
+    for class in classes_of(&html) {
+        assert!(has_rule_for(&sheet, &class), "no rule for .{class}");
+    }
+    // The folder was read again: the screen is not a guess.
+    assert_eq!(backend.count(|call| *call == Call::ProfileStart), 2);
+    // The words are gone once a new account begins.
+    assert!(page.submit("welcome-create", &[]));
+    page.redraw();
+    assert!(!page.html().contains(done), "{}", page.html());
+}
+
+#[test]
+fn a_deletion_that_closed_the_account_and_changed_nothing_leads_to_the_unlock() {
+    let away = Err(DeletionFault::Ended(DeletionEnd::KeyStoreAway));
+    let (mut page, _backend) = deleted_with(away, ProfileStart::ProfileExists { tier: None });
+    let html = page.html();
+    assert!(html.contains("Nothing was deleted"), "{html}");
+    assert!(page.submit("removed-delete-continue", &[]));
+    page.redraw();
+    let html = page.html();
+    assert!(html.contains("id=\"unlock-submit\""), "{html}");
+    assert!(!html.contains("You locked Pigeon Swarm"), "{html}");
 }
 
 #[test]

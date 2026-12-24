@@ -1411,7 +1411,7 @@ fn a_bad_address_after_an_unlock_is_refused_with_the_words_of_the_first_run() {
     let html = run.html();
     let help = match node::feedback(&NodeRefusal::Malformed) {
         node::Feedback::Help(key) => say(key),
-        node::Feedback::Notice(_) => panic!("a notice"),
+        node::Feedback::Notice(_) | node::Feedback::Sentence(_) => panic!("a notice"),
     };
     assert!(
         html.contains(&format!(

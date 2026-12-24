@@ -31,6 +31,7 @@ mod qr;
 mod removal;
 mod request_texts;
 mod requests;
+mod saved_nodes;
 mod security;
 mod shown;
 mod spoken;

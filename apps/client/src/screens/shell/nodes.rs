@@ -8,7 +8,8 @@
 //! answered with another id than the one that was saved. A node that answered
 //! with another id is never used without the question that asks the person to
 //! say that the owner told them the id changed; the question starts on "Keep
-//! the saved ID". Each whole id has a button that copies it, and the answer
+//! the saved ID". The other saved nodes and their removal are in
+//! `saved_nodes`. Each whole id has a button that copies it, and the answer
 //! stands under its box.
 //!
 //! Every name, port, id and address on the page comes from the account or from a
@@ -16,8 +17,9 @@
 
 use dioxus::prelude::*;
 
-use super::handlers::{FieldForm, ShellControl};
-use super::parts::LockWhile;
+use super::handlers::{FieldForm, QuestionPress, ShellControl};
+use super::parts::{LockWhile, PersonNote};
+use super::saved_nodes::{OtherNodes, RemoveDialog};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
@@ -35,7 +37,7 @@ use crate::model::node_copy::{NodeBox, NodeCopy};
 use crate::model::shell::strings::nodes as words_of;
 use crate::model::shell::strings::nodes::Chip as Tone;
 use crate::model::shell::strings::{NODES_ADMIN, NODES_CLOSED, NODES_FILE};
-use crate::model::shell::{NodeCheck, NodeEntryState, NodesPage, UseNew};
+use crate::model::shell::{NodeCheck, NodeEntryState, NodeQuestion, NodesNews, NodesPage, UseNew};
 use crate::port::first_run::{
     CONFIRM_ID_CHARACTERS, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
@@ -83,10 +85,9 @@ pub fn NodesView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
 #[component]
 fn ListView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
     let words = texts();
+    let others = page.clone();
     rsx! {
-        if page.saved {
-            NoticeBox { notice: words_of::SAVED }
-        }
+        NewsView { news: page.news }
         match page.entry {
             NodeEntryState::Reading(_) => rsx! {
                 p { class: "meter-note", "{words.plain(key::CHIP_CHECKING)}" }
@@ -103,6 +104,7 @@ fn ListView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
                 EntryCard { node, check, copy }
             },
         }
+        OtherNodes { page: others }
         section { class: "settings-card",
             h2 { class: "settings-card-title", "{words.plain(key::OTHERS_TITLE)}" }
             p { class: "settings-card-text", "{words.plain(key::OTHERS_NONE)}" }
@@ -111,7 +113,59 @@ fn ListView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
         NoticeBox { notice: words_of::SWITCHING }
         Unbuilt { part: NODES_ADMIN }
         Fixed { control: ShellControl::NodeChange }
-        Fixed { control: ShellControl::NodeNew }
+        Fixed { control: ShellControl::NodeQuestion(QuestionPress::New) }
+    }
+}
+
+/// The id of the notice of a node that was saved or removed: the title of the
+/// page is described by it.
+pub(super) const NEWS_ID: &str = "node-news";
+
+/// `true` when the title of the page takes the focus: the button that was
+/// pressed is gone, with the form or the question of the save or with the row
+/// of the removed node.
+#[must_use]
+pub(super) fn title_takes_focus(page: &NodesPage) -> bool {
+    !form_open(page) && matches!(page.news, NodesNews::Saved | NodesNews::Removed(_))
+}
+
+/// What the last change came to.
+#[component]
+fn NewsView(news: NodesNews) -> Element {
+    match news {
+        NodesNews::None => rsx! {},
+        NodesNews::Saved => rsx! {
+            div { id: NEWS_ID,
+                NoticeBox { notice: words_of::SAVED }
+            }
+        },
+        NodesNews::Removed(node) => rsx! {
+            div { id: NEWS_ID,
+                PersonNote {
+                    notice: words_of::REMOVED,
+                    name: UserText::new(node.name_and_port().to_owned()),
+                }
+            }
+        },
+        NodesNews::NotRemoved(why) => rsx! {
+            NoticeBox { notice: words_of::not_removed(why) }
+        },
+    }
+}
+
+/// Why a node was refused, in a box: nothing for a refusal that the help under
+/// the field says.
+#[component]
+fn RefusedBox(refusal: NodeRefusal, can_remove: bool) -> Element {
+    let words = texts();
+    match words_of::refused(&refusal, can_remove) {
+        notices::Feedback::Notice(notice) => rsx! {
+            NoticeBox { notice }
+        },
+        notices::Feedback::Sentence(text) => rsx! {
+            Note { kind: NoteKind::Warn, text: words.plain(text) }
+        },
+        notices::Feedback::Help(_) => rsx! {},
     }
 }
 
@@ -167,7 +221,7 @@ fn EntryCard(node: SavedNode, check: NodeCheck, copy: Option<NodeCopy>) -> Eleme
                 WholeId { id: other.answered().clone(), place: NodeBox::Answered, copy }
                 div { class: "actions",
                     Opener {
-                        form: ShellControl::NodeNew.form().unwrap_or_default(),
+                        form: ShellControl::NodeQuestion(QuestionPress::New).form().unwrap_or_default(),
                         kind: ButtonKind::Neutral,
                         label: words.plain(key::USE_NEW),
                     }
@@ -184,6 +238,7 @@ fn EntryCard(node: SavedNode, check: NodeCheck, copy: Option<NodeCopy>) -> Eleme
 #[component]
 fn ChangeView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
     let words = texts();
+    let can_remove = page.can_remove();
     let Some(form) = page.change else {
         return rsx! {};
     };
@@ -196,10 +251,10 @@ fn ChangeView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
         p { class: "settings-card-text", "{words.plain(key::CHANGE_INTRO)}" }
         match form.phase {
             NodePhase::Typing { problem } => rsx! {
-                TypingView { entry: form.entry, problem, checking: false }
+                TypingView { entry: form.entry, problem, can_remove, checking: false }
             },
             NodePhase::Checking => rsx! {
-                TypingView { entry: form.entry, problem: None, checking: true }
+                TypingView { entry: form.entry, problem: None, can_remove, checking: true }
             },
             NodePhase::Reached(node) => rsx! {
                 ReachedView { node, copy, saving: false }
@@ -215,21 +270,22 @@ fn ChangeView(page: NodesPage, copy: Option<NodeCopy>) -> Element {
 
 /// The field, the notice of a refusal and the buttons.
 #[component]
-fn TypingView(entry: NodeEntry, problem: Option<NodeRefusal>, checking: bool) -> Element {
+fn TypingView(
+    entry: NodeEntry,
+    problem: Option<NodeRefusal>,
+    can_remove: bool,
+    checking: bool,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let notice = problem
-        .as_ref()
-        .and_then(|refusal| match notices::feedback(refusal) {
-            notices::Feedback::Notice(notice) => Some(notice),
-            notices::Feedback::Help(_) => None,
-        });
-    let state = if problem.is_some() {
+    // A refused save says nothing against the typed address.
+    let not_saved = problem.as_ref().is_some_and(NodeRefusal::is_of_the_save);
+    let state = if problem.is_some() && !not_saved {
         FieldState::Error
     } else {
         FieldState::Ready
     };
-    let help = words_of::help(&entry, problem.as_ref());
+    let help = (!not_saved).then(|| words.plain(words_of::help(&entry, problem.as_ref())));
     let check_label = if checking {
         words.plain(first::CHECKING_BUTTON)
     } else if problem.is_some() {
@@ -240,8 +296,16 @@ fn TypingView(entry: NodeEntry, problem: Option<NodeRefusal>, checking: bool) ->
     rsx! {
         section { class: "settings-card",
             h2 { class: "settings-card-title", "{words.plain(key::NEW_TITLE)}" }
-            if let Some(notice) = notice {
-                NoticeBox { notice }
+            if let Some(refusal) = problem {
+                if not_saved {
+                    // The button that was pressed is gone, so the notice takes
+                    // the focus: it is read first.
+                    div { tabindex: "-1", autofocus: true,
+                        RefusedBox { refusal, can_remove }
+                    }
+                } else {
+                    RefusedBox { refusal, can_remove }
+                }
             }
             form {
                 id: FieldForm::Node.form(),
@@ -251,7 +315,7 @@ fn TypingView(entry: NodeEntry, problem: Option<NodeRefusal>, checking: bool) ->
                     name: FieldForm::Node.field(),
                     label: words.plain(first::ADDRESS_LABEL),
                     placeholder: words.plain(first::ADDRESS_PLACEHOLDER),
-                    help: words.plain(help),
+                    help,
                     value: UserText::new(entry.text().to_owned()),
                     state,
                     required: true,
@@ -331,15 +395,35 @@ fn ReachedView(node: ReachedNode, copy: Option<NodeCopy>, saving: bool) -> Eleme
     }
 }
 
+/// The question over the page. `can_remove`: the list behind it has a node that
+/// can be removed.
+#[component]
+pub fn QuestionDialog(
+    question: Box<NodeQuestion>,
+    can_remove: bool,
+    copy: Option<NodeCopy>,
+) -> Element {
+    match *question {
+        NodeQuestion::UseNew(question) => rsx! {
+            UseNewDialog { question, can_remove, copy }
+        },
+        NodeQuestion::Remove(question) => rsx! {
+            RemoveDialog { question }
+        },
+    }
+}
+
 /// "Use the new node?": the saved id and the id that answered, whole, and the
 /// box the person ticks when the owner told them the id changed. The safe
 /// answer, "Keep the saved ID", has the focus; Escape, the cross and the
 /// backdrop take it.
 #[component]
-pub fn UseNewDialog(question: UseNew, copy: Option<NodeCopy>) -> Element {
+fn UseNewDialog(question: UseNew, can_remove: bool, copy: Option<NodeCopy>) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let keep = ShellControl::NodeKeep.form().unwrap_or_default();
+    let keep = ShellControl::NodeQuestion(QuestionPress::KeepSaved)
+        .form()
+        .unwrap_or_default();
     let busy = question.saving.is_some();
     let answered = question.different.answered().clone();
     let last = UserText::new(answered.ending(CONFIRM_ID_CHARACTERS));
@@ -348,7 +432,7 @@ pub fn UseNewDialog(question: UseNew, copy: Option<NodeCopy>) -> Element {
             title: words.plain(key::USE_NEW_TITLE),
             backdrop: Backdrop::SeeThrough,
             dismiss: keep,
-            on_escape: move |()| desk.press(ShellControl::NodeKeep),
+            on_escape: move |()| desk.press(ShellControl::NodeQuestion(QuestionPress::KeepSaved)),
             step: u8::from(busy),
             actions: rsx! {
                 LockWhile { waiting: busy }
@@ -383,11 +467,9 @@ pub fn UseNewDialog(question: UseNew, copy: Option<NodeCopy>) -> Element {
                 }
             }
             if let Some(refusal) = question.problem {
-                if let notices::Feedback::Notice(notice) = notices::feedback(&refusal) {
-                    NoticeBox { notice }
-                }
+                RefusedBox { refusal, can_remove }
             }
         }
-        Fixed { control: ShellControl::NodeKeep }
+        Fixed { control: ShellControl::NodeQuestion(QuestionPress::KeepSaved) }
     }
 }

@@ -236,6 +236,18 @@ pub enum ConfigError {
     },
 }
 
+/// Why the list of node addresses was not changed: a rule that the file broke
+/// before is told apart from one that only the new list breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum NodeListError {
+    /// The current file breaks a rule. No list of it was read.
+    #[error("the settings file breaks a rule")]
+    Current(#[source] ConfigError),
+    /// The current file is good and the new one would break a rule.
+    #[error("the new list of node addresses breaks a rule")]
+    New(#[source] ConfigError),
+}
+
 /// A language the file may name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
@@ -427,23 +439,26 @@ pub fn with_language(
 ///
 /// # Errors
 ///
-/// The [`ConfigError`] of the current file or of the new list, or of the
-/// rendering when it does not read back as intended.
+/// [`NodeListError`]: the current file breaks a rule, or the new list does, or
+/// the rendering does not read back as intended.
 pub fn with_node_addresses(
     current: Option<&[u8]>,
     limits: &Limits,
     address_ok: impl Fn(&str) -> bool,
     change: impl FnOnce(&[String]) -> Vec<String>,
-) -> Result<Vec<u8>, ConfigError> {
-    let mut table = current.map_or_else(|| Ok(toml::Table::new()), table_of)?;
-    let mut expected = Settings::from_table(&table, limits, &address_ok)?;
+) -> Result<Vec<u8>, NodeListError> {
+    let mut table = current
+        .map_or_else(|| Ok(toml::Table::new()), table_of)
+        .map_err(NodeListError::Current)?;
+    let mut expected =
+        Settings::from_table(&table, limits, &address_ok).map_err(NodeListError::Current)?;
     let new = change(&expected.node_addresses);
     let list = toml::Value::Array(new.iter().cloned().map(toml::Value::String).collect());
     // The new list passes the one rule of the key before it is written.
-    addresses(&list, &address_ok)?;
+    addresses(&list, &address_ok).map_err(NodeListError::New)?;
     table.insert(Key::NodeAddresses.name().to_owned(), list);
     expected.node_addresses = new;
-    verified(&table.to_string(), &expected, limits, address_ok)
+    verified(&table.to_string(), &expected, limits, address_ok).map_err(NodeListError::New)
 }
 
 /// The rendered file, when it reads back as `expected`: within the limit and

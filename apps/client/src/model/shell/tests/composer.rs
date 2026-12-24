@@ -9,9 +9,9 @@ use crate::model::shell::{
     SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
-    ContactPage, HistoryFault, MAX_MESSAGE_BYTES, MessageText, Route, SendFault, SendOutcome, Trust,
+    ContactPage, HistoryFault, MAX_MESSAGE_BYTES, MessageText, SendFault, SendOutcome, Trust,
 };
-use crate::port::doubles::chat::{contact, held_only, key, sent_at, slice};
+use crate::port::doubles::chat::{by_username, contact, key, sent_at, slice};
 
 /// `text` as a message.
 pub(super) fn text(text: &str) -> MessageText {
@@ -247,11 +247,14 @@ fn a_damaged_history_send_asks_for_no_effect() {
 }
 
 #[test]
-fn a_contact_held_without_its_card_takes_a_message_like_any_contact() {
+fn a_contact_added_by_username_takes_a_message_like_any_contact() {
     let mut shell = listed();
-    shell.contacts.rows[0] = held_only(1, "Ada");
+    shell.contacts.rows[0] = by_username(1, "Ada");
     let mut shell = chatting(shell, 1, slice(vec![]));
-    assert_eq!(conversation(&shell).gate(&held_only(1, "Ada")), Gate::Open);
+    assert_eq!(
+        conversation(&shell).gate(&by_username(1, "Ada")),
+        Gate::Open
+    );
     let effect = moved(&mut shell, submit("hola"));
     assert!(
         matches!(effect, ShellEffect::Send { to, .. } if to == key(1)),
@@ -262,7 +265,7 @@ fn a_contact_held_without_its_card_takes_a_message_like_any_contact() {
 
 #[test]
 fn a_paused_contact_wins_over_every_other_gate() {
-    let mut row = held_only(1, "Ada");
+    let mut row = by_username(1, "Ada");
     row.trust = Trust::KeysChangedVerified;
     let mut shell = with_ada();
     moved(
@@ -383,21 +386,18 @@ fn compare_number_in_a_paused_chat_opens_the_comparison_in_the_details() {
 }
 
 #[test]
-fn a_new_list_keeps_the_open_chat_and_its_route() {
+fn a_new_list_keeps_the_open_chat_and_says_how_its_contact_was_added() {
     let mut shell = with_ada();
     moved(
         &mut shell,
         ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(ContactPage {
-            rows: vec![held_only(1, "Ada")],
+            rows: vec![by_username(1, "Ada")],
             unreadable: 0,
             more: None,
         }))),
     );
     assert_eq!(conversation(&shell).with, key(1));
-    assert_eq!(
-        shell.row(key(1)).map(|row| row.route),
-        Some(Route::HeldOnly)
-    );
+    assert_eq!(shell.facts(key(1)), by_username(1, "Ada").facts);
     assert!(matches!(
         moved(&mut shell, submit("hola")),
         ShellEffect::Send { .. }

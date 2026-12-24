@@ -6,8 +6,8 @@ use super::composer::{ada_row, answer, answered, composer, submit, text, ticket,
 use super::conversation::{chatting, conversation, listed};
 use super::{moved, refused, reload};
 use crate::model::shell::{
-    ComposerPhase, Link, Mark, Origin, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent,
-    UserEvent,
+    ComposerPhase, Link, Mark, Origin, PausedPlace, PortAnswer, Refusal, Shell, ShellEffect,
+    ShellEvent, UserEvent,
 };
 use crate::port::chat::{
     ChatEvent, ContactLine, Delivery, Direction, HistoryFault, HistorySlice, Line, LinkState,
@@ -16,7 +16,7 @@ use crate::port::chat::{
 use crate::port::doubles::chat::{at, contact, key, line, own_line, row, sent_at, slice, told};
 
 /// A message no device is known to have.
-const FAILED: Delivery = Delivery::NotDelivered(None);
+pub(super) const FAILED: Delivery = Delivery::NotDelivered(None);
 
 /// `state` with `number`, which can still change.
 const fn open(number: u64, state: Delivery) -> Told {
@@ -29,7 +29,7 @@ const fn open(number: u64, state: Delivery) -> Told {
 
 /// The chat with Ada whose own messages have `states`, oldest first; the text
 /// of each is its place.
-fn with_states(states: &[Delivery]) -> Shell {
+pub(super) fn with_states(states: &[Delivery]) -> Shell {
     chatting(listed(), 1, slice(lines_of(states)))
 }
 
@@ -60,7 +60,7 @@ fn changed(byte: u8, place: u64, now: Told) -> ShellEvent {
 }
 
 /// "Try again" under the message at `place`.
-fn again(place: u64) -> ShellEvent {
+pub(super) fn again(place: u64) -> ShellEvent {
     ShellEvent::User(UserEvent::RetryPressed(row(place)))
 }
 
@@ -320,7 +320,9 @@ fn sent_shows_under_the_newest_own_message_only() {
 fn every_state_but_sent_shows_under_its_own_message() {
     for state in [
         Delivery::Waiting,
+        Delivery::Paused,
         Delivery::Partly(Rest::Waiting),
+        Delivery::Partly(Rest::Paused),
         Delivery::Partly(Rest::NoAnswer),
         Delivery::Partly(Rest::Lost),
         Delivery::NoAnswer,
@@ -534,7 +536,9 @@ fn a_message_a_device_may_have_is_never_sent_again() {
     for state in [
         Delivery::Waiting,
         Delivery::Sent,
+        Delivery::Paused,
         Delivery::Partly(Rest::Waiting),
+        Delivery::Partly(Rest::Paused),
         Delivery::Partly(Rest::NoAnswer),
         Delivery::Partly(Rest::Lost),
         Delivery::NoAnswer,
@@ -634,4 +638,49 @@ fn the_app_sends_again_only_with_an_open_inbox_and_to_a_contact_that_is_not_paus
             assert_eq!(shell.app_retries(&row), runs && takes, "{link:?} {trust:?}");
         }
     }
+}
+
+/// The places of the messages that are drawn as the newest paused one.
+fn loud(shell: &Shell) -> Vec<u64> {
+    shell
+        .drawn(conversation(shell))
+        .iter()
+        .filter(|drawn| drawn.paused == PausedPlace::Newest)
+        .map(|drawn| drawn.line.at.value())
+        .collect()
+}
+
+#[test]
+fn only_the_newest_paused_message_of_a_chat_is_loud() {
+    const PARTLY: Delivery = Delivery::Partly(Rest::Paused);
+    for (states, newest) in [
+        (&[Delivery::Paused; 5][..], Some(4)),
+        // Both states count together, and another state after them or between
+        // them changes nothing.
+        (&[Delivery::Paused, PARTLY], Some(1)),
+        (&[PARTLY, Delivery::Waiting, Delivery::Paused], Some(2)),
+        (&[Delivery::Paused, Delivery::Sent], Some(0)),
+        (&[Delivery::Waiting, FAILED, Delivery::Sent], None),
+    ] {
+        let shell = with_states(states);
+        assert_eq!(loud(&shell), Vec::from_iter(newest), "{states:?}");
+    }
+    // The newest one goes out: the one before it says what to do now.
+    let mut shell = with_states(&[Delivery::Paused, Delivery::Paused]);
+    moved(&mut shell, changed(1, 1, told(2, Delivery::Sent)));
+    assert_eq!(loud(&shell), [0]);
+}
+
+#[test]
+fn a_paused_message_is_paused_after_a_restart_with_the_node_away() {
+    // The node does not answer the open: no resend runs, and the page and the
+    // trust come from the store.
+    let mut shell = ada_row(with_states(&[Delivery::Paused]), |row| {
+        row.trust = Trust::KeysChangedVerified;
+    });
+    shell.link = Link::OpenFailed(StartFault::Unreachable);
+    assert_eq!(marks(&shell), [(0, Some(Mark::Under(Delivery::Paused)))]);
+    assert_eq!(loud(&shell), [0]);
+    let row = shell.row(key(1)).cloned().expect("the row of Ada");
+    assert!(!shell.app_retries(&row));
 }

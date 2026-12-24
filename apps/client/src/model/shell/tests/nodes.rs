@@ -7,8 +7,8 @@ use super::conversation::listed;
 use super::{moved, refused, user};
 use crate::model::first_run::{NodeForm, NodePhase};
 use crate::model::shell::{
-    NodeCheck, NodeEntryState, Op, Page, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent,
-    UserEvent,
+    NodeCheck, NodeEntryState, NodeQuestion, NodesNews, Op, Page, PortAnswer, Refusal, Shell,
+    ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::doubles::{PLANTED_NODE_ID, different_node, node_address, reached_node};
 use crate::port::first_run::{NodeEntry, NodeId, NodeRefusal, SavedNode};
@@ -43,7 +43,8 @@ pub(super) fn op_of(effect: &ShellEffect) -> Op {
     let (ShellEffect::ReadNode { op }
     | ShellEffect::ProbeNode { op, .. }
     | ShellEffect::ReachNode { op, .. }
-    | ShellEffect::SaveNode { op, .. }) = effect
+    | ShellEffect::SaveNode { op, .. }
+    | ShellEffect::RemoveNode { op, .. }) = effect
     else {
         panic!("no operation in {effect:?}");
     };
@@ -70,6 +71,7 @@ pub(super) fn nodes_page_over(start: Shell, saved: Option<SavedNode>) -> (Shell,
         port(PortAnswer::NodeRead {
             op: op_of(&read),
             answer: Ok(saved),
+            listed: None,
         }),
     );
     (shell, effect)
@@ -136,6 +138,7 @@ pub(super) fn use_typed(shell: &mut Shell, typed: &str) {
         port(PortAnswer::NodeSaved {
             op: op_of(&save),
             answer: Ok(()),
+            listed: None,
         }),
     );
 }
@@ -175,6 +178,7 @@ fn a_kept_node_that_cannot_be_read_is_said_and_asks_nothing() {
         port(PortAnswer::NodeRead {
             op: op_of(&read),
             answer: Err(NodeRefusal::Malformed),
+            listed: None,
         }),
     );
     assert_eq!(effect, ShellEffect::None);
@@ -269,7 +273,7 @@ fn a_node_that_answers_with_another_id_is_shown_and_nothing_is_saved() {
     let different = different_node(PLANTED_NODE_ID, OTHER);
     let shell = probed(Err(NodeRefusal::DifferentNode(different.clone())));
     assert_eq!(check_of(&shell), NodeCheck::Different(different));
-    assert!(!shell.nodes.saved);
+    assert_eq!(shell.nodes.news, NodesNews::None);
 }
 
 #[test]
@@ -336,10 +340,11 @@ fn a_typed_node_is_reached_shown_and_saved_only_when_the_person_uses_it() {
         port(PortAnswer::NodeSaved {
             op: *op,
             answer: Ok(()),
+            listed: None,
         }),
     );
     assert_eq!(shell.nodes.change, None);
-    assert!(shell.nodes.saved);
+    assert_eq!(shell.nodes.news, NodesNews::Saved);
     assert!(matches!(
         &shell.nodes.entry,
         NodeEntryState::Saved { node, check: NodeCheck::Answered }
@@ -391,9 +396,10 @@ fn a_node_that_cannot_be_written_stays_on_the_form_and_the_entry_node_is_unchang
         port(PortAnswer::NodeSaved {
             op: op_of(&save),
             answer: Err(NodeRefusal::NotSaved),
+            listed: None,
         }),
     );
-    assert!(!shell.nodes.saved);
+    assert_eq!(shell.nodes.news, NodesNews::None);
     assert_eq!(
         shell.nodes.change.map(|form| form.phase),
         Some(NodePhase::Typing {
@@ -506,7 +512,7 @@ fn keeping_the_saved_id_closes_the_question_and_changes_nothing() {
     moved(&mut shell, user(UserEvent::NodeKeepPressed));
     assert_eq!(shell.nodes.dialog, None);
     assert_eq!(check_of(&shell), NodeCheck::Different(different));
-    assert!(!shell.nodes.saved);
+    assert_eq!(shell.nodes.news, NodesNews::None);
 }
 
 #[test]
@@ -527,10 +533,11 @@ fn the_node_that_is_saved_is_the_one_that_was_shown_in_the_question() {
         port(PortAnswer::NodeSaved {
             op: *op,
             answer: Ok(()),
+            listed: None,
         }),
     );
     assert_eq!(shell.nodes.dialog, None);
-    assert!(shell.nodes.saved);
+    assert_eq!(shell.nodes.news, NodesNews::Saved);
     assert!(matches!(
         &shell.nodes.entry,
         NodeEntryState::Saved { node, check: NodeCheck::Answered } if node.id().text() == OTHER
@@ -549,9 +556,12 @@ fn a_new_node_that_cannot_be_written_leaves_the_question_open_with_the_reason() 
         port(PortAnswer::NodeSaved {
             op: op_of(&save),
             answer: Err(NodeRefusal::NotSaved),
+            listed: None,
         }),
     );
-    let open = shell.nodes.dialog.as_ref().expect("the question stays");
+    let Some(NodeQuestion::UseNew(open)) = shell.nodes.dialog.as_deref() else {
+        panic!("the question stays: {:?}", shell.nodes.dialog);
+    };
     assert_eq!(open.problem, Some(NodeRefusal::NotSaved));
     assert_eq!(open.saving, None);
     assert_eq!(check_of(&shell), NodeCheck::Different(different));

@@ -5,7 +5,7 @@
 //! It is made here from the list of keys of the client and is no file that
 //! ships. Every message is a long Arabic text that uses each value its key
 //! declares, so a screen drawn in it shows every message of the screen at
-//! about three times the length of the English one, and any English word left
+//! three times the length of the English one or more, and any English word left
 //! on the screen is a text that did not go through the layer.
 
 use std::fmt::Write as _;
@@ -73,9 +73,16 @@ pub(crate) fn source() -> String {
     file
 }
 
+thread_local! {
+    /// The messages of the client with the test language added, made once: a
+    /// test draws many pages, and to read every message again takes longer than
+    /// to draw one. Nothing can change them.
+    static CATALOGUE: Rc<Catalogue> = with_source(&source());
+}
+
 /// The messages of the client with the test language added.
 pub(crate) fn catalogue() -> Rc<Catalogue> {
-    with_source(&source())
+    CATALOGUE.with(Rc::clone)
 }
 
 /// The messages of the client with the test language made of `source`.
@@ -133,7 +140,11 @@ fn generic(ordinal: &str, info: &KeyInfo) -> String {
     };
     let mut message = String::new();
     let Some(counter) = counter else {
-        let _ = write!(message, "{} = {LONG} {LONG} {LONG} {ordinal}", info.id);
+        let _ = write!(
+            message,
+            "{} = {LONG} {LONG} {LONG} {LONG} {ordinal}",
+            info.id
+        );
         rest(&mut message);
         message.push('\n');
         return message;

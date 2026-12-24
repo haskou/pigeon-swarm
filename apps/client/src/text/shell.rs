@@ -104,7 +104,6 @@ pub mod not_built {
         SCAN = "shell-not-built-scan";
         KEYS_DEVICES = "shell-not-built-keys-devices";
         BLOCK = "shell-not-built-block";
-        DELIVERED = "shell-not-built-delivered";
         NODES_FILE = "shell-not-built-nodes-file";
         NODES_ADMIN = "shell-not-built-nodes-admin";
         NODES_CLOSED = "shell-not-built-nodes-closed";
@@ -141,6 +140,7 @@ pub mod add {
         ADD_CARD = "shell-add-add-card";
         ADDING = "shell-add-adding";
         NODES_CHANGED = "shell-add-nodes-changed";
+        NODES_OWN = "shell-add-nodes-own";
         PASTE_NOT_A_CARD = "shell-add-paste-not-a-card";
         PASTE_TOO_LARGE = "shell-add-paste-too-large";
         PASTE_TRUNCATED = "shell-add-paste-truncated";
@@ -159,6 +159,8 @@ pub mod add {
         ADD_DEVICE_REMOVED_TITLE = "shell-add-device-removed-title";
         ADD_STORE_TITLE = "shell-add-store-title";
         ADD_STORE_TEXT = "shell-add-store-text";
+        ADD_NOT_KNOWN_TITLE = "shell-add-not-known-title";
+        ADD_NOT_KNOWN_TEXT = "shell-add-not-known-text";
         ADD_REQUEST_TITLE = "shell-add-request-title";
         ADD_REQUEST_TEXT = "shell-add-request-text";
         ADD_HISTORY_TITLE = "shell-add-history-title";
@@ -209,6 +211,10 @@ pub mod chat {
         OTHER_DEVICES = "shell-chat-other-devices";
         WAITING = "shell-chat-waiting";
         WAITING_SHORT = "shell-chats-waiting";
+        PAUSED = "shell-chat-paused";
+        PAUSED_SHORT = "shell-chats-paused";
+        PARTLY_PAUSED = "shell-chat-partly-paused";
+        PARTLY_PAUSED_SHORT = "shell-chats-partly-paused";
         PARTLY_WAITING_SHORT = "shell-chats-partly-waiting";
         PARTLY_NO_ANSWER_SHORT = "shell-chats-partly-no-answer";
         PARTLY_LOST_SHORT = "shell-chats-partly-lost";
@@ -457,6 +463,24 @@ pub mod nodes {
         USE_NEW_CONFIRM(Named) = "shell-nodes-use-new-confirm";
         KEEP_SAVED = "shell-nodes-keep-saved";
         CANCEL = "shell-nodes-cancel";
+        LISTED_TITLE = "shell-nodes-listed-title";
+        LISTED_TEXT = "shell-nodes-listed-text";
+        LISTED_LOCKED = "shell-nodes-listed-locked";
+        REMOVE = "shell-nodes-remove";
+        REMOVE_NAMED(Named) = "shell-nodes-remove-named";
+        REMOVE_TITLE = "shell-nodes-remove-title";
+        REMOVE_TEXT = "shell-nodes-remove-text";
+        REMOVE_SEEN = "shell-nodes-remove-seen";
+        REMOVE_AGAIN = "shell-nodes-remove-again";
+        REMOVE_KEEP = "shell-nodes-remove-keep";
+        REMOVED_TITLE = "shell-nodes-removed-title";
+        REMOVED_TEXT(Named) = "shell-nodes-removed-text";
+        NOT_REMOVED_TITLE = "shell-nodes-not-removed-title";
+        NOT_REMOVED_TEXT = "shell-nodes-not-removed-text";
+        NOT_REMOVED_REFUSED_TEXT = "shell-nodes-not-removed-refused-text";
+        FULL_TITLE = "shell-nodes-full-title";
+        FULL_TEXT = "shell-nodes-full-text";
+        FULL_LOCKED = "shell-nodes-full-locked";
     }
 }
 

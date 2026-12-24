@@ -45,9 +45,16 @@ first-run-welcome-existing = Ya tengo una cuenta
 first-run-welcome-interrupted-title = La última configuración de cuenta no terminó
 first-run-welcome-interrupted-text = Empieza de nuevo.
 first-run-welcome-folder-missing-title = La carpeta de perfil no existe
-first-run-welcome-folder-missing-text = Crea la carpeta y vuelve a abrir Pigeon Swarm.
+first-run-welcome-folder-missing-text = Si la moviste o le cambiaste el nombre, vuelve a ponerla como estaba. Después cierra Pigeon Swarm y ábrelo de nuevo.
 first-run-welcome-folder-unusable-title = No se puede usar la carpeta de perfil
 first-run-welcome-folder-unusable-text = Comprueba que puedes leer y escribir en la carpeta, y vuelve a intentarlo.
+
+## A messages file with no key file
+
+first-run-no-key-title = Falta el archivo de claves
+first-run-no-key-text = En esta carpeta está el archivo donde una cuenta guarda sus mensajes, pero no su archivo de claves. Sin el archivo de claves, ninguna contraseña lo abre, y en esta carpeta no se puede crear una cuenta nueva. No elimines el archivo de esta carpeta: puede que sus mensajes no estén en ningún otro sitio. Pigeon Swarm no lo ha cambiado.
+first-run-no-key-put-back = Si moviste el archivo de claves o tienes una copia, cierra Pigeon Swarm, pon el archivo de claves en esta carpeta y vuelve a abrir la aplicación igual que esta vez.
+first-run-no-key-new-folder = Usar una carpeta de perfil nueva
 
 ## Desbloqueo
 
@@ -170,7 +177,7 @@ first-run-node-error-connection-title = Nada acepta la conexión
 first-run-node-error-connection-text = Se encontró el nombre, pero nada en ese puerto acepta la conexión. Revisa el puerto, o pregunta al propietario si el nodo está en marcha.
 first-run-node-choose-another = Elegir otro nodo
 first-run-node-error-not-saved-title = No se pudo guardar el nodo
-first-run-node-error-not-saved-text = Pigeon Swarm no pudo guardar este nodo, así que no lo usará. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y que su archivo de ajustes tiene menos de cuatro nodos, y vuelve a intentarlo.
+first-run-node-error-not-saved-text = Pigeon Swarm no pudo guardar este nodo, así que no lo usará. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y vuelve a intentarlo.
 
 ## Protección
 
@@ -464,6 +471,13 @@ first-run-restore-folder-double-click-macos = Un doble clic no la abre: abre la 
 first-run-restore-folder-double-click-linux = Si abres la aplicación sin esa línea, no se abre esa cuenta: se abre la carpeta predeterminada de la aplicación.
 first-run-restore-folder-nothing = Si no se abre nada, comprueba que la ruta esté completa.
 first-run-restore-folder-keep = Conserva esta carpeta. La semilla no recupera los mensajes ni los contactos que solo están aquí. Hasta que quites este dispositivo de tu cuenta, seguirá formando parte de ella.
+
+## A new profile folder for any account
+
+first-run-new-folder-title = Usar una carpeta de perfil nueva
+first-run-new-folder-text = Pigeon Swarm no escribe encima del archivo de esta carpeta. Abre un terminal, copia en él esta línea y cambia la ruta. Después cierra Pigeon Swarm y ejecuta la línea:
+first-run-new-folder-then = Crea allí una cuenta nueva o elige «Ya tengo una cuenta». A partir de entonces, esa línea abre la cuenta de la carpeta nueva.
+first-run-new-folder-keep = Conserva esta carpeta. Puede que los mensajes de ese archivo no estén en ningún otro sitio, una semilla no los recupera y nada abre el archivo sin su archivo de claves.
 
 ## Caracteres hablados y etiquetas de grupo
 

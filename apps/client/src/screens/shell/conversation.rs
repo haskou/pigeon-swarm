@@ -42,27 +42,28 @@ use super::stream::ChatStream;
 use super::{Desk, Fixed};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
-use crate::components::end_mark::EndMark;
+use crate::components::end_mark::{EmptyMark, EndMark};
 use crate::components::hold::{Added, AddedSize};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::components::untrusted::{MessageBody, Untrusted, classes};
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, send_fault};
+use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, readers_of, send_fault};
 use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
 use crate::model::shell::time::{clock, day_line, day_number};
 use crate::model::shell::{
     Composer, ComposerPhase, Conversation, Drawn, EndPlace, FreshWords, Full, Gate, Growth,
-    LocalLine, Mark, MessageKey, Pending, SendTicket,
+    LocalLine, Mark, MessageKey, PausedPlace, Pending, SendTicket,
 };
 use crate::port::chat::{
-    AccountKey, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault, Trust,
+    AccountKey, AddedBy, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault,
+    Trust,
 };
 use crate::screens::first_run::NoticeBox;
-use crate::text::UserText;
 use crate::text::history::erase;
 use crate::text::shell::chat as text;
 use crate::text::shell::time as time_keys;
+use crate::text::{Key, NoArgs, UserText};
 
 /// The id of the name in the head of a chat.
 const CHAT_NAME_ID: &str = "chat-name";
@@ -99,8 +100,10 @@ pub struct Shown {
     /// For an own message sent from this window and not stored yet: where
     /// its send is.
     pub pending: Option<PendingMark>,
-    /// It was sent again: it offers no "Try again" of its own.
+    /// It offers no "Try again" of its own now.
     pub retrying: bool,
+    /// Its place among the paused messages of the chat.
+    pub paused: PausedPlace,
 }
 
 /// Where the send of a pending own message is.
@@ -115,15 +118,16 @@ pub enum PendingMark {
 /// The conversation `chat` with the contact `row`. `me` is the own name and
 /// `own` the own colour, once the own account is known; `shown` are its
 /// messages, oldest first, each with its delivery line; `composer` is the
-/// composer the shell keeps for the contact; `awaiting` says that the contact
-/// is held by username and has not written yet; `app_retries` says that the app
-/// sends the messages that wait again by itself; `unsaved` is what was full when
-/// a message of the contact was not stored; `emptied` says that the
-/// history of the chat was just deleted from this device; `several_devices`
-/// says that the account has two or more active devices: the messages of the
-/// others are not shown here; `unread` is the number of new messages to draw for
-/// the chat; `speaks` says that the status region of the page is the one of the
-/// chat; `gate` says whether the chat takes a message.
+/// composer the shell keeps for the contact; `added_by` says how the contact
+/// was added; `awaiting` says that no message of the contact is on this device
+/// yet; `app_retries` says that the app sends the messages that wait again by
+/// itself; `unsaved` is what was full when a message of the contact was not
+/// stored; `emptied` says that the history of the chat was just deleted from
+/// this device; `several_devices` says that the account has two or more active
+/// devices: the messages of the others are not shown here; `unread` is the
+/// number of new messages to draw for the chat; `speaks` says that the status
+/// region of the page is the one of the chat; `gate` says whether the chat
+/// takes a message.
 #[component]
 pub fn ConversationView(
     chat: Conversation,
@@ -135,6 +139,7 @@ pub fn ConversationView(
     composer: Composer,
     #[props(default)] unsaved: Option<Full>,
     #[props(default)] emptied: bool,
+    added_by: AddedBy,
     awaiting: bool,
     app_retries: bool,
     #[props(default)] several_devices: bool,
@@ -145,7 +150,7 @@ pub fn ConversationView(
     let words = texts();
     let colour = UserColour::of(row.account.bytes());
     let retry = gate == Gate::Open;
-    let held = row.is_held();
+    let readers = readers_of(added_by).filter(|_| !chat.keys_marked(row.trust));
     let empty = shown.is_empty() && chat.is_known();
     let older = chat.older();
     let desk = use_context::<Desk>();
@@ -181,7 +186,7 @@ pub fn ConversationView(
                     NoticeBox { notice: history_fault(fault) }
                 }
                 if empty {
-                    IntroCard { name: name.clone(), colour, held, awaiting, private: !chat.keys_marked(row.trust) }
+                    IntroCard { name: name.clone(), colour, awaiting, readers }
                     if emptied {
                         p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
                     }
@@ -317,24 +322,17 @@ fn message_key(key: MessageKey) -> String {
 }
 
 /// The card over an empty conversation: who it is with, and who can read it.
-/// A contact held by username was not verified, so the card does not say that
-/// only the two of them can read; while it has not written, a line under the
-/// card says the first message goes as a request. Nothing says who can read it
-/// when it is not `private`, while the keys are marked as changed.
+/// The line of `readers` follows from how the contact was added; there is none
+/// when that is not known or the keys are marked as changed. While no message of
+/// the contact is on this device, a last line says to say hello.
 #[component]
 fn IntroCard(
     name: UserText,
     colour: UserColour,
-    held: bool,
     awaiting: bool,
-    private: bool,
+    readers: Option<Key<NoArgs>>,
 ) -> Element {
     let words = texts();
-    let readers = if held {
-        text::HELD_PRIVATE
-    } else {
-        text::PRIVATE
-    };
     rsx! {
         div { class: "chat-start",
             div { class: "intro-card",
@@ -345,7 +343,7 @@ fn IntroCard(
                     h3 { class: "intro-name",
                         Untrusted { text: name }
                     }
-                    if private {
+                    if let Some(readers) = readers {
                         p { class: "intro-private",
                             Icon { name: IconName::Lock, size: IconSize::Px14 }
                             span { "{words.plain(readers)}" }
@@ -375,6 +373,7 @@ pub fn shown_of(
     chat: &Conversation,
 ) -> Vec<Shown> {
     let cuts = &chat.cuts;
+    let unplaced = pending.iter().any(Pending::is_unplaced);
     let growth = |key, at| {
         chat.hold()
             .map_or(Growth::None, |hold| hold.growth(key, at))
@@ -407,6 +406,7 @@ pub fn shown_of(
                 mark: drawn.mark,
                 pending: None,
                 retrying: drawn.retrying,
+                paused: drawn.paused,
             }
         })
         .collect();
@@ -425,6 +425,7 @@ pub fn shown_of(
         mark: None,
         pending: None,
         retrying: false,
+        paused: PausedPlace::Other,
     };
     shown.extend(local.iter().map(|local| Shown {
         text: local.text.clone(),
@@ -437,6 +438,7 @@ pub fn shown_of(
             Some(fault) => PendingMark::Failed(fault, row.ticket),
             None => PendingMark::Sending,
         }),
+        retrying: unplaced,
         ..of_message(MessageKey::Pending(row.ticket))
     }));
     shown
@@ -518,10 +520,10 @@ fn Message(
                     p { class: "message-note", "{texts().plain(text::NOT_SAVED)}" }
                 }
                 if let Some(Mark::Under(state)) = one.mark {
-                    DeliveryLine { state, app_retries, retry: again, sends }
+                    DeliveryLine { state, app_retries, newest_paused: one.paused == PausedPlace::Newest, retry: again, sends }
                 }
                 if let Some(mark) = one.pending {
-                    PendingLine { mark, retry }
+                    PendingLine { mark, retry: retry && !one.retrying }
                 }
             }
         }
@@ -598,6 +600,16 @@ fn ComposerArea(
                     if let Some(notice) = keys_changed(Trust::KeysChangedNotVerified) {
                         NoticeBox { notice }
                     }
+                    // A box of its own keeps the button at its size, at the left.
+                    div {
+                        Button {
+                            kind: ButtonKind::Neutral,
+                            label: texts().plain(text::COMPARE_NUMBER),
+                            form: ShellControl::Compare.form(),
+                            small: true,
+                        }
+                        Fixed { control: ShellControl::Compare }
+                    }
                 }
                 match composer.phase {
                     ComposerPhase::Refused(fault) => rsx! {
@@ -651,21 +663,26 @@ fn form_key(with: AccountKey, generation: u32) -> String {
     format!("{:?}-{generation}", with.bytes())
 }
 
+/// The element id of the mark that says whether the message field is empty.
+pub(super) const EMPTY_MARK: &str = "message-empty";
+
 /// The composer of the conversation with `with`: one text field and Send, a
 /// round button with the send icon. The form is keyed on the contact and its
 /// generation, so a new one replaces it only when the contact changes or the
 /// model says so, and its submit names the contact it was drawn for. It takes
 /// the next message while a send runs. Its field is described by the name in the
 /// head of the chat. `focus` gives the field the focus, and what is typed in it
-/// stays.
+/// stays. The mark after the field says when it stops being empty and when it is
+/// empty again, and never what is typed.
 #[component]
 fn ComposerForm(with: AccountKey, composer: Composer, focus: bool) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let placeholder = words.plain(text::PLACEHOLDER);
     let form = FieldForm::Message(with);
+    let generation = composer.form;
     rsx! {
-        for key in std::iter::once(form_key(with, composer.form)) {
+        for key in std::iter::once(form_key(with, generation)) {
             form {
                 key: "{key}",
                 id: form.form(),
@@ -682,6 +699,10 @@ fn ComposerForm(with: AccountKey, composer: Composer, focus: bool) -> Element {
                     autocomplete: "off",
                     required: true,
                     autofocus: focus,
+                }
+                EmptyMark {
+                    id: EMPTY_MARK,
+                    onempty: move |empty| desk.field_seen(with, generation, empty),
                 }
                 button {
                     r#type: "submit",

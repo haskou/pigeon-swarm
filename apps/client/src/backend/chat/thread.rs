@@ -12,6 +12,10 @@
 //!
 //! The lock, on [`ChatCommand::Lock`], does the same and keeps the runtime: it
 //! holds no account afterwards and takes the next one the first run hands over.
+//!
+//! The deletion, on [`ChatCommand::DeleteProfile`], runs here and in no task: no
+//! lock, no quit and no other command comes between the password and its last
+//! file. The account is closed after it as after a lock, unless it was refused.
 
 use pigeon_sdk::Handle;
 use tokio::runtime::Runtime;
@@ -26,17 +30,18 @@ use super::account::Account;
 use super::commands::{Commands, Running};
 use super::session::{ChatSession, Shared, SharedState};
 use super::{
-    adding, chats, delivery, devices, list, naming, open, own_node, paper, password, profile,
-    removal, requests, space, stored, talk, trust, username,
+    adding, chats, deletion, delivery, devices, list, naming, open, own_node, paper, password,
+    profile, removal, requests, space, stored, talk, trust, username,
 };
 use crate::port::chat::{
-    AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
-    ChatEvent, ChatPage, ContactPage, ContactsCursor, DeleteFault, FindFault, Found, HistoryFault,
-    HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText, NumberFault,
-    PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestTexts, RowKey,
-    SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault, StartReport,
+    AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
+    CardText, ChatEvent, ChatPage, ContactPage, ContactsCursor, DeleteFault, FindFault, Found,
+    HistoryFault, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText,
+    NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestTexts,
+    RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault, StartReport,
     StoredRequests, StrangersFault, TextsFault, Told, Trust, TypedNumber,
 };
+use crate::port::deletion::DeletionFault;
 use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
@@ -85,11 +90,11 @@ pub(super) enum ChatCommand {
     /// The port call `search`.
     Search(SearchText, Reply<Result<Vec<Found>, FindFault>>),
     /// The port call `add_found`.
-    AddFound(AccountKey, Reply<Result<Added, AddFault>>),
+    AddFound(AccountKey, Reply<Result<AddAnswer, AddFault>>),
     /// The port call `read_card`.
     ReadCard(PastedCard, Reply<Result<CardFound, PasteFault>>),
     /// The port call `add_card`.
-    AddCard(AccountKey, Reply<Result<Added, AddFault>>),
+    AddCard(AccountKey, Reply<Result<AddAnswer, AddFault>>),
     /// The port call `safety_number`.
     SafetyNumber(AccountKey, Reply<Result<SafetyNumber, NumberFault>>),
     /// The port call `verify`.
@@ -132,6 +137,8 @@ pub(super) enum ChatCommand {
     OwnPerson(Reply<Option<Me>>),
     /// The port call `stored_requests`.
     StoredRequests(Reply<StoredRequests>),
+    /// The port call `delete_profile`.
+    DeleteProfile(SecretText, Reply<Result<(), DeletionFault>>),
     /// A port call on the message requests.
     Requests(RequestsCommand),
     /// The port call `lock`: stop everything and close the account, and keep
@@ -210,6 +217,7 @@ impl ChatCommand {
             | Self::ContactProfile(..)
             | Self::OwnPerson(_)
             | Self::StoredRequests(_)
+            | Self::DeleteProfile(..)
             | Self::Requests(_)
             | Self::Lock(_)
             | Self::Quit => None,
@@ -358,6 +366,9 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
         ChatCommand::StoredRequests(reply) => spawn(shared, reply, |state| async move {
             stored::requests(&state).await
         }),
+        ChatCommand::DeleteProfile(password, reply) => {
+            let _ = reply.send(deletion::delete_profile(shared, password).await);
+        }
         ChatCommand::Requests(command) => serve_requests(shared, command),
     }
     Served::Next

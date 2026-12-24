@@ -21,7 +21,7 @@
 use super::super::node::listed_entry;
 use super::super::{
     Effect, Next, NodeForm, NodeStep, Ready, ReadyFor, ReadyPhase, Refusal, SeedHistory, Session,
-    Setup, Stage, Step, protect, seed, welcome,
+    Setup, Stage, Step, finishing, protect, seed, welcome,
 };
 use super::new_folder::{self, CameFrom};
 use super::{Restore, RestoreEvent, SeedForm, refused_while_busy, to, to_the_field};
@@ -111,16 +111,15 @@ pub const fn may_never_end(fault: &RestoreFault) -> bool {
 }
 
 /// What the end of a restore leads to. After each of them but one the folder
-/// holds a profile of the restore or nothing, so no leftover is known there.
+/// holds a profile of the restore or nothing.
 fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Session) -> Next {
-    let settled = &session.with_leftover(false);
     match answer {
         Ok(RestoreEnd::Restored(tier)) => {
-            let mut session = settled.clone();
+            let mut session = session.clone();
             session.tier = Some(tier);
             opening(&session)
         }
-        Ok(RestoreEnd::Removed(because)) => removed(because, settled),
+        Ok(RestoreEnd::Removed(because)) => removed(because, session),
         // The folder holds no account, but what an unfinished setup left: the
         // person starts from the welcome. This restore made no seed, so the next
         // gate names no notes.
@@ -128,7 +127,7 @@ fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Session) -> Next 
             fault: RestoreFault::NoProfile,
             ..
         }) => {
-            let session = session.after_stop(SeedHistory::First).with_leftover(true);
+            let session = session.after_stop(SeedHistory::First);
             welcome::interrupted(&session)
                 .keeping(session)
                 .then(Effect::CancelSetup)
@@ -138,7 +137,7 @@ fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Session) -> Next 
                 LeftBehind::Nothing => Setup::Restore,
                 LeftBehind::Kept => Setup::StoppedRestore,
             };
-            to(Restore::Failed { fault, left }, &settled.leading_to(setup))
+            to(Restore::Failed { fault, left }, &session.leading_to(setup))
         }
     }
 }
@@ -164,7 +163,11 @@ fn opening(session: &Session) -> Next {
 fn session_opened(answer: Result<AccountNumber, SessionFault>, session: &Session) -> Step {
     let number = match answer {
         Ok(number) => number,
-        Err(fault) => return Ok(to(Restore::SessionFailed(fault), session)),
+        // The next unlock says what the account is.
+        Err(SessionFault::PasswordGone) => return Ok(finishing::to_the_password(session)),
+        Err(fault @ (SessionFault::KeyStoreTemporary | SessionFault::Unclassified)) => {
+            return Ok(to(Restore::SessionFailed(fault), session));
+        }
     };
     let node = session.node().cloned().ok_or(Refusal::Unexpected)?;
     let ready = Ready {

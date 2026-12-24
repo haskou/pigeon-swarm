@@ -376,9 +376,7 @@ fn the_leftover_of_an_unfinished_setup_sends_the_person_back_to_the_welcome() {
     assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Interrupted));
     assert_eq!(
         flow.session(),
-        &Session::new()
-            .seed_history_set(SeedHistory::LeftAtUnlock)
-            .leftover_set()
+        &Session::new().seed_history_set(SeedHistory::LeftAtUnlock)
     );
 }
 

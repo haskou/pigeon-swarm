@@ -6,7 +6,7 @@
 //! Every test runs the real root of the flow over the scripted double of the
 //! port, and presses a control by a real `submit` of its form.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use dioxus::prelude::*;
@@ -16,11 +16,12 @@ use super::handlers::Control;
 use super::restore::new_folder::StartLine;
 use super::{BackendHandle, FirstRunFlow};
 use crate::model::first_run::{
-    CameFrom, CheckNotes, Existing, Finishing, FirstRun, MismatchStep, Names, NamesEntry,
-    NamesPhase, NamesProgress, NodeFor, NodeForm, NodePhase, NodeStep, Protect, ProtectForm,
-    ProtectNotice, Ready, ReadyFor, ReadyPhase, Restore, Reveal, SeedForm, SeedGate, SeedHistory,
-    SeedShown, Session, Setup, Stage, StartRefusal, Unlock, Welcome,
+    CameFrom, CheckNotes, Existing, Finishing, FirstRun, FolderPage, MismatchStep, Names,
+    NamesEntry, NamesPhase, NamesProgress, NodeFor, NodeForm, NodePhase, NodeStep, Protect,
+    ProtectForm, ProtectNotice, Ready, ReadyFor, ReadyPhase, Restore, Reveal, SeedForm, SeedGate,
+    SeedHistory, SeedShown, Session, Setup, Stage, Unlock, Welcome,
 };
+use crate::port::deletion::{self, RemainsEnd};
 use crate::port::doubles::{
     CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address, reached_node,
 };
@@ -30,11 +31,13 @@ use crate::port::first_run::{
     ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreFault, SeedFault,
     SeedProblem, SessionFault, Tier, Unsendable, UsernameText,
 };
+use crate::screens::removed::deletion::ProfileFolder;
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
 
 mod device_state;
 mod dialogs;
+mod folder;
 mod language;
 mod listeners;
 mod new_folder;
@@ -87,6 +90,8 @@ struct Run {
     backend: Rc<ScriptedBackend>,
     /// The model as the page last drew it.
     seen: Rc<RefCell<FirstRun>>,
+    /// How often the flow asked to close the window.
+    closed: Rc<Cell<u32>>,
 }
 
 impl Run {
@@ -126,22 +131,39 @@ impl Run {
         stage: Stage,
         session: Session,
         script: Script,
+        words: (Rc<Catalogue>, Language),
+        line: StartLine,
+    ) -> Self {
+        Self::in_folder(stage, session, script, words, line, ProfileFolder(None))
+    }
+
+    /// As [`Run::on_system`], with the profile in `folder`.
+    fn in_folder(
+        stage: Stage,
+        session: Session,
+        script: Script,
         (catalogue, language): (Rc<Catalogue>, Language),
         line: StartLine,
+        folder: ProfileFolder,
     ) -> Self {
         let start = FirstRun::at(stage, session);
         let backend = Rc::new(ScriptedBackend::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
+        let closed = Rc::new(Cell::new(0));
         let page = Page::open_in(catalogue, language, {
             let (backend, seen) = (Rc::clone(&backend), Rc::clone(&seen));
+            let closed = Rc::clone(&closed);
             move || {
                 let handle: Rc<dyn FirstRunBackend> = backend.clone();
                 use_context_provider(|| BackendHandle(handle));
                 use_context_provider(|| line);
+                use_context_provider(|| folder.clone());
+                let closed = Rc::clone(&closed);
+                let on_close = use_callback(move |()| closed.set(closed.get() + 1));
                 let model = use_signal(|| start.clone());
                 seen.replace(model.read().clone());
                 rsx! {
-                    FirstRunFlow { model }
+                    FirstRunFlow { model, on_close }
                 }
             }
         });
@@ -149,6 +171,7 @@ impl Run {
             page,
             backend,
             seen,
+            closed,
         }
     }
 
@@ -343,6 +366,28 @@ fn unsendable(why: Unsendable) -> Stage {
         node: node_address(NODE),
     })
 }
+
+/// The page `page` of a folder that takes no new account.
+const fn folder(page: FolderPage) -> Stage {
+    Stage::Welcome(Welcome::Folder(page))
+}
+
+/// Every page of such a folder.
+const FOLDER_PAGES: [FolderPage; 13] = [
+    FolderPage::KeyFileAlone { waiting: true },
+    FolderPage::KeyFileAlone { waiting: false },
+    FolderPage::KeyFileKept,
+    FolderPage::Deleting,
+    FolderPage::Ended(RemainsEnd::OpenElsewhere),
+    FolderPage::Ended(RemainsEnd::Left(deletion::LeftBehind::KeyStoreEntry)),
+    FolderPage::Ended(RemainsEnd::Left(deletion::LeftBehind::KeyStoreNote)),
+    FolderPage::Ended(RemainsEnd::Left(deletion::LeftBehind::DamagedNote)),
+    FolderPage::Ended(RemainsEnd::NotFinished),
+    FolderPage::UnusableKeyFile,
+    FolderPage::DatabaseAlone,
+    FolderPage::NotRead,
+    FolderPage::Missing,
+];
 
 /// Everything the removal of an account that was never signed can leave.
 const LEFTOVERS: [Leftover; 6] = [
@@ -588,6 +633,14 @@ fn attempt_states() -> Vec<(String, Stage, Session)> {
             Session::new(),
         ),
         (
+            new_folder_from(CameFrom::Folder(FolderPage::UnusableKeyFile)),
+            Session::new(),
+        ),
+        (
+            new_folder_from(CameFrom::Folder(FolderPage::DatabaseAlone)),
+            Session::new(),
+        ),
+        (
             new_folder_from(CameFrom::Endless(RestoreFault::Stuck)),
             finishing_a_restore(),
         ),
@@ -701,6 +754,11 @@ fn every_state() -> Vec<(String, Stage, Session)> {
         (
             "welcome after an unfinished setup".to_owned(),
             Stage::Welcome(Welcome::Interrupted),
+            Session::new(),
+        ),
+        (
+            "welcome on a refused system".to_owned(),
+            Stage::Welcome(Welcome::TargetRefused),
             Session::new(),
         ),
         (
@@ -878,12 +936,8 @@ fn node_form_states() -> Vec<(String, Stage, Session)> {
 /// a level of protection.
 fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
     let mut states = Vec::new();
-    for refusal in START_REFUSALS {
-        states.push((
-            format!("welcome {refusal:?}"),
-            Stage::Welcome(Welcome::Refused(refusal)),
-            Session::new(),
-        ));
+    for page in FOLDER_PAGES {
+        states.push((format!("folder {page:?}"), folder(page), Session::new()));
     }
     for notice in protect_notices() {
         states.push((
@@ -960,13 +1014,6 @@ fn states_of_every_variant() -> Vec<(String, Stage, Session)> {
     states
 }
 
-/// Every reason the welcome refuses a new account.
-const START_REFUSALS: [StartRefusal; 3] = [
-    StartRefusal::TargetRefused,
-    StartRefusal::FolderMissing,
-    StartRefusal::Unclassified,
-];
-
 /// Every refusal of a password by the backend.
 const PROTECT_REFUSALS: [ProtectRefusal; 11] = [
     ProtectRefusal::ProfileExists,
@@ -1038,7 +1085,8 @@ const UNSENDABLE: [Unsendable; 3] = [
     Unsendable::Damaged,
 ];
 
-/// Every fault of the open.
+/// Every fault of the open that a screen shows. Without a password the unlock
+/// gate asks for it in its place.
 const SESSION_FAULTS: [SessionFault; 2] =
     [SessionFault::KeyStoreTemporary, SessionFault::Unclassified];
 
@@ -1063,13 +1111,6 @@ const TIERS: [Tier; 4] = [
 #[test]
 fn the_lists_of_variants_hold_every_variant() {
     // A new variant fails to compile here until it is in its list above.
-    for refusal in START_REFUSALS {
-        match refusal {
-            StartRefusal::TargetRefused
-            | StartRefusal::FolderMissing
-            | StartRefusal::Unclassified => {}
-        }
-    }
     for refusal in PROTECT_REFUSALS {
         match refusal {
             ProtectRefusal::ProfileExists
@@ -1133,11 +1174,6 @@ fn the_lists_of_variants_hold_every_variant() {
             | Leftover::NotRead => {}
         }
     }
-    for fault in SESSION_FAULTS {
-        match fault {
-            SessionFault::KeyStoreTemporary | SessionFault::Unclassified => {}
-        }
-    }
     for fault in NAMES_FAULTS {
         match fault {
             NamesFault::DisplayNameRefused
@@ -1162,6 +1198,37 @@ fn the_lists_of_variants_hold_every_variant() {
         }
     }
     assert!(every_state().len() > 50);
+}
+
+#[test]
+fn the_list_of_the_faults_of_the_open_holds_every_one_with_a_screen() {
+    // As above: a new variant fails to compile until it is in its list, or
+    // named here as one that no screen shows.
+    for fault in SESSION_FAULTS {
+        match fault {
+            SessionFault::KeyStoreTemporary | SessionFault::Unclassified => {}
+            SessionFault::PasswordGone => panic!("no screen shows {fault:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_list_of_folder_pages_holds_every_page() {
+    // As above: a new page fails to compile until it is in its list.
+    for page in FOLDER_PAGES {
+        match page {
+            FolderPage::KeyFileAlone { .. }
+            | FolderPage::KeyFileKept
+            | FolderPage::Deleting
+            | FolderPage::Ended(
+                RemainsEnd::OpenElsewhere | RemainsEnd::Left(_) | RemainsEnd::NotFinished,
+            )
+            | FolderPage::UnusableKeyFile
+            | FolderPage::DatabaseAlone
+            | FolderPage::NotRead
+            | FolderPage::Missing => {}
+        }
+    }
 }
 
 #[test]

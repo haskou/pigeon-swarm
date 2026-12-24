@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 
 use super::{
     CHARACTER_SEVEN, CREATE_FAULTS, LEFTOVERS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run,
-    SEED_FAULTS, SEED_HISTORIES, SESSION_FAULTS, START_REFUSALS, TIERS, UNSENDABLE, check,
-    create_failed, created, entry, every_state, gate, names, node_fault, node_form, node_reached,
-    node_step, not_all_removed, not_confirmed, opened, other_address, protect, protect_notices,
+    SEED_FAULTS, SEED_HISTORIES, SESSION_FAULTS, TIERS, UNSENDABLE, check, create_failed, created,
+    entry, every_state, gate, names, node_fault, node_form, node_reached, node_step,
+    not_all_removed, not_confirmed, opened, other_address, protect, protect_notices,
     protect_without_key_store, ready, ready_at, say, unfinished_states, unsendable, with_node,
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
@@ -270,18 +270,16 @@ fn welcome_says_that_the_last_setup_did_not_finish_and_keeps_both_ways_in() {
 }
 
 #[test]
-fn welcome_says_why_the_folder_cannot_take_a_new_account() {
-    for refusal in START_REFUSALS {
-        let html = draw(Stage::Welcome(Welcome::Refused(refusal)), Session::new());
-        assert_notice(&html, strings::welcome::refusal(refusal));
-        // The two ways in stay, and the main button can be pressed again.
-        assert!(
-            html.contains("form=\"welcome-create\">Create a new account</button>"),
-            "{html}"
-        );
-        assert!(html.contains("form=\"welcome-existing\">"), "{html}");
-        assert_eq!(marked_parts(&html), BTreeSet::new(), "{refusal:?}");
-    }
+fn welcome_says_that_this_system_makes_no_account() {
+    let html = draw(Stage::Welcome(Welcome::TargetRefused), Session::new());
+    assert_notice(&html, strings::welcome::TARGET_REFUSED_NOTICE);
+    // The two ways in stay, and the main button can be pressed again.
+    assert!(
+        html.contains("form=\"welcome-create\">Create a new account</button>"),
+        "{html}"
+    );
+    assert!(html.contains("form=\"welcome-existing\">"), "{html}");
+    assert_eq!(marked_parts(&html), BTreeSet::new());
 }
 
 // ---- I already have an account ---------------------------------------------------
@@ -451,7 +449,7 @@ fn node_says_why_an_address_was_refused_and_keeps_what_was_typed() {
 }
 
 #[test]
-fn node_says_in_a_box_why_a_node_was_not_reached() {
+fn node_says_in_a_box_why_a_node_was_not_reached_or_not_saved() {
     for refusal in [
         NodeRefusal::Name,
         NodeRefusal::Port,
@@ -471,7 +469,12 @@ fn node_says_in_a_box_why_a_node_was_not_reached() {
         };
         assert_eq!(notice.tone, Tone::Danger, "{refusal:?}");
         assert_notice(&html, notice);
-        assert!(html.contains("<div class=\"field error\">"), "{html}");
+        // A save that failed says nothing against the address.
+        assert_eq!(
+            html.contains("<div class=\"field error\">"),
+            refusal != NodeRefusal::NotSaved,
+            "{refusal:?}: {html}"
+        );
         assert!(html.contains(&main_button("Connect")), "{html}");
         // The node that was refused is never shown as one that answered.
         assert!(
@@ -480,6 +483,19 @@ fn node_says_in_a_box_why_a_node_was_not_reached() {
         );
         assert!(!html.contains("12D3KooWAnsweredNode"), "{html}");
     }
+}
+
+#[test]
+fn node_that_a_full_list_has_no_room_for_says_so_with_no_title_and_no_folder() {
+    let html = draw(node_step(NODE, Some(NodeRefusal::ListFull)), Session::new());
+    assert!(
+        html.contains("Four nodes are already saved on this device. Use one of them."),
+        "{html}"
+    );
+    assert!(html.contains("class=\"note warn\""), "{html}");
+    assert!(!html.contains("note-title"), "{html}");
+    assert!(!html.contains("folder"), "{html}");
+    assert!(!html.contains("class=\"field error\""), "{html}");
 }
 
 #[test]

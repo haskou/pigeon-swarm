@@ -2,9 +2,14 @@
 //! The account worker: one thread that does every call of the backend that
 //! takes time, and holds what must outlive a call.
 //!
-//! The worker takes one [`Command`] at a time, runs it to its end and answers.
+//! The worker takes one [`Command`] at a time and answers it before the next one.
 //! So the calls of one flow never overlap, and the order in which the UI sent
 //! them is the order in which they happen.
+//!
+//! It does not wait for a node that nobody waits for any more ([`super::node_calls`]).
+//! A call that is cut there gives no answer, and the UI half then has the one of
+//! a worker that is gone. When the backend is gone, no command that still
+//! stands in the queue runs.
 //!
 //! [`Custody`] is the one place that holds the password, the confirmed seed,
 //! the seed of a restore, the identity of the new device and the open account.
@@ -49,8 +54,11 @@ use std::sync::mpsc::Receiver;
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
     ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile, ProfileEdit,
-    RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget, linking_code::CheckCode,
-    new_device_draft::ProfileEnvironment, port::DirectoryConnector, profile::TryAnyway,
+    RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget,
+    linking_code::CheckCode,
+    new_device_draft::ProfileEnvironment,
+    port::DirectoryConnector,
+    profile::{StoredProfile, TryAnyway},
 };
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::UnboundedSender;
@@ -58,12 +66,14 @@ use tokio::sync::oneshot::Sender;
 
 use super::chat::ChatInbox;
 use super::connector::Connector;
+use super::node_calls::End;
 use super::notices::OwnNotices;
 use super::opening::{self, Found, NextCall, NotOpened, NotStarted, Sent, Started};
 use super::sdk_first_run::{PROFILE_DATABASE_FILE, node};
 use super::standing::{self, Standing};
 use super::{connector, mapping};
 use crate::port::chat::AccountKey;
+use crate::port::deletion::RemainsFault;
 use crate::port::first_run;
 use crate::port::first_run::{
     AccountNumber, AfterPublish, CreateFault, FindFault, Findability, HeldAccount, Leftover,
@@ -109,6 +119,8 @@ pub(super) enum Command {
         entry: NodeEntry,
         /// The node of the account, when it has one.
         kept: Option<SavedNode>,
+        /// What ends the check before the node answers.
+        end: End,
         /// Where the answer goes.
         reply: Sender<Result<ReachedNode, NodeRefusal>>,
     },
@@ -136,6 +148,8 @@ pub(super) enum Command {
     },
     /// Remove the held account that was never signed.
     RemoveUnfinished(Sender<Result<(), Leftover>>),
+    /// Delete the key file that is alone in the folder.
+    DeleteRemains(Sender<Result<(), RemainsFault>>),
     /// Open the account. The answer is its account number.
     OpenSession(Sender<Result<AccountNumber, SessionFault>>),
     /// Publish the display name.
@@ -329,25 +343,28 @@ pub(super) struct Reach<D> {
     pub(super) directories: D,
     /// The clock of the first publication.
     pub(super) clock: Arc<dyn Clock>,
+    /// Comes when the backend is gone. It ends the calls that write at a node.
+    pub(super) gone: End,
 }
 
 impl Reach<Connector> {
     /// The one of the product: every dial goes through the one connector, at
     /// the time of the system.
-    pub(super) fn of_the_product() -> Self {
+    pub(super) fn of_the_product(gone: End) -> Self {
         let connector = Connector::new();
         Self {
             directories: connector.clone(),
             connector,
             clock: connector::clock(),
+            gone,
         }
     }
 }
 
 /// The state of the worker thread.
-pub(super) struct Worker<D> {
+pub(super) struct Worker<'r, D> {
     /// The runtime the calls of the library that talk to a node run on.
-    runtime: Runtime,
+    runtime: &'r Runtime,
     /// The profile folder.
     profile_dir: PathBuf,
     /// The database of the profile, inside the folder.
@@ -414,10 +431,10 @@ fn environment(
     base_environment(maker, unlock_budget).with_first_run_choice(mapping::first_run_choice(choice))
 }
 
-impl<D: DirectoryConnector> Worker<D> {
+impl<'r, D: DirectoryConnector> Worker<'r, D> {
     /// A worker for the profile in `profile_dir`.
     pub(super) fn new(
-        runtime: Runtime,
+        runtime: &'r Runtime,
         profile_dir: PathBuf,
         outlets: Outlets,
         unlock_budget: UnlockBudget,
@@ -439,11 +456,15 @@ impl<D: DirectoryConnector> Worker<D> {
         }
     }
 
-    /// Serves commands until the UI half is gone, then closes an open account
+    /// Serves commands until the UI half is gone, and none that still waits by
+    /// then: it is dropped with the secret it may hold. Then closes an open account
     /// and drops what is held. An app that runs closes its own account; one
     /// that ended without that leaves it to this thread.
     pub(super) fn run(mut self, commands: &Receiver<Command>) {
         while let Ok(command) = commands.recv() {
+            if self.reach.gone.has_come() {
+                break;
+            }
             self.serve(command);
         }
         self.close_session();
@@ -468,22 +489,28 @@ impl<D: DirectoryConnector> Worker<D> {
             Command::CreateProfile { choice, reply } => {
                 answer(reply, self.create_profile(choice));
             }
-            Command::ReachNode { entry, kept, reply } => {
-                answer(reply, self.reach_node(&entry, kept.as_ref()));
-            }
+            Command::ReachNode {
+                entry,
+                kept,
+                end,
+                reply,
+            } => answer_if_ended(reply, self.reach_node(&entry, kept.as_ref(), &end)),
             Command::SaveNode { node, reply } => answer(reply, self.save_node(&node)),
-            Command::Publish { node, reply } => answer(reply, self.publish(node)),
-            Command::SendAgain { node, reply } => answer(reply, self.send_again(node)),
+            Command::Publish { node, reply } => answer_if_ended(reply, self.publish(node)),
+            Command::SendAgain { node, reply } => {
+                answer_if_ended(reply, self.send_again(node));
+            }
             Command::RemoveUnfinished(reply) => answer(reply, self.remove_unfinished()),
+            Command::DeleteRemains(reply) => answer(reply, self.delete_remains()),
             Command::OpenSession(reply) => answer(reply, self.open_session()),
             Command::PublishDisplayName { name, reply } => {
-                answer(reply, self.publish_display_name(name));
+                answer_if_ended(reply, self.publish_display_name(name));
             }
             Command::PublishUsername {
                 name,
                 findable,
                 reply,
-            } => answer(reply, self.publish_username(&name, findable)),
+            } => answer_if_ended(reply, self.publish_username(&name, findable)),
             Command::CloseSession(reply) => {
                 self.close_session();
                 answer(reply, ());
@@ -513,8 +540,8 @@ impl<D: DirectoryConnector> Worker<D> {
                 node,
                 choice,
                 reply,
-            } => answer(reply, self.find_account(&node, choice)),
-            Command::Restore(reply) => answer(reply, self.restore()),
+            } => answer_if_ended(reply, self.find_account(&node, choice)),
+            Command::Restore(reply) => answer_if_ended(reply, self.restore()),
             Command::DiscardRestoreSeed(reply) => {
                 self.custody.restore = RestoreHeld::Nothing;
                 answer(reply, ());
@@ -522,16 +549,18 @@ impl<D: DirectoryConnector> Worker<D> {
         }
     }
 
-    /// Asks the node `entry` names for its id. Nothing is stored and no node
-    /// is typed for later dials: that is the person's next step.
+    /// Asks the node `entry` names for its id, until `end` comes. Nothing is
+    /// stored and no node is typed for later dials: that is the person's next
+    /// step.
     fn reach_node(
         &self,
         entry: &NodeEntry,
         kept: Option<&SavedNode>,
-    ) -> Result<ReachedNode, NodeRefusal> {
+        end: &End,
+    ) -> Option<Result<ReachedNode, NodeRefusal>> {
         let probe = connector::probe();
-        self.runtime
-            .block_on(node::reach(&probe, &self.profile_dir, kept, entry))
+        let check = node::reach(&probe, &self.profile_dir, kept, entry);
+        self.runtime.block_on(end.or(check))
     }
 
     /// Saves `node` in the settings file, then in the account the unlock
@@ -562,12 +591,16 @@ impl<D: DirectoryConnector> Worker<D> {
             return ProfileStart::FolderMissing;
         }
         let environment = base_environment(self.environment_maker, self.unlock_budget);
-        let exists = Profile::exists_in(&self.database, &environment);
+        let stored = Profile::stored_in(&self.database, &environment);
         // The label is read only for a folder that holds a profile; it takes
         // no lock and asks no key store.
-        let hint = matches!(exists, Ok(true))
+        let hint = matches!(stored, Ok(StoredProfile::Profile))
             .then(|| Profile::unlock_hint_in(&self.database, &environment));
-        mapping::profile_start(&exists, hint.as_ref())
+        // Asked before a new account is offered, so none is refused after the
+        // person chose it. With no password the check ends before any key store.
+        let new = matches!(stored, Ok(StoredProfile::Nothing))
+            .then(|| Profile::check_new_in(&self.database, &[], &environment));
+        mapping::profile_start(&stored, hint.as_ref(), new.as_ref())
     }
 
     /// What this device offers a new profile. It writes nothing and keeps
@@ -628,32 +661,33 @@ impl<D: DirectoryConnector> Worker<D> {
     /// node, a node that is not the peer of its address) leaves the identity
     /// able to publish here or at another node, and it is kept. From the
     /// moment they are signed this identity can publish no more: what is left
-    /// is read from the disk.
-    fn publish(&mut self, node: String) -> Result<(), PublishFailure> {
+    /// is read from the disk. A publication that the end of the backend cut
+    /// reads nothing: that would derive a key for a window that is closed.
+    fn publish(&mut self, node: String) -> Option<Result<(), PublishFailure>> {
         let Some(identity) = self.custody.identity.as_mut() else {
             self.custody.password = None;
-            return Err(PublishFailure::UNKNOWN);
+            return Some(Err(PublishFailure::UNKNOWN));
         };
         let request = connector::publish_request(&node);
         self.reach.connector.type_node(&node);
-        let published = self.runtime.block_on(identity.publish(
+        let published = self.runtime.block_on(self.reach.gone.or(identity.publish(
             &self.reach.directories,
             &request,
             self.reach.clock.as_ref(),
-        ));
+        )))?;
         let Err(error) = published else {
             self.custody.node = Some(node);
-            return Ok(());
+            return Some(Ok(()));
         };
         let left = if identity.can_sign_first_records() {
             AfterPublish::CanPublish
         } else {
             self.read_what_is_left(node)
         };
-        Err(PublishFailure {
+        Some(Err(PublishFailure {
             fault: mapping::publish_fault(&error),
             left,
-        })
+        }))
     }
 
     /// Opens the account again after a publication at `node` that failed and
@@ -688,22 +722,20 @@ impl<D: DirectoryConnector> Worker<D> {
 
     /// Sends the kept first records of the held account to `node` again. The
     /// node is typed in the connector here and never before: only the press of
-    /// the person leads to it.
-    fn send_again(&mut self, node: String) -> Result<Tier, SendAgainFault> {
-        let profile = self
-            .custody
-            .unfinished
-            .take()
-            .ok_or(SendAgainFault::Closed)?;
+    /// the person leads to it. A send that the end of the backend cut closes the
+    /// account, and its records are as they were.
+    fn send_again(&mut self, node: String) -> Option<Result<Tier, SendAgainFault>> {
+        let Some(profile) = self.custody.unfinished.take() else {
+            return Some(Err(SendAgainFault::Closed));
+        };
         self.reach.connector.type_node(&node);
         let sent = opening::send_again(
-            &self.runtime,
             &self.reach.directories,
             self.reach.clock.as_ref(),
             profile,
             &node,
         );
-        match sent {
+        Some(match self.runtime.block_on(self.reach.gone.or(sent))? {
             Sent::Confirmed { profile, tier } => {
                 self.custody.confirmed_late = Some(profile);
                 self.custody.node = Some(node);
@@ -713,7 +745,7 @@ impl<D: DirectoryConnector> Worker<D> {
                 self.custody.unfinished = Some(profile);
                 Err(fault)
             }
-        }
+        })
     }
 
     /// Removes the held account that was never signed, and says what the
@@ -733,6 +765,17 @@ impl<D: DirectoryConnector> Worker<D> {
         mapping::after_removal(&stored, removed.as_ref())
     }
 
+    /// Deletes the key file that is alone in the folder, with what belongs to
+    /// it. The library looks under the lock of the profile: a look made here
+    /// would leave a moment in which a database can come back and be deleted.
+    fn delete_remains(&self) -> Result<(), RemainsFault> {
+        let environment = base_environment(self.environment_maker, self.unlock_budget);
+        mapping::after_the_remains(&Profile::remove_key_file_alone_in(
+            &self.database,
+            &environment,
+        ))
+    }
+
     /// Starts the session of the account that was published: the one a late
     /// confirmation left open, or the one in the folder, opened with the kept
     /// password. The password is dropped once the session runs. A device that
@@ -745,21 +788,18 @@ impl<D: DirectoryConnector> Worker<D> {
             Some(profile) => profile,
             None => self.open_published()?,
         };
-        let started = opening::start(&self.runtime, &self.reach.connector, profile);
+        let started = opening::start(self.runtime, &self.reach.connector, profile);
         let Started {
             handle,
             number,
             own,
             ..
         } = started.map_err(|NotStarted| SessionFault::Unclassified)?;
-        match self.runtime.block_on(standing::of_this_device(&handle)) {
-            Ok(Standing::InAccount) => {}
-            Ok(Standing::Removed | Standing::NotRead) | Err(_) => {
-                self.custody.password = None;
-                // The account is closed whatever the close answers.
-                let _ = self.runtime.block_on(handle.close());
-                return Err(SessionFault::Unclassified);
-            }
+        let standing = self.runtime.block_on(standing::of_this_device(&handle));
+        if let Err(fault) = self.only_in_the_account(standing.ok()) {
+            // The account is closed whatever the close answers.
+            let _ = self.runtime.block_on(handle.close());
+            return Err(fault);
         }
         self.notices.hold(&handle);
         self.custody.session = Some(handle);
@@ -772,20 +812,32 @@ impl<D: DirectoryConnector> Worker<D> {
     /// account the disk calls unfinished is closed again and the password goes:
     /// the next unlock shows its screen.
     fn open_published(&mut self) -> Result<ConfirmedProfile, SessionFault> {
-        let password = self
-            .custody
-            .password
-            .as_ref()
-            .ok_or(SessionFault::Unclassified)?;
         let environment = base_environment(self.environment_maker, self.unlock_budget);
-        match opening::open(&self.database, password, &environment, None) {
+        let opened = match self.custody.password.as_ref() {
+            Some(password) => opening::open(&self.database, password, &environment, None),
+            None => return Err(self.only_an_unlock_helps()),
+        };
+        match opened {
             Ok(Found::Confirmed(profile)) => Ok(profile),
-            Ok(Found::Unfinished { .. }) => {
-                self.custody.password = None;
-                Err(SessionFault::Unclassified)
-            }
+            Ok(Found::Unfinished { .. }) => Err(self.only_an_unlock_helps()),
             Err(refused) => Err(refused.session_fault()),
         }
+    }
+
+    /// Refuses a session of a device that is not known to belong to the account.
+    /// `None` is a standing that could not be asked for.
+    fn only_in_the_account(&mut self, standing: Option<Standing>) -> Result<(), SessionFault> {
+        match standing {
+            Some(Standing::InAccount) => Ok(()),
+            Some(Standing::Removed | Standing::NotRead) | None => Err(self.only_an_unlock_helps()),
+        }
+    }
+
+    /// Drops the kept password and says so. The two are one step: a screen that
+    /// offered the same try again would find no password for ever.
+    fn only_an_unlock_helps(&mut self) -> SessionFault {
+        self.custody.password = None;
+        SessionFault::PasswordGone
     }
 
     /// The node roles of the node the account was published on.
@@ -794,29 +846,39 @@ impl<D: DirectoryConnector> Worker<D> {
         NodeRoles::choose(&[node]).ok()
     }
 
-    fn publish_display_name(&self, name: String) -> Result<(), NamesFault> {
+    fn publish_display_name(&self, name: String) -> Option<Result<(), NamesFault>> {
         let (Some(handle), Some(roles)) = (self.custody.session.as_ref(), self.roles()) else {
-            return Err(NamesFault::Unclassified);
+            return Some(Err(NamesFault::Unclassified));
         };
-        self.runtime
-            .block_on(handle.publish_own_profile(&roles, ProfileEdit::new(name, "")))
-            .map(drop)
-            .map_err(|error| mapping::names_fault(&error))
+        let published = handle.publish_own_profile(&roles, ProfileEdit::new(name, ""));
+        let answer = self.runtime.block_on(self.reach.gone.or(published))?;
+        Some(
+            answer
+                .map(drop)
+                .map_err(|error| mapping::names_fault(&error)),
+        )
     }
 
-    fn publish_username(&self, name: &str, findable: Findability) -> Result<(), NamesFault> {
+    fn publish_username(
+        &self,
+        name: &str,
+        findable: Findability,
+    ) -> Option<Result<(), NamesFault>> {
         let (Some(handle), Some(roles), Some(network)) = (
             self.custody.session.as_ref(),
             self.roles(),
             connector::public_network(),
         ) else {
-            return Err(NamesFault::Unclassified);
+            return Some(Err(NamesFault::Unclassified));
         };
         let state = mapping::publication_state(findable);
-        self.runtime
-            .block_on(handle.publish_username(&network, &roles, name, state))
-            .map(drop)
-            .map_err(|error| mapping::names_fault(&error))
+        let published = handle.publish_username(&network, &roles, name, state);
+        let answer = self.runtime.block_on(self.reach.gone.or(published))?;
+        Some(
+            answer
+                .map(drop)
+                .map_err(|error| mapping::names_fault(&error)),
+        )
     }
 
     /// Moves the open account and its node to the chat runtime, and answers
@@ -951,7 +1013,7 @@ impl<D: DirectoryConnector> Worker<D> {
             number,
             own,
             tier,
-        } = opening::start(&self.runtime, &self.reach.connector, profile)
+        } = opening::start(self.runtime, &self.reach.connector, profile)
             .map_err(|NotStarted| UnlockFault::Unclassified)?;
         self.notices.hold(&handle);
         let held = self.unlocked.insert(Unlocked {
@@ -963,7 +1025,7 @@ impl<D: DirectoryConnector> Worker<D> {
                 tier,
             },
         });
-        Ok(held.answer(&self.runtime, &self.profile_dir))
+        Ok(held.answer(self.runtime, &self.profile_dir))
     }
 
     /// Reads the own devices of the unlocked account and their changes again.
@@ -971,7 +1033,7 @@ impl<D: DirectoryConnector> Worker<D> {
     fn read_state_again(&mut self) -> Result<UnlockAnswer, UnlockFault> {
         let held = self.unlocked.as_mut().ok_or(UnlockFault::Unclassified)?;
         held.read = self.runtime.block_on(self.notices.read());
-        Ok(held.answer(&self.runtime, &self.profile_dir))
+        Ok(held.answer(self.runtime, &self.profile_dir))
     }
 
     /// Moves the unlocked account, its key and `node` to the chat runtime,
@@ -1033,16 +1095,21 @@ impl<D: DirectoryConnector> Worker<D> {
     /// Asks `node` for the account of the held seed. The library takes the seed
     /// and gives it back with every refusal, so it can be asked for again. A
     /// found account holds the seed from then on.
-    fn find_account(&mut self, node: &str, choice: LowerTierChoice) -> Result<Lookup, FindFault> {
+    ///
+    /// `None` is a lookup that the end of the backend cut. The seed goes with it,
+    /// and nothing was written.
+    fn find_account(
+        &mut self,
+        node: &str,
+        choice: LowerTierChoice,
+    ) -> Option<Result<Lookup, FindFault>> {
         let RestoreHeld::Seed(seed) = std::mem::take(&mut self.custody.restore) else {
-            return Err(FindFault::Unclassified);
+            return Some(Err(FindFault::Unclassified));
         };
         self.reach.connector.type_node(node);
         let environment = environment(self.environment_maker, self.unlock_budget, choice);
-        let found = self
-            .runtime
-            .block_on(seed.find(&self.reach.directories, node, environment));
-        match found {
+        let looking = seed.find(&self.reach.directories, node, environment);
+        Some(match self.runtime.block_on(self.reach.gone.or(looking))? {
             Ok(candidate) => {
                 self.custody.restore = RestoreHeld::Found(Box::new(candidate));
                 Ok(Lookup::Found)
@@ -1052,7 +1119,7 @@ impl<D: DirectoryConnector> Worker<D> {
                 self.custody.restore = RestoreHeld::Seed(Box::new(refused.seed));
                 answer
             }
-        }
+        })
     }
 
     /// Closes the open account and waits until its owner thread ended: the
@@ -1094,6 +1161,14 @@ impl<D: DirectoryConnector> Worker<D> {
 /// waiting: the answer is then dropped.
 fn answer<T>(reply: Sender<T>, value: T) {
     let _ = reply.send(value);
+}
+
+/// As [`answer`], for a call to a node. `None` is a call that was cut: its
+/// `reply` is dropped, and the UI half has the answer of a worker that is gone.
+fn answer_if_ended<T>(reply: Sender<T>, value: Option<T>) {
+    if let Some(value) = value {
+        answer(reply, value);
+    }
 }
 
 #[cfg(test)]

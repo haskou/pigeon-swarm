@@ -2,8 +2,8 @@
 //! Each rule of the settings file, one key at a time.
 
 use super::{
-    ConfigError, Key, Language, Limits, MAX_LEN, MAX_NODE_ADDRESSES, RECHECK_CEILING_MINUTES,
-    Range, Settings, verified, with_language, with_node_addresses,
+    ConfigError, Key, Language, Limits, MAX_LEN, MAX_NODE_ADDRESSES, NodeListError,
+    RECHECK_CEILING_MINUTES, Range, Settings, verified, with_language, with_node_addresses,
 };
 
 /// A node address of the form the tests accept.
@@ -794,7 +794,7 @@ fn a_new_list_that_breaks_the_rule_of_the_key_is_refused_and_never_shortened() {
     for (list, expected) in cases {
         assert_eq!(
             with_node_addresses(Some(current.as_bytes()), &limits(), names_a_peer, |_| list),
-            Err(expected)
+            Err(NodeListError::New(expected))
         );
     }
 }
@@ -807,5 +807,27 @@ fn a_current_file_that_breaks_a_rule_is_refused_before_the_change_is_asked() {
         panic!("the change must not be asked")
     });
 
-    assert_eq!(result, Err(ConfigError::BadAddress));
+    assert_eq!(result, Err(NodeListError::Current(ConfigError::BadAddress)));
+}
+
+#[test]
+fn a_current_file_with_too_many_addresses_is_broken_and_not_full() {
+    let five: Vec<String> = (0..=MAX_NODE_ADDRESSES)
+        .map(|port| format!("\"/ip4/127.0.0.1/tcp/{}/p2p/x\"", port + 1))
+        .collect();
+    let current = format!("node_addresses = [{}]", five.join(", "));
+
+    let result = with_node_addresses(
+        Some(current.as_bytes()),
+        &limits(),
+        names_a_peer,
+        <[String]>::to_vec,
+    );
+
+    assert_eq!(
+        result,
+        Err(NodeListError::Current(ConfigError::TooManyAddresses {
+            max: MAX_NODE_ADDRESSES,
+        }))
+    );
 }

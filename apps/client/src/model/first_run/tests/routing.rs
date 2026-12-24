@@ -10,14 +10,15 @@ use std::mem::discriminant;
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry, node_form};
 use crate::model::first_run::{
     CameFrom, CheckEvent, CheckNotes, Event, Existing, ExistingEvent, Finishing, FinishingEvent,
-    FirstRun, MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress,
-    NodeCopyEvent, NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeStep, Outcome,
-    Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyFor,
-    ReadyPhase, Refusal, Restore, RestoreEvent, RevealField, SeedForm, SeedGate, SeedGateEvent,
-    SeedShown, SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome,
+    FirstRun, FolderEvent, FolderPage, MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase,
+    NamesProgress, NodeCopyEvent, NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeStep,
+    Outcome, Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent,
+    ReadyFor, ReadyPhase, Refusal, Restore, RestoreEvent, RevealField, SeedForm, SeedGate,
+    SeedGateEvent, SeedShown, SeedShownEvent, Stage, Unlock, UnlockEvent, UnlockState, Welcome,
     WelcomeEvent,
 };
 use crate::model::shell::Op;
+use crate::port::deletion::{RemainsEnd, RemainsFault};
 use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
     AccountNode, AfterPublish, CreateFault, FindFault, Findability, GroupCheck, HeldAccount,
@@ -74,14 +75,29 @@ const fn groups_of_event(event: &Event) -> &'static [usize] {
     }
 }
 
+/// The page `page` of a folder that takes no new account.
+const fn folder(page: FolderPage) -> Stage {
+    Stage::Welcome(Welcome::Folder(page))
+}
+
 /// The stages before the seed.
 fn early_stages() -> Vec<Stage> {
     let cannot_answer = Some(ProtectNotice::Refused(ProtectRefusal::KeyStoreTemporary));
     vec![
         Stage::Welcome(Welcome::Idle),
         Stage::Welcome(Welcome::Starting),
-        Stage::Welcome(Welcome::Refused(StartRefusal::TargetRefused)),
+        Stage::Welcome(Welcome::TargetRefused),
         Stage::Welcome(Welcome::Interrupted),
+        folder(FolderPage::KeyFileAlone { waiting: true }),
+        folder(FolderPage::KeyFileAlone { waiting: false }),
+        folder(FolderPage::KeyFileKept),
+        folder(FolderPage::Deleting),
+        folder(FolderPage::Ended(RemainsEnd::OpenElsewhere)),
+        folder(FolderPage::Ended(RemainsEnd::NotFinished)),
+        folder(FolderPage::UnusableKeyFile),
+        folder(FolderPage::DatabaseAlone),
+        folder(FolderPage::NotRead),
+        folder(FolderPage::Missing),
         Stage::ExistingAccount(Existing::Choosing),
         Stage::ExistingAccount(Existing::Looking),
         Stage::Node(NodeStep {
@@ -494,6 +510,20 @@ fn early_events() -> Vec<Event> {
     ];
     all.extend(
         [
+            FolderEvent::QuestionStood,
+            FolderEvent::KeepPressed,
+            FolderEvent::DeletePressed,
+            FolderEvent::Deleted(Ok(())),
+            FolderEvent::Deleted(Err(RemainsFault::NotAlone)),
+            FolderEvent::Deleted(Err(RemainsFault::Ended(RemainsEnd::NotFinished))),
+            FolderEvent::ReadAgainPressed,
+            FolderEvent::NewFolderPressed,
+            FolderEvent::ClosePressed,
+        ]
+        .map(|event| Event::Welcome(WelcomeEvent::Folder(event))),
+    );
+    all.extend(
+        [
             ProtectEvent::BackPressed,
             ProtectEvent::RevealToggled(RevealField::Password),
             ProtectEvent::RevealToggled(RevealField::Repeat),
@@ -767,6 +797,23 @@ fn an_account_is_removed_only_by_the_answer_to_the_question() {
                 &Stage::Finishing(Finishing::AskingToRemove { waiting: false })
             );
             assert_eq!(trial.event, Event::Finishing(FinishingEvent::RemovePressed));
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+}
+
+#[test]
+fn what_a_stopped_deletion_left_goes_only_by_the_answer_to_its_question() {
+    let mut seen = 0;
+    for trial in trials() {
+        if trial.outcome == Outcome::Moved(crate::model::first_run::Effect::DeleteRemains) {
+            assert_eq!(
+                trial.before.stage(),
+                &folder(FolderPage::KeyFileAlone { waiting: false })
+            );
+            let press = WelcomeEvent::Folder(FolderEvent::DeletePressed);
+            assert_eq!(trial.event, Event::Welcome(press));
             seen += 1;
         }
     }

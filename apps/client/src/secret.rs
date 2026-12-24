@@ -52,6 +52,12 @@ impl SecretText {
         self.0.as_str()
     }
 
+    /// Whether nothing was typed. It says nothing else of the text.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The wiping text itself, lent for one call: the clear of a pasted seed
     /// (`backend/pasted_seed.rs`), which gives it to the platform call.
     /// [`Zeroizing`] can be printed and cloned, so the loan goes nowhere else.

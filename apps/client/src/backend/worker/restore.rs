@@ -32,62 +32,66 @@ use super::{RestoreHeld, Worker, base_environment};
 use crate::port::chat::AccountKey;
 use crate::port::first_run::{LeftBehind, RestoreEnd, RestoreFailure, RestoreFault, Tier};
 
-impl<D: DirectoryConnector> Worker<D> {
+impl<D: DirectoryConnector> Worker<'_, D> {
     /// Restores the account that was found. Without one, or without a password,
     /// nothing is asked and nothing is written.
-    pub(super) fn restore(&mut self) -> Result<RestoreEnd, RestoreFailure> {
+    ///
+    /// `None` is a restore that the end of the backend cut. Nothing is read
+    /// afterwards: the next unlock finds what is in the folder, as after a crash.
+    /// The key is derived before the first wait, and that is not cut.
+    pub(super) fn restore(&mut self) -> Option<Result<RestoreEnd, RestoreFailure>> {
         let held = std::mem::take(&mut self.custody.restore);
-        let RestoreHeld::Found(candidate) = held else {
-            return Err(self.failure(RestoreFault::Unclassified));
+        let (RestoreHeld::Found(candidate), Some(password)) =
+            (held, self.custody.password.as_ref())
+        else {
+            return Some(Err(self.failure(RestoreFault::Unclassified)));
         };
         let node = candidate.node_address().to_owned();
         let own = AccountKey::new(*candidate.account_id().as_bytes());
         self.reach.connector.type_node(&node);
-        match self.call_the_library(*candidate) {
-            Some(Ok(Finish::Recovered(recovered))) => {
+        let call = self.call_the_library(*candidate, password.as_bytes());
+        let ended = self.runtime.block_on(self.reach.gone.or(call))?;
+        Some(match ended {
+            Ok(Finish::Recovered(recovered)) => {
                 let tier = mapping::tier(recovered.identity.key_protection().level());
                 self.custody.identity = Some(recovered.identity);
                 Ok(self.restored(node, tier))
             }
-            Some(Ok(Finish::Removed(removal))) => self.removed(removal),
-            Some(Err(error)) => self.after_an_error(&error, node, own),
-            None => Err(self.failure(RestoreFault::Unclassified)),
-        }
+            Ok(Finish::Removed(removal)) => self.removed(removal),
+            Err(error) => self.after_an_error(&error, node, own),
+        })
     }
 
-    /// The call that ends the restore in this folder; `None` without a
-    /// password. The gate of `finish` is the password the person typed in this
-    /// run: the profile was opened or made with it.
-    fn call_the_library(
+    /// The call that ends the restore in this folder. The gate of `finish` is the
+    /// password the person typed in this run: the profile was opened or made with
+    /// it.
+    async fn call_the_library(
         &self,
         candidate: RecoveryCandidate,
-    ) -> Option<Result<Finish, RecoveryError>> {
-        let password = self.custody.password.as_ref()?.as_bytes();
+        password: &[u8],
+    ) -> Result<Finish, RecoveryError> {
         let (directories, database) = (&self.reach.directories, &self.database);
         let clock = self.reach.clock.as_ref();
         let prekeys = MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
-        let next = self.custody.stopped;
-        Some(self.runtime.block_on(async move {
-            let recovered = match next {
-                None => {
-                    candidate
-                        .activate(directories, database, password, prekeys, clock)
-                        .await?
-                }
-                Some(NextCall::Resume) => {
-                    candidate
-                        .resume(directories, database, password, prekeys, clock)
-                        .await?
-                }
-                Some(NextCall::Finish) => {
-                    let gate = GateResult::PasswordVerified;
-                    return candidate
-                        .finish(directories, database, password, gate, prekeys, clock)
-                        .await;
-                }
-            };
-            Ok(Finish::Recovered(Box::new(recovered)))
-        }))
+        let recovered = match self.custody.stopped {
+            None => {
+                candidate
+                    .activate(directories, database, password, prekeys, clock)
+                    .await?
+            }
+            Some(NextCall::Resume) => {
+                candidate
+                    .resume(directories, database, password, prekeys, clock)
+                    .await?
+            }
+            Some(NextCall::Finish) => {
+                let gate = GateResult::PasswordVerified;
+                return candidate
+                    .finish(directories, database, password, gate, prekeys, clock)
+                    .await;
+            }
+        };
+        Ok(Finish::Recovered(Box::new(recovered)))
     }
 
     /// The account is on this device, listed and published on `node`.

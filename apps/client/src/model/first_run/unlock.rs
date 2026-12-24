@@ -350,6 +350,16 @@ impl Unlock {
         }
     }
 
+    /// `true` while the backend holds an account that the password opened and
+    /// of which something cannot be read.
+    #[must_use]
+    pub(super) const fn holds_an_unread_account(self) -> bool {
+        matches!(
+            self.state,
+            UnlockState::NotRead(_) | UnlockState::ReadingAgain(_)
+        )
+    }
+
     /// `true` once the app holds the open account.
     #[must_use]
     pub const fn is_opened(self) -> bool {

@@ -8,7 +8,9 @@
 //!   and says why; nothing is dropped silently.
 //! - The composer form is rebuilt only after a submit the model took: a message
 //!   that arrives, a page read again, a delivery that changes or a send that
-//!   fails never wipes half-typed text.
+//!   fails never wipes half-typed text. A text that goes back into the field
+//!   (see [`super::full`]) needs a new form too, so it goes there only
+//!   while the field is empty.
 //! - Two refusals protect the person and ask the port for nothing: a verified
 //!   contact whose keys changed (sending is paused), and a history this device
 //!   cannot read (sending is off). A contact held with no card it issued is
@@ -24,8 +26,10 @@ use crate::port::chat::{
 
 /// The composer of the conversation with one contact. It holds no text but
 /// `refill`: what is typed is read at the submit and nowhere before, so a
-/// conversation opens with an empty composer. It takes the next message while
-/// a send runs: the sends queue in the order they were typed.
+/// conversation opens with an empty composer. Before the submit the page says
+/// only whether the field is empty ([`Conversation::filled`]). It takes the
+/// next message while a send runs: the sends queue in the order they were
+/// typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composer {
     /// Where it is.
@@ -54,13 +58,27 @@ pub struct Pending {
     /// the message stored last since: its stored message comes after it.
     pub after: Option<HistoryPosition>,
     /// Whether `after` is known: the conversation had read its newest page
-    /// when it was sent. Else its stored message, when a page brings it, may
-    /// show beside it until the answer of its send.
+    /// when it was sent. Else its stored message is the one the runtime marks,
+    /// and no own message of the chat offers "Try again" until the answer.
     pub known: bool,
     /// For a retry under a message that was not delivered: that message.
     pub source: Option<RowKey>,
     /// Why it was not sent; `None` while it runs.
     pub failed: Option<SendFault>,
+}
+
+impl Pending {
+    /// Whether its send has no answer yet.
+    #[must_use]
+    pub const fn runs(&self) -> bool {
+        self.failed.is_none()
+    }
+
+    /// Whether its send runs and nobody knows where its message is in the chat.
+    #[must_use]
+    pub const fn is_unplaced(&self) -> bool {
+        self.runs() && !self.known
+    }
 }
 
 impl Composer {
@@ -143,6 +161,13 @@ impl Shell {
         self.pending.get(&with).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether a send to `with` runs whose message can be any own one of the
+    /// chat. Then none offers "Try again": it could send the same text twice.
+    #[must_use]
+    pub fn sends_unplaced(&self, with: AccountKey) -> bool {
+        self.pending_of(with).iter().any(Pending::is_unplaced)
+    }
+
     /// Whether a send to the contact of `row` was refused for changed keys while
     /// the contact is not verified. The library refuses that only for a person who
     /// was never accepted: a warning is not enough then.
@@ -194,6 +219,13 @@ impl Shell {
         ticket
     }
 
+    /// Whether the field of the composer of `with` holds something typed, as the
+    /// page said of the form it shows now. A chat that is not open has no field.
+    pub(super) fn field_is_filled(&self, with: AccountKey) -> bool {
+        self.chat()
+            .is_some_and(|chat| chat.with == with && chat.filled == Some(self.composer(with).form))
+    }
+
     /// Lets go of the pending row of `ticket` to `to`, whose message is stored
     /// at `place`, or at a place no page could say; gives the message it was
     /// sent again from. Sends are stored one after the other, so the stored
@@ -231,6 +263,20 @@ pub(super) fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refus
         Gate::Off => return Err(Refusal::Off),
     }
     Ok((chat, shell.composer(chat.with)))
+}
+
+/// The page says whether the field of the composer form drawn for `with` at the
+/// generation `form` is empty. What it says of a form that is gone is dropped.
+/// A dialog over the chat changes nothing: the field behind it keeps its text.
+pub(super) fn field(shell: &Shell, with: AccountKey, form: u32, empty: bool) -> Step {
+    let now = shell.composer(with).form;
+    let mut next = shell.clone();
+    let chat = next
+        .chat_mut()
+        .filter(|chat| chat.with == with && form == now)
+        .ok_or(Refusal::Unexpected)?;
+    chat.filled = (!empty).then_some(form);
+    Ok((next, ShellEffect::None))
 }
 
 /// The composer form drawn for the contact `to`, with the text as typed. A
@@ -285,6 +331,9 @@ pub(super) fn submit(shell: &Shell, to: AccountKey, text: &MessageText) -> Step 
 pub(super) fn retry_pending(shell: &Shell, ticket: SendTicket) -> Step {
     let (chat, _) = writable(shell)?;
     let to = chat.with;
+    if shell.sends_unplaced(to) {
+        return Err(Refusal::Busy);
+    }
     let place = shell
         .pending
         .get(&to)

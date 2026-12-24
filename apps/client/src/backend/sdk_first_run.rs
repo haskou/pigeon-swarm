@@ -14,7 +14,9 @@
 //! is a command to the worker, and its answer comes back through a one-shot
 //! channel that the UI awaits. A command is sent when its call is made, so the
 //! order of the calls is the order of the work. When this type is dropped the
-//! worker ends and drops what it holds, and the drop waits until it has.
+//! worker ends and drops what it holds, and the drop waits until it has. It does
+//! not wait for a node: two signals end the calls to one
+//! (the module `node_calls`).
 //!
 //! After a matched group the confirmed seed moves to the worker, which makes
 //! the profile from it. It holds no text.
@@ -38,17 +40,20 @@ use tokio::sync::oneshot;
 use super::chat::ChatInbox;
 use super::connector::Connector;
 use super::mapping;
+use super::node_calls::{Detached, End, Signal};
 use super::notices::OwnNotices;
 use super::pasted_seed;
 use super::settings::{self, LibraryRefusal, LibrarySettings, LoadError};
 use super::worker::{Command, Outlets, Reach, Worker};
 use crate::model::settings::Settings;
+use crate::port::deletion::{RemainsEnd, RemainsFault};
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupAsked,
     GroupCheck, Leftover, Lookup, LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry,
-    NodeRefusal, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure,
-    ReachedNode, RestoreEnd, RestoreFailure, SavedNode, SeedFault, SeedProblem, SeedSheet,
-    SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, UsernameText,
+    NodeRefusal, NotRemoved, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal,
+    PublishFailure, ReachedNode, RestoreEnd, RestoreFailure, SavedNode, SeedFault, SeedProblem,
+    SeedSheet, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
+    UsernameText,
 };
 use crate::port::notices::{AnswerFault, NoticesBackend, OwnAnswer, OwnChangeId, OwnChanges};
 use crate::port::pasted_seed::PastedCopy;
@@ -137,8 +142,15 @@ pub(super) fn read_settings(
 
 /// The real backend of the first-run flow.
 pub struct SdkFirstRunBackend {
-    /// The way to the account worker. Declared before `worker`: fields drop in
-    /// this order, so the worker loop ends before its handle waits for it.
+    /// Its drop ends the call to a node that the worker waits for, whatever it
+    /// is, and tells the worker to serve nothing more. The two signals are
+    /// declared first: fields drop in this order, so no drop waits for a node.
+    gone: Signal,
+    /// Its drop ends the checks of a node that were asked under it. A step that
+    /// makes them worthless puts a new one in its place.
+    checks: RefCell<Signal>,
+    /// The way to the account worker. Declared before `worker`, so the worker
+    /// loop ends before its handle waits for it.
     commands: Sender<Command>,
     /// The seed that was made and waits for its check.
     pending: RefCell<Option<PendingIdentity>>,
@@ -147,6 +159,8 @@ pub struct SdkFirstRunBackend {
     raise: RefCell<Option<UnboundedReceiver<()>>>,
     /// The notices of the open account, which the worker fills.
     notices: OwnNotices,
+    /// The profile folder, for the list of nodes of its settings file.
+    profile_dir: PathBuf,
     /// What the worker does with a pasted copy of an accepted seed.
     pasted_copy: PastedCopy,
     /// The account worker thread.
@@ -171,7 +185,8 @@ impl Drop for Joined {
 impl SdkFirstRunBackend {
     /// Starts the account worker for the profile in `profile_dir`; the
     /// account goes to the chat runtime of `chat` when the person opens the
-    /// app.
+    /// app. `environment_maker` makes the environment of every profile call,
+    /// as [`super::start_with_environment`] got it.
     ///
     /// # Errors
     /// [`BackendStartError`] when the runtime or the thread cannot start.
@@ -179,6 +194,7 @@ impl SdkFirstRunBackend {
         profile_dir: PathBuf,
         library: LibrarySettings,
         chat: Option<ChatInbox>,
+        environment_maker: fn() -> ProfileEnvironment,
     ) -> Result<Self, BackendStartError> {
         Self::start_all(
             profile_dir,
@@ -187,8 +203,8 @@ impl SdkFirstRunBackend {
                 chat,
                 pasted_seed: pasted_seed::for_this_system(),
             },
-            ProfileEnvironment::for_open,
-            Reach::of_the_product(),
+            environment_maker,
+            Reach::of_the_product,
         )
     }
 
@@ -214,7 +230,7 @@ impl SdkFirstRunBackend {
             defaults_for_no_file()?,
             Outlets::none(),
             environment_maker,
-            Reach::of_the_product(),
+            Reach::of_the_product,
         )
     }
 
@@ -238,10 +254,11 @@ impl SdkFirstRunBackend {
             defaults_for_no_file()?,
             Outlets::none(),
             environment_maker,
-            Reach {
+            |gone| Reach {
                 connector: Connector::new(),
                 directories,
                 clock,
+                gone,
             },
         )
     }
@@ -251,20 +268,29 @@ impl SdkFirstRunBackend {
         library: LibrarySettings,
         outlets: Outlets,
         environment_maker: fn() -> ProfileEnvironment,
-        reach: Reach<D>,
+        reach: impl FnOnce(End) -> Reach<D>,
     ) -> Result<Self, BackendStartError> {
         let pasted_copy = PastedCopy::of(outlets.pasted_seed.as_deref());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(BackendStartError::Runtime)?;
+        let gone = Signal::new();
+        let reach = reach(gone.end());
         let (commands, queue) = mpsc::channel();
         let running = outlets.chat.as_ref().map(ChatInbox::running);
         let notices = OwnNotices::counted_in(running.unwrap_or_default());
         let shared = notices.clone();
+        let folder = profile_dir.clone();
         let worker = std::thread::Builder::new()
             .name(WORKER_THREAD_NAME.to_owned())
             .spawn(move || {
+                // It outlives the worker, which borrows it, so everything the
+                // worker holds is dropped before the runtime ends.
+                let detached = Detached::new(runtime);
+                let Some(runtime) = detached.runtime() else {
+                    return;
+                };
                 Worker::new(
                     runtime,
                     profile_dir,
@@ -278,10 +304,13 @@ impl SdkFirstRunBackend {
             })
             .map_err(BackendStartError::Thread)?;
         Ok(Self {
+            gone,
+            checks: RefCell::new(Signal::new()),
             commands,
             pending: RefCell::new(None),
             raise: RefCell::new(None),
             notices,
+            profile_dir: folder,
             pasted_copy,
             worker: Joined(Some(worker)),
         })
@@ -289,18 +318,25 @@ impl SdkFirstRunBackend {
 
     /// Ends the backend and waits until the account worker is gone: an open
     /// account is closed, the lock of the profile is free and every secret the
-    /// worker held is dropped. It waits for a call that still runs.
+    /// worker held is dropped. It waits for no node: a call to one that still
+    /// runs is dropped, and a command that still waits in the queue is not
+    /// served. It waits for the close of an open account.
     ///
     /// Dropping the backend does the same, in the same order.
     pub fn shut_down(self) {
         let Self {
+            gone,
+            checks,
             commands,
             pending,
             raise,
             notices,
+            profile_dir: _,
             pasted_copy: _,
             worker,
         } = self;
+        drop(gone);
+        drop(checks);
         drop(pending);
         drop(raise);
         drop(notices);
@@ -326,6 +362,13 @@ impl SdkFirstRunBackend {
             }
             answer.await.unwrap_or(lost)
         })
+    }
+
+    /// Ends every check of a node that was asked until now, running or still in
+    /// the queue. It acts at once, so it goes before the command it makes room
+    /// for; a check that is asked later is not touched.
+    fn end_the_checks(&self) {
+        *self.checks.borrow_mut() = Signal::new();
     }
 
     /// Tells the worker something that has no answer. A worker that is gone
@@ -365,8 +408,14 @@ impl NodeBackend for SdkFirstRunBackend {
     ) -> PortFuture<Result<ReachedNode, NodeRefusal>> {
         let entry = typed.clone();
         let kept = kept.cloned();
+        let end = self.checks.borrow().end();
         self.ask(
-            |reply| Command::ReachNode { entry, kept, reply },
+            |reply| Command::ReachNode {
+                entry,
+                kept,
+                end,
+                reply,
+            },
             Err(NodeRefusal::Unreachable),
         )
     }
@@ -377,6 +426,25 @@ impl NodeBackend for SdkFirstRunBackend {
             |reply| Command::SaveNode { node, reply },
             Err(NodeRefusal::NotSaved),
         )
+    }
+
+    // The two calls on the list work on the settings file alone, so they run
+    // here, as the language does: the worker may be in a call that waits for a
+    // node.
+    fn saved_nodes(&self) -> PortFuture<Option<Vec<SavedNode>>> {
+        Box::pin(std::future::ready(node::all_listed(&self.profile_dir)))
+    }
+
+    fn remove_node(
+        &self,
+        node: &SavedNode,
+        account: &SavedNode,
+    ) -> PortFuture<Result<(), NotRemoved>> {
+        Box::pin(std::future::ready(node::remove(
+            &self.profile_dir,
+            node,
+            account,
+        )))
     }
 }
 
@@ -409,6 +477,7 @@ impl NoticesBackend for SdkFirstRunBackend {
 
 impl FirstRunBackend for SdkFirstRunBackend {
     fn profile_start(&self) -> PortFuture<ProfileStart> {
+        self.end_the_checks();
         self.ask(Command::ProfileStart, ProfileStart::Unclassified)
     }
 
@@ -481,6 +550,13 @@ impl FirstRunBackend for SdkFirstRunBackend {
 
     fn remove_unfinished(&self) -> PortFuture<Result<(), Leftover>> {
         self.ask(Command::RemoveUnfinished, Err(Leftover::NotRead))
+    }
+
+    fn delete_remains(&self) -> PortFuture<Result<(), RemainsFault>> {
+        self.ask(
+            Command::DeleteRemains,
+            Err(RemainsFault::Ended(RemainsEnd::NotFinished)),
+        )
     }
 
     fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>> {
@@ -572,6 +648,7 @@ impl FirstRunBackend for SdkFirstRunBackend {
     }
 
     fn close_unlocked(&self) -> PortFuture<()> {
+        self.end_the_checks();
         self.ask(Command::CloseUnlocked, ())
     }
 

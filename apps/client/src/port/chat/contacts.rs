@@ -2,7 +2,7 @@
 //! The calls on the contacts.
 
 use super::{
-    AccountKey, AddFault, Added, AliasFault, CardFound, ChatPage, ContactPage, ContactsCursor,
+    AccountKey, AddAnswer, AddFault, AliasFault, CardFound, ChatPage, ContactPage, ContactsCursor,
     DeleteFault, FindFault, Found, ListFault, LocalNameText, NumberFault, PasteFault, PastedCard,
     PortFuture, SafetyNumber, SearchText, Trust, TypedNumber,
 };
@@ -44,15 +44,17 @@ pub trait ContactsPort {
     /// the contact is stored. The runtime then confirms its senders and asks for
     /// its profile, and says with
     /// [`ChatEvent::ContactsChanged`](super::ChatEvent::ContactsChanged) that
-    /// the list is to be read again.
-    fn add_found(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>>;
+    /// the list is to be read again. When the library fails, the contact can be
+    /// stored all the same: the runtime looks in the contact list first, and
+    /// [`AddAnswer::Kept`] or [`AddFault::NotKnown`] says so.
+    fn add_found(&self, account: AccountKey) -> PortFuture<Result<AddAnswer, AddFault>>;
 
     /// Reads the pasted text as a contact card. Stores nothing; the runtime
     /// keeps the card for [`ContactsPort::add_card`].
     fn read_card(&self, pasted: &PastedCard) -> PortFuture<Result<CardFound, PasteFault>>;
 
     /// Adds the account `account` of the last card read as a contact.
-    fn add_card(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>>;
+    fn add_card(&self, account: AccountKey) -> PortFuture<Result<AddAnswer, AddFault>>;
 
     /// The safety number of the own account and the contact `account`.
     fn safety_number(&self, account: AccountKey) -> PortFuture<Result<SafetyNumber, NumberFault>>;

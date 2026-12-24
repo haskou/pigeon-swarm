@@ -20,6 +20,7 @@ use crate::port::first_run::{
 mod check;
 mod device_state;
 mod finishing;
+mod folder;
 mod names;
 mod new_folder;
 mod node;
@@ -41,12 +42,15 @@ const OTHER_NODE: &str = "/ip4/127.0.0.1/tcp/2/p2p/other-node-of-a-test";
 const NUMBER: &str = "1111 2222 3333 4444";
 
 /// Every answer of the start check.
-const PROFILE_STARTS: [ProfileStart; 6] = [
+const PROFILE_STARTS: [ProfileStart; 9] = [
     ProfileStart::Fresh,
     ProfileStart::ProfileExists { tier: None },
     ProfileStart::ProfileExists {
         tier: Some(Tier::SystemLogin),
     },
+    ProfileStart::KeyFileAlone,
+    ProfileStart::UnusableKeyFile,
+    ProfileStart::DatabaseAlone,
     ProfileStart::TargetRefused,
     ProfileStart::FolderMissing,
     ProfileStart::Unclassified,
@@ -120,7 +124,8 @@ const PUBLISH_FAULTS: [PublishFault; 7] = [
     PublishFault::Unclassified,
 ];
 
-/// Every fault of the open.
+/// Every fault of the open that a screen shows: [`SessionFault::PasswordGone`]
+/// leads to the unlock gate.
 const SESSION_FAULTS: [SessionFault; 2] =
     [SessionFault::KeyStoreTemporary, SessionFault::Unclassified];
 

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The stored chats of a removed device, for reading only: the line about the
-//! removal over every page, the contacts, and the messages of the open chat.
+//! removal over every page, the chats, and the messages of the open one.
 //!
 //! The rows, the head and the messages are those of the shell. In the place of
 //! the composer a line says that nothing can be sent: it is text, not a field
 //! that is off. Text of a person is drawn by the parts of the shell only.
+
+use std::time::SystemTime;
 
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::LocalOffset;
@@ -21,14 +23,15 @@ use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
 use crate::model::removed::{Pane, Removed};
 use crate::model::shell::strings::chat::history_fault;
-use crate::model::shell::strings::{PREVIEWS, unreadable};
-use crate::model::shell::{Contacts, Conversation};
+use crate::model::shell::strings::unreadable;
+use crate::model::shell::{Column, Conversation};
 use crate::port::chat::{AccountKey, ContactLine, Me, StoredRequests};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::first_run::NoticeBox;
 use crate::screens::notices::NoticeControl;
+use crate::screens::shell::OffsetHandle;
 use crate::screens::shell::conversation::{ChatHead, Messages, Shown, shown_of};
 use crate::screens::shell::handlers::row_form;
-use crate::screens::shell::side::{name_or_you, own_name};
+use crate::screens::shell::side::{day_of, last_of, name_or_you, own_name};
 use crate::screens::shell::stream::ChatStream;
 use crate::text::UserText;
 use crate::text::common::words as common;
@@ -68,10 +71,11 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Elemen
                     div { class: "rail-home selected rail-mark", Logo {} }
                 }
                 ReadSide {
-                    contacts: state.contacts.clone(),
+                    column: state.column(),
                     me: state.me.clone(),
                     requests: state.requests,
                     open,
+                    today: day_of(offsets, SystemTime::now()),
                 }
                 main { class: "shell-main flush", {pane} }
             }
@@ -110,44 +114,50 @@ fn RemovedBar() -> Element {
     }
 }
 
-/// The side column: the contacts with a chat, whether message requests are
-/// stored, and the person with the lock. `open` is the contact of the open
-/// chat.
+/// The side column: the stored chats with their last message and its time, then
+/// the contacts with no message, whether message requests are stored, and the
+/// person with the lock. `open` is the contact of the open chat, and `today` the
+/// local day of now.
 #[component]
 fn ReadSide(
-    contacts: Contacts,
+    column: Column,
     me: Option<Me>,
     requests: StoredRequests,
     open: Option<AccountKey>,
+    today: Option<u64>,
 ) -> Element {
     let reader = use_context::<Reader>();
     let words = texts();
     let name = own_name(me.as_ref());
     let colour = me.as_ref().map(|me| UserColour::of(me.account.bytes()));
-    let rows = contacts.rows.clone();
+    let offsets = use_context::<OffsetHandle>().0;
+    let rows = column.rows.into_iter().map(|row| {
+        let last = row
+            .last
+            .as_ref()
+            .map(|last| last_of(last, &words, &*offsets, today));
+        (row.contact, last)
+    });
     rsx! {
         aside { class: "side",
             div { class: "side-head read-head",
                 h2 { class: "side-title", "{words.plain(side::DIRECT_MESSAGES)}" }
             }
             div { class: "side-list",
-                if !rows.is_empty() {
-                    // Not built yet: the last message and time of each row.
-                    Unbuilt { part: PREVIEWS }
-                }
-                for (place, row) in rows.into_iter().enumerate() {
+                for (place, (row, last)) in rows.enumerate() {
                     ChatRow {
                         key: "{place}",
                         form: row_form(place),
                         name: UserText::new(row.name.text().to_owned()),
                         open: open == Some(row.account),
                         colour: UserColour::of(row.account.bytes()),
+                        last,
                         onsubmit: move |()| reader.press(RemovedControl::Chat(row.account)),
                     }
                 }
-                if contacts.loading && contacts.more.is_some() {
+                if column.loading {
                     p { class: "side-more", "{words.plain(side::LOADING_MORE_CONTACTS)}" }
-                } else if contacts.more.is_some() {
+                } else if column.more {
                     div { class: "side-more",
                         Button {
                             kind: ButtonKind::Link,
@@ -157,10 +167,13 @@ fn ReadSide(
                         Fixed { control: RemovedControl::More }
                     }
                 }
-                if contacts.unreadable > 0 {
-                    p { class: "side-unreadable", "{words.words(side::UNREADABLE, &unreadable(contacts.unreadable))}" }
+                if column.unreadable > 0 {
+                    p { class: "side-unreadable", "{words.words(side::UNREADABLE, &unreadable(column.unreadable))}" }
                 }
-                if contacts.fault.is_some() {
+                if column.chats_fault.is_some() {
+                    p { class: "side-fault", role: "note", "{words.plain(side::CHATS_FAULT)}" }
+                }
+                if column.contacts_fault.is_some() {
                     p { class: "side-fault", role: "note", "{words.plain(side::CONTACTS_FAULT)}" }
                 }
             }

@@ -362,7 +362,7 @@ fn RemoveDialog(waiting: bool) -> Element {
 /// Ends the wait of the answer that removes. It is gone with its question, so
 /// a question that is asked again waits as long again.
 #[component]
-fn QuestionWait() -> Element {
+pub(super) fn QuestionWait() -> Element {
     let backend = use_context::<BackendHandle>().0;
     let flow = use_context::<Flow>();
     use_hook(move || {

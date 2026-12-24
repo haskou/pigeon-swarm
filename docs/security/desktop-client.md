@@ -522,6 +522,18 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     chat at such a time is in the history, but it is no longer counted as new, also after a lock or a restart. No
     scroll listener exists.
 
+    A second empty element of the same file, the empty mark, stands after the message field of a chat. The style
+    sheet draws it only while the field is empty, so the same event says one yes or no: the field is empty, or it is
+    not known to be. The event comes when a form is drawn and when the mark comes into the window or leaves it, not at
+    each key. It carries what the event of the end mark carries: nothing of the text, not its length, no key and no
+    field. So before Send the model knows of a typed text only that there is one. It keeps that with the open chat, for
+    the form it was said of, and drops it with the chat and with the lock. It is never stored, logged or sent, and no
+    other field has such a mark. Its one use: a message refused because the history is full goes back into the field
+    only while the field is not known to hold a text; else it stays in the chat as not sent, so what the person typed
+    since is not replaced. A damaged event counts as not empty. A missing one leaves the last answer standing, and a
+    new form counts as empty: a text typed there can then be replaced. Seen on WebKitGTK 2.54.4: one event at the
+    first key, none at the next keys, one when the field was empty again. Not yet seen on WKWebView.
+
     **Why:** every crossing leaves copies of the secret in buffers that are not wiped (section 5.1), and each piece
     can reach the request dump of rule 33.
 
@@ -655,9 +667,10 @@ folder without one.
     the same name and port, and is refused (the file stays as it is) when the list would hold more than four; no
     address is dropped to make room. A rewrite keeps every value and drops the comments. The bytes go to an exclusive
     owner-only temporary `settings.toml.tmp-<n>` beside the file, are synced, renamed over the file, and the folder is
-    synced, so a crash leaves the old file or the new one (and an unread temporary). No lock binds the write: the file
-    holds no key material, the rename is atomic, a lost update between two writers is harmless, and a second instance
-    cannot reach the settings (the client lock stops it at the start, rule 23).
+    synced, so a crash leaves the old file or the new one (and an unread temporary). One writer at a time
+    reads the file, changes its key and renames the new file into place, so of a language and a node saved at once
+    neither is lost. That holds inside the app; no lock binds the file itself: it holds no key material, the rename is
+    atomic, and a second instance cannot reach the settings (the client lock stops it at the start, rule 23).
 
     **The node of the account lives in the encrypted profile.** An unlock reads it there and nowhere else. The node
     list of this file is a start value for an account with no stored node, and a list of known nodes: it chooses no
@@ -687,6 +700,12 @@ folder without one.
     typed that id in a long address, never as the saved one. R4: ids are compared as peer id values, never as the short text a person reads. The page draws the whole id
     (groups of four, monospace) wherever two ids are compared and the last five characters in the list.
 
+    **The removal of a saved node.** A saved node that is not the node of the account can be removed on the Nodes
+    page, after a question; the next start does not check it. The node of the account is read from the profile at the
+    moment of the removal, and while it is not known nothing can be removed. The file keeps at least one address: when
+    the last other node goes, the address that the profile holds, id included, takes its place. A fifth address is
+    refused, nothing is dropped, and the page says that four are saved.
+
     **The banner (built).** While another node answers at the address of the node the runtime reads its inbox on,
     every screen of the shell shows a notice with the saved name and port and a button to the Nodes page, which that
     page itself does not draw. Two calls feed it, the opening of the inbox and each read of it: both dial that one
@@ -696,6 +715,14 @@ folder without one.
     Nodes page) and when the person saves another node; a report of a node that is not the one saved last is refused.
     A save whose page was left before its answer is learned when the Nodes page opens again. The runtime stays on its
     first node until the next unlock, so a node saved meanwhile is watched from then on.
+
+    **The saved nodes at the unlock screen.** The first unlock screen of a run checks each node of the file once, at
+    most four, before any password: a name lookup and one handshake with a fresh key that names no account, no
+    request, one time limit. So the owner of every listed node, also of one that the person no longer uses, and the
+    name service learn when the app starts and from which address. Whoever can write the file chooses those names,
+    loopback and the local network included. The list says only whether a node answers, and with the ID of the file
+    or another one: the file is plain text, so a match is no proof that the person chose the node. The result moves
+    no pin, writes nothing and chooses no node.
 
     **Why:** whoever can edit the file could change the unlock budget, put a node of their own in the field of an
     account with no stored node, or make the client refuse a good node; and a pin that any path could replace would
@@ -730,7 +757,20 @@ folder without one.
     (`apps/client/tests/chat_backend.rs`, with a real node),
     `an_id_the_file_lists_can_refuse_a_node_and_never_makes_it_the_saved_one` and
     `a_file_with_another_id_at_the_name_of_the_saved_node_changes_nothing`
-    (`apps/client/src/backend/sdk_first_run/node/tests.rs`), and
+    (`apps/client/src/backend/sdk_first_run/node/tests.rs`); for the removal,
+    `the_node_of_the_account_is_not_removed_whatever_the_file_lists_first`,
+    `a_node_is_saved_in_a_full_list_after_one_removal` (the same file),
+    `the_last_other_node_gives_its_place_to_the_node_of_the_account`,
+    `a_file_with_the_same_name_and_another_id_loses_only_the_row_that_was_pressed`
+    (`apps/client/src/backend/settings/tests.rs`), `a_switch_before_the_removal_writes_the_new_node`
+    (`apps/client/src/shell_driver/tests.rs`),
+    `while_the_node_of_the_account_is_not_known_no_node_can_be_removed`
+    (`apps/client/src/model/shell/tests/saved_nodes.rs`) and
+    `after_a_removal_no_later_start_dials_the_node_and_each_other_one_is_dialled_once`
+    (`apps/client/src/backend/saved_nodes/tests.rs`); for the full list,
+    `a_full_list_has_its_own_text_wherever_a_node_is_saved_and_a_failed_write_names_the_folder`
+    (`apps/client/src/screens/first_run/tests/wiring.rs`); for the two writers, `of_two_saves_at_once_none_is_lost`
+    (`apps/client/src/backend/settings/tests.rs`); and
     `with_no_node_kept_the_first_listed_one_is_in_the_field_and_is_used_only_after_two_presses`
     (`apps/client/src/model/first_run/tests/unlock.rs`).
 
@@ -887,8 +927,9 @@ With account data there, or when the folder cannot be read, the screen names no 
 the app with a new folder and to keep this one. The client writes nothing there. The restored account is a new device;
 the old one stays on the account until it is revoked. A restore that stopped in this folder is finished in it
 (rule 23d); where it may never end, the same screen is the second way on. What an unfinished setup left is no account:
-the restore takes its place, as a new account does, once an unlock or a restore in this run said what it is. What
-happened to a seed in this run never decides it: another program may have made an account in the folder since.
+the restore takes its place, as a new account does. Only the folder says so, each time it is read (rule 23f): a folder
+that reads as an account takes no restore, also when an unlock or a restore in this run found such a leftover there.
+What happened to a seed in this run never decides it: another program may have made an account in the folder since.
 
 The start line on that screen is a constant with an example path. It never holds a path of this computer, so no name of
 a folder can become part of a command.
@@ -950,9 +991,9 @@ can leave no notice. The saved node (rule 19) is read only when the list says th
 
 - **Removed:** the account goes to the chat runtime with no node, also when the profile keeps one. Every call that
   asks a node takes it from there, so none runs: no node step, inbox, re-check of the own list (rule 34), rotation
-  (rule 35), renewal, retry or linking. The screens hold the runtime as `StoredChats`, which can read the profile and
-  lock it and has no other call. They show the stored contacts and messages, and no composer, request, contact,
-  username or linking action.
+  (rule 35), renewal, retry or linking. The screens hold the runtime as `StoredChats`, which can read the profile, lock
+  it and delete it (rule 23e) and has no other call. They show the stored chats, each with its last message and its
+  time, the contacts and the messages, and no composer, request, contact, username or linking action.
 - **Not read:** the list gives an error, or does not name this device. The account goes nowhere. The screen offers to
   read the state again or to lock.
 
@@ -960,9 +1001,10 @@ No text says who removed the device, whether messages were read, or that the acc
 know. When message requests are stored, or cannot be counted, a line says that they may be on this device and are not
 shown. An own message shows where it is, as the profile has it. One that a node took shows as sent. One that was
 never sealed shows as not delivered. One that was queued shows that it is not known whether it arrived, because a node
-may have taken it. One that was kept for some places only shows that it may not have arrived in every place, with no
-word about sending it again. No message offers a second send. An app that is open when the removal
-arrives locks; rule 34b says which calls the lock waits for.
+may have taken it, and so does one that the profile still has as waiting or paused. One that was kept for some places
+only shows that it may not have arrived in every place, with no word about sending it again. No message offers a second
+send. An app that is open when the removal arrives locks once it has read it; rule 34b says which calls that read waits
+for.
 
 **Why:** a removed device that starts tells its node when it is used, and a state that opens as normal when it cannot
 be read hides a removal.
@@ -973,7 +1015,8 @@ socket of the node of the account, and `only_a_removed_device_opens_for_reading`
 (`no_control_calls_anything_but_a_read_of_the_profile_and_the_lock`); and, for the texts in both languages,
 `no_text_of_a_removed_device_says_who_removed_it_or_what_was_read`.
 
-23c. **The client asks for the removal of an account in one case: it was never signed, and the person confirmed it.**
+23c. **At the start, the client asks for the removal of an account in one case: it was never signed, and the person
+confirmed it.**
 The screen of rule 23a for an account that was never signed offers "Make a new account". A question comes first. "Keep
 it" has the focus; Escape, the close button and the backdrop keep too. The other answer does nothing in the first 700
 ms: its button can lie where the one that asked was, and the second press of a double click would reach it. Only that
@@ -982,14 +1025,15 @@ no path, closes nothing before the call and touches no file of the profile itsel
 was never signed and that the profile holds no record but those a creation writes, under the lock it holds since the
 open, and refuses every other profile with no file changed
 ([ADR 0014 section 2.9.1](../adr/0014-identity-record-transport.md#291-values-and-rules),
-[ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)). No other screen, no start and no
-failed unlock removes an account.
+[ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)). The other cases are the
+open account of a removed device (rule 23e) and what a deletion that stopped left (rule 23f). No other screen and no
+failed unlock removes an account, and no start removes anything by itself.
 
 After the call the client reads the folder (`Profile::stored_in`) and says what is there. It never tells it from the
 kind of the error. An account that is still there is opened with its password again. A folder that is empty after a
 removal that did not end is told as an entry that may be left in the key store: the removal may not have reached it.
 Where nothing is in the way, the first run goes on at the node step in the same folder. A key file with no database is
-said and left as it is: the client does not finish that removal. Not built yet: finishing a removal that stopped.
+said and left as it is on that screen; the next start asks about it (rule 23f).
 
 "Never signed" is what this device knows. An older copy of the folder of an account that exists reads the same. So the
 screen, the question and the screen that says what a removal left tell the person to keep the seed. No text says that
@@ -1061,6 +1105,71 @@ throws the seed away.
 `an_account_that_came_into_the_folder_is_not_opened_by_a_restore`. With a node:
 `an_account_is_restored_from_its_seed_in_a_new_folder_and_receives_a_message` (`apps/client/tests/chat_backend.rs`).
 
+23e. **The app asks for the removal of an open account in one case: this device was removed from the account, and the
+person gave the password.** Only the screen that says that the device was removed offers it, never a chat, the shell or
+the unlock. A question comes first. "Keep it" is its first answer and has the focus; Escape, the close button and the
+backdrop keep too. No button takes a press in the first 700 ms, so the second press of a double click answers nothing.
+The answer that deletes needs a typed password, and Enter in that field does nothing. The question is a new one at
+each try, so no typed text stays in its field and "Keep it" has the focus again.
+
+The password goes to the runtime beside its one effect, and in no event, state or context value. The runtime refuses
+an account that has a node, so the account of a device that was not removed is never deleted. It then calls
+`Handle::delete_this_device_profile`, which confirms the password with the profile open, closes the session and removes
+the files under the lock it holds. The client passes no path and touches no file. No lock and no quit comes between the
+password and the last file.
+
+"Nothing was deleted" is said only after an answer that the library gives before the first file goes: the password was
+not confirmed, the account is still being sent to another device, or the first call was refused. A lost answer and an
+error that the client does not know say that the deletion did not finish. After a refusal of the password the account
+stays open; after every other answer the runtime and the model hold nothing of it.
+
+When the key of this device is gone no password can be confirmed. The question then has no field and no button that
+deletes. It names the profile folder, as the app found it at the start, and says what to do by hand. A path that the
+page would draw as another one is not shown, and then there is no such advice. No control opens, copies or deletes the
+folder. A deletion that stopped half way is finished at the next start (rule 23f).
+
+**Why:** the one who holds an unlocked window is not always the owner of the account, and a deletion cannot be undone.
+
+**Held by:** the model tests of `apps/client/src/model/removed/tests/deletion.rs`, the screen tests of
+`apps/client/src/screens/removed/tests/deletion.rs`, `backend/chat/deletion.rs`
+(`an_answer_that_was_lost_or_is_not_known_never_says_that_nothing_was_deleted`), and in
+`apps/client/tests/sdk_backend.rs` `a_removed_device_deletes_its_profile_behind_its_password_only` and
+`a_device_of_the_account_is_never_deleted_by_the_app`. That Enter deletes nothing depends on the engine. It was tried
+with real keys in the window on Linux (WebKitGTK), and not on macOS or Windows.
+
+23f. **A start says what the folder holds before it offers anything, and deletes only a key file with no messages file,
+after a question.** The app reads the folder with `Profile::stored_in` at the start and again at "Create a new account".
+Where that finds nothing, it also asks `Profile::check_new_in` with an empty password, which ends before any key store:
+a messages file with no key file reads as nothing, and only this check names it. What was typed, or what an earlier
+unlock found, decides nothing at these two looks, nor at the look before a restore (rule 22b).
+
+- **A key file with no messages file:** a deletion stopped, or somebody took the messages file away. The page asks.
+  "Keep it" is its first answer and has the focus, and closes the app at the next press with no file changed. No button
+  that deletes takes a press in the first 700 ms. No password is asked, because there is no messages file to check one
+  against. The other answer calls `Profile::remove_key_file_alone_in`, which looks under the lock of the profile,
+  removes nothing when a messages file is there, and never removes a messages file.
+- **A messages file with no key file:** no key opens it, so the app offers a new profile folder and no deletion, and
+  says to put the key file back when there is a copy.
+- **A key file that cannot be used, or a folder that cannot be read:** the app says so. It offers a new profile folder,
+  never a new account in this one and never a deletion, because it does not know what is there.
+
+The end of the deletion never says that nothing was deleted: a part was gone before the question. It speaks of what was
+left in this folder and of the key file, never of the messages: the messages file may only have been moved. An entry or
+a file that stays is named, here and after a deletion on the open account, and only "Continue" is offered: another try
+would only read the folder.
+
+**Why:** a start that took any of these folders for an empty one would offer an account that the library then refuses,
+or would hide that an account was there. A deletion with no question could take the last copy of a key file whose
+messages file can still come back.
+
+**Held by:** the model tests of `apps/client/src/model/first_run/tests/folder.rs`, the screen tests of
+`apps/client/src/screens/first_run/tests/folder.rs`, the mapping tests of `apps/client/src/backend/mapping/tests.rs`,
+and in `apps/client/tests/sdk_backend.rs`
+`a_key_file_alone_is_asked_about_and_goes_only_by_the_call_that_deletes_it`,
+`a_database_there_is_never_deleted`,
+`a_database_that_comes_back_during_the_deletion_keeps_its_bytes` and
+`a_database_with_no_key_file_is_named_before_a_new_account_and_no_file_changes`.
+
 24. **Two profiles share the key store of the operating system and never touch each other's items.** At tier T1
     both profiles use the same store, and each item name carries one of its store marks
     ([ADR 0008 section 2.7](../adr/0008-keystore-second-factor.md#27-the-factor-port), "Prepare and the store
@@ -1086,25 +1195,60 @@ throws the seed away.
 
 ### 2.6 What the app leaves on disk
 
-25. **The webview keeps nothing on disk.** The webview runs with the non-persistent data store (`with_incognito`
-    of `wry`, which selects `WKWebsiteDataStore::nonPersistentDataStore` on macOS). The client uses no
+25. **The webview keeps nothing of the page on disk.** The webview runs with the non-persistent data store
+    (`with_incognito` of `wry`, which selects `WKWebsiteDataStore::nonPersistentDataStore` on macOS). The client uses no
     `localStorage`, `sessionStorage`, IndexedDB, cookie, Cache API or service worker, and never calls
-    `Config::with_data_directory`. A session changes files in the profile directory and nowhere else.
-    Built in the copy: every webview starts from `locked_attributes` (`src/webview.rs`), which is incognito in
-    every profile. Measured on macOS with a fresh bundle id launched through LaunchServices: no folder under
-    `~/Library/WebKit`, `~/Library/Caches` or `~/Library/HTTPStorages` after the run.
+    `Config::with_data_directory`.
+    What the app itself writes goes into the profile directory, with one exception: at tier T1 a profile also has an
+    item in the key store of the system (rule 24), on macOS in `~/Library/Keychains/login.keychain-db`. On macOS the
+    system and the helper processes of WebKit add files and folders of their own. This list names all that are
+    allowed; any other new or changed file or folder of the app is a failure. `<id>` is the bundle id of the app
+    (`CFBundleIdentifier` in its `Info.plist`):
+
+    - `~/Library/WebKit/<id>/ContentRuleLists/`: one file,
+      `ContentRuleList-com.apple.WebPrivacy.DefaultContentRuleList`, the list of known trackers that WebKit takes from
+      macOS, also for a non-persistent webview.
+    - `~/Library/Preferences/<id>.plist`: the key `com.apple.WebPrivacy.DefaultContentRuleListVersion`, and the
+      language when the person chose one for this app in the settings of macOS.
+    - The temporary directory of the user: `<id>.savedState` (rule 26) and one folder for each helper process,
+      `com.apple.WebKit.<process>+<id>`. All are empty after the quit. macOS 27.3 protects the folders of the helper
+      processes (System Integrity Protection) and refused to delete them for the user; what runs as the user, the app
+      included, cannot delete them either.
+    - The cache directory of the user: `<id>` and `com.apple.WebKit.<process>+<id>`. The only files are `functions.*`
+      and `libraries.*` in a folder `com.apple.metal`: the graphics functions that macOS compiled for the app.
+
+    No way is known by which a text or a picture of the page gets into one of them: by the public source of WebKit the
+    tracker list takes nothing from the page, and the graphics cache keeps compiled programs, and the page brings none
+    of its own (no canvas, no WebGL). Nobody read the files, and Apple does not document their form. These files and
+    folders show that the app was started in this account of the Mac, and they stay when the profile is deleted
+    ([threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database)). The protected
+    folders stay also when the app itself is deleted. Whether macOS removes them later was not looked at.
+    Built in the copy: every webview starts from `locked_attributes` (`src/webview.rs`), which is incognito in every
+    profile. Measured: see the rows of rule 25 in the [webview checks](desktop-client-webview-checks.md). Not
+    measured: a session with an account, and any session on Linux. Not known: whether the graphics cache depends on
+    the text of the page. The one comparison, on macOS 27.3, gave no answer.
 
     **Why:** a persistent store would write page data, and possibly rendered secrets, outside the encrypted profile
     ([threat model section 2.2](threat-model.md#22-a-thief-with-the-disk-or-a-copy-of-the-database)).
 
     **Held by:** a wiring test that the webview is built non-persistent (built: the `locked_attributes` tests of
-    `src/webview.rs`); a guard rule that bans
-    `Config::with_data_directory` in `apps/client/clippy.toml`; a release-binary test on the packaged app. It runs
-    a session with a planted seed on screen and planted message text and ends with a real quit. It compares the
-    files before and after in the user's home, in the per-user cache and temporary directories (the ones
-    `getconf DARWIN_USER_CACHE_DIR` and `getconf DARWIN_USER_TEMP_DIR` name on macOS, which are outside the home
-    directory and where the helper processes of the webview can write) and in the directory of the user's crash
-    reports. Changes are in the profile directory only, and no new or changed file holds a planted string.
+    `src/webview.rs`); a guard rule that bans `Config::with_data_directory` in `apps/client/clippy.toml`; and a
+    release-binary test on the packaged app, which has not run yet (open decision 21). The test runs a session with a
+    planted seed on screen and planted message text and ends with a real quit. It compares the files before and after
+    in the user's home, in the per-user cache and temporary directories (the ones `getconf DARWIN_USER_CACHE_DIR` and
+    `getconf DARWIN_USER_TEMP_DIR` name on macOS, which are outside the home directory and where the helper processes
+    of the webview can write) and in the directory of the user's crash reports.
+    Changes are in the profile directory, at tier T1 in the file of the key store, and in the places of the list above
+    only, each by its full path and with what the list says of it (one file, only those keys, empty, only those file
+    names); any other new or changed file or folder of the app fails. No new or changed file, those of the list
+    included, holds a planted string, as UTF-8 or UTF-16, and the same search finds a planted control. That search
+    does not see a text inside a compressed or compiled file. So nothing holds this rule for the graphics cache today.
+    A comparison on each new macOS version can: one page is drawn with two made-up texts of the same length, each in
+    several fresh starts, and a program compares the files block by block and shows no content. It fails when a block
+    is the same in every start with one text, the same in every start with the other, and different between the two. A
+    block that differs between starts with the same text says nothing, and the checks page then says "not known". A
+    result holds for the page that was drawn and for no other. The first comparison looked at whole files only, and
+    all of them differed.
 
 26. **The window is not restorable and the client keeps no saved window state.** On macOS AppKit can keep
     restoration data for the windows of an app, outside the app's own files. `tao` 0.34.8 never switches restoration
@@ -1115,17 +1259,20 @@ throws the seed away.
     (`src/webview.rs`, held by `the_macos_window_is_not_restorable`), and `ApplePersistenceIgnoreState` pinned in
     the argument domain at start (`src/input_defaults.rs`). Measured on the bundled harness: `isRestorable` true
     before, false after; no `Saved Application State` folder written in either run, also with
-    `NSQuitAlwaysKeepsWindows` stored as true. The pin keeps AppKit from reading or writing its persistent state of
-    the app; after a crash, launches without it stopped before the page in four runs and went through in one, and
-    launches with it went through (cause of the stop not established). Not measured: app-switcher snapshots (macOS
-    keeps none on disk as far as read). SEC-35 of the
+    `NSQuitAlwaysKeepsWindows` stored as true.
+    The pin keeps AppKit from reading or changing the state in `Saved Application State`; new state goes to
+    `<id>.savedState` in the temporary directory of the user (`<id>` as in rule 25), and what keeps the window out of
+    it is `setRestorable: NO`. On macOS 27.3 that folder was empty after a start with no account. After a crash,
+    launches without the pin stopped before the page in four runs and went through in one, and launches with the pin
+    went through (cause of the stop not established). Not measured: app-switcher snapshots (macOS keeps none on disk
+    as far as read). SEC-35 of the
     [client design notes](../../design/client/nest/NOTES.md#1-security-relevant-ui-claims) asks to block
     app-switcher snapshots as well as screen capture.
 
     **Why:** saved window state is a file outside the encrypted profile that may hold what the window showed.
 
-    **Held by:** the release-binary test of rule 25: after the quit, the saved application state of the packaged app
-    holds no window data.
+    **Held by:** the release-binary test of rule 25, which has not run yet: after the quit, the packaged app has no
+    folder in `Saved Application State`, and its folder in the temporary directory of the user is empty or not there.
 
 ### 2.7 Text fields
 
@@ -1259,25 +1406,46 @@ throws the seed away.
     A lock closes the profile in the same way, and the account leaves the screen first. At the press the window drops
     every contact, message, draft, card and name, and shows only that the app is locking (and the notice of a
     development build), with nothing to press; an answer or a message that comes later is not shown and not kept by
-    the window. The keys leave memory when the account is closed, not at the press: the close can still wait for a
-    running request to a node. Until it is done this page never says that the app is locked. The unlock screen then
-    says when a message that was put back in the box or refused was dropped, and when it is not known whether a message
-    was sent. A text that was only typed in the box goes with the page, and nothing says so. The gate of a device whose
+    the window. Until the account is closed this page never says that the app is locked. The unlock screen then says
+    when a message that was put back in the box or refused was dropped, and when it is not known whether a message was
+    sent. A text that was only typed in the box goes with the page, and nothing says so. The gate of a device whose
     state cannot be read (rule 23b) asks for the password again at the press: no request to a node runs there.
 
-    **What a lock and a quit still wait for.** The account library runs one call at a time, and the close comes after
-    the call that runs. A read of the inbox, a search and a fetch of a profile are dropped at once. Every other call
-    that asks a node runs to its end, among them an add, the confirm of a contact, a send, a retry of a message that
-    waits, an accept and a change of the own profile or username. Each connection and each request may take 30 seconds.
-    An add asks the nodes of a card at the same time: up to 90 seconds. The confirm asks up to three of them one after
-    another: up to 210 seconds. A send, a retry or an accept can take 280 seconds, and more for each device of the
-    contact when a node is slow, so it has no fixed limit. During that time the keys are in memory. Whoever runs a node
-    of a contact can make that time long.
+    **A message that still waits in the app.** A quit does not keep a message that still waits in the app. It waits
+    there while a read of the inbox, the confirm of another contact or another send runs, and a node that does not
+    answer makes that longer. The chat shows such a message as being sent. When the app closes then, the message is in
+    no history, and the next start does not say so. After a lock the unlock screen says that a message may not have been
+    sent.
+
+    **What a lock and a quit wait for.** Lock and quit wait for no node. The screen of the account goes when Lock is
+    pressed. The keys leave memory when the account is closed, at most 5 seconds later; until then the window says that
+    it is locking. A contact that was being added is not added, unless one of its nodes had answered by then. A message
+    that the account library already took for a contact is kept and goes after the next unlock, unless every node it can
+    go to had refused it for good. A message still waiting its turn in the window is not kept: after a lock the app says
+    that it may not have been sent, after a quit nothing can say it. A username that was being changed may be withdrawn
+    with no new one published; the username page shows it, and the person publishes the new name. The bound of 5 seconds
+    is the one of the account library. It is measured and no timer: work on this device that has started is not cut at 5
+    seconds, and [ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread),
+    "The lock bound, measured", gives the figures and what they leave out.
+
+    The account worker of the first run does not wait for the answer of a node. When the app quits, it drops the node
+    call that runs and starts no queued one, then closes the account. An account whose publication was cut is found by
+    the next unlock as it is after a crash: never published, or not confirmed and ready to be sent again. A restore that
+    was cut is found by the next unlock as a restore that stopped (rule 23d). A lookup of an account that was cut wrote
+    nothing. The typed seed and the password go with the call that was cut. The derivation of a key from the password is
+    not cut: a quit waits until it ends. "Back" on the node step of an unlocked account, and the start of the unlock
+    screen after a lock, end a node check that still runs. A name lookup that the system does not end may outlive the
+    account; it holds the name of the node and no secret.
 
     An add and an accept answer as soon as the contact is stored. The confirm (of an add) and the fetch of the profile
     come after the answer (`apps/client/src/backend/chat/adding.rs`, `requests.rs`), and the list of contacts is read
-    again when they ended. Until then every other step that needs the library, such as opening a chat, reading the list
-    or a second add, waits for the call that runs: up to 210 seconds for the confirm and up to 180 seconds for the
+    again when they ended. An add that failed with a store or a crypto error may have stored the contact, so the client
+    reads the contact list before it says anything. A contact that is listed was added: its chat opens, and the confirm
+    and the fetch follow. One that is not listed gets the text of the error. When the list cannot be read, the text says
+    that it is not known whether the contact was added. When the library did store the contact and only its answer cannot
+    be read, the confirm and the fetch follow whatever the list says, and no text says that the contact was not added.
+    Until the confirm and the fetch ended, every other step that needs the library, such as opening a chat, reading the
+    list or a second add, waits for the call that runs: up to 210 seconds for the confirm and up to 180 seconds for the
     fetch, when the nodes of the contact are silent.
 
     **Which nodes of a contact are asked, and when.** The library keeps the nodes of a contact's card that answered at
@@ -1291,7 +1459,10 @@ throws the seed away.
     shown first, and once at most in each opening of the account; an add or an accept of the contact allows one more.
     The profile of a person whose request was accepted is asked at the own node, because no card named another one: a
     person whose profile is not there is listed by the account number. When a card changes the nodes of a contact that
-    the person had already, the answer of the add says so, and says of nobody that the card proves who they are.
+    the person had already, the answer of the add says that this person is now looked for through the nodes of that
+    card. When an add by username deletes the nodes of an earlier card, it says that this person is now looked for
+    through the own node. No text says through which node a message goes, because a message goes to the node that a held
+    permission of the contact names, and neither text says that somebody is proven or verified.
 
     A confirm that failed is tried again by itself until the app is locked or closed, one contact at a time. Each
     contact waits 30 seconds after its first failure and twice as long after each later one, 16 minutes at most. After a
@@ -1301,8 +1472,8 @@ throws the seed away.
     a send confirms. When a confirm proves another account, the client lets go of the account it held in memory for the
     contact.
 
-    A lock takes no call back. A contact that was being added, or a request that was being accepted, can be there after
-    the unlock.
+    A lock takes no call back. A contact that was being added, when one of its nodes had answered, or a request that was
+    being accepted, can be there after the unlock.
 
     **A change of the password and the lock.** A change that has started runs to its end, and a lock at that moment does
     not wait for its answer on screen. So the client says that the password was not changed for two answers only: the
@@ -1325,7 +1496,10 @@ throws the seed away.
     `while_the_account_closes_the_page_shows_nothing_of_the_chat_and_nothing_to_press`,
     `while_the_account_closes_neither_page_shows_a_chat_or_a_control`,
     `a_lock_that_ends_after_its_page_was_drawn_leads_from_the_shell_to_the_unlock` and
-    `a_lock_that_ends_after_its_page_was_drawn_leads_from_a_removed_device_to_the_unlock`. For a change of the password,
+    `a_lock_that_ends_after_its_page_was_drawn_leads_from_a_removed_device_to_the_unlock`. For what they wait for, the
+    tests of the account library in `crates/sdk/src/handle/tests/closing.rs` and
+    `crates/libp2p-client/tests/it/handle/lock_bound.rs`, and for a username
+    `after_a_rename_that_a_lock_cut_the_page_publishes_the_new_name_and_renames_nothing`. For a change of the password,
     `an_unknown_error_never_says_nothing_was_changed`,
     `an_answer_that_never_came_does_not_say_nothing_was_changed`, `the_unlock_line_after_a_lock`,
     `done_on_a_change_that_is_not_confirmed_keeps_the_unlock_line`,
@@ -1335,7 +1509,9 @@ throws the seed away.
     `an_add_answers_when_the_contact_is_stored_and_waits_for_no_confirm`,
     `what_the_confirm_finds_after_the_answer_is_recorded_and_told_once`,
     `an_add_the_library_refused_asks_for_nothing_more_and_tells_nothing`,
-    `a_stored_contact_whose_answer_cannot_be_read_is_confirmed_all_the_same` and
+    `a_stored_contact_whose_answer_cannot_be_read_is_confirmed_all_the_same`,
+    `a_store_error_after_the_account_was_kept_is_an_add_that_ended`,
+    `a_store_error_says_what_the_list_says_and_asks_for_nothing_more` and
     `a_later_confirm_that_proves_another_account_is_told_too`. For the new tries of a confirm,
     `a_confirm_that_failed_after_a_long_time_rests_four_times_as_long`,
     `a_confirm_that_fails_at_once_waits_twice_as_long_each_time_up_to_sixteen_minutes`,
@@ -1350,7 +1526,20 @@ throws the seed away.
     (`dropping_the_page_releases_the_backend`), which closes its command channel and then joins the worker thread
     (`dropping_the_worker_handle_waits_until_the_thread_has_ended`,
     `the_worker_is_joined_after_its_channel_is_closed`). Measured: a root-context value reports its drop after
-    `terminate:`.
+    `terminate:`. For the node calls of the first run, in `apps/client/tests/sdk_backend.rs`,
+    `a_quit_in_the_first_dial_of_a_publication_waits_for_no_node_and_nothing_was_signed`,
+    `a_quit_in_a_publication_that_kept_its_records_waits_for_no_node_and_one_send_confirms_it`,
+    `a_quit_while_the_kept_records_are_sent_waits_for_no_node_and_changes_nothing`,
+    `a_quit_while_an_account_is_looked_for_waits_for_no_node_and_writes_nothing`,
+    `a_quit_in_the_first_dial_of_a_restore_waits_for_no_node_and_nothing_was_sent`,
+    `a_quit_in_a_restore_that_was_sent_waits_for_no_node_and_the_next_run_ends_it_with_one_device`,
+    `a_quit_does_not_wait_for_a_name_lookup_that_a_publication_left_behind`,
+    `a_quit_does_not_wait_for_the_name_lookup_a_publication_waits_for`,
+    `a_quit_does_not_wait_for_a_node_check_and_neither_does_a_drop`,
+    `a_quit_while_the_name_of_a_new_account_is_published_waits_for_no_node`,
+    `a_way_back_from_an_unlocked_account_ends_the_node_checks_before_it_and_no_later_one`,
+    `the_password_form_after_a_lock_does_not_wait_for_a_node_check`,
+    `a_new_start_and_a_way_back_do_not_cut_a_publication` and `a_command_that_still_waits_at_a_quit_does_not_run`.
 
 31. **Closing the window quits the app, on every system.** The client has one window (rule 1). Closing it drops the
     page and ends the event loop, which is a quit under rule 30: both backends close the account they hold, and then the
@@ -1358,8 +1547,9 @@ throws the seed away.
     client keeps the defaults of the copy and calls none of the functions that change them
     (`Config::with_exits_when_last_window_closes`, `Config::with_close_behaviour`,
     `DesktopService::set_close_behavior`), so the app never goes on with no window. The window of a refused start ends
-    the process in the same way; no account is open there. The process ends when both backends have finished. A request
-    to a node that is running is waited for, and until it ends the keys are still in memory.
+    the process in the same way; no account is open there. The process ends when both backends have finished. Neither
+    waits for a node. The keys of an open account leave memory at most 5 seconds later; a derivation of a key that the
+    account worker of the first run has started ends first (rule 30).
 
     **Why:** an app that goes on with no window is unlocked while the user believes it is closed: it receives, and its
     keys are in memory. A closed app holds no key in memory: its account is closed and its process has ended.
@@ -1368,7 +1558,8 @@ throws the seed away.
     (`apps/client/src/screens/shell/tests/quit.rs`), which drops the page as the close does;
     `quitting_during_a_keyed_write_ends_the_process_with_status_0_every_time` (`apps/client/tests/sdk_backend.rs`),
     which drops the real backends as the close does, finds the profile lock free and sees the process end; and the tests
-    of rule 30. No test closes a real window, and no test and no ban holds the two defaults of the copy: review does.
+    of rule 30. No test closes a real window. The three functions that change the defaults of the copy are rows of the
+    ban list in `apps/client/clippy.toml` (`the_webview_block_bans_every_switch_the_client_must_not_flip`).
 
 ### 2.10 Logs
 
@@ -1498,7 +1689,8 @@ throws the seed away.
     (rule 35b), and the notice says that the answer is being saved until it is. The read that finds a change or a removal
     is no step of the person and waits for the end of a quiet read, which takes two seconds at most. An answer, and the
     read that finds a change or a removal, also wait for the calls asked before them. A call to a silent node can take
-    longer, and the account closes only when those calls have ended.
+    longer, and a removal locks the app only when those calls have ended. A press of "Lock" does not wait for them
+    (rule 30).
 
     **Why:** a node that is down must not hide a removal, a removed device may be in other hands, and an answer is
     final, so it must belong to the change the person read.
@@ -1506,8 +1698,8 @@ throws the seed away.
     **Residual:** a system whose double-click time is set above 0.7 seconds can let the second press through. A lock by a
     removal drops what is only typed: a text in a message field is lost, and the unlock does not say so. A message whose
     send the lock cut leaves the window with its chat. The unlock screen says that it may not have been sent (rule 30),
-    and the stored chats show the state of the profile, "Not delivered", with the words that the contact may not have
-    it.
+    and the stored chats show the state of the profile: "Not delivered", with the words that the contact may not have
+    it, for a text that was never sealed, and "It is not known whether it arrived." for a copy that was queued.
 
     **Held by:** the tests of `apps/client/src/model/first_run/tests/notices.rs`,
     `apps/client/src/backend/notices/tests.rs` (a real profile, on the in-memory network of the SDK) and
@@ -1580,6 +1772,11 @@ throws the seed away.
       takes it out. The next try follows the time in the report of the SDK, and comes after 16 minutes at the
       latest, also when the report names no time to come. A new send, a message of the contact, a verification or a
       new confirmation of its key ends that wait.
+    - After each try, one that failed too, the client reads the trust in the contact from the profile. It also reads it
+      with the list of chats, with each page of a chat and after a comparison of the number. When the keys of the
+      contact changed, a text that is not sealed yet shows as paused, and for a verified contact a sealed one too. The
+      newest paused message of a chat says that the number is to be compared first. No text says that a paused message
+      goes out by itself, or that it was not sent.
     - A device that was removed from its account tries nothing any more. The retries start with the inbox, and an
       account that is open for reading only (rule 23b) has neither an inbox nor a node: it reads no list of what waits.
 
@@ -1591,8 +1788,10 @@ throws the seed away.
     **Held by:** the tests of `retry.rs` on a double of the account (among them
     `no_resend_runs_before_the_inbox_was_read_to_empty`, `no_resend_runs_while_the_mailbox_cannot_be_read`,
     `an_account_with_no_node_lists_reads_and_sends_nothing`,
-    `a_tick_tries_no_more_contacts_than_the_limit_in_account_order` and
-    `a_contact_whose_sending_is_paused_is_not_looked_up_on_every_tick`), and on a real node
+    `a_tick_tries_no_more_contacts_than_the_limit_in_account_order`,
+    `a_contact_whose_sending_is_paused_is_not_looked_up_on_every_tick` and
+    `the_trust_in_a_contact_is_read_after_every_resend_one_that_failed_too`),
+    `changed_keys_pause_the_copies_that_the_library_holds_back` of `delivery.rs`, and on a real node
     `a_message_queued_offline_goes_out_after_a_reopen_with_no_new_message` and
     `an_acknowledgement_waiting_in_the_mailbox_wins_over_the_retry_after_a_long_close`
     (`apps/client/tests/chat_backend.rs`).
@@ -2124,8 +2323,9 @@ What these rules do not protect against:
   2.3](threat-model.md#23-malware-running-as-the-same-user)), and no rule of this page stops it. The labels go with
   the seed: they were gone from the accessibility tree while the question about stopping the set-up stood in its place
   (macOS 27.3).
-- **Window restoration data and app-switcher snapshots on macOS.** Window not restorable and AppKit persistent
-  state ignored, built and measured (rule 26). App-switcher snapshots: not measured.
+- **Window restoration data and app-switcher snapshots on macOS.** Window not restorable: built and measured. The pin
+  against reading stored AppKit state: built, and measured only by launches after a crash (rule 26). App-switcher
+  snapshots: not measured.
 - **The pasteboard.** On macOS nothing clears a pasted seed, and the page says so (rule 28). On Linux the clear after an
   accepted seed is best effort. It does not reach: a copy in a pasteboard history (a history manager is a program of
   the user, threat model section 2.3; some may put the last entry back after a clear, not measured); a copy that

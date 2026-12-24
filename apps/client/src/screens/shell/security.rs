@@ -81,8 +81,8 @@ pub fn SecurityView(
     }
 }
 
-/// The title of a step. One that `takes_focus` is read when the step comes, with
-/// the words of the element whose id is `described`.
+/// The title of a page or a step. One that `takes_focus` is read when it comes,
+/// with the words of the element whose id is `described`.
 #[component]
 pub(super) fn Title(
     text: Message,

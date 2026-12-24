@@ -2,6 +2,8 @@
 //! Reaching and saving a node, on a probe that answers as the test says. The
 //! id of a node comes from the answer of the probe only.
 
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -11,12 +13,14 @@ use pigeon_sdk::HandleError;
 use pigeon_sdk::error::TransportError;
 use pigeon_sdk::node_address::{KnownNode, NodeEndpoint};
 use pigeon_sdk::port::{NodeProbe, ProbedNode};
+use pigeon_test_support::files;
 
-use super::{of_account, reach, save, saved_of};
+use super::{all_listed, of_account, reach, remove, save, saved_of};
 use crate::backend::settings;
 use crate::port::doubles::block_on;
 use crate::port::first_run::{
-    AccountNode, IdOrigin, NodeEntry, NodeRefusal, ReachedNode, SavedNode,
+    AccountNode, IdOrigin, NodeAddress, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode,
+    SavedNode,
 };
 
 const ID: &str = "12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -417,4 +421,108 @@ fn a_node_of_the_account_that_was_not_read_is_never_the_one_of_the_file() {
 
     assert_eq!(node, AccountNode::Unreadable);
     assert_eq!(listed(&profile), [long(BY_NAME, ID)]);
+}
+
+/// The addresses of a file that has no room for another node.
+fn four_nodes() -> Vec<String> {
+    (1..=4)
+        .map(|port| long(&format!("/dns/node.example.org/tcp/{port}"), ID))
+        .collect()
+}
+
+#[test]
+fn a_fifth_node_is_refused_for_the_full_list_and_not_for_the_folder() {
+    let profile = profile_with(&four_nodes());
+    let node = reached(&answering(OTHER_ID), &profile, NAME_AND_PORT).expect("reached");
+
+    let refusal = save(&profile.dir, &node).expect_err("the list is full");
+
+    assert_ne!(refusal, NodeRefusal::NotSaved);
+    assert_eq!(refusal, NodeRefusal::ListFull);
+    assert_eq!(listed(&profile), four_nodes(), "nothing is dropped");
+}
+
+#[test]
+fn a_node_is_saved_in_a_full_list_after_one_removal() {
+    let four = four_nodes();
+    let profile = profile_with(&four);
+    let node = reached(&answering(OTHER_ID), &profile, NAME_AND_PORT).expect("reached");
+    save(&profile.dir, &node).expect_err("the list is full");
+
+    remove(&profile.dir, &kept_at(&four[2]), &kept_at(&four[0])).expect("removed");
+    save(&profile.dir, &node).expect("saved");
+
+    assert_eq!(
+        listed(&profile),
+        [
+            long(BY_NAME, OTHER_ID),
+            four[0].clone(),
+            four[1].clone(),
+            four[3].clone()
+        ]
+    );
+}
+
+#[test]
+fn the_node_of_the_account_is_not_removed_whatever_the_file_lists_first() {
+    let four = four_nodes();
+    let profile = profile_with(&four);
+    let account = kept_at(&four[3]);
+
+    assert_eq!(
+        remove(&profile.dir, &account, &account),
+        Err(NotRemoved::Refused)
+    );
+    assert_eq!(listed(&profile), four);
+
+    // Another node of the same file can go, the first one too.
+    remove(&profile.dir, &kept_at(&four[0]), &account).expect("removed");
+    assert_eq!(listed(&profile), four[1..]);
+}
+
+#[test]
+fn a_removal_says_whether_the_folder_or_a_rule_refused_it() {
+    let nodes = [long(BY_NAME, ID), long(BY_NUMBER, OTHER_ID)];
+    let (node, account) = (kept_at(&nodes[0]), kept_at(&nodes[1]));
+
+    let gone = profile_with(&nodes);
+    files::set_permissions(&gone.dir, Permissions::from_mode(0o755)).expect("chmod");
+    assert_eq!(
+        remove(&gone.dir, &node, &account),
+        Err(NotRemoved::NotWritten)
+    );
+
+    let kept = profile_with(&nodes);
+    let unusable = SavedNode::new(
+        NodeAddress::checked("no address".to_owned()),
+        NAME_AND_PORT.to_owned(),
+        NodeId::new(ID.to_owned()),
+    );
+    assert_eq!(
+        remove(&kept.dir, &node, &unusable),
+        Err(NotRemoved::Refused)
+    );
+    assert_eq!(listed(&kept), nodes);
+
+    let broken = profile();
+    update_settings_file(&broken.dir, |_current| {
+        Ok::<_, ()>(b"history_page_size = 0\n".to_vec())
+    })
+    .expect("planted");
+    assert_eq!(
+        remove(&broken.dir, &node, &account),
+        Err(NotRemoved::Refused)
+    );
+}
+
+#[test]
+fn the_list_of_a_file_that_cannot_be_read_is_not_an_empty_one() {
+    let nodes = [long(BY_NAME, ID), long(BY_NUMBER, OTHER_ID)];
+    let profile = profile_with(&nodes);
+    let all = [kept_at(&nodes[0]), kept_at(&nodes[1])];
+    assert_eq!(all_listed(&profile.dir).as_deref(), Some(all.as_slice()));
+
+    files::set_permissions(&profile.dir, Permissions::from_mode(0o755)).expect("chmod");
+
+    assert_eq!(all_listed(&profile.dir), None);
 }

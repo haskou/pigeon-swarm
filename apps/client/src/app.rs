@@ -28,11 +28,13 @@ use crate::backend::Backends;
 use crate::components::logo::LOGO_PATH;
 use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
 use crate::model::first_run::{Event, FirstRun, LockNote, NoticesEvent};
+use crate::screens::first_run::node_list::{SavedNodesHandle, use_node_list};
 use crate::screens::first_run::restore::new_folder::StartLine;
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
 use crate::screens::node_copy::PasteboardHandle;
 use crate::screens::notices::NoticesHost;
 use crate::screens::removed::RemovedScreen;
+use crate::screens::removed::deletion::ProfileFolder;
 use crate::screens::shell::card_column::CopyKeys;
 use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScreen};
 use crate::screens::start_refusal::StartRefusalView;
@@ -141,18 +143,25 @@ pub fn config(texts: &Texts) -> Config {
 /// The backends are two values of the root context, the system source of the
 /// local UTC offset the third, the keys that copy on this system the fourth, the
 /// catalogue the fifth, then the start language, the place the choice of
-/// language is kept and the pasteboard for public values. The first-run flow
-/// takes the first-run backend from there, the shell and the screen of a removed
-/// device the chat backend and the offset source, and the first-run flow and the
-/// shell the pasteboard; nothing else of the page reaches them. Closing the
+/// language is kept, the pasteboard for public values, the profile folder as
+/// words and the nodes of the settings file. The first-run flow
+/// takes the first-run backend and those nodes from there, the shell and the screen of a removed
+/// device the chat backend, the offset source, the folder and the pause of the
+/// first-run backend, and the first-run flow and the shell the pasteboard; nothing else of the page reaches them. Closing the
 /// window drops the page, and with it both backends: the chat backend stops its
 /// runtime and closes the account it holds before its drop returns.
-pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
+pub fn launch(
+    backends: Backends,
+    catalogue: Catalogue,
+    start: Language,
+    folder: ProfileFolder,
+) -> ! {
     let Backends {
         first_run,
         chat,
         language,
         pasteboard,
+        saved_nodes,
     } = backends;
     let catalogue = Rc::new(catalogue);
     let texts = Texts::new(Rc::clone(&catalogue), start);
@@ -165,7 +174,9 @@ pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
         .with_root_context(CatalogueHandle(catalogue))
         .with_root_context(StartLanguage(start))
         .with_root_context(LanguageHandle(Rc::new(language)))
-        .with_root_context(PasteboardHandle(Rc::new(pasteboard)));
+        .with_root_context(PasteboardHandle(Rc::new(pasteboard)))
+        .with_root_context(folder)
+        .with_root_context(SavedNodesHandle(Rc::new(saved_nodes)));
     open_window(page, &texts)
 }
 
@@ -227,7 +238,7 @@ pub fn StyleSheets() -> Element {
 /// one). It needs a [`CatalogueHandle`]
 /// in the root context; the first-run flow needs a [`BackendHandle`] and a
 /// [`StartLine`], the shell a [`ChatHandle`], an [`OffsetHandle`] and [`CopyKeys`], the screen of a
-/// removed device the first two of these.
+/// removed device the first two of these and the [`BackendHandle`].
 /// At the launch the root looks at the profile folder once
 /// ([`first_run::launch`]).
 #[component]
@@ -239,6 +250,9 @@ pub fn Root() -> Element {
     // Once, at the launch: a folder that holds an account opens on its
     // unlock gate, any other on the welcome.
     use_hook(move || first_run::launch(model, backend));
+    // Here, not in the unlock screen: the checks outlive its draws.
+    let list_ended = model.read().ends_the_saved_nodes();
+    use_node_list(list_ended);
     rsx! {
         StyleSheets {}
         div { lang: language.tag(), AppBody { model } }
@@ -265,6 +279,7 @@ pub fn AppBody(model: Signal<FirstRun>) -> Element {
         )
     };
     let backend = use_context::<BackendHandle>().0;
+    let (after_deletion, after_end) = (Rc::clone(&backend), Rc::clone(&backend));
     // The account begins to close: the notices about the own devices leave the
     // window together with the account.
     let on_lock = use_callback(move |()| {
@@ -279,14 +294,35 @@ pub fn AppBody(model: Signal<FirstRun>) -> Element {
         model.set(FirstRun::after_lock(note));
         first_run::launch(model, Rc::clone(&backend));
     });
+    // The account data is gone: the flow starts again and looks at the folder,
+    // which holds no account, and its first screen says what happened.
+    let on_deleted = use_callback(move |()| {
+        model.set(FirstRun::after_deletion());
+        first_run::launch(model, Rc::clone(&after_deletion));
+    });
+    // The deletion closed the account and left something: what the folder holds
+    // now says which screen comes, and no lock is told.
+    let on_again = use_callback(move |()| {
+        model.set(FirstRun::new());
+        first_run::launch(model, Rc::clone(&after_end));
+    });
+    let on_close = use_callback(|()| dioxus_desktop::window().close());
     rsx! {
         NoticesHost { model,
             if finished {
                 ShellScreen { tier, number, typed_username, removed, on_lock, on_locked }
             } else if only_read {
-                RemovedScreen { tier, unreadable, on_lock, on_locked }
+                RemovedScreen {
+                    tier,
+                    unreadable,
+                    on_lock,
+                    on_locked,
+                    on_deleted,
+                    on_again,
+                    on_close,
+                }
             } else {
-                FirstRunFlow { model }
+                FirstRunFlow { model, on_close }
             }
         }
     }

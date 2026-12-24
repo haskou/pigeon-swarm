@@ -8,6 +8,7 @@
 //! screen.
 
 pub mod chat;
+pub mod deletion;
 pub mod devices;
 pub mod first_run;
 pub mod language;
@@ -17,6 +18,7 @@ pub mod password;
 pub mod pasted_seed;
 pub mod profile;
 pub mod public_copy;
+pub mod saved_nodes;
 pub mod space;
 pub mod username;
 

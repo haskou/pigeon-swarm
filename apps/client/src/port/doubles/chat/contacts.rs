@@ -3,7 +3,7 @@
 
 use super::{ChatCall, ChatDouble};
 use crate::port::chat::{
-    AccountKey, AddFault, Added, AliasFault, CardFound, ChatPage, ContactPage, ContactsCursor,
+    AccountKey, AddAnswer, AddFault, AliasFault, CardFound, ChatPage, ContactPage, ContactsCursor,
     ContactsPort, DeleteFault, FindFault, Found, ListFault, LocalNameText, NumberFault, PasteFault,
     PastedCard, PortFuture, SafetyNumber, SearchText, Trust, TypedNumber,
 };
@@ -36,7 +36,7 @@ impl ContactsPort for ChatDouble {
         Box::pin(std::future::ready(answer))
     }
 
-    fn add_found(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>> {
+    fn add_found(&self, account: AccountKey) -> PortFuture<Result<AddAnswer, AddFault>> {
         self.record(ChatCall::AddFound(account));
         let answer = self.script.borrow().add.clone();
         Box::pin(std::future::ready(answer))
@@ -48,7 +48,7 @@ impl ContactsPort for ChatDouble {
         Box::pin(std::future::ready(answer))
     }
 
-    fn add_card(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>> {
+    fn add_card(&self, account: AccountKey) -> PortFuture<Result<AddAnswer, AddFault>> {
         self.record(ChatCall::AddCard(account));
         let answer = self.script.borrow().add.clone();
         Box::pin(std::future::ready(answer))

@@ -64,6 +64,18 @@ pub mod welcome {
     }
 }
 
+/// The page of a folder with a messages file and no key file.
+pub mod no_key {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-no-key-title";
+        TEXT = "first-run-no-key-text";
+        PUT_BACK = "first-run-no-key-put-back";
+        NEW_FOLDER = "first-run-no-key-new-folder";
+    }
+}
+
 /// The unlock screen.
 pub mod unlock {
     use crate::text::key::group;
@@ -529,6 +541,19 @@ pub mod restore_folder {
     }
 }
 
+/// How to use a new profile folder for any account. The line and the notes on
+/// it are those of [`restore_folder`].
+pub mod new_folder {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-new-folder-title";
+        TEXT = "first-run-new-folder-text";
+        THEN = "first-run-new-folder-then";
+        KEEP = "first-run-new-folder-keep";
+    }
+}
+
 /// The words a screen reader says for the characters of an account number or a
 /// seed, the name of a check letter and the label of a group of the seed. They
 /// are the same for every seed, so they are formatted before any seed exists
@@ -571,6 +596,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     notice::ALL,
     not_built::ALL,
     welcome::ALL,
+    no_key::ALL,
     unlock::ALL,
     existing::ALL,
     node::ALL,
@@ -584,6 +610,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     ready::ALL,
     restore::ALL,
     restore_folder::ALL,
+    new_folder::ALL,
     spoken::ALL,
     steps::ALL,
 ];

@@ -148,7 +148,11 @@ fn using_the_node_that_answered_ends_the_banner_and_a_late_report_changes_nothin
     assert_eq!(shell.own_node.banner(), Some(NAME));
     moved(
         &mut shell,
-        port(PortAnswer::NodeSaved { op, answer: Ok(()) }),
+        port(PortAnswer::NodeSaved {
+            op,
+            answer: Ok(()),
+            listed: None,
+        }),
     );
     assert_eq!(shell.own_node.banner(), None);
     assert_eq!(
@@ -172,6 +176,7 @@ fn a_node_that_could_not_be_saved_leaves_the_banner() {
         port(PortAnswer::NodeSaved {
             op,
             answer: Err(NodeRefusal::NotSaved),
+            listed: None,
         }),
     );
     assert_eq!(shell.own_node.banner(), Some(NAME));

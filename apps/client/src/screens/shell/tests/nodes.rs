@@ -15,7 +15,8 @@ use super::{Run, held};
 use crate::components::checkbox::TICKED;
 use crate::model::first_run::{NodeForm, NodePhase};
 use crate::model::shell::{
-    KeepPage, NodeCheck, NodeEntryState, NodesPage, Op, Page, Shell, UseNew,
+    KeepPage, NodeCheck, NodeEntryState, NodeQuestion, NodesNews, NodesPage, Op, Page, Shell,
+    UseNew,
 };
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::{ChatCall, ChatDouble};
@@ -27,7 +28,7 @@ use crate::port::first_run::{
     Tier,
 };
 use crate::screens::first_run::BackendHandle;
-use crate::screens::shell::handlers::{FieldForm, ShellControl};
+use crate::screens::shell::handlers::{FieldForm, QuestionPress, ShellControl};
 use crate::screens::shell::{ChatHandle, OffsetHandle, ShellView};
 use crate::test_probes::{Page as TestPage, assert_name_shows_text, assert_slot_shows_text};
 
@@ -57,7 +58,7 @@ const REFUSALS: [NodeRefusal; 11] = [
 ];
 
 /// An entry node the account keeps.
-fn saved_in(name: &str, address: NodeAddress) -> SavedNode {
+pub(super) fn saved_in(name: &str, address: NodeAddress) -> SavedNode {
     SavedNode::new(
         address,
         name.to_owned(),
@@ -66,12 +67,12 @@ fn saved_in(name: &str, address: NodeAddress) -> SavedNode {
 }
 
 /// The entry node of the tests.
-fn saved() -> SavedNode {
+pub(super) fn saved() -> SavedNode {
     saved_in(NAME, node_address(STORED))
 }
 
 /// The shell at the Nodes page showing `nodes`.
-fn at(nodes: NodesPage) -> Shell {
+pub(super) fn at(nodes: NodesPage) -> Shell {
     Shell {
         nodes,
         ..settings_page(KeepPage {
@@ -82,7 +83,7 @@ fn at(nodes: NodesPage) -> Shell {
 }
 
 /// The page with the entry node `check`ed.
-fn listed(check: NodeCheck) -> NodesPage {
+pub(super) fn listed(check: NodeCheck) -> NodesPage {
     NodesPage {
         entry: NodeEntryState::Saved {
             node: saved(),
@@ -93,7 +94,7 @@ fn listed(check: NodeCheck) -> NodesPage {
 }
 
 /// The page with the form in `phase`, holding `typed`.
-fn form(typed: &str, phase: NodePhase) -> NodesPage {
+pub(super) fn form(typed: &str, phase: NodePhase) -> NodesPage {
     NodesPage {
         change: Some(NodeForm {
             entry: NodeEntry::typed(typed.to_owned()),
@@ -115,14 +116,14 @@ fn reached(origin: IdOrigin) -> ReachedNode {
 }
 
 /// The page with the question about the new node open.
-fn question() -> NodesPage {
+pub(super) fn question() -> NodesPage {
     let different = different_node(PLANTED_NODE_ID, OTHER);
     NodesPage {
-        dialog: Some(UseNew {
+        dialog: Some(Box::new(NodeQuestion::UseNew(UseNew {
             different: different.clone(),
             saving: None,
             problem: None,
-        }),
+        }))),
         ..listed(NodeCheck::Different(different))
     }
 }
@@ -171,7 +172,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
         (
             "nodes saved".to_owned(),
             at(NodesPage {
-                saved: true,
+                news: NodesNews::Saved,
                 ..listed(NodeCheck::Answered)
             }),
         ),
@@ -204,6 +205,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
             at(form(NAME, NodePhase::Saving(reached(IdOrigin::Learned)))),
         ),
     ];
+    states.extend(super::saved_nodes::states());
     for refusal in REFUSALS {
         states.push((
             format!("nodes form {refusal:?}"),
@@ -223,7 +225,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
 }
 
 /// An account that keeps the entry node of the tests.
-fn keeping() -> Rc<ChatDouble> {
+pub(super) fn keeping() -> Rc<ChatDouble> {
     let chat = Rc::new(ChatDouble::new(held()));
     chat.rewrite(|script| script.kept_node = Ok(Some(saved())));
     chat
@@ -236,7 +238,7 @@ fn run_with(start: Shell, nodes: &Rc<ScriptedBackend>) -> (TestPage, Rc<RefCell<
 }
 
 /// As [`run_with`], over the account `chat`.
-fn run_over(
+pub(super) fn run_over(
     start: Shell,
     nodes: &Rc<ScriptedBackend>,
     chat: &Rc<ChatDouble>,
@@ -471,10 +473,10 @@ fn keeping_the_saved_id_gives_the_focus_back_to_the_button_that_opened_the_quest
         html[start..end].to_owned()
     };
     assert!(!opener(&run.html()).contains("autofocus"), "{}", run.html());
-    assert!(run.press(ShellControl::NodeNew));
+    assert!(run.press(ShellControl::NodeQuestion(QuestionPress::New)));
     run.page.redraw();
     assert!(run.model().nodes.dialog.is_some());
-    assert!(run.press(ShellControl::NodeKeep));
+    assert!(run.press(ShellControl::NodeQuestion(QuestionPress::KeepSaved)));
     run.page.redraw();
     assert!(run.model().nodes.dialog.is_none());
     let html = run.html();
@@ -599,7 +601,7 @@ fn a_name_from_the_account_or_from_a_node_is_shown_as_text() {
 }
 
 /// A scripted node backend that reaches and saves every node.
-fn scripted() -> Rc<ScriptedBackend> {
+pub(super) fn scripted() -> Rc<ScriptedBackend> {
     Rc::new(ScriptedBackend::all_good())
 }
 
@@ -690,7 +692,7 @@ fn a_typed_node_is_checked_shown_and_saved_by_the_two_presses() {
     page.redraw();
     assert_eq!(nodes.count(|call| matches!(call, Call::SaveNode(_))), 1);
     assert_eq!(kept_by(&chat), [reached_node("other.example.org:2049")]);
-    assert!(seen.borrow().nodes.saved);
+    assert_eq!(seen.borrow().nodes.news, NodesNews::Saved);
     assert!(
         page.html()
             .contains("Pigeon Swarm connects through this node the next time you unlock it.")
@@ -712,7 +714,7 @@ fn a_node_the_account_does_not_keep_is_not_saved_and_the_page_shows_the_earlier_
     assert!(html.contains("The node could not be saved"), "{html}");
     assert!(!html.contains("the next time you unlock it"), "{html}");
     let page = seen.borrow().nodes.clone();
-    assert!(!page.saved);
+    assert_eq!(page.news, NodesNews::None);
     assert!(
         matches!(&page.entry, NodeEntryState::Saved { node, .. } if *node == saved()),
         "{:?}",
@@ -751,7 +753,14 @@ fn the_new_node_is_saved_only_with_the_tick_and_it_is_the_one_that_was_shown() {
 fn keeping_the_saved_id_closes_the_question_and_saves_nothing() {
     let nodes = scripted();
     let (mut page, seen) = run_with(at(question()), &nodes);
-    assert!(page.submit(ShellControl::NodeKeep.form().expect("form"), &[]));
+    assert!(
+        page.submit(
+            ShellControl::NodeQuestion(QuestionPress::KeepSaved)
+                .form()
+                .expect("form"),
+            &[]
+        )
+    );
     page.redraw();
     assert!(seen.borrow().nodes.dialog.is_none());
     assert_eq!(nodes.count(|call| matches!(call, Call::SaveNode(_))), 0);

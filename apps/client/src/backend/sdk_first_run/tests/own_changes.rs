@@ -71,7 +71,7 @@ fn both(dir: &Path) -> Both {
             pasted_seed: None,
         },
         environment,
-        Reach::of_the_product(),
+        Reach::of_the_product,
     )
     .expect("the account worker starts");
     Both { first_run, chat }
@@ -289,7 +289,7 @@ fn over_a_runtime_that_ends(dir: &Path, took: bool) -> SdkFirstRunBackend {
             pasted_seed: None,
         },
         environment,
-        Reach::of_the_product(),
+        Reach::of_the_product,
     )
     .expect("the account worker starts")
 }

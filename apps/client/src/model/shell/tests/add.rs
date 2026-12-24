@@ -3,15 +3,16 @@
 
 use super::{moved, op, refused, reload, report, user};
 use crate::model::shell::{
-    AddFlow, AddPhase, AddStep, Check, OwnCard, PortAnswer, Qr, Refusal, Shell, ShellEffect,
+    AddFlow, AddPhase, AddStep, Check, Main, OwnCard, PortAnswer, Qr, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    AddFault, Added, CardFault, CardText, ChatEvent, ContactLine, ContactPage, FindFault,
-    MessageText, PasteFault, PastedCard, Route, SearchText, Trust, shown_name,
+    AddAnswer, AddFault, Added, AddedBy, CardFault, CardText, ChatEvent, ContactLine, ContactPage,
+    FindFault, HasWritten, MessageText, NodesChange, PasteFault, PastedCard, SearchText, Trust,
+    shown_name,
 };
 use crate::port::doubles::chat::{
-    account_number, added, card_found, contact, found, held_only, key,
+    account_number, added, card_found, contact, found, key, known_as,
 };
 
 fn answer(answer: PortAnswer) -> ShellEvent {
@@ -468,7 +469,7 @@ fn an_add_shows_the_number_and_reads_the_list_again() {
         let mut shell = at(Way::Username, phase);
         let event = answer(PortAnswer::Added {
             op: op(0),
-            answer: Ok(added(6, "Ana")),
+            answer: Ok(added(6, "Ana").into()),
         });
         let effect = moved(&mut shell, event);
         assert_eq!(effect, reload(&shell));
@@ -495,6 +496,90 @@ fn a_refused_add_keeps_the_preview_with_its_fault() {
         shell.add.map(|flow| flow.phase),
         Some(chosen(AddStep::Refused(AddFault::OwnAccount)))
     );
+}
+
+/// The add of the account 6 from a search and from a card, each waiting for its
+/// answer as the operation 0.
+fn both_ways() -> [Shell; 2] {
+    [
+        at(Way::Username, chosen(AddStep::Adding(op(0)))),
+        at(Way::Card, card_read_of(6, AddStep::Adding(op(0)))),
+    ]
+}
+
+/// The answer of the add that runs as the operation 0.
+fn ended(answer: Result<AddAnswer, AddFault>) -> ShellEvent {
+    ShellEvent::Port(PortAnswer::Added { op: op(0), answer })
+}
+
+#[test]
+fn a_store_error_after_the_account_was_kept_opens_the_chat() {
+    let kept = known_as(6, "Ana", AddedBy::Card, HasWritten::NoneStored);
+    for mut shell in both_ways() {
+        let effect = moved(&mut shell, ended(Ok(AddAnswer::Kept(kept.clone()))));
+        assert_eq!(
+            effect,
+            ShellEffect::LoadPage {
+                with: key(6),
+                older: None
+            }
+        );
+        assert_eq!(shell.add, None);
+        assert!(matches!(&shell.main, Main::Conversation(chat) if chat.with == key(6)));
+        assert_eq!(shell.row(key(6)), Some(&kept));
+    }
+}
+
+#[test]
+fn a_contact_kept_all_the_same_has_one_row_and_a_list_read_before_it_is_read_again() {
+    let kept = known_as(6, "Ana", AddedBy::Username, HasWritten::NoneStored);
+    let [mut shell, _] = both_ways();
+    shell.contacts.rows = vec![contact(6, "Old"), contact(7, "Bo")];
+    shell.contacts.loading = true;
+    moved(&mut shell, ended(Ok(AddAnswer::Kept(kept.clone()))));
+    assert_eq!(shell.contacts.rows, [kept, contact(7, "Bo")]);
+    let page = ContactPage {
+        rows: vec![contact(7, "Bo")],
+        ..ContactPage::default()
+    };
+    let effect = moved(&mut shell, answer(PortAnswer::ContactsLoaded(Ok(page))));
+    assert!(matches!(effect, ShellEffect::LoadContacts { .. }));
+    assert!(matches!(&shell.main, Main::Conversation(chat) if chat.with == key(6)));
+}
+
+#[test]
+fn a_store_error_with_the_contact_not_in_the_list_keeps_the_text_of_the_fault() {
+    for fault in [AddFault::Store, AddFault::Unclassified] {
+        for mut shell in both_ways() {
+            assert_eq!(moved(&mut shell, ended(Err(fault))), ShellEffect::None);
+            assert_eq!(step_of(&shell), AddStep::Refused(fault));
+        }
+    }
+}
+
+#[test]
+fn a_store_error_with_a_list_that_cannot_be_read_does_not_say_that_nothing_was_added() {
+    use crate::model::shell::strings::add::add_fault;
+    use crate::model::shell::tests::texts::notice_said;
+    for mut shell in both_ways() {
+        moved(&mut shell, ended(Err(AddFault::NotKnown)));
+        assert_eq!(step_of(&shell), AddStep::Refused(AddFault::NotKnown));
+    }
+    let (title, text) = notice_said(add_fault(AddFault::NotKnown));
+    assert_eq!(title, "It is not known whether the contact was added.");
+    assert_eq!(
+        text,
+        "Pigeon Swarm could not read your contacts to check. Lock Pigeon Swarm and unlock it, then look for this person in your chats. Add them again only if they are not there."
+    );
+}
+
+/// The step of the add that `shell` shows.
+#[track_caller]
+fn step_of(shell: &Shell) -> AddStep {
+    match shell.add.as_ref().map(|flow| &flow.phase) {
+        Some(AddPhase::Chosen { step, .. } | AddPhase::CardRead { step, .. }) => *step,
+        other => panic!("no add is asked: {other:?}"),
+    }
 }
 
 #[test]
@@ -694,11 +779,23 @@ fn the_answer_of_another_add_never_lands_in_the_add_that_waits() {
     // that waits is not touched.
     let first = answer(PortAnswer::Added {
         op: op(2),
-        answer: Ok(added(6, "Ana")),
+        answer: Ok(added(6, "Ana").into()),
     });
     let effect = moved(&mut shell, first);
     assert_eq!(effect, reload(&shell));
     assert_phase(&shell, &waiting);
+    // The same for one that the library kept before it failed.
+    let mut other = at(Way::Card, waiting.clone());
+    let kept = Ok(AddAnswer::Kept(contact(6, "Ana")));
+    let effect = moved(
+        &mut other,
+        answer(PortAnswer::Added {
+            op: op(2),
+            answer: kept,
+        }),
+    );
+    assert_eq!(effect, reload(&other));
+    assert_phase(&other, &waiting);
     // A refusal of another add changes nothing.
     let other_fault = answer(PortAnswer::Added {
         op: op(2),
@@ -709,7 +806,7 @@ fn the_answer_of_another_add_never_lands_in_the_add_that_waits() {
     // The add that waits takes its own answer.
     let second = answer(PortAnswer::Added {
         op: op(4),
-        answer: Ok(added(7, "Bo")),
+        answer: Ok(added(7, "Bo").into()),
     });
     moved(&mut shell, second);
     assert_phase(
@@ -758,7 +855,7 @@ fn a_close_while_the_add_runs_loses_neither_the_contact_nor_the_deleted_messages
     };
     let ended = answer(PortAnswer::Added {
         op: op(2),
-        answer: Ok(told.clone()),
+        answer: Ok(told.clone().into()),
     });
     let effect = moved(&mut shell, ended);
     assert_eq!(effect, reload(&shell));
@@ -797,7 +894,7 @@ fn an_add_that_ends_while_the_list_is_read_queues_one_more_read() {
     shell.contacts.loading = true;
     let ended = answer(PortAnswer::Added {
         op: op(2),
-        answer: Ok(added(6, "Ana")),
+        answer: Ok(added(6, "Ana").into()),
     });
     assert_eq!(moved(&mut shell, ended), ShellEffect::None);
     assert!(shell.contacts.again, "one more read is queued");
@@ -820,7 +917,7 @@ fn an_add_that_ends_while_the_list_is_read_queues_one_more_read() {
 
 #[test]
 fn a_card_that_changed_the_nodes_of_a_contact_is_kept_with_the_answer_of_the_add() {
-    for nodes_changed in [false, true] {
+    for nodes_changed in [NodesChange::None, NodesChange::Card, NodesChange::OwnNode] {
         let mut shell = at(Way::Card, card_read_of(6, AddStep::Adding(op(0))));
         let told = Added {
             nodes_changed,
@@ -828,7 +925,7 @@ fn a_card_that_changed_the_nodes_of_a_contact_is_kept_with_the_answer_of_the_add
         };
         let ended = answer(PortAnswer::Added {
             op: op(0),
-            answer: Ok(told.clone()),
+            answer: Ok(told.clone().into()),
         });
         moved(&mut shell, ended);
         assert_phase(
@@ -854,7 +951,7 @@ fn added_ana() -> Shell {
     let mut shell = at(Way::Card, card_read_of(6, AddStep::Adding(op(0))));
     let ended = answer(PortAnswer::Added {
         op: op(0),
-        answer: Ok(unnamed_ana()),
+        answer: Ok(unnamed_ana().into()),
     });
     moved(&mut shell, ended);
     lists(&mut shell, vec![unnamed_ana().contact]);
@@ -883,17 +980,11 @@ fn told(shell: &mut Shell, rows: Vec<ContactLine>) {
 fn a_confirm_that_finds_another_account_after_the_dialog_closed_reaches_the_contact() {
     let mut shell = added_ana();
     moved(&mut shell, user(UserEvent::CloseAddPressed));
-    assert_eq!(
-        shell.row(key(6)).map(|row| row.route),
-        Some(Route::PeerCard)
-    );
-    // Its card is not of this contact: it is written to as a contact of an
-    // earlier run, which no card confirms.
-    told(&mut shell, vec![held_only(6, "Ana")]);
-    assert_eq!(
-        shell.row(key(6)).map(|row| row.route),
-        Some(Route::HeldOnly)
-    );
+    assert_eq!(shell.facts(key(6)), contact(6, "Ana").facts);
+    // What the library keeps of it is what the list says now.
+    let row = known_as(6, "Ana", AddedBy::Request, HasWritten::NotKnown);
+    told(&mut shell, vec![row.clone()]);
+    assert_eq!(shell.facts(key(6)), row.facts);
 }
 
 #[test]

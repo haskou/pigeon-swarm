@@ -10,7 +10,7 @@ use super::{
     CLOCK_MS, NOW_MS, Run, held, open, open_with, open_with_two, said_clock, said_day, say,
 };
 use crate::components::icon::IconName;
-use crate::model::shell::{Main, Shell};
+use crate::model::shell::{Main, Origin, Pending, SendTicket, Shell};
 use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactsCursor, Delivery, Direction, ListFault, MessageText,
     NotDeliveredWhy, Rest,
@@ -75,6 +75,18 @@ fn every_delivery() -> Vec<(Delivery, Key<NoArgs>, IconName, &'static str)> {
             chat::WAITING_SHORT,
             IconName::Clock,
             quiet,
+        ),
+        (
+            Delivery::Paused,
+            chat::PAUSED_SHORT,
+            IconName::Alert,
+            "chat-row-state warn",
+        ),
+        (
+            Delivery::Partly(Rest::Paused),
+            chat::PARTLY_PAUSED_SHORT,
+            IconName::Alert,
+            "chat-row-state warn",
         ),
         (Delivery::Sent, chat::SENT, IconName::Check, quiet),
         (
@@ -240,6 +252,30 @@ fn an_own_message_shows_where_it_is_before_its_text_and_after_the_name() {
             assert!(!row.contains(live), "{state:?}: {row}");
         }
     }
+}
+
+#[test]
+fn a_row_says_that_its_message_waits_while_a_send_of_unknown_place_runs() {
+    let failed = Delivery::NotDelivered(None);
+    let row_of = |known| {
+        let mut shell = with_chats(vec![wrote(failed)]);
+        shell.pending.entry(key(2)).or_default().push(Pending {
+            ticket: SendTicket::new(0),
+            origin: Origin::Typed,
+            text: MessageText::new("See you".to_owned()),
+            after: None,
+            known,
+            source: None,
+            failed: None,
+        });
+        row_at(&Run::at(shell).html(), 0)
+    };
+    let row = row_of(false);
+    assert!(row.contains(&say(chat::WAITING_SHORT)), "{row}");
+    assert!(!row.contains(&say(chat::NOT_DELIVERED_SHORT)), "{row}");
+    // The control: the message of the send is another one than that of the row.
+    let row = row_of(true);
+    assert!(row.contains(&say(chat::NOT_DELIVERED_SHORT)), "{row}");
 }
 
 #[test]

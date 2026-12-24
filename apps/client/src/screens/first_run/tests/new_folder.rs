@@ -157,7 +157,9 @@ fn no_text_of_the_screen_claims_a_restore_or_a_removal() {
 fn a_folder_with_account_data_or_a_damaged_key_file_leads_to_a_new_folder() {
     for start in [
         ProfileStart::ProfileExists { tier: None },
-        // What the backend says of a damaged key file.
+        ProfileStart::KeyFileAlone,
+        ProfileStart::UnusableKeyFile,
+        ProfileStart::DatabaseAlone,
         ProfileStart::Unclassified,
     ] {
         let mut script = Script::all_good();

@@ -54,8 +54,9 @@ Pages: `Tokens`, `Icons`, `Components`, then one page per part of the journey:
   back to the newest message (see "New messages in a chat"); and a very long
   message (see "A message that is too long to draw at once").
 - `Chat`: conversation, attach photos, link preview, photo viewer, stickers,
-  emoji, the first-release frames (see "The first macOS release"), and deleting a
-  message that still waits (see "Deleting a message that still waits").
+  emoji, the first-release frames (see "The first macOS release"), deleting a
+  message that still waits (see "Deleting a message that still waits"), and
+  messages that are paused (see "A message that is paused").
 - `Security`: chat details, verify, keys and devices, keys changed, three
   networks.
 - `Calls`: calling, incoming, in a call, deafened, video, sharing your screen,
@@ -123,8 +124,9 @@ library gives; the client never works it out.
 - Restore and "Check my paper copy" take the 16 groups with all the check
   letters or with none.
 
-The Spanish text is in `design/client/_nest/msgreq_copy.py`. The names that start
-with `restore-` belong to screens the app does not have yet.
+The Spanish text is in `design/client/_nest/msgreq_copy.py`. The two texts whose names
+start with `restore-` are older, and the app is right: its restore says
+`first-run-restore-body` and `first-run-restore-seed-placeholder`.
 
 | Message | English |
 | --- | --- |
@@ -290,8 +292,9 @@ saved node that is not the entry node can be removed (`ND-07`).
   account is not known (`ND-01b`), the rows stay and no row has a button.
 - **The question.** "Keep the node" is first and has the focus. Escape, the close
   button and the backdrop mean the same. It says what stops (the check at each
-  start), what does not change, and that messages which are still sent to that
-  node can be read only by using it again.
+  start), what does not change, what the removal does not undo (the owner of the
+  node may already have seen when and from where the app was started), and that
+  messages which are still sent to that node can be read only by using it again.
 - **Removed** is said only after the file was written. The row is gone, and the
   focus goes to the title of the page.
 - **Not removed** (`ND-07c`): the list stays as it was and the focus goes back to
@@ -313,6 +316,7 @@ saved node that is not the entry node can be removed (`ND-07`).
 | `shell-nodes-remove-named` | Remove { $name } |
 | `shell-nodes-remove-title` | Remove this node? |
 | `shell-nodes-remove-text` | From the next start, Pigeon Swarm does not check this node. Your account and the messages on this device do not change. Nothing is deleted on the node. |
+| `shell-nodes-remove-seen` | The owner of this node may already have seen when and from which internet address you started Pigeon Swarm. Removing it does not undo that. |
 | `shell-nodes-remove-again` | If your contacts still send messages to this node, you can read them only if you use it again. For that you need its name and port, and you have to compare its ID again. |
 | `shell-nodes-remove-keep` | Keep the node |
 | `shell-nodes-removed-title` | Node removed |
@@ -452,7 +456,7 @@ The frames of these pages:
 | `username-node-limit-title` | Your node cannot take more accounts |
 | `username-node-limit-text` | It has reached its limit of accounts. Ask the owner of the node to raise it, or use another node. |
 | `username-not-accepted-title` | Your node did not accept your username |
-| `username-not-accepted-text` | Check that the date and time on this device are right, then try again. If that does not help, ask the owner of the node. Part of the change may already be published. |
+| `username-not-accepted-text` | Something in the change did not pass the checks of your node. Try again. If that does not help, ask the owner of the node. Part of the change may already be published. |
 | `username-newer-held-title` | Your node has a newer version |
 | `username-newer-held-text` | Another of your devices may have changed your username, or the date or time on this device is wrong. Check both, then try again. Part of the change may already be published. |
 | `username-rename-stopped-title` | Your new username was not accepted |
@@ -477,7 +481,7 @@ The frames of these pages:
 
 ## Security rules the frames follow
 
-The claims `SEC-01` to `SEC-66` in `NOTES.md`, section 1, bind the frames. The rules that
+The claims `SEC-01` to `SEC-67` in `NOTES.md`, section 1, bind the frames. The rules that
 decide how a frame is drawn:
 
 - **A secret is masked.** A field that takes the recovery seed (restore, check
@@ -499,7 +503,7 @@ decide how a frame is drawn:
   that the contact's old key signed conflicting keys, so the key may have been
   stolen or broken. Linking another device or restoring an account keeps the key and never causes it.
   A verified contact has sending paused; an unverified one gets a warning and
-  can still be written to.
+  can still be written to. Both have the button "Compare number".
 - **A search by name shows who is who.** Results are never preselected, each one
   says Not verified and shows its account number, and no result has a badge or a
   mark next to its name. The search names the network it looks in.
@@ -568,10 +572,10 @@ with text previews, and a user panel whose settings button opens a menu.
   person, comparing numbers, accepting a request and publishing a username.
   Every typed refusal has its own words and says what to do next.
 - `Chat`: conversation (text only, links as plain text), older messages
-  loading, delivery states (waiting to send, sent, delivered, not delivered
+  loading, delivery states (waiting to send, sent, not delivered
   with Try again), empty conversation, chat details, keys changed (verified
-  contact: sending paused; unverified contact: a warning and the composer
-  stays on), unreadable contact (sending refused, composer off).
+  contact: sending paused; unverified contact: a warning with "Compare number"
+  under it, and the composer stays on), unreadable contact (sending refused, composer off).
 - `Chat`, a contact held by username (see "Writing to a contact held by
   username"): nothing sent yet, delivery states, not delivered, send refused,
   records did not check, answered, details. The `Contacts` frame "first message"
@@ -626,24 +630,29 @@ What the conversation shows:
 - **Header and list:** the name, the chip Not verified, an initial avatar with
   no picture and no banner (the profile of a held contact is not fetched).
 - **Start card:** the name and username, and "Only you and the owner of this
-  username can read what happens here." The usual "Only you and Alice" is not
-  used: the person was not verified.
-- **A standing note above the composer**, tone info: "Alice has not written back
-  yet" and "Your messages go to Alice as a request. They can accept or ignore
-  it. You are not told if they ignore it." It shows only while the history holds
-  no message from the contact; the first message from the contact removes it for
-  good, because that message proves the contact accepted. The route of the
-  contact is not the test: a contact stays held after it accepted.
-- **The composer** is the normal one: placeholder "Message Alice", Send, the
+  username can read what happens here." The usual "Only you and
+  whoever holds this account" is not used: the contact is known by the username.
+- **A standing note above the composer**, tone info: "No message from this person
+  on this device yet" and "Until this person accepts you, your messages arrive as
+  a request, which can be accepted or ignored. You are not told if it is ignored."
+  A contact added by card has it too (`Chat / empty conversation`). It shows only
+  while the library says that no message of the contact was stored since the contact
+  was added, and no received message is on the screen. The first message from the
+  contact that is stored removes it for good: a deleted history does not bring it
+  back. When the library does not know, for example for a contact from a request,
+  there is no note.
+  It says "on this device", because the person may have written to another device
+  of this account.
+- **The composer** is the normal one: placeholder "Write a message", Send, the
   same limits. Nothing in it says the contact is unconfirmed; the note and the
   chip do.
-- **Details panel:** Not verified yet, Verify Alice (the safety number, as for
+- **Details panel:** Not verified yet, Verify this person (the safety number, as for
   any contact), Set alias, Delete. Confirm Alice and Profile carry the
   not-built-yet marker; Block keeps its own.
 
 Send states. A held contact gets exactly the lines every contact gets. A
 request nobody answers says "Sent" first and, once the wait for an answer is
-over, "No confirmation so far. Alice may have it.": never as delivered and
+over, "No confirmation so far. This person may have it.": never as delivered and
 never as failed, and the sender is not told that it was ignored. "Not delivered" for a held contact comes only from a
 reason the client can produce (it waited too long, the node could not be
 reached, a device removed, an account closed), never from the lack of an
@@ -654,31 +663,31 @@ answer.
 | The send runs | Sending… | `SENDING` |
 | No node took it yet | Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked. | `WAITING` |
 | A node took it | Sent | `SENT` (never Delivered, read or accepted) |
-| An unanswered request | Sent; once the wait is over: No confirmation so far. Alice may have it. The standing note stays above the composer | `SENT`, `NO_ANSWER`, `HELD_NOTE` |
-| It will not go out | Not delivered. Alice may not have it. / the reason line of a normal contact (for example "It waited too long.") + Try again | `NOT_DELIVERED`, `not_delivered_why`, `TRY_AGAIN` |
+| An unanswered request | Sent; once the wait is over: No confirmation so far. This person may have it. The standing note stays above the composer | `SENT`, `NO_ANSWER`, `HELD_NOTE` |
+| It will not go out | Not delivered. This person may not have it. / the reason line of a normal contact (for example "It waited too long.") + Try again | `NOT_DELIVERED`, `not_delivered_why`, `TRY_AGAIN` |
 
 Failures that stop a send before it is stored use the notes above the
 composer that every contact gets (`send_fault`): Not sent (node unreachable or
 refused), the conversation or the history is full, too long, nothing to send,
 records did not check out, own account, device removed, busy, account closed.
-For a held contact the two that can happen only here are drawn: "Your node
-refused the message. Try again later." (the node limits first messages, and the
-limit is not named) and "This contact's records did not check out. Nothing was
-sent." A sent line and the standing note stay on screen beside them.
+For a held contact the two that can happen only here are drawn: "Not sent. A
+node did not give the answer that this message needs. Try again later." (the node
+limits first messages, and the limit is not named) and "This contact’s records did
+not check out. Nothing was sent." A sent line and the standing note stay on screen beside them.
 
-New strings, for `apps/client/src/model/shell/strings/chat.rs`. A name goes
-into a sentence only as a `Framed` slot.
+New strings, for `apps/client/src/model/shell/strings/chat.rs`. A name
+never goes into a sentence: the text says "this person".
 
 | Constant | Text | Replaces |
 | --- | --- | --- |
-| `HELD_NOTE` (`NamedNotice`, tone info) | title: "{name} has not written back yet"; text: "Your messages go to {name} as a request. They can accept or ignore it. You are not told if they ignore it." | `HELD_ONLY_NOTE` |
+| `HELD_NOTE` (`Notice`, tone info) | title: "No message from this person on this device yet"; text: "Until this person accepts you, your messages arrive as a request, which can be accepted or ignored. You are not told if it is ignored." | `HELD_ONLY_NOTE` |
 | `HELD_PRIVATE` (`&str`) | "Only you and the owner of this username can read what happens here." | used instead of `PRIVATE` for a held contact |
-| `HELD_EMPTY` (`Framed`) | "Say hello. {name} gets your first message as a request." | used under the start card instead of the empty line |
+| `HELD_EMPTY` (`&str`) | "Say hello." | the line of an empty chat, shown with the note |
 | `HELD_CONFIRM` (`NotBuilt`) | what: "Confirming a contact added by username" | `HELD_ONLY` (the composer is built; the confirm is not) |
 | `HELD_PROFILE` (`NotBuilt`) | what: "The profile of a contact added by username" | new |
 
-The note, the start line and the empty line show while `Gate::HeldOnly` holds
-and the history has no received message. `HELD_ONLY`, `HELD_ONLY_NOTE` and the
+The note and the empty line show together, by the rule of the note above. Neither
+holds the name of the contact: the header has it. `HELD_ONLY`, `HELD_ONLY_NOTE` and the
 refusal `Gate::HeldOnly` go away: the composer is the open one. Every other
 string above is an existing constant. The five constants of the table are the new ones.
 
@@ -735,6 +744,48 @@ The Spanish text is in `design/client/_nest/msgreq_copy.py`. The build prints th
 | `shell-chat-delete-stopped` | Nothing was deleted. This message is no longer waiting to be sent. |
 | `shell-chat-delete-failed` | The message was not deleted. Try again. |
 
+## A message that is paused
+
+When the keys of the contact changed, Pigeon Swarm can hold a message back. On the page `Chat`, drawn by `_nest/paused.py`, and the button
+in `Chat / keys changed, not verified`.
+
+| Frame | What it shows |
+| --- | --- |
+| `Chat / paused messages, verified contact` | Three paused messages and the bar "Sending is paused", which has "Compare number". Only the newest paused message is orange. |
+| `Chat / paused messages, contact not verified` | The warning over the composer, with "Compare number" under it. The newest message is paused for some of the places only. |
+| `Chat / paused messages, in the list of chats` | The four states side by side: paused, paused for some places, waiting, and may not have arrived. |
+
+Rules:
+
+- **Loud once in a chat.** The newest paused message has the alert icon, the orange line and under it what to do. Every older one keeps its
+  first line, quiet, with the clock. A line never goes away, because a message with no line reads as sent. "Paused" and "paused for some of
+  the places" count together: one orange line in a chat, not one for each. A message in another state changes nothing.
+- **Orange, not red.** A pause needs a look. Red stays for "Not delivered", which is an end.
+- **One way out.** A paused message has no "Try again" and no button to compare. "Compare number" is over the composer: in the bar for a
+  verified contact, and under the warning for one who is not verified. There it is small and neutral, at the left, because Send is the main
+  action. It is drawn whenever the warning is drawn, with or without a paused message.
+- **In the list** the row follows the newest message only, and a pause is always orange with the alert icon, because one row is one chat.
+  Its words are never cut: a message with too little room beside them goes under them.
+- **Not by colour alone.** The words are different in every state. The icons are hidden from a screen reader, the words are read as text, and
+  the lines are no live region.
+- **No promise.** No text says that the message goes out after the number was compared, because a message that waited too long still ends.
+
+The Spanish text is in `design/client/_nest/msgreq_copy.py`. The build prints this table with
+`python3 -B design/client/_nest/paused.py`.
+
+| Message | English |
+| --- | --- |
+| `shell-chat-paused` | This message is paused. |
+| `shell-chat-partly-paused` | This message is paused for some of the places where this person uses Pigeon Swarm. |
+| `shell-chat-send-paused-text` | The keys of this contact changed. Compare the number first. |
+| `shell-chats-paused` | Paused |
+| `shell-chats-partly-paused` | Paused for some places |
+| `shell-chats-not-delivered` | May not have arrived |
+| `shell-trust-keys-changed-title` | This person’s key may have been stolen or broken |
+| `shell-trust-keys-changed-not-verified-text` | You can still write, but do not trust this chat until you have talked to this person outside Pigeon Swarm. |
+| `shell-trust-hold-bar-text` | Sending is paused. Talk to this person outside Pigeon Swarm, for example on a call you trust, before you trust this chat. |
+| `shell-chat-compare-number` | Compare number |
+
 ## Set an alias for a contact
 
 A contact can be given an alias that only this profile keeps. It is never
@@ -742,18 +793,21 @@ published, signed or sent: no other device of the user and no contact learns it.
 The name the contact chose is untrusted text and stays reachable; the alias the
 user gave leads everywhere the client names the contact. Page `Contacts`.
 
-| Frame | What it shows |
+Only the dialog is drawn (`Contacts / rename a contact`). The table lists the
+states the app has.
+
+| State | What it shows |
 | --- | --- |
-| `Contacts / set an alias` | The dialog "Alias for Alice", with the field focused and the name the contact chose in the field. The help says only the user sees the alias and that the contact's own name stays the same. |
+| `Contacts / set an alias` | The dialog "Set alias", with the field focused and the name the contact chose in the field. The help says that only the user sees the alias and that it changes nothing for anyone else. |
 | `Contacts / set an alias, empty` | Save with nothing typed is refused. The field is in the error state and says "Type an alias to save." Nothing is saved. |
 | `Contacts / set an alias, alias too long` | The field in the error state: "This alias is too long. Use a shorter one." |
 | `Contacts / set an alias, alias not allowed` | The field in the error state: an alias cannot hold a tab, a line break or another character that does not print, and the text says to remove it. |
 | `Contacts / set an alias, not saved` | The alias is fine and could not be stored. A note under the field: "The alias was not saved. Nothing was changed. Try again." The same Save tries again. |
 | `Contacts / set an alias, contact not in the list` | The contact is no longer held on this device. The note says to cancel and check the contacts. |
 | `Contacts / set an alias, account closed` | The account closed while the dialog was open: the shared notice of the shell, "Your account is closed. Start Pigeon Swarm again." |
-| `Contacts / contact with an alias` | The chats column, the list row and the details lead with the alias; the handle stays under it, and one line under the handle says "Their own name: " and the name the contact chose. The menu rows use the alias, and a row "Remove alias" ("Shows Alice Martin again", no chevron: it acts at once) sits under "Set alias"; it shows only while an alias is set. |
+| `Contacts / contact with an alias` | The chats column, the list row and the details lead with the alias; the handle stays under it, and one line under the handle says "Name without your alias" and the name the contact chose. The menu rows hold no name, and a row "Remove alias" ("Shows the contact without your alias", no chevron: it acts at once) sits under "Set alias"; it shows only while an alias is set. |
 | `Contacts / alias removed` | After "Remove alias": the name the contact chose shows again everywhere, the second line and the action are gone. It takes effect at once, with no confirmation, because the alias can be set again. |
-| `Contacts / change an alias` | The dialog for a contact that already has an alias: the title and the help name the contact by the name it chose ("Alias for Alice Martin"), never by the alias, and the field holds the alias. |
+| `Contacts / change an alias` | The dialog for a contact that already has an alias: the title and the help are the same and hold no name, and the field holds the alias. |
 
 A refusal never closes the dialog and never changes the alias. A refusal about
 the text is the help of the field; a refusal about the store, the contact or the
@@ -1124,8 +1178,8 @@ What each frame shows:
 | `DN-28 nothing was deleted, key store`, `DN-28c` no known reason | Refused after the account was closed and before anything was deleted. |
 | `DN-28b did not finish, open elsewhere` | Another window holds the folder when what is left is deleted. |
 | `DN-29 the deletion did not finish` | Files may be gone and files may be left, and the text says both. |
-| `DN-30 an entry in the key store is left`, `DN-30b` a small file, `DN-30c` a damaged file | The messages are deleted and something is left: the screen names it. |
-| `DN-31 the end, the first screen` | The first screen of the app, with one line that says what was deleted. |
+| `DN-30 an entry in the key store is left`, `DN-30b` a small file, `DN-30c` a damaged file | The messages are deleted and something is left: the screen names it. "Continue" is the one button and has the focus. After the deletion of `DN-32` it says `removed-stopped-left-gone` in the place of `removed-delete-left-gone`. |
+| `DN-31 the end, the first screen` | The first screen of the app, with one line that says what was deleted. After the deletion of `DN-32` that line is `removed-stopped-done`. |
 | `DN-32 a deletion that stopped half way`, `DN-32b` not ready yet | The start of the app in a folder with a key file and no messages. It asks before it deletes. |
 | `DN-32c after Keep it` | The same words, and only "Close Pigeon Swarm". |
 | `DN-33 the folder cannot be read` | At the start, or after "Try again" on `DN-28b` and `DN-29`. It offers no deletion and no new account. The restore leads to the page about a new profile folder and writes nothing. |
@@ -1211,9 +1265,12 @@ Rules of the frames:
   stopped half way, or messages that somebody moved away, so the app asks and never deletes by itself. It
   asks for no password there, because there may be none that opens anything. After "Keep it" the only way
   is to close the app.
-- **Something left:** the screen names it, with "Try again" and "Continue"; a damaged file has only
-  "Continue", because trying again does not change it. "Continue" opens the first screen without the line of
+- **Something left:** the screen names it and has one button, "Continue". It has no "Try again", which would
+  only read the folder and delete nothing. "Continue" opens the first screen without the line of
   `DN-31`, which is only for a deletion that left nothing.
+- **After the deletion of `DN-32` no text says that the messages or the account data were deleted.** Only the
+  key file was there, and somebody may have moved the messages file to another folder. So `DN-30` to `DN-30c` and
+  `DN-31` have words of their own for that end: `removed-stopped-left-gone` and `removed-stopped-done`.
 - **"After This was not me" until the full guide is built.** `DN-14` gives the facts that protect the person
   and how to make a new account today. The marker sits only on the longer guide (`SE-01`). When `SE-01` is
   built it replaces `DN-14` and `DN-14b`, and their messages go away.
@@ -1275,7 +1332,7 @@ and " / " separates the form for one from the form for the others. The Spanish t
 | `notices-help-new-title` | Only a new account with a new seed protects you |
 | `notices-help-new-text` | Anyone who has your seed can use your account as you. Changing your password or removing a device does not end that. |
 | `notices-help-how-title` | How to make a new account |
-| `notices-help-how-text` | Close Pigeon Swarm. Start it again with --profile-dir and the full path of a new folder, choose “Create a new account” and write down the new seed. Do not restore or link your old account: that would use the same seed again. |
+| `notices-help-how-text` | Close Pigeon Swarm. Start it again with --profile-dir and the full path of a new folder, choose “Create a new account” and write down the new seed. Do not restore or link your old account: that would use the same seed again. Start it with the same --profile-dir every time. Without it, Pigeon Swarm opens its usual folder, which can hold your old account. |
 | `notices-help-old-title` | Your old account is not stopped |
 | `notices-help-old-text` | Whoever has the seed can still write to your contacts as you. Tell your contacts outside Pigeon Swarm, give them your new contact card and compare the safety number with each one. |
 | `notices-not-built-help` | The full guide for a seed that may be exposed |
@@ -1314,6 +1371,8 @@ and " / " separates the form for one from the form for the others. The Spanish t
 | `removed-stopped-title` | The account data in this folder is incomplete |
 | `removed-stopped-text` | The key file is here, but the file with the messages is not. A deletion that did not finish leaves this. If you moved the messages file away, this key file is the only one that opens it, and nothing can replace it. |
 | `removed-stopped-delete` | Delete what is left |
+| `removed-stopped-done` | What was left of the account in this folder was deleted. |
+| `removed-stopped-left-gone` | The key file was deleted from this folder. |
 | `removed-delete-lost-text` | Without that key Pigeon Swarm cannot check your password, so it cannot delete the data here. |
 | `removed-delete-lost-by-hand` | You can delete it yourself. First read what you still need: after Pigeon Swarm is closed, this data may never open again. Then close Pigeon Swarm, check that the folder below holds nothing else you need, delete the whole folder and empty the trash. An entry of this profile may stay in the key store of this computer. It holds no messages, and it opens nothing without the deleted files. |
 | `removed-delete-lost-folder` | Profile folder |
@@ -1535,6 +1594,45 @@ Rules:
   1100 px wide the details panel opens over the list instead of beside it.
 - A control that is only an icon is at least 36 px square on a desktop and 44 px
   on a phone.
+
+## Frames that differ from the app
+
+The words of the frames follow the messages of the app (`apps/client/messages`). The frames below differ from the app. No frame says that a
+message was delivered: the app does not say it yet (planned for M4), and the frames show it again when the app does. "Older"
+means that the app is right and the frame is not to be followed. "Not built yet" means that the frame is drawn ahead of the app.
+
+| Frames | State | What differs | When |
+| --- | --- | --- | --- |
+| The line "A device was added to Alice’s account · 28 November" in the history of a chat, in every frame that shows that history; the page `Contact devices` | Not built yet | The app does not say in a chat that a device of the contact was added or removed. The page `Contact devices` has the later words; the line in the history is the earlier form. | first macOS release |
+| The details of a contact: `Contacts / contact details`, `contact verified`, `contact keys changed` (both), `Chat / chat details`, `Chat / held contact, details` | Older, the app is right | The app has the rows "Send a message" and "Delete chat history". It has no "Confirm Alice", no marker for the profile and no number of devices. | - |
+| `Contacts / contact list`, and the page "People" behind the dialogs of `Contacts` | Older, the app is right | The app has no page with a list of contacts: they are in the list of chats. | - |
+| `Contacts / unreadable contact`, `Chat / unreadable contact, sending refused` | Not built yet | The app only counts the contacts that cannot be read, in the list of chats. It has no page for one of them and marks the reset as not built. | M4 |
+| `Contacts / compare numbers`, `Contacts / numbers do not match` | Older, the app is right | Only the layout: the app also shows the name under which the other person may see the user ("They may see you as"). | - |
+| `Security / verify` | Older, the app is right | The app has no "They match" and "They do not match": the person types the number. Its texts are the earlier ones. | - |
+| The camera scan in `Security / verify` and in the dialogs that add a contact | Not built yet | The app marks "Scan a code" as not built. | M4 |
+| `Contacts / add a contact`, `add by username`, `add by pasting a card` | Older, the app is right | The frames show a fingerprint for each result. The app shows the account number to compare, also for a card. | - |
+| `Contacts / delete a contact` | Older, the app is right | Only the layout: the app also shows the name, the account number and the note that names are not unique. | - |
+| `Contacts / who is this`, `Contacts / first message` | Older, the app is right | The app adds the contact first, then shows the safety number, as in `Contacts / who is this, with the number`. | - |
+| `Contacts / publish my username`, `username published`, `username change refused`, `refusals, publish my username` | Older, the app is right | The page of the own username (`PF-07` to `PF-11d`) is what the app has. It has no text of its own for the cause `VersionExhausted`, and its text for `ReservedName` is longer. | - |
+| `Contacts / refusals, accept a request` | Older, the app is right | The frame has a text for each cause; the app has four general ones. | - |
+| `Security / keys and devices` | Not built yet | The app marks "Keys and devices" of a contact as not built. | M4 |
+| `Security / three networks`, `Settings / my networks` | Not built yet | The app marks "Your networks" as not built. | M4 |
+| `RD-02` to `RD-05`, `RDM-02`, `DLM-03` | Not built yet | The app marks "Removing a device" as not built. | M4 |
+| `DL-01` to `DL-03`, `DLM-01`, `DLM-02` | Not built yet | The alert that a device was linked. | M4 |
+| `CP-02` to `CP-05`, `CP-09` to `CP-12b`, `CPM-04` | Not built yet | Replacing the keys of this device. The app says that it cannot do it yet. | not before M2.10 |
+| `SE-01`, `SEM-01` | Not built yet | The full guide for a seed that may be exposed. The app has the short one. | first macOS release |
+| `SR-02`, `CA-07`, `CA-08`, `UL-05`, `UL-05b` | Not built yet | A device with no password. In `CA-07` only the choice between a password and a fingerprint: the app always asks for a password. | with the keys that need presence, on macOS |
+| The pages `Link a device` and `Link states` (`LN-01` to `LN-09`, `LE-01` to `LE-10`) | Not built yet | The app marks linking as not built, on a new device and on one that is signed in. | M4 |
+| `CA-03` | Not built yet | Only the list "Found on your network": the app marks finding nodes on the network as not built. | - |
+| `CA-26` | Not built yet | Only the full username: the app marks showing it at this step as not built. The choice to be found by name also has no line under it in the app. | - |
+| `CA-11`, `CA-12`, `CA-12b` | Older, the app is right | The app does not offer the protection of the system login as a choice. The only lower level a person can choose is "Use password only", and its question has another text. | - |
+| `UL-13` to `UL-19`, with `UL-14b` and `UL-17b` to `UL-17d`; `UL-20b` | Older, the app is right | The app asks one node that the person chose, not the network, and does not bring back the history. It has no "Continue anyway" and makes no empty profile. Its texts are `first-run-restore-…`. | - |
+| `UL-21` | Not built yet | The question that removes old data. | - |
+| `RD-01` | Older, the app is right | The app shows the fingerprint of each device. It has no name, no date and no "Browser" for a device. | - |
+| `RD-06` | Older, the app is right | `DN-18` replaces it. | - |
+| `PF-06b` | Not built yet | The app marks choosing a picture as not built. | M4 |
+| `Chat / waiting message, …` (all) | Not built yet | Deleting a message that still waits. | M4 |
+| `Chat / conversation`, `chat details` of the page `Security`, `attach photos`, `photo viewer`, `link preview`, `stickers`, `emoji`; the page of the calls; the frames of the phone | Not built yet | The full look and the phone, for later releases. Their texts were not compared any further. | - |
 
 ## Sample data
 

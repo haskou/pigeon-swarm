@@ -220,8 +220,7 @@ pub const RECEIVED_PICTURE: NotBuilt = NotBuilt {
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 14] = [
-    chat::DELIVERED,
+pub const NOT_BUILT: [NotBuilt; 13] = [
     SCAN,
     KEYS_DEVICES,
     BLOCK,

@@ -657,6 +657,24 @@ fn a_session_that_does_not_open_is_not_a_failed_restore() {
 }
 
 #[test]
+fn a_restored_account_without_a_password_is_opened_by_the_unlock() {
+    let mut flow = at(Restore::OpeningSession);
+    let gone = RestoreEvent::SessionOpened(Err(SessionFault::PasswordGone));
+    assert_eq!(moved(&mut flow, event(gone)), Effect::None);
+    assert!(
+        matches!(
+            flow.stage(),
+            Stage::Unlock(Unlock {
+                state: UnlockState::Form { problem: None },
+                ..
+            })
+        ),
+        "{:?}",
+        flow.stage()
+    );
+}
+
+#[test]
 fn the_restored_account_opens_the_app() {
     let mut flow = at(Restore::OpeningSession);
     moved(&mut flow, event(RestoreEvent::SessionOpened(Ok(number()))));

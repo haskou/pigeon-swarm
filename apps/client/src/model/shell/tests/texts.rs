@@ -42,7 +42,7 @@ fn say(key: Key<NoArgs>) -> String {
 }
 
 /// The English of a notice.
-fn notice_said(notice: Notice) -> (String, String) {
+pub(super) fn notice_said(notice: Notice) -> (String, String) {
     (say(notice.title), say(notice.text))
 }
 
@@ -216,6 +216,7 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
         AddFault::Refused,
         AddFault::DeviceRemoved,
         AddFault::Store,
+        AddFault::NotKnown,
         AddFault::RequestUnreadable,
         AddFault::KeysChanged,
         AddFault::HistoryFull,
@@ -472,7 +473,7 @@ fn every_refusal_of_a_send_has_its_own_words() {
 fn every_reason_a_message_was_not_delivered_has_its_words() {
     use crate::model::shell::strings::chat::delivery_words;
     use crate::port::chat::{Delivery, NotDeliveredWhy};
-    let more = |why| delivery_words(Delivery::NotDelivered(why), true).more;
+    let more = |why| delivery_words(Delivery::NotDelivered(why), true, false).more;
     assert_eq!(more(None), None);
     let mut seen = std::collections::BTreeSet::new();
     for why in [
@@ -558,21 +559,21 @@ fn the_texts_of_the_chat_design_are_kept_word_for_word() {
 }
 
 #[test]
-fn the_texts_of_a_contact_held_by_username_are_the_words_of_the_design() {
+fn the_texts_of_a_contact_no_message_of_which_is_here_are_the_words_of_the_design() {
     use crate::model::shell::strings::chat::HELD_NOTE;
     assert_eq!(HELD_NOTE.tone, Tone::Info);
     let (title, text) = notice_said(HELD_NOTE);
-    assert_eq!(title, "This person has not written back yet");
+    assert_eq!(title, "No message from this person on this device yet");
     assert_eq!(
         text,
-        "Your messages go to this person as a request. They can accept or ignore it. You are not told if they ignore it."
+        "Until this person accepts you, your messages arrive as a request, which can be accepted or ignored. You are not told if it is ignored."
     );
     assert_eq!(
         say(chat_keys::HELD_PRIVATE),
         "Only you and the owner of this username can read what happens here."
     );
     let empty = say(chat_keys::HELD_EMPTY);
-    assert_eq!(empty, "Say hello. Your first message goes as a request.");
+    assert_eq!(empty, "Say hello.");
     // No line of a held contact says it accepted, or that a message arrived.
     for words in [title, text, empty] {
         assert!(

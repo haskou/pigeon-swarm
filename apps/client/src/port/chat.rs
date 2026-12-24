@@ -312,16 +312,49 @@ impl fmt::Debug for Me {
     }
 }
 
-/// How a contact came to be held, for the words of its chat only. A message
-/// goes the same way to both kinds: to the target the library makes of the
-/// contact. The shell offers the same composer, with a note over it until a
-/// contact that is [`Route::HeldOnly`] has written.
+/// What the person did when the contact was first accepted on this device, as
+/// the account library keeps it: for the words of its chat only. A message goes
+/// the same way to every contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Route {
-    /// The person added it from a pasted card in this session.
-    PeerCard,
-    /// Added by username, accepted, or added before this session.
-    HeldOnly,
+pub enum AddedBy {
+    /// The person added its contact card.
+    Card,
+    /// The person added it from a search.
+    Username,
+    /// The person accepted its message request, or answered it.
+    Request,
+    /// This device does not know.
+    NotKnown,
+}
+
+/// Whether a message of the contact was stored on this device since the contact
+/// was added, as the account library keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HasWritten {
+    /// At least one was, also when the history was deleted since.
+    Yes,
+    /// None was. The contact may have written all the same: a message that
+    /// could not be saved is not counted.
+    NoneStored,
+    /// This device cannot say.
+    NotKnown,
+}
+
+/// What the account library keeps about how a contact came to be one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactFacts {
+    /// How it was added.
+    pub added_by: AddedBy,
+    /// Whether it has written.
+    pub has_written: HasWritten,
+}
+
+impl ContactFacts {
+    /// Nothing is known, so no text makes a claim.
+    pub const NOT_KNOWN: Self = Self {
+        added_by: AddedBy::NotKnown,
+        has_written: HasWritten::NotKnown,
+    };
 }
 
 /// One contact as a row of the side column.
@@ -338,21 +371,13 @@ pub struct ContactLine {
     pub number: AccountNumber,
     /// The trust in the keys.
     pub trust: Trust,
-    /// How it came to be held.
-    pub route: Route,
+    /// How it came to be a contact. The contact list alone says it: the row of
+    /// a chat has [`ContactFacts::NOT_KNOWN`].
+    pub facts: ContactFacts,
     /// What the contact chose to be called (or its account number), when
     /// `name` is the name the user gave the contact: that name stays shown
     /// beside it. `None` when the user gave no name.
     pub chosen: Option<ContactName>,
-}
-
-impl ContactLine {
-    /// Whether the contact was not added from a card in this session
-    /// ([`Route::HeldOnly`]).
-    #[must_use]
-    pub const fn is_held(&self) -> bool {
-        matches!(self.route, Route::HeldOnly)
-    }
 }
 
 /// Where the next page of a list starts: of the contacts or of the chats. A
@@ -588,6 +613,9 @@ pub struct Line {
     pub text: MessageText,
     /// Where it is, for an own message; `None` for a message of the contact.
     pub delivery: Option<Told>,
+    /// It is the message of a send that has not answered yet: the row of that
+    /// send shows it until then.
+    pub sending: bool,
 }
 
 /// One page of the history of a conversation.
@@ -685,10 +713,17 @@ pub enum SendFault {
 }
 
 impl SendFault {
-    /// `true` when the same text may be sent again at once: nothing went out.
+    /// `true` when it is known that nothing went out.
+    #[must_use]
+    pub const fn nothing_went_out(self) -> bool {
+        !matches!(self, Self::NotSaved | Self::Closed)
+    }
+
+    /// `true` when the same text may be sent again at once: nothing went out,
+    /// and this device still sends.
     #[must_use]
     pub const fn retryable(self) -> bool {
-        !matches!(self, Self::NotSaved | Self::Closed)
+        self.nothing_went_out() && !matches!(self, Self::DeviceRemoved)
     }
 }
 
@@ -850,10 +885,36 @@ pub struct Added {
     /// How many messages of a request of this person the add deleted, because
     /// the person has since removed the device that sent them.
     pub removed: usize,
-    /// A card changed the nodes that messages to a contact go through, and the
-    /// person had this contact already. Says nothing about whom the card came
-    /// from.
-    pub nodes_changed: bool,
+    /// What the add changed of the nodes this contact is looked for through.
+    /// Says nothing about whom a card came from.
+    pub nodes_changed: NodesChange,
+}
+
+/// What an add changed of the nodes a contact is looked for through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodesChange {
+    /// Nothing, or the contact is new.
+    None,
+    /// They are the ones of the card now, for a contact the person had already.
+    Card,
+    /// The nodes of an earlier card are gone: it is the own node now.
+    OwnNode,
+}
+
+/// What an add came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddAnswer {
+    /// The contact was added.
+    Added(Added),
+    /// The library failed after it stored the contact, and its row of the list
+    /// says so. The safety number is not known here.
+    Kept(ContactLine),
+}
+
+impl From<Added> for AddAnswer {
+    fn from(added: Added) -> Self {
+        Self::Added(added)
+    }
 }
 
 /// Why the own contact card could not be made.
@@ -933,8 +994,12 @@ pub enum AddFault {
     Refused,
     /// The account removed this device.
     DeviceRemoved,
-    /// The store could not write the contact.
+    /// The store could not write the contact, and the contact list does not
+    /// hold it.
     Store,
+    /// The library failed and the contact list could not be read after it, or it
+    /// stored the contact and nothing more could be read: it may be stored.
+    NotKnown,
     /// The keys of this person are marked as changed and the person was never
     /// accepted: the number is compared first.
     KeysChanged,

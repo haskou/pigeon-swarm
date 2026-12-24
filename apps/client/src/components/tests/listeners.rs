@@ -20,7 +20,7 @@ use crate::components::checkbox::Checkbox;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::code_box::{CodeBox, Help};
 use crate::components::dialog::{Backdrop, Dialog};
-use crate::components::end_mark::EndMark;
+use crate::components::end_mark::{EmptyMark, EndMark};
 use crate::components::facts::{Fact, Facts};
 use crate::components::field::Field;
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
@@ -96,6 +96,7 @@ fn everything() -> Element {
         Untrusted { text: user("Ada") }
         MessageBody { text: user("Hello"), form: "more", onmore: |()| {} }
         EndMark { onseen: |_| {} }
+        EmptyMark { id: "field-empty", onempty: |_| {} }
     }
 }
 

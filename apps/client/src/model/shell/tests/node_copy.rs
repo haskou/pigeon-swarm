@@ -192,6 +192,7 @@ fn an_answer_of_a_port_that_takes_the_box_away_drops_the_press() {
         port(PortAnswer::NodeSaved {
             op: op_of(&save),
             answer: Ok(()),
+            listed: None,
         }),
     );
     assert_eq!(shell.node_copy, None);

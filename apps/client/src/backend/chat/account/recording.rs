@@ -22,7 +22,7 @@ use crate::backend::chat::own_node::NotItself;
 use crate::backend::chat::retry::{Outbox, Page, Resent};
 use crate::backend::chat::session::key_of;
 use crate::backend::chat::username::Renewal;
-use crate::port::chat::AccountKey;
+use crate::port::chat::{AccountKey, ListFault, Trust};
 use crate::port::devices::RemovalWait;
 use crate::port::username::OwnName;
 
@@ -123,6 +123,8 @@ struct State {
     quiet: Cell<bool>,
     /// Runs in the middle of the next resend.
     during_resend: RefCell<Option<Box<dyn FnOnce()>>>,
+    /// The trust in every contact; none is one that was never compared.
+    trust: Cell<Option<Trust>>,
 }
 
 /// The recording double. Clones share what it saw.
@@ -250,6 +252,11 @@ impl Recording {
             .resends
             .borrow_mut()
             .insert(key_of(&account), resents);
+    }
+
+    /// From now on the trust in every contact is `trust`.
+    pub(in crate::backend::chat) fn trust_is(&self, trust: Trust) {
+        self.0.trust.set(Some(trust));
     }
 
     /// `step` runs in the middle of the next resend.
@@ -445,6 +452,11 @@ impl Outbox for Recording {
             return Ok(Some(InboxOutcome::Control));
         }
         self.0.polls.borrow_mut().pop_front().unwrap_or(Ok(None))
+    }
+
+    async fn trust(&self, _contact: &AccountId) -> Result<Trust, ListFault> {
+        tokio::task::yield_now().await;
+        Ok(self.0.trust.get().unwrap_or(Trust::NotVerified))
     }
 
     async fn mailbox_failed(&self, _inbox: u8) -> Result<bool, HandleError> {

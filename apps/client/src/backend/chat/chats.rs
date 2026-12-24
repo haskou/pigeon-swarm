@@ -20,24 +20,25 @@ use pigeon_sdk::handle::{
 };
 use pigeon_sdk::{Handle, LocalContactName, lowercase_hex};
 
-use super::calls::{base, name_of, names_of};
+use super::calls::{name_of, names_of, stored};
 use super::delivery::newest_state;
 use super::list::{Pages, known_username, read_trust, walk, walk_from_start};
 use super::mapping::list_fault;
-use super::session::{SharedState, key_of, number_of, route_of};
+use super::session::{SharedState, key_of, number_of};
 use super::talk::follow_newest;
 use crate::port::chat::{
-    AccountHex, ChatPage, ChatRowLine, ContactLine, ContactsCursor, Direction, LastMessage,
-    ListFault, MessageText,
+    AccountHex, ChatPage, ChatRowLine, ContactFacts, ContactLine, ContactsCursor, Direction,
+    LastMessage, ListFault, MessageText,
 };
 
-/// The port call `chats`.
+/// The port call `chats`. It reads the profile only, so it serves the account of
+/// a removed device too.
 pub(super) async fn chats(
     shared: &SharedState,
     after: Option<ContactsCursor>,
     at_least: usize,
 ) -> Result<ChatPage, ListFault> {
-    let (handle, _) = base(shared).ok_or(ListFault::Unclassified)?;
+    let handle = stored(shared).ok_or(ListFault::Unclassified)?;
     read_chats(shared, &handle, after, at_least).await
 }
 
@@ -103,8 +104,7 @@ async fn row_of(
     };
     let delivery = match row.delivery() {
         Some(answer) => {
-            let (state, unfollowed) =
-                newest_state(shared, handle, contact.account, answer.as_ref().ok()).await;
+            let (state, unfollowed) = newest_state(shared, &contact, answer.as_ref().ok());
             let followed = if unfollowed {
                 follow_newest(shared, handle, contact.account).await
             } else {
@@ -132,7 +132,8 @@ async fn row_of(
 
 /// The contact of the conversation `row`, named as the contact list names it.
 /// The account is held under its key, so the calls that take the key find it.
-/// A name that cannot be read is none.
+/// A name that cannot be read is none. The library says how a contact was added
+/// in its contact list only.
 async fn contact_of(
     shared: &SharedState,
     handle: &Handle,
@@ -145,13 +146,12 @@ async fn contact_of(
     let local = handle.contact_local_name(&account).await.ok().flatten();
     let username = async || known_username(shared, handle, &account).await;
     let known = name_of(handle, &account, username).await;
-    shared
-        .borrow_mut()
-        .session
-        .as_mut()
-        .ok_or(ListFault::Unclassified)?
-        .accounts
-        .hold(key, account);
+    {
+        let mut state = shared.borrow_mut();
+        let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
+        session.accounts.hold(key, account);
+        session.trusts.insert(key, trust);
+    }
     let (name, chosen) = names_of(local.as_ref().map(LocalContactName::as_str), known);
     Ok(ContactLine {
         account: key,
@@ -159,7 +159,7 @@ async fn contact_of(
         hex: AccountHex::new(hex),
         number: number_of(&account),
         trust,
-        route: route_of(shared, key),
+        facts: ContactFacts::NOT_KNOWN,
         chosen,
     })
 }

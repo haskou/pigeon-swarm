@@ -14,7 +14,9 @@ use std::rc::Rc;
 
 use crate::model::shell::{Kept, Op, Outcome, PortAnswer, SPOKEN_EVERY, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
-use crate::port::first_run::{NodeBackend, NodeEntry, NodeId, NodeRefusal, ReachedNode};
+use crate::port::first_run::{
+    NodeBackend, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
+};
 use crate::port::paper::PaperFault;
 use crate::port::password::PasswordChanged;
 use crate::port::public_copy::{self, PublicPasteboard};
@@ -87,7 +89,9 @@ pub async fn run(
                     answer: Ok(PasswordChanged::NotConfirmed),
                 }
             }
-            (_, ShellCarried::Seed(_) | ShellCarried::Passwords(_)) => return,
+            (_, ShellCarried::Seed(_) | ShellCarried::Passwords(_) | ShellCarried::Deletion(_)) => {
+                return;
+            }
             (effect, ShellCarried::Nothing) => {
                 let Some(answer) = plain_answer(&*backend, &*nodes, effect).await else {
                     return;
@@ -117,6 +121,7 @@ async fn plain_answer(
         ShellEffect::ReadNode { op } => PortAnswer::NodeRead {
             op,
             answer: backend.kept_node().await,
+            listed: nodes.saved_nodes().await,
         },
         ShellEffect::ProbeNode { op, node } => PortAnswer::NodeProbed {
             op,
@@ -131,6 +136,12 @@ async fn plain_answer(
         ShellEffect::SaveNode { op, node } => PortAnswer::NodeSaved {
             op,
             answer: save_node(backend, nodes, &node).await,
+            listed: nodes.saved_nodes().await,
+        },
+        ShellEffect::RemoveNode { op, node } => PortAnswer::NodeRemoved {
+            op,
+            answer: remove_node(backend, nodes, &node).await,
+            listed: nodes.saved_nodes().await,
         },
         other => return chat_answer(backend, other).await,
     };
@@ -146,6 +157,20 @@ async fn save_node(
 ) -> Result<(), NodeRefusal> {
     nodes.save_node(node).await?;
     backend.keep_node(node).await
+}
+
+/// Takes `node` off the list of the settings file. The node of the account is
+/// read from its encrypted profile now, and not from what the page drew: with
+/// none, or with one that cannot be read, nothing is removed.
+async fn remove_node(
+    backend: &dyn ChatBackend,
+    nodes: &dyn NodeBackend,
+    node: &SavedNode,
+) -> Result<(), NotRemoved> {
+    let Ok(Some(account)) = backend.kept_node().await else {
+        return Err(NotRemoved::Refused);
+    };
+    nodes.remove_node(node, &account).await
 }
 
 /// The answer of the calls of the settings pages that the chat port serves, or
@@ -193,8 +218,8 @@ async fn settings_answer(
     }
 }
 
-/// The answer of the calls that name or delete one contact, or the effect itself
-/// when it is none of them.
+/// The answer of the calls that name, compare or delete one contact, or the
+/// effect itself when it is none of them.
 async fn contact_answer(
     backend: &dyn ChatBackend,
     effect: ShellEffect,
@@ -214,6 +239,16 @@ async fn contact_answer(
             op,
             with,
             answer: backend.clear_alias(with).await,
+        }),
+        ShellEffect::LoadNumber { op, account } => Ok(PortAnswer::NumberLoaded {
+            op,
+            account,
+            answer: backend.safety_number(account).await,
+        }),
+        ShellEffect::Verify { op, account, typed } => Ok(PortAnswer::Verified {
+            op,
+            account,
+            answer: backend.verify(account, &typed).await,
         }),
         other => Err(other),
     }
@@ -340,16 +375,6 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
             op,
             answer: backend.add_card(account).await,
         },
-        ShellEffect::LoadNumber { op, account } => PortAnswer::NumberLoaded {
-            op,
-            account,
-            answer: backend.safety_number(account).await,
-        },
-        ShellEffect::Verify { op, account, typed } => PortAnswer::Verified {
-            op,
-            account,
-            answer: backend.verify(account, &typed).await,
-        },
         ShellEffect::LoadPage { with, older } => PortAnswer::PageLoaded {
             with,
             older,
@@ -394,6 +419,8 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::DeleteContact { .. }
         | ShellEffect::SetAlias { .. }
         | ShellEffect::ClearAlias { .. }
+        | ShellEffect::LoadNumber { .. }
+        | ShellEffect::Verify { .. }
         | ShellEffect::LoadSpace { .. }
         | ShellEffect::SetKeep { .. }
         | ShellEffect::LoadDevices { .. }
@@ -416,6 +443,7 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::ProbeNode { .. }
         | ShellEffect::ReachNode { .. }
         | ShellEffect::SaveNode { .. }
+        | ShellEffect::RemoveNode { .. }
         | ShellEffect::CheckPaperCopy { .. }
         | ShellEffect::ChangePassword { .. }
         | ShellEffect::CopyNodeId { .. } => return None,

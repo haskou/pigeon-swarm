@@ -55,6 +55,9 @@ pub enum NotDeliveredWhy {
 pub enum Rest {
     /// A copy still waits to go out.
     Waiting,
+    /// A copy waits until the person compares the number of the contact,
+    /// whose keys changed.
+    Paused,
     /// Nobody answered for a copy a node took.
     NoAnswer,
     /// A copy may never arrive.
@@ -66,6 +69,9 @@ pub enum Rest {
 pub enum Delivery {
     /// It has not gone out; the app still tries.
     Waiting,
+    /// It waits until the person compares the number of the contact, whose keys
+    /// changed. A node may have a copy, so nothing says that it was not sent.
+    Paused,
     /// A node took it for every device of the contact.
     Sent,
     /// It went out in part.
@@ -82,7 +88,13 @@ impl Delivery {
     /// `true` while a copy of the message waits to go out.
     #[must_use]
     pub const fn waits(self) -> bool {
-        matches!(self, Self::Waiting | Self::Partly(Rest::Waiting))
+        matches!(self, Self::Waiting | Self::Partly(Rest::Waiting)) || self.is_paused()
+    }
+
+    /// `true` while a copy of the message waits for a comparison of the number.
+    #[must_use]
+    pub const fn is_paused(self) -> bool {
+        matches!(self, Self::Paused | Self::Partly(Rest::Paused))
     }
 }
 

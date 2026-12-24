@@ -19,6 +19,7 @@ mod adding;
 mod calls;
 mod chats;
 mod commands;
+mod deletion;
 mod delivery;
 mod devices;
 mod inbox;
@@ -55,14 +56,15 @@ use tokio::sync::oneshot;
 use super::sdk_first_run::{BackendStartError, Joined};
 use super::settings::LibrarySettings;
 use crate::port::chat::{
-    AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
-    ChatEvent, ChatPage, ContactPage, ContactsCursor, ContactsPort, DeleteFault, FindFault, Found,
-    HistoryFault, HistoryPort, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me,
-    MessageText, NumberFault, PasteFault, PastedCard, PortFuture, RequestDeleteFault, RequestKey,
-    RequestList, RequestTexts, RequestsPort, RowKey, SafetyNumber, SearchText, SendFault,
-    SendOutcome, SessionPort, ShownFault, StartFault, StartReport, StoredPort, StoredRequests,
-    StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
+    AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
+    CardText, ChatEvent, ChatPage, ContactPage, ContactsCursor, ContactsPort, DeleteFault,
+    FindFault, Found, HistoryFault, HistoryPort, HistoryPosition, HistorySlice, ListFault,
+    LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard, PortFuture,
+    RequestDeleteFault, RequestKey, RequestList, RequestTexts, RequestsPort, RowKey, SafetyNumber,
+    SearchText, SendFault, SendOutcome, SessionPort, ShownFault, StartFault, StartReport,
+    StoredPort, StoredRequests, StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
 };
+use crate::port::deletion::{DeletionEnd, DeletionFault};
 use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
@@ -381,7 +383,7 @@ impl ContactsPort for SdkChatBackend {
         )
     }
 
-    fn add_found(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>> {
+    fn add_found(&self, account: AccountKey) -> PortFuture<Result<AddAnswer, AddFault>> {
         self.ask(
             |reply| ChatCommand::AddFound(account, reply),
             Err(AddFault::Closed),
@@ -396,7 +398,7 @@ impl ContactsPort for SdkChatBackend {
         )
     }
 
-    fn add_card(&self, account: AccountKey) -> PortFuture<Result<Added, AddFault>> {
+    fn add_card(&self, account: AccountKey) -> PortFuture<Result<AddAnswer, AddFault>> {
         self.ask(
             |reply| ChatCommand::AddCard(account, reply),
             Err(AddFault::Closed),
@@ -579,6 +581,22 @@ impl StoredPort for SdkChatBackend {
 
     fn stored_requests(&self) -> PortFuture<StoredRequests> {
         self.ask(ChatCommand::StoredRequests, StoredRequests::Perhaps)
+    }
+
+    fn delete_profile(&self, password: SecretText) -> PortFuture<Result<(), DeletionFault>> {
+        let events = Rc::clone(&self.events);
+        let deleted = self.ask(
+            |reply| ChatCommand::DeleteProfile(password, reply),
+            Err(DeletionFault::Ended(DeletionEnd::NotFinished)),
+        );
+        Box::pin(async move {
+            let answer = deleted.await;
+            if !matches!(answer, Err(DeletionFault::Refused(_))) {
+                // Every event of the closed account was sent before the answer.
+                drop_queued(&events);
+            }
+            answer
+        })
     }
 }
 

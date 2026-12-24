@@ -11,17 +11,17 @@ use pigeon_sdk::error::{SdkError, TransportError};
 use tokio::sync::Mutex;
 use tokio::task::{LocalSet, spawn_local};
 
-use super::{not_resent, one_send, page_size, places, resent_of, send_in_turn, stored_as};
+use super::{is_of, not_resent, one_send, page_size, places, resent_of, send_in_turn, stored_as};
 use crate::backend::chat::account::Account;
 use crate::backend::chat::account::recording::account;
 use crate::backend::chat::removal::forget;
 use crate::backend::chat::removal::tests::Idle;
 use crate::backend::chat::retry::Resent;
-use crate::backend::chat::session::{ChatSession, Shared, SharedState};
+use crate::backend::chat::session::{ChatSession, Sending, Shared, SharedState};
 use crate::backend::settings::{LIMITS, LibrarySettings, parse};
 use crate::model::settings::Settings;
-use crate::port::chat::SendFault;
-use crate::port::doubles::chat::{key, row};
+use crate::port::chat::{Direction, SendFault};
+use crate::port::doubles::chat::{at, key, line, row};
 
 #[test]
 fn the_rows_of_a_page_sit_from_the_place_the_page_returns() {
@@ -31,6 +31,23 @@ fn the_rows_of_a_page_sit_from_the_place_the_page_returns() {
     // The first page of a history: from 0.
     assert_eq!(places(None, 2), [0, 1]);
     assert_eq!(places(None, 0), Vec::<u64>::new());
+}
+
+#[test]
+fn the_message_of_the_send_that_runs_is_the_own_one_after_the_place_it_began_at() {
+    let sending = |after| Sending {
+        with: key(1),
+        after,
+    };
+    let own = |place| line(place, Direction::Sent, "ok", 0);
+    // An older own message of the same text is another one.
+    assert!(!is_of(sending(Some(at(3))), key(1), &own(3)));
+    assert!(is_of(sending(Some(at(3))), key(1), &own(4)));
+    assert!(is_of(sending(None), key(1), &own(0)));
+    // One of the contact, and one of another chat, are not of the send.
+    let received = line(4, Direction::Received, "ok", 0);
+    assert!(!is_of(sending(Some(at(3))), key(1), &received));
+    assert!(!is_of(sending(Some(at(3))), key(2), &own(4)));
 }
 
 #[test]

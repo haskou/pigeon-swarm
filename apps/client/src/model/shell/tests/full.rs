@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A send refused for want of room: the text goes back into the box with the
-//! notice of a full history, and nothing is lost.
+//! notice of a full history, and nothing is lost. It goes there only when no
+//! stored message shows it and the box is empty.
 
 use super::conversation::{chatting, conversation, holding, listed};
-use super::moved;
+use super::delivery::{FAILED, again, with_states};
 use super::requests::{accepted, accepting, answered, chosen, marta, nobody, pane};
+use super::{moved, refused};
 use crate::model::shell::{
-    Composer, ComposerPhase, Full, MessageKey, Origin, PortAnswer, SendTicket, Shell, ShellEffect,
-    ShellEvent, UserEvent,
+    Composer, ComposerPhase, Full, MessageKey, Origin, PortAnswer, Refusal, SendTicket, Shell,
+    ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{AcceptFault, Direction, MessageText, SendFault, SendOutcome};
 use crate::port::doubles::chat::{key, line, request_list, sent_at, slice};
@@ -192,6 +194,123 @@ fn a_refusal_does_not_overwrite_the_text_already_back_in_the_box() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].text, text("one"));
     assert_eq!(rows[0].failed, Some(SendFault::ConversationFull));
+}
+
+/// The page says whether the field of the form of Ada numbered `form` is empty.
+const fn field(form: u32, empty: bool) -> ShellEvent {
+    ShellEvent::Field {
+        with: key(1),
+        form,
+        empty,
+    }
+}
+
+#[test]
+fn a_full_history_puts_no_stored_message_in_the_field() {
+    for fault in [SendFault::ConversationFull, SendFault::HistoryFull] {
+        let mut shell = with_states(&[FAILED]);
+        let before = shell.composer(key(1));
+        // Two presses: under the stored message, then under the row that its
+        // refused send left.
+        let mut press = again(0);
+        for _ in 0..2 {
+            let ticket = ticket_of(&moved(&mut shell, press));
+            moved(
+                &mut shell,
+                answer("text 0", Origin::Retry, ticket, Err(fault)),
+            );
+            assert_eq!(shell.composer(key(1)), before, "{fault:?}");
+            let [row] = shell.pending_of(key(1)) else {
+                panic!("{fault:?}: one row: {:?}", shell.pending);
+            };
+            assert_eq!(row.failed, Some(fault));
+            assert_eq!(row.text, text("text 0"));
+            // The stored message offers no second send beside it.
+            assert_eq!(refused(&mut shell, again(0)), Refusal::Busy, "{fault:?}");
+            press = ShellEvent::User(UserEvent::RetryPendingPressed(ticket));
+        }
+    }
+}
+
+#[test]
+fn a_text_put_back_does_not_wipe_what_was_typed() {
+    for fault in [SendFault::ConversationFull, SendFault::HistoryFull] {
+        let mut shell = with_ada();
+        let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+        let typing = shell.composer(key(1));
+        moved(&mut shell, field(typing.form, false));
+        moved(
+            &mut shell,
+            answer("hola", Origin::Typed, ticket, Err(fault)),
+        );
+        // The form is the same one, so the page keeps what is typed in it.
+        assert_eq!(shell.composer(key(1)), typing, "{fault:?}");
+        let [row] = shell.pending_of(key(1)) else {
+            panic!("{fault:?}: one row: {:?}", shell.pending);
+        };
+        assert_eq!((row.failed, &row.text), (Some(fault), &text("hola")));
+        // Once the field is empty again, "Try again" puts the text back.
+        moved(&mut shell, field(typing.form, true));
+        let effect = moved(
+            &mut shell,
+            ShellEvent::User(UserEvent::RetryPendingPressed(ticket)),
+        );
+        moved(
+            &mut shell,
+            answer("hola", Origin::Retry, ticket_of(&effect), Err(fault)),
+        );
+        assert_eq!(shell.composer(key(1)).refill, Some(text("hola")));
+        assert!(shell.pending.is_empty(), "{fault:?}");
+    }
+}
+
+#[test]
+fn what_the_page_says_of_a_field_counts_for_that_form_only() {
+    let mut shell = with_ada();
+    let first = shell.composer(key(1)).form;
+    moved(&mut shell, field(first, false));
+    assert!(shell.field_is_filled(key(1)));
+    // The submit draws a new form, which is empty until the page says more.
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    assert!(!shell.field_is_filled(key(1)));
+    // A late word on the form that is gone, or on another chat, is dropped.
+    assert_eq!(
+        refused(&mut shell, field(first, false)),
+        Refusal::Unexpected
+    );
+    let elsewhere = ShellEvent::Field {
+        with: key(2),
+        form: 0,
+        empty: false,
+    };
+    assert_eq!(refused(&mut shell, elsewhere), Refusal::Unexpected);
+    // A chat that is left takes its field with it: the text goes back.
+    let now = shell.composer(key(1)).form;
+    moved(&mut shell, field(now, false));
+    moved(&mut shell, ShellEvent::User(UserEvent::HomePressed));
+    assert!(!shell.field_is_filled(key(1)));
+    moved(
+        &mut shell,
+        answer(
+            "hola",
+            Origin::Typed,
+            ticket,
+            Err(SendFault::ConversationFull),
+        ),
+    );
+    assert_eq!(shell.composer(key(1)).refill, Some(text("hola")));
+}
+
+#[test]
+fn a_chat_opened_again_over_itself_still_knows_that_its_field_is_filled() {
+    // The form of the same contact stays in the page, so the page says nothing
+    // new of its field.
+    let mut shell = with_ada();
+    moved(&mut shell, field(0, false));
+    let (same, _) = shell.opening(key(1));
+    assert!(same.field_is_filled(key(1)));
+    let (other, _) = shell.opening(key(2));
+    assert!(!other.field_is_filled(key(2)));
 }
 
 #[test]

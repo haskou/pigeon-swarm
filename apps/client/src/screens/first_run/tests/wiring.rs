@@ -8,7 +8,7 @@ use dioxus::html::input_data::keyboard_types::Key;
 
 use super::{
     CREATE_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, UNSENDABLE, check, create_failed, created,
-    entry, gate, names, node_fault, node_form, node_reached, node_step, not_all_removed,
+    entry, folder, gate, names, node_fault, node_form, node_reached, node_step, not_all_removed,
     not_confirmed, opened, other_address, protect, protect_without_key_store, publish_failure,
     ready, ready_at, say, unsendable, with_node,
 };
@@ -16,11 +16,13 @@ use crate::model::first_run::finishing::can_start_again;
 use crate::model::first_run::notices::ANSWER_WAIT;
 use crate::model::first_run::strings;
 use crate::model::first_run::{
-    CheckNotes, Existing, Finishing, MismatchStep, Names, NamesPhase, NodePhase, Protect,
-    ProtectForm, ProtectNotice, ReadyFor, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown,
-    Session, Stage, StartRefusal, Unlock, Welcome,
+    CheckNotes, Existing, Finishing, FolderPage, MismatchStep, Names, NamesPhase, NodeFor,
+    NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, ReadyFor, ReadyPhase, Reveal,
+    SeedGate, SeedHistory, SeedShown, Session, Stage, Unlock, Welcome,
 };
-use crate::port::doubles::{Call, PLANTED_NODE_ID, Script, account_number, group, node_address};
+use crate::port::doubles::{
+    Call, PLANTED_NODE_ID, Script, account_number, group, node_address, reached_node,
+};
 use crate::port::first_run::{
     AfterPublish, CreateFault, DisplayName, Findability, Leftover, LowerTierChoice, NamesFault,
     NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SendAgainFault,
@@ -64,11 +66,31 @@ fn create_a_new_account_asks_the_backend_about_the_folder_and_goes_to_the_node()
 }
 
 #[test]
-fn create_a_new_account_stays_on_the_welcome_when_the_folder_cannot_take_one() {
-    for (start, refusal) in [
-        (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
-        (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
-        (ProfileStart::Unclassified, StartRefusal::Unclassified),
+fn create_a_new_account_stays_on_the_welcome_on_a_system_that_makes_none() {
+    let mut run = Run::with(
+        Stage::Welcome(Welcome::Idle),
+        Session::new(),
+        script(|script| script.start = ProfileStart::TargetRefused),
+    );
+    // The button can be pressed again, and asks again.
+    for asked in 1..=2 {
+        assert!(run.press(Control::WelcomeCreate));
+        assert_eq!(run.stage(), Stage::Welcome(Welcome::TargetRefused));
+        assert_eq!(run.backend.count(|call| *call == Call::ProfileStart), asked);
+    }
+}
+
+#[test]
+fn create_a_new_account_shows_the_page_of_a_folder_that_takes_none() {
+    for (start, page) in [
+        (
+            ProfileStart::KeyFileAlone,
+            FolderPage::KeyFileAlone { waiting: false },
+        ),
+        (ProfileStart::UnusableKeyFile, FolderPage::UnusableKeyFile),
+        (ProfileStart::DatabaseAlone, FolderPage::DatabaseAlone),
+        (ProfileStart::FolderMissing, FolderPage::Missing),
+        (ProfileStart::Unclassified, FolderPage::NotRead),
     ] {
         let mut run = Run::with(
             Stage::Welcome(Welcome::Idle),
@@ -76,13 +98,9 @@ fn create_a_new_account_stays_on_the_welcome_when_the_folder_cannot_take_one() {
             script(|script| script.start = start),
         );
         assert!(run.press(Control::WelcomeCreate));
-        assert_eq!(run.stage(), Stage::Welcome(Welcome::Refused(refusal)));
-        // The button can be pressed again, and asks again.
-        assert!(run.press(Control::WelcomeCreate));
-        assert_eq!(
-            run.backend.calls(),
-            [Call::ProfileStart, Call::ProfileStart]
-        );
+        run.page.redraw();
+        assert_eq!(run.stage(), folder(page));
+        assert_eq!(run.backend.calls(), [Call::ProfileStart]);
     }
 }
 
@@ -194,6 +212,134 @@ fn a_node_that_could_not_be_saved_is_not_used_and_the_person_is_told() {
     assert_eq!(run.backend.calls(), [Call::SaveNode(NODE.to_owned())]);
     assert_eq!(run.stage(), node_step(NODE, Some(NodeRefusal::NotSaved)));
     assert_eq!(run.session(), Session::new());
+}
+
+/// Every place of the first run that saves a node, at the node that was
+/// reached, with the button that saves it.
+fn places_that_save_a_node() -> Vec<(&'static str, Stage, Control)> {
+    let reached = || node_form(NODE, NodePhase::Reached(reached_node(NODE)));
+    let step = |purpose| {
+        Stage::Node(NodeStep {
+            form: reached(),
+            purpose,
+        })
+    };
+    let retry = Stage::Finishing(Finishing::NodeFault {
+        fault: PublishFault::Unreachable,
+        form: reached(),
+    });
+    let opened = |unreadable| step(NodeFor::OpenedAccount { unreadable });
+    vec![
+        ("new account", step(NodeFor::NewAccount), Control::NodeUse),
+        ("after an unlock", opened(false), Control::NodeUse),
+        ("node not readable", opened(true), Control::NodeUse),
+        ("restore", step(NodeFor::Restore), Control::NodeUse),
+        ("retry", retry, Control::FinishingNodeUse),
+        (
+            "other address",
+            other_address(reached()),
+            Control::FinishingNodeUse,
+        ),
+    ]
+}
+
+#[test]
+fn a_full_list_has_its_own_text_wherever_a_node_is_saved_and_a_failed_write_names_the_folder() {
+    let full = "Four nodes are already saved on this device. Use one of them.";
+    let folder = "Check that the profile folder is yours and closed to other users";
+    for (refusal, says, never) in [
+        (NodeRefusal::ListFull, full, folder),
+        (NodeRefusal::NotSaved, folder, full),
+    ] {
+        for (place, stage, uses) in places_that_save_a_node() {
+            let mut run = Run::with(
+                stage,
+                created(Tier::SystemLogin),
+                script(|script| script.node_save = Some(refusal.clone())),
+            );
+            assert!(run.press(uses), "{place}");
+            assert_eq!(
+                run.backend.calls(),
+                [Call::SaveNode(NODE.to_owned())],
+                "{place}"
+            );
+            let html = run.html();
+            assert!(html.contains(says), "{place} {refusal:?}: {html}");
+            assert!(!html.contains(never), "{place} {refusal:?}: {html}");
+        }
+    }
+}
+
+#[test]
+fn after_a_refused_save_the_notice_has_the_focus_of_the_button_that_is_gone() {
+    for refusal in [NodeRefusal::ListFull, NodeRefusal::NotSaved] {
+        for (place, stage, uses) in places_that_save_a_node() {
+            let mut run = Run::with(
+                stage,
+                created(Tier::SystemLogin),
+                script(|script| script.node_save = Some(refusal.clone())),
+            );
+            assert!(run.press(uses), "{place}");
+            let html = run.html();
+            assert_eq!(
+                html.matches("autofocus=true").count(),
+                1,
+                "{place} {refusal:?}: {html}"
+            );
+            assert!(
+                html.contains("tabindex=\"-1\" autofocus=true><div class=\"note "),
+                "{place} {refusal:?}: {html}"
+            );
+        }
+    }
+    // The control: a node that was not reached leaves the person in the form.
+    let mut run = Run::with(
+        node_step("", None),
+        Session::new(),
+        script(|script| script.node = Some(NodeRefusal::Unreachable)),
+    );
+    assert!(run.submit(Control::NodeConnect, &[("node-address", NODE)]));
+    let html = run.html();
+    assert!(html.contains("class=\"note danger\""), "{html}");
+    assert!(!html.contains("autofocus=true"), "{html}");
+}
+
+#[test]
+fn after_a_refused_save_the_address_is_not_drawn_as_wrong_and_has_no_hint() {
+    for refusal in [NodeRefusal::ListFull, NodeRefusal::NotSaved] {
+        for (place, stage, uses) in places_that_save_a_node() {
+            let mut run = Run::with(
+                stage,
+                created(Tier::SystemLogin),
+                script(|script| script.node_save = Some(refusal.clone())),
+            );
+            assert!(run.press(uses), "{place}");
+            let html = run.html();
+            assert!(
+                html.contains(&format!("initial_value=\"{NODE}\"")),
+                "{place} {refusal:?}: {html}"
+            );
+            assert!(
+                html.contains("<div class=\"field\">"),
+                "{place} {refusal:?}: {html}"
+            );
+            assert!(!html.contains("field error"), "{place} {refusal:?}: {html}");
+            assert!(!html.contains("field-help"), "{place} {refusal:?}: {html}");
+        }
+    }
+    // The control: an address of a wrong form is, and the hint is there.
+    let mut run = Run::with(
+        node_step("", None),
+        Session::new(),
+        script(|script| script.node = Some(NodeRefusal::Name)),
+    );
+    assert!(run.submit(Control::NodeConnect, &[("node-address", NODE)]));
+    let html = run.html();
+    assert!(html.contains("<div class=\"field error\">"), "{html}");
+    assert!(
+        html.contains("The owner of the node can give you the name and port."),
+        "{html}"
+    );
 }
 
 #[test]

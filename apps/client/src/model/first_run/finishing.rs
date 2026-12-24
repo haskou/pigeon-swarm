@@ -317,7 +317,7 @@ fn finishing(state: Finishing, session: &Session) -> Next {
 fn on_created(result: Result<Tier, CreateFault>, session: &Session) -> Next {
     match result {
         Ok(tier) => {
-            let mut session = session.with_leftover(false);
+            let mut session = session.clone();
             session.tier = Some(tier);
             publishing(&session)
         }
@@ -419,6 +419,12 @@ fn to_the_gate(state: UnlockState, session: &Session) -> Next {
     )
 }
 
+/// To the unlock gate with its password form and no reason, as after a start:
+/// the backend holds no password any more.
+pub(super) fn to_the_password(session: &Session) -> Next {
+    to_the_gate(UnlockState::Form { problem: None }, session)
+}
+
 /// The records go to the node at `node` again. Only a press leads here.
 fn sending_again(node: &NodeAddress, session: &Session) -> Next {
     finishing(Finishing::SendingAgain { node: node.clone() }, session)
@@ -455,7 +461,7 @@ fn on_sent_again(
             session,
         ),
         Err(SendAgainFault::NeverSigned) => finishing(Finishing::NeverSigned, session),
-        Err(SendAgainFault::Closed) => to_the_gate(UnlockState::Form { problem: None }, session),
+        Err(SendAgainFault::Closed) => to_the_password(session),
     }
 }
 
@@ -465,6 +471,9 @@ fn on_sent_again(
 fn on_sent_opened(result: Result<AccountNumber, SessionFault>, session: &Session) -> Next {
     match result {
         Ok(number) => on_opened(Ok(number), session),
+        // The disk says that the account is not finished, so nothing says that
+        // the node confirmed it.
+        Err(SessionFault::PasswordGone) => on_opened(Err(SessionFault::PasswordGone), session),
         Err(SessionFault::KeyStoreTemporary | SessionFault::Unclassified) => {
             to_the_gate(UnlockState::FormAfterSend, session)
         }
@@ -570,7 +579,11 @@ fn on_opened(result: Result<AccountNumber, SessionFault>, session: &Session) -> 
             session.account_number = Some(number);
             Next::to(Stage::Names(Names::editing()), &session)
         }
-        Err(fault) => finishing(Finishing::OpenFailed(fault), session),
+        // The next unlock says what the account is.
+        Err(SessionFault::PasswordGone) => to_the_password(session),
+        Err(fault @ (SessionFault::KeyStoreTemporary | SessionFault::Unclassified)) => {
+            finishing(Finishing::OpenFailed(fault), session)
+        }
     }
 }
 

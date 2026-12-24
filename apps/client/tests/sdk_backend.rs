@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{JoinHandle, Thread};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use pigeon_crypto::mothers::doubles::FixedMemory;
 use pigeon_platform::{
@@ -38,35 +38,39 @@ use pigeon_client::backend::sdk_first_run::{
 };
 use pigeon_client::driver::{self, Carried};
 use pigeon_client::model::first_run::{
-    CameFrom, Effect, Event, ExistingEvent, FirstRun, Outcome, Restore, RestoreEvent, Stage,
-    UnlockEvent, WelcomeEvent,
+    CameFrom, Effect, Event, ExistingEvent, FirstRun, FolderEvent, FolderPage, Outcome, Restore,
+    RestoreEvent, Stage, UnlockEvent, Welcome, WelcomeEvent,
 };
 use pigeon_client::port::chat::{
-    ContactPage, ContactsPort, HistoryPort, ListFault, SessionPort, StartFault, StoredPort,
+    ChatPage, ContactPage, ContactsPort, HistoryPort, SessionPort, StartFault, StoredPort,
     StoredRequests,
 };
+use pigeon_client::port::deletion::{DeletionEnd, DeletionFault, DeletionRefusal, RemainsFault};
 use pigeon_client::port::first_run::{
     AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, FindFault, Findability,
     FirstRunBackend, GroupAsked, GroupCheck, LeftBehind, Leftover, Lookup, LowerTierChoice,
     MemorySize, NamesFault, NodeAddress, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart,
-    ProtectRefusal, PublishFailure, PublishFault, RestoreEnd, RestoreFailure, RestoreFault,
-    SeedFault, SeedProblem, SendAgainFault, SessionFault, Tier, Unfinished, UnlockAnswer,
-    UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreEnd, RestoreFailure,
+    RestoreFault, SeedFault, SeedProblem, SendAgainFault, SessionFault, Tier, Unfinished,
+    UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::port::username::UsernameFault;
 use pigeon_client::secret::{AnswerShape, SecretText, answer_shape};
 use pigeon_client::start_folder;
-use pigeon_sdk::{OpenedAccount, UnfinishedState};
+use pigeon_sdk::{OpenedAccount, UnfinishedState, port::DirectoryConnector};
 use pigeon_test_support::child_test::run_child_test;
 
 #[path = "support/accounts.rs"]
 mod accounts;
 #[path = "support/directory.rs"]
 mod directory;
+#[path = "support/silence.rs"]
+mod silence;
 
 use accounts::Reached;
 use directory::{Answers, FIRST_PUBLICATION_REQUESTS, MemoryDirectories};
+use silence::{Held, Silent, SilentDirectories, SilentNode, wait_for, without_a_wait};
 
 /// A node address with the form the library accepts. Nothing listens on its
 /// port.
@@ -620,7 +624,7 @@ fn a_step_whose_earlier_step_did_not_happen_gives_the_generic_state_and_no_guess
     );
     assert_eq!(
         block_on(backend.open_session()),
-        Err(SessionFault::Unclassified)
+        Err(SessionFault::PasswordGone)
     );
     assert_eq!(
         block_on(backend.publish_display_name(&DisplayName::typed("Sam".to_owned()))),
@@ -682,7 +686,7 @@ fn a_password_and_a_matched_group_make_a_profile_that_starts_no_session_without_
     // No node confirmed the account: it starts no session and has no number.
     assert_eq!(
         block_on(backend.open_session()),
-        Err(SessionFault::Unclassified)
+        Err(SessionFault::PasswordGone)
     );
     backend.shut_down();
 
@@ -716,36 +720,23 @@ fn a_confirmed_account_opens_with_the_password_the_backend_kept_and_has_a_number
 }
 
 /// A creation that stopped after its key file and before its database was
-/// moved into place made no profile. The library cannot tell that before the
-/// password, so the launch check reads the folder as holding an account; the
-/// unlock then names the leftover, and the next "Create a new account" makes
-/// the account (and clears what the stopped one left).
+/// moved into place made no profile. The folder says so before any password:
+/// the launch check reads it as one that takes a new account, and the next
+/// creation clears what the stopped one left.
 #[test]
-fn a_creation_that_stopped_before_its_database_was_in_place_is_offered_a_fresh_start_after_the_unlock_names_it()
- {
+fn a_creation_that_stopped_before_its_database_was_in_place_is_offered_a_fresh_start() {
     let dir = folder();
-    let backend = start(dir.path());
-    let choice = protect(&backend);
-    let shown = reveal(&backend);
-    assert_eq!(
-        backend.confirm_group(shown.right_answer()),
-        Ok(GroupCheck::Matched)
-    );
-    let created = block_on(backend.create_profile(choice));
-    assert!(created.is_ok(), "{created:?}");
-    backend.shut_down();
+    make_account(dir.path());
     put_the_database_back_to_its_staging_name(dir.path());
 
     let later = start(dir.path());
-    // The key file is there, so its label is read all the same.
-    assert_eq!(
-        block_on(later.profile_start()),
-        ProfileStart::ProfileExists { tier: created.ok() }
-    );
-    assert_eq!(
-        unlock_with(&later, PASSWORD, UnlockPolicy::Checked),
-        Err(UnlockFault::IncompleteCreation)
-    );
+    // The unlock and the look at the folder tell this leftover by one rule.
+    let unlocked = unlock_with(&later, PASSWORD, UnlockPolicy::Checked);
+    assert!(matches!(unlocked, Err(UnlockFault::IncompleteCreation)));
+    // Every look at the folder says it, the first and the ones after "Back".
+    for _ in 0..2 {
+        assert_eq!(block_on(later.profile_start()), ProfileStart::Fresh);
+    }
     let choice = protect(&later);
     let shown = reveal(&later);
     assert_eq!(
@@ -761,6 +752,179 @@ fn a_creation_that_stopped_before_its_database_was_in_place_is_offered_a_fresh_s
             .exists(),
         "the staging database of the stopped creation is gone"
     );
+}
+
+/// The key file of the profile in `dir`.
+fn key_file(dir: &Path) -> PathBuf {
+    dir.join(format!("{PROFILE_DATABASE_FILE}.rootkey"))
+}
+
+/// The bytes of every file in `dir`, by name.
+fn all_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    entries(dir)
+        .into_iter()
+        .map(
+            |name| match pigeon_test_support::files::read(dir.join(&name)) {
+                Ok(bytes) => (name, bytes),
+                Err(error) => panic!("{name} is not read: {error}"),
+            },
+        )
+        .collect()
+}
+
+/// The bytes of the file `path`, or `None` when it is not there.
+#[track_caller]
+fn bytes_of(path: &Path) -> Option<Vec<u8>> {
+    match pigeon_test_support::files::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("{} is not read: {error}", path.display()),
+    }
+}
+
+/// Removes the file `path`, which must be there.
+#[track_caller]
+fn take_away(path: &Path) {
+    if let Err(error) = pigeon_test_support::files::remove_file(path) {
+        panic!("{} is not removed: {error}", path.display());
+    }
+}
+
+#[test]
+fn a_key_file_alone_is_asked_about_and_goes_only_by_the_call_that_deletes_it() {
+    let dir = folder();
+    make_account(dir.path());
+    take_away(&dir.path().join(PROFILE_DATABASE_FILE));
+    if let Err(error) = pigeon_test_support::files::write(dir.path().join("notes.txt"), b"mine") {
+        panic!("the other file is not written: {error}");
+    }
+
+    let backend = start(dir.path());
+    let mut before = all_bytes(dir.path());
+    assert_eq!(
+        block_on(backend.profile_start()),
+        ProfileStart::KeyFileAlone
+    );
+    assert_eq!(all_bytes(dir.path()), before, "the look changes nothing");
+    assert_eq!(block_on(backend.delete_remains()), Ok(()));
+    before.retain(|(name, _)| dir.path().join(name) != key_file(dir.path()));
+    assert_eq!(all_bytes(dir.path()), before, "only the key file goes");
+    assert_eq!(block_on(backend.profile_start()), ProfileStart::Fresh);
+    backend.shut_down();
+    // The folder takes a new account.
+    make_account(dir.path());
+}
+
+#[test]
+fn a_database_that_comes_back_during_the_deletion_keeps_its_bytes() {
+    const ROUNDS: u32 = 60;
+    let account = folder();
+    make_account(account.path());
+    let messages = bytes_of(&account.path().join(PROFILE_DATABASE_FILE));
+    let key = bytes_of(&key_file(account.path()));
+    let (dir, elsewhere) = (folder(), folder());
+    let there = dir.path().join(PROFILE_DATABASE_FILE);
+    let away = elsewhere.path().join(PROFILE_DATABASE_FILE);
+    let move_file = |from: &Path, to: &Path| {
+        if let Err(error) = pigeon_test_support::files::rename(from, to) {
+            panic!("{} is not moved: {error}", from.display());
+        }
+    };
+    let backend = start(dir.path());
+    let mut one_deletion = Duration::ZERO;
+    let mut lost = Vec::new();
+    // Round 0 measures a deletion; the others spread the move over that time.
+    for round in 0..=ROUNDS {
+        for name in entries(account.path()) {
+            let (from, to) = (account.path().join(&name), dir.path().join(&name));
+            if let Err(error) = pigeon_test_support::files::copy(from, to) {
+                panic!("{name} is not copied: {error}");
+            }
+        }
+        move_file(&there, &away);
+        let started = Instant::now();
+        let answer = std::thread::scope(|scope| {
+            if round > 0 {
+                scope.spawn(|| {
+                    while started.elapsed() < one_deletion * round / ROUNDS {
+                        std::hint::spin_loop();
+                    }
+                    move_file(&away, &there);
+                });
+            }
+            block_on(backend.delete_remains())
+        });
+        if round == 0 {
+            one_deletion = started.elapsed();
+            assert_eq!(answer, Ok(()));
+            assert!(!key_file(dir.path()).exists());
+            move_file(&away, &there);
+        }
+        if bytes_of(&there) != messages {
+            lost.push((round, answer));
+        }
+        if answer == Err(RemainsFault::NotAlone) {
+            assert_eq!(bytes_of(&key_file(dir.path())), key, "round {round}");
+        }
+    }
+    assert!(lost.is_empty(), "the messages file went: {lost:?}");
+    backend.shut_down();
+}
+
+#[test]
+fn a_database_there_is_never_deleted() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start(dir.path());
+    let not_alone = Err(RemainsFault::NotAlone);
+    // A whole profile, which `Profile::remove_in` would remove unasked.
+    let before = all_bytes(dir.path());
+    assert_eq!(block_on(backend.delete_remains()), not_alone);
+    assert_eq!(all_bytes(dir.path()), before);
+    // A database beside a key file that this version cannot use.
+    let whole = key_file(dir.path());
+    if let Err(error) = pigeon_test_support::files::write(&whole, b"of another version") {
+        panic!("the key file is not written: {error}");
+    }
+    let before = all_bytes(dir.path());
+    assert_eq!(
+        block_on(backend.profile_start()),
+        ProfileStart::UnusableKeyFile
+    );
+    assert_eq!(block_on(backend.delete_remains()), not_alone);
+    assert_eq!(all_bytes(dir.path()), before);
+    backend.shut_down();
+}
+
+#[test]
+fn a_database_with_no_key_file_is_named_before_a_new_account_and_no_file_changes() {
+    let dir = folder();
+    make_account(dir.path());
+    let kept = dir.path().join("kept");
+    if let Err(error) = pigeon_test_support::files::rename(key_file(dir.path()), &kept) {
+        panic!("the key file does not move: {error}");
+    }
+    let backend = start(dir.path());
+    let before = all_bytes(dir.path());
+    assert_eq!(
+        block_on(backend.profile_start()),
+        ProfileStart::DatabaseAlone
+    );
+    assert_eq!(
+        block_on(backend.delete_remains()),
+        Err(RemainsFault::NotAlone)
+    );
+    assert_eq!(all_bytes(dir.path()), before);
+    // The page says to put the key file back: then the account opens.
+    if let Err(error) = pigeon_test_support::files::rename(&kept, key_file(dir.path())) {
+        panic!("the key file does not move back: {error}");
+    }
+    assert!(matches!(
+        block_on(backend.profile_start()),
+        ProfileStart::ProfileExists { .. }
+    ));
+    unlock_never_signed(&backend);
+    backend.shut_down();
 }
 
 /// Leaves in `dir` what a creation that stopped before its rename leaves: the
@@ -826,10 +990,7 @@ fn a_setup_that_ended_before_its_temporary_went_does_not_block_a_new_one() {
 
     let held = judged_and_held(dir.path());
     let backend = start(held.path());
-    assert_eq!(
-        unlock_with(&backend, PASSWORD, UnlockPolicy::Checked),
-        Err(UnlockFault::IncompleteCreation)
-    );
+    assert_eq!(block_on(backend.profile_start()), ProfileStart::Fresh);
     backend.shut_down();
     drop(held);
 
@@ -926,7 +1087,7 @@ fn an_account_no_node_confirmed_starts_no_session_after_a_restart_and_names_its_
     unlock_not_confirmed(&backend);
     assert_eq!(
         block_on(backend.open_session()),
-        Err(SessionFault::Unclassified)
+        Err(SessionFault::PasswordGone)
     );
     assert_eq!(
         block_on(backend.open_unlocked(&node_of())),
@@ -966,9 +1127,9 @@ impl Clock for BeforeTheEpoch {
 }
 
 /// A backend for `dir` that publishes to `directories` at the time of `clock`.
-fn start_over(
+fn start_over<D: DirectoryConnector + Clone + Send + 'static>(
     dir: &Path,
-    directories: &MemoryDirectories,
+    directories: &D,
     clock: Arc<dyn Clock>,
 ) -> SdkFirstRunBackend {
     match SdkFirstRunBackend::start_with_directories(
@@ -1034,7 +1195,7 @@ fn a_first_send_that_was_lost_is_sent_again_in_the_same_run_and_the_account_open
     let dials = directories.dials();
     assert_eq!(
         block_on(backend.open_session()),
-        Err(SessionFault::Unclassified)
+        Err(SessionFault::PasswordGone)
     );
     directories.now(Answers::All);
     assert_eq!(directories.dials(), dials);
@@ -1066,10 +1227,13 @@ fn a_failed_publication_in_this_run_drops_the_password() {
     other.shut_down();
     assert_eq!(unfinished_state(dir.path()), None);
 
+    // The same try again finds no password, so the answer leads to the unlock,
+    // and there the password says what the account is.
     assert_eq!(
         block_on(backend.open_session()),
-        Err(SessionFault::Unclassified)
+        Err(SessionFault::PasswordGone)
     );
+    unlock_open(&backend);
     backend.shut_down();
 }
 
@@ -1166,7 +1330,7 @@ fn each_failed_send_after_a_restart_names_its_cause_and_the_account_can_be_sent_
         );
         assert_eq!(
             block_on(backend.open_session()),
-            Err(SessionFault::Unclassified),
+            Err(SessionFault::PasswordGone),
             "{answers:?}"
         );
     }
@@ -1286,7 +1450,7 @@ fn a_never_signed_account_starts_no_session_after_a_restart() {
     // Nothing is open: no session, nothing for the app, nothing to publish.
     assert_eq!(
         block_on(backend.open_session()),
-        Err(SessionFault::Unclassified)
+        Err(SessionFault::PasswordGone)
     );
     assert_eq!(
         block_on(backend.open_unlocked(&node_of())),
@@ -1629,7 +1793,7 @@ fn a_kept_restore_is_named_at_the_next_unlock_and_finished_there() {
     backend.shut_down();
     let later = start_over(dir.path(), &directories, Arc::new(SystemClock));
     unlock_stopped(&later);
-    // It opens no account.
+    // It opens no account, and the password stays for the call that ends it.
     assert_eq!(
         block_on(later.open_session()),
         Err(SessionFault::Unclassified)
@@ -1783,7 +1947,7 @@ fn an_account_that_came_into_the_folder_is_not_opened_by_a_restore() {
     );
     assert_eq!(
         block_on(backend.open_session()),
-        Err(SessionFault::Unclassified)
+        Err(SessionFault::PasswordGone)
     );
     backend.shut_down();
     assert_eq!(changed_since(&before, dir.path()), Vec::<String>::new());
@@ -1910,19 +2074,20 @@ fn restore_pressed_in(dir: &Path) -> Stage {
     let backend = Rc::new(start(dir));
     let mut flow = FirstRun::new();
     go_on(&mut flow, &backend, Event::Welcome(WelcomeEvent::Launched));
-    if matches!(flow.stage(), Stage::Unlock(_)) {
-        go_on(
-            &mut flow,
-            &backend,
-            Event::Unlock(UnlockEvent::RestorePressed),
-        );
-    } else {
-        for event in [
+    let presses = match flow.stage() {
+        Stage::Unlock(_) => vec![Event::Unlock(UnlockEvent::RestorePressed)],
+        Stage::Welcome(Welcome::Folder(_)) => {
+            vec![Event::Welcome(WelcomeEvent::Folder(
+                FolderEvent::NewFolderPressed,
+            ))]
+        }
+        _ => vec![
             Event::Welcome(WelcomeEvent::ExistingPressed),
             Event::Existing(ExistingEvent::RestorePressed),
-        ] {
-            go_on(&mut flow, &backend, event);
-        }
+        ],
+    };
+    for event in presses {
+        go_on(&mut flow, &backend, event);
     }
     let led_to = flow.stage().clone();
     if matches!(led_to, Stage::Node(_)) {
@@ -1948,7 +2113,7 @@ fn an_old_folder_is_byte_for_byte_the_same_after_restore_is_pressed() {
         .path()
         .join(format!("{PROFILE_DATABASE_FILE}.rootkey"));
     write(&key_file, b"no key file");
-    for (dir, unlocks) in [(&whole, true), (&damaged, false)] {
+    for (dir, damage) in [(&whole, false), (&damaged, true)] {
         list_nodes(dir.path(), &[NODE]);
         let before = snapshot(dir.path());
         assert!(settings_bytes(dir.path()).is_some());
@@ -1957,7 +2122,12 @@ fn an_old_folder_is_byte_for_byte_the_same_after_restore_is_pressed() {
         let Stage::Restore(Restore::NewFolder { from }) = led_to else {
             panic!("the restore goes on in this folder: {led_to:?}");
         };
-        assert_eq!(matches!(from, CameFrom::Unlock(_)), unlocks, "{from:?}");
+        let expected = if damage {
+            from == CameFrom::Folder(FolderPage::UnusableKeyFile)
+        } else {
+            matches!(from, CameFrom::Unlock(_))
+        };
+        assert!(expected, "{from:?}");
     }
     // The old account still opens with its own password.
     let backend = start(whole.path());
@@ -2499,14 +2669,14 @@ fn an_unlock_of_a_removed_device_calls_no_start() {
         block_on(backends.chat.stored_requests()),
         StoredRequests::None
     );
-    // The page of the username and the list of chats are for a device of the account.
+    assert_eq!(
+        block_on(backends.chat.chats(None, 0)),
+        Ok(ChatPage::default())
+    );
+    // The page of the username is for a device of the account.
     assert_eq!(
         block_on(backends.chat.own_username()),
         Err(UsernameFault::Closed)
-    );
-    assert_eq!(
-        block_on(backends.chat.chats(None, 0)),
-        Err(ListFault::Unclassified)
     );
     // The profile keeps the node, so there is one the unlock could have led to.
     let kept = block_on(backends.chat.kept_node());
@@ -2523,6 +2693,76 @@ fn an_unlock_of_a_removed_device_calls_no_start() {
         Ok(_) => panic!("a removed device connected to its node"),
     }
     drop(backends);
+}
+
+#[test]
+fn a_removed_device_deletes_its_profile_behind_its_password_only() {
+    let dir = folder();
+    make_removed_account(dir.path(), NODE);
+    list_nodes(dir.path(), &[NODE]);
+    let settings = settings_bytes(dir.path());
+    assert!(settings.is_some());
+    let held = judged_and_held(dir.path());
+    let backends = match backend::start(&held) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start: {error}"),
+    };
+    unlock_removed(&backends.first_run);
+    assert_eq!(block_on(backends.first_run.open_to_read()), Ok(()));
+
+    let not_confirmed = Err(DeletionFault::Refused(DeletionRefusal::Password(
+        UnlockFault::WrongPasswordOrFactor,
+    )));
+    for typed in ["", "not the password of this test"] {
+        let typed = SecretText::from_field(typed.to_owned());
+        assert_eq!(block_on(backends.chat.delete_profile(typed)), not_confirmed);
+        // The account is open and whole.
+        assert!(block_on(backends.chat.own_person()).is_some());
+    }
+
+    let typed = SecretText::from_field(PASSWORD.to_owned());
+    assert_eq!(block_on(backends.chat.delete_profile(typed)), Ok(()));
+    // The runtime holds nothing of the account, and a second call does not say
+    // that nothing was deleted.
+    assert!(block_on(backends.chat.own_person()).is_none());
+    let typed = SecretText::from_field(PASSWORD.to_owned());
+    assert_eq!(
+        block_on(backends.chat.delete_profile(typed)),
+        Err(DeletionFault::Ended(DeletionEnd::NotFinished))
+    );
+    // The folder is one with no account, with the settings of the person.
+    assert_eq!(
+        block_on(backends.first_run.profile_start()),
+        ProfileStart::Fresh
+    );
+    assert_eq!(settings_bytes(dir.path()), settings);
+}
+
+#[test]
+fn a_device_of_the_account_is_never_deleted_by_the_app() {
+    let dir = folder();
+    make_confirmed_account(dir.path());
+    let held = judged_and_held(dir.path());
+    let backends = match backend::start(&held) {
+        Ok(backends) => backends,
+        Err(error) => panic!("the backends do not start: {error}"),
+    };
+    let node = node_kept(&backends.first_run);
+    assert_eq!(
+        block_on(backends.first_run.open_unlocked(&stored(&node))),
+        Ok(())
+    );
+    // The right password changes nothing: the call is for a removed device.
+    let typed = SecretText::from_field(PASSWORD.to_owned());
+    assert_eq!(
+        block_on(backends.chat.delete_profile(typed)),
+        Err(DeletionFault::Refused(DeletionRefusal::Password(
+            UnlockFault::Unclassified
+        )))
+    );
+    assert!(block_on(backends.chat.own_person()).is_some());
+    block_on(backends.chat.lock());
+    assert!(unlock_with(&backends.first_run, PASSWORD, UnlockPolicy::Checked).is_ok());
 }
 
 #[test]
@@ -2664,4 +2904,412 @@ fn quitting_during_a_keyed_write_ends_the_process_with_status_0_every_time() {
     let later = start(dir.path());
     assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
     later.shut_down();
+}
+
+/// A backend for `dir` whose publications meet the silence `silent` of
+/// `directories`.
+fn start_silent(
+    dir: &Path,
+    directories: MemoryDirectories,
+    silent: Silent,
+) -> (SdkFirstRunBackend, Held) {
+    let (directories, held) = SilentDirectories::new(directories, silent);
+    let backend = start_over(dir, &directories, Arc::new(SystemClock));
+    (backend, held)
+}
+
+/// A directory that takes everything.
+fn honest() -> MemoryDirectories {
+    MemoryDirectories::new(Answers::All)
+}
+
+/// Runs `script` on the folder of `dir` against `directories` that fall silent
+/// at `silent`, with the step it marks held to the time of a step that waits
+/// for no node.
+fn quits_at_a_silent_directory(
+    dir: &Path,
+    directories: &MemoryDirectories,
+    silent: Silent,
+    script: impl FnOnce(&silence::Step, &Path, SdkFirstRunBackend, Held) + Send + 'static,
+) {
+    let (directories, held) = SilentDirectories::new(directories.clone(), silent);
+    let gate = held.gate.clone();
+    let dir = dir.to_path_buf();
+    without_a_wait(
+        move || gate.open(),
+        move |step| {
+            let backend = start_over(&dir, &directories, Arc::new(SystemClock));
+            script(step, &dir, backend, held);
+        },
+    );
+}
+
+#[test]
+fn a_quit_in_the_first_dial_of_a_publication_waits_for_no_node_and_nothing_was_signed() {
+    let dir = folder();
+    quits_at_a_silent_directory(
+        dir.path(),
+        &honest(),
+        Silent::AtTheDial,
+        |step, dir, backend, held| {
+            create_with(&backend);
+            let publishing = backend.publish(&node_of());
+            wait_for(&held.reached);
+            step.run(|| backend.shut_down());
+            assert_eq!(block_on(publishing), Err(PublishFailure::UNKNOWN));
+            let later = start(dir);
+            unlock_never_signed(&later);
+            later.shut_down();
+        },
+    );
+}
+
+#[test]
+fn a_quit_in_a_publication_that_kept_its_records_waits_for_no_node_and_one_send_confirms_it() {
+    let dir = folder();
+    let silent = Silent::AtTheAnswer(1);
+    quits_at_a_silent_directory(dir.path(), &honest(), silent, |step, dir, backend, held| {
+        create_with(&backend);
+        let publishing = backend.publish(&node_of());
+        wait_for(&held.reached);
+        step.run(|| backend.shut_down());
+        assert_eq!(block_on(publishing), Err(PublishFailure::UNKNOWN));
+        let directories = MemoryDirectories::new(Answers::All);
+        let later = start_over(dir, &directories, Arc::new(SystemClock));
+        unlock_not_confirmed(&later);
+        assert!(block_on(later.send_again(&node_of())).is_ok());
+        assert_a_session_opens(&later);
+        later.shut_down();
+    });
+}
+
+#[test]
+fn a_quit_while_the_kept_records_are_sent_waits_for_no_node_and_changes_nothing() {
+    let dir = folder();
+    let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+    make_account_that(dir.path(), choice, Reached::NotConfirmed { answered: 0 });
+    quits_at_a_silent_directory(
+        dir.path(),
+        &honest(),
+        Silent::AtTheDial,
+        |step, dir, backend, held| {
+            unlock_not_confirmed(&backend);
+            let sending = backend.send_again(&node_of());
+            wait_for(&held.reached);
+            step.run(|| backend.shut_down());
+            assert_eq!(block_on(sending), Err(SendAgainFault::Closed));
+            let later = start(dir);
+            unlock_not_confirmed(&later);
+            later.shut_down();
+        },
+    );
+}
+
+#[test]
+fn a_quit_does_not_wait_for_a_name_lookup_that_a_publication_left_behind() {
+    let dir = folder();
+    let silent = Silent::LookupLeftBehind;
+    quits_at_a_silent_directory(dir.path(), &honest(), silent, |step, dir, backend, held| {
+        create_with(&backend);
+        // The publication has its answer. Only the lookup still runs.
+        assert!(block_on(backend.publish(&node_of())).is_err());
+        wait_for(&held.reached);
+        step.run(|| backend.shut_down());
+        assert!(!held.looked_up.load(Ordering::SeqCst), "it was waited for");
+        let later = start(dir);
+        unlock_never_signed(&later);
+        later.shut_down();
+        assert!(!held.looked_up.load(Ordering::SeqCst), "the gate was open");
+    });
+}
+
+#[test]
+fn a_quit_does_not_wait_for_the_name_lookup_a_publication_waits_for() {
+    let dir = folder();
+    quits_at_a_silent_directory(
+        dir.path(),
+        &honest(),
+        Silent::AtTheLookup,
+        |step, dir, backend, held| {
+            create_with(&backend);
+            let publishing = backend.publish(&node_of());
+            wait_for(&held.reached);
+            step.run(|| backend.shut_down());
+            assert!(!held.looked_up.load(Ordering::SeqCst), "it was waited for");
+            assert_eq!(block_on(publishing), Err(PublishFailure::UNKNOWN));
+            let later = start(dir);
+            unlock_never_signed(&later);
+            later.shut_down();
+            assert!(!held.looked_up.load(Ordering::SeqCst), "the gate was open");
+        },
+    );
+}
+
+/// Unlocks the account of `backend` with its password. It must open.
+fn unlock_open(backend: &SdkFirstRunBackend) -> Unlocked {
+    match unlock_with(backend, PASSWORD, UnlockPolicy::Checked) {
+        Ok(unlocked) => unlocked,
+        Err(fault) => panic!("the account does not open: {fault:?}"),
+    }
+}
+
+/// Opens the account in `dir` with a backend of its own, while an earlier one
+/// can still live.
+fn assert_the_profile_is_free(dir: &Path) {
+    let later = start(dir);
+    unlock_open(&later);
+    later.shut_down();
+}
+
+#[test]
+fn a_quit_does_not_wait_for_a_node_check_and_neither_does_a_drop() {
+    let ends: [fn(SdkFirstRunBackend); 2] = [SdkFirstRunBackend::shut_down, drop];
+    for end in ends {
+        let dir = folder();
+        make_confirmed_account(dir.path());
+        let (silent, came) = SilentNode::new();
+        let entry = NodeEntry::typed(silent.node(NODE_ID));
+        let folder = dir.path().to_path_buf();
+        without_a_wait(
+            move || drop(silent),
+            move |step| {
+                let backend = start(&folder);
+                unlock_open(&backend);
+                let checking = backend.reach_node(&entry, None);
+                wait_for(&came);
+                step.run(|| end(backend));
+                assert_eq!(block_on(checking), Err(NodeRefusal::Unreachable));
+                assert_the_profile_is_free(&folder);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_quit_while_the_name_of_a_new_account_is_published_waits_for_no_node() {
+    let dir = folder();
+    let (silent, came) = SilentNode::new();
+    let node = silent.node(NODE_ID);
+    let folder = dir.path().to_path_buf();
+    without_a_wait(
+        move || drop(silent),
+        move |step| {
+            let backend = start_over(&folder, &honest(), Arc::new(SystemClock));
+            create_with(&backend);
+            assert_eq!(block_on(backend.publish(&stored(&node))), Ok(()));
+            assert!(block_on(backend.open_session()).is_ok());
+            assert!(came.try_recv().is_err(), "a node was asked before the name");
+            let naming = backend.publish_display_name(&DisplayName::typed("Sam".to_owned()));
+            wait_for(&came);
+            step.run(|| backend.shut_down());
+            assert_eq!(block_on(naming), Err(NamesFault::Unclassified));
+            assert_the_profile_is_free(&folder);
+        },
+    );
+}
+
+#[test]
+fn a_way_back_from_an_unlocked_account_ends_the_node_checks_before_it_and_no_later_one() {
+    let dir = folder();
+    make_confirmed_account(dir.path());
+    let (silent, came) = SilentNode::new();
+    let entry = NodeEntry::typed(silent.node(NODE_ID));
+    let folder = dir.path().to_path_buf();
+    without_a_wait(
+        move || drop(silent),
+        move |step| {
+            let backend = start(&folder);
+            unlock_open(&backend);
+            let running = backend.reach_node(&entry, None);
+            let queued = backend.reach_node(&entry, None);
+            wait_for(&came);
+            step.run(|| block_on(backend.close_unlocked()));
+            assert_eq!(block_on(running), Err(NodeRefusal::Unreachable));
+            assert_eq!(block_on(queued), Err(NodeRefusal::Unreachable));
+            assert!(came.try_recv().is_err(), "the queued check asked a node");
+            assert_the_profile_is_free(&folder);
+            // Nothing listens there, and the check is asked: it has its own answer.
+            let nobody = NodeEntry::typed(NODE.to_owned());
+            assert_eq!(
+                block_on(backend.reach_node(&nobody, None)),
+                Err(NodeRefusal::ConnectionRefused)
+            );
+            backend.shut_down();
+        },
+    );
+}
+
+#[test]
+fn the_password_form_after_a_lock_does_not_wait_for_a_node_check() {
+    let dir = folder();
+    let (silent, came) = SilentNode::new();
+    let node = silent.node(NODE_ID);
+    let entry = NodeEntry::typed(node.clone());
+    let folder = dir.path().to_path_buf();
+    without_a_wait(
+        move || drop(silent),
+        move |step| {
+            let backend = start(&folder);
+            let choice = protect(&backend);
+            block_on(accounts::make(
+                &folder,
+                PASSWORD,
+                choice,
+                &node,
+                Reached::Confirmed,
+            ));
+            let AccountNode::Kept(kept) = unlock_open(&backend).node else {
+                panic!("the account keeps no node");
+            };
+            block_on(backend.close_unlocked());
+            let checking = backend.reach_node(&entry, Some(&kept));
+            wait_for(&came);
+            let found = step.run(|| block_on(backend.profile_start()));
+            assert!(
+                matches!(found, ProfileStart::ProfileExists { .. }),
+                "{found:?}"
+            );
+            assert_eq!(block_on(checking), Err(NodeRefusal::Unreachable));
+            backend.shut_down();
+        },
+    );
+}
+
+#[test]
+fn a_new_start_and_a_way_back_do_not_cut_a_publication() {
+    let dir = folder();
+    let directories = MemoryDirectories::new(Answers::All);
+    let (backend, held) = start_silent(dir.path(), directories, Silent::AtTheDial);
+    create_with(&backend);
+    let publishing = backend.publish(&node_of());
+    wait_for(&held.reached);
+    let found = backend.profile_start();
+    let closed = backend.close_unlocked();
+    held.gate.open();
+    assert_eq!(block_on(publishing), Ok(()));
+    let _ = block_on(found);
+    block_on(closed);
+    backend.shut_down();
+    assert_the_profile_is_free(dir.path());
+}
+
+#[test]
+fn a_command_that_still_waits_at_a_quit_does_not_run() {
+    let dir = folder();
+    quits_at_a_silent_directory(
+        dir.path(),
+        &honest(),
+        Silent::AtTheDial,
+        |step, _dir, backend, held| {
+            create_with(&backend);
+            let publishing = backend.publish(&node_of());
+            wait_for(&held.reached);
+            let password = SecretText::from_field(PASSWORD.to_owned());
+            let unlocking = backend.unlock(password, UnlockPolicy::Checked);
+            step.run(|| backend.shut_down());
+            assert_eq!(block_on(publishing), Err(PublishFailure::UNKNOWN));
+            // The answer of a worker that is gone. One that ran says `Busy`.
+            assert_eq!(block_on(unlocking), Err(UnlockFault::Unclassified));
+        },
+    );
+}
+
+/// Types the seed `seed` and asks for its account, with no wait for the answer.
+fn looks_for(
+    backend: &SdkFirstRunBackend,
+    seed: &str,
+) -> impl Future<Output = Result<Lookup, FindFault>> + use<> {
+    let read = block_on(backend.read_seed(SecretText::from_field(seed.to_owned())));
+    assert!(read.is_ok(), "{read:?}");
+    backend.find_account(&node_of(), LowerTierChoice::PasswordOnlyIfStoreCannotAnswer)
+}
+
+#[test]
+fn a_quit_while_an_account_is_looked_for_waits_for_no_node_and_writes_nothing() {
+    let directories = honest();
+    let (seed, _) = an_account_on(&directories);
+    let dir = folder();
+    let silent = Silent::AtTheDial;
+    quits_at_a_silent_directory(
+        dir.path(),
+        &directories,
+        silent,
+        move |step, dir, backend, held| {
+            protect(&backend);
+            let looking = looks_for(&backend, &seed);
+            wait_for(&held.reached);
+            step.run(|| backend.shut_down());
+            assert_eq!(block_on(looking), Err(FindFault::Unclassified));
+            assert_eq!(entries(dir), Vec::<String>::new());
+        },
+    );
+}
+
+#[test]
+fn a_quit_in_the_first_dial_of_a_restore_waits_for_no_node_and_nothing_was_sent() {
+    let directories = honest();
+    let (seed, _) = an_account_on(&directories);
+    let before = directories.listed_devices();
+    let dir = folder();
+    let after = directories.clone();
+    let silent = Silent::Never;
+    quits_at_a_silent_directory(
+        dir.path(),
+        &directories,
+        silent,
+        move |step, dir, backend, held| {
+            protect(&backend);
+            finds(&backend, &seed);
+            held.now(Silent::AtTheDial);
+            let restoring = backend.restore();
+            wait_for(&held.reached);
+            step.run(|| backend.shut_down());
+            assert_eq!(block_on(restoring), Err(RestoreFailure::UNKNOWN));
+            let later = start_over(dir, &after, Arc::new(SystemClock));
+            unlock_stopped(&later);
+            finds(&later, &seed);
+            assert_eq!(
+                block_on(later.restore()),
+                Ok(RestoreEnd::Removed(RemovedBecause::NothingWasSent))
+            );
+            later.shut_down();
+        },
+    );
+    assert_eq!(directories.listed_devices(), before);
+}
+
+#[test]
+fn a_quit_in_a_restore_that_was_sent_waits_for_no_node_and_the_next_run_ends_it_with_one_device() {
+    // The answer to the list of devices is lost; the device is listed and the
+    // answer to its keys is lost.
+    for lost in [1, UNTIL_THE_DEVICE_IS_LISTED + 1] {
+        let directories = honest();
+        let (seed, number) = an_account_on(&directories);
+        let before = directories.listed_devices();
+        let dir = folder();
+        let after = directories.clone();
+        let silent = Silent::Never;
+        quits_at_a_silent_directory(
+            dir.path(),
+            &directories,
+            silent,
+            move |step, dir, backend, held| {
+                protect(&backend);
+                finds(&backend, &seed);
+                held.now(Silent::AtTheAnswer(lost));
+                let restoring = backend.restore();
+                wait_for(&held.reached);
+                step.run(|| backend.shut_down());
+                assert_eq!(block_on(restoring), Err(RestoreFailure::UNKNOWN));
+                let later = start_over(dir, &after, Arc::new(SystemClock));
+                unlock_stopped(&later);
+                finds(&later, &seed);
+                assert_restores(&later);
+                let opened = block_on(later.open_session());
+                assert_eq!(opened.map(|own| own.text().to_owned()), Ok(number));
+                later.shut_down();
+            },
+        );
+        assert_eq!(directories.listed_devices(), before + 1, "{lost}");
+    }
 }

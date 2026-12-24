@@ -312,6 +312,13 @@ pub trait NodeBackend {
     /// settings file lists at the same name and port must prove the listed id,
     /// which can refuse a node and never vouches for one. Nothing is written.
     ///
+    /// A later [`FirstRunBackend::profile_start`] or
+    /// [`FirstRunBackend::close_unlocked`] ends the check with
+    /// [`NodeRefusal::Unreachable`]: nobody waits for it any more.
+    ///
+    /// [`FirstRunBackend::profile_start`]: super::FirstRunBackend::profile_start
+    /// [`FirstRunBackend::close_unlocked`]: super::FirstRunBackend::close_unlocked
+    ///
     /// # Errors
     /// [`NodeRefusal`]: the form is not a node, the node was not reached, or
     /// it proved another id than the one named.
@@ -326,8 +333,39 @@ pub trait NodeBackend {
     /// node of that account.
     ///
     /// # Errors
-    /// [`NodeRefusal::NotSaved`] when one of the two could not be written.
+    /// [`NodeRefusal::ListFull`] when the file has no room for one more node,
+    /// and nothing was written; [`NodeRefusal::NotSaved`] when one of the two
+    /// could not be written.
     fn save_node(&self, node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>>;
+
+    /// The nodes the settings file lists now, in its order. `None` when the file
+    /// could not be read. No node is asked.
+    fn saved_nodes(&self) -> PortFuture<Option<Vec<SavedNode>>>;
+
+    /// Takes `node` off the list of the settings file, by its whole address with
+    /// the id. `account` is the node of the account, as its encrypted profile
+    /// holds it at the moment of the removal: it is never removed, and it takes
+    /// the place of the last other node, because the list keeps one.
+    ///
+    /// # Errors
+    /// [`NotRemoved`]: the node is still on the list, but for one case of
+    /// [`NotRemoved::NotWritten`]: when only the last sync of the write failed,
+    /// the new list can be in place. [`Self::saved_nodes`] says what it is.
+    fn remove_node(
+        &self,
+        node: &SavedNode,
+        account: &SavedNode,
+    ) -> PortFuture<Result<(), NotRemoved>>;
+}
+
+/// Why a saved node was not removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRemoved {
+    /// The settings file, or its folder, was refused or could not be written.
+    NotWritten,
+    /// Nothing was written: the node of the account is not known or is the one
+    /// that was to go, or the new list breaks a rule of the file.
+    Refused,
 }
 
 /// The node backend of a window that has none: every call answers that no node
@@ -346,6 +384,18 @@ impl NodeBackend for NoNodes {
 
     fn save_node(&self, _node: &ReachedNode) -> PortFuture<Result<(), NodeRefusal>> {
         Box::pin(std::future::ready(Err(NodeRefusal::NotSaved)))
+    }
+
+    fn saved_nodes(&self) -> PortFuture<Option<Vec<SavedNode>>> {
+        Box::pin(std::future::ready(None))
+    }
+
+    fn remove_node(
+        &self,
+        _node: &SavedNode,
+        _account: &SavedNode,
+    ) -> PortFuture<Result<(), NotRemoved>> {
+        Box::pin(std::future::ready(Err(NotRemoved::NotWritten)))
     }
 }
 
@@ -385,7 +435,20 @@ pub enum NodeRefusal {
     Unreachable,
     /// A node answered with another id than the one that was named.
     DifferentNode(DifferentNode),
+    /// The node was reached and the settings file lists the most nodes it can:
+    /// none is dropped to make room, and nothing was written.
+    ListFull,
     /// The node was reached and could not be saved, in the settings file or in
     /// the profile.
     NotSaved,
+}
+
+impl NodeRefusal {
+    /// `true` when the node was reached and it is the save that was refused:
+    /// the page that showed the node, with the button that was pressed, is
+    /// gone, and nothing is wrong with the typed address.
+    #[must_use]
+    pub const fn is_of_the_save(&self) -> bool {
+        matches!(self, Self::ListFull | Self::NotSaved)
+    }
 }

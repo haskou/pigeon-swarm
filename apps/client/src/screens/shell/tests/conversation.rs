@@ -21,13 +21,13 @@ use crate::model::shell::{
     UserEvent,
 };
 use crate::port::chat::{
-    ContactLine, ContactName, Delivery, Direction, HistoryFault, Line, LinkState,
-    MAX_MESSAGE_BYTES, MessageText, NotDeliveredWhy, Rest, SendFault, StartFault, Trust,
+    AddedBy, ContactLine, ContactName, Delivery, Direction, HasWritten, HistoryFault, Line,
+    LinkState, MAX_MESSAGE_BYTES, MessageText, NotDeliveredWhy, Rest, SendFault, StartFault, Trust,
 };
 use crate::port::devices::DeviceState;
 use crate::port::doubles::chat::{
-    ChatCall, at, contact, device, held_only, key, line, me, number, own_devices, own_line, row,
-    sent_at, slice, told,
+    ChatCall, at, by_username, contact, device, key, known_as, line, me, number, own_devices,
+    own_line, row, sent_at, slice, told,
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::FixedOffset;
@@ -294,6 +294,22 @@ fn long_message(presses: usize) -> Shell {
 
 /// Every state of a conversation, by name.
 pub(super) fn every_state() -> Vec<(String, Shell)> {
+    parts().into_iter().flatten().collect()
+}
+
+/// The states of [`every_state`] in parts of about the same number of controls:
+/// a test that draws a page for each control takes one part, so that its parts
+/// run side by side. The first part is the chats.
+fn parts() -> [Vec<(String, Shell)>; 7] {
+    let mut chats = chat_states();
+    chats.extend(states_of_every_variant());
+    chats.extend(super::news::states());
+    let [privacy, nodes, account, password, profile, username] = super::history::parts();
+    [chats, privacy, nodes, account, password, profile, username]
+}
+
+/// The states of a chat, by name, without the ones that differ by one variant.
+fn chat_states() -> Vec<(String, Shell)> {
     let mut states = vec![
         (
             "loading".to_owned(),
@@ -331,7 +347,7 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         ),
         (
             "held only".to_owned(),
-            chatting(held_only(1, "Ada"), read(Vec::new())),
+            chatting(by_username(1, "Ada"), read(Vec::new())),
         ),
         (
             "keys changed, not verified".to_owned(),
@@ -342,8 +358,6 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
             chatting(ada(Trust::Verified), read(Vec::new())),
         ),
     ];
-    states.extend(states_of_every_variant());
-    states.extend(super::news::states());
     let mut older = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
     states.push((
         "older".to_owned(),
@@ -374,7 +388,6 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         "warned".to_owned(),
         chatting(ada(Trust::NotVerified), warned),
     ));
-    states.extend(super::history::states());
     states
 }
 
@@ -556,7 +569,7 @@ fn show_older_messages_reads_the_page_before_the_oldest_message_read() {
 }
 
 #[test]
-fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
+fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_no_label() {
     let run = Run::at(three_sends());
     let html = run.html();
     assert!(html.contains(&say(chat::WAITING)), "{html}");
@@ -567,10 +580,9 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
     assert!(run.page.shows_id(&retry_form(at(1))), "{html}");
     assert!(!run.page.shows_id(&retry_form(at(0))), "{html}");
     assert!(html.contains(">Sent<"), "{html}");
-    assert!(
-        marked_parts(&html).contains(&say(chat_strings::DELIVERED.what)),
-        "{html}"
-    );
+    // No label stands for what the app does not show yet.
+    assert_eq!(marked_parts(&html), marked_parts(&empty_chat()));
+    assert!(!html.contains("Delivered"), "{html}");
     let order = [
         "first",
         &say(chat::WAITING),
@@ -584,6 +596,11 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
         .map(|part| html.find(part).expect(part))
         .collect();
     assert!(places.windows(2).all(|pair| pair[0] < pair[1]), "{html}");
+}
+
+/// The page of the chat with "Ada" with no message.
+fn empty_chat() -> String {
+    Run::at(own_messages(ada(Trust::NotVerified), &[])).html()
 }
 
 /// What a message that waits says, and one that waits for some devices: while
@@ -661,10 +678,7 @@ fn a_message_nothing_is_known_of_says_so_and_is_not_marked_as_sent() {
     let html = Run::at(unknown).html();
     assert!(html.contains(&say(chat::NOT_KNOWN)), "{html}");
     assert!(!html.contains(">Sent<"), "{html}");
-    assert!(
-        !marked_parts(&html).contains(&say(chat_strings::DELIVERED.what)),
-        "{html}"
-    );
+    assert_eq!(marked_parts(&html), marked_parts(&empty_chat()));
 }
 
 #[test]
@@ -686,7 +700,7 @@ fn a_message_partly_lost_warns_and_offers_no_button() {
     let lost = Delivery::Partly(Rest::Lost);
     let run = Run::at(own_messages(ada(Trust::NotVerified), &[lost]));
     let html = run.html();
-    let more = chat_strings::delivery_words(lost, true)
+    let more = chat_strings::delivery_words(lost, true, false)
         .more
         .expect("a warning");
     assert!(html.contains(&escaped(&say(more))), "{html}");
@@ -863,7 +877,7 @@ fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
 
 #[test]
 fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
-    let run = Run::at(chatting(held_only(1, "Ada"), read(Vec::new())));
+    let run = Run::at(chatting(by_username(1, "Ada"), read(Vec::new())));
     let html = run.html();
     assert!(
         run.page.shows_id(FieldForm::Message(key(1)).form()),
@@ -874,21 +888,62 @@ fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
         !html.contains(&say(chat::COMPOSER_OFF)),
         "the composer is the open one: {html}"
     );
-    assert!(
-        html.contains("This person has not written back yet"),
-        "{html}"
-    );
+    assert!(html.contains(NO_MESSAGE_YET), "{html}");
     assert!(
         html.contains(
-            "Your messages go to this person as a request. They can accept or ignore it. You are not told if they ignore it."
+            "Until this person accepts you, your messages arrive as a request, which can be accepted or ignored. You are not told if it is ignored."
         ),
         "{html}"
     );
     assert!(html.contains("class=\"note info\""), "{html}");
     // The note stands above the composer.
-    let note = html.find("has not written back yet").expect("the note");
+    let note = html.find(NO_MESSAGE_YET).expect("the note");
     let composer = html.find("class=\"composer\"").expect("the composer");
     assert!(note < composer, "{html}");
+}
+
+/// The title of the note over the composer while no message of the contact is on
+/// this device.
+const NO_MESSAGE_YET: &str = "No message from this person on this device yet";
+
+#[test]
+fn the_note_and_the_first_line_show_for_none_stored_only() {
+    for added_by in [
+        AddedBy::Card,
+        AddedBy::Username,
+        AddedBy::Request,
+        AddedBy::NotKnown,
+    ] {
+        for (has_written, claims) in [
+            (HasWritten::Yes, false),
+            (HasWritten::NoneStored, true),
+            (HasWritten::NotKnown, false),
+        ] {
+            let row = known_as(1, "Ada", added_by, has_written);
+            let html = Run::at(chatting(row, read(Vec::new()))).html();
+            let of = format!("{added_by:?} {has_written:?}");
+            assert_eq!(html.contains(NO_MESSAGE_YET), claims, "{of}: {html}");
+            assert_eq!(html.contains("intro-empty"), claims, "{of}: {html}");
+        }
+    }
+}
+
+#[test]
+fn an_unknown_origin_makes_no_claim() {
+    let first_line = |added_by| {
+        let row = known_as(1, "Ada", added_by, HasWritten::NotKnown);
+        let html = Run::at(chatting(row, read(Vec::new()))).html();
+        assert!(html.contains("class=\"intro-name\""), "{html}");
+        let says = [chat::PRIVATE, chat::HELD_PRIVATE].map(|key| html.contains(&say(key)));
+        assert_eq!(says.contains(&true), html.contains("intro-private"));
+        says
+    };
+    assert_eq!(first_line(AddedBy::NotKnown), [false, false]);
+    // A contact accepted from a request is never called added by card.
+    assert_eq!(first_line(AddedBy::Request), [false, false]);
+    // The controls.
+    assert_eq!(first_line(AddedBy::Card), [true, false]);
+    assert_eq!(first_line(AddedBy::Username), [false, true]);
 }
 
 #[test]
@@ -900,7 +955,7 @@ fn nothing_says_who_can_read_a_chat_whose_keys_are_marked_as_changed() {
     };
     let held = |trust| ContactLine {
         trust,
-        ..held_only(1, "Ada")
+        ..by_username(1, "Ada")
     };
     for (row, chat) in [
         (ada(Trust::KeysChangedVerified), read(Vec::new())),
@@ -930,7 +985,7 @@ fn the_field_of_a_message_is_described_by_the_name_in_the_head() {
 
 #[test]
 fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() {
-    let html = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
+    let html = Run::at(chatting(by_username(1, "Ada"), read(Vec::new()))).html();
     assert!(html.contains(&say(chat::HELD_PRIVATE)), "{html}");
     assert!(
         !html.contains("Only you and whoever holds this account"),
@@ -940,11 +995,9 @@ fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() 
         .find("class=\"intro-empty\"")
         .expect("the request line");
     let line = &html[empty..];
-    assert!(
-        line.contains("Say hello. Your first message goes as a request."),
-        "{html}"
-    );
-    // A contact with its card keeps the usual line and no request line.
+    assert!(line.contains(&say(chat::HELD_EMPTY)), "{html}");
+    // A contact added by card has the usual line, and nothing about a first
+    // message once the library has one of it.
     let usual = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
     assert!(
         usual.contains("Only you and whoever holds this account"),
@@ -957,7 +1010,7 @@ fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() 
 
 #[test]
 fn the_head_of_a_contact_held_by_username_says_not_verified() {
-    let html = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
+    let html = Run::at(chatting(by_username(1, "Ada"), read(Vec::new()))).html();
     assert!(html.contains("class=\"chip warn\""), "{html}");
     assert!(html.contains("Not verified"), "{html}");
     // A contact added by card says the same.
@@ -967,48 +1020,49 @@ fn the_head_of_a_contact_held_by_username_says_not_verified() {
 
 #[test]
 fn the_note_of_a_held_contact_stays_beside_a_sent_line_and_goes_with_its_first_message() {
-    let html = Run::at(own_messages(held_only(1, "Ada"), &[Delivery::Sent])).html();
+    let html = Run::at(own_messages(by_username(1, "Ada"), &[Delivery::Sent])).html();
     assert!(html.contains(">Sent<"), "{html}");
-    assert!(html.contains("has not written back yet"), "{html}");
-    assert!(!html.contains("accepted"), "{html}");
+    assert!(html.contains(NO_MESSAGE_YET), "{html}");
+    // Only the note has the word: "can be accepted".
+    assert_eq!(html.matches("accepted").count(), 1, "{html}");
     // A message from the contact, in the history or not stored, removes it,
     // and the request line under the start card goes with it.
     let answered = chatting(
-        held_only(1, "Ada"),
+        by_username(1, "Ada"),
         read(vec![
             line(0, Direction::Sent, "Hi Ada", NOV_12_0905),
             line(1, Direction::Received, "Hi Sam", NOV_13_1830),
         ]),
     );
     let html = Run::at(answered).html();
-    assert!(!html.contains("has not written back yet"), "{html}");
+    assert!(!html.contains(NO_MESSAGE_YET), "{html}");
     assert!(!html.contains("as a request"), "{html}");
     let unsaved = with_local(
-        chatting(held_only(1, "Ada"), read(Vec::new())),
+        chatting(by_username(1, "Ada"), read(Vec::new())),
         vec![LocalLine {
             number: 0,
             text: MessageText::new("Hi Sam".to_owned()),
         }],
     );
     let html = Run::at(unsaved).html();
-    assert!(!html.contains("has not written back yet"), "{html}");
+    assert!(!html.contains(NO_MESSAGE_YET), "{html}");
     // The composer is the same one.
     assert!(html.contains("placeholder=\"Write a message\""), "{html}");
 }
 
 #[test]
 fn a_request_nobody_answered_says_so_and_never_that_it_was_sent() {
-    let html = Run::at(own_messages(held_only(1, "Ada"), &[Delivery::NoAnswer])).html();
-    let words = chat_strings::delivery_words(Delivery::NoAnswer, true).line;
+    let html = Run::at(own_messages(by_username(1, "Ada"), &[Delivery::NoAnswer])).html();
+    let words = chat_strings::delivery_words(Delivery::NoAnswer, true, false).line;
     assert!(html.contains(&escaped(&say(words))), "{html}");
     assert!(!html.contains(">Sent<"), "{html}");
-    assert!(html.contains("has not written back yet"), "{html}");
+    assert!(html.contains(NO_MESSAGE_YET), "{html}");
 }
 
 #[test]
 fn a_held_contact_that_could_not_be_written_to_shows_the_usual_lines_and_try_again() {
     let pending_failed = pending(
-        chatting(held_only(1, "Ada"), read(Vec::new())),
+        chatting(by_username(1, "Ada"), read(Vec::new())),
         0,
         "Hi Ada",
         Some(SendFault::RecordsDidNotCheck),
@@ -1019,9 +1073,9 @@ fn a_held_contact_that_could_not_be_written_to_shows_the_usual_lines_and_try_aga
         "{html}"
     );
     assert!(html.contains("Nothing was sent."), "{html}");
-    assert!(html.contains("has not written back yet"), "{html}");
+    assert!(html.contains(NO_MESSAGE_YET), "{html}");
     let refused = composing(
-        chatting(held_only(1, "Ada"), read(Vec::new())),
+        chatting(by_username(1, "Ada"), read(Vec::new())),
         ComposerPhase::Refused(SendFault::Refused),
     );
     let html = Run::at(refused).html();
@@ -1029,7 +1083,7 @@ fn a_held_contact_that_could_not_be_written_to_shows_the_usual_lines_and_try_aga
         html.contains("A node did not give the answer that this message needs. Try again later."),
         "{html}"
     );
-    assert!(html.contains("has not written back yet"), "{html}");
+    assert!(html.contains(NO_MESSAGE_YET), "{html}");
 }
 
 #[test]
@@ -1067,6 +1121,104 @@ fn keys_that_changed_on_a_contact_not_verified_warn_over_the_composer() {
         run.html()
     );
     assert!(run.page.shows_id(FieldForm::Message(key(1)).form()));
+}
+
+#[test]
+fn the_warning_on_changed_keys_has_the_button_that_opens_the_comparison() {
+    let form = format!(
+        "form=\"{}\"",
+        ShellControl::Compare.form().unwrap_or_default()
+    );
+    // With and without a paused message; the composer stays.
+    for states in [&[][..], &[Delivery::Paused]] {
+        let mut run = Run::at(own_messages(ada(Trust::KeysChangedNotVerified), states));
+        let html = run.html();
+        assert_eq!(html.matches(&form).count(), 1, "{html}");
+        assert!(html.contains("class=\"button neutral small\""), "{html}");
+        assert!(run.page.shows_id(FieldForm::Message(key(1)).form()));
+        assert!(run.press(ShellControl::Compare));
+        let Main::Contact(details) = run.model().main else {
+            panic!("the details: {:?}", run.model().main);
+        };
+        assert_eq!((details.account, details.check), (key(1), Check::Typing));
+    }
+    // The control: with the keys that are held there is no warning.
+    let html = Run::at(talking()).html();
+    assert!(!html.contains(&form), "{html}");
+}
+
+#[test]
+fn only_the_newest_paused_message_is_loud_and_none_has_a_button() {
+    const PARTLY: Delivery = Delivery::Partly(Rest::Paused);
+    let why = [
+        "The keys of this contact changed. Compare the number first.",
+        "Las claves de este contacto cambiaron. Compara primero el número.",
+    ];
+    let whole = ["This message is paused.", "Este mensaje está en pausa."];
+    let part = [
+        "This message is paused for some of the places where this person uses Pigeon Swarm.",
+        "Este mensaje está en pausa para algunos de los sitios donde esta persona usa Pigeon Swarm.",
+    ];
+    for (states, wholes, parts) in [
+        (&[Delivery::Paused; 3][..], 3, 0),
+        (&[Delivery::Paused, PARTLY], 1, 1),
+        (&[PARTLY, Delivery::Waiting, Delivery::Sent], 0, 1),
+    ] {
+        for trust in [Trust::KeysChangedVerified, Trust::KeysChangedNotVerified] {
+            let shell = own_messages(ada(trust), states);
+            for (place, language) in [Language::ENGLISH, Language::SPANISH]
+                .into_iter()
+                .enumerate()
+            {
+                let html = drawn_in(shell.clone(), language);
+                for (words, times) in [(whole, wholes), (part, parts), (why, 1)] {
+                    assert_eq!(html.matches(words[place]).count(), times, "{html}");
+                }
+                assert_eq!(html.matches("class=\"delivery warn\"").count(), 1);
+                for at_place in 0..3 {
+                    assert!(!html.contains(&retry_form(at(at_place))), "{html}");
+                }
+            }
+        }
+    }
+    // The loud line is the one of the newer message, after its text.
+    let html = Run::at(own_messages(
+        ada(Trust::KeysChangedVerified),
+        &[Delivery::Paused, PARTLY],
+    ))
+    .html();
+    let second = html.find("second").expect("the second message");
+    let loud = html.find("class=\"delivery warn\"").expect("a loud line");
+    assert!(second < loud, "{html}");
+}
+
+#[test]
+fn a_send_refused_on_a_removed_device_says_so_and_has_no_button() {
+    let retry = retry_pending_form(SendTicket::new(0));
+    let refused = |fault| Run::at(pending(talking(), 0, "fourth", Some(fault)));
+    let run = refused(SendFault::DeviceRemoved);
+    let html = run.html();
+    assert!(html.contains("This device was removed from your account."));
+    assert!(html.contains("Nothing can be sent from it any more."));
+    assert!(!run.page.shows_id(&retry), "{html}");
+    // The control: a refusal that a new try can end.
+    assert!(refused(SendFault::NotSent).page.shows_id(&retry));
+}
+
+#[test]
+fn no_message_offers_a_second_send_while_the_place_of_a_running_one_is_not_known() {
+    let forms = [retry_form(at(1)), retry_pending_form(SendTicket::new(0))];
+    for known in [false, true] {
+        let mut shell = pending(three_sends(), 0, "fourth", Some(SendFault::NotSent));
+        shell = pending(shell, 1, "fifth", None);
+        for row in shell.pending.values_mut().flatten() {
+            row.known = known;
+        }
+        let run = Run::at(shell);
+        for form in &forms {
+            assert_eq!(run.page.shows_id(form), known, "{form}: {}", run.html());
+        }
+    }
 }
 
 #[test]
@@ -1164,10 +1316,11 @@ fn every_class_of_a_conversation_has_a_rule_in_the_style_sheet() {
     }
 }
 
-#[test]
-fn every_press_in_a_conversation_is_stopped_before_the_webview_navigates() {
+/// Checks that the page stops each press on a control of each of `states`.
+#[track_caller]
+fn assert_every_press_is_stopped(states: Vec<(String, Shell)>) {
     let mut presses = 0;
-    for (name, shell) in every_state() {
+    for (name, shell) in states {
         for control in Run::at(shell.clone()).shown() {
             let mut run = Run::at(shell.clone());
             assert!(run.press(control), "{name}: {control:?} left the page");
@@ -1175,6 +1328,50 @@ fn every_press_in_a_conversation_is_stopped_before_the_webview_navigates() {
         }
     }
     assert!(presses > 20, "{presses}");
+}
+
+// One test for each part. A new part breaks each of these patterns: add its test too.
+
+#[test]
+fn every_press_in_a_chat_is_stopped_before_the_webview_navigates() {
+    let [chats, _, _, _, _, _, _] = parts();
+    assert_every_press_is_stopped(chats);
+}
+
+#[test]
+fn every_press_in_the_deletion_and_the_privacy_and_requests_pages_is_stopped_too() {
+    let [_, privacy, _, _, _, _, _] = parts();
+    assert_every_press_is_stopped(privacy);
+}
+
+#[test]
+fn every_press_in_the_nodes_page_is_stopped_too() {
+    let [_, _, nodes, _, _, _, _] = parts();
+    assert_every_press_is_stopped(nodes);
+}
+
+#[test]
+fn every_press_in_the_account_devices_and_security_pages_is_stopped_too() {
+    let [_, _, _, account, _, _, _] = parts();
+    assert_every_press_is_stopped(account);
+}
+
+#[test]
+fn every_press_in_the_password_page_is_stopped_too() {
+    let [_, _, _, _, password, _, _] = parts();
+    assert_every_press_is_stopped(password);
+}
+
+#[test]
+fn every_press_in_the_profile_pages_is_stopped_too() {
+    let [_, _, _, _, _, profile, _] = parts();
+    assert_every_press_is_stopped(profile);
+}
+
+#[test]
+fn every_press_in_the_username_page_is_stopped_too() {
+    let [_, _, _, _, _, _, username] = parts();
+    assert_every_press_is_stopped(username);
 }
 
 #[test]
@@ -1285,7 +1482,7 @@ fn the_name_beside_the_note_of_a_contact_held_by_username_shows_a_payload_as_tex
     assert_name_shows_text(|text| {
         let row = ContactLine {
             name: ContactName::chosen(text.to_owned()),
-            ..held_only(1, "x")
+            ..by_username(1, "x")
         };
         Run::at(chatting(row, read(Vec::new()))).html()
     });

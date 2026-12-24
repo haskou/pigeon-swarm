@@ -89,6 +89,25 @@ fn spanish_is_shipped_and_english_stays_the_default() {
     assert_eq!(Language::DEFAULT, Language::ENGLISH);
 }
 
+/// The person who switches nodes is told that the old one still sees each start,
+/// and how to end that.
+#[test]
+fn the_text_on_switching_nodes_says_in_both_languages_that_the_old_node_is_checked_until_it_is_removed()
+ {
+    use crate::text::shell::nodes::SWITCHING_TEXT;
+
+    assert!(english().plain(SWITCHING_TEXT).as_str().ends_with(
+        " Pigeon Swarm still checks your old node once at each start, so its owner can see when \
+         and from which internet address you start it. After you switch, you can remove the old \
+         node on this page."
+    ));
+    assert!(spanish().plain(SWITCHING_TEXT).as_str().ends_with(
+        " Pigeon Swarm sigue comprobando tu nodo anterior una vez en cada arranque, así que su \
+         propietario puede ver cuándo y desde qué dirección de internet lo arrancas. Después de \
+         cambiar, puedes quitar el nodo anterior en esta página."
+    ));
+}
+
 /// The ids of the messages in `source`, one per line that starts a message.
 fn ids_of(source: &str) -> BTreeSet<&str> {
     source
@@ -269,8 +288,8 @@ fn the_texts_of_the_saved_node_name_the_next_unlock_and_the_account_in_both_lang
         ),
         (
             first_run::node::ERROR_NOT_SAVED_TEXT,
-            "Pigeon Swarm could not save this node, so it will not use it. Check that the profile folder is yours and closed to other users, and that its settings file lists fewer than four nodes, then try again.",
-            "Pigeon Swarm no pudo guardar este nodo, así que no lo usará. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y que su archivo de ajustes tiene menos de cuatro nodos, y vuelve a intentarlo.",
+            "Pigeon Swarm could not save this node, so it will not use it. Check that the profile folder is yours and closed to other users, then try again.",
+            "Pigeon Swarm no pudo guardar este nodo, así que no lo usará. Comprueba que la carpeta del perfil es tuya y está cerrada a otros usuarios, y vuelve a intentarlo.",
         ),
     ];
     for (key, in_english, in_spanish) in rows {

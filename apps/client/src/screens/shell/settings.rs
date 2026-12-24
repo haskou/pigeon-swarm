@@ -20,9 +20,9 @@ use dioxus::prelude::*;
 use super::account::AccountView;
 use super::devices::DevicesView;
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
-use super::nodes::{NodesView, UseNewDialog, form_open};
+use super::nodes::{NEWS_ID, NodesView, QuestionDialog, form_open, title_takes_focus};
 use super::profile::form_open as profile_form_open;
-use super::security::SecurityView;
+use super::security::{SecurityView, Title};
 use super::strangers::StrangersCard;
 use super::username::{UsernameDialog, UsernameView};
 use super::{Desk, Fixed};
@@ -127,6 +127,8 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
     let behind_dialog = settings.dialog_open(&nodes, &username_page);
     let page = settings.page;
     let question = nodes.dialog.clone();
+    let can_remove = nodes.can_remove();
+    let takes_focus = page == Page::Nodes && title_takes_focus(&nodes);
     let title = match settings.page {
         Page::Account if username_page.open => Some(username_key::TITLE),
         Page::Account if profile_form_open(&profile) => Some(profile_key::EDIT_TITLE),
@@ -159,7 +161,15 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
             }
             main { class: "settings-main", "inert": inert(behind_dialog),
                 if let Some(title) = title {
-                    h1 { class: "settings-title", "{words.plain(title)}" }
+                    // Drawn again when it takes the focus: a new element gets it.
+                    for key in [takes_focus] {
+                        Title {
+                            key: "{key}",
+                            text: words.plain(title),
+                            takes_focus,
+                            described: takes_focus.then_some(NEWS_ID),
+                        }
+                    }
                 }
                 match settings.page {
                     Page::Account if username_page.open => rsx! {
@@ -196,7 +206,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
             }
             if page == Page::Nodes {
                 if let Some(question) = question {
-                    UseNewDialog { question, copy: node_copy }
+                    QuestionDialog { question, can_remove, copy: node_copy }
                 }
             }
         }

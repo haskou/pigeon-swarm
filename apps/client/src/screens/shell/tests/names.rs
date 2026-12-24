@@ -15,7 +15,7 @@ use crate::model::shell::{
     Shell, Subject, Way,
 };
 use crate::port::chat::{ContactName, Delivery, Found, SendFault, Trust};
-use crate::port::doubles::chat::{added, contact, found, held_only, key, me, number};
+use crate::port::doubles::chat::{added, by_username, contact, found, key, me, number};
 
 /// The names that hold a mark of an isolate or of an override.
 const EVIL: [&str; 5] = [
@@ -204,13 +204,13 @@ fn no_sentence_about_a_contact_holds_its_name() {
             pending(three_sends(), 0, "fourth", Some(SendFault::Unreachable)),
         ),
         (
-            "a contact held by username".to_owned(),
-            chatting(held_only(1, NAME), read(Vec::new())),
+            "a contact added by username".to_owned(),
+            chatting(by_username(1, NAME), read(Vec::new())),
         ),
         (
-            "a contact held by username, a text refused".to_owned(),
+            "a contact added by username, a text refused".to_owned(),
             composing(
-                chatting(held_only(1, NAME), read(Vec::new())),
+                chatting(by_username(1, NAME), read(Vec::new())),
                 ComposerPhase::Refused(SendFault::TooLong),
             ),
         ),

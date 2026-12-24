@@ -69,9 +69,30 @@ pub(super) fn loaded(space: Space) -> KeepPage {
     }
 }
 
-/// The states of this part, by name: every notice, every state of the
-/// deletion and of the settings page.
-pub(super) fn states() -> Vec<(String, Shell)> {
+/// Every notice, every state of the deletion and every page of the settings, by
+/// name, in parts of about the same number of controls: the notices, the
+/// deletion, privacy, language and who may write; the nodes; the account, the
+/// devices and the security; the password; the profiles; the username.
+pub(super) fn parts() -> [Vec<(String, Shell)>; 6] {
+    let mut privacy = notice_states();
+    privacy.extend(super::unsaved::states());
+    privacy.extend(settings_states());
+    privacy.extend(super::strangers::states());
+    let mut account = super::account::states();
+    account.extend(super::devices::states());
+    account.extend(super::security::states());
+    [
+        privacy,
+        super::nodes::states(),
+        account,
+        super::password::states(),
+        super::profile::states(),
+        super::username::states(),
+    ]
+}
+
+/// The states of a full history and of its deletion, by name.
+fn notice_states() -> Vec<(String, Shell)> {
     let mut states = Vec::new();
     for &kind in FULLS {
         states.push((
@@ -110,13 +131,10 @@ pub(super) fn states() -> Vec<(String, Shell)> {
         details.erased = true;
     }
     states.push(("details, history deleted".to_owned(), gone));
-    states.extend(super::unsaved::states());
-    states.extend(settings_states());
-    states.extend(super::strangers::states());
     states
 }
 
-/// The states of the settings page, by name.
+/// The states of the settings page about privacy and language, by name.
 fn settings_states() -> Vec<(String, Shell)> {
     let mut states = Vec::new();
     let page = settings_page;
@@ -195,13 +213,6 @@ fn settings_states() -> Vec<(String, Shell)> {
         ),
     ]);
     states.extend(language_states());
-    states.extend(super::nodes::states());
-    states.extend(super::account::states());
-    states.extend(super::devices::states());
-    states.extend(super::security::states());
-    states.extend(super::password::states());
-    states.extend(super::profile::states());
-    states.extend(super::username::states());
     for &fault in KEEP_FAULTS {
         states.push((
             format!("settings {fault:?}"),

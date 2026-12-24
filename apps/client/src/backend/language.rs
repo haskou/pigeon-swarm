@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The choice of language kept in the settings file of the profile.
 //!
-//! The one key the client writes (`docs/security/desktop-client.md` section
-//! 2.4). The file is rewritten only through [`settings::save_language`], and
-//! the language it names is read with the rest of the settings at the start.
+//! The client writes two keys of that file, `language` and `node_addresses`
+//! (`docs/security/desktop-client.md` section 2.4), one writer at a time. The
+//! language is written only through [`settings::save_language`], and read with
+//! the rest of the settings at the start.
 
 use std::path::PathBuf;
 

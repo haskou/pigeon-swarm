@@ -17,8 +17,8 @@ use super::profile::BIO;
 use crate::components::checkbox::TICKED;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
-    Choice, EndPlace, MessageKey, Outcome, Page, PasswordField, SendTicket, Shell, ShellEffect,
-    ShellEvent, UserEvent, Way, WayOn,
+    Choice, EndPlace, MessageKey, NodePlace, Outcome, Page, PasswordField, RemovalPress,
+    SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way, WayOn,
 };
 use crate::port::chat::{
     AccountKey, Findable, HistoryPosition, LocalNameText, MessageText, PastedCard, RowKey,
@@ -47,6 +47,19 @@ pub enum StrangersPress {
     On,
     /// "Off", while the setting cannot be read.
     Off,
+}
+
+/// A control of the two questions of the Nodes page, or one that opens a
+/// question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestionPress {
+    /// "Use the new node" on the entry node that answered with another id.
+    New,
+    /// "Keep the saved ID", the cross and the backdrop of the question about
+    /// the new node.
+    KeepSaved,
+    /// A control of the removal of a saved node.
+    Removal(RemovalPress),
 }
 
 /// A control of the shell.
@@ -185,11 +198,8 @@ pub enum ShellControl {
     NodeLeave,
     /// "Save and use this node" on the node that was reached.
     NodeUse,
-    /// "Use the new node" on the entry node that answered with another id.
-    NodeNew,
-    /// "Keep the saved ID", the cross and the backdrop of the question about
-    /// the new node.
-    NodeKeep,
+    /// A control of the questions of the Nodes page.
+    NodeQuestion(QuestionPress),
     /// "Copy" beside the whole node ID in this box of the Nodes page or of its
     /// question.
     NodeIdCopy(NodeBox),
@@ -262,7 +272,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 95] = [
+    pub const FIXED: [Self; 101] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -323,8 +333,14 @@ impl ShellControl {
         Self::NodeChange,
         Self::NodeLeave,
         Self::NodeUse,
-        Self::NodeNew,
-        Self::NodeKeep,
+        Self::NodeQuestion(QuestionPress::New),
+        Self::NodeQuestion(QuestionPress::KeepSaved),
+        Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Ask(NodePlace::First))),
+        Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Ask(NodePlace::Second))),
+        Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Ask(NodePlace::Third))),
+        Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Ask(NodePlace::Fourth))),
+        Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Keep)),
+        Self::NodeQuestion(QuestionPress::Removal(RemovalPress::Confirm)),
         Self::NodeIdCopy(NodeBox::Reached),
         Self::NodeIdCopy(NodeBox::Saved),
         Self::NodeIdCopy(NodeBox::Answered),
@@ -423,8 +439,7 @@ impl ShellControl {
             Self::NodeChange => Some("shell-node-change"),
             Self::NodeLeave => Some("shell-node-leave"),
             Self::NodeUse => Some("shell-node-use"),
-            Self::NodeNew => Some("shell-node-new"),
-            Self::NodeKeep => Some("shell-node-keep"),
+            Self::NodeQuestion(press) => Some(node_question_form(press)),
             Self::NodeIdCopy(node_box) => Some(node_copy_form(node_box)),
             Self::DevicesRetry => Some("shell-devices-retry"),
             Self::LinkDevice => Some("shell-devices-link"),
@@ -475,6 +490,22 @@ const fn strangers_form(press: StrangersPress) -> &'static str {
         StrangersPress::Switch => "shell-strangers-switch",
         StrangersPress::On => "shell-strangers-on",
         StrangersPress::Off => "shell-strangers-off",
+    }
+}
+
+/// The id of the form of `press`.
+const fn node_question_form(press: QuestionPress) -> &'static str {
+    match press {
+        QuestionPress::New => "shell-node-new",
+        QuestionPress::KeepSaved => "shell-node-keep",
+        QuestionPress::Removal(RemovalPress::Ask(place)) => match place {
+            NodePlace::First => "shell-node-remove-1",
+            NodePlace::Second => "shell-node-remove-2",
+            NodePlace::Third => "shell-node-remove-3",
+            NodePlace::Fourth => "shell-node-remove-4",
+        },
+        QuestionPress::Removal(RemovalPress::Keep) => "shell-node-remove-keep",
+        QuestionPress::Removal(RemovalPress::Confirm) => "shell-node-remove-confirm",
     }
 }
 
@@ -654,6 +685,15 @@ const fn strangers_event(press: StrangersPress) -> UserEvent {
     }
 }
 
+/// The event of the model for `press`.
+const fn node_question_event(press: QuestionPress) -> UserEvent {
+    match press {
+        QuestionPress::New => UserEvent::NodeNewPressed,
+        QuestionPress::KeepSaved => UserEvent::NodeKeepPressed,
+        QuestionPress::Removal(press) => UserEvent::NodeRemoval(press),
+    }
+}
+
 /// The event of the model for `control`, or `None` for a control of a part
 /// that is not built.
 const fn event_of(control: ShellControl) -> Option<UserEvent> {
@@ -725,8 +765,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::NodeChange => UserEvent::NodeChangePressed,
         ShellControl::NodeLeave => UserEvent::NodeLeft,
         ShellControl::NodeUse => UserEvent::NodeUsePressed,
-        ShellControl::NodeNew => UserEvent::NodeNewPressed,
-        ShellControl::NodeKeep => UserEvent::NodeKeepPressed,
+        ShellControl::NodeQuestion(press) => node_question_event(press),
         ShellControl::NodeIdCopy(place) => UserEvent::NodeCopyPressed(place),
         ShellControl::DevicesRetry => UserEvent::DevicesRetryPressed,
         ShellControl::PaperOpen => UserEvent::PaperOpenPressed,
@@ -887,6 +926,12 @@ fn choice_of(sent: &str) -> Choice {
 /// asks for is a read that waited for the shell to be idle.
 pub fn end_seen(place: EndPlace, in_view: bool, shell: &mut Shell) -> ShellEffect {
     hand(shell, ShellEvent::End { place, in_view })
+}
+
+/// The page said whether the message field of the form drawn for `with` at the
+/// generation `form` is empty.
+pub fn field_seen(with: AccountKey, form: u32, empty: bool, shell: &mut Shell) -> ShellEffect {
+    hand(shell, ShellEvent::Field { with, form, empty })
 }
 
 /// Hands the press `event` to the model.

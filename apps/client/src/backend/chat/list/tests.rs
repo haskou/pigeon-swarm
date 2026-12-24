@@ -6,29 +6,53 @@
 
 use std::cell::RefCell;
 
-use super::{Pages, RESTARTS, may_hold, page_size, walk, walk_from_start};
-use crate::port::chat::ListFault;
+use pigeon_sdk::{ContactAddedBy, ContactHasWritten};
+
+use super::{Listed, Pages, RESTARTS, facts_of, found_in, page_size, walk, walk_from_start};
+use crate::port::chat::{AddedBy, HasWritten, ListFault};
 use crate::port::doubles::block_on;
-use crate::port::doubles::chat::{contact, key};
+use crate::port::doubles::chat::contact;
 
 /// What a scripted source gives for the cursor it is asked at.
 type Script = Vec<Result<Pages<u8>, ListFault>>;
 
 #[test]
-fn an_account_may_be_a_contact_when_it_is_listed_or_an_entry_cannot_be_read() {
-    for (listed, unreadable, may) in [
-        (vec![key(1), key(2)], 0, true),
-        (vec![key(2)], 1, true),
-        (vec![key(2)], 0, false),
-        (Vec::new(), 0, false),
+fn an_account_is_no_contact_only_when_the_whole_list_can_be_read_and_has_no_row_of_it() {
+    for (listed, unreadable, says) in [
+        (vec![1, 2], 0, Listed::Row(1)),
+        (vec![2, 1], 1, Listed::Row(1)),
+        (vec![2], 1, Listed::NotKnown),
+        (vec![2], 0, Listed::No),
+        (Vec::new(), 0, Listed::No),
     ] {
-        let all: Pages<u8, _> = Pages {
+        let all: Pages<u8, u8> = Pages {
             rows: listed,
             unreadable,
             left_out: 0,
             next: None,
         };
-        assert_eq!(may_hold(&all, key(1)), may, "{unreadable}");
+        assert_eq!(found_in(all, |row| *row == 1), says, "{unreadable}");
+    }
+}
+
+#[test]
+fn each_fact_of_the_library_has_a_state_of_its_own() {
+    for (library, port) in [
+        (ContactAddedBy::Card, AddedBy::Card),
+        (ContactAddedBy::Username, AddedBy::Username),
+        (ContactAddedBy::Request, AddedBy::Request),
+        (ContactAddedBy::NotKnown, AddedBy::NotKnown),
+    ] {
+        let facts = facts_of(library, ContactHasWritten::Yes);
+        assert_eq!(facts.added_by, port);
+    }
+    for (library, port) in [
+        (ContactHasWritten::Yes, HasWritten::Yes),
+        (ContactHasWritten::NoneStored, HasWritten::NoneStored),
+        (ContactHasWritten::NotKnown, HasWritten::NotKnown),
+    ] {
+        let facts = facts_of(ContactAddedBy::Card, library);
+        assert_eq!(facts.has_written, port);
     }
 }
 

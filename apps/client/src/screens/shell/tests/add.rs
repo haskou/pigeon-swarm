@@ -16,11 +16,12 @@ use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Check, Op, OwnCard, Qr, Shell, UserEvent, Way,
 };
 use crate::port::chat::{
-    AddFault, Added, CardFault, CardText, ChatBackend, ContactName, FindFault, PasteFault,
-    PastedCard, RequestLine, RequestTrust, SearchText, Trust, TypedNumber,
+    AddAnswer, AddFault, Added, CardFault, CardText, ChatBackend, ContactName, FindFault,
+    NodesChange, PasteFault, PastedCard, RequestLine, RequestTrust, SearchText, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatDouble, ChatScript, added, card_found, found, key, number, request, request_list,
+    ChatCall, ChatDouble, ChatScript, added, by_username, card_found, found, key, number, request,
+    request_list,
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::card_column::{CARD_TEXT, CopyKeys};
@@ -228,7 +229,8 @@ fn the_search_field_takes_a_full_username_as_typed_and_adds_its_holder_as_any_re
         script.add = Ok(Added {
             username: Some(ContactName::chosen("ana".to_owned())),
             ..added(5, "ana")
-        });
+        }
+        .into());
     });
     assert!(send(&mut run, FieldForm::Search, FULL_USERNAME));
     assert_eq!(
@@ -284,7 +286,7 @@ fn a_person_who_is_a_verified_contact_already_is_shown_as_verified_after_the_add
     let mut held = added(5, "Ana");
     held.contact.trust = Trust::Verified;
     let mut run = opened_flow();
-    run.chat.rewrite(|script| script.add = Ok(held));
+    run.chat.rewrite(|script| script.add = Ok(held.into()));
     assert!(send(&mut run, FieldForm::Search, FULL_USERNAME));
     assert!(run.page.submit(&found_form(0), &[]));
     assert!(run.press(ShellControl::AddConfirm));
@@ -333,7 +335,8 @@ fn a_pasted_card_reaches_the_port_byte_for_byte_and_is_in_no_print() {
 #[test]
 fn the_card_way_reads_the_card_shows_its_account_and_adds_only_on_add() {
     let mut run = opened_flow();
-    run.chat.rewrite(|script| script.add = Ok(added(7, "Cy")));
+    run.chat
+        .rewrite(|script| script.add = Ok(added(7, "Cy").into()));
     assert!(run.press(ShellControl::WayCard));
     assert!(
         run.html().contains("<form id=\"shell-paste\""),
@@ -356,6 +359,33 @@ fn the_card_way_reads_the_card_shows_its_account_and_adds_only_on_add() {
         run.html()
             .contains("<h3 class=\"who-name\"><bdi>Cy</bdi></h3>")
     );
+}
+
+#[test]
+fn a_contact_kept_after_a_store_error_ends_the_flow_in_its_chat_both_ways() {
+    for way in [Way::Username, Way::Card] {
+        let mut run = opened_flow();
+        run.chat
+            .rewrite(|script| script.add = Ok(AddAnswer::Kept(by_username(7, "Cy"))));
+        if way == Way::Username {
+            assert!(send(&mut run, FieldForm::Search, "ana"));
+            assert!(run.page.submit(&found_form(0), &[]));
+        } else {
+            assert!(run.press(ShellControl::WayCard));
+            assert!(send(&mut run, FieldForm::Paste, "02ab\n"));
+        }
+        assert!(run.press(ShellControl::AddConfirm));
+        let html = run.html();
+        assert!(!html.contains("role=\"dialog\""), "{way:?}: {html}");
+        assert!(
+            html.contains("<h2 id=\"chat-name\" class=\"chat-name\"><bdi>Cy</bdi></h2>"),
+            "{way:?}: {html}"
+        );
+        assert!(
+            run.page.shows_id(FieldForm::Message(key(7)).form()),
+            "{way:?}: {html}"
+        );
+    }
 }
 
 #[test]
@@ -457,6 +487,7 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered_while_it_can_work()
         AddFault::Refused,
         AddFault::DeviceRemoved,
         AddFault::Store,
+        AddFault::NotKnown,
         AddFault::RequestUnreadable,
         AddFault::KeysChanged,
         AddFault::HistoryFull,
@@ -513,11 +544,21 @@ fn the_added_card_tells_the_messages_that_the_add_deleted() {
 }
 
 #[test]
-fn the_added_card_tells_that_it_changed_the_nodes_of_a_contact_and_a_first_add_does_not() {
-    let english = "Messages to this person now go through the nodes of the card you just added.";
-    let spanish =
-        "Los mensajes a esta persona pasan ahora por los nodos de la tarjeta que acabas de añadir.";
-    for nodes_changed in [false, true] {
+fn an_add_that_changed_the_nodes_of_a_contact_says_who_is_asked_now_and_a_first_add_does_not() {
+    const CARD: [&str; 2] = [
+        "Pigeon Swarm now looks for this person through the nodes of the card you just added.",
+        "Pigeon Swarm busca ahora a esta persona a través de los nodos de la tarjeta que acabas de añadir.",
+    ];
+    const OWN: [&str; 2] = [
+        "Pigeon Swarm now looks for this person through your node, not through the nodes of the earlier card.",
+        "Pigeon Swarm busca ahora a esta persona a través de tu nodo, no a través de los nodos de la tarjeta anterior.",
+    ];
+    for (way, nodes_changed, said) in [
+        (Way::Card, NodesChange::None, None),
+        (Way::Username, NodesChange::None, None),
+        (Way::Card, NodesChange::Card, Some(CARD)),
+        (Way::Username, NodesChange::OwnNode, Some(OWN)),
+    ] {
         let phase = AddPhase::Added {
             added: Added {
                 nodes_changed,
@@ -525,14 +566,18 @@ fn the_added_card_tells_that_it_changed_the_nodes_of_a_contact_and_a_first_add_d
             },
             check: Check::Idle,
         };
-        let shell = flow(Way::Card, phase);
-        let html = Run::at(shell.clone()).html();
-        assert_eq!(html.matches(english).count(), usize::from(nodes_changed));
-        assert_eq!(html.contains("class=\"note info\""), nodes_changed);
+        let shell = flow(way, phase);
+        let english = Run::at(shell.clone()).html();
+        let spanish = drawn_on(CopyKeys::of_system("linux"), Language::SPANISH, shell);
+        for (language, html) in [&english, &spanish].into_iter().enumerate() {
+            for lines in [CARD, OWN] {
+                let shown = html.matches(lines[language]).count();
+                assert_eq!(shown, usize::from(said == Some(lines)), "{html}");
+            }
+            assert_eq!(html.contains("class=\"note info\""), said.is_some());
+        }
         // The line takes nothing away from the words that nothing was compared.
-        assert!(html.contains("Not verified"), "{html}");
-        let html = drawn_on(CopyKeys::of_system("linux"), Language::SPANISH, shell);
-        assert_eq!(html.matches(spanish).count(), usize::from(nodes_changed));
+        assert!(english.contains("Not verified"), "{english}");
     }
 }
 

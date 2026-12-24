@@ -20,7 +20,7 @@ use crate::port::first_run::{NodeId, Tier};
 use crate::port::public_copy::{NotCopied, PublicCopy, PublicPasteboard};
 use crate::screens::node_copy::PasteboardHandle;
 use crate::screens::node_copy::tests::{COPIED, CopyRow, NOT_COPIED, assert_only_beside, rows};
-use crate::screens::shell::handlers::ShellControl;
+use crate::screens::shell::handlers::{QuestionPress, ShellControl};
 use crate::screens::shell::{ChatHandle, OffsetHandle, ShellView};
 use crate::test_probes::Page;
 use crate::text::Language;
@@ -252,7 +252,12 @@ fn an_answer_that_comes_after_the_question_was_closed_draws_nothing() {
     let copies = Rc::new(PasteboardDouble::default());
     let mut page = page(at_question(), Language::ENGLISH, &copies);
     page.submit(form(NodeBox::QuestionNew), &[]);
-    page.submit(ShellControl::NodeKeep.form().expect("a form"), &[]);
+    page.submit(
+        ShellControl::NodeQuestion(QuestionPress::KeepSaved)
+            .form()
+            .expect("a form"),
+        &[],
+    );
     copies.answer(Ok(()));
     page.redraw();
     let html = page.html();

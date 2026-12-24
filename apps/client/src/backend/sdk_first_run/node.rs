@@ -12,7 +12,8 @@
 //! the settings file lists at the same name and port must prove the listed id,
 //! and a typed long address names the id it must prove; a different one is
 //! refused, never stored. The calls that write a node are [`save`] and
-//! [`keep`], and both are given a [`ReachedNode`].
+//! [`keep`], and both are given a [`ReachedNode`]. [`remove`] takes a node off
+//! the list of the file, and never the one of the account.
 
 use std::path::Path;
 
@@ -21,10 +22,10 @@ use pigeon_sdk::port::NodeProbe;
 use pigeon_sdk::{Handle, HandleError, StoredNode};
 
 use crate::backend::mapping;
-use crate::backend::settings;
+use crate::backend::settings::{self, LoadError, SaveError};
 use crate::port::first_run::{
     AccountNode, CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NodeAddress, NodeEntry, NodeId,
-    NodeRefusal, ReachedNode, SavedNode,
+    NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
 
 /// What the person typed, once its form was checked.
@@ -65,16 +66,24 @@ fn typed_form(entry: &NodeEntry) -> Result<Typed, NodeRefusal> {
 /// the file changed since. Reaching a node then takes the id from the handshake
 /// again, and saving it is refused by the same rule ([`save`]).
 fn listed_nodes(profile_dir: &Path) -> Vec<KnownNode> {
-    settings::load(profile_dir).map_or_else(
-        |_refused| Vec::new(),
-        |loaded| {
-            loaded
-                .node_addresses()
-                .iter()
-                .filter_map(|text| KnownNode::parse(text).ok())
-                .collect()
-        },
+    read_nodes(profile_dir).unwrap_or_default()
+}
+
+/// The nodes the settings file of `profile_dir` names, in its order, or `None`
+/// when the file cannot be read or breaks a rule.
+fn read_nodes(profile_dir: &Path) -> Option<Vec<KnownNode>> {
+    let loaded = settings::load(profile_dir).ok()?;
+    let nodes = loaded.node_addresses().iter();
+    Some(
+        nodes
+            .filter_map(|text| KnownNode::parse(text).ok())
+            .collect(),
     )
+}
+
+/// As the port call `saved_nodes`, for the settings file of `profile_dir`.
+pub(in crate::backend) fn all_listed(profile_dir: &Path) -> Option<Vec<SavedNode>> {
+    read_nodes(profile_dir).map(|nodes| nodes.iter().map(saved_of).collect())
 }
 
 /// The first node the settings file of `profile_dir` lists. `None` when it
@@ -225,11 +234,49 @@ pub(in crate::backend) async fn keep(
 /// Saves `node` as the first node of the settings file of `profile_dir`.
 ///
 /// # Errors
+/// [`NodeRefusal::ListFull`] when the file has no room for one more node;
 /// [`NodeRefusal::NotSaved`] when the settings file or its folder was refused,
 /// the file breaks a rule, would be too long or could not be written.
 pub(in crate::backend) fn save(profile_dir: &Path, node: &ReachedNode) -> Result<(), NodeRefusal> {
     let known = KnownNode::parse(node.address().text()).map_err(|_| NodeRefusal::NotSaved)?;
-    settings::save_node_addresses(profile_dir, &known).map_err(|_| NodeRefusal::NotSaved)
+    settings::save_node_addresses(profile_dir, &known).map_err(|error| match error {
+        SaveError::FullList => NodeRefusal::ListFull,
+        SaveError::Current(_)
+        | SaveError::NewList(_)
+        | SaveError::TooLarge
+        | SaveError::Write(_) => NodeRefusal::NotSaved,
+    })
+}
+
+/// Takes `node` off the list of the settings file of `profile_dir`, by its
+/// whole address with the id. `account` is the node of the account as its
+/// record holds it now: it is never removed, and it takes the place of the last
+/// other node.
+///
+/// # Errors
+/// [`NotRemoved::NotWritten`] when the file or its folder was refused or could
+/// not be written; [`NotRemoved::Refused`] when `node` is the one of the
+/// account, or a rule of the file refuses the current file or the new one. A
+/// refusal of the second kind wrote nothing.
+pub(in crate::backend) fn remove(
+    profile_dir: &Path,
+    node: &SavedNode,
+    account: &SavedNode,
+) -> Result<(), NotRemoved> {
+    let known = |saved: &SavedNode| {
+        KnownNode::parse(saved.address().text()).map_err(|_| NotRemoved::Refused)
+    };
+    let (node, account) = (known(node)?, known(account)?);
+    if node == account {
+        return Err(NotRemoved::Refused);
+    }
+    settings::remove_node_address(profile_dir, &node, &account).map_err(|error| match error {
+        SaveError::Current(LoadError::File(_)) | SaveError::Write(_) => NotRemoved::NotWritten,
+        SaveError::Current(LoadError::Invalid(_))
+        | SaveError::FullList
+        | SaveError::NewList(_)
+        | SaveError::TooLarge => NotRemoved::Refused,
+    })
 }
 
 #[cfg(test)]

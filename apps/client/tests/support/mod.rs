@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the tests with a node share: two accounts made, published and opened
 //! by the real backends, and the waiting for a message. The address of the
-//! node comes from the file named by [`NODE_FILE`].
+//! node comes from the file named by [`NODE_FILE`]. The backends start with the
+//! key store that [`KeyStore::on`] picks for the system of the test.
 
 pub mod log;
 pub mod relay;
@@ -17,7 +18,8 @@ use std::time::{Duration, Instant};
 use pigeon_client::backend::sdk_first_run::SdkFirstRunBackend;
 use pigeon_client::backend::{self, Backends};
 use pigeon_client::port::chat::{
-    AccountKey, ChatEvent, ContactsPort, PastedCard, RequestLine, RequestsPort, SessionPort,
+    AccountKey, AddAnswer, ChatEvent, ContactsPort, PastedCard, RequestLine, RequestsPort,
+    SessionPort,
 };
 use pigeon_client::port::first_run::{
     DisplayName, Findability, FirstRunBackend, GroupCheck, LowerTierChoice, NodeAddress, NodeEntry,
@@ -25,6 +27,7 @@ use pigeon_client::port::first_run::{
 };
 use pigeon_client::secret::SecretText;
 use pigeon_client::start_folder::{self, StartFolder};
+use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_test_support::login_keychain;
 
 /// The password of the profiles these tests make.
@@ -84,10 +87,55 @@ pub fn folder() -> tempfile::TempDir {
     }
 }
 
-/// Both backends and the held folder they run on, as `main` keeps them. The
-/// backends are the first field, so they end before the lock is free.
+/// The key store that the backends of a test start with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyStore {
+    /// The one of the system, as the app starts.
+    OfTheSystem,
+    /// None: a profile is protected by its password alone, and no item is made.
+    Absent,
+}
+
+impl KeyStore {
+    /// The key store of the tests on the system `os` (a
+    /// `std::env::consts::OS` name): the one of the system, as the app has it,
+    /// but none where that is the login keychain of the person who runs the
+    /// test.
+    fn on(os: &str) -> Self {
+        if login_keychain::is_the_key_store_of(os) {
+            Self::Absent
+        } else {
+            Self::OfTheSystem
+        }
+    }
+
+    /// What makes the environment of the profile calls with this key store.
+    fn environment_maker(self) -> fn() -> ProfileEnvironment {
+        match self {
+            Self::OfTheSystem => ProfileEnvironment::for_open,
+            Self::Absent => || ProfileEnvironment::for_open().without_key_store(),
+        }
+    }
+
+    /// Whether an account made with this key store on the system `os` can leave
+    /// an item in the login keychain.
+    fn reaches_the_login_keychain_of(self, os: &str) -> bool {
+        self == Self::OfTheSystem && login_keychain::is_the_key_store_of(os)
+    }
+}
+
+/// The environment in which a test opens a profile with the library alone: the
+/// one that [`start`] gives the backends.
+pub fn environment() -> ProfileEnvironment {
+    KeyStore::on(std::env::consts::OS).environment_maker()()
+}
+
+/// Both backends and the held folder they run on, as `main` keeps them, and the
+/// key store they started with. The backends are the first field, so they end
+/// before the lock is free.
 pub struct Running {
     backends: Backends,
+    key_store: KeyStore,
     _folder: StartFolder,
 }
 
@@ -100,15 +148,17 @@ impl Deref for Running {
 }
 
 /// Both backends for the profile folder `dir`, judged and held as a start of
-/// the app does it.
+/// the app does it, with the key store of the tests on this system.
 pub fn start(dir: &Path) -> Running {
     let folder = match start_folder::open(dir) {
         Ok(folder) => folder,
         Err(refusal) => panic!("the start was refused: {refusal:?}"),
     };
-    match backend::start(&folder) {
+    let key_store = KeyStore::on(std::env::consts::OS);
+    match backend::start_with_environment(&folder, key_store.environment_maker()) {
         Ok(backends) => Running {
             backends,
+            key_store,
             _folder: folder,
         },
         Err(error) => panic!("the backends do not start: {error}"),
@@ -152,34 +202,38 @@ pub fn use_node(first_run: &dyn FirstRunBackend, typed: &str) -> NodeAddress {
     reached.address().clone()
 }
 
-/// Makes and publishes an account with `first_run` on `node`, with the
+/// Makes and publishes an account with `running` on `node`, with the
 /// display name `display` and the username `username`, findable by name, and
 /// gives its seed.
 fn create_and_publish_with_seed(
-    first_run: &SdkFirstRunBackend,
+    running: &Running,
     node: &str,
     display: &str,
     username: &str,
 ) -> SecretText {
-    let (node, seed) = create_with_seed(first_run, node);
-    assert_eq!(block_on(first_run.publish(&node)), Ok(()));
-    open_and_name(first_run, display, username);
+    let (node, seed) = create_with_seed(running, node);
+    assert_eq!(block_on(running.first_run.publish(&node)), Ok(()));
+    open_and_name(&running.first_run, display, username);
     seed
 }
 
-/// Makes an account with `first_run` up to its publication on `node`, and
+/// Makes an account with `running` up to its publication on `node`, and
 /// gives the address of the node.
-pub fn create(first_run: &SdkFirstRunBackend, node: &str) -> NodeAddress {
-    create_with_seed(first_run, node).0
+pub fn create(running: &Running, node: &str) -> NodeAddress {
+    create_with_seed(running, node).0
 }
 
 /// As [`create`], and gives the seed too, for a test that restores the
-/// account. It is never printed.
-fn create_with_seed(first_run: &SdkFirstRunBackend, node: &str) -> (NodeAddress, SecretText) {
+/// account. It is never printed. Backends that would make an item in the login
+/// keychain are stopped here, before the account exists.
+fn create_with_seed(running: &Running, node: &str) -> (NodeAddress, SecretText) {
     assert!(
-        !login_keychain::is_the_key_store_of(std::env::consts::OS),
-        "this test would make an item in the login keychain: run flow F34, which runs in a container"
+        !running
+            .key_store
+            .reaches_the_login_keychain_of(std::env::consts::OS),
+        "this test would make an item in the login keychain: start it without a key store"
     );
+    let first_run = &running.first_run;
     assert_eq!(block_on(first_run.profile_start()), ProfileStart::Fresh);
     let node = use_node(first_run, node);
     let password = || SecretText::from_field(PASSWORD.to_owned());
@@ -240,7 +294,7 @@ pub fn opened_with_seed(
     let dir = folder();
     let backends = start(dir.path());
     let username = fresh_username();
-    let seed = create_and_publish_with_seed(&backends.first_run, node, display, &username);
+    let seed = create_and_publish_with_seed(&backends, node, display, &username);
     assert_eq!(block_on(backends.first_run.open_app()), Ok(()));
     let started = block_on(backends.chat.start());
     assert!(started.is_ok(), "{started:?}");
@@ -268,12 +322,12 @@ pub fn add_by_card(backends: &Backends, card: &str) -> pigeon_client::port::chat
         Err(fault) => panic!("the card was not read: {fault:?}"),
     };
     match block_on(backends.chat.add_card(read.account)) {
-        Ok(added) => {
+        Ok(AddAnswer::Added(added)) => {
             assert_eq!(added.contact.account, read.account);
             wait_for_a_name(backends, read.account);
             added
         }
-        Err(fault) => panic!("the card was not added: {fault:?}"),
+        other => panic!("the card was not added: {other:?}"),
     }
 }
 
@@ -354,4 +408,14 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
             None => panic!("no message arrived in {wait:?}"),
         }
     }
+}
+
+#[test]
+fn only_a_start_as_the_app_does_it_on_macos_reaches_the_login_keychain() {
+    assert_eq!(KeyStore::on("macos"), KeyStore::Absent);
+    assert_eq!(KeyStore::on("linux"), KeyStore::OfTheSystem);
+    // What the guard before a new account asks.
+    assert!(KeyStore::OfTheSystem.reaches_the_login_keychain_of("macos"));
+    assert!(!KeyStore::Absent.reaches_the_login_keychain_of("macos"));
+    assert!(!KeyStore::OfTheSystem.reaches_the_login_keychain_of("linux"));
 }

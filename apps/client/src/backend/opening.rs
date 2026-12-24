@@ -199,14 +199,13 @@ pub(super) enum Sent {
 /// Sends the kept first records of `profile` to the node at `node`. The
 /// library signs nothing and refuses every node but the one they are signed
 /// for.
-pub(super) fn send_again<D: DirectoryConnector>(
-    runtime: &Runtime,
+pub(super) async fn send_again<D: DirectoryConnector>(
     directories: &D,
     clock: &dyn Clock,
     profile: UnfinishedProfile,
     node: &str,
 ) -> Sent {
-    match runtime.block_on(profile.resend(directories, node, clock)) {
+    match profile.resend(directories, node, clock).await {
         ResendOutcome::Confirmed(profile) => Sent::Confirmed {
             tier: tier_of(&profile),
             profile,

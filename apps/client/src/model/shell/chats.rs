@@ -11,9 +11,10 @@
 //! - The contacts with no message show once the chats are read to their end:
 //!   until then a contact could have a chat on a later page.
 
-use super::{Main, Refusal, Removal, Shell, ShellEffect, Step, alias::Alias};
+use super::{Contacts, Main, Refusal, Removal, Shell, ShellEffect, Step, alias::Alias};
 use crate::port::chat::{
-    AccountKey, ChatPage, ChatRowLine, ContactLine, ContactsCursor, LastMessage, ListFault,
+    AccountKey, ChatPage, ChatRowLine, ContactFacts, ContactLine, ContactsCursor, Delivery,
+    HasWritten, LastMessage, ListFault,
 };
 
 /// The chats the shell holds.
@@ -50,7 +51,7 @@ impl Chats {
     }
 
     /// The list the account opened with.
-    pub(super) fn opened(answer: Result<ChatPage, ListFault>) -> Self {
+    pub(in crate::model) fn opened(answer: Result<ChatPage, ListFault>) -> Self {
         match answer {
             Ok(page) => Self {
                 rows: page.rows,
@@ -72,6 +73,31 @@ impl Chats {
             None if !self.rows.is_empty() => usize::MAX,
             None | Some(_) => self.rows.len(),
         }
+    }
+
+    /// These chats while the page after the rows is read.
+    pub(in crate::model) fn paging(&self) -> Self {
+        Self {
+            loading: true,
+            paging: true,
+            ..self.clone()
+        }
+    }
+
+    /// These chats with the rows of `page` after them. A chat that is shown
+    /// already keeps its place.
+    pub(in crate::model) fn followed_by(&self, page: ChatPage) -> Self {
+        let mut next = self.clone();
+        let new = page
+            .rows
+            .into_iter()
+            .filter(|row| self.last(row.contact.account).is_none());
+        next.rows.extend(new);
+        next.more = page.more;
+        next.loading = false;
+        next.paging = false;
+        next.fault = None;
+        next
     }
 
     /// The newest message of the chat with `account`.
@@ -124,52 +150,75 @@ pub struct Column {
     pub contacts_fault: Option<ListFault>,
 }
 
-impl Shell {
-    /// The side column.
-    #[must_use]
-    pub fn column(&self) -> Column {
-        let mut rows: Vec<ColumnRow> = self
-            .chats
+impl Column {
+    /// The column of `chats` and `contacts`, with no mark of new or
+    /// unsaved messages: the lists do not say whether a row has one. `known`
+    /// says whether both lists were read.
+    pub(in crate::model) fn of(chats: &Chats, contacts: &Contacts, known: bool) -> Self {
+        let mut rows: Vec<ColumnRow> = chats
             .rows
             .iter()
             .map(|row| ColumnRow {
                 contact: row.contact.clone(),
                 last: Some(row.last.clone()),
-                unsaved: self.unsaved.on_row(row.contact.account),
-                unread: self.unread(row.contact.account),
+                unread: 0,
+                unsaved: false,
             })
             .collect();
-        let whole = self.chats.more.is_none();
+        let whole = chats.more.is_none();
         if whole {
-            rows.extend(self.with_no_chat().map(|contact| ColumnRow {
+            rows.extend(with_no_chat(chats, contacts).map(|contact| ColumnRow {
                 contact: contact.clone(),
                 last: None,
                 unread: 0,
-                unsaved: self.unsaved.on_row(contact.account),
+                unsaved: false,
             }));
         }
-        Column {
+        Self {
             rows,
-            known: self.lists_known(),
-            more: !whole || self.contacts.more.is_some(),
+            known,
+            more: !whole || contacts.more.is_some(),
             loading: if whole {
-                self.contacts.loading && self.contacts.more.is_some()
+                contacts.loading && contacts.more.is_some()
             } else {
-                self.chats.paging
+                chats.paging
             },
-            unreadable: self.contacts.unreadable,
-            chats_fault: self.chats.fault,
-            contacts_fault: self.contacts.fault,
+            unreadable: contacts.unreadable,
+            chats_fault: chats.fault,
+            contacts_fault: contacts.fault,
         }
     }
+}
 
-    /// The contacts read that no chat read is with, in the order of the
-    /// contact list.
-    fn with_no_chat(&self) -> impl Iterator<Item = &ContactLine> {
-        self.contacts
-            .rows
-            .iter()
-            .filter(|row| self.chats.last(row.account).is_none())
+/// The contacts read that no chat read is with, in the order of the contact
+/// list.
+fn with_no_chat<'a>(
+    chats: &'a Chats,
+    contacts: &'a Contacts,
+) -> impl Iterator<Item = &'a ContactLine> {
+    contacts
+        .rows
+        .iter()
+        .filter(|row| chats.last(row.account).is_none())
+}
+
+impl Shell {
+    /// The side column. While a send to a contact runs whose message can be the
+    /// newest one of the chat, no row says that it was not delivered: it waits.
+    #[must_use]
+    pub fn column(&self) -> Column {
+        let mut column = Column::of(&self.chats, &self.contacts, self.lists_known());
+        for row in &mut column.rows {
+            row.unread = self.unread(row.contact.account);
+            row.unsaved = self.unsaved.on_row(row.contact.account);
+            if let Some(last) = &mut row.last
+                && matches!(last.delivery, Some(Delivery::NotDelivered(_)))
+                && self.sends_unplaced(row.contact.account)
+            {
+                last.delivery = Some(Delivery::Waiting);
+            }
+        }
+        column
     }
 
     /// Every contact the shell holds, each once: those of the chats, then the
@@ -180,7 +229,7 @@ impl Shell {
             .rows
             .iter()
             .map(|row| &row.contact)
-            .chain(self.with_no_chat())
+            .chain(with_no_chat(&self.chats, &self.contacts))
             .cloned()
             .collect()
     }
@@ -194,6 +243,33 @@ impl Shell {
             .map(|row| &row.contact)
             .chain(&self.contacts.rows)
             .find(|row| row.account == account)
+    }
+
+    /// What the library keeps about how the contact `account` came to be one, as
+    /// its row of the contact list says it. Not known for a contact on a page of
+    /// that list not read.
+    #[must_use]
+    pub fn facts(&self, account: AccountKey) -> ContactFacts {
+        self.contacts
+            .rows
+            .iter()
+            .find(|row| row.account == account)
+            .map_or(ContactFacts::NOT_KNOWN, |row| row.facts)
+    }
+
+    /// This shell once a message of `from` was stored: what a row read before it
+    /// says of the messages of `from` is out of date, so it says nothing until
+    /// the list is read again. The answer of a read that runs is as old.
+    pub(super) fn heard(mut self, from: AccountKey) -> Self {
+        for row in self.rows_of(from) {
+            if row.facts.has_written == HasWritten::NoneStored {
+                row.facts.has_written = HasWritten::NotKnown;
+            }
+        }
+        if self.contacts.loading && self.facts(from).has_written != HasWritten::Yes {
+            self.contacts.again = true;
+        }
+        self
     }
 
     /// Whether the shell holds the contact `account`.
@@ -258,6 +334,17 @@ impl Shell {
             Main::Conversation(chat) => Some(chat.with),
             Main::Home | Main::Requests(_) => None,
         };
+        // Its chat alone does not say how the contact was added.
+        let row_in = |contacts: &Contacts| {
+            let mut rows = contacts.rows.iter();
+            rows.find(|row| Some(row.account) == open).cloned()
+        };
+        if self.contacts.more.is_some()
+            && row_in(&self.contacts).is_none()
+            && let Some(row) = row_in(&before.contacts)
+        {
+            self.contacts.rows.push(row);
+        }
         if let Some(account) = open.filter(|account| !self.holds(*account)) {
             let whole = self.contacts.more.is_none() && self.chats.more.is_none();
             match before.row(account).filter(|_| !whole) {
@@ -307,8 +394,7 @@ pub(super) fn more(shell: &Shell, cursor: ContactsCursor) -> Step {
         return Err(Refusal::Busy);
     }
     let mut next = shell.clone();
-    next.chats.loading = true;
-    next.chats.paging = true;
+    next.chats = shell.chats.paging();
     Ok((next, ShellEffect::LoadMoreChats(cursor)))
 }
 
@@ -322,13 +408,7 @@ pub(super) fn more_loaded(shell: &Shell, answer: Result<ChatPage, ListFault>) ->
     }
     match answer {
         Ok(page) => {
-            let rows = page
-                .rows
-                .into_iter()
-                .filter(|row| shell.chats.last(row.contact.account).is_none());
-            next.chats.rows.extend(rows);
-            next.chats.more = page.more;
-            next.chats.fault = None;
+            next.chats = next.chats.followed_by(page);
             next
         }
         Err(ListFault::Changed) => next.chats_due(),

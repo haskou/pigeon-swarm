@@ -47,12 +47,12 @@ use std::time::{Duration, Instant, SystemTime};
 use pigeon_client::backend::Backends;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, stored_node};
 use pigeon_client::port::chat::{
-    AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, ChatEvent, ChatPage,
-    ContactsPort, DeleteFault, Delivery, Direction, FindFault, Findable, Found, HistoryPort,
-    LinkState, ListFault, LocalNameText, MessageText, NodeAnswer, NumberFault, PasteFault,
-    PastedCard, RequestDeleteFault, RequestKey, RequestTrust, RequestsPort, Route, RowKey,
-    SearchText, SendOutcome, SessionPort, StartFault, StartReport, StoredPort, StoredRequests,
-    StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
+    AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, Added, AddedBy, AliasFault, ChatEvent,
+    ChatPage, ContactFacts, ContactsPort, DeleteFault, Delivery, Direction, FindFault, Findable,
+    Found, HasWritten, HistoryPort, LinkState, ListFault, LocalNameText, MessageText, NodeAnswer,
+    NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestTrust,
+    RequestsPort, RowKey, SearchText, SendFault, SendOutcome, SessionPort, StartFault, StartReport,
+    StoredPort, StoredRequests, StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
 };
 use pigeon_client::port::devices::{DeviceState, OwnDevices};
 use pigeon_client::port::first_run::{
@@ -110,7 +110,7 @@ use support::log::{HEX_RUN_LIMIT, Installed, Log, install, leaks};
 use support::relay::Relay;
 use support::switch::Switch;
 use support::{
-    PASSWORD, Running, add_by_card, block_on, block_on_for, card_of, create, folder,
+    PASSWORD, Running, add_by_card, block_on, block_on_for, card_of, create, environment, folder,
     fresh_username, node_address, open_and_name, opened, opened_with_seed, start, use_node,
     wait_for_message, wait_for_requests,
 };
@@ -202,7 +202,7 @@ fn a_first_send_lost_before_a_restart_is_sent_again_and_the_app_opens_the_accoun
     // are signed and kept, and their send is lost.
     let relay = Relay::to(&node, 2);
     let first = start(dir.path());
-    let kept = create(&first.first_run, relay.address());
+    let kept = create(&first, relay.address());
     let lost = block_on(first.first_run.publish(&kept));
     let not_confirmed = Unfinished::NotConfirmed { node: kept.clone() };
     assert_eq!(
@@ -402,7 +402,10 @@ fn add_by_full_username(
     let found = search(backends, full);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].account, account);
-    block_on(backends.chat.add_found(account))
+    match block_on(backends.chat.add_found(account))? {
+        AddAnswer::Added(added) => Ok(added),
+        AddAnswer::Kept(contact) => panic!("the add did not end: {contact:?}"),
+    }
 }
 
 /// Unlocks the account in the folder of `backends` with its password, and hands
@@ -476,7 +479,8 @@ fn cy_is_added_by_full_username(
         Some(cy_name.to_owned())
     );
     assert_eq!(added.contact.trust, Trust::NotVerified);
-    let expected = [(cy_key, Route::HeldOnly, Trust::NotVerified)];
+    let expected = [(cy_key, BY_USERNAME, Trust::NotVerified)];
+    assert_eq!(added.contact.facts, BY_USERNAME);
     assert_eq!(listed(ada), expected);
     assert_eq!(listed_name(ada, cy_key).as_deref(), Some(cy_name));
 
@@ -496,7 +500,8 @@ fn cy_is_added_by_full_username(
     let by_card = add_by_card(ada, &card_of(cy));
     assert_eq!(by_card.contact.name.text(), cy_name);
     assert_eq!(listed_name(ada, cy_key).as_deref(), Some(cy_name));
-    let expected = [(cy_key, Route::PeerCard, Trust::NotVerified)];
+    // The way it was added first stays.
+    assert_eq!(by_card.contact.facts, BY_USERNAME);
     let again = add_by_full_username(ada, &cy_full.to_lowercase(), cy_key);
     assert_eq!(again.map(|added| added.number), Ok(added.number.clone()));
     assert_eq!(listed(ada), expected);
@@ -539,8 +544,8 @@ fn a_person_found_by_name_or_by_full_username_is_added_and_every_refusal_is_type
         .find(|entry| entry.username.text() == ada_name)
         .unwrap_or_else(|| panic!("the search did not find the name: {found:?}"));
     let added = match block_on(cy.chat.add_found(one.account)) {
-        Ok(added) => added,
-        Err(fault) => panic!("the result was not added: {fault:?}"),
+        Ok(AddAnswer::Added(added)) => added,
+        other => panic!("the result was not added: {other:?}"),
     };
     assert_eq!(added.contact.account, one.account);
     assert_eq!(
@@ -620,23 +625,38 @@ fn add_by_card_fault(backends: &Backends, card: &str) -> AddFault {
     }
 }
 
-/// The route the contact list of `backends` shows for `account`.
-fn listed_route(backends: &Backends, account: AccountKey) -> Option<Route> {
+/// What the contact list of `backends` says about how `account` came to be a
+/// contact and whether it has written.
+fn listed_facts(backends: &Backends, account: AccountKey) -> Option<ContactFacts> {
     let page = block_on(backends.chat.contacts(None, 0)).ok()?;
     page.rows
         .iter()
         .find(|row| row.account == account)
-        .map(|row| row.route)
+        .map(|row| row.facts)
 }
 
+/// The facts of a contact added as `added_by` that `has_written`.
+const fn facts(added_by: AddedBy, has_written: HasWritten) -> ContactFacts {
+    ContactFacts {
+        added_by,
+        has_written,
+    }
+}
+
+/// The facts of a contact added by card, no message of which is stored.
+const BY_CARD: ContactFacts = facts(AddedBy::Card, HasWritten::NoneStored);
+
+/// The facts of a contact added by username, no message of which is stored.
+const BY_USERNAME: ContactFacts = facts(AddedBy::Username, HasWritten::NoneStored);
+
 /// The rows the contact list of `backends` shows, in its order: each account
-/// with its route and its trust.
-fn listed(backends: &Backends) -> Vec<(AccountKey, Route, Trust)> {
+/// with what is kept of how it was added, and its trust.
+fn listed(backends: &Backends) -> Vec<(AccountKey, ContactFacts, Trust)> {
     match block_on(backends.chat.contacts(None, 0)) {
         Ok(page) => page
             .rows
             .iter()
-            .map(|row| (row.account, row.route, row.trust))
+            .map(|row| (row.account, row.facts, row.trust))
             .collect(),
         Err(fault) => panic!("the contact list was not read: {fault:?}"),
     }
@@ -662,14 +682,14 @@ fn add_by_name(backends: &Backends, name: &str) -> AccountKey {
         .find(|entry| entry.username.text() == name)
         .unwrap_or_else(|| panic!("the search did not find the name: {found:?}"));
     match block_on(backends.chat.add_found(one.account)) {
-        Ok(added) => added.contact.account,
-        Err(fault) => panic!("the result was not added: {fault:?}"),
+        Ok(AddAnswer::Added(added)) => added.contact.account,
+        other => panic!("the result was not added: {other:?}"),
     }
 }
 
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
-fn the_list_holds_the_stored_contacts_once_each_with_their_route_and_name() {
+fn the_list_holds_the_stored_contacts_once_each_with_how_they_were_added_and_their_name() {
     let node = node_address();
     let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
     let (_dir_b, bruno, bruno_name) = opened(&node, "Bruno Diaz");
@@ -683,8 +703,8 @@ fn the_list_holds_the_stored_contacts_once_each_with_their_route_and_name() {
     let mut rows = listed(&ada);
     rows.sort_by_key(|row| row.0.bytes().to_owned());
     let mut expected = [
-        (cy_key, Route::PeerCard, Trust::NotVerified),
-        (bruno_key, Route::HeldOnly, Trust::NotVerified),
+        (cy_key, BY_CARD, Trust::NotVerified),
+        (bruno_key, BY_USERNAME, Trust::NotVerified),
     ];
     expected.sort_by_key(|row| row.0.bytes().to_owned());
     assert_eq!(rows, expected);
@@ -950,7 +970,7 @@ fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() 
     // through her introduction queue, never to a mailbox node nobody named.
     let ada_key = add_by_name(&bruno, &ada_name);
     names_until(&bruno, ada_key, "Ada Lovelace");
-    assert_eq!(listed_route(&bruno, ada_key), Some(Route::HeldOnly));
+    assert_eq!(listed_facts(&bruno, ada_key), Some(BY_USERNAME));
     let sent = match block_on(
         bruno
             .chat
@@ -982,8 +1002,46 @@ fn a_contact_held_by_name_is_written_to_at_the_target_the_library_makes_of_it() 
     // With its history deleted the contact has no chat and stays a contact.
     assert_eq!(block_on(bruno.chat.delete_history(ada_key)), Ok(()));
     assert_eq!(chats(&bruno), []);
-    assert_eq!(listed_route(&bruno, ada_key), Some(Route::HeldOnly));
+    assert_eq!(listed_facts(&bruno, ada_key), Some(BY_USERNAME));
     drop(ada);
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_card_contact_keeps_its_chip_after_a_reopen() {
+    let node = node_address();
+    let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, bruno_name) = opened(&node, "Bruno Diaz");
+    let bruno_key = add_by_card(&ada, &card_of(&bruno)).contact.account;
+    assert_eq!(listed_facts(&ada, bruno_key), Some(BY_CARD));
+    locked_and_opened_again(&ada, &node);
+    assert_eq!(listed_facts(&ada, bruno_key), Some(BY_CARD));
+    // Nor does a later add by username change it.
+    assert_eq!(add_by_name(&ada, &bruno_name), bruno_key);
+    assert_eq!(listed_facts(&ada, bruno_key), Some(BY_CARD));
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_deleted_history_does_not_bring_back_the_note_after_a_reopen() {
+    let node = node_address();
+    let (_dir_a, ada, _) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let ada_key = add_by_card(&bruno, &card_of(&ada)).contact.account;
+    let bruno_key = add_by_card(&ada, &card_of(&bruno)).contact.account;
+    sends(&bruno, ada_key, "hello, Ada");
+    wait_for_message(&ada, bruno_key, Duration::from_secs(90));
+    let wrote = Some(facts(AddedBy::Card, HasWritten::Yes));
+    assert_eq!(listed_facts(&ada, bruno_key), wrote);
+    // The control: Bruno wrote, and no message of Ada is on his device.
+    assert_eq!(listed_facts(&bruno, ada_key), Some(BY_CARD));
+
+    assert_eq!(block_on(ada.chat.delete_history(bruno_key)), Ok(()));
+    assert_eq!(history(&ada, bruno_key), []);
+    assert_eq!(listed_facts(&ada, bruno_key), wrote);
+    locked_and_opened_again(&ada, &node);
+    assert_eq!(history(&ada, bruno_key), []);
+    assert_eq!(listed_facts(&ada, bruno_key), wrote);
 }
 
 /// The interval at which the inbox loop asks the node again while the notify
@@ -1048,15 +1106,16 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
         .unwrap_or_else(|| panic!("the search did not find the name: {found:?}"));
     let ada_key = one.account;
     assert!(block_on(bruno.chat.add_found(ada_key)).is_ok());
-    assert_eq!(listed_route(&bruno, ada_key), Some(Route::HeldOnly));
+    assert_eq!(listed_facts(&bruno, ada_key), Some(BY_USERNAME));
     assert_eq!(history(&bruno, ada_key), Vec::<(Direction, String)>::new());
 
     // They exchange the cards they issued themselves.
     let ada_at_bruno = add_by_card(&bruno, &card_of(&ada));
     let bruno_at_ada = add_by_card(&ada, &card_of(&bruno));
     assert_eq!(ada_at_bruno.contact.account, ada_key);
-    assert_eq!(ada_at_bruno.contact.route, Route::PeerCard);
-    assert_eq!(listed_route(&bruno, ada_key), Some(Route::PeerCard));
+    // The way she was added first stays.
+    assert_eq!(ada_at_bruno.contact.facts, BY_USERNAME);
+    assert_eq!(listed_facts(&bruno, ada_key), Some(BY_USERNAME));
     let bruno_key = bruno_at_ada.contact.account;
 
     // Ada writes; the node takes it; Bruno's inbox loop stores it.
@@ -1119,12 +1178,7 @@ fn two_people_who_hold_each_others_card_write_to_each_other_through_the_node() {
 /// a profile that does not open proves nothing about its lock.
 fn assert_lock_free(dir: &Path) {
     let database = dir.join(PROFILE_DATABASE_FILE);
-    match OpenedAccount::open_in(
-        &database,
-        PASSWORD.as_bytes(),
-        &ProfileEnvironment::for_open(),
-        None,
-    ) {
+    match OpenedAccount::open_in(&database, PASSWORD.as_bytes(), &environment(), None) {
         Ok(again) => drop(again),
         Err(ProfileError::AlreadyOpen) => panic!("the lock of the profile is still held"),
         Err(refused) => panic!("the profile did not open again: {refused:?}"),
@@ -1209,20 +1263,17 @@ fn an_account_opened_again_by_its_password_opens_on_the_node_it_keeps_and_reads_
     let report = opened_on(&again, &node);
     let name = report.me.name.as_ref().map(|name| name.text().to_owned());
     assert_eq!(name.as_deref(), Some("Ada Lovelace"));
-    // The list the profile kept shows the contact with the name it signed. It holds no card
-    // the contact issued in this run, so a message cannot go to it, and its history is read.
+    // The list the profile kept shows the contact with the name it signed and as added by
+    // card, and its history is read.
     assert_eq!(report.contacts.unreadable, 0);
     assert_eq!(report.contacts.more, None);
     let reopened: Vec<_> = report
         .contacts
         .rows
         .iter()
-        .map(|row| (row.account, row.name.text().to_owned(), row.route))
+        .map(|row| (row.account, row.name.text().to_owned(), row.facts))
         .collect();
-    assert_eq!(
-        reopened,
-        [(bruno_key, "Bruno Diaz".to_owned(), Route::HeldOnly)]
-    );
+    assert_eq!(reopened, [(bruno_key, "Bruno Diaz".to_owned(), BY_CARD)]);
     assert_eq!(
         report.chats.as_ref().map(chats_in),
         Ok(vec![own_chat(bruno_key, "Bruno Diaz", planted)])
@@ -1357,7 +1408,7 @@ fn learns_of_the_removal(dir: &Path, node: &str) {
 
 /// The unlock of the removed device in `dir` opens it for reading only: with no
 /// node it still shows who the person is, the contact `with` and the message
-/// `planted` of the key `row`, with a state that promises no sending.
+/// `planted` of the key `row`, which a node took before the removal.
 fn a_removed_device_still_reads(
     dir: &Path,
     node: &NodeAddress,
@@ -1381,15 +1432,14 @@ fn a_removed_device_still_reads(
     reads_with_no_session(&device, with, planted);
     let states = own_states(&device, with);
     assert!(
-        matches!(states.as_slice(), [(kept, Some(_))] if *kept == row),
+        matches!(states.as_slice(), [(kept, Some(Delivery::Sent))] if *kept == row),
         "{states:?}"
     );
-    let told = told_of(&device, with, row);
-    assert!(!told.state.waits(), "{told:?}");
+    assert_eq!(told_of(&device, with, row).state, Delivery::Sent);
     // It writes to nobody.
     let text = MessageText::new("after the removal".to_owned());
-    let refused = block_on(device.chat.send(with, text));
-    assert!(refused.is_err(), "{refused:?}");
+    let refused = block_on(device.chat.send(with, text)).err();
+    assert_eq!(refused, Some(SendFault::DeviceRemoved));
     drop(device);
     assert_lock_free(dir);
 }
@@ -1592,8 +1642,7 @@ fn on_the_library<T>(
 /// answer is read, as a command of the person drops it in the inbox loop. What
 /// the reads after it give, in order; `None` for one with no text.
 fn read_after_a_cut(dir: &Path, node: &str) -> Result<Vec<Option<String>>, Box<dyn Error>> {
-    let environment = ProfileEnvironment::for_open();
-    on_the_library(dir, node, &environment, async |handle, inbox| {
+    on_the_library(dir, node, &environment(), async |handle, inbox| {
         // The library runs one call at a time: the answer of the second call
         // says that the read ended, so its message is open and nobody has it.
         let read = handle.receive(inbox, Duration::from_secs(20), FALLBACK_POLL_INTERVAL);
@@ -1696,8 +1745,7 @@ fn messages_that_come_while_commands_end_the_reads_are_each_stored_once_and_in_o
 /// that is not of now.
 fn sent_long_ago(dir: &Path, node: &str, ago: Duration, text: &str) -> Result<(), Box<dyn Error>> {
     let then = SystemTime::now() - ago;
-    let environment =
-        ProfileEnvironment::for_open().with_wall_clock(ManualClock::at(then).wall_clock());
+    let environment = environment().with_wall_clock(ManualClock::at(then).wall_clock());
     on_the_library(dir, node, &environment, async |handle, inbox| {
         let page = handle
             .contact_list(None, ContactListPageSize::default())
@@ -2037,13 +2085,13 @@ fn an_account_refused_by_a_full_node_is_finished_there_once_the_owner_makes_room
     // The one account that the node takes.
     let first_dir = folder();
     let first = start(first_dir.path());
-    let node = create(&first.first_run, &address);
+    let node = create(&first, &address);
     assert_eq!(block_on(first.first_run.publish(&node)), Ok(()));
     drop(first);
 
     let dir = folder();
     let backends = start(dir.path());
-    let node = create(&backends.first_run, &address);
+    let node = create(&backends, &address);
     assert_eq!(
         block_on(backends.first_run.publish(&node)),
         Err(PublishFailure {
@@ -2087,7 +2135,7 @@ fn own_number(dir: &Path) -> String {
     let Ok(OpenedAccount::Confirmed(profile)) = OpenedAccount::open_in(
         &dir.join(PROFILE_DATABASE_FILE),
         PASSWORD.as_bytes(),
-        &ProfileEnvironment::for_open(),
+        &environment(),
         None,
     ) else {
         panic!("the closed profile did not open")
@@ -2194,6 +2242,10 @@ fn a_first_message_is_a_request_that_opens_nothing_until_it_is_accepted() {
     );
     assert_eq!(wait_for_requests(&ada, 0, REQUEST_WAIT), []);
     assert_eq!(listed_trust(&ada, bruno_key), Some(Trust::Verified));
+    assert_eq!(
+        listed_facts(&ada, bruno_key),
+        Some(facts(AddedBy::Request, HasWritten::Yes))
+    );
     write_to(&ada, bruno_key, REPLY);
     wait_for_message(&bruno, ada_key, REQUEST_WAIT);
     assert_eq!(
@@ -2485,6 +2537,7 @@ fn each_refusal_of_a_card_a_search_and_a_profile_is_typed_and_a_damaged_store_is
     let node = node_address();
     let (dir, ada, ada_name) = opened(&node, "Ada Lovelace");
     a_card_or_a_search_is_refused_with_its_type(&ada, &ada_name);
+    let (_dir_b, bruno, bruno_name) = opened(&node, "Bruno Diaz");
 
     let with_bio = |bio: String| ProfileEntry {
         name: DisplayName::typed("Ada King".to_owned()),
@@ -2499,6 +2552,12 @@ fn each_refusal_of_a_card_a_search_and_a_profile_is_typed_and_a_damaged_store_is
     );
     assert_eq!(block_on(ada.chat.own_profile()), Ok(before));
 
+    // Ada reads a card and finds the account of it, and adds neither yet.
+    let card = PastedCard::new(card_of(&bruno));
+    let read = block_on(ada.chat.read_card(&card)).expect("the card is read");
+    let found = search(&ada, &bruno_name);
+    assert_eq!(found.first().map(|one| one.account), Some(read.account));
+
     // The file of the open store is overwritten: its pages authenticate no more.
     let database = dir.path().join(PROFILE_DATABASE_FILE);
     let length = files::read(&database).expect("the store is a file").len();
@@ -2508,4 +2567,10 @@ fn each_refusal_of_a_card_a_search_and_a_profile_is_typed_and_a_damaged_store_is
         block_on(ada.chat.publish_profile(&with_bio("Tea.".to_owned()))),
         Err(ProfileFault::Store)
     );
+    // An add fails there too, and the contact list that would say whether the
+    // contact was kept cannot be read either: the app does not say that it was not.
+    let by_card = block_on(ada.chat.add_card(read.account));
+    assert_eq!(by_card.err(), Some(AddFault::NotKnown));
+    let by_username = block_on(ada.chat.add_found(read.account));
+    assert_eq!(by_username.err(), Some(AddFault::NotKnown));
 }

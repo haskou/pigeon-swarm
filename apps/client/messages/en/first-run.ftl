@@ -45,9 +45,16 @@ first-run-welcome-existing = I already have an account
 first-run-welcome-interrupted-title = The last account setup did not finish
 first-run-welcome-interrupted-text = Start again.
 first-run-welcome-folder-missing-title = The profile folder does not exist
-first-run-welcome-folder-missing-text = Create the folder, then start Pigeon Swarm again.
+first-run-welcome-folder-missing-text = If you moved or renamed it, put it back. Then close Pigeon Swarm and open it again.
 first-run-welcome-folder-unusable-title = The profile folder cannot be used
 first-run-welcome-folder-unusable-text = Check that you can read and write the folder, then try again.
+
+## A messages file with no key file
+
+first-run-no-key-title = The key file is missing
+first-run-no-key-text = This folder has the file where an account keeps its messages, but not its key file. Without the key file, no password opens it, and no new account can be made in this folder. Do not delete the file in this folder: its messages may be nowhere else. Pigeon Swarm has not changed it.
+first-run-no-key-put-back = If you moved the key file away or have a copy of it, close Pigeon Swarm, put the key file in this folder and open the app again the same way as this time.
+first-run-no-key-new-folder = Use a new profile folder
 
 ## Unlock
 
@@ -170,7 +177,7 @@ first-run-node-error-connection-title = Nothing accepts the connection
 first-run-node-error-connection-text = The name was found, but nothing at that port accepts the connection. Check the port, or ask the owner whether the node is running.
 first-run-node-choose-another = Choose another node
 first-run-node-error-not-saved-title = The node could not be saved
-first-run-node-error-not-saved-text = Pigeon Swarm could not save this node, so it will not use it. Check that the profile folder is yours and closed to other users, and that its settings file lists fewer than four nodes, then try again.
+first-run-node-error-not-saved-text = Pigeon Swarm could not save this node, so it will not use it. Check that the profile folder is yours and closed to other users, then try again.
 
 ## Protect
 
@@ -467,6 +474,13 @@ first-run-restore-folder-double-click-macos = A double click does not open it. I
 first-run-restore-folder-double-click-linux = A start without that line does not open it. It opens the default folder of the app.
 first-run-restore-folder-nothing = If nothing opens, check that the path is a full one.
 first-run-restore-folder-keep = Keep this folder. The seed does not bring back the messages and contacts that are only here. Until you remove this device from your account, it still belongs to it.
+
+## A new profile folder for any account
+
+first-run-new-folder-title = Use a new profile folder
+first-run-new-folder-text = Pigeon Swarm does not write over the file in this folder. Open a terminal, copy this line into it and change the path. Then close Pigeon Swarm and run the line:
+first-run-new-folder-then = Make a new account there, or choose “I already have an account”. From then on, that line opens the account in the new folder.
+first-run-new-folder-keep = Keep this folder. The messages in that file may be nowhere else, a seed does not bring them back, and nothing opens the file without its key file.
 
 ## Spoken characters and group labels
 

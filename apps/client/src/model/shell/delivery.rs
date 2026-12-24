@@ -7,7 +7,11 @@
 //!   finished send leaves nothing else behind: no text and no second list.
 //! - A state that arrives late never replaces a newer one ([`Told::newest`]).
 //! - "Try again" is under a message that no device is known to have, and only
-//!   there. It goes once the new send is stored.
+//!   there. It goes once the new send is stored, and stays away while a send
+//!   runs whose place in the chat is not known: its stored message could be the
+//!   one that says so.
+//! - Of the messages that are paused only the newest one is loud and says what to
+//!   do: the reason is one for the whole chat.
 
 use std::collections::BTreeMap;
 
@@ -28,6 +32,15 @@ pub enum Mark {
     NotKnownAbove,
 }
 
+/// The place of a message among the ones of its chat that are paused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PausedPlace {
+    /// It is the newest of them.
+    Newest,
+    /// It is an older one, or is not paused.
+    Other,
+}
+
 /// A stored message as the view draws it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Drawn<'a> {
@@ -35,8 +48,10 @@ pub struct Drawn<'a> {
     pub line: &'a Line,
     /// What the view says of it.
     pub mark: Option<Mark>,
-    /// It was sent again: it offers no "Try again".
+    /// It offers no "Try again" now.
     pub retrying: bool,
+    /// Its place among the paused ones of the chat.
+    pub paused: PausedPlace,
 }
 
 /// The state of an own message; one the runtime gave no state of is not known.
@@ -76,18 +91,25 @@ fn marks_of(lines: &[&Line]) -> BTreeMap<HistoryPosition, Mark> {
 }
 
 /// The messages `lines`, oldest first, as the view draws them. `retrying` says
-/// whether an own message was sent again.
+/// whether an own message offers no "Try again" now.
 pub(in crate::model) fn drawn_of(
     lines: Vec<&Line>,
     retrying: impl Fn(&Line) -> bool,
 ) -> Vec<Drawn<'_>> {
     let marks = marks_of(&lines);
+    let paused = |line: &&&Line| line.direction == Direction::Sent && state_of(line).is_paused();
+    let newest_paused = lines.iter().rfind(paused).map(|line| line.at);
     lines
         .into_iter()
         .map(|line| Drawn {
             line,
             mark: marks.get(&line.at).copied(),
             retrying: line.direction == Direction::Sent && retrying(line),
+            paused: if newest_paused == Some(line.at) {
+                PausedPlace::Newest
+            } else {
+                PausedPlace::Other
+            },
         })
         .collect()
 }
@@ -96,17 +118,16 @@ impl Shell {
     /// The stored messages of `chat` the view draws, oldest first. The ones
     /// that wait for the end of the chat to be in view are left out, and so is
     /// the own message a running send has just stored: its pending row shows it
-    /// until the send answers.
+    /// until the send answers. It is the one the runtime marks, or any after the
+    /// place the chat ended at when the person sent.
     #[must_use]
     pub fn drawn<'a>(&self, chat: &'a Conversation) -> Vec<Drawn<'a>> {
-        let running = self
-            .pending_of(chat.with)
-            .iter()
-            .find(|row| row.failed.is_none())
-            .filter(|row| row.known);
+        let running = self.pending_of(chat.with).iter().find(|row| row.runs());
         let answers = |line: &Line| {
             line.direction == Direction::Sent
-                && running.is_some_and(|row| row.after.is_none_or(|after| line.at > after))
+                && running.is_some_and(|row| {
+                    line.sending || (row.known && row.after.is_none_or(|after| line.at > after))
+                })
         };
         let lines = chat
             .lines
@@ -116,14 +137,17 @@ impl Shell {
         drawn_of(lines, |line| self.retrying(chat.with, line.row))
     }
 
-    /// Whether the own message `row` to `with` was sent again in this run: a
-    /// new send of its text is pending, was refused and offers its own "Try
-    /// again", or is stored. The message itself then offers none.
+    /// Whether the own message `row` to `with` offers no "Try again" now. It was
+    /// sent again in this run: a new send of its text is pending, was refused
+    /// and offers its own "Try again", or is stored. Or a send runs that could
+    /// be its own ([`Shell::sends_unplaced`]).
     #[must_use]
     pub fn retrying(&self, with: AccountKey, row: RowKey) -> bool {
-        self.sent_again
-            .get(&with)
-            .is_some_and(|rows| rows.contains(&row))
+        self.sends_unplaced(with)
+            || self
+                .sent_again
+                .get(&with)
+                .is_some_and(|rows| rows.contains(&row))
             || self
                 .pending_of(with)
                 .iter()
@@ -198,6 +222,9 @@ fn stored(
     };
     chat.cuts
         .carry(MessageKey::Pending(ticket), MessageKey::Stored(outcome.row));
+    // Its message is no longer the one of a send that runs, also when the slice
+    // does not bring it.
+    chat.no_send_runs();
     let open = chat.take_slice(outcome.slice);
     chat.warned |= outcome.warned;
     let drawn = chat.line(outcome.row).is_some();
@@ -222,6 +249,9 @@ fn stored(
 /// The send of `ticket` to `to` was refused with `fault`.
 fn refused(shell: &Shell, to: AccountKey, ticket: SendTicket, fault: SendFault) -> Step {
     let mut next = shell.clone();
+    if let Some(chat) = next.chat_mut().filter(|chat| chat.with == to) {
+        chat.no_send_runs();
+    }
     let row = next
         .pending
         .get_mut(&to)
@@ -232,7 +262,7 @@ fn refused(shell: &Shell, to: AccountKey, ticket: SendTicket, fault: SendFault) 
         .ok_or(Refusal::Unexpected)?;
     row.failed = Some(fault);
     match fault {
-        // The trust or the route of the contact changed: the list says how.
+        // The trust in the contact changed: the list says how.
         SendFault::Paused => Ok(next.reloading()),
         // No room: the text goes back into the box, with the way out.
         SendFault::ConversationFull | SendFault::HistoryFull => {

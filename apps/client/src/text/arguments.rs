@@ -261,6 +261,22 @@ impl Places for Named {
     type Names = [UserText; 1];
 }
 
+/// A message with the place of the last characters of an id: `$end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended;
+
+impl Arguments for Ended {
+    const DECLARED: &'static [Declared] = &[Declared::new("end", Kind::Slot)];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Slot(Slot::FIRST)]
+    }
+}
+
+impl Places for Ended {
+    type Names = [UserText; 1];
+}
+
 /// A message with the place of a list of group numbers: `$groups`. The list is
 /// written by the client ([`super::Texts::listing`]); it is no count, so it
 /// selects no plural form.

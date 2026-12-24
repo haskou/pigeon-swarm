@@ -11,7 +11,7 @@ use crate::model::shell::{
     ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::ContactName;
-use crate::port::doubles::chat::{contact, held_only, key, profile};
+use crate::port::doubles::chat::{by_username, contact, key, profile};
 use crate::port::first_run::DisplayName;
 use crate::port::profile::{BioText, ProfileEntry, ProfileFault, ProfileView};
 
@@ -503,7 +503,7 @@ fn closing_the_settings_closes_the_form_but_not_a_save_that_runs() {
 
 #[test]
 fn opening_a_contact_reads_its_profile_however_it_was_added() {
-    for row in [contact(1, "Ada"), held_only(1, "Ada")] {
+    for row in [contact(1, "Ada"), by_username(1, "Ada")] {
         let mut shell = listed();
         shell.contacts.rows = vec![row];
         let effect = moved(&mut shell, user(UserEvent::ContactPressed(key(1))));

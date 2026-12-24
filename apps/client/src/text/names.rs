@@ -2,10 +2,11 @@
 //! What a name from another person, or a path, may hold when the client draws it.
 //!
 //! The profile rules let direction controls and invisible characters through.
-//! Six functions say what the client does with them: [`plain_name`] makes the
+//! Eight functions say what the client does with them: [`plain_name`] makes the
 //! text it draws, [`cut_name`] keeps the name of a stranger short,
 //! [`cut_line`] makes one short line of a message of a stranger,
-//! [`plain_path`] makes a path ready for it, [`first_visible`] finds the first
+//! [`plain_path`] makes a path ready for it, [`whole_path`] gives only a path
+//! that is drawn as it is, [`first_visible`] finds the first
 //! character a reader sees, [`reads_as_account_number`] finds a name in the form
 //! of an account number, and [`is_direction_control`] names the characters that
 //! turn the text around. A name with no visible character is no name: the
@@ -15,6 +16,8 @@
 use std::path::Path;
 
 use pigeon_sdk::draws_nothing;
+
+use super::UserText;
 
 /// Whether `character` changes the direction of the text around it: an
 /// embedding, an override, an isolate, a mark or its pop.
@@ -56,6 +59,22 @@ pub fn plain_path(path: &Path) -> String {
             }
         })
         .collect()
+}
+
+/// `path` as a text that a person can find it by, or `None` for one that would
+/// be drawn as another path: it is no valid text, [`plain_path`] or
+/// [`plain_name`] changes it, or it has a blank that a page drops or that nobody
+/// sees.
+#[must_use]
+pub fn whole_path(path: &Path) -> Option<UserText> {
+    let text = path.to_str()?;
+    let drawn = plain_name(&plain_path(path));
+    let odd_blank = text.contains("  ")
+        || text.chars().any(|one| one != ' ' && draws_nothing(one))
+        || path
+            .iter()
+            .any(|part| part.to_str().is_none_or(|part| part.trim() != part));
+    (!odd_blank && drawn == text).then(|| UserText::new(drawn))
 }
 
 /// The most characters that a reader sees of the name of a stranger, spaces

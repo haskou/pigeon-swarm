@@ -31,16 +31,17 @@ use crate::port::chat::{
     RequestTexts, RequestTrust, StrangersFault, TextsFault,
 };
 use crate::port::chat::{
-    AccountHex, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
-    ChatPage, ChatRowLine, ContactLine, ContactName, ContactPage, ContactsCursor, DeleteFault,
-    FindFault, Findable, Found, LastMessage, ListFault, LocalNameText, Me, NumberFault, PasteFault,
-    PastedCard, SafetyNumber, SearchText, StartFault, StartReport, StoredRequests, Trust,
-    TypedNumber,
+    AccountHex, AccountKey, AddAnswer, AddFault, Added, AddedBy, AliasFault, CardFault, CardFound,
+    CardText, ChatEvent, ChatPage, ChatRowLine, ContactFacts, ContactLine, ContactName,
+    ContactPage, ContactsCursor, DeleteFault, FindFault, Findable, Found, HasWritten, LastMessage,
+    ListFault, LocalNameText, Me, NodesChange, NumberFault, PasteFault, PastedCard, SafetyNumber,
+    SearchText, StartFault, StartReport, StoredRequests, Trust, TypedNumber,
 };
 use crate::port::chat::{
-    Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
-    RowKey, SendFault, SendOutcome, ShownFault, Told,
+    Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, RowKey,
+    SendFault, SendOutcome, ShownFault, Told,
 };
+use crate::port::deletion::DeletionFault;
 use crate::port::devices::{
     DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault, OwnDevices,
 };
@@ -78,17 +79,34 @@ pub(crate) fn contact(byte: u8, name: &str) -> ContactLine {
         hex: hex(byte),
         number: account_number(byte),
         trust: Trust::NotVerified,
-        route: Route::PeerCard,
+        facts: ContactFacts {
+            added_by: AddedBy::Card,
+            has_written: HasWritten::Yes,
+        },
         chosen: None,
     }
 }
 
-/// The contact `byte` named `name`, held with no card it issued.
-pub(crate) fn held_only(byte: u8, name: &str) -> ContactLine {
+/// The contact `byte` named `name`, added as `added_by`, that `has_written`.
+pub(crate) fn known_as(
+    byte: u8,
+    name: &str,
+    added_by: AddedBy,
+    has_written: HasWritten,
+) -> ContactLine {
     ContactLine {
-        route: Route::HeldOnly,
+        facts: ContactFacts {
+            added_by,
+            has_written,
+        },
         ..contact(byte, name)
     }
+}
+
+/// The contact `byte` named `name`, added by username, no message of which is
+/// stored.
+pub(crate) fn by_username(byte: u8, name: &str) -> ContactLine {
+    known_as(byte, name, AddedBy::Username, HasWritten::NoneStored)
 }
 
 /// The chat with `contact` whose newest message is `text`, written by
@@ -200,6 +218,7 @@ pub(crate) fn line(place: u64, direction: Direction, text: &str, time_ms: u64) -
             Direction::Sent => Some(told(0, Delivery::Sent)),
             Direction::Received => None,
         },
+        sending: false,
     }
 }
 
@@ -296,7 +315,7 @@ pub(crate) fn added(byte: u8, name: &str) -> Added {
         username: None,
         number: number(),
         removed: 0,
-        nodes_changed: false,
+        nodes_changed: NodesChange::None,
     }
 }
 
@@ -359,6 +378,9 @@ pub(crate) enum Waits {
     /// `mark_shown`: a mark that waits behind another call of the account
     /// library, until [`ChatDouble::end_the_mark`].
     Shown,
+    /// `delete_profile`: a deletion that is still running, until
+    /// [`ChatDouble::end_the_deletion`].
+    Deletion,
 }
 
 /// What a [`ChatDouble`] answers.
@@ -385,7 +407,7 @@ pub(crate) struct ChatScript {
     /// The answer of `read_card`.
     pub(crate) read: Result<CardFound, PasteFault>,
     /// The answer of `add_found` and `add_card`.
-    pub(crate) add: Result<Added, AddFault>,
+    pub(crate) add: Result<AddAnswer, AddFault>,
     /// The answer of `safety_number`.
     pub(crate) number: Result<SafetyNumber, NumberFault>,
     /// The answer of `verify`.
@@ -451,6 +473,8 @@ pub(crate) struct ChatScript {
     pub(crate) person: Option<Me>,
     /// The answer of `stored_requests`.
     pub(crate) stored_requests: StoredRequests,
+    /// The answer of `delete_profile`.
+    pub(crate) deletion: Result<(), DeletionFault>,
 }
 
 impl ChatScript {
@@ -470,7 +494,7 @@ impl ChatScript {
             card: Ok(CardText::new("02ab".to_owned())),
             search: Ok(vec![found(5, "ana")]),
             read: Ok(card_found(7)),
-            add: Ok(added(5, "Ana")),
+            add: Ok(added(5, "Ana").into()),
             number: Ok(number()),
             verify: Ok(Trust::Verified),
             page: Ok(HistorySlice::default()),
@@ -509,6 +533,7 @@ impl ChatScript {
             contact_profile: Ok(None),
             person: Some(me("Sam Rivera", "sam")),
             stored_requests: StoredRequests::None,
+            deletion: Ok(()),
         }
     }
 }
@@ -600,6 +625,9 @@ pub(crate) enum ChatCall {
     OwnPerson,
     /// `stored_requests`.
     StoredRequests,
+    /// `delete_profile`. What it was handed is in
+    /// [`ChatDouble::deletion_passwords`], so no printed call holds it.
+    DeleteProfile,
     /// `lock`.
     Lock,
 }
@@ -640,6 +668,10 @@ pub(crate) struct ChatDouble {
     marked: Later<Result<(), ShownFault>>,
     /// The end of a `pause`.
     paused: Later<()>,
+    /// The passwords `delete_profile` was handed, in order.
+    confirmed: RefCell<Vec<SecretText>>,
+    /// The answer of a `delete_profile` that waits.
+    deleted: Later<Result<(), DeletionFault>>,
 }
 
 impl ChatDouble {
@@ -687,6 +719,20 @@ impl ChatDouble {
             .collect()
     }
 
+    /// The deletion that waits ([`Waits::Deletion`]) answers `answer` now.
+    pub(crate) fn end_the_deletion(&self, answer: Result<(), DeletionFault>) {
+        self.deleted.give(answer);
+    }
+
+    /// The planted passwords that arrived at `delete_profile`, in order.
+    pub(crate) fn deletion_passwords(&self) -> Vec<String> {
+        self.confirmed
+            .borrow()
+            .iter()
+            .map(SecretText::planted)
+            .collect()
+    }
+
     /// A double that answers from `script`.
     pub(crate) fn new(script: ChatScript) -> Self {
         Self {
@@ -701,6 +747,8 @@ impl ChatDouble {
             changed: Later::default(),
             marked: Later::default(),
             paused: Later::default(),
+            confirmed: RefCell::new(Vec::new()),
+            deleted: Later::default(),
         }
     }
 

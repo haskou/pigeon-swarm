@@ -19,8 +19,9 @@ use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
 use crate::backend::chat::talk::one_send;
 use crate::backend::chat::tick::PERIOD;
 use crate::backend::chat::timing::LONGEST_WAIT;
+use crate::backend::chat::trust::trust_found;
 use crate::backend::settings::LibrarySettings;
-use crate::port::chat::AccountKey;
+use crate::port::chat::{AccountKey, ChatEvent, Trust};
 
 const MINUTE: Duration = Duration::from_mins(1);
 
@@ -40,6 +41,7 @@ fn contact() -> AccountId {
 struct Rig {
     double: Recording,
     shared: SharedState<Recording>,
+    events: mpsc::UnboundedReceiver<ChatEvent>,
 }
 
 impl Rig {
@@ -48,13 +50,17 @@ impl Rig {
         let double = Recording::default();
         double.has_to_send(to_send);
         let library = LibrarySettings::defaults().expect("the defaults are taken");
-        let (events, _read) = mpsc::unbounded_channel();
+        let (events, told) = mpsc::unbounded_channel();
         let shared = Shared::<Recording>::new(events, library);
         let own = AccountKey::new([9; 32]);
         let mut session = ChatSession::new(double.clone(), "/ip4/127.0.0.1/tcp/1".to_owned(), own);
         session.rid = Some(INBOX);
         shared.borrow_mut().session = Some(session);
-        Self { double, shared }
+        Self {
+            double,
+            shared,
+            events: told,
+        }
     }
 
     /// Runs `count` ticks.
@@ -134,6 +140,40 @@ fn no_resend_runs_while_the_mailbox_cannot_be_read() {
         rig.double.silence_the_mailbox(false);
         rig.ticks(1).await;
         assert_eq!(rig.double.resent(), [key_of(&contact())]);
+    });
+}
+
+#[test]
+fn the_trust_in_a_contact_is_read_after_every_resend_one_that_failed_too() {
+    run(async {
+        for came_to in [
+            Resent::Nothing,
+            left_for(MINUTE),
+            Resent::InboxFirst(None),
+            Resent::Later,
+            Resent::Refused,
+        ] {
+            let mut rig = Rig::new(&[contact()]);
+            let key = key_of(&contact());
+            let held = |rig: &Rig| {
+                let state = rig.shared.borrow();
+                let session = state.session.as_ref().expect("an open account");
+                session.trusts.get(&key).copied()
+            };
+            // The list the UI shows was read before the keys changed.
+            trust_found(&rig.shared, key, Trust::Verified);
+            rig.double.trust_is(Trust::KeysChangedVerified);
+            rig.double.resend_gives(contact(), &[came_to, came_to]);
+            rig.ticks(1).await;
+            assert!(!rig.double.resent().is_empty(), "{came_to:?}");
+            assert_eq!(held(&rig), Some(Trust::KeysChangedVerified), "{came_to:?}");
+            assert_eq!(rig.events.try_recv().ok(), Some(ChatEvent::ContactsChanged));
+            // It is told once: the next resend finds the same trust.
+            rig.due(|due| due.mark(contact()));
+            rig.ticks(1).await;
+            assert!(rig.double.resent().len() > 1, "{came_to:?}");
+            assert_eq!(rig.events.try_recv().ok(), None, "{came_to:?}");
+        }
     });
 }
 

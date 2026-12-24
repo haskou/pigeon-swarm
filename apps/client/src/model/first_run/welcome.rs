@@ -3,8 +3,9 @@
 //!
 //! At the launch the backend looks at the profile folder once, before either
 //! button can be pressed: a folder that holds an account opens on its unlock
-//! gate, any other folder on the welcome. "Create a new account" looks again,
-//! and a folder that holds an account leads to the same gate.
+//! gate, one that takes a new account on the welcome, any other on a page of its
+//! own ([`folder`]). "Create a new account" always looks again, with the same
+//! answers.
 //!
 //! "Restore with your recovery seed" looks at the folder too, before it asks for
 //! a node or a seed. A folder with account data, damaged or not, takes no
@@ -17,6 +18,10 @@ use super::{
 };
 use crate::port::first_run::ProfileStart;
 
+pub mod folder;
+
+use folder::{FolderEvent, FolderPage};
+
 /// The welcome screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Welcome {
@@ -26,23 +31,14 @@ pub enum Welcome {
     Opening,
     /// The backend looks at the profile folder.
     Starting,
-    /// The profile folder cannot take a new account.
-    Refused(StartRefusal),
-    /// An earlier creation stopped half way: the folder holds no account.
-    /// "Create a new account" goes on to the node without another look at the
-    /// folder, which would read the leftover as an account.
-    Interrupted,
-}
-
-/// Why the profile folder cannot take a new account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StartRefusal {
     /// This build makes no account on this operating system.
     TargetRefused,
-    /// The folder is not there.
-    FolderMissing,
-    /// The folder cannot be used; the cause is not known.
-    Unclassified,
+    /// The account that was being opened or restored is not in the folder any
+    /// more. The start of the app and "Create a new account" never lead here:
+    /// they read the folder first.
+    Interrupted,
+    /// The folder holds no account to open and takes no new one.
+    Folder(FolderPage),
 }
 
 /// What can happen on the welcome.
@@ -56,6 +52,8 @@ pub enum WelcomeEvent {
     ExistingPressed,
     /// The backend said what the profile folder holds.
     StartChecked(ProfileStart),
+    /// On the page of a folder that takes no new account.
+    Folder(FolderEvent),
 }
 
 /// "I already have an account".
@@ -101,84 +99,97 @@ pub(super) fn route(stage: &Stage, session: &Session, event: WelcomeEvent) -> St
 
 fn on(state: Welcome, session: &Session, event: WelcomeEvent) -> Step {
     match (state, event) {
-        (Welcome::Idle, WelcomeEvent::Launched) => {
-            Ok(Next::to(Stage::Welcome(Welcome::Opening), session).then(Effect::CheckStart))
-        }
-        (Welcome::Opening, WelcomeEvent::StartChecked(start)) => Ok(after_launch(start, session)),
+        (Welcome::Folder(page), WelcomeEvent::Folder(event)) => folder::on(page, session, event),
+        (Welcome::Idle, WelcomeEvent::Launched) => Ok(looking(Welcome::Opening, session)),
         (
             Welcome::Opening,
             WelcomeEvent::Launched | WelcomeEvent::CreatePressed | WelcomeEvent::ExistingPressed,
-        ) => Err(Refusal::Busy),
-        (Welcome::Idle | Welcome::Refused(_), WelcomeEvent::CreatePressed) => {
-            Ok(Next::to(Stage::Welcome(Welcome::Starting), session).then(Effect::CheckStart))
+        )
+        | (Welcome::Starting, WelcomeEvent::CreatePressed | WelcomeEvent::ExistingPressed) => {
+            Err(Refusal::Busy)
         }
-        (Welcome::Interrupted, WelcomeEvent::CreatePressed) => Ok(Next::to(
-            Stage::Node(NodeStep::for_session(session)),
-            session,
-        )),
         (
-            Welcome::Idle | Welcome::Refused(_) | Welcome::Interrupted,
+            Welcome::Idle | Welcome::TargetRefused | Welcome::Interrupted,
+            WelcomeEvent::CreatePressed,
+        ) => Ok(looking(Welcome::Starting, session)),
+        (
+            Welcome::Idle | Welcome::TargetRefused | Welcome::Interrupted,
             WelcomeEvent::ExistingPressed,
         ) => Ok(Next::to(
             Stage::ExistingAccount(Existing::Choosing),
             session,
         )),
-        (Welcome::Starting, WelcomeEvent::CreatePressed | WelcomeEvent::ExistingPressed) => {
-            Err(Refusal::Busy)
-        }
-        (Welcome::Starting, WelcomeEvent::StartChecked(start)) => {
-            Ok(Next::to(after_start(start, session), session))
-        }
+        (Welcome::Opening, WelcomeEvent::StartChecked(start)) => Ok(after_launch(start, session)),
+        (Welcome::Starting, WelcomeEvent::StartChecked(start)) => Ok(after_start(start, session)),
         (
-            Welcome::Starting | Welcome::Refused(_) | Welcome::Interrupted,
+            Welcome::Starting | Welcome::TargetRefused | Welcome::Interrupted | Welcome::Folder(_),
             WelcomeEvent::Launched,
         )
         | (
-            Welcome::Idle | Welcome::Refused(_) | Welcome::Interrupted,
+            Welcome::Idle | Welcome::TargetRefused | Welcome::Interrupted | Welcome::Folder(_),
             WelcomeEvent::StartChecked(_),
+        )
+        | (Welcome::Folder(_), WelcomeEvent::CreatePressed | WelcomeEvent::ExistingPressed)
+        | (
+            Welcome::Idle
+            | Welcome::Opening
+            | Welcome::Starting
+            | Welcome::TargetRefused
+            | Welcome::Interrupted,
+            WelcomeEvent::Folder(_),
         ) => Err(Refusal::Unexpected),
     }
 }
 
-/// The welcome after an open found the leftover of an unfinished setup. A new
-/// account left it, and then the notes of its seed open nothing; or a restore
-/// did, and then they open an account that exists. The next gate says both.
+/// To `waiting`, while the backend looks at the profile folder.
+fn looking(waiting: Welcome, session: &Session) -> Next {
+    Next::to(Stage::Welcome(waiting), session).then(Effect::CheckStart)
+}
+
+/// The welcome after the account that was being opened or restored turned out to
+/// be the leftover of an unfinished setup. A new account left it, and then the
+/// notes of its seed open nothing; or a restore did, and then they open an
+/// account that exists. The next gate says both.
 pub(super) fn interrupted(session: &Session) -> Next {
     Next::to(
         Stage::Welcome(Welcome::Interrupted),
-        &session
-            .with_leftover(true)
-            .with_seed_history(SeedHistory::LeftAtUnlock),
+        &session.with_seed_history(SeedHistory::LeftAtUnlock),
     )
 }
 
-/// The stage after the backend looked at the profile folder for a new
-/// account: a fresh folder goes on to the node, a folder that holds an account
-/// to its unlock gate.
-fn after_start(start: ProfileStart, session: &Session) -> Stage {
+/// The step after the backend looked at the profile folder for a new account: a
+/// folder that takes one goes on to the node, any other says what the launch
+/// says of it.
+fn after_start(start: ProfileStart, session: &Session) -> Next {
     match start {
-        ProfileStart::Fresh => Stage::Node(NodeStep::for_session(session)),
+        ProfileStart::Fresh => Next::to(Stage::Node(NodeStep::for_session(session)), session),
         other @ (ProfileStart::ProfileExists { .. }
+        | ProfileStart::KeyFileAlone
+        | ProfileStart::UnusableKeyFile
+        | ProfileStart::DatabaseAlone
         | ProfileStart::TargetRefused
         | ProfileStart::FolderMissing
-        | ProfileStart::Unclassified) => after_launch(other, session).stage,
+        | ProfileStart::Unclassified) => after_launch(other, session),
     }
 }
 
 /// The step after the backend looked at the profile folder at the launch: a
-/// fresh folder stays on the welcome, a folder that holds an account opens on
-/// its unlock gate, any other folder is a refusal on the welcome.
+/// folder that takes a new account stays on the welcome, one that holds an
+/// account opens on its unlock gate, any other on the page that says what it
+/// holds.
 fn after_launch(start: ProfileStart, session: &Session) -> Next {
-    let refusal = match start {
-        ProfileStart::Fresh => return Next::to(Stage::Welcome(Welcome::Idle), session),
-        ProfileStart::ProfileExists { tier } => {
-            return Next::to(Stage::Unlock(Unlock::fresh(tier)), session);
-        }
-        ProfileStart::TargetRefused => StartRefusal::TargetRefused,
-        ProfileStart::FolderMissing => StartRefusal::FolderMissing,
-        ProfileStart::Unclassified => StartRefusal::Unclassified,
+    let folder = |page| Stage::Welcome(Welcome::Folder(page));
+    let stage = match start {
+        ProfileStart::Fresh => Stage::Welcome(Welcome::Idle),
+        ProfileStart::ProfileExists { tier } => Stage::Unlock(Unlock::fresh(tier)),
+        ProfileStart::KeyFileAlone => folder(FolderPage::KeyFileAlone { waiting: true }),
+        ProfileStart::UnusableKeyFile => folder(FolderPage::UnusableKeyFile),
+        ProfileStart::DatabaseAlone => folder(FolderPage::DatabaseAlone),
+        ProfileStart::Unclassified => folder(FolderPage::NotRead),
+        ProfileStart::FolderMissing => folder(FolderPage::Missing),
+        ProfileStart::TargetRefused => Stage::Welcome(Welcome::TargetRefused),
     };
-    Next::to(Stage::Welcome(Welcome::Refused(refusal)), session)
+    Next::to(stage, session)
 }
 
 /// The events of "I already have an account", on the stage the flow is at.
@@ -222,14 +233,17 @@ fn on_existing(state: Existing, session: &Session, event: ExistingEvent) -> Step
     }
 }
 
-/// The step after the backend looked at the profile folder for a restore. What
-/// an unfinished creation left reads as an account and is none: the restore
-/// makes its profile there, as a new creation does.
+/// The step after the backend looked at the profile folder for a restore. A
+/// folder that takes a new account takes a restore, also with the leftover of a
+/// stopped creation in it. In any other the restore needs a folder of its own.
 fn after_look(start: ProfileStart, session: &Session) -> Next {
     match start {
-        ProfileStart::ProfileExists { .. } if session.leftover() => to_the_node(session),
         ProfileStart::Fresh => to_the_node(session),
-        ProfileStart::ProfileExists { .. } | ProfileStart::Unclassified => {
+        ProfileStart::ProfileExists { .. }
+        | ProfileStart::KeyFileAlone
+        | ProfileStart::UnusableKeyFile
+        | ProfileStart::DatabaseAlone
+        | ProfileStart::Unclassified => {
             restore::new_folder::shown(CameFrom::ExistingAccount, session)
         }
         // Another folder is no help here: the welcome says what is.

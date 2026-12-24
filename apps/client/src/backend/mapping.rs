@@ -31,6 +31,7 @@ use pigeon_sdk::{
 };
 
 use super::sdk_first_run::node::{reached_of, stored_node};
+use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::{
     CharacterPlace, CreateFault, DifferentNode, FindFault, Findability, GroupPlaces, IdOrigin,
@@ -59,20 +60,50 @@ pub(super) const fn publication_state(findable: Findability) -> PublicationState
     }
 }
 
-/// What the profile folder holds, from the answer to "is a profile made here"
-/// and, for a folder that holds one, the label its key file claims.
+/// What the profile folder holds, from what the library read in it. `hint` is
+/// the label of the key file of a whole profile. `new` is what the library says
+/// of a new profile where it found nothing stored: it says nothing of a database
+/// that has no key file, and refuses to make a profile over it.
+///
+/// The check is asked with an empty password, so its refusal is the last one of
+/// a folder that takes a new profile.
 pub(super) const fn profile_start(
-    exists: &Result<bool, ProfileError>,
+    stored: &Result<StoredProfile, ProfileError>,
     hint: Option<&Result<UnlockHint, ProfileError>>,
+    new: Option<&Result<(), ProfileError>>,
 ) -> ProfileStart {
-    match exists {
-        Ok(false) => ProfileStart::Fresh,
-        Ok(true) => ProfileStart::ProfileExists {
+    match stored {
+        Ok(StoredProfile::Nothing) => match new {
+            Some(Ok(()) | Err(ProfileError::Password(_))) => ProfileStart::Fresh,
+            Some(Err(ProfileError::AlreadyExists)) => ProfileStart::DatabaseAlone,
+            Some(Err(ProfileError::TargetRefused(_))) => ProfileStart::TargetRefused,
+            Some(Err(_)) | None => ProfileStart::Unclassified,
+        },
+        Ok(StoredProfile::Profile) => ProfileStart::ProfileExists {
             tier: hinted_tier(hint),
         },
-        Err(ProfileError::TargetRefused(_)) => ProfileStart::TargetRefused,
+        Ok(StoredProfile::KeyFileWithoutDatabase) => ProfileStart::KeyFileAlone,
+        Ok(StoredProfile::UnusableKeyFile) => ProfileStart::UnusableKeyFile,
         Err(_) => ProfileStart::Unclassified,
     }
+}
+
+/// How the deletion of what a stopped one left ended. An error never says that
+/// nothing was deleted: a part was gone before the call.
+pub(super) const fn after_the_remains(
+    removed: &Result<Option<ProfileRemoved>, ProfileError>,
+) -> Result<(), RemainsFault> {
+    Err(RemainsFault::Ended(match removed {
+        Ok(Some(ProfileRemoved::Complete)) => return Ok(()),
+        Ok(None) => return Err(RemainsFault::NotAlone),
+        Ok(Some(ProfileRemoved::T1ItemKept)) => RemainsEnd::Left(LeftBehind::KeyStoreEntry),
+        Ok(Some(ProfileRemoved::LocatorKept)) => RemainsEnd::Left(LeftBehind::KeyStoreNote),
+        Ok(Some(ProfileRemoved::UnusableT1LocatorKept)) => {
+            RemainsEnd::Left(LeftBehind::DamagedNote)
+        }
+        Err(ProfileError::AlreadyOpen) => RemainsEnd::OpenElsewhere,
+        Err(_) => RemainsEnd::NotFinished,
+    }))
 }
 
 /// The tier the gate shows before the password: what the header of the key

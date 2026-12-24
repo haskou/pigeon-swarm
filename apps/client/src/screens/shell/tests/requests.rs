@@ -15,16 +15,18 @@ use crate::model::shell::{
     Said, Setting, Shell, ShellEvent, Strangers, Texts, UserEvent, Way,
 };
 use crate::port::chat::{
-    AcceptFault, Accepted, ChatEvent, ContactPage, ListFault, MessageText, NumberFault,
-    RequestDeleteFault, RequestLine, RequestList, RequestTexts, RequestTrust, StrangersFault,
-    TextsFault, Trust, TypedNumber,
+    AcceptFault, Accepted, ChatEvent, ContactLine, ContactPage, ListFault, MessageText,
+    NumberFault, RequestDeleteFault, RequestLine, RequestList, RequestTexts, RequestTrust,
+    StrangersFault, TextsFault, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
     ChatCall, ChatScript, TEXTS_FAULTS, account_number, card_found, contact, key, number, request,
     request_list, request_texts,
 };
 use crate::port::first_run::Tier;
-use crate::screens::shell::handlers::{FieldForm, ShellControl, StrangersPress, request_form};
+use crate::screens::shell::handlers::{
+    FieldForm, ShellControl, StrangersPress, erase_chat_form, request_form,
+};
 use crate::test_probes::{
     assert_line_shows_text, assert_only_user_colours, assert_slot_shows_text,
     assert_stranger_name_shows_text, assert_takes_nothing_from_outside, classes_of, declarations,
@@ -32,6 +34,7 @@ use crate::test_probes::{
 };
 use crate::text::Language;
 use crate::text::arguments::Counted;
+use crate::text::history::full;
 use crate::text::requests::{accept, compare, delete, entry, list, request as one, setting};
 use crate::text::shell::{chat, time};
 use crate::text::{Key, NoArgs};
@@ -751,6 +754,72 @@ fn a_refused_accept_stays_in_the_question_with_its_reason() {
         );
         assert!(!html.contains(&say(accept::ACCEPTED_NO_TEXT)), "{fault:?}");
         assert_eq!(run.model().requests.rows().len(), 1, "{fault:?}");
+    }
+}
+
+/// The page of a request whose accept found no room in the history, on a device
+/// whose contacts are `contacts` and which holds no other chat.
+fn accept_without_room(contacts: Vec<ContactLine>) -> Run {
+    let mut start = chosen(RequestTrust::NotCompared);
+    start.contacts.rows.clone_from(&contacts);
+    let runtime = ChatScript {
+        accept: Err(AcceptFault::HistoryFull),
+        contacts: Ok(ContactPage {
+            rows: contacts,
+            ..ContactPage::default()
+        }),
+        ..script(vec![named(11, RequestTrust::NotCompared)])
+    };
+    let mut run = over(start, runtime);
+    assert!(run.press(ShellControl::RequestAccept));
+    assert!(run.press(ShellControl::RequestConfirm));
+    assert!(run.html().contains(&say(full::ACCEPT_TITLE)));
+    run
+}
+
+#[test]
+fn an_accept_without_room_offers_the_list_of_chats_and_stays_on_the_request() {
+    let mut run = accept_without_room(vec![contact(1, "Ada"), contact(2, "Bruno")]);
+    let html = run.html();
+    // The two ways out, each a button with its form. No chat is open, so there
+    // is no "this chat" to delete.
+    for control in [ShellControl::ErasePick, ShellControl::KeepFewer] {
+        assert!(offers(&run, control), "{control:?}: {html}");
+        assert!(!button_of(&html, control).contains("disabled"));
+    }
+    assert!(!offers(&run, ShellControl::EraseThis), "{html}");
+    assert!(!html.contains(&say(full::ACTION_DELETE_THIS)), "{html}");
+    // The history of a chat is deleted: the same request is open, and the
+    // notice is gone.
+    assert!(run.press(ShellControl::ErasePick));
+    assert!(run.page.submit(&erase_chat_form(1), &[]));
+    assert!(run.press(ShellControl::EraseConfirm));
+    assert!(run.chat.calls().contains(&ChatCall::DeleteHistory(key(2))));
+    run.page.redraw();
+    let Main::Requests(pane) = run.model().main else {
+        panic!("the page of the requests is open");
+    };
+    let open = pane.chosen.expect("the request is open");
+    assert_eq!(open.line, named(11, RequestTrust::NotCompared));
+    let html = run.html();
+    assert!(!html.contains(&say(full::ACCEPT_TITLE)), "{html}");
+    assert!(!offers(&run, ShellControl::ErasePick), "{html}");
+    assert!(offers(&run, ShellControl::RequestAccept), "{html}");
+}
+
+#[test]
+fn an_accept_without_room_on_a_device_with_no_chat_offers_the_retention_only() {
+    let run = accept_without_room(Vec::new());
+    let html = run.html();
+    assert!(offers(&run, ShellControl::KeepFewer), "{html}");
+    assert!(!button_of(&html, ShellControl::KeepFewer).contains("disabled"));
+    // Neither the button nor its form.
+    for (control, label) in [
+        (ShellControl::ErasePick, full::ACTION_DELETE_ANY),
+        (ShellControl::EraseThis, full::ACTION_DELETE_THIS),
+    ] {
+        assert!(!offers(&run, control), "{control:?}: {html}");
+        assert!(!html.contains(&say(label)), "{control:?}: {html}");
     }
 }
 

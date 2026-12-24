@@ -37,7 +37,7 @@ use crate::text::arguments::{Amount, Counted, Figured, Memory, Numbered, Positio
 use crate::text::first_run as keys;
 use crate::text::{Key, NoArgs};
 
-use super::{ProtectNotice, SeedHistory, StartRefusal};
+use super::{ProtectNotice, SeedHistory};
 
 /// How loud a notice is: the colour and the icon of its box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,30 +238,17 @@ const SEED_STEP_STARTS_AGAIN: Notice = Notice::warn(
 
 /// The welcome screen.
 pub mod welcome {
-    use super::{Notice, StartRefusal, TARGET_REFUSED, keys};
+    use super::{Notice, TARGET_REFUSED, keys};
 
-    /// Not in the design. Above the two buttons after an unlock found the
-    /// leftover of an account setup that did not finish.
+    /// Not in the design. Above the two buttons after an unlock or a restore found
+    /// the leftover of an account setup that did not finish.
     pub const INTERRUPTED: Notice = Notice::info(
         keys::welcome::INTERRUPTED_TITLE,
         keys::welcome::INTERRUPTED_TEXT,
     );
 
-    /// Not in the design. Why the profile folder cannot take a new account.
-    #[must_use]
-    pub const fn refusal(refusal: StartRefusal) -> Notice {
-        match refusal {
-            StartRefusal::TargetRefused => TARGET_REFUSED,
-            StartRefusal::FolderMissing => Notice::warn(
-                keys::welcome::FOLDER_MISSING_TITLE,
-                keys::welcome::FOLDER_MISSING_TEXT,
-            ),
-            StartRefusal::Unclassified => Notice::warn(
-                keys::welcome::FOLDER_UNUSABLE_TITLE,
-                keys::welcome::FOLDER_UNUSABLE_TEXT,
-            ),
-        }
-    }
+    /// Not in the design. This build makes no account on this system.
+    pub const TARGET_REFUSED_NOTICE: Notice = TARGET_REFUSED;
 }
 
 /// The unlock of the account that is already in the profile folder.
@@ -340,6 +327,7 @@ pub mod unlock {
 /// Choose a node.
 pub mod node {
     use super::{IdOrigin, Key, NoArgs, NodeRefusal, Notice, keys};
+    use crate::text::shell::nodes::FULL_LOCKED;
 
     /// What the screen says after a refusal of the typed node.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,6 +336,8 @@ pub mod node {
         Help(Key<NoArgs>),
         /// A box above the field says why.
         Notice(Notice),
+        /// A box above the field says why in one sentence, with no title.
+        Sentence(Key<NoArgs>),
     }
 
     /// The words for `refusal` of a typed node.
@@ -392,6 +382,7 @@ pub mod node {
                     keys::node::ERROR_OTHER_ID_TEXT,
                 ))
             }
+            NodeRefusal::ListFull => Feedback::Sentence(FULL_LOCKED),
             NodeRefusal::NotSaved => Feedback::Notice(Notice::danger(
                 keys::node::ERROR_NOT_SAVED_TITLE,
                 keys::node::ERROR_NOT_SAVED_TEXT,
@@ -725,6 +716,7 @@ pub mod finishing {
             | NodeRefusal::DestinationRefused
             | NodeRefusal::ConnectionRefused
             | NodeRefusal::Unreachable
+            | NodeRefusal::ListFull
             | NodeRefusal::NotSaved => node::feedback(refusal),
         }
     }
@@ -776,7 +768,8 @@ pub mod finishing {
                 keys::finishing::SESSION_TEMPORARY_TITLE,
                 keys::finishing::SESSION_TEMPORARY_TEXT,
             ),
-            SessionFault::Unclassified => Notice::danger(
+            // Without a password the gate asks for it, and no screen shows this.
+            SessionFault::PasswordGone | SessionFault::Unclassified => Notice::danger(
                 keys::finishing::SESSION_UNCLASSIFIED_TITLE,
                 keys::finishing::SESSION_UNCLASSIFIED_TEXT,
             ),
@@ -996,7 +989,7 @@ pub mod restore {
     pub const fn session_fault(fault: SessionFault) -> Notice {
         match fault {
             SessionFault::KeyStoreTemporary => finishing::session_fault(fault),
-            SessionFault::Unclassified => Notice::danger(
+            SessionFault::PasswordGone | SessionFault::Unclassified => Notice::danger(
                 keys::finishing::SESSION_UNCLASSIFIED_TITLE,
                 keys::restore::OPEN_FAULT_TEXT,
             ),

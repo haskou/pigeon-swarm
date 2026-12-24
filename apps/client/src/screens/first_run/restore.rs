@@ -43,9 +43,7 @@ use crate::port::first_run::{AccountNumber, FindFault, SeedProblem};
 use crate::port::pasted_seed::PastedCopy;
 use crate::text::arguments::Numbered;
 use crate::text::common::words as common;
-use crate::text::first_run::{
-    node, restore as key, restore_folder as folder_key, spoken as spoken_key,
-};
+use crate::text::first_run::{node, restore as key, spoken as spoken_key};
 use crate::text::spoken::SpokenWords;
 use crate::text::{Key, Message, NoArgs, UserText};
 
@@ -314,7 +312,7 @@ const fn title(state: &Restore) -> Key<NoArgs> {
         | Restore::Failed { .. }
         | Restore::OpeningSession
         | Restore::SessionFailed(_) => attempt::title(state),
-        Restore::NewFolder { .. } => folder_key::TITLE,
+        Restore::NewFolder { from } => new_folder::title(from),
     }
 }
 
@@ -379,7 +377,7 @@ pub fn RestoreView(state: Restore, generation: u64, copy: PastedCopy, setup: Set
                 Restore::Restoring | Restore::OpeningSession => rsx! { attempt::Busy {} },
                 Restore::Failed { fault, left } => rsx! { attempt::Failed { fault, left } },
                 Restore::SessionFailed(fault) => rsx! { attempt::SessionFailed { fault } },
-                Restore::NewFolder { .. } => rsx! { new_folder::NewFolder {} },
+                Restore::NewFolder { from } => rsx! { new_folder::NewFolder { from } },
             }
         }
     }

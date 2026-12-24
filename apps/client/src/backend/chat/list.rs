@@ -22,15 +22,16 @@
 
 use pigeon_sdk::handle::{DEFAULT_CONTACT_LIST_PAGE_SIZE, MAX_CONTACT_LIST_PAGE_SIZE};
 use pigeon_sdk::{
-    AccountId, ContactListCursor, ContactListPageSize, ContactRow, Handle, lowercase_hex,
+    AccountId, ContactAddedBy, ContactHasWritten, ContactListCursor, ContactListPageSize,
+    ContactRow, Handle, lowercase_hex,
 };
 
 use super::calls::{names_of, stored};
 use super::mapping::{list_fault, listed_trust, trust};
-use super::session::{SharedState, key_of, number_of, route_of};
+use super::session::{SharedState, key_of, number_of};
 use crate::port::chat::{
-    AccountHex, AccountKey, ContactLine, ContactName, ContactPage, ContactsCursor, ListFault,
-    Trust, shown_name,
+    AccountHex, AccountKey, AddedBy, ContactFacts, ContactLine, ContactName, ContactPage,
+    ContactsCursor, HasWritten, ListFault, Trust, shown_name,
 };
 
 /// The most times a read starts again from the first page when the list changes
@@ -153,7 +154,8 @@ async fn page_of(
 }
 
 /// Whether the account `key` may be a contact: one the session holds, else one
-/// of the stored list ([`may_hold`]). No node is asked.
+/// of the stored list, where an entry that cannot be read may be any account. No
+/// node is asked.
 pub(super) async fn is_contact(
     shared: &SharedState,
     handle: &Handle,
@@ -167,29 +169,97 @@ pub(super) async fn is_contact(
     if held {
         return Ok(true);
     }
+    let listed = listed(handle, key).await?;
+    Ok(!matches!(listed, Listed::No))
+}
+
+/// What the whole stored list says of one account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Listed<R> {
+    /// It is a contact, and this is its row.
+    Row(R),
+    /// It is no contact.
+    No,
+    /// The list cannot be read, or no row is of the account and an entry that
+    /// cannot be read may be.
+    NotKnown,
+}
+
+/// The account `key` in the whole stored list, never in what the session holds.
+/// No node is asked.
+async fn listed(handle: &Handle, key: AccountKey) -> Result<Listed<ContactRow>, ListFault> {
     let size = page_size(MAX_CONTACT_LIST_PAGE_SIZE);
     let all = walk_from_start(usize::MAX, async |cursor| {
         let page = handle
             .contact_list(cursor, size)
             .await
             .map_err(|error| list_fault(&error))?;
-        let (unreadable, next) = (page.unreadable(), page.next_cursor());
-        let rows = page.into_rows();
         Ok(Pages {
-            rows: rows.iter().map(|row| key_of(&row.account_id())).collect(),
-            unreadable,
+            unreadable: page.unreadable(),
             left_out: 0,
-            next,
+            next: page.next_cursor(),
+            rows: page.into_rows(),
         })
     })
     .await?;
-    Ok(may_hold(&all, key))
+    Ok(found_in(all, |row| key_of(&row.account_id()) == key))
 }
 
-/// Whether the whole list `all` may hold `key`: an entry that cannot be read
-/// may be any account.
-fn may_hold<C>(all: &Pages<C, AccountKey>, key: AccountKey) -> bool {
-    all.unreadable > 0 || all.rows.contains(&key)
+/// The row of the whole list `all` that `is` the one looked for.
+fn found_in<C, R>(all: Pages<C, R>, is: impl Fn(&R) -> bool) -> Listed<R> {
+    match all.rows.into_iter().find(is) {
+        Some(row) => Listed::Row(row),
+        None if all.unreadable > 0 => Listed::NotKnown,
+        None => Listed::No,
+    }
+}
+
+/// The contact `key` as the stored list has it now: what an add asks after the
+/// library failed, for the contact can be stored all the same. The session holds
+/// it then, as after an add.
+pub(super) async fn stored_line(
+    shared: &SharedState,
+    handle: &Handle,
+    key: AccountKey,
+) -> Listed<ContactLine> {
+    let row = match listed(handle, key).await {
+        Ok(Listed::Row(row)) => row,
+        Ok(Listed::No) => return Listed::No,
+        Ok(Listed::NotKnown) | Err(_) => return Listed::NotKnown,
+    };
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        session.added(key, row.account_id());
+    }
+    match line_of(shared, handle, &row).await {
+        Ok(line) => Listed::Row(line),
+        Err(_) => Listed::NotKnown,
+    }
+}
+
+/// What the library keeps about how the contact `key` came to be one. A list
+/// that cannot be read makes no claim.
+pub(super) async fn stored_facts(handle: &Handle, key: AccountKey) -> ContactFacts {
+    match listed(handle, key).await {
+        Ok(Listed::Row(row)) => facts_of(row.added_by(), row.has_written()),
+        Ok(Listed::No | Listed::NotKnown) | Err(_) => ContactFacts::NOT_KNOWN,
+    }
+}
+
+/// The two facts of a row of the library, one state for each of its own.
+const fn facts_of(added_by: ContactAddedBy, has_written: ContactHasWritten) -> ContactFacts {
+    ContactFacts {
+        added_by: match added_by {
+            ContactAddedBy::Card => AddedBy::Card,
+            ContactAddedBy::Username => AddedBy::Username,
+            ContactAddedBy::Request => AddedBy::Request,
+            ContactAddedBy::NotKnown => AddedBy::NotKnown,
+        },
+        has_written: match has_written {
+            ContactHasWritten::Yes => HasWritten::Yes,
+            ContactHasWritten::NoneStored => HasWritten::NoneStored,
+            ContactHasWritten::NotKnown => HasWritten::NotKnown,
+        },
+    }
 }
 
 /// The username the contact `account` was added by, as its row gives it: one
@@ -266,6 +336,7 @@ async fn line_of(
         let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
         session.accounts.hold(key, account);
         session.usernames.insert(key, username.clone());
+        session.trusts.insert(key, shown);
     }
     let (name, chosen) = names_of(
         row.local_name(),
@@ -277,7 +348,7 @@ async fn line_of(
         hex: AccountHex::new(hex),
         number: number_of(&account),
         trust: shown,
-        route: route_of(shared, key),
+        facts: facts_of(row.added_by(), row.has_written()),
         chosen,
     })
 }

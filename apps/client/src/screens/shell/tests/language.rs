@@ -11,9 +11,9 @@ use super::{Run, conversation, held, open, open_with, render, requests};
 use crate::model::shell::{
     AddPhase, AddStep, Check, Details, Main, Number, Op, OwnCard, Qr, Shell, Way,
 };
-use crate::port::chat::{Added, CardText, Trust};
+use crate::port::chat::{Added, CardText, NodesChange, Trust};
 use crate::port::doubles::chat::{ChatScript, Waits};
-use crate::port::doubles::chat::{added, card_found, found, held_only, key, me, number};
+use crate::port::doubles::chat::{added, by_username, card_found, found, key, me, number};
 use crate::port::first_run::Tier;
 use crate::text::Language;
 use crate::text::leftovers::{english_left, still_english};
@@ -104,7 +104,7 @@ fn add_states() -> Vec<(String, Shell)> {
     }
     let phase = AddPhase::Added {
         added: Added {
-            nodes_changed: true,
+            nodes_changed: NodesChange::Card,
             ..added(1, "Ada")
         },
         check: Check::Idle,
@@ -164,7 +164,7 @@ fn held_details_states() -> Vec<(String, Shell)> {
             check,
             ..Details::of(key(1))
         }),
-        ..open_with(me("Sam", "sam"), vec![held_only(1, "Ada")], 0)
+        ..open_with(me("Sam", "sam"), vec![by_username(1, "Ada")], 0)
     };
     vec![
         (
@@ -298,12 +298,11 @@ fn a_name_stays_in_its_isolate_in_the_test_language() {
     let mut count = 0;
     for (name, shell) in every_state() {
         let html = in_test_language(shell, Tier::SystemLogin);
+        let left = english_left(&html);
         // A name of the test data shows only inside an isolate, in an element
         // or in the name of an attribute, so `english_left` finds no `Ada`.
         for name_in_data in ["Ada", "ana", "Sam"] {
-            let outside = english_left(&html)
-                .iter()
-                .any(|text| text.contains(name_in_data));
+            let outside = left.iter().any(|text| text.contains(name_in_data));
             assert!(!outside, "{name}: {name_in_data} shows outside its isolate");
             count += html.matches(&format!("<bdi>{name_in_data}</bdi>")).count();
         }

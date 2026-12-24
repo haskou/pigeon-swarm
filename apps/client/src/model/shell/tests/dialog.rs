@@ -7,6 +7,7 @@ use super::conversation::{chatting, listed};
 use super::keep::{page, save};
 use super::nodes::{another_node, question_over};
 use super::requests::each_question;
+use super::saved_nodes::removal_over;
 use super::{moved, refused, user};
 use crate::model::shell::{
     Choice, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
@@ -75,6 +76,7 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ("alias", alias),
         ("retention", keep),
         ("use the new node", node),
+        ("remove a saved node", removal_over(with_ada())),
         ("stop publishing the username", username),
     ];
     dialogs.extend(each_question());

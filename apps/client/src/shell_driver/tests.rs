@@ -23,7 +23,7 @@ use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{
     Call, PLANTED_NODE_ID, ScriptedBackend, block_on, different_node, reached_node, saved_node,
 };
-use crate::port::first_run::{NodeBackend, NodeEntry, NodeId, NodeRefusal};
+use crate::port::first_run::{NodeBackend, NodeEntry, NodeId, NodeRefusal, NotRemoved};
 use crate::port::paper::PaperFault;
 use crate::port::password::PasswordChanged;
 use crate::port::public_copy::{NotCopied, PublicCopy};
@@ -443,7 +443,7 @@ fn each_effect_of_the_add_flow_is_one_call_and_its_answer() {
             ChatCall::AddFound(key(5)),
             PortAnswer::Added {
                 op: Op::new(13),
-                answer: Ok(added(5, "Ana")),
+                answer: Ok(added(5, "Ana").into()),
             },
         ),
         (
@@ -454,7 +454,7 @@ fn each_effect_of_the_add_flow_is_one_call_and_its_answer() {
             ChatCall::AddCard(key(7)),
             PortAnswer::Added {
                 op: Op::new(14),
-                answer: Ok(added(5, "Ana")),
+                answer: Ok(added(5, "Ana").into()),
             },
         ),
         (
@@ -713,7 +713,14 @@ fn a_node_is_saved_in_the_settings_file_first_and_then_in_the_account() {
                 node: node.clone(),
             },
         );
-        assert_eq!(answer, PortAnswer::NodeSaved { op, answer: said });
+        assert_eq!(
+            answer,
+            PortAnswer::NodeSaved {
+                op,
+                answer: said,
+                listed: None
+            }
+        );
         assert_eq!(
             backend.calls(),
             [Call::SaveNode("other.example.org:2049".to_owned())]
@@ -870,7 +877,11 @@ fn two_ids_over_a_conversation() -> RefCell<Shell> {
     let answer = Ok(Some(saved_node(KEPT)));
     let ask = moved(
         &shell,
-        ShellEvent::Port(PortAnswer::NodeRead { op, answer }),
+        ShellEvent::Port(PortAnswer::NodeRead {
+            op,
+            answer,
+            listed: None,
+        }),
     );
     let ShellEffect::ProbeNode { op, .. } = ask else {
         panic!("{ask:?}");
@@ -923,4 +934,67 @@ fn a_read_of_the_chats_that_the_answer_of_a_copy_starts_is_performed() {
     // The answer of the read came back, so a later one can start.
     let chats = shell.borrow().chats.clone();
     assert!(!chats.due && !chats.loading, "{chats:?}");
+}
+
+#[test]
+fn a_switch_before_the_removal_writes_the_new_node() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let chat = Rc::new(ChatDouble::opened());
+    let (gone, now) = (
+        saved_node("gone.example.org:2049"),
+        saved_node("now.example.org:2049"),
+    );
+    // The page drew another node of the account than the one it keeps now.
+    chat.rewrite(|script| script.kept_node = Ok(Some(now.clone())));
+    backend.rewrite(|script| script.listed = Some(vec![gone.clone(), now.clone()]));
+    let op = Op::new(8);
+
+    let answer = answer_of(
+        &chat,
+        &backend,
+        ShellEffect::RemoveNode {
+            op,
+            node: gone.clone(),
+        },
+    );
+
+    assert_eq!(
+        answer,
+        PortAnswer::NodeRemoved {
+            op,
+            answer: Ok(()),
+            listed: Some(vec![now.clone()]),
+        }
+    );
+    assert_eq!(chat.calls(), [ChatCall::KeptNode]);
+    assert_eq!(
+        backend.calls(),
+        [Call::RemoveNode(
+            gone.address().text().to_owned(),
+            now.address().text().to_owned()
+        )]
+    );
+}
+
+#[test]
+fn with_no_node_of_the_account_the_settings_file_is_not_asked_for_a_removal() {
+    for kept in [Ok(None), Err(NodeRefusal::Malformed)] {
+        let backend = Rc::new(ScriptedBackend::all_good());
+        let chat = Rc::new(ChatDouble::opened());
+        chat.rewrite(|script| script.kept_node = kept);
+        let op = Op::new(9);
+        let node = saved_node("old.example.org:2049");
+
+        let answer = answer_of(&chat, &backend, ShellEffect::RemoveNode { op, node });
+
+        assert_eq!(
+            answer,
+            PortAnswer::NodeRemoved {
+                op,
+                answer: Err(NotRemoved::Refused),
+                listed: None,
+            }
+        );
+        assert_eq!(backend.calls(), []);
+    }
 }

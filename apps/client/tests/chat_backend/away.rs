@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use pigeon_client::port::chat::{
-    ChatEvent, ContactsPort, Delivery, Direction, RequestList, RequestsPort, Route, SessionPort,
+    ChatEvent, ContactsPort, Delivery, Direction, RequestList, RequestsPort, SessionPort,
     StartFault, StoredPort,
 };
 use pigeon_client::port::first_run::FirstRunBackend as _;
@@ -30,11 +30,8 @@ fn an_app_opened_while_its_node_is_away_shows_what_it_keeps_and_comes_back_by_it
     let (row, state) = sends(&ada, bruno_key, "written offline");
     assert_eq!(state, Some(Delivery::Waiting));
     let kept = history(&ada, bruno_key);
-    let mut chats = block_on(ada.chat.chats(None, 0)).expect("the chats");
+    let chats = block_on(ada.chat.chats(None, 0)).expect("the chats");
     assert_eq!(chats.rows.len(), 1);
-    // That a card added the contact is known for one session.
-    assert_eq!(chats.rows[0].contact.route, Route::PeerCard);
-    chats.rows[0].contact.route = Route::HeldOnly;
     drop(ada);
 
     // The node takes the connection and says nothing. The app opens, and while

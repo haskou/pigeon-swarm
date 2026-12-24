@@ -31,12 +31,13 @@ use pigeon_sdk::{
 };
 
 use super::{
-    OpenKind, after_removal, classify, confirm_fault, create_fault, endpoint_refusal,
-    first_run_choice, hours_until, long_address_refusal, lookup_failure, names_fault, offered_tier,
-    profile_start, protect_refusal, publication_state, publish_fault, reach_refusal, removal_wait,
-    removed_because, restore_fault, reveal_fault, seed_problem, send_again_fault, session_fault,
-    tier, unlock_fault,
+    OpenKind, after_removal, after_the_remains, classify, confirm_fault, create_fault,
+    endpoint_refusal, first_run_choice, hours_until, long_address_refusal, lookup_failure,
+    names_fault, offered_tier, profile_start, protect_refusal, publication_state, publish_fault,
+    reach_refusal, removal_wait, removed_because, restore_fault, reveal_fault, seed_problem,
+    send_again_fault, session_fault, tier, unlock_fault,
 };
+use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::{
     CharacterPlace, CreateFault, FindFault, Findability, GroupPlaces, Leftover, Lookup,
@@ -103,56 +104,131 @@ fn each_findability_is_one_publication_state() {
     );
 }
 
-#[test]
-fn a_folder_without_a_profile_is_fresh() {
-    assert_eq!(profile_start(&Ok(false), None), ProfileStart::Fresh);
+/// The refusal of an empty password: the folder takes a new profile, and that is
+/// all the check could still refuse.
+fn takes_a_new_profile() -> Result<(), ProfileError> {
+    Err(ProfileError::from(PasswordError::Empty))
 }
 
 #[test]
-fn a_folder_with_a_profile_is_taken() {
+fn a_folder_that_takes_a_new_profile_is_fresh() {
+    let nothing = Ok(StoredProfile::Nothing);
+    let new = takes_a_new_profile();
     assert_eq!(
-        profile_start(&Ok(true), None),
-        ProfileStart::ProfileExists { tier: None }
-    );
-}
-
-#[test]
-fn a_hint_that_cannot_be_read_names_no_tier() {
-    // The gate then shows no level: nothing is made up.
-    let unreadable = Err(ProfileError::RecordMissing);
-    assert_eq!(
-        profile_start(&Ok(true), Some(&unreadable)),
-        ProfileStart::ProfileExists { tier: None }
-    );
-}
-
-#[test]
-fn a_hint_is_read_only_for_a_folder_that_holds_a_profile() {
-    let unreadable = Err(ProfileError::RecordMissing);
-    assert_eq!(
-        profile_start(&Ok(false), Some(&unreadable)),
+        profile_start(&nothing, None, Some(&new)),
         ProfileStart::Fresh
     );
 }
 
 #[test]
-fn a_refused_target_at_the_start_is_its_own_state() {
+fn a_database_alone_is_nothing_stored_where_a_new_profile_is_refused_as_there_already() {
+    let nothing = Ok(StoredProfile::Nothing);
+    let there = Err(ProfileError::AlreadyExists);
     assert_eq!(
-        profile_start(&Err(ProfileError::TargetRefused(TargetRefused)), None),
-        ProfileStart::TargetRefused
+        profile_start(&nothing, None, Some(&there)),
+        ProfileStart::DatabaseAlone
     );
+    // No other answer of the folder is that page, whatever a creation says.
+    for stored in [
+        StoredProfile::Profile,
+        StoredProfile::KeyFileWithoutDatabase,
+        StoredProfile::UnusableKeyFile,
+    ] {
+        assert_ne!(
+            profile_start(&Ok(stored), None, Some(&there)),
+            ProfileStart::DatabaseAlone
+        );
+    }
 }
 
 #[test]
-fn any_other_error_at_the_start_is_the_generic_state() {
+fn a_folder_where_a_creation_is_refused_for_another_cause_is_not_offered_one() {
+    let nothing = Ok(StoredProfile::Nothing);
+    let target = Err(ProfileError::TargetRefused(TargetRefused));
     assert_eq!(
-        profile_start(&Err(ProfileError::RecordMissing), None),
-        ProfileStart::Unclassified
+        profile_start(&nothing, None, Some(&target)),
+        ProfileStart::TargetRefused
     );
+    let other = Err(ProfileError::RecordMissing);
+    for new in [Some(&other), None] {
+        assert_eq!(
+            profile_start(&nothing, None, new),
+            ProfileStart::Unclassified
+        );
+    }
+}
+
+#[test]
+fn a_folder_with_a_profile_is_taken() {
+    let unreadable = Err(ProfileError::RecordMissing);
+    // A hint that cannot be read names no level: nothing is made up.
+    for hint in [None, Some(&unreadable)] {
+        assert_eq!(
+            profile_start(&Ok(StoredProfile::Profile), hint, None),
+            ProfileStart::ProfileExists { tier: None }
+        );
+    }
+}
+
+#[test]
+fn a_key_file_alone_and_one_that_cannot_be_used_are_told_apart() {
+    for (stored, start) in [
+        (
+            StoredProfile::KeyFileWithoutDatabase,
+            ProfileStart::KeyFileAlone,
+        ),
+        (
+            StoredProfile::UnusableKeyFile,
+            ProfileStart::UnusableKeyFile,
+        ),
+    ] {
+        assert_eq!(profile_start(&Ok(stored), None, None), start);
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_the_generic_state() {
+    for error in [ProfileError::RecordMissing, ProfileError::AlreadyOpen] {
+        assert_eq!(
+            profile_start(&Err(error), None, None),
+            ProfileStart::Unclassified
+        );
+    }
+}
+
+#[test]
+fn each_end_of_the_deletion_of_what_was_left_has_its_own_answer() {
     assert_eq!(
-        profile_start(&Err(ProfileError::AlreadyOpen), None),
-        ProfileStart::Unclassified
+        after_the_remains(&Ok(Some(ProfileRemoved::Complete))),
+        Ok(())
     );
+    assert_eq!(after_the_remains(&Ok(None)), Err(RemainsFault::NotAlone));
+    for (removed, end) in [
+        (
+            Ok(Some(ProfileRemoved::T1ItemKept)),
+            RemainsEnd::Left(LeftBehind::KeyStoreEntry),
+        ),
+        (
+            Ok(Some(ProfileRemoved::LocatorKept)),
+            RemainsEnd::Left(LeftBehind::KeyStoreNote),
+        ),
+        (
+            Ok(Some(ProfileRemoved::UnusableT1LocatorKept)),
+            RemainsEnd::Left(LeftBehind::DamagedNote),
+        ),
+        (Err(ProfileError::AlreadyOpen), RemainsEnd::OpenElsewhere),
+        (Err(ProfileError::RecordMissing), RemainsEnd::NotFinished),
+        (
+            Err(ProfileError::IncompleteCreation),
+            RemainsEnd::NotFinished,
+        ),
+    ] {
+        assert_eq!(
+            after_the_remains(&removed),
+            Err(RemainsFault::Ended(end)),
+            "{removed:?}"
+        );
+    }
 }
 
 #[test]

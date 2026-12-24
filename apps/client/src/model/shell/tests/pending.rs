@@ -177,6 +177,97 @@ fn a_message_sent_before_the_first_page_hides_no_message_of_that_page() {
     assert_eq!(drawn(&shell), ["ok"]);
 }
 
+/// The own message at `place` that a page brings while its send runs, already
+/// not delivered.
+fn being_sent(place: u64, text: &str) -> Line {
+    Line {
+        sending: true,
+        ..own_line(place, text, told(2, Delivery::NotDelivered(None)))
+    }
+}
+
+#[test]
+fn a_send_before_the_first_page_shows_its_message_once_and_offers_no_second_send() {
+    let mut shell = listed();
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    let ticket = ticket_of(&moved(&mut shell, submit("ok")));
+    // The page holds an older "ok" that failed, and the message of the send.
+    let older = own_line(0, "ok", told(1, Delivery::NotDelivered(None)));
+    moved(&mut shell, page(vec![older.clone(), being_sent(1, "ok")]));
+    assert_eq!(shown(&shell), [("ok".to_owned(), None)]);
+    assert_eq!(drawn(&shell), ["ok"]);
+    let places = |shell: &Shell| -> Vec<(u64, bool)> {
+        shell
+            .drawn(conversation(shell))
+            .iter()
+            .map(|drawn| (drawn.line.at.value(), !drawn.retrying))
+            .collect()
+    };
+    assert_eq!(places(&shell), [(0, false)]);
+    for place in [0, 1] {
+        let press = ShellEvent::User(UserEvent::RetryPressed(row(place)));
+        assert_eq!(refused(&mut shell, press), Refusal::Busy);
+    }
+    // The answer says which message it is, and that the send failed: both
+    // offer their own.
+    let failed = own_line(1, "ok", told(3, Delivery::NotDelivered(None)));
+    let mut outcome = sent_at(1, "ok");
+    outcome.slice = slice(vec![older, failed]);
+    moved(&mut shell, answer("ok", ticket, Ok(outcome)));
+    assert_eq!(shown(&shell), []);
+    assert_eq!(places(&shell), [(0, true), (1, true)]);
+}
+
+#[test]
+fn a_send_that_ends_with_a_refusal_hides_no_message_after_it() {
+    let mut shell = listed();
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    let first = ticket_of(&moved(&mut shell, submit("uno")));
+    moved(&mut shell, submit("dos"));
+    moved(&mut shell, page(vec![being_sent(0, "uno")]));
+    assert_eq!(drawn(&shell), Vec::<String>::new());
+    // Nobody knows whether it went out. Its message is there, and "dos" runs.
+    moved(&mut shell, answer("uno", first, Err(SendFault::NotSaved)));
+    assert_eq!(drawn(&shell), ["uno"]);
+}
+
+#[test]
+fn a_stored_send_whose_page_was_not_read_leaves_its_message_drawn_beside_the_next_send() {
+    let mut shell = listed();
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    let first = ticket_of(&moved(&mut shell, submit("uno")));
+    moved(&mut shell, submit("dos"));
+    moved(&mut shell, page(vec![being_sent(0, "uno")]));
+    assert_eq!(drawn(&shell), Vec::<String>::new());
+    // "uno" is stored, but the page after it could not be read.
+    let mut outcome = sent_at(0, "uno");
+    outcome.slice = slice(Vec::new());
+    moved(&mut shell, answer("uno", first, Ok(outcome)));
+    assert_eq!(shown(&shell), [("dos".to_owned(), None)]);
+    assert_eq!(drawn(&shell), ["uno"]);
+}
+
+#[test]
+fn a_send_refused_on_a_removed_device_is_not_offered_again() {
+    for (fault, offered) in [
+        (SendFault::DeviceRemoved, false),
+        // The control: a refusal that a new try can end.
+        (SendFault::NotSent, true),
+    ] {
+        let mut shell = with_ada();
+        let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+        moved(&mut shell, answer("hola", ticket, Err(fault)));
+        // Nothing went out, so a lock says that a text is lost and no more.
+        assert!(shell.holds_a_draft() && !shell.waits_for_a_send());
+        let press = ShellEvent::User(UserEvent::RetryPendingPressed(ticket));
+        if offered {
+            moved(&mut shell, press);
+        } else {
+            assert_eq!(refused(&mut shell, press), Refusal::Unexpected);
+        }
+    }
+}
+
 #[test]
 fn the_first_message_of_an_empty_chat_is_drawn_once() {
     let mut shell = chatting(listed(), 1, slice(Vec::new()));

@@ -43,6 +43,7 @@ pub mod requests;
 pub mod security;
 pub mod shell;
 pub mod shown;
+pub mod signin_nodes;
 pub mod spoken;
 pub mod start;
 pub mod username;
@@ -74,6 +75,7 @@ pub fn all_keys() -> impl Iterator<Item = &'static KeyInfo> {
         .chain(requests::GROUPS)
         .chain(security::GROUPS)
         .chain(password::GROUPS)
+        .chain(signin_nodes::GROUPS)
         .flat_map(|group| group.iter())
 }
 

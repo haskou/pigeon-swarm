@@ -22,6 +22,7 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 
+use super::deletion::RemainsFault;
 use super::notices::{NotRead, NoticesBackend, OwnChange, Unread};
 use super::pasted_seed::PastedCopy;
 use crate::secret::SecretText;
@@ -32,7 +33,7 @@ pub mod seed;
 
 pub use node::{
     AccountNode, CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NoNodes, NodeAddress, NodeBackend,
-    NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
+    NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
 pub use restore::{
     FindFault, GroupPlaces, LeftBehind, Lookup, RemovedBecause, RestoreEnd, RestoreFailure,
@@ -185,6 +186,16 @@ pub enum ProfileStart {
         // password.
         tier: Option<Tier>,
     },
+    /// The folder holds the key file of an account and no database: a deletion
+    /// that stopped, or a database that was moved away. The two cannot be told
+    /// apart.
+    KeyFileAlone,
+    /// The folder holds a database beside a key file that this version cannot
+    /// use. Another version may open it.
+    UnusableKeyFile,
+    /// The folder holds a database and no key file. No password opens it, and no
+    /// account can be made beside it.
+    DatabaseAlone,
     /// This build makes no account on this operating system.
     TargetRefused,
     /// The folder is not there.
@@ -443,6 +454,9 @@ pub enum Leftover {
 pub enum SessionFault {
     /// The key store of the system cannot answer now.
     KeyStoreTemporary,
+    /// The backend holds no password any more: the same try cannot succeed, and
+    /// only an unlock says what the account is.
+    PasswordGone,
     /// Anything else, an account whose number cannot be read, and a worker
     /// that ended.
     Unclassified,
@@ -611,7 +625,8 @@ pub enum UnlockFault {
 /// [`PortFuture`] has started its work when it returns: the order of the calls
 /// is the order of the work.
 pub trait FirstRunBackend: NodeBackend + NoticesBackend {
-    /// What the profile folder holds.
+    /// What the profile folder holds. Every node check asked before it ends with
+    /// [`NodeRefusal::Unreachable`]: the flow starts again.
     fn profile_start(&self) -> PortFuture<ProfileStart>;
 
     /// Checks that a profile can be made under `password`, before any seed is
@@ -676,6 +691,15 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     /// # Errors
     /// [`Leftover`]: what the folder holds after the call.
     fn remove_unfinished(&self) -> PortFuture<Result<(), Leftover>>;
+
+    /// Deletes the key file that is alone in the folder, and what belongs to it.
+    /// The person was asked first: nothing can be undone, and no password is
+    /// asked. A database is never deleted, also one that came back since the
+    /// question: with one there nothing goes, or everything but the database.
+    ///
+    /// # Errors
+    /// [`RemainsFault`]. None of its values says that nothing was deleted.
+    fn delete_remains(&self) -> PortFuture<Result<(), RemainsFault>>;
 
     /// Opens the account that was published or restored, for the calls of the
     /// last step, and answers with its account number. The kept password is
@@ -743,7 +767,8 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     fn open_to_read(&self) -> PortFuture<Result<(), OpenAppFault>>;
 
     /// Closes the account that [`FirstRunBackend::unlock`] opened, and frees
-    /// the lock of the profile. A backend that holds none does nothing.
+    /// the lock of the profile. A backend that holds none does nothing. Every
+    /// node check asked before it ends with [`NodeRefusal::Unreachable`].
     fn close_unlocked(&self) -> PortFuture<()>;
 
     /// Whether [`FirstRunBackend::read_seed`] tries to clear a pasted copy of

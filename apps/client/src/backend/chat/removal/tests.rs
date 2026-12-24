@@ -146,7 +146,6 @@ fn card_of(byte: u8) -> ContactCard {
 pub(in crate::backend::chat) fn hold(session: &mut ChatSession<Idle>, contact: u8) {
     let key = key(contact);
     session.accounts.hold(key, account(contact));
-    session.by_card.insert(key);
     session.fetched.insert(key);
     session.due.mark(account(contact));
     let waits = Seen::State {
@@ -165,9 +164,7 @@ fn a_deleted_contact_leaves_no_trace_in_memory_and_the_others_stay() {
     session.last_card = Some(card_of(1));
     forget(&mut session, key(1));
     assert_eq!(session.accounts.listed(), [(key(2), account(2))]);
-    for held in [&session.by_card, &session.fetched] {
-        assert_eq!(held.iter().collect::<Vec<_>>(), [&key(2)]);
-    }
+    assert_eq!(session.fetched.iter().collect::<Vec<_>>(), [&key(2)]);
     assert_eq!(session.follow.all(), [(key(2), row(2))]);
     assert!(session.last_card.is_none());
     // The library makes its account ids, so these are other keys.

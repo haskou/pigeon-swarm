@@ -5,11 +5,16 @@
 //! The page reuses the node form of the first run ([`NodeForm`]): the node is
 //! typed as a name and port, or pasted as a long address, reached, shown with
 //! the id its handshake proved, and saved only when the person chooses it. The
-//! one difference is the node that answers for the saved name with another id
+//! first difference is the node that answers for the saved name with another id
 //! than the one that was saved: it is shown beside the saved one, and the
 //! person may use it only after saying that the owner told them the id
 //! changed. The node that is then saved is the one that was shown, never
 //! whatever answers next.
+//!
+//! The other difference is the list of the other nodes that the settings file
+//! names. Each can be removed, after a question, while the node of the account
+//! is known. That one cannot be removed, whatever the file says. A node that is
+//! off the list is no longer asked at the next start.
 //!
 //! The entry node is the one the encrypted profile of the account keeps: the
 //! chat runtime reads it. A save writes the settings file and then the account,
@@ -18,12 +23,18 @@
 //! [`ReachedNode`] of the backend names. What the page learns of the saved node
 //! also goes to the banner that says another node answered ([`super::OwnNode`]).
 
+mod removal;
+
+pub use removal::{RemovalPress, RemoveNode};
+pub(super) use removal::{press as press_removal, removed};
+
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::model::first_run::node::FormWork;
 use crate::model::first_run::{self, NodeForm, NodeFormEvent, NodePhase};
 use crate::model::node_copy::NodeBox;
+use crate::model::settings::MAX_NODE_ADDRESSES;
 use crate::port::first_run::{
-    DifferentNode, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
+    DifferentNode, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
 
 /// What the Nodes page shows.
@@ -31,15 +42,59 @@ use crate::port::first_run::{
 pub struct NodesPage {
     /// The entry node of the account.
     pub entry: Entry,
+    /// The nodes the settings file lists, in its order, the one of the account
+    /// among them when it does. Empty until the node of the account was read.
+    pub listed: Vec<SavedNode>,
     /// The form to use another node, when it is open over the list.
     pub change: Option<NodeForm>,
     /// The operation whose answer the form waits for.
     pub form_op: Option<Op>,
-    /// A node was saved from the form: the list says so.
-    pub saved: bool,
-    /// The question that asks whether to use the node that answered with
-    /// another id.
-    pub dialog: Option<UseNew>,
+    /// What the last change came to: the list says so.
+    pub news: News,
+    /// The question over the page.
+    pub dialog: Option<Box<Question>>,
+}
+
+/// What the page says over the list, until the next question or form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// Nothing.
+    None,
+    /// A node was saved as the entry node.
+    Saved,
+    /// This node was removed.
+    Removed(SavedNode),
+    /// The node was not removed, and the list is as it was.
+    NotRemoved(NotRemoved),
+}
+
+/// A question over the page. One is open at a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Question {
+    /// "Use the new node?".
+    UseNew(UseNew),
+    /// "Remove this node?".
+    Remove(RemoveNode),
+}
+
+/// The place of a node in the list of the other saved nodes: as many as the
+/// settings file can list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodePlace {
+    /// The first row.
+    First,
+    /// The second row.
+    Second,
+    /// The third row.
+    Third,
+    /// The fourth row.
+    Fourth,
+}
+
+impl NodePlace {
+    /// Every place, from the first row.
+    pub const ALL: [Self; MAX_NODE_ADDRESSES] =
+        [Self::First, Self::Second, Self::Third, Self::Fourth];
 }
 
 /// The entry node of the account.
@@ -92,10 +147,46 @@ impl NodesPage {
     pub const fn closed() -> Self {
         Self {
             entry: Entry::NoNode,
+            listed: Vec::new(),
             change: None,
             form_op: None,
-            saved: false,
+            news: News::None,
             dialog: None,
+        }
+    }
+
+    /// The other saved nodes, each at its place: those the settings file lists
+    /// but the one with the whole address, id included, of the node of the
+    /// account. While that node is not known, all of them.
+    pub fn others(&self) -> impl Iterator<Item = (NodePlace, &SavedNode)> {
+        let own = self.own();
+        NodePlace::ALL.into_iter().zip(
+            self.listed
+                .iter()
+                .filter(move |node| own.is_none_or(|own| own.address() != node.address())),
+        )
+    }
+
+    /// Whether the page offers a removal: only while the node of the account is
+    /// known and the file lists another one.
+    #[must_use]
+    pub fn can_remove(&self) -> bool {
+        self.own().is_some() && self.others().next().is_some()
+    }
+
+    /// The node of the account, when it is known.
+    const fn own(&self) -> Option<&SavedNode> {
+        match &self.entry {
+            Entry::Saved { node, .. } => Some(node),
+            Entry::Reading(_) | Entry::NoNode | Entry::Unreadable(_) => None,
+        }
+    }
+
+    /// The question about the new node, when it is open.
+    fn use_new(&self) -> Option<&UseNew> {
+        match self.dialog.as_deref() {
+            Some(Question::UseNew(open)) => Some(open),
+            Some(Question::Remove(_)) | None => None,
         }
     }
 
@@ -106,8 +197,8 @@ impl NodesPage {
             NodeBox::Reached => self.change.as_ref().and_then(NodeForm::id_to_compare),
             NodeBox::Saved => self.two_ids().map(|(saved, _)| saved),
             NodeBox::Answered => self.two_ids().map(|(_, answered)| answered),
-            NodeBox::QuestionSaved => self.dialog.as_ref().map(|open| open.different.named()),
-            NodeBox::QuestionNew => self.dialog.as_ref().map(|open| open.different.answered()),
+            NodeBox::QuestionSaved => self.use_new().map(|open| open.different.named()),
+            NodeBox::QuestionNew => self.use_new().map(|open| open.different.answered()),
         }
     }
 
@@ -131,9 +222,10 @@ impl NodesPage {
     const fn opening(op: Op) -> Self {
         Self {
             entry: Entry::Reading(op),
+            listed: Vec::new(),
             change: None,
             form_op: None,
-            saved: false,
+            news: News::None,
             dialog: None,
         }
     }
@@ -148,13 +240,19 @@ pub(super) fn open(shell: &Shell) -> (Shell, ShellEffect) {
 }
 
 /// The answer of `kept_node` of the operation `op`: the entry node, and the
-/// first ask of it.
-pub(super) fn read(shell: &Shell, op: Op, answer: Result<Option<SavedNode>, NodeRefusal>) -> Step {
+/// first ask of it. `listed` are the nodes the settings file names.
+pub(super) fn read(
+    shell: &Shell,
+    op: Op,
+    answer: Result<Option<SavedNode>, NodeRefusal>,
+    listed: Option<Vec<SavedNode>>,
+) -> Step {
     require_page(shell)?;
     if shell.nodes.entry != Entry::Reading(op) {
         return Err(Refusal::Unexpected);
     }
     let mut next = shell.clone();
+    next.now_listed(listed);
     let effect = match answer {
         Ok(Some(node)) => {
             let probe = next.take_op();
@@ -216,7 +314,7 @@ pub(super) fn change(shell: &Shell) -> Step {
     }
     let mut next = shell.clone();
     next.nodes.change = Some(NodeForm::empty());
-    next.nodes.saved = false;
+    next.nodes.news = News::None;
     Ok((next, ShellEffect::None))
 }
 
@@ -252,13 +350,22 @@ pub(super) fn reached(shell: &Shell, op: Op, answer: Result<ReachedNode, NodeRef
     on_form(shell, NodeFormEvent::Reached(answer))
 }
 
-/// The answer of `save_node` of the operation `op` for the form.
-pub(super) fn saved(shell: &Shell, op: Op, answer: Result<(), NodeRefusal>) -> Step {
-    if shell.nodes.dialog.is_some() {
-        return dialog_saved(shell, op, answer);
-    }
-    require_op(shell, op)?;
-    on_form(shell, NodeFormEvent::Saved(answer))
+/// The answer of `save_node` of the operation `op` for the form. `listed` are
+/// the nodes the settings file names after it.
+pub(super) fn saved(
+    shell: &Shell,
+    op: Op,
+    answer: Result<(), NodeRefusal>,
+    listed: Option<Vec<SavedNode>>,
+) -> Step {
+    let (mut next, effect) = if shell.nodes.use_new().is_some() {
+        dialog_saved(shell, op, answer)?
+    } else {
+        require_op(shell, op)?;
+        on_form(shell, NodeFormEvent::Saved(answer))?
+    };
+    next.now_listed(listed);
+    Ok((next, effect))
 }
 
 /// One event of the form, and the effect it asks for.
@@ -319,12 +426,12 @@ pub(super) fn ask_new(shell: &Shell) -> Step {
         return Err(Refusal::Unexpected);
     }
     let mut next = shell.clone();
-    next.nodes.dialog = Some(UseNew {
+    next.nodes.dialog = Some(Box::new(Question::UseNew(UseNew {
         different: different.clone(),
         saving: None,
         problem: None,
-    });
-    next.nodes.saved = false;
+    })));
+    next.nodes.news = News::None;
     Ok((next, ShellEffect::None))
 }
 
@@ -354,10 +461,11 @@ pub(super) fn confirm_new(shell: &Shell, ticked: bool) -> Step {
     let node = dialog.different.answered_node().clone();
     let mut next = shell.clone();
     let op = next.take_op();
-    if let Some(open) = next.nodes.dialog.as_mut() {
-        open.saving = Some(op);
-        open.problem = None;
-    }
+    next.nodes.dialog = Some(Box::new(Question::UseNew(UseNew {
+        saving: Some(op),
+        problem: None,
+        ..dialog.clone()
+    })));
     Ok((next, ShellEffect::SaveNode { op, node }))
 }
 
@@ -374,10 +482,11 @@ fn dialog_saved(shell: &Shell, op: Op, answer: Result<(), NodeRefusal>) -> Step 
             next.now_saved(dialog.different.answered_node());
         }
         Err(refusal) => {
-            if let Some(open) = next.nodes.dialog.as_mut() {
-                open.saving = None;
-                open.problem = Some(refusal);
-            }
+            next.nodes.dialog = Some(Box::new(Question::UseNew(UseNew {
+                saving: None,
+                problem: Some(refusal),
+                ..dialog.clone()
+            })));
         }
     }
     Ok((next, ShellEffect::None))
@@ -387,12 +496,20 @@ impl Shell {
     /// `node` was saved as the entry node: the list shows it and says so, and
     /// no banner is left about the node before it.
     fn now_saved(&mut self, node: &ReachedNode) {
-        self.nodes.saved = true;
+        self.nodes.news = News::Saved;
         self.nodes.entry = Entry::Saved {
             node: saved_of(node),
             check: Check::Answered,
         };
         self.own_node.saved(node.address());
+    }
+
+    /// The settings file lists `listed` now. A file that could not be read
+    /// (`None`) says nothing: the page keeps the list it has.
+    fn now_listed(&mut self, listed: Option<Vec<SavedNode>>) {
+        if let Some(listed) = listed {
+            self.nodes.listed = listed;
+        }
     }
 }
 
@@ -405,10 +522,10 @@ fn saved_of(node: &ReachedNode) -> SavedNode {
     )
 }
 
-/// The question, when it is open.
+/// The question about the new node, when it is open.
 fn open_dialog(shell: &Shell) -> Result<&UseNew, Refusal> {
     require_page(shell)?;
-    shell.nodes.dialog.as_ref().ok_or(Refusal::Unexpected)
+    shell.nodes.use_new().ok_or(Refusal::Unexpected)
 }
 
 /// Whether the Nodes page is the page of the settings that is open.

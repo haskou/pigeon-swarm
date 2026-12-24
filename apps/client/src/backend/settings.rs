@@ -12,11 +12,13 @@
 //! (`super::sdk_first_run::node`).
 //!
 //! The file is read and rewritten only through the two functions of
-//! `pigeon-platform` ([`load`], [`save_language`], [`save_node_addresses`]);
-//! the client names no file call itself.
+//! `pigeon-platform` ([`load`], and `rewrite` for [`save_language`],
+//! [`save_node_addresses`] and [`remove_node_address`]); the client names no
+//! file call itself.
 
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -36,7 +38,8 @@ use pigeon_sdk::own_recheck::{
 use pigeon_sdk::{MIN_RETENTION_ROWS, RecheckSettings, UnlockBudget};
 
 use crate::model::settings::{
-    ConfigError, Language, Limits, Range, Settings, with_language, with_node_addresses,
+    ConfigError, Language, Limits, NodeListError, Range, Settings, with_language,
+    with_node_addresses,
 };
 
 /// Why the settings of a profile could not be loaded.
@@ -57,12 +60,37 @@ pub enum SaveError {
     /// have stopped a load of the same file.
     #[error(transparent)]
     Current(#[from] LoadError),
+    /// The file already lists the most nodes it can, and none is dropped to
+    /// make room for one more.
+    #[error("the settings file already lists the most nodes")]
+    FullList,
+    /// The new list of nodes breaks another rule of the settings.
+    #[error("the new list of nodes breaks a rule")]
+    NewList(#[source] ConfigError),
     /// The new file would be longer than the limit.
     #[error("the new settings file would be too long")]
     TooLarge,
     /// The new file could not be written.
     #[error("the settings file cannot be written")]
     Write(#[source] io::Error),
+}
+
+/// Held from the read of the current file to the end of the write, by every
+/// writer of this program: the language page and the nodes are saved on
+/// different threads, and a writer that read the file before the other one
+/// wrote it would lose that change. No other program writes the file: the lock
+/// of the profile stops a second instance at its start.
+static WRITER: Mutex<()> = Mutex::new(());
+
+/// Replaces the settings file of `profile_dir` with the bytes that `compose`
+/// makes of the current ones, one writer at a time. The one write of the file.
+fn rewrite<E>(
+    profile_dir: &Path,
+    compose: impl FnOnce(Option<&[u8]>) -> Result<Vec<u8>, E>,
+) -> Result<(), SettingsUpdateError<E>> {
+    // The lock guards no value, so one that a panic left is as good.
+    let _one_at_a_time = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    update_settings_file(profile_dir, compose)
 }
 
 /// Loads the settings of the profile folder: every default when there is no
@@ -85,13 +113,18 @@ pub fn load(profile_dir: &Path) -> Result<Settings, LoadError> {
 /// # Errors
 ///
 /// [`SaveError`]: the platform refused the folder or the current file, the
-/// current file breaks a rule of the settings, or the write failed. The file
-/// is unchanged then.
+/// current file breaks a rule of the settings, or the write failed. The file is
+/// unchanged then, but for one case: when only the last sync failed, the new
+/// file can be in place.
 pub fn save_language(profile_dir: &Path, language: Language) -> Result<(), SaveError> {
-    update_settings_file(profile_dir, |current| {
+    rewrite(profile_dir, |current| {
         with_language(current, language, &LIMITS, node_address_ok)
     })
-    .map_err(save_error)
+    .map_err(|error| {
+        save_error(error, |broken| {
+            SaveError::Current(LoadError::Invalid(broken))
+        })
+    })
 }
 
 /// Puts `node` first in the list of node addresses of the settings file of the
@@ -107,15 +140,42 @@ pub fn save_language(profile_dir: &Path, language: Language) -> Result<(), SaveE
 ///
 /// [`SaveError`]: the platform refused the folder or the current file, the
 /// current file breaks a rule of the settings, the list would have more than
-/// the most addresses (none is dropped to make room), the file would be longer
-/// than the limit, or the write failed. The file is unchanged then.
+/// the most addresses ([`SaveError::FullList`]: none is dropped to make room),
+/// the file would be longer than the limit, or the write failed. The file is
+/// unchanged then, but for one case: when only the last sync failed, the new
+/// file can be in place.
 pub fn save_node_addresses(profile_dir: &Path, node: &KnownNode) -> Result<(), SaveError> {
-    update_settings_file(profile_dir, |current| {
-        with_node_addresses(current, &LIMITS, node_address_ok, |listed| {
-            entry_first(listed, node)
-        })
+    change_nodes(profile_dir, |listed| entry_first(listed, node))
+}
+
+/// Takes `node`, its whole address with the id, off the list of node addresses
+/// of the settings file of the profile folder. Every other address and every
+/// other value is kept. The list keeps at least one address: `account`, the
+/// node of the account, takes the place of the last one that goes.
+///
+/// The caller has checked that `node` is not `account`.
+///
+/// # Errors
+///
+/// [`SaveError`], as [`save_node_addresses`] for the file and its folder. The
+/// file is unchanged then, but for the same one case.
+pub fn remove_node_address(
+    profile_dir: &Path,
+    node: &KnownNode,
+    account: &KnownNode,
+) -> Result<(), SaveError> {
+    change_nodes(profile_dir, |listed| without(listed, node, account))
+}
+
+/// Writes the list of node addresses that `change` makes of the listed ones.
+fn change_nodes(
+    profile_dir: &Path,
+    change: impl FnOnce(&[String]) -> Vec<String>,
+) -> Result<(), SaveError> {
+    rewrite(profile_dir, |current| {
+        with_node_addresses(current, &LIMITS, node_address_ok, change)
     })
-    .map_err(save_error)
+    .map_err(|error| save_error(error, node_list_error))
 }
 
 /// The listed addresses with `node` first, and no other address of the name
@@ -129,11 +189,35 @@ fn entry_first(listed: &[String], node: &KnownNode) -> Vec<String> {
         .collect()
 }
 
-/// The error of a save for the error of the platform update.
-fn save_error(error: SettingsUpdateError<ConfigError>) -> SaveError {
+/// The listed addresses but the one of `node`, or `account` alone when no other
+/// is left.
+fn without(listed: &[String], node: &KnownNode, account: &KnownNode) -> Vec<String> {
+    let mut left: Vec<String> = listed
+        .iter()
+        .filter(|text| !KnownNode::parse(text).is_ok_and(|known| known.address() == node.address()))
+        .cloned()
+        .collect();
+    if left.is_empty() {
+        left.push(account.address());
+    }
+    left
+}
+
+/// The error of a save for a list of nodes that was not changed.
+const fn node_list_error(error: NodeListError) -> SaveError {
+    match error {
+        NodeListError::Current(error) => SaveError::Current(LoadError::Invalid(error)),
+        NodeListError::New(ConfigError::TooManyAddresses { .. }) => SaveError::FullList,
+        NodeListError::New(error) => SaveError::NewList(error),
+    }
+}
+
+/// The error of a save for the error of the platform update; `refused` names
+/// the one for new bytes that were not made.
+fn save_error<E>(error: SettingsUpdateError<E>, refused: impl FnOnce(E) -> SaveError) -> SaveError {
     match error {
         SettingsUpdateError::File(error) => SaveError::Current(LoadError::File(error)),
-        SettingsUpdateError::Compose(error) => SaveError::Current(LoadError::Invalid(error)),
+        SettingsUpdateError::Compose(error) => refused(error),
         SettingsUpdateError::TooLarge => SaveError::TooLarge,
         SettingsUpdateError::Write(error) => SaveError::Write(error),
     }

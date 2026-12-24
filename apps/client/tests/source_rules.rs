@@ -265,8 +265,9 @@ const ALLOWED_EVENTS: [&str; 6] = [
 /// is heard.
 const KEY_DOWN_FILE: &str = "components/dialog.rs";
 
-/// The one file that may set `onvisible`: the end mark of a conversation, an
-/// empty element that reads one yes or no from the event.
+/// The one file that may set `onvisible`: the end mark of a conversation and
+/// the empty mark of its message field, two empty elements that each read one
+/// yes or no from the event.
 const VISIBLE_FILE: &str = "components/end_mark.rs";
 
 /// The kinds of event that one file may listen for, and that file.
@@ -1225,6 +1226,9 @@ fn the_webview_block_bans_every_switch_the_client_must_not_flip() {
         "dioxus_desktop::use_asset_handler",
         "dioxus_desktop::use_wry_event_handler",
         "dioxus_desktop::tao::window::Window::set_content_protection",
+        "dioxus_desktop::Config::with_exits_when_last_window_closes",
+        "dioxus_desktop::Config::with_close_behaviour",
+        "dioxus_desktop::DesktopService::set_close_behavior",
     ] {
         assert!(bans.iter().any(|ban| ban == path), "{path} is not banned");
     }
@@ -1434,7 +1438,8 @@ fn the_form_and_read_bans_hold_every_accessor() {
     // `Debug` and `PartialEq` of a form event build or compare the typed text and cannot be
     // banned by path: only the readers of `forms.rs` and the handlers name `FormData`, and no
     // file formats or compares one. The shell has the same three files: its root hands the
-    // form to its handlers, which read it through its `forms.rs`.
+    // form to its handlers, which read it through its `forms.rs`. The root of a removed device
+    // has one form, with a password, and reads it through the `forms.rs` of the first run.
     let sources = sources();
     let found = offenders(&sources, |source| {
         has_word(&source.code, "FormData")
@@ -1443,6 +1448,7 @@ fn the_form_and_read_bans_hold_every_accessor() {
                 "screens/first_run.rs"
                     | "screens/first_run/handlers.rs"
                     | "screens/first_run/forms.rs"
+                    | "screens/removed.rs"
                     | "screens/shell.rs"
                     | "screens/shell/handlers.rs"
                     | "screens/shell/forms.rs"

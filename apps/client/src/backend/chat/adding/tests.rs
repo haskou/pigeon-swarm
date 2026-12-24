@@ -19,15 +19,18 @@ use tokio::sync::oneshot;
 use tokio::task::{LocalSet, yield_now};
 use tokio::time::Instant;
 
-use super::{AddCalls, Asked, asked_of, card_of_text, holders, run};
+use super::{AddCalls, AddFailed, Asked, asked_of, card_of_text, holders, run};
 use crate::backend::chat::calls::{Confirm, confirm_in_turn};
+use crate::backend::chat::list::Listed;
 use crate::backend::chat::removal::tests::{Idle, hold};
 use crate::backend::chat::session::{ChatSession, Shared, SharedState};
 use crate::backend::chat::thread::{shut_down, spawn_answering};
 use crate::backend::chat::timing::CONFIRM_WAIT_START;
 use crate::backend::settings::LibrarySettings;
-use crate::port::chat::{AddFault, Added, ChatEvent, PasteFault, SearchText};
-use crate::port::doubles::chat::{added, key};
+use crate::port::chat::{
+    AddAnswer, AddFault, Added, ChatEvent, ContactLine, PasteFault, SearchText,
+};
+use crate::port::doubles::chat::{added, by_username, key};
 
 /// A card of the account `[1; 32]` naming one node, as its text form.
 pub(in crate::backend::chat) const CARD_TEXT: &str = "PIGEON://CARD/080G2081040G2081040G2081040G2081040G2081040G2081040G20806420M0000430Z8D50CK0090804920081040G2081040G2081040G2081040G2081040G2081040G2081";
@@ -109,9 +112,11 @@ struct Calls {
     /// The calls, in the order they came.
     came: Rc<RefCell<Vec<&'static str>>>,
     /// What the add of the library came to.
-    store: Result<(), AddFault>,
+    store: Result<(), AddFailed>,
     /// What the local reads gave.
     read: Result<Added, AddFault>,
+    /// What the stored list says after the library failed.
+    look: Listed<ContactLine>,
     /// What the confirm came to; `None` for a node that never answers.
     confirm: Option<Confirm>,
 }
@@ -133,7 +138,7 @@ impl Calls {
 impl AddCalls for Calls {
     type Stored = ();
 
-    async fn store(&self) -> Result<(), AddFault> {
+    async fn store(&self) -> Result<(), AddFailed> {
         self.came("store", true);
         self.store
     }
@@ -141,6 +146,11 @@ impl AddCalls for Calls {
     async fn read(&self, (): &()) -> Result<Added, AddFault> {
         self.came("read", true);
         self.read.clone()
+    }
+
+    async fn look(&self) -> Listed<ContactLine> {
+        self.came("look", true);
+        self.look.clone()
     }
 
     async fn confirm(&self) -> Confirm {
@@ -172,7 +182,7 @@ fn on_runtime(test: impl AsyncFnOnce(SharedState<Idle>, UnboundedReceiver<ChatEv
 }
 
 /// The answer of an add.
-type Reply = oneshot::Receiver<Result<Added, AddFault>>;
+type Reply = oneshot::Receiver<Result<AddAnswer, AddFault>>;
 
 /// Starts an add as a command of the person, with the confirm `confirm`, and
 /// lets every task that is ready run: the answer and the calls that came.
@@ -186,6 +196,7 @@ async fn started(
         came: Rc::clone(&came),
         store: Ok(()),
         read: Ok(added(1, "Ada")),
+        look: Listed::No,
         confirm: Some(Confirm::Done),
     };
     change(&mut calls);
@@ -203,7 +214,7 @@ async fn started(
 fn an_add_answers_when_the_contact_is_stored_and_waits_for_no_confirm() {
     on_runtime(async |shared, mut events| {
         let (mut answer, came) = started(&shared, |calls| calls.confirm = None).await;
-        assert_eq!(answer.try_recv(), Ok(Ok(added(1, "Ada"))));
+        assert_eq!(answer.try_recv(), Ok(Ok(added(1, "Ada").into())));
         assert_eq!(*came.borrow(), ["store", "read", "confirm"]);
         // What follows the answer is no command of the person.
         assert!(!shared.borrow().commands.any_runs());
@@ -222,17 +233,21 @@ fn an_add_answers_when_the_contact_is_stored_and_waits_for_no_confirm() {
 #[test]
 fn what_the_confirm_finds_after_the_answer_is_recorded_and_told_once() {
     let whole = ["store", "read", "confirm", "fetch the name"];
-    for (outcome, calls, waits, by_card) in [
-        (Confirm::Done, &whole[..], false, true),
-        (Confirm::NoTarget, &whole[..], false, true),
+    for (outcome, calls, waits) in [
+        (Confirm::Done, &whole[..], false),
+        (Confirm::NoTarget, &whole[..], false),
         // The tick tries it again.
-        (Confirm::Failed, &whole[..], true, true),
+        (Confirm::Failed, &whole[..], true),
         // Another account answered: nothing is asked of the nodes again.
-        (Confirm::OtherAccount, &whole[..3], false, false),
+        (Confirm::OtherAccount, &whole[..3], false),
     ] {
         on_runtime(async |shared, mut events| {
             let (mut answer, came) = started(&shared, |calls| calls.confirm = Some(outcome)).await;
-            assert_eq!(answer.try_recv(), Ok(Ok(added(1, "Ada"))), "{outcome:?}");
+            assert_eq!(
+                answer.try_recv(),
+                Ok(Ok(added(1, "Ada").into())),
+                "{outcome:?}"
+            );
             assert_eq!(*came.borrow(), calls, "{outcome:?}");
             let told = events.try_recv().ok();
             assert_eq!(told, Some(ChatEvent::ContactsChanged), "{outcome:?}");
@@ -242,7 +257,6 @@ fn what_the_confirm_finds_after_the_answer_is_recorded_and_told_once() {
             let later = Instant::now() + CONFIRM_WAIT_START;
             let waiting = session.accounts.next_to_confirm(None, later).is_some();
             assert_eq!(waiting, waits, "{outcome:?}");
-            assert_eq!(session.by_card.contains(&key(1)), by_card, "{outcome:?}");
         });
     }
 }
@@ -250,7 +264,7 @@ fn what_the_confirm_finds_after_the_answer_is_recorded_and_told_once() {
 #[test]
 fn an_add_the_library_refused_asks_for_nothing_more_and_tells_nothing() {
     on_runtime(async |shared, mut events| {
-        let refused = Err(AddFault::Unreachable);
+        let refused = Err(AddFailed::NotStored(AddFault::Unreachable));
         let (mut answer, came) = started(&shared, |calls| calls.store = refused).await;
         assert_eq!(answer.try_recv(), Ok(Err(AddFault::Unreachable)));
         assert_eq!(*came.borrow(), ["store"]);
@@ -260,17 +274,68 @@ fn an_add_the_library_refused_asks_for_nothing_more_and_tells_nothing() {
 }
 
 #[test]
-fn a_stored_contact_whose_answer_cannot_be_read_is_confirmed_all_the_same() {
+fn a_store_error_after_the_account_was_kept_is_an_add_that_ended() {
+    let row = by_username(1, "Ada");
     on_runtime(async |shared, mut events| {
-        let unread = Err(AddFault::Unclassified);
-        let (mut answer, came) = started(&shared, |calls| calls.read = unread).await;
-        assert_eq!(answer.try_recv(), Ok(Err(AddFault::Unclassified)));
+        let (mut answer, came) = started(&shared, |calls| {
+            calls.store = Err(AddFailed::MayBeKept(AddFault::Store));
+            calls.look = Listed::Row(row.clone());
+        })
+        .await;
+        assert_eq!(answer.try_recv(), Ok(Ok(AddAnswer::Kept(row))));
         assert_eq!(
             *came.borrow(),
-            ["store", "read", "confirm", "fetch the name"]
+            ["store", "look", "confirm", "fetch the name"]
         );
         assert_eq!(events.try_recv().ok(), Some(ChatEvent::ContactsChanged));
     });
+}
+
+#[test]
+fn a_store_error_says_what_the_list_says_and_asks_for_nothing_more() {
+    for (look, told) in [
+        (Listed::No, AddFault::Store),
+        (Listed::NotKnown, AddFault::NotKnown),
+    ] {
+        on_runtime(async |shared, mut events| {
+            let (mut answer, came) = started(&shared, |calls| {
+                calls.store = Err(AddFailed::MayBeKept(AddFault::Store));
+                calls.look = look;
+            })
+            .await;
+            assert_eq!(answer.try_recv(), Ok(Err(told)));
+            assert_eq!(*came.borrow(), ["store", "look"], "{told:?}");
+            assert_eq!(events.try_recv().ok(), None, "{told:?}");
+        });
+    }
+}
+
+#[test]
+fn a_stored_contact_whose_answer_cannot_be_read_is_confirmed_all_the_same() {
+    let row = by_username(1, "Ada");
+    for (look, told) in [
+        (Listed::Row(row.clone()), Ok(AddAnswer::Kept(row))),
+        // The library said that it stored the contact, so no answer says that
+        // it was not added.
+        (Listed::No, Err(AddFault::NotKnown)),
+        (Listed::NotKnown, Err(AddFault::NotKnown)),
+    ] {
+        on_runtime(async |shared, mut events| {
+            let (mut answer, came) = started(&shared, |calls| {
+                calls.read = Err(AddFault::Unclassified);
+                calls.look = look;
+            })
+            .await;
+            assert_eq!(answer.try_recv(), Ok(told.clone()), "{told:?}");
+            assert_eq!(
+                *came.borrow(),
+                ["store", "read", "look", "confirm", "fetch the name"],
+                "{told:?}"
+            );
+            let event = events.try_recv().ok();
+            assert_eq!(event, Some(ChatEvent::ContactsChanged), "{told:?}");
+        });
+    }
 }
 
 #[test]

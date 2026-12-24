@@ -80,7 +80,11 @@ const TITLE_ID: &str = "dialog-title";
 /// - `about`: the id of the box in the body that says who the dialog is about.
 ///   The dialog is described by it: a title never holds a name.
 /// - `children`: the body, as paragraphs.
-/// - `actions`: the buttons of the foot.
+/// - `actions`: the buttons of the foot. A dialog without them has no foot: its
+///   safe action stands in its body.
+/// - `foot_start`: the buttons of the foot stand at its start.
+/// - `scrolls`: the body scrolls inside the dialog, so its head and its foot
+///   stay in sight in a small window.
 #[component]
 pub fn Dialog(
     title: Message,
@@ -90,7 +94,9 @@ pub fn Dialog(
     #[props(default)] focus_close: bool,
     #[props(default)] step: u8,
     #[props(default)] about: Option<&'static str>,
-    actions: Element,
+    #[props(default)] actions: Option<Element>,
+    #[props(default)] foot_start: bool,
+    #[props(default)] scrolls: bool,
     children: Element,
 ) -> Element {
     let close = texts().plain(controls::CLOSE);
@@ -123,7 +129,7 @@ pub fn Dialog(
                 "aria-hidden": "true",
             }
             section {
-                class: "dialog",
+                class: if scrolls { "dialog scrolls" } else { "dialog" },
                 role: "dialog",
                 "aria-modal": "true",
                 "aria-labelledby": TITLE_ID,
@@ -151,7 +157,9 @@ pub fn Dialog(
                     }
                 }
                 div { class: "dialog-body", {children} }
-                footer { class: "dialog-foot", {actions} }
+                if let Some(actions) = actions {
+                    footer { class: if foot_start { "dialog-foot at-start" } else { "dialog-foot" }, {actions} }
+                }
             }
         }
     }
@@ -341,6 +349,7 @@ pub fn Opener(
     #[props(default)] icon: Option<IconName>,
     #[props(default)] small: bool,
     #[props(default)] marker: Option<&'static str>,
+    #[props(default)] spoken: Option<Message>,
 ) -> Element {
     let back = use_return(Some(form));
     rsx! {
@@ -355,6 +364,7 @@ pub fn Opener(
                 icon,
                 small,
                 marker,
+                spoken: spoken.clone(),
                 autofocus: back.autofocus,
             }
         }

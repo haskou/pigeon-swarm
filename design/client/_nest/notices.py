@@ -9,7 +9,7 @@ from components import LOGO, todo
 from flows import body, code_box, shell as settings_shell
 from kit import F, IC, IMG, LINE, SP, T, X
 from msgreq_copy import FOLDER_COPY, NOTICES, NOTICES_REUSED, PASSWORD_MEMORY, PASSWORD_REUSED, REMOVED_DELETE, REMOVED_READ, REMOVED_REUSED, SAMPLE_SEEN
-from screens import (ALICE, DESK_H, DESK_W, ME, avatar, btn, chip, day, delivery, desktop, field, gate, mac_composer, mac_header, mac_history, mac_messages, mac_rows, message,
+from screens import (ALICE, DESK_H, DESK_W, ME, avatar, btn, chip, day, desktop, field, gate, mac_composer, mac_header, mac_history, mac_messages, mac_rows, message,
                      modal, note, rail, rows_of, scrim)
 
 ENGLISH, SPANISH = 0, 1
@@ -245,8 +245,8 @@ def read_chat(name, lang=ENGLISH, history=None, **kw):
 
 def never_sent(lang):
     """An own message that waited, or failed, when the device was removed: it promises no sending and has no "Try again"."""
-    mark = F("Delivery: not delivered", IC("alert", 14, "danger"), T(t("shell-chat-not-delivered", lang).replace("{ $name }", "Alice"), "label", "danger"), gap=8, cross="center")
-    return mac_messages(day("Today"), message("them", "Alice Martin", "17:52", "Are we still on for six?"), message("me", "Sam Rivera", "17:55", "Yes, six is good", delivery("delivered")),
+    mark = F("Delivery: not delivered", IC("alert", 14, "danger"), T(t("shell-chat-not-delivered", lang), "label", "danger"), gap=8, cross="center")
+    return mac_messages(day("Today"), message("them", "Alice Martin", "17:52", "Are we still on for six?"), message("me", "Sam Rivera", "17:55", "Yes, six is good"),
                         message("me", "Sam Rivera", "18:20", "I can bring the dessert", mark))
 
 
@@ -339,9 +339,10 @@ def not_finished(name, *kids, lang=ENGLISH):
     return delete_ended(name, "removed-delete-partial-title", *kids, lang=lang, leave="first-run-unlock-close-app-label")
 
 
-def left_over(name, what, lang=ENGLISH, again=True):
+def left_over(name, what, lang=ENGLISH):
+    """The deletion is over and something is left. "Continue" is the one button: another try would only read the folder and delete nothing."""
     return delete_ended(name, "removed-delete-left-title", body(t("removed-delete-left-gone", lang)), note(t(what, lang), t("removed-delete-left-what", lang), "warn", "alert"),
-                        lang=lang, leave="common-continue", again=again, kind="warn")
+                        lang=lang, leave="common-continue", again=False, kind="warn")
 
 
 def first_screen(name, lang=ENGLISH):
@@ -402,7 +403,7 @@ def lines(lang=ENGLISH):
             not_finished("DN-28b Removed device / did not finish, open elsewhere", note(t(elsewhere + "-text", lang), t(elsewhere + "-title", lang), "warn", "alert"), lang=lang),
             not_finished("DN-29 Removed device / the deletion did not finish", body(t("removed-delete-partial-text", lang)), lang=lang),
             left_over("DN-30 Removed device / an entry in the key store is left", "removed-delete-left-entry", lang), left_over("DN-30b Removed device / a small file is left", "removed-delete-left-file", lang),
-            left_over("DN-30c Removed device / a damaged file is left", "removed-delete-left-damaged", lang, again=False), first_screen("DN-31 Removed device / the end, the first screen", lang)]
+            left_over("DN-30c Removed device / a damaged file is left", "removed-delete-left-damaged", lang), first_screen("DN-31 Removed device / the end, the first screen", lang)]
     halfway = [stopped("DN-32 Start / a deletion that stopped half way", lang), stopped("DN-32b Start / the question is not ready yet", lang, ready=False), stopped("DN-32c Start / after Keep it", lang, kept=True),
                folder_page("DN-33 Start / the folder cannot be read", "first-run-welcome-folder-unusable-title", "first-run-welcome-folder-unusable-text", lang, restore=True, again=True),
                folder_page("DN-33b Start / the folder does not exist", "first-run-welcome-folder-missing-title", "first-run-welcome-folder-missing-text", lang),

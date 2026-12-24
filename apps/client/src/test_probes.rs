@@ -110,6 +110,9 @@ pub(crate) struct Page {
     dom: VirtualDom,
     /// Every listener the page asked for since it was opened, in order.
     listeners: Vec<(String, ElementId)>,
+    /// Those of them, by their place, whose element was made with an `id` set
+    /// from a value.
+    named_listeners: BTreeSet<usize>,
     /// The element that was last given each `id` the page set from a value.
     ids: BTreeMap<String, ElementId>,
     /// The `details` element of each Show or Hide control, by the accessible
@@ -192,6 +195,7 @@ impl Page {
         let mut page = Self {
             dom,
             listeners: Vec::new(),
+            named_listeners: BTreeSet::new(),
             ids: BTreeMap::new(),
             reveals: BTreeMap::new(),
             unnamed_reveal: None,
@@ -212,9 +216,19 @@ impl Page {
     }
 
     fn remember(&mut self, edits: &[Mutation]) {
+        let named: BTreeSet<usize> = edits
+            .iter()
+            .filter_map(|edit| match edit {
+                Mutation::SetAttribute { name: "id", id, .. } => Some(id.0),
+                _ => None,
+            })
+            .collect();
         for edit in edits {
             match edit {
                 Mutation::NewEventListener { name, id } => {
+                    if named.contains(&id.0) {
+                        self.named_listeners.insert(self.listeners.len());
+                    }
                     self.listeners.push((name.clone(), *id));
                     if name == "toggle" {
                         self.unnamed_reveal = Some(*id);
@@ -324,6 +338,23 @@ impl Page {
     pub(crate) fn send_last(&mut self, kind: &str, data: impl Any) -> bool {
         let Some((_, id)) = self.listeners.iter().rev().find(|(name, _)| name == kind) else {
             panic!("the page has no listener of kind {kind}");
+        };
+        let id = *id;
+        self.dispatch(kind, id, data)
+    }
+
+    /// As [`Page::send_last`], to the last such listener whose element was made
+    /// without an `id`: the end mark of a chat, and not the mark of its message
+    /// field, which has one.
+    pub(crate) fn send_last_unnamed(&mut self, kind: &str, data: impl Any) -> bool {
+        let last = self
+            .listeners
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(place, (name, _))| name == kind && !self.named_listeners.contains(place));
+        let Some((_, (_, id))) = last else {
+            panic!("the page has no unnamed listener of kind {kind}");
         };
         let id = *id;
         self.dispatch(kind, id, data)

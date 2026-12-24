@@ -27,7 +27,8 @@ records each run (open decision 16 of that page).
 ## Results
 
 Machine: macOS 27.2.1 (26B131), arm64. Date: 2026-12-06. Copy of `dioxus-desktop` as in this tree; harness binary
-hashes are in each record.
+hashes are in each record. A row that names another system or date was measured there. `<id>` in a row is the bundle
+id of the app or of the harness in that run.
 
 | Rule | Check | Result | Evidence |
 |---|---|---|---|
@@ -42,7 +43,10 @@ hashes are in each record.
 | 9 | Inspector | `isInspectable` false and developer extras false, also with `WebKitDeveloperExtras` stored as true; the release binary holds no `developerExtrasEnabled` or `setInspectable:` | window probe; `strings` of the release build |
 | 15 | Events between focus and submit | One request to `__events`, the submit; the planted text only as hex in the body; no header holds it; the handler gets the exact text | harness print of each `POST` |
 | 15 | Undo after a submit | The form is a new element; Undo leaves the new field empty (control passed) | probe answers |
-| 25 | Files of the webview | Fresh bundle id: no folder under `~/Library/WebKit`, `~/Library/Caches`, `~/Library/HTTPStorages` | listing after the run |
+| 25 | Files of the webview, macOS 27.2.1, 2026-12-06 | Fresh bundle id: no folder under `~/Library/WebKit`, `~/Library/Caches`, `~/Library/HTTPStorages`. Only these three were looked at. The cache directory of the user was not; bundles started on 6, 7 and 11 December left a graphics cache there, found on 2026-12-23 | listing after the run |
+| 25 | Files of the webview, signed bundle, macOS 27.3 (26C62), 2026-12-23, no account | `ContentRuleList-com.apple.WebPrivacy.DefaultContentRuleList` (4075 bytes, 0600) and the preferences file with its one key. Temporary directory: `<id>.savedState` and three folders `com.apple.WebKit.GPU+<id>`, `...Networking+<id>`, `...WebContent+<id>`, all empty. Cache directory: the same three and `<id>`; the only files are `functions.data` (16384 bytes) and `functions.list` (324 bytes) in `com.apple.metal` of the GPU process, written in the second start. Contents not read. No network connection seen. Whether the graphics cache changes with the text of the page: next row | listing after the run |
+| 25 | Comparison of the graphics cache with two made-up texts, macOS 27.3 (26C62), arm64, 2026-12-23, no account | **Not known** whether the text matters. The page of a refused start showed the made-up name of a folder: two names of 24 letters, each in three copies of the app with a bundle id of its own, two starts for each copy. Each copy left `functions.data` (16384 bytes) and `functions.list` (324 bytes). No two copies had equal contents, also with the same name. Contents not read, and nobody looked which bytes differ. A page with a chat was not compared. Run once | sizes and SHA-256 of the 12 files |
+| 25 | Deletion of the files that macOS keeps, after that comparison, macOS 27.3 (26C62), 2026-12-23 | All that was found of the six bundle ids went, but for 18 empty folders in the temporary directory of the user: `com.apple.WebKit.GPU+<id>`, `...Networking+<id>` and `...WebContent+<id>` (0700, flag `sunlnk`, attribute `com.apple.rootless`). The deletion of these: "Operation not permitted". Whether macOS removes them later: not looked at | answer of the deletion, listing with flags |
 | 26 | Window restoration | `isRestorable` true before, false after; no `Saved Application State` folder in either run, also with `NSQuitAlwaysKeepsWindows` stored as true | window probe, listing |
 | 26 | Launch after a crash | Without the `ApplePersistenceIgnoreState` pin: stopped before the page in four runs, went through in one. With it: went through (one launch right after the crash was killed by the system before it printed anything; the next went through). Cause of the stop not established | A/B record |
 | 28 | Copy and Cut of a revealed secret field | Nothing of the value on the pasteboard; field unchanged (control passed) | pasteboard reads |
@@ -92,3 +96,5 @@ change that a row names.
   in the field with the two characters in it. They need key presses from an input tool the user grants.
 - Screen sharing, screen recording and capture programs other than `screencapture` against the window (rule 36).
 - On WebKitGTK: the checks of rules 7, 8, 25 and 28, and the kinds of request with no result (open decision 1).
+- The release-binary test of rule 25 on the packaged app, and a comparison of its graphics cache block by block, also
+  with a page that shows a chat.

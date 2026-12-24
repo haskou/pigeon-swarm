@@ -70,17 +70,26 @@ fn dropping_the_worker_handle_waits_until_the_thread_has_ended() {
 
 #[test]
 fn the_worker_is_joined_after_its_channel_is_closed() {
-    // Fields drop in the order they are declared: the channel first, so the worker loop ends,
-    // then the handle, whose drop waits for it. The other order would wait forever.
+    // Fields drop in the order they are declared: the two signals first, so no
+    // call to a node goes on, then the channel, so the worker loop ends, then the
+    // handle, whose drop waits for it. The other order would wait for a node, or
+    // forever.
     let text = include_str!("../sdk_first_run.rs");
     let start = text
         .find("pub struct SdkFirstRunBackend {")
         .expect("the struct");
     let body = &text[start..start + text[start..].find("\n}\n").expect("its end")];
+    let gone = body
+        .find("    gone: Signal,")
+        .expect("the signal of the end");
+    let checks = body
+        .find("    checks: RefCell<Signal>,")
+        .expect("the signal of the checks");
     let commands = body
         .find("    commands: Sender<Command>,")
         .expect("the channel");
     let worker = body.find("    worker: Joined,").expect("the joined worker");
+    assert!(gone < commands && checks < commands, "{body}");
     assert!(commands < worker, "{body}");
     assert!(!text.contains("impl Drop for SdkFirstRunBackend"));
 }

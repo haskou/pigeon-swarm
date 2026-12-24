@@ -28,16 +28,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::first_run::PasswordDoubt;
 use super::node_copy::{NodeBox, NodeCopy};
 use crate::port::chat::{
-    AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
-    ChatEvent, ChatPage, ContactLine, ContactPage, ContactsCursor, DeleteFault, FindFault,
-    Findable, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me,
-    MessageText, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList,
-    RequestTexts, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault,
-    StartReport, StrangersFault, TextsFault, Told, Trust, TypedNumber,
+    AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
+    CardText, ChatEvent, ChatPage, ContactLine, ContactPage, ContactsCursor, DeleteFault,
+    FindFault, Findable, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault,
+    LocalNameText, Me, MessageText, NumberFault, PasteFault, PastedCard, RequestDeleteFault,
+    RequestKey, RequestList, RequestTexts, RowKey, SafetyNumber, SearchText, SendFault,
+    SendOutcome, ShownFault, StartFault, StartReport, StrangersFault, TextsFault, Told, Trust,
+    TypedNumber,
 };
 use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{
-    AccountNumber, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
+    AccountNumber, NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -99,7 +100,7 @@ pub use chats::{Chats, Column, ColumnRow};
 pub use contacts::{Contacts, REQUEST_CAP};
 pub use conversation::{Conversation, Gate, LocalLine, News, Owed};
 pub use cut::{Cuts, MessageKey, Opened};
-pub use delivery::{Drawn, Mark};
+pub use delivery::{Drawn, Mark, PausedPlace};
 pub use details::{ContactProfile, Details, Number};
 pub use devices::{ActiveDevices, DevicesPage};
 pub use end::{End, EndPlace, Growth, Hold};
@@ -110,7 +111,10 @@ pub use keep::{Choice, Form, KeepPage, Read, Save};
 pub use language::{Note as LanguageNote, Page};
 pub use link::Link;
 pub use lock::Dropped;
-pub use nodes::{Check as NodeCheck, Entry as NodeEntryState, NodesPage, UseNew};
+pub use nodes::{
+    Check as NodeCheck, Entry as NodeEntryState, News as NodesNews, NodePlace, NodesPage,
+    Question as NodeQuestion, RemovalPress, RemoveNode, UseNew,
+};
 pub use op::Op;
 pub use own_node::OwnNode;
 pub use password::{ChangeState, NotDone, PasswordField, PasswordPage, Revealed};
@@ -271,6 +275,16 @@ pub enum ShellEvent {
         /// It is in view.
         in_view: bool,
     },
+    /// The page says whether the message field of the open chat is empty, and
+    /// nothing of what is typed in it.
+    Field {
+        /// The contact its form was drawn for.
+        with: AccountKey,
+        /// The generation of its form.
+        form: u32,
+        /// It is empty.
+        empty: bool,
+    },
 }
 
 /// What the person can do in the shell.
@@ -425,6 +439,8 @@ pub enum UserEvent {
         /// The box was ticked.
         ticked: bool,
     },
+    /// A press about the removal of a saved node.
+    NodeRemoval(RemovalPress),
     /// "Copy" beside the whole node ID in this box.
     NodeCopyPressed(NodeBox),
     /// "Try again" on the Devices page, after the devices could not be read.
@@ -532,7 +548,7 @@ pub enum PortAnswer {
         /// The operation that asked.
         op: Op,
         /// The contact added, or why not.
-        answer: Result<Added, AddFault>,
+        answer: Result<AddAnswer, AddFault>,
     },
     /// The answer of `safety_number` of the operation `op` for the contact
     /// `account`.
@@ -703,6 +719,8 @@ pub enum PortAnswer {
         op: Op,
         /// The entry node, or why not.
         answer: Result<Option<SavedNode>, NodeRefusal>,
+        /// The nodes the settings file names, when it could be read.
+        listed: Option<Vec<SavedNode>>,
     },
     /// The answer of `reach_node` of the operation `op`, asked of the saved
     /// entry node when the page opened.
@@ -785,6 +803,17 @@ pub enum PortAnswer {
         op: Op,
         /// Done, or why the node was not saved.
         answer: Result<(), NodeRefusal>,
+        /// The nodes the settings file names after it, when it could be read.
+        listed: Option<Vec<SavedNode>>,
+    },
+    /// The answer of `remove_node` of the operation `op`.
+    NodeRemoved {
+        /// The operation that asked.
+        op: Op,
+        /// Done, or why the node is still on the list.
+        answer: Result<(), NotRemoved>,
+        /// The nodes the settings file names after it, when it could be read.
+        listed: Option<Vec<SavedNode>>,
     },
     /// The answer of the pasteboard to the press `op` of a Copy button.
     NodeIdCopied {
@@ -1048,6 +1077,14 @@ pub enum ShellEffect {
         /// The node the person was shown.
         node: ReachedNode,
     },
+    /// Take a node off the list of the settings file: the port calls `kept_node`
+    /// and `remove_node`. The answer comes back with `op`.
+    RemoveNode {
+        /// The operation.
+        op: Op,
+        /// The node of the question.
+        node: SavedNode,
+    },
     /// Copy the node ID to the pasteboard. The answer comes back with `op`.
     CopyNodeId {
         /// The press.
@@ -1269,6 +1306,7 @@ impl Shell {
             ShellEvent::Port(answer) => self.on_answer(answer),
             ShellEvent::Runtime(event) => self.on_runtime(event),
             ShellEvent::End { place, in_view } => end::seen(self, place, in_view),
+            ShellEvent::Field { with, form, empty } => pending::field(self, with, form, empty),
         }
     }
 
@@ -1351,6 +1389,7 @@ impl Shell {
             UserEvent::NodeNewPressed => nodes::ask_new(self),
             UserEvent::NodeKeepPressed => nodes::keep_saved(self),
             UserEvent::NodeNewConfirmed { ticked } => nodes::confirm_new(self, ticked),
+            UserEvent::NodeRemoval(press) => nodes::press_removal(self, press),
             UserEvent::NodeCopyPressed(place) => node_copy::press(self, place),
             UserEvent::DevicesRetryPressed => devices::retry(self),
             UserEvent::PaperOpenPressed => security::open(self),
@@ -1444,7 +1483,7 @@ impl Shell {
             PortAnswer::AliasCleared { op, with, answer } => alias::removed(self, op, with, answer),
             PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
             PortAnswer::KeepSet { op, keep, answer } => keep::saved(self, op, keep, answer),
-            PortAnswer::NodeRead { op, answer } => nodes::read(self, op, answer),
+            PortAnswer::NodeRead { op, answer, listed } => nodes::read(self, op, answer, listed),
             PortAnswer::NodeProbed { op, answer } => nodes::probed(self, op, answer),
             PortAnswer::NodeReached { op, answer } => nodes::reached(self, op, answer),
             PortAnswer::DevicesLoaded { op, answer } => devices::loaded(self, op, answer),
@@ -1459,7 +1498,10 @@ impl Shell {
                 account,
                 answer,
             } => details::profile_loaded(self, op, account, answer),
-            PortAnswer::NodeSaved { op, answer } => nodes::saved(self, op, answer),
+            PortAnswer::NodeSaved { op, answer, listed } => nodes::saved(self, op, answer, listed),
+            PortAnswer::NodeRemoved { op, answer, listed } => {
+                nodes::removed(self, op, answer, listed)
+            }
             PortAnswer::NodeIdCopied { op, answer } => node_copy::answered(self, op, answer),
             PortAnswer::Locked => Err(Refusal::Unexpected),
         }

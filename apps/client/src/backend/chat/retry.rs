@@ -16,6 +16,9 @@
 //!   over. A copy can end by its age alone, and the confirmation that it arrived
 //!   may still wait in the mailbox. A mailbox that cannot be read, or that does
 //!   not run empty within one tick, allows no pass.
+//! - A resend asks for the devices of the contact first, and that can find other
+//!   keys. So the trust in the contact is read after each one, whatever it came
+//!   to: a message that waits says then that it is paused.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -34,7 +37,8 @@ use super::mapping::{InboxError, inbox_error};
 use super::session::{SharedState, key_of};
 use super::tick::PERIOD;
 use super::timing::LONGEST_WAIT;
-use crate::port::chat::AccountKey;
+use super::trust::trust_found;
+use crate::port::chat::{AccountKey, ListFault, Trust};
 
 /// The calls of the retries on the open account.
 pub(super) trait Outbox: Account {
@@ -60,6 +64,9 @@ pub(super) trait Outbox: Account {
 
     /// Sends again what waits for `contact`, from `inbox`.
     fn resend(&self, inbox: Self::Inbox, contact: Contact) -> impl Future<Output = Resent>;
+
+    /// The trust in `contact`, read from the store alone.
+    fn trust(&self, contact: &AccountId) -> impl Future<Output = Result<Trust, ListFault>>;
 }
 
 /// The contacts of one page and where the next one starts, if there is one.
@@ -407,8 +414,8 @@ async fn read_to_empty<'gate, A: Outbox>(
     }
 }
 
-/// Sends again what waits for `key`, and takes what came of it; `None` when it
-/// is not due any more. The caller holds the gate.
+/// Sends again what waits for `key`, takes what came of it and reads the trust in
+/// the contact; `None` when it is not due any more. The caller holds the gate.
 async fn resend_to<A: Outbox>(
     shared: &SharedState<A>,
     open: &Open<A>,
@@ -429,6 +436,11 @@ async fn resend_to<A: Outbox>(
     with_due(shared, |due| {
         due.settle(&picked, resent, now());
     });
+    if resent != Resent::Gone
+        && let Ok(trust) = open.account.trust(&picked.account).await
+    {
+        trust_found(shared, key, trust);
+    }
     Some(resent)
 }
 

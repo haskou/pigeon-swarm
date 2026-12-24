@@ -83,7 +83,7 @@ fn time_of(time_ms: u64, words: &Texts, offsets: &dyn LocalOffset, today: Option
 
 /// The newest message `last` of a chat as its row draws it on the local day
 /// `today`. A line break in the text is a space: the row has one line for it.
-fn last_of(
+pub(crate) fn last_of(
     last: &LastMessage,
     words: &Texts,
     offsets: &dyn LocalOffset,
@@ -123,7 +123,7 @@ fn not_saved(words: &Texts) -> RowState {
 
 /// The local day of `now`, counted as [`day_number`] counts; `None` for a
 /// clock set before 1970.
-pub(super) fn day_of(offsets: &dyn LocalOffset, now: SystemTime) -> Option<u64> {
+pub(crate) fn day_of(offsets: &dyn LocalOffset, now: SystemTime) -> Option<u64> {
     let since = now.duration_since(SystemTime::UNIX_EPOCH).ok()?;
     let now_ms = u64::try_from(since.as_millis()).ok()?;
     Some(day_number(now_ms, offset_at(offsets, now_ms)))

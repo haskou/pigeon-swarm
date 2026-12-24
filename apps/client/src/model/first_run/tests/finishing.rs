@@ -9,7 +9,7 @@ use crate::model::first_run::strings;
 use crate::model::first_run::{
     Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, NodeFor, NodeForm, NodeFormEvent,
     NodePhase, NodeSite, NodeStep, Outcome, Protect, ProtectForm, Refusal, Reveal, SeedGate,
-    SeedHistory, Stage, Unlock, UnlockState, Welcome,
+    SeedHistory, Session, Stage, Unlock, UnlockState, Welcome,
     finishing::{WayOn, can_start_again, way_on},
 };
 use crate::port::doubles::{PLANTED_NODE_ID, account_number, node_address, reached_node};
@@ -848,6 +848,37 @@ fn every_fault_of_the_open_is_its_own_state() {
         assert_eq!(flow.stage(), &at(Finishing::OpenFailed(fault)));
         assert_eq!(flow.session().account_number(), None);
     }
+}
+
+/// The unlock gate with its password form and no reason, as after a start.
+fn password_form(tier: Option<Tier>) -> Stage {
+    Stage::Unlock(Unlock::fresh(tier).at(UnlockState::Form { problem: None }))
+}
+
+#[test]
+fn a_session_without_a_password_leads_to_the_unlock_and_never_to_try_again() {
+    let session = with_node().tier_set(Tier::PasswordOnly);
+    let gone = || {
+        Event::Finishing(FinishingEvent::SessionOpened(Err(
+            SessionFault::PasswordGone,
+        )))
+    };
+    // Also after a send the gate does not say that the node confirmed the
+    // account: the disk says that it is not finished.
+    for waiting in [Finishing::Opening, Finishing::OpeningSent] {
+        let mut flow = flow_with(at(waiting), session.clone());
+        assert_eq!(moved(&mut flow, gone()), Effect::None);
+        assert_eq!(flow.stage(), &password_form(Some(Tier::PasswordOnly)));
+        assert_eq!(flow.session(), &Session::new());
+    }
+    // A key store that answers later is another matter: the password is kept.
+    let mut flow = flow_with(at(Finishing::Opening), session);
+    let fault = SessionFault::KeyStoreTemporary;
+    let answer = Event::Finishing(FinishingEvent::SessionOpened(Err(fault)));
+    assert_eq!(moved(&mut flow, answer), Effect::None);
+    assert_eq!(flow.stage(), &at(Finishing::OpenFailed(fault)));
+    let again = Event::Finishing(FinishingEvent::RetryPressed);
+    assert_eq!(moved(&mut flow, again), Effect::OpenSession);
 }
 
 #[test]

@@ -14,14 +14,16 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
+use crate::port::deletion::RemainsFault;
 use crate::port::devices::DeviceFingerprintText;
 use crate::port::first_run::{
     AccountNode, AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName, FindFault,
     Findability, FirstRunBackend, GroupAsked, GroupCheck, HeldAccount, IdOrigin, Leftover, Lookup,
     LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeId, NodeRefusal,
-    OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode,
-    RestoreEnd, RestoreFailure, SavedNode, SeedFault, SeedProblem, SeedSheet, SendAgainFault,
-    SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    NotRemoved, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure,
+    ReachedNode, RestoreEnd, RestoreFailure, SavedNode, SeedFault, SeedProblem, SeedSheet,
+    SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
+    UsernameText,
 };
 use crate::port::notices::{
     AnswerFault, ChangePart, NoticesBackend, OwnAnswer, OwnChange, OwnChangeId, OwnChangeKind,
@@ -194,12 +196,19 @@ pub(crate) const CHARACTER_SEVEN: CharacterPlace =
 /// about; the rest is the walk in which every call succeeds.
 #[derive(Debug, Clone)]
 pub(crate) struct Script {
+    /// The answers of the first calls of `profile_start`, one for each; after
+    /// them every call answers `start`.
+    pub(crate) first_starts: VecDeque<ProfileStart>,
     /// The answer of `profile_start`.
     pub(crate) start: ProfileStart,
     /// The refusal of `reach_node`, or `None` to reach the node typed.
     pub(crate) node: Option<NodeRefusal>,
     /// The refusal of `save_node`, or `None` to save the node.
     pub(crate) node_save: Option<NodeRefusal>,
+    /// The nodes the settings file lists; a removal that is made takes one off.
+    pub(crate) listed: Option<Vec<SavedNode>>,
+    /// The answer of `remove_node`.
+    pub(crate) node_removal: Result<(), NotRemoved>,
     /// The answer of `protection_offer`.
     pub(crate) offer: Result<Tier, ProtectRefusal>,
     /// The answer of `set_password`.
@@ -218,6 +227,8 @@ pub(crate) struct Script {
     pub(crate) send_again: Result<Tier, SendAgainFault>,
     /// The answer of `remove_unfinished`.
     pub(crate) remove_unfinished: Result<(), Leftover>,
+    /// The answer of `delete_remains`.
+    pub(crate) delete_remains: Result<(), RemainsFault>,
     /// The answer of `open_session`.
     pub(crate) open: Result<AccountNumber, SessionFault>,
     /// The answer of `publish_display_name`.
@@ -259,9 +270,12 @@ impl Script {
     /// The script in which every call succeeds.
     pub(crate) fn all_good() -> Self {
         Self {
+            first_starts: VecDeque::new(),
             start: ProfileStart::Fresh,
             node: None,
             node_save: None,
+            listed: None,
+            node_removal: Ok(()),
             offer: Ok(Tier::PasswordOnly),
             password: Ok(()),
             reveal: Ok(group(7)),
@@ -271,6 +285,7 @@ impl Script {
             publish: Ok(()),
             send_again: Ok(Tier::PasswordOnly),
             remove_unfinished: Ok(()),
+            delete_remains: Ok(()),
             open: Ok(account_number("0000 0000 0000 0000")),
             display_name: Ok(()),
             username: Ok(()),
@@ -305,6 +320,9 @@ pub(crate) enum Call {
     ReachNodeKeeping(String, String),
     /// `save_node` with the stored address of the node.
     SaveNode(String),
+    /// `remove_node` with the stored address of the node and the one of the
+    /// account.
+    RemoveNode(String, String),
     /// `protection_offer`.
     ProtectionOffer,
     /// `set_password` with the password and the choice.
@@ -323,6 +341,8 @@ pub(crate) enum Call {
     SendAgain(String),
     /// `remove_unfinished`.
     RemoveUnfinished,
+    /// `delete_remains`.
+    DeleteRemains,
     /// `open_session`.
     OpenSession,
     /// `publish_display_name` with the name.
@@ -472,6 +492,28 @@ impl NodeBackend for ScriptedBackend {
             None => Ok(()),
         })
     }
+
+    /// A read of the settings file asks no node and changes nothing, so it is
+    /// not recorded.
+    fn saved_nodes(&self) -> PortFuture<Option<Vec<SavedNode>>> {
+        self.answer(|script| script.listed.clone())
+    }
+
+    fn remove_node(
+        &self,
+        node: &SavedNode,
+        account: &SavedNode,
+    ) -> PortFuture<Result<(), NotRemoved>> {
+        self.record(Call::RemoveNode(
+            node.address().text().to_owned(),
+            account.address().text().to_owned(),
+        ));
+        let answer = self.script.borrow().node_removal;
+        if let (Ok(()), Some(listed)) = (answer, self.script.borrow_mut().listed.as_mut()) {
+            listed.retain(|other| other != node);
+        }
+        self.answer(|_| answer)
+    }
 }
 
 /// The wait for the next change is a part of the open app and no call of a
@@ -504,7 +546,8 @@ impl NoticesBackend for ScriptedBackend {
 impl FirstRunBackend for ScriptedBackend {
     fn profile_start(&self) -> PortFuture<ProfileStart> {
         self.record(Call::ProfileStart);
-        self.answer(|script| script.start)
+        let first = self.script.borrow_mut().first_starts.pop_front();
+        self.answer(|script| first.unwrap_or(script.start))
     }
 
     fn protection_offer(&self) -> PortFuture<Result<Tier, ProtectRefusal>> {
@@ -560,6 +603,11 @@ impl FirstRunBackend for ScriptedBackend {
     fn remove_unfinished(&self) -> PortFuture<Result<(), Leftover>> {
         self.record(Call::RemoveUnfinished);
         self.answer(|script| script.remove_unfinished)
+    }
+
+    fn delete_remains(&self) -> PortFuture<Result<(), RemainsFault>> {
+        self.record(Call::DeleteRemains);
+        self.answer(|script| script.delete_remains)
     }
 
     fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>> {

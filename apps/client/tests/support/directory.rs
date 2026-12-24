@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
+use pigeon_proto::identity_records::{DeviceList, DeviceState, Signed};
 use pigeon_sdk::{
     error::TransportError,
     linking_code::check_node_address,
@@ -72,6 +73,21 @@ impl MemoryDirectories {
     /// From the next connection on the directories do `answers`.
     pub fn now(&self, answers: Answers) {
         *self.answers.lock().unwrap_or_else(PoisonError::into_inner) = answers;
+    }
+
+    /// How many devices the served list names that are not revoked.
+    pub fn listed_devices(&self) -> usize {
+        let records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
+        let served = records
+            .iter()
+            .rev()
+            .find(|(kind, _)| *kind == RecordKind::DeviceList);
+        let Some(Ok(list)) = served.map(|(_, bytes)| Signed::<DeviceList>::decode(bytes)) else {
+            panic!("no list of devices is served");
+        };
+        let listed = |state| state == DeviceState::Listed;
+        let devices = &list.fields.devices;
+        devices.iter().filter(|entry| listed(entry.state)).count()
     }
 
     /// How many connections were asked for.

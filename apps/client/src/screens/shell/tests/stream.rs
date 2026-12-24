@@ -310,7 +310,7 @@ fn each_new_newest_message_press_and_release_has_a_new_end_mark() {
         let edits = run.apply(event);
         assert_eq!(made_hearing(&edits, "visible"), 1, "{edits:?}");
     }
-    run.page.send_last("visible", visible(false));
+    run.page.send_last_unnamed("visible", visible(false));
     let edits = run.apply(receive(3));
     assert_eq!(made_hearing(&edits, "visible"), 0, "it waits: {edits:?}");
     let edits = run.apply(ShellEvent::End {
@@ -323,14 +323,14 @@ fn each_new_newest_message_press_and_release_has_a_new_end_mark() {
 #[test]
 fn a_message_waits_while_the_end_mark_is_out_of_view_and_is_drawn_when_it_is_back() {
     let mut run = Run::at(chat(numbered(0..3)));
-    run.page.send_last("visible", visible(false));
+    run.page.send_last_unnamed("visible", visible(false));
     run.apply(ShellEvent::Port(PortAnswer::PageLoaded {
         with: key(1),
         older: None,
         answer: Ok(slice(numbered(3..4))),
     }));
     assert!(!run.html().contains("m3."), "{}", run.html());
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     assert!(run.html().contains("m3."), "{}", run.html());
 }
@@ -418,7 +418,7 @@ fn assert_free(html: &str) {
 #[test]
 fn show_more_at_the_end_holds_the_view_until_the_mark_of_that_press_answers() {
     let mut run = Run::at(long(3));
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     for (step, line_before) in [
         ("added-step text", LINES_PER_PIECE - 1),
         ("added-step text whole", 2 * LINES_PER_PIECE - 1),
@@ -432,7 +432,7 @@ fn show_more_at_the_end_holds_the_view_until_the_mark_of_that_press_answers() {
             html.contains("<div class=\"message-body added-to\">"),
             "{html}"
         );
-        run.page.send_last("visible", visible(true));
+        run.page.send_last_unnamed("visible", visible(true));
         run.page.redraw();
         assert_free(&run.html());
     }
@@ -457,7 +457,7 @@ fn a_second_press_and_another_one_before_the_mark_answers_keep_the_place_of_the_
         (ShellEvent::User(UserEvent::OlderPressed), "added-step text"),
     ] {
         let mut run = Run::at(chat(messages.clone()));
-        run.page.send_last("visible", visible(true));
+        run.page.send_last_unnamed("visible", visible(true));
         run.apply(more());
         run.apply(event);
         let html = run.html();
@@ -471,13 +471,13 @@ fn a_second_press_and_another_one_before_the_mark_answers_keep_the_place_of_the_
 fn a_press_that_goes_on_with_a_line_measures_from_the_part_that_was_there() {
     let text = "x".repeat(4_500);
     let mut run = Run::at(chat(vec![line(0, Direction::Received, &text, 1_000)]));
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     show_more(&mut run);
     let html = run.html();
     assert_held(&html, "added-step text");
     assert!(html.contains("<span class=\"added-from\">xxx"), "{html}");
     assert_eq!(html.matches("added-from").count(), 1, "{html}");
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     show_more(&mut run);
     let html = run.html();
     assert_held(&html, "added-step text whole");
@@ -493,7 +493,7 @@ fn messages_that_waited_are_measured_from_the_first_to_the_last_over_a_refused_o
     let shell =
         super::conversation::pending(chat(numbered(0..3)), 6, "refused", Some(SendFault::NotSent));
     let mut run = Run::at(shell);
-    run.page.send_last("visible", visible(false));
+    run.page.send_last_unnamed("visible", visible(false));
     // The next day: the day line belongs to what was added.
     let waiting = (3..6)
         .map(|place| {
@@ -506,7 +506,7 @@ fn messages_that_waited_are_measured_from_the_first_to_the_last_over_a_refused_o
         older: None,
         answer: Ok(slice(waiting)),
     }));
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     let html = run.html();
     assert_held(&html, "added-step");
@@ -531,7 +531,7 @@ fn messages_that_waited_are_measured_from_the_first_to_the_last_over_a_refused_o
     ]
     .map(find);
     assert!(order.is_sorted(), "{order:?}");
-    run.page.send_last("visible", visible(false));
+    run.page.send_last_unnamed("visible", visible(false));
     run.page.redraw();
     assert_free(&run.html());
 }
@@ -539,14 +539,14 @@ fn messages_that_waited_are_measured_from_the_first_to_the_last_over_a_refused_o
 #[test]
 fn one_message_of_the_session_that_waited_is_a_run_of_its_own() {
     let mut run = Run::at(chat(numbered(0..1)));
-    run.page.send_last("visible", visible(false));
+    run.page.send_last_unnamed("visible", visible(false));
     run.apply(ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
         from: key(1),
         why: NotSavedWhy::Other,
         text: MessageText::new("not stored".to_owned()),
     }));
     assert!(!run.html().contains("not stored"));
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     let html = run.html();
     assert_held(&html, "added-step");
@@ -628,7 +628,7 @@ fn the_read_of_the_chats_that_waited_is_done_when_the_end_mark_speaks() {
     shell.chats.due = true;
     let mut run = Run::at(shell);
     let before = run.chat.calls().len();
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     let calls = run.chat.calls();
     let reads = |call: &&ChatCall| matches!(call, ChatCall::Chats(..));

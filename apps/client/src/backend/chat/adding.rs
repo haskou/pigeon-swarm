@@ -15,16 +15,21 @@
 //! node of a contact can be silent: they come after the answer, and the UI is
 //! told to read the list again when they ended.
 //!
+//! The library accepts the account before it derives the safety number and reads
+//! the trust, so an add that failed there can have stored the contact. Then the
+//! contact list is read before anything is said.
+//!
 //! The card is dropped with the add: the library keeps the nodes of it that
 //! answered, and makes the target of the confirm and of the fetch from the
 //! stored contact, however it was added. When a card changed the nodes of a
-//! contact that the person had already, the answer says so.
+//! contact that the person had already, or an add by username removed them, the
+//! answer says so.
 
 use std::rc::Rc;
 
 use pigeon_sdk::messenger::AddedContact;
 use pigeon_sdk::profile::username::{AccountHandle, HandleLookup, LookedUp};
-use pigeon_sdk::{ContactCard, Handle, LocalContactName, NodeRoles, lowercase_hex};
+use pigeon_sdk::{ContactCard, Handle, HandleError, LocalContactName, NodeRoles, lowercase_hex};
 
 use super::super::connector;
 use super::account::Account;
@@ -32,15 +37,16 @@ use super::calls::{
     Confirm, base, confirm_held, confirm_senders, fetch_once, fetch_profile, name_of, names_of,
     record_confirm, roles_of,
 };
-use super::list::{is_contact, stored_username};
+use super::list::{Listed, is_contact, stored_facts, stored_line, stored_username};
 use super::mapping::{
-    add_card_fault, add_fault, card_fault, find_fault, nodes_changed, paste_fault, trust_read,
+    add_card_fault, add_fault, card_fault, find_fault, may_be_kept, nodes_changed, paste_fault,
+    trust_read,
 };
-use super::session::{ChatSession, SharedState, key_of, number_of, route_of};
+use super::session::{ChatSession, SharedState, key_of, number_of};
 use super::thread::Answer;
 use crate::port::chat::{
-    AccountHex, AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent,
-    ContactLine, ContactName, FindFault, Found, PasteFault, PastedCard, Route, SafetyNumber,
+    AccountHex, AccountKey, AddAnswer, AddFault, Added, CardFault, CardFound, CardText, ChatEvent,
+    ContactLine, ContactName, FindFault, Found, NodesChange, PasteFault, PastedCard, SafetyNumber,
     SearchText,
 };
 use crate::port::first_run::AccountNumber;
@@ -191,7 +197,7 @@ fn add_of(
 pub(super) async fn add_found(
     shared: &SharedState,
     key: AccountKey,
-    answer: Answer<Result<Added, AddFault>>,
+    answer: Answer<Result<AddAnswer, AddFault>>,
 ) {
     let add = add_of(shared, key, |session, roles| {
         session
@@ -210,7 +216,7 @@ pub(super) async fn add_found(
 pub(super) async fn add_card(
     shared: &SharedState,
     key: AccountKey,
-    answer: Answer<Result<Added, AddFault>>,
+    answer: Answer<Result<AddAnswer, AddFault>>,
 ) {
     let add = add_of(shared, key, |session, _| {
         session
@@ -225,6 +231,26 @@ pub(super) async fn add_card(
     }
 }
 
+/// Why the library did not end an add.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AddFailed {
+    /// The contact was not stored.
+    NotStored(AddFault),
+    /// The contact can be stored all the same: the list says it.
+    MayBeKept(AddFault),
+}
+
+impl AddFailed {
+    /// The failure `error` of the library, which the app tells as `fault`.
+    const fn of(error: &HandleError, fault: AddFault) -> Self {
+        if may_be_kept(error) {
+            Self::MayBeKept(fault)
+        } else {
+            Self::NotStored(fault)
+        }
+    }
+}
+
 /// The calls of the library that one add makes. [`run`] gives their order.
 trait AddCalls {
     /// What the library says of the contact it stored.
@@ -232,10 +258,14 @@ trait AddCalls {
 
     /// The library asks the node for the records of the account and stores the
     /// contact; the session holds it then.
-    async fn store(&self) -> Result<Self::Stored, AddFault>;
+    async fn store(&self) -> Result<Self::Stored, AddFailed>;
 
     /// The answer of the add, read from the store alone.
     async fn read(&self, stored: &Self::Stored) -> Result<Added, AddFault>;
+
+    /// The contact as the stored list has it, after the library failed or its
+    /// answer could not be read.
+    async fn look(&self) -> Listed<ContactLine>;
 
     /// The confirm of the senders of the contact, at its nodes.
     async fn confirm(&self) -> Confirm;
@@ -251,22 +281,38 @@ trait AddCalls {
 /// inbox loop, so no read of the inbox comes between the two. What it finds is
 /// recorded as the confirm on the tick records it: a failed one is tried again
 /// there. The profile is fetched last, and then the UI reads the list again.
+///
+/// When the library failed and can have stored the contact, the list is read
+/// first: a contact that is there was added, and one that is not was not. A
+/// contact the library did store is confirmed whatever its answer and the list
+/// say, and no answer says that it was not added.
 async fn run<A: Account, C: AddCalls>(
     shared: &SharedState<A>,
     key: AccountKey,
     calls: &C,
-    answer: Answer<Result<Added, AddFault>>,
+    answer: Answer<Result<AddAnswer, AddFault>>,
 ) {
     let gate = match shared.borrow().session.as_ref() {
         Some(session) => Rc::clone(&session.loop_gate),
         None => return answer.send(Err(AddFault::Closed)),
     };
     let held = gate.lock().await;
-    let stored = match calls.store().await {
-        Ok(stored) => stored,
-        Err(fault) => return answer.send(Err(fault)),
+    let done = match calls.store().await {
+        Ok(stored) => match calls.read(&stored).await {
+            Ok(added) => Ok(AddAnswer::Added(added)),
+            Err(_) => match calls.look().await {
+                Listed::Row(line) => Ok(AddAnswer::Kept(line)),
+                Listed::No | Listed::NotKnown => Err(AddFault::NotKnown),
+            },
+        },
+        Err(AddFailed::NotStored(fault)) => return answer.send(Err(fault)),
+        Err(AddFailed::MayBeKept(fault)) => match calls.look().await {
+            Listed::Row(line) => Ok(AddAnswer::Kept(line)),
+            Listed::No => return answer.send(Err(fault)),
+            Listed::NotKnown => return answer.send(Err(AddFault::NotKnown)),
+        },
     };
-    answer.send(calls.read(&stored).await);
+    answer.send(done);
     let outcome = calls.confirm().await;
     record_confirm(shared, key, outcome);
     drop(held);
@@ -281,20 +327,23 @@ async fn run<A: Account, C: AddCalls>(
 struct StoredContact {
     /// What the library says of it.
     added: AddedContact,
-    /// The card changed the nodes of a contact that the person had already.
-    nodes_changed: bool,
+    /// What the add changed of the nodes of the contact.
+    nodes_changed: NodesChange,
 }
 
 impl AddCalls for OneAdd {
     type Stored = StoredContact;
 
     /// The account the library proved must be the one asked for.
-    async fn store(&self) -> Result<StoredContact, AddFault> {
-        let (added, by_card, nodes_changed) = match &self.source {
-            // The words on changed nodes are about a card.
+    async fn store(&self) -> Result<StoredContact, AddFailed> {
+        let (added, nodes_changed) = match &self.source {
             Source::Found(entry, roles) => {
                 let added = self.handle.add_contact_from_entry(entry, roles).await;
-                (added.map_err(|error| add_fault(&error))?, false, false)
+                let added = added.map_err(|error| AddFailed::of(&error, add_fault(&error)))?;
+                // This add stores no node: it can only remove the ones of a card,
+                // and only a contact the person had has some.
+                let nodes_changed = nodes_changed(added.kept_nodes(), true);
+                (added, nodes_changed)
             }
             Source::Card(card) => {
                 // Asked before the add, which makes it a contact. When the list
@@ -303,17 +352,17 @@ impl AddCalls for OneAdd {
                     .await
                     .unwrap_or(true);
                 let added = self.handle.add_contact(card).await;
-                let added = added.map_err(|error| add_card_fault(&error))?;
+                let added = added.map_err(|error| AddFailed::of(&error, add_card_fault(&error)))?;
                 let nodes_changed = nodes_changed(added.kept_nodes(), had);
-                (added, true, nodes_changed)
+                (added, nodes_changed)
             }
         };
         let account = added.account_id();
         if key_of(&account) != self.key {
-            return Err(AddFault::RecordsDidNotCheck);
+            return Err(AddFailed::NotStored(AddFault::RecordsDidNotCheck));
         }
         if let Some(session) = self.shared.borrow_mut().session.as_mut() {
-            session.added(self.key, account, by_card);
+            session.added(self.key, account);
         }
         Ok(StoredContact {
             added,
@@ -326,8 +375,11 @@ impl AddCalls for OneAdd {
             Source::Found(entry, _) => Some(ContactName::chosen(entry.name.as_str().to_owned())),
             Source::Card(_) => None,
         };
-        let route = route_of(&self.shared, self.key);
-        finish(&self.handle, self.key, stored, username, route).await
+        finish(&self.handle, self.key, stored, username).await
+    }
+
+    async fn look(&self) -> Listed<ContactLine> {
+        stored_line(&self.shared, &self.handle, self.key).await
     }
 
     async fn confirm(&self) -> Confirm {
@@ -348,14 +400,13 @@ impl AddCalls for OneAdd {
 /// The answer of an add: the row of the contact with the name the list shows
 /// for it (the name of the user first, else the name it signed or the username
 /// it was added by), the trust the library stores now, the safety number, how
-/// many messages of a request of the person the add deleted, and whether the
-/// card changed the nodes of the contact.
+/// many messages of a request of the person the add deleted, and what the add
+/// changed of the nodes of the contact.
 async fn finish(
     handle: &Handle,
     key: AccountKey,
     stored: &StoredContact,
     username: Option<ContactName>,
-    route: Route,
 ) -> Result<Added, AddFault> {
     let added = &stored.added;
     let account = added.account_id();
@@ -384,7 +435,7 @@ async fn finish(
             hex: AccountHex::new(hex),
             number: number_of(&account),
             trust,
-            route,
+            facts: stored_facts(handle, key).await,
             chosen,
         },
         username,

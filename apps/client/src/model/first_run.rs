@@ -51,6 +51,7 @@ pub mod finishing;
 pub mod names;
 pub mod node;
 pub mod node_copy;
+pub mod node_list;
 pub mod notices;
 pub mod protect;
 pub mod ready;
@@ -75,9 +76,10 @@ pub use ready::{Ready, ReadyEvent, ReadyFor, ReadyPhase};
 pub use restore::new_folder::CameFrom;
 pub use restore::{Restore, RestoreEvent, SeedForm};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
-pub use session::{FormGeneration, LockNote, PasswordDoubt, SeedHistory, Session, Setup};
+pub use session::{Deleted, FormGeneration, LockNote, PasswordDoubt, SeedHistory, Session, Setup};
 pub use unlock::{Problem, Unlock, UnlockEvent, UnlockState};
-pub use welcome::{Existing, ExistingEvent, StartRefusal, Welcome, WelcomeEvent};
+pub use welcome::folder::{FolderEvent, FolderPage};
+pub use welcome::{Existing, ExistingEvent, Welcome, WelcomeEvent};
 
 /// The state of the first-run flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +225,10 @@ pub enum Effect {
     SendAgain(NodeAddress),
     /// Remove the held account that was never signed from the folder.
     RemoveUnfinished,
+    /// Delete the key file that is alone in the folder.
+    DeleteRemains,
+    /// Close the window, and with it the app.
+    CloseApp,
     /// Open the account for the last step.
     OpenSession,
     /// Publish the display name.
@@ -366,6 +372,15 @@ impl FirstRun {
         }
     }
 
+    /// The flow after the account data was deleted: the welcome, which says so.
+    #[must_use]
+    pub fn after_deletion() -> Self {
+        Self {
+            session: Session::after_deletion(Deleted::Account),
+            ..Self::new()
+        }
+    }
+
     /// The flow at any state, for a test that draws that state or starts from
     /// it.
     #[cfg(test)]
@@ -429,6 +444,35 @@ impl FirstRun {
             | Stage::Ready(_)
             | Stage::Restore(_) => false,
         }
+    }
+
+    /// Whether the list of the saved nodes ends here, for the rest of the run: a
+    /// password was accepted, a node was saved, or an account is being made.
+    /// The list is the settings file of the start. From these moments on it can
+    /// be old, and the gate that may follow is not the first one of the run.
+    #[must_use]
+    pub fn ends_the_saved_nodes(&self) -> bool {
+        // An accepted password gives the number of an account that opens, or the
+        // restore that stopped; the stages below are its other answers.
+        self.session.account_number().is_some()
+            || self.session.setup() == Setup::StoppedRestore
+            || self.session.node().is_some()
+            || match &self.stage {
+                // An account is made here, or an unlock found one not finished.
+                Stage::Finishing(_) => true,
+                Stage::Unlock(unlock) => unlock.holds_an_unread_account(),
+                Stage::Welcome(_)
+                | Stage::ExistingAccount(_)
+                | Stage::Node(_)
+                | Stage::Protect(_)
+                | Stage::SeedGate(_)
+                | Stage::SeedShown(_)
+                | Stage::CheckNotes(_)
+                | Stage::Mismatch(_)
+                | Stage::Names(_)
+                | Stage::Ready(_)
+                | Stage::Restore(_) => false,
+            }
     }
 
     /// What the flow keeps across its steps.

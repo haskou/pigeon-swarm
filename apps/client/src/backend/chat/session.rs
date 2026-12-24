@@ -29,7 +29,8 @@ use super::mapping::no_inbox_fault;
 use super::retry::Due;
 use super::timing::{CONFIRM_WAIT_START, next_confirm_wait};
 use crate::port::chat::{
-    AccountKey, ChatEvent, ContactName, ContactsCursor, Route, RowKey, SendFault, StartFault,
+    AccountKey, ChatEvent, ContactName, ContactsCursor, HistoryPosition, RowKey, SendFault,
+    StartFault, Trust,
 };
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::AccountNumber;
@@ -174,9 +175,6 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) last_search: Vec<AccountHandle>,
     /// The card the person pasted last, read and not added yet.
     pub(super) last_card: Option<ContactCard>,
-    /// The contacts added from a pasted card in this session, for the words of
-    /// their chat only ([`Route`]). No card and no node is kept.
-    pub(super) by_card: HashSet<AccountKey>,
     /// The contacts whose profile was asked for since the account was opened, or
     /// since they were added or accepted.
     pub(super) fetched: HashSet<AccountKey>,
@@ -191,6 +189,11 @@ pub(super) struct ChatSession<H: Account = Handle> {
     /// The own messages whose delivery state can still change: the tick reads
     /// them.
     pub(super) follow: Follow,
+    /// The trust in each contact as it was read last. In memory only.
+    pub(super) trusts: HashMap<AccountKey, Trust>,
+    /// The send that the library runs now, once it is known where its message
+    /// goes.
+    pub(super) sending: Option<Sending>,
     /// Held by each change and each renewal of the own username: one at a
     /// time.
     pub(super) username_turns: Rc<Mutex<()>>,
@@ -198,6 +201,16 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) last_renewal: LastRenewal,
     /// Why the removal of a device is not finished, as the UI was told last.
     pub(super) removal_told: Vec<RemovalWait>,
+}
+
+/// The send that the library runs now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Sending {
+    /// The contact.
+    pub(super) with: AccountKey,
+    /// The place of the newest message of the chat before the send, `None` for a
+    /// chat with no message: the message of the send is stored after it.
+    pub(super) after: Option<HistoryPosition>,
 }
 
 /// What the last renewal of the own username came to, as far as the page of the
@@ -233,29 +246,27 @@ impl<H: Account> ChatSession<H> {
             loop_gate: Rc::new(Mutex::new(())),
             last_search: Vec::new(),
             last_card: None,
-            by_card: HashSet::new(),
             fetched: HashSet::new(),
             places: BTreeMap::new(),
             send_lock: Rc::new(Mutex::new(())),
             due: Due::default(),
             follow: Follow::default(),
+            trusts: HashMap::new(),
+            sending: None,
             username_turns: Rc::new(Mutex::new(())),
             last_renewal: LastRenewal::KeysKept,
             removal_told: Vec::new(),
         }
     }
 
-    /// The person added the contact `key`, by a card when `by_card`: what was
-    /// asked of its nodes before counts no more.
-    pub(super) fn added(&mut self, key: AccountKey, account: AccountId, by_card: bool) {
+    /// The person added the contact `key`: what was asked of its nodes before
+    /// counts no more.
+    pub(super) fn added(&mut self, key: AccountKey, account: AccountId) {
         self.accounts.hold(key, account);
         self.accounts.wait_no_more(&key);
         // An add can store another username: the stored one is read again.
         self.usernames.remove(&key);
         self.fetched.remove(&key);
-        if by_card {
-            self.by_card.insert(key);
-        }
     }
 
     /// The person accepted the request of `key`: it is a contact now.
@@ -437,21 +448,6 @@ pub(super) fn key_of(account: &AccountId) -> AccountKey {
 /// The account number of `account`, as the account library writes it.
 pub(super) fn number_of(account: &AccountId) -> AccountNumber {
     AccountNumber::new(CheckCode::of(account).to_display_text())
-}
-
-/// Whether the person added the contact `key` from a pasted card in this
-/// session. A message goes the same way either way.
-pub(super) fn route_of(shared: &SharedState, key: AccountKey) -> Route {
-    let held = shared
-        .borrow()
-        .session
-        .as_ref()
-        .is_some_and(|session| session.by_card.contains(&key));
-    if held {
-        Route::PeerCard
-    } else {
-        Route::HeldOnly
-    }
 }
 
 #[cfg(test)]

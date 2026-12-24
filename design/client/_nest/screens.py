@@ -3,7 +3,7 @@
 """Screens of the Nest design file, built only from instances of the main components, tokens and text styles."""
 
 from components import A, LOGO, STK, todo
-from msgreq_copy import COPY, MESSAGE_STATES, USERNAME
+from msgreq_copy import CONTACT, COPY, MESSAGE_STATES, PAUSED, REMOVED_REUSED, USERNAME
 from kit import F, IC, IMG, LINE, SP, T, X
 from usercolor import sample
 
@@ -273,11 +273,11 @@ def mobile_screens():
             F("Words", F("Name", F("Line", T("Alice Martin", "heading"), X("Chip", {"Label": "Verified"}), gap=8, cross="center"), T("alice#K7Q2-M9XD-3F6T-HW48", "code/small", "text/3"), d="v"),
               T("Climbing, bad puns, good pasta.", "body", "text/2", w="fill"),
               F("In common", T("In common", "label", "text/3"), F("Networks", chip("Public network", "line", "globe"), chip("Casa Rivera", "line", "lock"), gap=6), d="v", gap=6),
-              menu(("shield", "Safety number", "Compared on 12 November", True, False), ("key", "Keys and devices", "2 devices", True, False), ("ban", "Block Alice", None, False, True, "contact-block")),
+              menu(("shield", "Safety number", "Compared on 12 November", True, False), ("key", "Keys and devices", "2 devices", True, False), ("ban", app("shell-trust-block"), None, False, True, "contact-block")),
               d="v", w="fill", gap=14, pad=(0, 16, 34, 16))]
     paused = F("Paused", IC("alert", 22, "danger"),
-               F("Words", T(keys_lost("Alice")[0], "body/strong", w="fill"),
-                 T(keys_lost("Alice")[1]["paused"], "support", "text/2", w="fill"),
+               F("Words", T(app("shell-trust-keys-changed-title"), "body/strong", w="fill"),
+                 T(app("shell-trust-hold-bar-text"), "support", "text/2", w="fill"),
                  btn("Compare number", "primary", True), d="v", w="fill", gap=8), w="fill", gap=12, pad=(14, 16), r="radius/md", fill="danger/bg", stroke="danger/edge")
     hold = [mhead("warn"), LINE(),
             F("Messages", day("Today"), message("them", "Alice Martin", "17:58", "Yes!! That one"), message("me", "Sam Rivera", "18:02", "See you at six"),
@@ -407,12 +407,10 @@ FINGERPRINTS = {"alice#K7Q2-M9XD-3F6T-HW48": "05A1 7C3E 9B24 F6D0", "alice#9ZP4-
 HANDLE_NOTE = USERNAME["username-full-text"][0]
 
 
-def keys_lost(name):
-    """The title and the two sentences of a changed key. The mark appears only when there is proof that the contact's
-    old key signed conflicting keys, so the key may have been stolen or broken; linking another device or restoring an account never causes it."""
-    return (f"{name}’s key may have been stolen or broken",
-            {"paused": f"Sending is paused. Talk to {name} outside Pigeon Swarm, for example on a call you trust, before you trust this chat.",
-             "warning": f"You can still write, but do not trust this chat until you have talked to {name} outside Pigeon Swarm."})
+def app(key):
+    """The English of a text of the app about a contact. The mark of changed keys (`shell-trust-keys-changed-title`) appears only when there is proof that the
+    contact's old key signed conflicting keys; linking another device or restoring an account never causes it."""
+    return {**REMOVED_REUSED, **PAUSED, **CONTACT}[key][0]
 
 
 def found(name, handle, person_, fingerprint, narrow=False):
@@ -433,7 +431,7 @@ def contact_screens():
                                      T("2 people named “alice” in the Public network. This search looks only in that network.", "support", "text/2", w="fill"),
                                      found("Alice Martin", "alice#K7Q2-M9XD-3F6T-HW48", dict(ALICE, img=None), FINGERPRINTS["alice#K7Q2-M9XD-3F6T-HW48"]),
                                      found("alice", "alice#9ZP4-E6WT-B2NH-J5RC", OTHER_ALICE, FINGERPRINTS["alice#9ZP4-E6WT-B2NH-J5RC"]),
-                                     note("Anyone can call themselves alice. Compare the fingerprint, and after you add, the safety number. A search by name may also miss people.", "Names are not unique.", "warn"), d="v", w="fill", gap=12),
+                                     note(app("shell-add-not-unique"), app("shell-add-not-unique-title"), "warn"), d="v", w="fill", gap=12),
                                    F("Invite", qr(), T("Your contact card", "body/strong"), T("sam#4HTD-9P2K-XW6M-R3QA", "code/small", "text/2"),
                                      F("Share", btn("Copy link", "neutral", True, "link"), btn("Scan", "neutral", True), gap=8), d="v", w=200, gap=10, cross="center"),
                                    w="fill", gap=20), w=760, title="Add a contact")
@@ -474,8 +472,8 @@ def details(verified=False, width=340):
              F("Words", F("Name", T("Alice Martin", "heading"), T("alice#K7Q2-M9XD-3F6T-HW48", "code/small", "text/3"), d="v"),
                chip("Verified by you") if verified else chip("Not verified yet", "warn", "alert"),
                T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "support", "text/2", w="fill"), common,
-               menu(("shield", "Verify Alice", "Compare a number, once", True, False), ("key", "Keys and devices", "2 devices", True, False)),
-               menu(("image", "Photos, files and links", None, False, False), ("bell", "Notifications", None, False, False), ("ban", "Block Alice", None, False, True, "contact-block")),
+               menu(("shield", app("shell-trust-compare-row-verify"), app("shell-trust-compare-row-verify-line"), True, False), ("key", "Keys and devices", "2 devices", True, False)),
+               menu(("image", "Photos, files and links", None, False, False), ("bell", "Notifications", None, False, False), ("ban", app("shell-trust-block"), None, False, True, "contact-block")),
                d="v", w="fill", gap=12, pad=(0, 18, 18, 18)),
              d="v", w=width, h="fill", fill="bg/panel", clip=True)
 
@@ -506,7 +504,7 @@ def security_screens():
                  F("Identity keys", kv("Key that identifies Alice", "05A1 7C3E 9B24 F6D0 …", "Checks Alice’s signatures today", "Show"), kv("Quantum-safe key that identifies Alice", "E82F 40B7 1D95 6AC3 …", "Checks them against future computers", "Show"), w="fill", gap=12),
                  devices, w=760, title="Keys and devices")
     base = lambda **k: [header(**k), LINE()]
-    hold = F("Hold", X("Hold bar", {"Title": keys_lost("Alice")[0], "Text": keys_lost("Alice")[1]["paused"]}, w="fill"), d="v", w="fill", pad=(0, 16, 16, 16))
+    hold = F("Hold", X("Hold bar", {"Title": app("shell-trust-keys-changed-title"), "Text": app("shell-trust-hold-bar-text")}, w="fill"), d="v", w="fill", pad=(0, 16, 16, 16))
     return place([desktop("Security / chat details", base(chip=None, panel_open=True) + [history(True), composer()], 0, communities=False, panel=details()),
                   desktop("Security / verify", base(chip=None, panel_open=True) + [history(True), composer()], 0, communities=False, panel=details(), overlay=scrim(verify)),
                   desktop("Security / keys and devices", base(panel_open=True) + [history(), composer()], 0, communities=False, panel=details(True), overlay=scrim(keys)),
@@ -600,7 +598,7 @@ def call_screens():
                     F("Message from Bruno", avatar(40, **dict(BRUNO, img=A + "av-bruno.jpg")),
                       F("Body", X("Message head", {"Name": "Bruno", "Time": "19:12"}, over={"Name": {"fill": BRUNO["ink"]}}), T("Sent the photos from Saturday"), T("The one on the overhang is the best"), d="v", gap=4, w="fill"), w="fill", pad=(5, 20), gap=14),
                     message("me", "Sam Rivera", "19:30", "Ha, I look terrified"), d="v", w="fill", h="fill", main="max", pad=(0, 0, 8, 0), clip=True),
-                  F("Composer area", X("Composer", {"Placeholder": "Message Bruno"}, w="fill"), d="v", w="fill", pad=(0, 16, 16, 16))]
+                  F("Composer area", X("Composer", {"Placeholder": app("shell-chat-placeholder")}, w="fill"), d="v", w="fill", pad=(0, 16, 16, 16))]
     stage_h = DESK_H - 61
     window = F("Shared window", F("Title bar", *[F("Dot", d=None, w=10, h=10, r=5, fill="#b9b5a8") for _ in range(3)], T("Lemon pasta — Notes", "label", "#23221f"), w="fill", h=34, gap=6, pad=(0, 12),
                                   cross="center", fill="#dedbd1"),
@@ -681,11 +679,20 @@ def mac_rows(open_alice=True, in_call=False, only_alice=False, preview="See you 
              row("Dana", "Talk soon", "28 Nov", DANA), row("Eli", "Happy birthday!", "3 Oct", who("E", "eli#B6GF-0VXM-R2HS-8KD9")), d="v", w="fill")
 
 
-def state_row(name, person, words, glyph=None, color="text/3", preview=None, time=None, open=False, new=0):
-    """A row of the list whose last line starts with a state in the words of the app: an icon and a colour that no text of a person can draw. The words wrap and are never cut. `time`: None when the app has no time for it. `new`: how many stored messages are new, for a row with no time."""
-    last = F("Last", IC(glyph, 13, color) if glyph else None, T(words, "support", color, w="hug" if preview else "fill") if words else None,
-             T(preview, "support", "text/2", w="fill", lines=1) if preview else None, w="fill", gap=6, cross="center")
-    return F(f"Row {name}", avatar(40, **person), F("Who", T(name, "body/strong", w="fill", lines=1), last, d="v", w="fill"), T(time, "time", "text/3", name="Time") if time else X("Badge", {"Count": str(new)}, name="Unread") if new else None,
+def below(others, *own):
+    """`others` with the frames `own` in a line under them, on the same page."""
+    top = max(other["y"] for other in others) + 1100
+    for frame in rows_of(own):
+        frame["y"] = top
+    return [*others, *own]
+
+
+def state_row(name, person, words, glyph=None, color="text/3", preview=None, time=None, open=False, new=0, stacked=False):
+    """A row of the list whose last line starts with a state in the words of the app: an icon and a colour that no text of a person can draw. The words wrap and are never cut. `time`: None when the app has no time for it. `new`: how many stored messages are new, for a row with no time. `stacked`: the message goes under the words, as in the app when less than 96 px are left beside them."""
+    message = T(preview, "support", "text/2", w="fill", lines=1) if preview else None
+    last = F("Last", IC(glyph, 13, color) if glyph else None, T(words, "support", color, w="hug" if preview and not stacked else "fill") if words else None,
+             None if stacked else message, w="fill", gap=6, cross="center")
+    return F(f"Row {name}", avatar(40, **person), F("Who", T(name, "body/strong", w="fill", lines=1), last, message if stacked else None, d="v", w="fill"), T(time, "time", "text/3", name="Time") if time else X("Badge", {"Count": str(new)}, name="Unread") if new else None,
              w="fill", pad=(8, 10), gap=12, cross="center", r="radius/sm", fill="bg/active" if open else None)
 
 
@@ -710,7 +717,7 @@ def dana_header():
              X("Icon button", {"Glyph": "panel"}, name="Chat details"), w="fill", h=60, pad=(0, 16, 0, 20), gap=12, cross="center")
 
 
-def mac_composer(placeholder="Message Alice", typed=None, off=False):
+def mac_composer(placeholder=CONTACT["shell-chat-placeholder"][0], typed=None, off=False):
     """Text and a send button. Nothing to attach, no stickers, no emoji."""
     box = F("Composer", T(typed or placeholder, "body", "text/1" if typed else "text/2" if off else "text/3", w="fill"),
             F("Send", IC("send", 17, "text/3" if off else "text/on-brand"), w=36, h=36, r="radius/pill", fill="bg/field" if off else "brand", main="center", cross="center"),
@@ -719,13 +726,13 @@ def mac_composer(placeholder="Message Alice", typed=None, off=False):
 
 
 def delivery(kind, why=None):
-    """What the sender sees under one of their own messages: queued, sent, delivered or not delivered. `why` is the second line of a failure."""
+    """What the sender sees under one of their own messages: queued, sent or not delivered. "Sent" is only under the newest one. `why` is the second line of a failure."""
     if kind == "failed":
-        line = T("Not delivered. Alice may not have it.", "label", "danger")
+        line = T(app("shell-chat-not-delivered"), "label", "danger")
         words = F("Words", line, T(why, "label", "text/3"), d="v", gap=2) if why else line
         return F("Delivery: not delivered", IC("alert", 14, "danger"), words, btn("Try again", "neutral", True, "retry"), gap=8, cross="center")
     words, glyph, color = {"queued": (MESSAGE_STATES["shell-chat-waiting"][0], "clock", "text/3"), "sending": ("Sending…", "clock", "text/3"),
-                           "sent": ("Sent", "check", "text/3"), "delivered": ("Delivered", "check", "teal")}[kind]
+                           "sent": ("Sent", "check", "text/3")}[kind]
     return F(f"Delivery: {kind}", IC(glyph, 13, color), T(words, "label", color), gap=6, cross="center")
 
 
@@ -733,12 +740,12 @@ def mac_messages(*kids, top=False):
     return F("Messages", *kids, d="v", w="fill", h="fill", main="min" if top else "max", pad=(0, 0, 8, 0), clip=True)
 
 
-def mac_history(shown="delivered"):
+def mac_history():
     return mac_messages(day("Thursday, 12 November 2026"), message("them", "Alice Martin", "20:41", "Best pasta I had all year."),
                         F("System", X("System line", {"Text": "A device was added to Alice’s account · 28 November", "Glyph": "device"}), w="fill", main="center", pad=(6, 0)),
                         day("Yesterday"), message("me", "Sam Rivera", "09:12", "Dinner tomorrow? I owe you one"), message("them", "Alice Martin", "09:30", "Yes please"),
                         day("Today"), message("them", "Alice Martin", "17:52", "Are we still on for six?", "I booked the table by the window."),
-                        message("me", "Sam Rivera", "17:55", "Yes! The recipe is at cocina.example/lemon-pasta", delivery(shown)),
+                        message("me", "Sam Rivera", "17:55", "Yes! The recipe is at cocina.example/lemon-pasta", delivery("sent")),
                         message("them", "Alice Martin", "18:03", "See you at six"))
 
 
@@ -755,16 +762,16 @@ def older_history():
 
 def delivery_history():
     return mac_messages(day("Today"), message("them", "Alice Martin", "17:40", "Are we still on for six?"),
-                        message("me", "Sam Rivera", "17:50", "Yes, six is good", delivery("delivered")),
-                        message("me", "Sam Rivera", "17:52", "I can bring the dessert", delivery("sent")),
+                        message("me", "Sam Rivera", "17:50", "Yes, six is good"),
                         message("me", "Sam Rivera", "17:55", "Is the table by the window free?", delivery("queued")),
-                        message("me", "Sam Rivera", "17:56", "See you there", delivery("failed")))
+                        message("me", "Sam Rivera", "17:56", "See you there", delivery("failed")),
+                        message("me", "Sam Rivera", "17:57", "I can bring the dessert", delivery("sent")))
 
 
 def intro_card(held=False):
     return F("Start of chat", profile_top(HELD_ALICE, 560, banner=None) if held else profile_top(ALICE, 560),
              F("Words", T("Alice Martin", "heading"), T(ALICE_ID, "code/small", "text/3"),
-               F("Private", IC("lock", 15, "teal"), T("Only you and the owner of this username can read what happens here." if held else "Only you and Alice can read what happens here.", "support", "text/2"), gap=8, cross="center"), d="v", w="fill", gap=6, pad=(0, 20, 18, 20)),
+               F("Private", IC("lock", 15, "teal"), T("Only you and the owner of this username can read what happens here." if held else app("shell-chat-private"), "support", "text/2"), gap=8, cross="center"), d="v", w="fill", gap=6, pad=(0, 20, 18, 20)),
              d="v", w=560, r="radius/lg", fill="bg/panel", stroke="border/soft", clip=True)
 
 
@@ -787,19 +794,19 @@ def mac_details(state="unverified", width=340):
     changed-unverified (an unverified contact, a warning only)."""
     verdict = {"unverified": chip("Not verified yet", "warn", "alert"), "held": chip("Not verified yet", "warn", "alert"), "verified": chip("Verified by you"), "changed": chip("Keys changed", "warn", "alert"),
                "changed-unverified": chip("Keys changed", "warn", "alert")}[state]
-    check = {"unverified": ("shield", "Verify Alice", "Compare a number, once"), "held": ("shield", "Verify Alice", "Compare a number, once"), "verified": ("shield", "Safety number", "You compared it"),
-             "changed": ("shield", "Compare the number again", None), "changed-unverified": ("shield", "Verify Alice", "Compare a number, once")}[state]
-    title, said = keys_lost("Alice")
-    alert = (note(said["paused"] + " Then compare the number again.", title, "danger", "alert") if state == "changed"
-             else note(said["warning"], title, "warn", "alert") if state == "changed-unverified" else None)
+    check = {"unverified": ("shield", app("shell-trust-compare-row-verify"), app("shell-trust-compare-row-verify-line")), "held": ("shield", app("shell-trust-compare-row-verify"), app("shell-trust-compare-row-verify-line")), "verified": ("shield", "Safety number", "You compared it"),
+             "changed": ("shield", "Compare the number again", None), "changed-unverified": ("shield", app("shell-trust-compare-row-verify"), app("shell-trust-compare-row-verify-line"))}[state]
+    title = app("shell-trust-keys-changed-title")
+    alert = (note(app("shell-trust-keys-changed-verified-text"), title, "danger", "alert") if state == "changed"
+             else note(app("shell-trust-keys-changed-not-verified-text"), title, "warn", "alert") if state == "changed-unverified" else None)
     return F("Chat details", profile_top(HELD_ALICE, width, banner=None) if state == "held" else profile_top(ALICE, width),
              F("Words", F("Name", T("Alice Martin", "heading"), T(ALICE_ID, "code/small", "text/3"), d="v"), verdict, alert,
                (F("Profile", T("Profile", "support/strong", "text/2"), todo("held-profile"), gap=8, cross="center") if state == "held"
                 else T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "support", "text/2", w="fill")),
                (mac_menu((*check, True, False), ("user", "Confirm Alice", None, True, False, "held-confirm"), ("key", "Keys and devices", None, True, False)) if state == "held"
                 else mac_menu((*check, True, False), ("key", "Keys and devices", "2 devices", True, False))),
-               mac_menu(("user", "Set alias", "Only you see the alias", True, False), ("ban", "Block Alice", "Stops them writing to you", True, True, "contact-block"),
-                        ("x", "Delete Alice", "Removes them from your contacts", True, True)),
+               mac_menu(("user", "Set alias", "Only you see the alias", True, False), ("ban", app("shell-trust-block"), "Stops them writing to you", True, True, "contact-block"),
+                        ("x", app("shell-delete-confirm"), "Removes them from your contacts", True, True)),
                d="v", w="fill", gap=12, pad=(0, 18, 18, 18)),
              d="v", w=width, h="fill", fill="bg/panel", clip=True)
 
@@ -830,22 +837,21 @@ def safety_block():
 
 def compare_modal(error=False):
     typed = "30517 88204 61973 02458 77410 39562 14086 9" if not error else "30517 88204 61973 02458 77410 39562 14086 95723 60139 48275 21794 05386"
-    return modal("Compare numbers", T("Alice sees a number on their screen. Ask them to read it to you or show it on a call you trust, not in this chat. Type it here. You only do this once.",
-                                       "body", "text/2", w="fill"),
+    return modal("Compare numbers", T(app("shell-trust-compare-intro"), "body", "text/2", w="fill"),
                  F("Two columns", F("Number", T("Your screen", "label", "text/3"), safety_block(), d="v", gap=8),
-                   F("Where", note("Chat details → Verify Sam. Both of you see the same number.", "Where does Alice find it?"), d="v", w="fill"), w="fill", gap=20),
+                   F("Where", note(app("shell-trust-where-text"), app("shell-trust-where-title")), d="v", w="fill"), w="fill", gap=20),
                  field("Number on their screen", typed, "error" if error else "focus",
-                       "That is not the number for you and Alice. Check each group with Alice and type it again. If it still does not match, do not trust this chat." if error else "Twelve groups of five digits. Type them as they show them."),
-                 w=760, title="Check that this is really Alice", foot=[btn("Not now", "ghost"), SP(), btn("Compare")])
+                       app("shell-trust-mismatch-title") + " " + app("shell-trust-mismatch-text") if error else "Twelve groups of five digits. Type them as they show them."),
+                 w=760, title=app("shell-trust-compare-title"), foot=[btn("Not now", "ghost"), SP(), btn("Compare")])
 
 
 def who_with_number():
     return modal("Who is this", profile_top(ALICE, 560),
                  F("Words", F("Name", T("Alice Martin", "heading"), T(ALICE_ID, "code/small", "text/2"), d="v"), chip("Not verified", "warn", "alert"),
                    T("Designer in Lisbon. Ask me about kerning, bikes or the best custard tart in town.", "body", "text/2", w="fill"),
-                   F("Number", T("Your safety number with Alice", "label", "text/3"), safety_block(), d="v", gap=8),
-                   note("Alice sees the same number. Compare it together on a call you trust before you rely on this chat."), d="v", w="fill", gap=12, pad=(4, 24, 24, 24)),
-                 w=560, pad=False, foot=[btn("Back", "ghost"), SP(), btn("Type Alice’s number", "neutral"), btn("Send a message")])
+                   F("Number", T(app("shell-trust-number-with"), "label", "text/3"), safety_block(), d="v", gap=8),
+                   note(app("shell-trust-same-number")), d="v", w="fill", gap=12, pad=(4, 24, 24, 24)),
+                 w=560, pad=False, foot=[btn("Back", "ghost"), SP(), btn(app("shell-chat-compare-number"), "neutral"), btn("Send a message")])
 
 
 def add_modal(mode="username", refusal=None):
@@ -855,8 +861,7 @@ def add_modal(mode="username", refusal=None):
     if mode == "username":
         left = [field("Username", "alice", "focus", glyph="search"), T("2 people named “alice” in the Public network. This search looks only in that network.", "support", "text/2", w="fill"),
                 found("Alice Martin", ALICE_ID, dict(ALICE, img=None), FINGERPRINTS[ALICE_ID]), found("alice", "alice#9ZP4-E6WT-B2NH-J5RC", OTHER_ALICE, FINGERPRINTS["alice#9ZP4-E6WT-B2NH-J5RC"]),
-                note("Anyone can call themselves alice. Compare the fingerprint, and after you add, the safety number. A search by name may also miss people.",
-                     "Names are not unique.", "warn", "alert")]
+                note(app("shell-add-not-unique"), app("shell-add-not-unique-title"), "warn", "alert")]
     elif refusal:
         left = [field("Contact card", SAMPLE_CARD[:40], "error", refusal), T("Paste the whole card, with nothing before or after it.", "support", "text/2")]
     else:
@@ -934,10 +939,10 @@ def find_refusals():
 
 def compare_refusals():
     return refusal_sheet("Contacts / refusals, compare numbers", "When a comparison is refused", "Nothing about the contact changes. Each text says what to do next.", [
-        ("NumberMismatch", "That is not the number for you and Alice.", "Check each group with Alice and type it again. If it still does not match, do not trust this chat.", "danger"),
-        ("NotAContact", "Alice is not in your contacts.", "Add Alice first, then compare numbers.", "warn"),
-        ("ReconfirmRequired", keys_lost("Alice")[0], keys_lost("Alice")[1]["paused"] + " Then compare the number again.", "danger"),
-        ("NotChanged", "There is nothing to confirm.", "Alice’s key has not changed since you last checked.", "warn"),
+        ("NumberMismatch", app("shell-trust-mismatch-title"), app("shell-trust-mismatch-text"), "danger"),
+        ("NotAContact", app("shell-trust-not-a-contact-title"), app("shell-trust-not-a-contact-text"), "warn"),
+        ("ReconfirmRequired", app("shell-trust-keys-changed-title"), app("shell-trust-keys-changed-verified-text"), "danger"),
+        ("NotChanged", "There is nothing to confirm.", app("shell-trust-not-changed-text"), "warn"),
         ("Retry", "This contact changed while you were checking.", "Open it again and try once more.", "warn")])
 
 
@@ -955,7 +960,7 @@ def publish_refusals():
     return refusal_sheet("Contacts / refusals, publish my username", "When publishing a username is refused", "Each text says what is kept and what to do next.", [
         ("ReservedName", "That name is kept for Pigeon Swarm.", "Choose another one.", "warn"),
         ("RenameTooSoon", "Try again later", "Your last username was published less than 24 hours ago. You can change it in about 14 hours. This change was not made.", "warn"),
-        ("NodeRefused", "Your node did not accept your username", "Check that the date and time on this device are right, then try again. If that does not help, ask the owner of the node. Part of the change may already be published.", "warn"),
+        ("NodeRefused", "Your node did not accept your username", USERNAME["username-not-accepted-text"][0], "warn"),
         ("RenameIncomplete", "Your new username was not accepted", "sam is withdrawn, and your node did not take all of the new username. People may not find you until you publish again.", "danger"),
         ("Transport", "Could not reach the node.", "Check your connection and try again.", "warn"),
         ("VersionExhausted", "This network cannot take another change to your username.", "Your username stays as it is.", "warn")])
@@ -986,12 +991,11 @@ def mac_contact_frames():
     more = [shell("Contacts / contact keys changed", people(alice="Keys changed", selected="Alice"), open_alice=False, panel=mac_details("changed")),
             shell("Contacts / contact keys changed, not verified", people(alice="Keys changed", selected="Alice"), open_alice=False, panel=mac_details("changed-unverified")),
             shell("Contacts / rename a contact", people(selected="Alice"), open_alice=False, panel=mac_details("verified"),
-                  overlay=scrim(modal("Rename", field("Alias only you see", "Alice Martin", "focus", "Only you see this. Alice’s own name stays the same for everyone else."), w=520, title="Alias for Alice",
+                  overlay=scrim(modal("Rename", field("Alias only you see", "Alice Martin", "focus", app("shell-alias-help")), w=520, title=app("shell-alias-set"),
                                       foot=[btn("Cancel", "ghost"), SP(), btn("Save")]))),
             shell("Contacts / delete a contact", people(selected="Alice"), open_alice=False, panel=mac_details("verified"),
-                  overlay=scrim(modal("Delete", T("This removes Alice from your contacts on this device, with your chat. To write to them again, you have to add them again. You cannot undo this.", "body", "text/2", w="fill"),
-                                      note("Deleting does not stop Alice from writing to you.", "Alice can still write to you", "warn"), w=520,
-                                      title="Delete Alice?", foot=[btn("Cancel", "neutral", state="focus"), SP(), btn("Delete contact", "danger")])))]
+                  overlay=scrim(modal("Delete", T(app("shell-delete-body"), "body", "text/2", w="fill"),
+                                      w=520, title=app("shell-delete-title"), foot=[btn("Cancel", "neutral", state="focus"), SP(), btn("Delete contact", "danger")])))]
     unreadable = [
             shell("Contacts / unreadable contact", people(selected="Dana"), open_alice=False,
                   panel=F("Contact details", F("Words", avatar(72, **DANA), T("Dana", "heading"), T("This device cannot read what it stored for Dana.", "body", "text/2", w="fill"),
@@ -1004,9 +1008,14 @@ def mac_contact_frames():
 
 
 def held_note():
-    """The standing note of a contact held by username (`HELD_NOTE`): shown until a message from the contact is in the history."""
-    return F("Held note", note("Your messages go to Alice as a request. They can accept or ignore it. You are not told if they ignore it.",
-                               "Alice has not written back yet", "info"), d="v", w="fill", pad=(0, 16, 8, 16))
+    """The standing note of a contact added by card or by username (`HELD_NOTE`), while no message of the contact is on this device."""
+    return F("Held note", note("Until this person accepts you, your messages arrive as a request, which can be accepted or ignored. You are not told if it is ignored.",
+                               "No message from this person on this device yet", "info"), d="v", w="fill", pad=(0, 16, 8, 16))
+
+
+def compare_button(label="Compare number"):
+    """Under the warning that the keys of a contact who was not verified changed: at the left, at its own size, and neutral, because Send is the main action."""
+    return F("Compare", btn(label, "neutral", True), w="fill")
 
 
 def mac_chat_frames():
@@ -1017,16 +1026,16 @@ def mac_chat_frames():
     mine = lambda text, shown: message("me", "Sam Rivera", "17:20", text, delivery(shown))
     return [shell("Chat / conversation, text only", top() + [mac_history(), mac_composer()], chats="all"),
             shell("Chat / held contact, nothing sent yet", htop() + [mac_messages(F("Start", intro_card(True), w="fill", pad=(0, 20, 14, 20)),
-                                                                                              T("Say hello. Alice gets your first message as a request.", "support", "text/3", w="fill", align="center")),
+                                                                                              T("Say hello.", "support", "text/3", w="fill", align="center")),
                                                                                held_note(), mac_composer()], chats="held"),
-            shell("Chat / held contact, delivery states", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent"),
+            shell("Chat / held contact, delivery states", htop() + [held(message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class."),
                                                                                      mine("I got your username from Bruno.", "queued"),
                                                                                      mine("Are you free on Thursday?", "sending")), held_note(), mac_composer()], chats="held"),
             shell("Chat / held contact, not delivered", htop() + [held(message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class.", delivery("failed", "It waited too long."))), held_note(), mac_composer()], chats="held"),
             shell("Chat / held contact, send refused", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent")), held_note(),
-                                                                          F("Refusal", note("Your node refused the message. Try again later.", "Not sent.", "warn", "alert"), d="v", w="fill", pad=(0, 16, 8, 16)),
+                                                                          F("Refusal", note(app("shell-chat-send-refused-text"), app("shell-chat-send-not-sent-title"), "warn", "alert"), d="v", w="fill", pad=(0, 16, 8, 16)),
                                                                           mac_composer(typed="Are you free on Thursday?")], chats="held"),
-            shell("Chat / held contact, records did not check", htop() + [held(), held_note(), F("Refusal", note("Nothing was sent.", "This contact's records did not check out.", "danger", "alert"),
+            shell("Chat / held contact, records did not check", htop() + [held(), held_note(), F("Refusal", note("Nothing was sent.", app("shell-chat-send-records-title"), "danger", "alert"),
                                                                                                     d="v", w="fill", pad=(0, 16, 8, 16)), mac_composer(typed="Hi Alice!")], chats="held"),
             shell("Chat / held contact, answered", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent"),
                                                                                 message("them", "Alice Martin", "17:31", "Sam! Of course, hello.", person=HELD_ALICE)), mac_composer()], chats="held"),
@@ -1034,13 +1043,13 @@ def mac_chat_frames():
                   chats="held", panel=mac_details("held")),
             shell("Chat / older messages loading", top() + [older_history(), mac_composer()], chats="all"),
             shell("Chat / delivery states", top() + [delivery_history(), mac_composer()], chats="all"),
-            shell("Chat / empty conversation", top(chip_kind=None) + [mac_messages(F("Start", intro_card(), w="fill", pad=(0, 20, 14, 20)), T("Alice accepted your request. Say hello.", "support", "text/3", w="fill", align="center")),
+            shell("Chat / empty conversation", top(chip_kind=None) + [mac_messages(F("Start", intro_card(), w="fill", pad=(0, 20, 14, 20)), T("Say hello.", "support", "text/3", w="fill", align="center")), held_note(),
                                                                       mac_composer()], chats="alice"),
             shell("Chat / chat details", top(panel_open=True) + [mac_history(), mac_composer()], chats="all", panel=mac_details("verified")),
-            shell("Chat / keys changed", top("warn") + [mac_history(), F("Hold", X("Hold bar", {"Title": keys_lost("Alice")[0], "Text": keys_lost("Alice")[1]["paused"]}, w="fill"),
+            shell("Chat / keys changed", top("warn") + [mac_history(), F("Hold", X("Hold bar", {"Title": app("shell-trust-keys-changed-title"), "Text": app("shell-trust-hold-bar-text")}, w="fill"),
                                                                        d="v", w="fill", pad=(0, 16, 16, 16))], chats="all"),
             shell("Chat / keys changed, not verified", top("warn") + [mac_history(),
-                                                                       F("Warning", note(keys_lost("Alice")[1]["warning"], keys_lost("Alice")[0], "warn", "alert"), d="v", w="fill", pad=(0, 16, 8, 16)),
+                                                                       F("Warning", note(app("shell-trust-keys-changed-not-verified-text"), app("shell-trust-keys-changed-title"), "warn", "alert"), compare_button(), d="v", w="fill", gap=8, pad=(0, 16, 8, 16)),
                                                                        mac_composer()], chats="all"),
             shell("Chat / unreadable contact, sending refused", [dana_header(), LINE(), mac_messages(
                 F("Refusal", note("Pigeon Swarm cannot tell whether you verified Dana, so it treats her as not verified and refuses to send to her. This is on purpose.",

@@ -7,10 +7,13 @@ use std::cell::RefCell;
 use pigeon_sdk::handle::MAX_HISTORY_PAGE_SIZE;
 use pigeon_sdk::{CopyOfRow, DeliveryState, DroppedReason, FailedReason, HandleError, RowDelivery};
 
-use super::{Follow, Seen, answers, copies_of, fold, needs_proof, seen};
-use crate::port::chat::{AccountKey, Delivery, NotDeliveredWhy, Rest, RowKey, Told};
+use super::{Follow, Seen, answers, copies_of, fold, seen};
+use crate::port::chat::{AccountKey, Delivery, NotDeliveredWhy, Rest, RowKey, Told, Trust};
 use crate::port::doubles::block_on;
 use crate::port::doubles::chat::{key, row};
+
+/// A copy of a text that is not sealed yet.
+const KEPT: CopyOfRow = CopyOfRow::State(DeliveryState::Pending);
 
 /// A copy that waits, taken by a node, with no answer, lost, and forgotten.
 const WAITS: CopyOfRow = CopyOfRow::State(DeliveryState::Queued);
@@ -35,17 +38,28 @@ const REMOVED_QUEUED: CopyOfRow = CopyOfRow::State(DeliveryState::Dropped(
 
 /// The state of a message with `copies`, one for each device of the contact.
 fn of(copies: &[CopyOfRow]) -> Delivery {
-    fold(copies.len(), copies, true)
+    with_keys(copies, Trust::NotVerified)
+}
+
+/// The same with this `trust` in the contact.
+fn with_keys(copies: &[CopyOfRow], trust: Trust) -> Delivery {
+    fold(copies.len(), copies, trust)
 }
 
 #[test]
 fn an_unknown_row_an_empty_list_and_too_many_copies_claim_nothing() {
     let (devices, copies) = copies_of(&RowDelivery::Unknown);
-    assert_eq!(fold(devices, &copies, true), Delivery::NotKnown);
-    assert_eq!(fold(2, &[], true), Delivery::NotKnown);
-    assert_eq!(fold(1, &[TAKEN, TAKEN], true), Delivery::NotKnown);
+    assert_eq!(
+        fold(devices, &copies, Trust::NotVerified),
+        Delivery::NotKnown
+    );
+    assert_eq!(fold(2, &[], Trust::NotVerified), Delivery::NotKnown);
+    assert_eq!(
+        fold(1, &[TAKEN, TAKEN], Trust::NotVerified),
+        Delivery::NotKnown
+    );
     // The control: as many copies as devices.
-    assert_eq!(fold(2, &[TAKEN, TAKEN], true), Delivery::Sent);
+    assert_eq!(fold(2, &[TAKEN, TAKEN], Trust::NotVerified), Delivery::Sent);
 }
 
 #[test]
@@ -73,10 +87,16 @@ fn a_lost_copy_beside_a_forgotten_one_is_not_called_not_delivered() {
 
 #[test]
 fn a_device_with_no_copy_makes_the_message_partly_lost() {
-    assert_eq!(fold(2, &[TAKEN], true), Delivery::Partly(Rest::Lost));
+    assert_eq!(
+        fold(2, &[TAKEN], Trust::NotVerified),
+        Delivery::Partly(Rest::Lost)
+    );
     // With every copy there is lost too, nothing arrived; the reason of one
     // copy is not the reason of the device that has none.
-    assert_eq!(fold(2, &[LOST], true), Delivery::NotDelivered(None));
+    assert_eq!(
+        fold(2, &[LOST], Trust::NotVerified),
+        Delivery::NotDelivered(None)
+    );
 }
 
 #[test]
@@ -145,7 +165,10 @@ fn sent_needs_a_taken_copy_for_every_device() {
     for other in [WAITS, UNANSWERED, LOST, GONE] {
         assert_ne!(of(&[TAKEN, other]), Delivery::Sent, "{other:?}");
     }
-    assert_ne!(fold(3, &[TAKEN, confirmed], true), Delivery::Sent);
+    assert_ne!(
+        fold(3, &[TAKEN, confirmed], Trust::NotVerified),
+        Delivery::Sent
+    );
 }
 
 #[test]
@@ -212,6 +235,18 @@ fn every_combination_of_copy_classes_has_exactly_one_state() {
         // The order of the copies says nothing.
         copies.reverse();
         assert_eq!(of(&copies), state, "{name} reversed");
+        // With a copy that changed keys hold back: paused alone, or in part when
+        // another copy went out or still goes.
+        let held = if name.contains(['W', 'T', 'U']) {
+            Delivery::Partly(Rest::Paused)
+        } else {
+            Delivery::Paused
+        };
+        copies.push(KEPT);
+        let trust = Trust::KeysChangedNotVerified;
+        assert_eq!(with_keys(&copies, trust), held, "{name} and a held one");
+        copies.reverse();
+        assert_eq!(with_keys(&copies, trust), held, "{name} and a held one");
     }
 }
 
@@ -229,7 +264,7 @@ fn a_removed_device_is_left_out_beside_another_copy() {
         }
         // It was made: only a device with no copy at all is missing.
         assert_eq!(
-            fold(3, &[removed, TAKEN], true),
+            fold(3, &[removed, TAKEN], Trust::NotVerified),
             Delivery::Partly(Rest::Lost)
         );
     }
@@ -243,43 +278,67 @@ fn two_removed_devices_do_not_leave_each_other_out() {
 }
 
 #[test]
-fn copies_dropped_because_this_device_was_removed_are_never_left_out() {
-    let copies = [TAKEN, REVOKED];
-    assert_eq!(fold(2, &copies, false), Delivery::Partly(Rest::Lost));
-    // The control: this device still belongs to its account.
-    assert_eq!(fold(2, &copies, true), Delivery::Sent);
-    // The question is asked for exactly the reason that needs it.
-    assert!(needs_proof(&copies));
-    assert!(!needs_proof(&[TAKEN, NOT_ACTIVE, LOST, GONE]));
+fn a_message_one_device_confirmed_is_sent_after_the_contact_removed_another() {
+    // Nobody asks whether this device still belongs to its account.
+    let confirmed = CopyOfRow::State(DeliveryState::Acknowledged);
+    assert_eq!(of(&[confirmed, REVOKED]), Delivery::Sent);
+    // The control: a copy that ended with the removal of this device counts.
+    assert_eq!(of(&[confirmed, REMOVED_KEPT]), Delivery::Partly(Rest::Lost));
 }
 
 #[test]
 fn after_this_device_was_removed_a_message_says_what_is_known_of_each_copy() {
-    for proven in [true, false] {
-        for (copies, state) in [
-            (&[REMOVED_KEPT][..], Delivery::NotDelivered(None)),
-            (&[REMOVED_QUEUED], Delivery::NotKnown),
-            (&[TAKEN, REMOVED_KEPT], Delivery::Partly(Rest::Lost)),
-            (&[TAKEN, REMOVED_QUEUED], Delivery::NotKnown),
-            (
-                &[REMOVED_KEPT, REMOVED_QUEUED],
-                Delivery::Partly(Rest::Lost),
-            ),
-        ] {
-            assert_eq!(
-                fold(copies.len(), copies, proven),
-                state,
-                "{copies:?} {proven}"
-            );
-        }
+    for (copies, state) in [
+        (&[REMOVED_KEPT][..], Delivery::NotDelivered(None)),
+        (&[REMOVED_QUEUED], Delivery::NotKnown),
+        (&[TAKEN, REMOVED_KEPT], Delivery::Partly(Rest::Lost)),
+        (&[TAKEN, REMOVED_QUEUED], Delivery::NotKnown),
+        (
+            &[REMOVED_KEPT, REMOVED_QUEUED],
+            Delivery::Partly(Rest::Lost),
+        ),
+    ] {
+        assert_eq!(of(copies), state, "{copies:?}");
     }
-    // The question about this device is for the reason of the contact alone.
-    assert!(!needs_proof(&[REMOVED_KEPT, REMOVED_QUEUED]));
+}
+
+#[test]
+fn changed_keys_pause_the_copies_that_the_library_holds_back() {
+    for (copy, trust, state) in [
+        (KEPT, Trust::KeysChangedVerified, Delivery::Paused),
+        (WAITS, Trust::KeysChangedVerified, Delivery::Paused),
+        (KEPT, Trust::KeysChangedNotVerified, Delivery::Paused),
+        // A sealed copy goes out: the chat has a warning only.
+        (WAITS, Trust::KeysChangedNotVerified, Delivery::Waiting),
+        // The controls: the keys are the ones held.
+        (KEPT, Trust::Verified, Delivery::Waiting),
+        (KEPT, Trust::NotVerified, Delivery::Waiting),
+        (WAITS, Trust::Verified, Delivery::Waiting),
+        (WAITS, Trust::NotVerified, Delivery::Waiting),
+    ] {
+        assert_eq!(with_keys(&[copy], trust), state, "{copy:?} {trust:?}");
+        // It is read again, so the comparison ends the pause.
+        let seen = seen(1, &[copy], trust);
+        assert!(matches!(seen, Seen::State { open: true, .. }), "{seen:?}");
+    }
+    // A copy that goes out beside one that is held: the person has to look.
+    assert_eq!(
+        with_keys(&[KEPT, WAITS], Trust::KeysChangedNotVerified),
+        Delivery::Partly(Rest::Paused)
+    );
+    // Nothing is held of a message that waits for nothing.
+    for copy in [TAKEN, UNANSWERED, LOST, GONE, REVOKED, REMOVED_QUEUED] {
+        assert_eq!(
+            with_keys(&[copy], Trust::KeysChangedVerified),
+            of(&[copy]),
+            "{copy:?}"
+        );
+    }
 }
 
 #[test]
 fn a_message_is_open_while_one_copy_can_change() {
-    let open = |copies: &[CopyOfRow]| match seen(copies.len(), copies, true) {
+    let open = |copies: &[CopyOfRow]| match seen(copies.len(), copies, Trust::NotVerified) {
         Seen::State { open, .. } => open,
         Seen::Unread => panic!("it was read"),
     };
@@ -296,7 +355,7 @@ fn a_message_is_open_while_one_copy_can_change() {
     ];
     assert!(!open(&ended));
     assert!(!open(&[]));
-    for copy in [CopyOfRow::State(DeliveryState::Pending), WAITS, TAKEN] {
+    for copy in [KEPT, WAITS, TAKEN] {
         // Taken and not confirmed is still open: it can end as lost.
         assert!(open(&[confirmed, copy]), "{copy:?}");
     }
@@ -336,7 +395,7 @@ fn a_settled_row_is_no_longer_followed() {
     runtime.take(key(1), 0, read(Delivery::Sent, false));
     assert_eq!(runtime.rows(), [row(1)]);
     // One the library does not know any more is not read again either.
-    runtime.take(key(1), 1, seen(0, &[], true));
+    runtime.take(key(1), 1, seen(0, &[], Trust::NotVerified));
     assert_eq!(runtime.rows(), []);
 }
 

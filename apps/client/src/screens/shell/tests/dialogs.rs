@@ -63,6 +63,7 @@ fn each_dialog() -> Vec<(&'static str, Shell)> {
         ("alias", after(details, UserEvent::AliasPressed)),
         ("retention", confirming()),
         ("use the new node", super::nodes::at_question()),
+        ("remove a saved node", super::saved_nodes::at_question()),
     ];
     dialogs.extend(super::username::dialogs());
     dialogs.extend(super::requests::each_question());

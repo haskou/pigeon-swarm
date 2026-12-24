@@ -3,18 +3,13 @@
 
 use super::{NODE, PROFILE_STARTS, flow, flow_with, moved, node_form, refused, with_node};
 use crate::model::first_run::{
-    Effect, Event, Existing, ExistingEvent, NodeFor, NodeStep, Refusal, Stage, StartRefusal,
-    Unlock, Welcome, WelcomeEvent, strings,
+    Effect, Event, Existing, ExistingEvent, FirstRun, FolderPage, NodeEvent, NodeFor, NodeStep,
+    Refusal, SeedGate, SeedGateEvent, Stage, Unlock, Welcome, WelcomeEvent, strings,
 };
 use crate::port::first_run::{ProfileStart, Tier};
 
 /// Every state of the welcome that offers its two buttons.
-const AT_REST: [Welcome; 4] = [
-    Welcome::Idle,
-    Welcome::Refused(StartRefusal::TargetRefused),
-    Welcome::Refused(StartRefusal::FolderMissing),
-    Welcome::Refused(StartRefusal::Unclassified),
-];
+const AT_REST: [Welcome; 3] = [Welcome::Idle, Welcome::TargetRefused, Welcome::Interrupted];
 
 #[test]
 fn the_flow_starts_at_the_welcome_with_an_empty_session() {
@@ -31,39 +26,6 @@ fn create_asks_what_the_folder_holds() {
         let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::CreatePressed));
         assert_eq!(effect, Effect::CheckStart);
         assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Starting));
-    }
-}
-
-#[test]
-fn create_after_an_unfinished_setup_goes_on_to_the_node_without_another_look() {
-    let mut flow = flow(Stage::Welcome(Welcome::Interrupted));
-    let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::CreatePressed));
-    assert_eq!(effect, Effect::None);
-    assert_eq!(
-        flow.stage(),
-        &Stage::Node(NodeStep::for_session(flow.session()))
-    );
-}
-
-#[test]
-fn existing_after_an_unfinished_setup_opens_the_two_ways() {
-    let mut flow = flow(Stage::Welcome(Welcome::Interrupted));
-    let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::ExistingPressed));
-    assert_eq!(effect, Effect::None);
-    assert_eq!(flow.stage(), &Stage::ExistingAccount(Existing::Choosing));
-}
-
-#[test]
-fn an_unfinished_setup_takes_no_launch_and_no_start_answer() {
-    for event in [
-        WelcomeEvent::Launched,
-        WelcomeEvent::StartChecked(ProfileStart::Fresh),
-    ] {
-        let mut flow = flow(Stage::Welcome(Welcome::Interrupted));
-        assert_eq!(
-            refused(&mut flow, Event::Welcome(event)),
-            Refusal::Unexpected
-        );
     }
 }
 
@@ -119,18 +81,57 @@ fn the_node_step_starts_from_the_node_of_the_session() {
 }
 
 #[test]
-fn a_folder_that_cannot_take_an_account_is_a_typed_refusal_on_the_welcome() {
-    let cases = [
-        (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
-        (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
-        (ProfileStart::Unclassified, StartRefusal::Unclassified),
-    ];
-    for (start, refusal) in cases {
-        let mut flow = flow(Stage::Welcome(Welcome::Starting));
-        let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start)));
-        assert_eq!(effect, Effect::None);
-        assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Refused(refusal)));
+fn a_system_that_makes_no_account_is_told_on_the_welcome() {
+    for waiting in [Welcome::Opening, Welcome::Starting] {
+        let mut flow = flow(Stage::Welcome(waiting));
+        let answer = WelcomeEvent::StartChecked(ProfileStart::TargetRefused);
+        assert_eq!(moved(&mut flow, Event::Welcome(answer)), Effect::None);
+        assert_eq!(flow.stage(), &Stage::Welcome(Welcome::TargetRefused));
     }
+}
+
+/// Checks that "Create a new account" asks what the folder holds and that a
+/// folder with the leftover of a stopped creation, which takes a new account,
+/// goes on to the node.
+#[track_caller]
+fn assert_create_reads_the_folder_and_asks_no_password(flow: &mut FirstRun) {
+    let press = Event::Welcome(WelcomeEvent::CreatePressed);
+    assert_eq!(moved(flow, press), Effect::CheckStart);
+    let fresh = Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::Fresh));
+    assert_eq!(moved(flow, fresh), Effect::None);
+    assert!(matches!(flow.stage(), Stage::Node(_)), "{:?}", flow.stage());
+}
+
+#[test]
+fn what_a_stopped_creation_left_is_no_account_also_after_back_and_after_a_stopped_setup() {
+    let mut flow = FirstRun::new();
+    let launched = Event::Welcome(WelcomeEvent::Launched);
+    assert_eq!(moved(&mut flow, launched), Effect::CheckStart);
+    let fresh = Event::Welcome(WelcomeEvent::StartChecked(ProfileStart::Fresh));
+    moved(&mut flow, fresh);
+    assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
+    assert_create_reads_the_folder_and_asks_no_password(&mut flow);
+    moved(&mut flow, Event::Node(NodeEvent::BackPressed));
+    assert_create_reads_the_folder_and_asks_no_password(&mut flow);
+
+    let asked = SeedGate::CancelAsked { fault: None };
+    let mut stopped = flow_with(Stage::SeedGate(asked), with_node());
+    moved(&mut stopped, Event::SeedGate(SeedGateEvent::StopSetup));
+    assert_create_reads_the_folder_and_asks_no_password(&mut stopped);
+}
+
+#[test]
+fn a_new_account_after_an_account_that_was_not_there_reads_the_folder_too() {
+    // The folder may hold more by now than the leftover that was named.
+    let mut flow = flow(Stage::Welcome(Welcome::Interrupted));
+    let press = Event::Welcome(WelcomeEvent::CreatePressed);
+    assert_eq!(moved(&mut flow, press), Effect::CheckStart);
+    let exists = ProfileStart::ProfileExists { tier: None };
+    moved(
+        &mut flow,
+        Event::Welcome(WelcomeEvent::StartChecked(exists)),
+    );
+    assert_eq!(flow.stage(), &Stage::Unlock(Unlock::fresh(None)));
 }
 
 #[test]
@@ -165,7 +166,9 @@ fn the_launch_looks_at_the_folder_once_and_waits_for_the_answer() {
 fn a_second_launch_is_refused_once_the_welcome_moved_on() {
     let states = [
         Welcome::Starting,
-        Welcome::Refused(StartRefusal::TargetRefused),
+        Welcome::TargetRefused,
+        Welcome::Interrupted,
+        Welcome::Folder(FolderPage::NotRead),
     ];
     for state in states {
         let mut flow = flow(Stage::Welcome(state));
@@ -201,21 +204,6 @@ fn a_folder_that_holds_an_account_opens_on_its_unlock_gate_at_the_launch_and_on_
             assert_eq!(effect, Effect::None);
             assert_eq!(flow.stage(), &Stage::Unlock(Unlock::fresh(tier)));
         }
-    }
-}
-
-#[test]
-fn at_the_launch_a_folder_that_cannot_be_used_is_a_typed_refusal_on_the_welcome() {
-    let cases = [
-        (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
-        (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
-        (ProfileStart::Unclassified, StartRefusal::Unclassified),
-    ];
-    for (start, refusal) in cases {
-        let mut flow = flow(Stage::Welcome(Welcome::Opening));
-        let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::StartChecked(start)));
-        assert_eq!(effect, Effect::None);
-        assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Refused(refusal)));
     }
 }
 

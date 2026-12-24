@@ -5,24 +5,18 @@
 //! No text here holds a name: a name can read as a sentence of the app, and the
 //! head of the chat says who the contact is.
 
-use crate::model::first_run::strings::{NotBuilt, Notice};
-use crate::port::chat::{Delivery, HistoryFault, NotDeliveredWhy, Rest, SendFault};
+use crate::model::first_run::strings::Notice;
+use crate::port::chat::{AddedBy, Delivery, HistoryFault, NotDeliveredWhy, Rest, SendFault};
 use crate::text::history::full;
-use crate::text::shell::{chat, not_built, notice};
+use crate::text::shell::{chat, notice};
 use crate::text::{Key, NoArgs};
-
-/// "Delivered": the device of the contact confirmed the message, which the app
-/// does not show yet.
-pub const DELIVERED: NotBuilt = NotBuilt {
-    what: not_built::DELIVERED,
-};
 
 /// How loud the line under an own message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loudness {
     /// Nothing to do.
     Quiet,
-    /// The message may be missing somewhere.
+    /// The message may be missing somewhere, or needs the person.
     Warn,
     /// The message did not go.
     Danger,
@@ -48,14 +42,36 @@ impl DeliveryWords {
             loudness: Loudness::Quiet,
         }
     }
+
+    /// `line` of a message that is paused: loud, with why and what to do, under
+    /// the newest one only (`newest`).
+    const fn paused(line: Key<NoArgs>, newest: bool) -> Self {
+        if newest {
+            Self {
+                line,
+                more: Some(chat::SEND_PAUSED_TEXT),
+                loudness: Loudness::Warn,
+            }
+        } else {
+            Self::quiet(line)
+        }
+    }
 }
 
 /// The words of each delivery state. None names a number of devices, a device
 /// or what the contact did. A copy that waits says that the app keeps trying
-/// only when it does (`app_retries`, see `Shell::app_retries`).
+/// only when it does (`app_retries`, see `Shell::app_retries`). A paused one never
+/// says that it goes out by itself, nor that it was not sent; `newest_paused` says
+/// that it is the newest one of the chat.
 #[must_use]
-pub const fn delivery_words(state: Delivery, app_retries: bool) -> DeliveryWords {
+pub const fn delivery_words(
+    state: Delivery,
+    app_retries: bool,
+    newest_paused: bool,
+) -> DeliveryWords {
     match state {
+        Delivery::Paused => DeliveryWords::paused(chat::PAUSED, newest_paused),
+        Delivery::Partly(Rest::Paused) => DeliveryWords::paused(chat::PARTLY_PAUSED, newest_paused),
         Delivery::Waiting if app_retries => DeliveryWords::quiet(chat::WAITING),
         Delivery::Waiting => DeliveryWords::quiet(chat::WAITING_SHORT),
         Delivery::Sent => DeliveryWords::quiet(chat::SENT),
@@ -88,6 +104,8 @@ pub const fn delivery_words(state: Delivery, app_retries: bool) -> DeliveryWords
 pub const fn short_words(state: Delivery) -> (Key<NoArgs>, Loudness) {
     match state {
         Delivery::Waiting => (chat::WAITING_SHORT, Loudness::Quiet),
+        Delivery::Paused => (chat::PAUSED_SHORT, Loudness::Warn),
+        Delivery::Partly(Rest::Paused) => (chat::PARTLY_PAUSED_SHORT, Loudness::Warn),
         Delivery::Sent => (chat::SENT, Loudness::Quiet),
         Delivery::Partly(Rest::Waiting) => (chat::PARTLY_WAITING_SHORT, Loudness::Quiet),
         Delivery::Partly(Rest::NoAnswer) => (chat::PARTLY_NO_ANSWER_SHORT, Loudness::Quiet),
@@ -126,8 +144,19 @@ pub const fn history_fault(fault: HistoryFault) -> Notice {
     }
 }
 
-/// The note over the composer of a contact held by username, until the
-/// contact has written: the messages go as a request.
+/// Who can read a chat with a contact that was added as `added_by`. A contact
+/// from a request and one of an unknown origin have no line.
+#[must_use]
+pub const fn readers_of(added_by: AddedBy) -> Option<Key<NoArgs>> {
+    match added_by {
+        AddedBy::Card => Some(chat::PRIVATE),
+        AddedBy::Username => Some(chat::HELD_PRIVATE),
+        AddedBy::Request | AddedBy::NotKnown => None,
+    }
+}
+
+/// The note over the composer of a contact added by card or by username, until
+/// a message of the contact is stored: the messages arrive as a request.
 pub const HELD_NOTE: Notice = Notice::info(chat::HELD_NOTE_TITLE, chat::HELD_NOTE_TEXT);
 
 /// Why a send did not go: each refusal with its own words, and the send whose

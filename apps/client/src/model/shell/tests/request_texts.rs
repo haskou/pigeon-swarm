@@ -393,7 +393,7 @@ fn an_add_refused_for_changed_keys_leads_to_the_comparison_and_then_goes_on() {
             add: added_shell.add.clone(),
             ..shell
         };
-        let answer = Ok(added(11, "Marta"));
+        let answer = Ok(added(11, "Marta").into());
         moved(&mut again, port(PortAnswer::Added { op: *op, answer }));
         assert!(matches!(
             again.add.as_ref().map(|flow| &flow.phase),

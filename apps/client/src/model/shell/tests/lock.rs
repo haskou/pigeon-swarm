@@ -106,6 +106,11 @@ fn a_late_answer_or_event_changes_nothing_while_the_account_closes() {
             },
             in_view: true,
         },
+        ShellEvent::Field {
+            with: key(1),
+            form: 0,
+            empty: false,
+        },
         ShellEvent::Port(PortAnswer::Started(Ok(report()))),
         ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(ContactPage {
             rows: vec![contact(1, "Ada")],

@@ -7,6 +7,8 @@
 //!   from its place in the history.
 //! - A device of the contact with no copy counts as a lost copy, so a message
 //!   is "sent" only when a node took it for every device.
+//! - The keys of the contact say which copies that wait are paused, so each read
+//!   of the states reads the trust in the contact too.
 //! - A copy whose finished record is gone proves nothing: beside a taken one it
 //!   makes the state not known, never "sent".
 //! - A message is followed while a copy of it can still change. The runtime
@@ -24,19 +26,36 @@ use pigeon_sdk::{
 };
 
 use super::account::Account;
-use super::calls::roles_of;
 use super::session::{Shared, SharedState};
-use super::talk::target_for;
-use crate::port::chat::{AccountKey, ChatEvent, Delivery, NotDeliveredWhy, Rest, RowKey, Told};
+use super::trust::trust_now;
+use crate::port::chat::{
+    AccountKey, ChatEvent, ContactLine, Delivery, NotDeliveredWhy, Rest, RowKey, Told, Trust,
+};
 
 /// Whether the copy was dropped because its device is no longer one of the
-/// contact. `proven` says that this device still belongs to its own account:
-/// when it does not, a revoked copy counts as a lost one.
-const fn left_out(copy: CopyOfRow, proven: bool) -> bool {
-    match copy {
-        CopyOfRow::State(DeliveryState::Dropped(DroppedReason::DeviceNotActive)) => true,
-        CopyOfRow::State(DeliveryState::Dropped(DroppedReason::Revoked)) => proven,
-        CopyOfRow::State(_) | CopyOfRow::Gone => false,
+/// contact.
+const fn left_out(copy: CopyOfRow) -> bool {
+    matches!(
+        copy,
+        CopyOfRow::State(DeliveryState::Dropped(
+            DroppedReason::DeviceNotActive | DroppedReason::Revoked
+        ))
+    )
+}
+
+/// Whether the library holds the copy back until the number of the contact is
+/// compared. Changed keys hold a text that is not sealed yet; a sealed copy
+/// they hold only when the contact was verified.
+const fn is_held(copy: CopyOfRow, trust: Trust) -> bool {
+    match trust {
+        Trust::NotVerified | Trust::Verified => false,
+        Trust::KeysChangedNotVerified => {
+            matches!(copy, CopyOfRow::State(DeliveryState::Pending))
+        }
+        Trust::KeysChangedVerified => matches!(
+            copy,
+            CopyOfRow::State(DeliveryState::Pending | DeliveryState::Queued)
+        ),
     }
 }
 
@@ -71,19 +90,20 @@ impl Reason {
 }
 
 /// The state of a message that reaches `devices` devices of the contact, from
-/// its copies. `proven` as in [`left_out`].
+/// its copies and the `trust` in the contact.
 ///
 /// A copy for a device that left the contact is left out while another copy
 /// remains; it still counts as a copy that was made.
-pub(super) fn fold(devices: usize, copies: &[CopyOfRow], proven: bool) -> Delivery {
+pub(super) fn fold(devices: usize, copies: &[CopyOfRow], trust: Trust) -> Delivery {
     if copies.is_empty() || copies.len() > devices {
         return Delivery::NotKnown;
     }
-    let others = copies.iter().any(|copy| !left_out(*copy, proven));
+    let others = copies.iter().any(|copy| !left_out(*copy));
+    let held = copies.iter().any(|copy| is_held(*copy, trust));
     let (mut waits, mut taken, mut unanswered, mut gone) = (false, false, false, false);
     let mut lost = Reason::None;
     for copy in copies {
-        if others && left_out(*copy, proven) {
+        if is_held(*copy, trust) || (others && left_out(*copy)) {
             continue;
         }
         let why = match copy {
@@ -137,6 +157,13 @@ pub(super) fn fold(devices: usize, copies: &[CopyOfRow], proven: bool) -> Delive
     if copies.len() < devices {
         lost = Reason::Many;
     }
+    if held {
+        return if waits || taken || unanswered {
+            Delivery::Partly(Rest::Paused)
+        } else {
+            Delivery::Paused
+        };
+    }
     match (waits, taken, unanswered, lost != Reason::None, gone) {
         (true, false, false, _, _) => Delivery::Waiting,
         (true, _, _, _, _) => Delivery::Partly(Rest::Waiting),
@@ -172,10 +199,10 @@ pub(super) enum Seen {
     Unread,
 }
 
-/// What the copies of a message say; `devices` and `proven` as in [`fold`].
-fn seen(devices: usize, copies: &[CopyOfRow], proven: bool) -> Seen {
+/// What the copies of a message say; `devices` and `trust` as in [`fold`].
+fn seen(devices: usize, copies: &[CopyOfRow], trust: Trust) -> Seen {
     Seen::State {
-        state: fold(devices, copies, proven),
+        state: fold(devices, copies, trust),
         open: copies.iter().any(|copy| is_open(*copy)),
     }
 }
@@ -289,17 +316,6 @@ fn copies_of(answer: &RowDelivery) -> (usize, Vec<CopyOfRow>) {
     }
 }
 
-/// Whether a copy of `copies` was dropped as revoked, so that the answer
-/// depends on whether this device still belongs to its account.
-fn needs_proof(copies: &[CopyOfRow]) -> bool {
-    copies.iter().any(|copy| {
-        matches!(
-            copy,
-            CopyOfRow::State(DeliveryState::Dropped(DroppedReason::Revoked))
-        )
-    })
-}
-
 /// What `ask`, the call of the library, answers for `rows`, in the order asked,
 /// in calls of at most the rows it takes. A call that fails leaves its rows
 /// unread.
@@ -325,65 +341,33 @@ where
     all
 }
 
-/// Whether the library makes a target of the contact `with`: it refuses when
-/// this device was removed from its own account. It reads its store only. An
-/// account held with no node belongs to a removed device.
-/// `asked` keeps the answers of this read.
-async fn is_proven(
-    shared: &SharedState,
-    handle: &Handle,
-    with: AccountKey,
-    asked: &mut BTreeMap<AccountKey, bool>,
-) -> bool {
-    if let Some(holds) = asked.get(&with) {
-        return *holds;
-    }
-    let target = shared.borrow().session.as_ref().and_then(|session| {
-        let roles = roles_of(session.node.as_deref()?)?;
-        Some((*session.accounts.get(&with)?, roles))
-    });
-    let holds = match target {
-        Some((account, roles)) => target_for(handle, &account, &roles).await.is_ok(),
-        None => false,
-    };
-    asked.insert(with, holds);
-    holds
-}
-
-/// What the library answered for a message to `with` came to; `None` is a
-/// message that could not be read. `asked` as in [`is_proven`].
-async fn seen_of(
-    shared: &SharedState,
-    handle: &Handle,
-    with: AccountKey,
-    answer: Option<&RowDelivery>,
-    asked: &mut BTreeMap<AccountKey, bool>,
-) -> Seen {
-    let Some(answer) = answer else {
+/// What the library answered for a message to a contact with this `trust` came
+/// to. One that could not be read is unread, and so is one whose contact has a
+/// trust that could not be read.
+fn seen_of(answer: Option<&RowDelivery>, trust: Option<Trust>) -> Seen {
+    let (Some(answer), Some(trust)) = (answer, trust) else {
         return Seen::Unread;
     };
     let (devices, copies) = copies_of(answer);
-    let holds = !needs_proof(&copies) || is_proven(shared, handle, with, asked).await;
-    seen(devices, &copies, holds)
+    seen(devices, &copies, trust)
 }
 
-/// The state of the newest message of the chat with `with`, an own one the
-/// list of chats gave with the copies `answer`, and whether it can still change
-/// with nobody following a message to `with` yet. One that could not be read
-/// is not known.
-pub(super) async fn newest_state(
+/// The state of the newest message of the chat with `contact`, just read, an own
+/// one the list of chats gave with the copies `answer`, and whether it can still
+/// change with nobody following a message to the contact yet. One that could not
+/// be read is not known.
+pub(super) fn newest_state(
     shared: &SharedState,
-    handle: &Handle,
-    with: AccountKey,
+    contact: &ContactLine,
     answer: Option<&RowDelivery>,
 ) -> (Delivery, bool) {
-    match seen_of(shared, handle, with, answer, &mut BTreeMap::new()).await {
+    match seen_of(answer, Some(contact.trust)) {
         Seen::State { state, open } => {
             let followed = shared
                 .borrow()
                 .session
                 .as_ref()
-                .is_some_and(|session| session.follow.follows(with));
+                .is_some_and(|session| session.follow.follows(contact.account));
             (state, open && !followed)
         }
         Seen::Unread => (Delivery::NotKnown, false),
@@ -391,20 +375,28 @@ pub(super) async fn newest_state(
 }
 
 /// Reads where `rows` are, each with its contact, and follows the ones that
-/// can still change. Gives the state of each and whether it is news.
+/// can still change. The trust in each contact is read once, after the copies.
+/// Gives the state of each and whether it is news.
 async fn read_rows(
     shared: &SharedState,
     handle: &Handle,
     rows: &[(AccountKey, RowKey)],
 ) -> Vec<(AccountKey, RowKey, Told, bool)> {
     let keys: Vec<RowKey> = rows.iter().map(|(_, row)| *row).collect();
-    let mut proven: BTreeMap<AccountKey, bool> = BTreeMap::new();
+    let mut trusts: BTreeMap<AccountKey, Option<Trust>> = BTreeMap::new();
     let mut told = Vec::with_capacity(rows.len());
     for ((with, _), (row, answer)) in rows
         .iter()
         .zip(answers(&keys, |ids| handle.delivery_of_rows(ids)).await)
     {
-        let seen = seen_of(shared, handle, *with, answer.as_ref(), &mut proven).await;
+        let trust = if let Some(trust) = trusts.get(with) {
+            *trust
+        } else {
+            let trust = trust_now(shared, handle, *with).await;
+            trusts.insert(*with, trust);
+            trust
+        };
+        let seen = seen_of(answer.as_ref(), trust);
         if let Some((now, news)) = shared.borrow_mut().take_seen(*with, row, seen) {
             told.push((*with, row, now, news));
         }

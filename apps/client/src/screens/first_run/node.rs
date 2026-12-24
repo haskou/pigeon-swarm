@@ -43,7 +43,7 @@ use crate::text::first_run::{node as key, not_publishable, restore, steps};
 use crate::text::{Key, NoArgs, UserText};
 
 /// The characters at the end of an id that name a node already compared.
-const ID_LABEL_CHARACTERS: usize = 5;
+pub(crate) const ID_LABEL_CHARACTERS: usize = 5;
 
 /// The controls of a node form: the node step and the retry each have their
 /// own, so an answer finds the screen that asked.
@@ -97,7 +97,7 @@ pub(crate) const OTHER_ADDRESS_CONTROLS: NodeControls = NodeControls {
 /// help. The typed text is untrusted; it goes into the field as its value and
 /// is never markup.
 #[component]
-fn AddressField(entry: NodeEntry, help: Key<NoArgs>, refused: bool) -> Element {
+fn AddressField(entry: NodeEntry, help: Option<Key<NoArgs>>, refused: bool) -> Element {
     let words = texts();
     let state = if refused {
         FieldState::Error
@@ -109,7 +109,7 @@ fn AddressField(entry: NodeEntry, help: Key<NoArgs>, refused: bool) -> Element {
             name: forms::NODE_ADDRESS,
             label: words.plain(key::ADDRESS_LABEL),
             placeholder: words.plain(key::ADDRESS_PLACEHOLDER),
-            help: words.plain(help),
+            help: help.map(|help| words.plain(help)),
             value: UserText::new(entry.text().to_owned()),
             state,
             required: true,
@@ -118,7 +118,8 @@ fn AddressField(entry: NodeEntry, help: Key<NoArgs>, refused: bool) -> Element {
 }
 
 /// The node form in the phase it is in. `children` is drawn under the notice of
-/// a refusal, above the field. `failed` draws the field as refused.
+/// a refusal, above the field. `failed` draws the field as refused, but for a
+/// save that was refused: the node was reached at that address.
 ///
 /// `another` names the button "Choose another node", for a node that takes no
 /// new accounts: the person is not asked to connect to it again.
@@ -193,11 +194,22 @@ fn TypingForm(
         AsksFor::TheSameNode => finishing::other_address_feedback(refusal),
     });
     let (notice, help) = match feedback {
-        Some(Feedback::Notice(notice)) => (Some(notice), key::ADDRESS_HELP),
+        Some(Feedback::Notice(notice)) => (Some(rsx! { NoticeBox { notice } }), key::ADDRESS_HELP),
+        Some(Feedback::Sentence(text)) => (
+            Some(rsx! { Note { kind: NoteKind::Warn, text: words.plain(text) } }),
+            key::ADDRESS_HELP,
+        ),
         Some(Feedback::Help(help)) => (None, help),
         None => (None, key::ADDRESS_HELP),
     };
-    let refused = failed || problem.is_some();
+    // The button that was pressed is gone after a refused save, so the notice
+    // takes the focus: it is read first. The address is not refused then.
+    let (notice, help, refused) = if problem.as_ref().is_some_and(NodeRefusal::is_of_the_save) {
+        let notice = rsx! { div { tabindex: "-1", autofocus: true, {notice} } };
+        (Some(notice), None, false)
+    } else {
+        (notice, Some(help), failed || problem.is_some())
+    };
     let submit_button = rsx! {
         Button {
             kind: ButtonKind::Primary,
@@ -212,9 +224,7 @@ fn TypingForm(
         }
     };
     rsx! {
-        if let Some(notice) = notice {
-            NoticeBox { notice }
-        }
+        {notice}
         {children}
         form {
             id: controls.connect.form(),

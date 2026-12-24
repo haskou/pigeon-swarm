@@ -12,10 +12,13 @@ use crate::model::shell::{
     ShellEvent, UserEvent, Way,
 };
 use crate::port::chat::{
-    ChatEvent, ContactPage, Direction, HistoryFault, HistorySlice, LinkState, MessageText,
-    NotSavedWhy, SendFault, SendOutcome,
+    AddedBy, ChatEvent, ContactFacts, ContactLine, ContactPage, ContactsCursor, Direction,
+    HasWritten, HistoryFault, HistorySlice, Line, LinkState, MessageText, NotSavedWhy, SendFault,
+    SendOutcome,
 };
-use crate::port::doubles::chat::{added, at, contact, held_only, key, line, me, row, slice};
+use crate::port::doubles::chat::{
+    added, at, by_username, chat_row, contact, key, known_as, line, me, row, slice,
+};
 
 /// An open shell whose side column holds Ada (1) and Bruno (2).
 pub(super) fn listed() -> Shell {
@@ -583,34 +586,66 @@ fn home_leaves_the_chat() {
     assert_eq!(shell.main, Main::Home);
 }
 
-/// An open shell whose conversation with Ada (1), held by username, has read
-/// `lines`.
-fn held_chat(lines: Vec<crate::port::chat::Line>) -> Shell {
+/// An open shell whose conversation with Ada (1), added as `added_by` and
+/// `has_written`, has read `lines`.
+fn known_chat(added_by: AddedBy, has_written: HasWritten, lines: Vec<Line>) -> Shell {
     let mut shell = listed();
-    shell.contacts.rows[0] = held_only(1, "Ada");
+    shell.contacts.rows[0] = known_as(1, "Ada", added_by, has_written);
     chatting(shell, 1, slice(lines))
 }
 
-#[test]
-fn a_contact_held_by_username_awaits_an_answer_until_it_writes() {
-    let mut shell = held_chat(Vec::new());
-    assert!(shell.awaits_answer());
-    // An own message does not prove that the contact accepted.
-    moved(
-        &mut shell,
-        page(1, None, slice(vec![line(0, Direction::Sent, "hola", 10)])),
-    );
-    assert!(shell.awaits_answer());
-    moved(
-        &mut shell,
-        page(1, None, slice(vec![line(1, Direction::Received, "hi", 11)])),
-    );
-    assert!(!shell.awaits_answer());
+/// The contact page of the rows `rows`, read from the first one.
+fn contacts_read(rows: Vec<ContactLine>) -> ShellEvent {
+    ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(ContactPage {
+        rows,
+        unreadable: 0,
+        more: None,
+    })))
 }
 
 #[test]
-fn a_message_the_contact_sent_that_this_device_could_not_store_ends_the_wait() {
-    let mut shell = held_chat(Vec::new());
+fn a_contact_added_by_card_or_by_username_has_the_note_until_a_message_of_it_shows() {
+    for added_by in [AddedBy::Card, AddedBy::Username] {
+        let mut shell = known_chat(added_by, HasWritten::NoneStored, Vec::new());
+        assert!(shell.awaits_answer(), "{added_by:?}");
+        // An own message is none of the contact, on this page or an older one.
+        moved(
+            &mut shell,
+            page(1, None, slice(vec![line(50, Direction::Sent, "hola", 10)])),
+        );
+        assert!(shell.awaits_answer(), "{added_by:?}");
+        moved(
+            &mut shell,
+            page(
+                1,
+                None,
+                slice(vec![line(51, Direction::Received, "hi", 11)]),
+            ),
+        );
+        assert!(!shell.awaits_answer(), "{added_by:?}");
+    }
+}
+
+#[test]
+fn a_contact_the_library_says_has_written_has_no_note_in_an_empty_chat() {
+    for added_by in [AddedBy::Card, AddedBy::Username, AddedBy::Request] {
+        let shell = known_chat(added_by, HasWritten::Yes, Vec::new());
+        assert!(!shell.awaits_answer(), "{added_by:?}");
+    }
+}
+
+#[test]
+fn a_contact_the_library_cannot_say_about_has_no_note() {
+    for added_by in [AddedBy::Request, AddedBy::NotKnown] {
+        let shell = known_chat(added_by, HasWritten::NotKnown, Vec::new());
+        assert!(!shell.awaits_answer(), "{added_by:?}");
+    }
+}
+
+#[test]
+fn a_message_that_could_not_be_saved_ends_the_note_while_it_is_on_the_screen() {
+    let mut shell = known_chat(AddedBy::Card, HasWritten::NoneStored, Vec::new());
+    assert!(shell.awaits_answer());
     moved(
         &mut shell,
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
@@ -620,27 +655,114 @@ fn a_message_the_contact_sent_that_this_device_could_not_store_ends_the_wait() {
         }),
     );
     assert!(!shell.awaits_answer());
+    // The library counts what it stored: its answer did not change.
+    assert_eq!(shell.facts(key(1)).has_written, HasWritten::NoneStored);
 }
 
-#[test]
-fn the_wait_is_not_claimed_before_the_history_is_read_or_when_older_pages_exist() {
-    let mut shell = listed();
-    shell.contacts.rows[0] = held_only(1, "Ada");
-    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
-    assert!(!shell.awaits_answer(), "the first page is still read");
-    // A page that is not the first one: older messages may hold an answer.
-    let mut shell = held_chat(Vec::new());
+/// `shell` after the history of Ada (1) was deleted from her chat, which reads
+/// its empty first page.
+fn with_history_deleted(mut shell: Shell) -> Shell {
+    moved(&mut shell, ShellEvent::User(UserEvent::EraseThisPressed));
+    let effect = moved(&mut shell, ShellEvent::User(UserEvent::EraseConfirmed));
+    let ShellEffect::DeleteHistory { op, with } = effect else {
+        panic!("no deletion: {effect:?}");
+    };
+    let answer = Ok(());
     moved(
         &mut shell,
-        page(1, None, slice(vec![line(50, Direction::Sent, "x", 1)])),
+        ShellEvent::Port(PortAnswer::HistoryDeleted { op, with, answer }),
     );
+    moved(&mut shell, page(1, None, slice(Vec::new())));
+    assert!(conversation(&shell).lines.is_empty());
+    shell
+}
+
+#[test]
+fn a_deleted_history_does_not_bring_back_the_note() {
+    let hi = line(0, Direction::Received, "hi", 10);
+    // The list was read after the message, or before it and never again.
+    for read_again in [true, false] {
+        let mut shell = known_chat(AddedBy::Card, HasWritten::NoneStored, Vec::new());
+        moved(
+            &mut shell,
+            ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
+        );
+        moved(&mut shell, page(1, None, slice(vec![hi.clone()])));
+        if read_again {
+            shell.contacts.rows[0] = known_as(1, "Ada", AddedBy::Card, HasWritten::Yes);
+        }
+        let shell = with_history_deleted(shell);
+        assert!(!shell.awaits_answer(), "{read_again}");
+    }
+    // The control: the deletion of own messages alone leaves the note.
+    let own = vec![line(0, Direction::Sent, "hola", 10)];
+    let shell = known_chat(AddedBy::Card, HasWritten::NoneStored, own);
+    assert!(with_history_deleted(shell).awaits_answer());
+}
+
+#[test]
+fn a_list_read_that_a_message_overtook_is_read_again_before_it_says_anything() {
+    let before = known_as(1, "Ada", AddedBy::Card, HasWritten::NoneStored);
+    let mut shell = known_chat(AddedBy::Card, HasWritten::NoneStored, Vec::new());
+    moved(&mut shell, ShellEvent::Runtime(ChatEvent::ContactsChanged));
+    assert!(shell.contacts.loading);
+    moved(
+        &mut shell,
+        ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
+    );
+    let effect = moved(&mut shell, contacts_read(vec![before]));
+    assert!(
+        matches!(effect, ShellEffect::LoadContacts { .. }),
+        "{effect:?}"
+    );
+    assert_eq!(shell.facts(key(1)).has_written, HasWritten::NotKnown);
+}
+
+#[test]
+fn the_row_of_a_chat_never_says_how_the_contact_was_added() {
+    let ada = known_as(1, "Ada", AddedBy::Card, HasWritten::NoneStored);
+    let mut shell = known_chat(AddedBy::Card, HasWritten::NoneStored, Vec::new());
+    let of_a_chat = ContactLine {
+        facts: ContactFacts::NOT_KNOWN,
+        ..ada.clone()
+    };
+    // The chats are read after the contacts: the facts stay those of the list.
+    shell.chats.rows = vec![chat_row(of_a_chat.clone(), Direction::Sent, "hola", 10)];
+    assert_eq!(shell.facts(key(1)), ada.facts);
+    assert!(shell.awaits_answer());
+    // A contact on a page of the list not read makes no claim.
+    shell.contacts.rows.clear();
+    assert_eq!(shell.row(key(1)), Some(&of_a_chat));
+    assert_eq!(shell.facts(key(1)), ContactFacts::NOT_KNOWN);
     assert!(!shell.awaits_answer());
 }
 
 #[test]
-fn a_contact_with_its_card_or_no_chat_open_awaits_nothing() {
-    let mut shell = chatting(listed(), 1, slice(Vec::new()));
-    assert!(!shell.awaits_answer());
+fn an_open_chat_keeps_its_note_when_its_contact_is_past_the_page_read_again() {
+    let ada = known_as(1, "Ada", AddedBy::Card, HasWritten::NoneStored);
+    let mut shell = known_chat(AddedBy::Card, HasWritten::NoneStored, Vec::new());
+    shell.chats.rows = vec![chat_row(ada.clone(), Direction::Sent, "hola", 10)];
+    moved(&mut shell, ShellEvent::Runtime(ChatEvent::ContactsChanged));
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(ContactPage {
+            rows: vec![contact(2, "Bruno")],
+            unreadable: 0,
+            more: Some(ContactsCursor::new(1)),
+        }))),
+    );
+    assert_eq!(shell.facts(key(1)), ada.facts);
+    assert!(shell.awaits_answer());
+}
+
+#[test]
+fn the_note_waits_for_the_first_page_and_for_an_open_chat() {
+    let mut shell = listed();
+    shell.contacts.rows[0] = by_username(1, "Ada");
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    assert!(!shell.awaits_answer(), "the first page is still read");
+    moved(&mut shell, page(1, None, slice(Vec::new())));
+    assert!(shell.awaits_answer());
     moved(&mut shell, ShellEvent::User(UserEvent::HomePressed));
     assert!(!shell.awaits_answer());
 }

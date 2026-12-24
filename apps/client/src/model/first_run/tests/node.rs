@@ -12,7 +12,7 @@ use crate::port::doubles::{
 use crate::port::first_run::{NodeEntry, NodeRefusal, Tier};
 
 /// Every refusal of a typed node.
-fn every_refusal() -> [NodeRefusal; 13] {
+fn every_refusal() -> [NodeRefusal; 14] {
     [
         NodeRefusal::Malformed,
         NodeRefusal::NoPeerId,
@@ -29,6 +29,7 @@ fn every_refusal() -> [NodeRefusal; 13] {
         NodeRefusal::DestinationRefused,
         NodeRefusal::ConnectionRefused,
         NodeRefusal::IdChanged,
+        NodeRefusal::ListFull,
         NodeRefusal::NotSaved,
     ]
 }
@@ -314,5 +315,29 @@ fn for_an_opened_account_back_closes_it_and_asks_for_the_password_again() {
         assert_eq!(flow.stage(), &Stage::Unlock(Unlock::fresh(Some(tier))));
         // Nothing of the closed account is kept: no number, no node.
         assert_eq!(flow.session(), &Session::new());
+    }
+}
+
+#[test]
+fn back_while_a_node_is_checked_leaves_and_the_late_answer_changes_nothing() {
+    let session = opened_session(Tier::PasswordOnly);
+    let opened = opened_step(NODE, NodePhase::Checking);
+    let form = Stage::Unlock(
+        Unlock::fresh(Some(Tier::PasswordOnly)).at(UnlockState::Form { problem: None }),
+    );
+    let welcome = Stage::Welcome(Welcome::Idle);
+    for (mut flow, effect, stage) in [
+        (flow_with(opened, session), Effect::CloseUnlocked, form),
+        (flow(checking(NODE)), Effect::None, welcome),
+    ] {
+        assert_eq!(
+            moved(&mut flow, Event::Node(NodeEvent::BackPressed)),
+            effect
+        );
+        assert_eq!(flow.stage(), &stage);
+        // The backend ends the check with this answer. No screen waits for it.
+        let late = form_event(NodeFormEvent::Reached(Err(NodeRefusal::Unreachable)));
+        refused(&mut flow, late);
+        assert_eq!(flow.stage(), &stage);
     }
 }

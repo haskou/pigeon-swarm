@@ -4,7 +4,7 @@
 
 use super::{moved, op, port, refused, report, user};
 use crate::model::shell::{
-    Gate, Main, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
+    Gate, Main, Origin, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactPage, ContactsCursor, Delivery, Direction, ListFault,
@@ -577,4 +577,47 @@ fn a_shell_that_is_being_locked_reads_no_chats() {
     assert_eq!(refused(&mut shell, received(1)), Refusal::Unexpected);
     moved(&mut shell, port(PortAnswer::Locked));
     assert_eq!(column(&shell), rows(&[]));
+}
+
+#[test]
+fn a_chat_with_a_send_of_unknown_place_does_not_say_that_its_message_was_not_delivered() {
+    let stored = |state| {
+        let mut row = wrote(1, "hola");
+        row.last.delivery = Some(state);
+        page(vec![row])
+    };
+    let said = |shell: &Shell| {
+        let last = shell.column().rows[0].last.clone();
+        last.and_then(|last| last.delivery)
+    };
+    let failed = Delivery::NotDelivered(None);
+    let mut shell = opened(Ok(stored(failed)));
+    // The control: no send runs.
+    assert_eq!(said(&shell), Some(failed));
+    // The person sends before the first page of the chat came.
+    moved(&mut shell, user(UserEvent::ChatPressed(key(1))));
+    let effect = moved(
+        &mut shell,
+        user(UserEvent::SendSubmitted {
+            to: key(1),
+            text: MessageText::new("hola".to_owned()),
+        }),
+    );
+    let ShellEffect::Send { ticket, .. } = effect else {
+        panic!("no send: {effect:?}");
+    };
+    assert_eq!(said(&shell), Some(Delivery::Waiting));
+    // The answer came: the row says what the library says.
+    let outcome = sent_at(0, "hola");
+    moved(
+        &mut shell,
+        port(PortAnswer::Sent {
+            to: key(1),
+            text: MessageText::new("hola".to_owned()),
+            origin: Origin::Typed,
+            ticket,
+            answer: Ok(outcome),
+        }),
+    );
+    assert_eq!(said(&shell), Some(failed));
 }

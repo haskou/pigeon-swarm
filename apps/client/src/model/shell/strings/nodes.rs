@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The words of the Nodes page that depend on a state of the model: the chip
 //! of the entry node, the notices, and the help under the field.
+//!
+//! The words of a removal say only that the check at the next starts ends: the
+//! node forgets nothing, and a contact may still have messages there.
 
 use crate::model::first_run::strings::{Notice, Tone, node::Feedback, node::feedback};
 use crate::model::shell::nodes::Check;
 use crate::model::shell::strings::{Line, PersonNotice};
-use crate::port::first_run::{NodeEntry, NodeRefusal};
+use crate::port::first_run::{NodeEntry, NodeRefusal, NotRemoved};
 use crate::text::shell::nodes as key;
 use crate::text::{Key, NoArgs};
 
@@ -42,7 +45,7 @@ pub const fn not_answering(check: &Check) -> Option<Notice> {
         Check::Different(_) => Some(DIFFERENT),
         Check::NotAnswering(refusal) => match feedback(refusal) {
             Feedback::Notice(notice) => Some(notice),
-            Feedback::Help(_) => None,
+            Feedback::Help(_) | Feedback::Sentence(_) => None,
         },
         Check::Checking(_) | Check::Answered => None,
     }
@@ -65,6 +68,35 @@ pub const UNREADABLE: Notice = Notice::danger(key::UNREADABLE_TITLE, key::UNREAD
 
 /// The node was saved.
 pub const SAVED: Notice = Notice::info(key::SAVED_TITLE, key::SAVED_TEXT);
+
+/// A saved node was removed: the sentence names its name and port.
+pub const REMOVED: PersonNotice = PersonNotice::new(
+    Tone::Info,
+    Line::Plain(key::REMOVED_TITLE),
+    Line::Named(key::REMOVED_TEXT),
+);
+
+/// Why a saved node was not removed. Only a write that failed names the profile
+/// folder.
+#[must_use]
+pub const fn not_removed(why: NotRemoved) -> Notice {
+    let text = match why {
+        NotRemoved::NotWritten => key::NOT_REMOVED_TEXT,
+        NotRemoved::Refused => key::NOT_REMOVED_REFUSED_TEXT,
+    };
+    Notice::danger(key::NOT_REMOVED_TITLE, text)
+}
+
+/// What a refusal of a node says on this page. `can_remove` is whether the list
+/// has a node that can be removed: a full list then says how to make room.
+#[must_use]
+pub const fn refused(refusal: &NodeRefusal, can_remove: bool) -> Feedback {
+    if can_remove && matches!(refusal, NodeRefusal::ListFull) {
+        Feedback::Notice(Notice::warn(key::FULL_TITLE, key::FULL_TEXT))
+    } else {
+        feedback(refusal)
+    }
+}
 
 /// The page keeps the current node while the new one is not saved.
 pub const STAYING: Notice = Notice::info(key::STAYING_TITLE, key::STAYING_TEXT);

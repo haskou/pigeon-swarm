@@ -45,14 +45,16 @@ use super::super::connector;
 use super::account::Account;
 use super::calls::{Contact, roles_of};
 use super::delivery::states_of;
+use super::list::read_trust;
 use super::mapping::{
     InboxError, history_fault, inbox_error, outgoing_fault, send_fault, shown_fault,
 };
 use super::retry::{Outbox, Page, Resent};
-use super::session::SharedState;
+use super::session::{Sending, SharedState};
+use super::trust::trust_now;
 use crate::port::chat::{
-    AccountKey, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
-    MessageText, RowKey, SendFault, SendOutcome, ShownFault,
+    AccountKey, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, ListFault,
+    MessageText, RowKey, SendFault, SendOutcome, ShownFault, Trust,
 };
 
 /// The page size of the history: the one of the settings file, checked by the
@@ -129,7 +131,9 @@ pub(super) async fn follow_newest(
     Some(told.state)
 }
 
-/// Gives each own message of `slice`, a page of `key`, its delivery state.
+/// Gives each own message of `slice`, a page of `key`, its delivery state, and
+/// marks the one of the send that runs. The trust in the contact is read with
+/// them, and also for a page that holds no own message.
 async fn tell_states(
     shared: &SharedState,
     handle: &Handle,
@@ -143,12 +147,27 @@ async fn tell_states(
         .map(|line| line.row)
         .collect();
     if own.is_empty() {
+        trust_now(shared, handle, key).await;
         return;
     }
     let states = states_of(shared, handle, key, &own).await;
+    let sending = shared
+        .borrow()
+        .session
+        .as_ref()
+        .and_then(|session| session.sending);
     for line in &mut slice.lines {
         line.delivery = states.get(&line.row).copied();
+        line.sending = sending.is_some_and(|sending| is_of(sending, key, line));
     }
+}
+
+/// Whether `line`, a message of the chat with `key`, is the one of the send
+/// `sending`: an own message stored after the send began. One send runs at a time.
+pub(super) fn is_of(sending: Sending, key: AccountKey, line: &Line) -> bool {
+    sending.with == key
+        && line.direction == Direction::Sent
+        && sending.after.is_none_or(|after| line.at > after)
 }
 
 /// The page of `account` that ends before `cursor`. A history that became
@@ -211,6 +230,7 @@ fn slice_of(shared: &SharedState, page: HistoryPage, reset: bool) -> HistorySlic
                 time_ms,
                 text: MessageText::new(text),
                 delivery: None,
+                sending: false,
             })
         })
         .collect();
@@ -332,11 +352,12 @@ async fn send_held(
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         session.due.mark(talk.account);
     }
-    let report = talk
-        .handle
-        .send(talk.rid, &target, network, outgoing)
-        .await
-        .map_err(|error| send_fault(&error))?;
+    let sending = place_of_send(shared, key, &talk).await;
+    set_sending(shared, sending);
+    let sent = talk.handle.send(talk.rid, &target, network, outgoing).await;
+    // It ended, whatever it came to: no message is being sent now.
+    set_sending(shared, None);
+    let report = sent.map_err(|error| send_fault(&error))?;
     let row = stored_as(
         report.history_row().map(key_of_row),
         !report.copies().is_empty(),
@@ -352,6 +373,30 @@ async fn send_held(
         states_of(shared, &talk.handle, key, &[row]).await;
     }
     Ok(SendOutcome { row, warned, slice })
+}
+
+/// Where the message of the send of `talk` to `key` goes: after the newest one of
+/// the chat. `None` when the history cannot be read, and then no page marks it.
+async fn place_of_send(
+    shared: &SharedState,
+    key: AccountKey,
+    talk: &Talk<Handle>,
+) -> Option<Sending> {
+    let one = HistoryPageSize::new(1).ok()?;
+    let newest = read_page(shared, &talk.handle, &talk.account, None, one)
+        .await
+        .ok()?;
+    Some(Sending {
+        with: key,
+        after: newest.lines.last().map(|line| line.at),
+    })
+}
+
+/// Keeps `sending` as the send that runs now, or that none does.
+fn set_sending(shared: &SharedState, sending: Option<Sending>) {
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        session.sending = sending;
+    }
 }
 
 /// The message a send stored, from the `row` of its report and whether it
@@ -389,6 +434,10 @@ impl Outbox for Handle {
     async fn mailbox_failed(&self, inbox: ReceiverId) -> Result<bool, HandleError> {
         let error = self.last_mailbox_error(inbox).await?;
         Ok(error.is_some())
+    }
+
+    fn trust(&self, contact: &AccountId) -> impl Future<Output = Result<Trust, ListFault>> {
+        read_trust(self, contact)
     }
 
     async fn resend(&self, inbox: ReceiverId, contact: Contact) -> Resent {

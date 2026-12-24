@@ -52,7 +52,7 @@ def page(name, lang, *news, known=True, saved=SAVED, overlay=None):
 def question(lang):
     """The safe answer is first and has the focus. Both answers are on the left and the button of a row is on the right, so the second press of a double click never lies on the removal."""
     w = lambda key: t(key, lang)
-    return modal("Remove node dialog", F("Node", words(SAVED[0], lang), w="fill", pad=(12, 14), r="radius/md", fill="bg/field"), body(w("shell-nodes-remove-text")), body(w("shell-nodes-remove-again"), style="support"),
+    return modal("Remove node dialog", F("Node", words(SAVED[0], lang), w="fill", pad=(12, 14), r="radius/md", fill="bg/field"), body(w("shell-nodes-remove-text")), body(w("shell-nodes-remove-seen")), body(w("shell-nodes-remove-again"), style="support"),
                  title=w("shell-nodes-remove-title"), foot=[btn(w("shell-nodes-remove-keep"), state="focus"), btn(w("shell-nodes-remove"), "danger"), SP()])
 
 

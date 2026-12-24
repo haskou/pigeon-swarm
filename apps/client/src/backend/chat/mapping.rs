@@ -19,8 +19,8 @@ use pigeon_sdk::{
 
 use super::super::mapping::{Reach, reach};
 use crate::port::chat::{
-    AddFault, CardFault, FindFault, Findable, HistoryFault, ListFault, NotSavedWhy, NumberFault,
-    PasteFault, SendFault, ShownFault, StartFault, Trust,
+    AddFault, CardFault, FindFault, Findable, HistoryFault, ListFault, NodesChange, NotSavedWhy,
+    NumberFault, PasteFault, SendFault, ShownFault, StartFault, Trust,
 };
 
 /// Why the inbox did not open.
@@ -56,15 +56,17 @@ pub(super) const fn no_inbox_fault(open: Option<StartFault>) -> SendFault {
     }
 }
 
-/// Whether an add changed the nodes that messages to a contact go through, for
-/// a contact the person `had` before. The first nodes of a new contact change
-/// nothing; the first ones of a contact held with none do. A change this client
-/// does not know is told: no change goes unsaid.
-pub(super) const fn nodes_changed(change: KeptNodesChange, had: bool) -> bool {
+/// What an add changed of the nodes a contact is looked for through, for a
+/// contact the person `had` before. The first nodes of a new contact change
+/// nothing; the first ones of a contact held with none do. Only an add by
+/// username removes the nodes of a card. A change this client does not know is
+/// told as one of a card: no change goes unsaid.
+pub(super) const fn nodes_changed(change: KeptNodesChange, had: bool) -> NodesChange {
     match change {
-        KeptNodesChange::None | KeptNodesChange::Unchanged => false,
-        KeptNodesChange::Stored => had,
-        _ => true,
+        KeptNodesChange::None | KeptNodesChange::Unchanged => NodesChange::None,
+        KeptNodesChange::Stored if !had => NodesChange::None,
+        KeptNodesChange::Removed => NodesChange::OwnNode,
+        _ => NodesChange::Card,
     }
 }
 
@@ -219,6 +221,16 @@ pub(super) const fn add_fault(error: &HandleError) -> AddFault {
         )) => AddFault::HistoryFull,
         _ => AddFault::Unclassified,
     }
+}
+
+/// Whether the library can have stored the contact of an add that failed with
+/// `error`: it accepts the account first, and derives the safety number and
+/// reads the trust after it.
+pub(super) const fn may_be_kept(error: &HandleError) -> bool {
+    matches!(
+        error,
+        HandleError::Sdk(SdkError::Store(_) | SdkError::Crypto(_) | SdkError::Core(_))
+    )
 }
 
 /// Why a safety number was not computed or not compared.

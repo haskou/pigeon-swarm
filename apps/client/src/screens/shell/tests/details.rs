@@ -12,7 +12,7 @@ use crate::model::shell::strings;
 use crate::model::shell::{AddFlow, AddPhase, Check, Details, Main, Number, Op, Shell, Way};
 use crate::port::chat::{ContactLine, ContactName, NumberFault, Trust, TypedNumber};
 use crate::port::doubles::chat::{
-    ChatCall, account_number, added, contact, held_only, hex, key, me, number,
+    ChatCall, account_number, added, by_username, contact, hex, key, me, number,
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
@@ -250,7 +250,7 @@ fn keys_and_devices_is_a_marked_row_that_does_nothing() {
 fn the_details_of_a_contact_held_by_username_are_the_ones_of_any_other_contact() {
     let shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
     let mut by_name = shell.clone();
-    by_name.contacts.rows[0] = held_only(1, "Ada");
+    by_name.contacts.rows[0] = by_username(1, "Ada");
     let html = Run::at(by_name).html();
     assert!(html.contains(">Verify this person</span>"), "{html}");
     assert!(!html.contains(">Confirm this person<"), "{html}");

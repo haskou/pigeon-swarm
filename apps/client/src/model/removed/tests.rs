@@ -2,13 +2,18 @@
 //! The app of a removed device: what each press reads, and that nothing is
 //! read before the person asks.
 
-use super::{Outcome, Page, Pane, Removed, RemovedEffect, RemovedEvent};
-use crate::model::shell::{MessageKey, Refusal};
+use super::{DeletionEvent, Outcome, Page, Pane, Removed, RemovedEffect, RemovedEvent};
+use crate::model::shell::{Conversation, Drawn, Mark, MessageKey, Refusal, Shell};
 use crate::port::chat::{
-    ContactPage, ContactsCursor, Direction, HistoryFault, ListFault, StoredRequests,
+    ChatPage, ContactPage, ContactsCursor, Delivery, Direction, HistoryFault, ListFault,
+    NotDeliveredWhy, Rest, StoredRequests,
 };
-use crate::port::doubles::chat::{at, contact, key, line, me, row, slice};
+use crate::port::doubles::chat::{
+    at, chat_row, contact, key, line, me, own_line, row, slice, told,
+};
 use crate::text::cut::LINES_PER_PIECE;
+
+mod deletion;
 
 /// Hands `event` to `app`, which must take it, and gives the effect.
 #[track_caller]
@@ -41,8 +46,16 @@ fn two(more: Option<ContactsCursor>) -> ContactPage {
     }
 }
 
-/// The stored chats once `contacts` was read.
+/// The stored contacts once `contacts` was read, with no message in any chat.
 fn reading(contacts: Result<ContactPage, ListFault>) -> Removed {
+    reading_with(Ok(ChatPage::default()), contacts)
+}
+
+/// The stored chats once `chats` and `contacts` were read.
+fn reading_with(
+    chats: Result<ChatPage, ListFault>,
+    contacts: Result<ContactPage, ListFault>,
+) -> Removed {
     let mut app = Removed::new();
     assert_eq!(
         moved(&mut app, RemovedEvent::ReadPressed),
@@ -51,6 +64,7 @@ fn reading(contacts: Result<ContactPage, ListFault>) -> Removed {
     let opened = RemovedEvent::Opened {
         me: Some(me("Sam Rivera", "sam")),
         requests: StoredRequests::Perhaps,
+        chats,
         contacts,
     };
     assert_eq!(moved(&mut app, opened), RemovedEffect::None);
@@ -276,6 +290,19 @@ fn lock_refuses_every_press_until_the_account_is_closed_and_keeps_nothing() {
     ] {
         assert_eq!(refused(&mut app, event), Refusal::Busy);
     }
+    // No part of a deletion starts or ends in between.
+    for event in [
+        DeletionEvent::OfferPressed,
+        DeletionEvent::WaitOver,
+        DeletionEvent::Confirmed { typed: true },
+        DeletionEvent::Answered(Ok(())),
+    ] {
+        assert_eq!(
+            refused(&mut app, RemovedEvent::Deletion(event)),
+            Refusal::Unexpected
+        );
+        assert_eq!(app, locking);
+    }
     assert_eq!(
         moved(&mut app, RemovedEvent::Locked),
         RemovedEffect::ReturnToUnlock
@@ -306,4 +333,128 @@ fn a_long_message_grows_by_a_piece_and_another_press_ends_what_was_said() {
     }
     moved(&mut app, RemovedEvent::OlderPressed);
     assert_eq!(completed(&app), Some(false));
+}
+
+/// The page of the chats with the contacts of `bytes`, and what follows it.
+fn chats(bytes: &[u8], more: Option<ContactsCursor>) -> ChatPage {
+    let row = |byte: &u8| chat_row(contact(*byte, "x"), Direction::Received, "hola", 1_000);
+    ChatPage {
+        rows: bytes.iter().map(row).collect(),
+        more,
+    }
+}
+
+/// The accounts of the side column, in its order, with whether each has a last
+/// message.
+fn column(app: &Removed) -> Vec<(crate::port::chat::AccountKey, bool)> {
+    app.column()
+        .rows
+        .iter()
+        .map(|row| (row.contact.account, row.last.is_some()))
+        .collect()
+}
+
+#[test]
+fn the_chats_come_first_by_their_last_message_and_then_the_contacts_with_none() {
+    let app = reading_with(Ok(chats(&[2], None)), Ok(two(None)));
+    assert_eq!(column(&app), [(key(2), true), (key(1), false)]);
+    assert!(app.column().known);
+}
+
+#[test]
+fn more_reads_the_chats_to_their_end_and_then_the_contacts() {
+    let (chat_cursor, cursor) = (ContactsCursor::new(3), ContactsCursor::new(7));
+    let mut app = reading_with(Ok(chats(&[2], Some(chat_cursor))), Ok(two(Some(cursor))));
+    // A contact is not known to have no message before every chat was read.
+    assert_eq!(column(&app), [(key(2), true)]);
+    assert_eq!(
+        moved(&mut app, RemovedEvent::MorePressed),
+        RemovedEffect::LoadMoreChats(chat_cursor)
+    );
+    assert!(app.column().loading);
+    assert_eq!(refused(&mut app, RemovedEvent::MorePressed), Refusal::Busy);
+    assert_eq!(
+        moved(
+            &mut app,
+            RemovedEvent::MoreChatsLoaded(Err(ListFault::Changed))
+        ),
+        RemovedEffect::LoadChats { keep: 1 }
+    );
+    let again = RemovedEvent::ChatsLoaded(Ok(chats(&[2], Some(chat_cursor))));
+    moved(&mut app, again);
+    moved(&mut app, RemovedEvent::MorePressed);
+    let rest = RemovedEvent::MoreChatsLoaded(Ok(chats(&[2, 3], None)));
+    moved(&mut app, rest);
+    assert_eq!(
+        column(&app),
+        [(key(2), true), (key(3), true), (key(1), false)]
+    );
+    assert_eq!(
+        moved(&mut app, RemovedEvent::MorePressed),
+        RemovedEffect::LoadMore(cursor)
+    );
+}
+
+#[test]
+fn a_chat_opens_from_its_row_before_its_contact_was_read() {
+    let mut app = reading_with(Ok(chats(&[9], None)), Ok(two(None)));
+    moved(&mut app, RemovedEvent::ChatPressed(key(9)));
+    assert!(matches!(app.pane(), Pane::Chat(_, row) if row.account == key(9)));
+}
+
+#[test]
+fn chats_that_could_not_be_read_claim_no_empty_device_and_are_read_again() {
+    let mut app = reading_with(Err(ListFault::Store), Ok(ContactPage::default()));
+    assert_eq!(app.pane(), Pane::Empty);
+    assert!(app.column().chats_fault.is_some());
+    moved(&mut app, RemovedEvent::BackPressed);
+    assert_eq!(
+        moved(&mut app, RemovedEvent::ReadPressed),
+        RemovedEffect::Open
+    );
+}
+
+#[test]
+fn an_own_message_says_what_a_device_that_never_sends_knows_of_it() {
+    let failed = Delivery::NotDelivered(Some(NotDeliveredWhy::Expired));
+    for (stored, said) in [
+        // Nobody can say whether a node has a copy of one that still waits.
+        (Delivery::Waiting, Delivery::NotKnown),
+        (Delivery::Paused, Delivery::NotKnown),
+        (
+            Delivery::Partly(Rest::Waiting),
+            Delivery::Partly(Rest::Lost),
+        ),
+        (Delivery::Partly(Rest::Paused), Delivery::Partly(Rest::Lost)),
+        (Delivery::Sent, Delivery::Sent),
+        (
+            Delivery::Partly(Rest::NoAnswer),
+            Delivery::Partly(Rest::NoAnswer),
+        ),
+        (Delivery::Partly(Rest::Lost), Delivery::Partly(Rest::Lost)),
+        (Delivery::NoAnswer, Delivery::NoAnswer),
+        (Delivery::NotKnown, Delivery::NotKnown),
+        (Delivery::NotDelivered(None), Delivery::NotDelivered(None)),
+        (failed, failed),
+    ] {
+        let mut page = chats(&[1], None);
+        page.rows[0].last.delivery = Some(stored);
+        let mut app = reading_with(Ok(page), Ok(two(None)));
+        let last = app.column().rows[0].last.clone();
+        let in_the_list = last.and_then(|last| last.delivery);
+        assert_eq!(in_the_list, Some(said), "{stored:?}");
+        // The same message in the chat, and on a device that sends.
+        let line = own_line(0, "hola", told(1, stored));
+        let mut chat = Conversation::new(key(1));
+        chat.lines.insert(line.at, line);
+        app.chat = Some(chat.clone());
+        let mark = |drawn: Vec<Drawn<'_>>| drawn[0].mark;
+        assert_eq!(mark(app.drawn()), Some(Mark::Under(said)), "{stored:?}");
+        let active = Shell::new();
+        assert_eq!(
+            mark(active.drawn(&chat)),
+            Some(Mark::Under(stored)),
+            "{stored:?}"
+        );
+    }
 }

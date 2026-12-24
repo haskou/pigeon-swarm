@@ -74,7 +74,7 @@ every_variant!(pub(super) NOT_DELIVERED_REASONS: NotDeliveredWhy = [
     NotDeliveredWhy::HistoryGone,
 ]);
 
-every_variant!(pub(super) RESTS: Rest = [Rest::Waiting, Rest::NoAnswer, Rest::Lost]);
+every_variant!(pub(super) RESTS: Rest = [Rest::Waiting, Rest::NoAnswer, Rest::Lost, Rest::Paused]);
 
 /// Every state of an own message; the reasons of a message not delivered are
 /// in [`NOT_DELIVERED_REASONS`], and what is behind in [`RESTS`].
@@ -84,6 +84,8 @@ pub(super) const DELIVERY_STATES: &[Delivery] = &[
     Delivery::Partly(RESTS[0]),
     Delivery::Partly(RESTS[1]),
     Delivery::Partly(RESTS[2]),
+    Delivery::Partly(RESTS[3]),
+    Delivery::Paused,
     Delivery::NoAnswer,
     Delivery::NotDelivered(None),
     Delivery::NotKnown,
@@ -119,6 +121,7 @@ every_variant!(pub(super) ADD_FAULTS: AddFault = [
     AddFault::Refused,
     AddFault::DeviceRemoved,
     AddFault::Store,
+    AddFault::NotKnown,
     AddFault::RequestUnreadable,
     AddFault::KeysChanged,
     AddFault::HistoryFull,

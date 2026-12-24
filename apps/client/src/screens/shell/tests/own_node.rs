@@ -51,19 +51,10 @@ const TITLE: &str = "A different node answered for <bdi>mynode.example.org:2049<
 /// The sentence of the banner.
 const TEXT: &str = "Pigeon Swarm did not use it. Open Settings, Nodes.";
 
-/// The states of the pages of the settings, by name.
-fn settings_states() -> Vec<(String, Shell)> {
-    let mut states = super::account::states();
-    states.extend(super::devices::states());
-    states.extend(super::nodes::states());
-    states.extend(super::history::states());
-    states
-}
-
 #[test]
 fn every_screen_shows_the_banner_while_another_node_answers_and_none_does_before() {
-    let mut states = super::language::every_state();
-    states.extend(settings_states());
+    // The pages of the settings are among them.
+    let states = super::language::every_state();
     assert!(states.len() > 50, "{}", states.len());
     for (name, shell) in states {
         if shell.own_node.banner().is_some() {

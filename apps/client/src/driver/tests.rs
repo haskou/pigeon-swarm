@@ -8,11 +8,13 @@ use std::rc::Rc;
 
 use super::{Carried, copy_node_id, reveal, run, run_sync};
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun, NamesEvent,
-    NodeCopyEvent, NodeEvent, NodeFormEvent, NodeSite, Outcome, ProtectEvent, ReadyEvent, Refusal,
-    RestoreEvent, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
+    CheckEvent, Effect, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun, FolderEvent,
+    NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent, NodeSite, Outcome, ProtectEvent,
+    ReadyEvent, Refusal, RestoreEvent, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent,
+    WelcomeEvent,
 };
 use crate::model::shell::Op;
+use crate::port::deletion::{RemainsEnd, RemainsFault};
 use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{
     Call, RecordingBackend, Script, ScriptedBackend, account_number, block_on, group, node_address,
@@ -484,6 +486,24 @@ fn a_removal_asks_the_port_once_and_tells_the_model_what_is_left() {
         let events = events_of(&backend, Effect::RemoveUnfinished, Carried::Nothing);
         assert_eq!(backend.calls(), [Call::RemoveUnfinished]);
         assert_eq!(events, [Event::Finishing(FinishingEvent::Removed(answer))]);
+    }
+}
+
+#[test]
+fn a_deletion_of_what_was_left_asks_the_port_once_and_tells_the_model_its_answer() {
+    for answer in [
+        Ok(()),
+        Err(RemainsFault::NotAlone),
+        Err(RemainsFault::Ended(RemainsEnd::NotFinished)),
+    ] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            delete_remains: answer,
+            ..Script::all_good()
+        }));
+        let events = events_of(&backend, Effect::DeleteRemains, Carried::Nothing);
+        assert_eq!(backend.calls(), [Call::DeleteRemains]);
+        let told = WelcomeEvent::Folder(FolderEvent::Deleted(answer));
+        assert_eq!(events, [Event::Welcome(told)]);
     }
 }
 

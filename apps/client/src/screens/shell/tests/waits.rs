@@ -328,71 +328,89 @@ fn window_of(shell: &Shell, language: Language) -> String {
     line(bar::SPOKEN) + &doubt.unwrap_or_default()
 }
 
-#[test]
-fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
+/// One test for each language, so that they run side by side.
+mod every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list {
+    use super::{Language, assert_one_region_of_the_closed_list};
+
+    #[test]
+    fn in_english() {
+        assert_one_region_of_the_closed_list(Language::ENGLISH);
+    }
+
+    #[test]
+    fn in_spanish() {
+        assert_one_region_of_the_closed_list(Language::SPANISH);
+    }
+}
+
+/// Checks, in `language`, that every state has one region at most and that it
+/// speaks only the texts of [`spoken_texts`].
+#[track_caller]
+fn assert_one_region_of_the_closed_list(language: Language) {
     let mut states = super::language::every_page();
     for (stages, _) in dialogs() {
         states.extend((*stages).map(|shell| ("a dialog".to_owned(), shell)));
     }
-    states.extend(requests::every_state());
     states.extend(requests::matched_states());
     states.extend(super::node_copy::answered());
     assert!(states.iter().any(|(_, shell)| in_doubt(shell)));
-    for language in [Language::ENGLISH, Language::SPANISH] {
-        let list = spoken_texts(language);
-        let answers = [node::COPIED, node::NOT_COPIED].map(|key| words(key, language));
-        let (mut said, mut answered) = (BTreeSet::new(), BTreeSet::new());
-        for (name, shell) in &states {
-            // As the window draws it, with a change that just came.
-            let html = Run::under_news(shell.clone(), language).html();
-            let parts = regions_of(&html);
-            assert_eq!(parts.window, [window_of(shell, language)], "{name}: {html}");
-            // The box of a node ID has its own region. One of them speaks at a
-            // time, and beside it there is only the one of the window.
-            let (lines, all) = (parts.copy_lines, parts.others);
-            assert!(all.len() <= usize::from(lines.is_empty()), "{name}: {html}");
-            assert!(all.iter().all(|(kind, _)| *kind != Region::Unlock));
-            if shell.locking {
-                assert!(all.is_empty() && lines.is_empty(), "{name}: {html}");
-                assert_the_title_takes_the_focus(&html, language);
-            }
-            let spoken: Vec<&str> = lines.into_iter().filter(|line| !line.is_empty()).collect();
-            assert!(spoken.len() <= 1, "{name}: {spoken:?}");
-            for line in spoken {
-                assert!(
-                    answers.iter().any(|answer| answer == line),
-                    "{name}: {line}"
-                );
-                answered.insert(line.to_owned());
-            }
-            // A chat with no dialog of its own words over it has its region.
-            if html.contains("class=\"chat-stream") {
-                assert_eq!(all.len(), 1, "{name}: {html}");
-            }
-            // So has the panel of a request, unless the add dialog has it.
-            if html.contains("class=\"request-panel\"") {
-                assert_eq!(all.len(), 1, "{name}: {html}");
-            }
-            let Some((_, region)) = all.first() else {
-                continue;
-            };
-            let texts = texts_in(region);
-            // A match under the add dialog is not said.
-            let matched = [words(request::MATCHED_TITLE, language)];
-            assert!(shell.add.is_none() || texts != matched, "{name}: {region}");
-            if region.is_empty() {
-                assert_eq!(texts, Vec::<String>::new(), "{name}");
-            } else {
-                assert!(region.starts_with('<'), "{name}: {region}");
-                assert!(list.contains(&texts), "{name}: {region}");
-            }
-            assert_only_texts(region);
-            said.insert(texts);
+    let list = spoken_texts(language);
+    let answers = [node::COPIED, node::NOT_COPIED].map(|key| words(key, language));
+    let (mut said, mut answered) = (BTreeSet::new(), BTreeSet::new());
+    for (name, shell) in states {
+        // As the window draws it, with a change that just came.
+        let html = Run::under_news(shell.clone(), language).html();
+        let parts = regions_of(&html);
+        assert_eq!(
+            parts.window,
+            [window_of(&shell, language)],
+            "{name}: {html}"
+        );
+        // The box of a node ID has its own region. One of them speaks at a
+        // time, and beside it there is only the one of the window.
+        let (lines, all) = (parts.copy_lines, parts.others);
+        assert!(all.len() <= usize::from(lines.is_empty()), "{name}: {html}");
+        assert!(all.iter().all(|(kind, _)| *kind != Region::Unlock));
+        if shell.locking {
+            assert!(all.is_empty() && lines.is_empty(), "{name}: {html}");
+            assert_the_title_takes_the_focus(&html, language);
         }
-        // Each text of the list was heard in a state, and so was the silence.
-        assert_eq!(said.len(), list.len() + 1, "{said:?}");
-        assert_eq!(answered.len(), answers.len(), "{answered:?}");
+        let spoken: Vec<&str> = lines.into_iter().filter(|line| !line.is_empty()).collect();
+        assert!(spoken.len() <= 1, "{name}: {spoken:?}");
+        for line in spoken {
+            assert!(
+                answers.iter().any(|answer| answer == line),
+                "{name}: {line}"
+            );
+            answered.insert(line.to_owned());
+        }
+        // A chat with no dialog of its own words over it has its region.
+        if html.contains("class=\"chat-stream") {
+            assert_eq!(all.len(), 1, "{name}: {html}");
+        }
+        // So has the panel of a request, unless the add dialog has it.
+        if html.contains("class=\"request-panel\"") {
+            assert_eq!(all.len(), 1, "{name}: {html}");
+        }
+        let Some((_, region)) = all.first() else {
+            continue;
+        };
+        let texts = texts_in(region);
+        // A match under the add dialog is not said.
+        let matched = [words(request::MATCHED_TITLE, language)];
+        assert!(shell.add.is_none() || texts != matched, "{name}: {region}");
+        if region.is_empty() {
+            assert_eq!(texts, Vec::<String>::new(), "{name}");
+        } else {
+            assert!(region.starts_with('<'), "{name}: {region}");
+            assert!(list.contains(&texts), "{name}: {region}");
+        }
+        assert_only_texts(region);
+        said.insert(texts);
     }
+    // Each text of the list was heard in a state, and so was the silence.
+    assert_eq!(said.len(), list.len() + 1, "{said:?}");
+    assert_eq!(answered.len(), answers.len(), "{answered:?}");
 }
 
 #[test]

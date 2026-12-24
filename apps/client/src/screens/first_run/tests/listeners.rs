@@ -336,6 +336,7 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             | Call::ReachNode(_)
             | Call::ReachNodeKeeping(..)
             | Call::SaveNode(_)
+            | Call::RemoveNode(..)
             | Call::ProtectionOffer
             | Call::SetPassword(..)
             | Call::RevealSeed
@@ -344,6 +345,7 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             | Call::Publish(_)
             | Call::SendAgain(_)
             | Call::RemoveUnfinished
+            | Call::DeleteRemains
             | Call::OpenSession
             | Call::PublishDisplayName(_)
             | Call::PublishUsername(..)

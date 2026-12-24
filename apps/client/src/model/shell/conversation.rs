@@ -22,15 +22,15 @@ use super::{
     devices,
 };
 use crate::port::chat::{
-    AccountKey, ContactLine, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
-    MessageText, NotSavedWhy, RowKey, Told, Trust,
+    AccountKey, ContactLine, Direction, HasWritten, HistoryFault, HistoryPosition, HistorySlice,
+    Line, MessageText, NotSavedWhy, RowKey, Told, Trust,
 };
 
 /// One conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
     /// The contact. Its row in the side column is the one source of its name,
-    /// its trust and its route.
+    /// its trust and how it was added.
     pub with: AccountKey,
     /// The number of its opening: the same contact opened again has another.
     pub opening: u64,
@@ -57,6 +57,9 @@ pub struct Conversation {
     /// What is known of its new messages. In a box: it is as large as all the
     /// rest, and most values of a [`Main`] have none.
     pub news: Box<News>,
+    /// The generation of the composer form whose field the page said is not
+    /// empty. It says nothing of any other form, and never what was typed.
+    pub filled: Option<u32>,
 }
 
 /// What is known of the new messages of an open chat.
@@ -130,6 +133,7 @@ impl Conversation {
             end: End::new(),
             cuts: Cuts::new(),
             news: Box::default(),
+            filled: None,
         }
     }
 
@@ -244,6 +248,13 @@ impl Conversation {
         Ok((next, open))
     }
 
+    /// The send that ran ended, whatever it came to: no line is its own now.
+    pub(super) fn no_send_runs(&mut self) {
+        for line in self.lines.values_mut() {
+            line.sending = false;
+        }
+    }
+
     /// Takes the lines of `slice`. A reset slice replaces the lines: the
     /// places read before no longer hold. A message read before keeps its
     /// newer delivery state, and is held once, at the place read last: its key
@@ -291,24 +302,21 @@ impl Conversation {
 }
 
 impl Shell {
-    /// Whether the open conversation is with a contact held by username that
-    /// has not written yet: the whole history was read and it holds no
-    /// message from the contact, stored or not. The first message from the
-    /// contact proves that it accepted, so the answer is `false` for good
-    /// then. The route is not the test alone: a contact stays held after it
-    /// accepted.
+    /// Whether the open conversation says that no message of the contact is on
+    /// this device yet: the library says that none was stored since the contact
+    /// was added, and no received message is on the screen. A message that could
+    /// not be saved is there, and the library does not count it.
     #[must_use]
     pub fn awaits_answer(&self) -> bool {
         let Main::Conversation(chat) = &self.main else {
             return false;
         };
-        let held = self.row(chat.with).is_some_and(ContactLine::is_held);
         let heard = chat
             .lines
             .values()
             .any(|line| line.direction == Direction::Received)
             || !self.local_of(chat.with).is_empty();
-        held && chat.read_newest() && chat.older().is_none() && !heard
+        self.facts(chat.with).has_written == HasWritten::NoneStored && chat.read_newest() && !heard
     }
 
     /// The messages of the conversation with `with` this device could not
@@ -446,8 +454,15 @@ impl Shell {
     /// asked for.
     pub(super) fn opening(&self, with: AccountKey) -> (Self, ShellEffect) {
         let opening = self.openings.wrapping_add(1);
+        // The form of a chat that is open already stays in the page, with what
+        // is typed in it.
+        let filled = self
+            .chat()
+            .filter(|chat| chat.with == with)
+            .and_then(|chat| chat.filled);
         let mut next = self.with_chat(Conversation {
             opening,
+            filled,
             ..Conversation::new(with)
         });
         next.openings = opening;
@@ -549,7 +564,7 @@ pub(super) fn page_loaded(
 /// its newest page again; a sender the list does not hold reads the contacts.
 /// The chats are read after either.
 pub(super) fn received(shell: &Shell, from: AccountKey) -> (Shell, ShellEffect) {
-    let shell = &shell.clone().chats_due();
+    let shell = &shell.clone().heard(from).chats_due();
     if let Some(chat) = shell.chat().filter(|chat| chat.with == from) {
         let next = Conversation {
             loading_newest: true,

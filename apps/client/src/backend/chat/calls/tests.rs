@@ -289,7 +289,7 @@ fn a_new_add_of_a_contact_starts_its_waits_again() {
         }
         assert_eq!((next(119), next(120)), (None, Some(key(1))));
         if let Some(session) = shared.borrow_mut().session.as_mut() {
-            session.added(key(1), account(1), false);
+            session.added(key(1), account(1));
         }
         assert_eq!(next(120), None);
         record_confirm(&shared, key(1), Confirm::Failed);
@@ -317,7 +317,7 @@ fn the_profile_of_a_contact_is_asked_for_once_in_an_open() {
         let sessions = |change: &dyn Fn(&mut ChatSession<Idle>)| {
             change(shared.borrow_mut().session.as_mut().expect("a session"));
         };
-        sessions(&|session| session.added(key(1), account(1), true));
+        sessions(&|session| session.added(key(1), account(1)));
         assert!(fetch(1).await && !fetch(1).await);
         sessions(&|session| session.accepted(key(1), account(1)));
         assert!(fetch(1).await && !fetch(1).await);

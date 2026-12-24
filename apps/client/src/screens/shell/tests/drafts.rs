@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the composer keeps for each contact: its own element, so that the text
-//! typed for one contact is never in the field of another.
+//! typed for one contact is never in the field of another. And what the page
+//! says of a field: that it is empty or not, on the change only.
 
-use super::conversation::read;
-use super::{Run, open_with_two};
-use crate::model::shell::{Main, Shell};
+use super::conversation::{pending, read};
+use super::{Run, open_with_two, sheet};
+use crate::model::shell::{Main, Origin, PortAnswer, SendTicket, Shell, ShellEvent};
+use crate::port::chat::{MessageText, SendFault};
 use crate::port::doubles::chat::key;
-use crate::screens::shell::handlers::row_form;
+use crate::screens::shell::conversation::EMPTY_MARK;
+use crate::screens::shell::handlers::{FieldForm, row_form};
+use crate::test_probes::{rule_body, visible};
 
 /// The shell with the two contacts of the tests and the conversation with the
 /// first one open, its newest page read.
@@ -70,4 +74,79 @@ fn the_composer_of_the_same_contact_stays_when_its_row_is_pressed_again() {
     let before = forms_made(&run);
     assert!(run.page.submit(&row_form(0), &[]));
     assert_eq!(forms_made(&run), before);
+}
+
+/// What the model knows of the field of the open chat: the form that is filled.
+fn filled(run: &Run) -> Option<u32> {
+    let Main::Conversation(chat) = run.model().main else {
+        panic!("a conversation is open");
+    };
+    chat.filled
+}
+
+/// The page says that the message field is empty, or that it is not.
+fn say_empty(run: &mut Run, empty: bool) {
+    run.page.send_to(EMPTY_MARK, "visible", visible(empty));
+    run.page.redraw();
+}
+
+#[test]
+fn the_field_says_when_it_is_filled_and_when_it_is_empty_again() {
+    let mut run = Run::at(with_ada_open());
+    let form = run.page.element(FieldForm::Message(key(1)).form());
+    let start = run.model();
+    assert_eq!(filled(&run), None);
+    say_empty(&mut run, false);
+    assert_eq!(filled(&run), Some(0));
+    say_empty(&mut run, true);
+    // The two reports leave nothing else in the model, and the form stays.
+    assert_eq!(run.model(), start);
+    assert_eq!(run.page.element(FieldForm::Message(key(1)).form()), form);
+    // No listener of the page hears a key or an input: the field reports
+    // nothing at a key press, and an event of the mark holds no text.
+    let kinds: Vec<&str> = run.page.listener_kinds().into_iter().collect();
+    assert_eq!(kinds, ["submit", "visible"]);
+}
+
+#[test]
+fn the_mark_is_drawn_only_while_the_field_shows_its_placeholder() {
+    let html = Run::at(with_ada_open()).html();
+    let field = html.find("class=\"composer-input\"").expect("the field");
+    let mark = html.find("class=\"empty-mark\"").expect("the mark");
+    assert!(field < mark, "the sheet names a sibling after the field");
+    let tag = &html[field..field + html[field..].find('>').expect("the end of the tag")];
+    assert!(tag.contains("placeholder=\""), "{tag}");
+    assert!(!tag.contains("placeholder=\"\""), "{tag}");
+    let sheet = sheet();
+    let hidden = rule_body(
+        &sheet,
+        ".composer-input:not(:placeholder-shown) ~ .empty-mark",
+    )
+    .expect("the rule that hides the mark");
+    assert!(hidden.contains("display: none"), "{hidden}");
+    let drawn = rule_body(&sheet, ".empty-mark").expect("the rule of the mark");
+    for part in ["position: absolute", "width: 1px", "height: 1px"] {
+        assert!(drawn.contains(part), "{part}: {drawn}");
+    }
+}
+
+#[test]
+fn a_refused_text_leaves_a_filled_field_as_it_is_and_goes_into_an_empty_one() {
+    for empty in [false, true] {
+        let mut run = Run::at(pending(with_ada_open(), 6, "hola", None));
+        let message = FieldForm::Message(key(1));
+        say_empty(&mut run, empty);
+        let before = run.page.element(message.form());
+        run.apply(ShellEvent::Port(PortAnswer::Sent {
+            to: key(1),
+            text: MessageText::new("hola".to_owned()),
+            origin: Origin::Typed,
+            ticket: SendTicket::new(6),
+            answer: Err(SendFault::ConversationFull),
+        }));
+        let made_anew = run.page.element(message.form()) != before;
+        assert_eq!(made_anew, empty);
+        assert_eq!(run.html().contains("value=\"hola\""), empty);
+        assert_eq!(run.model().pending_of(key(1)).len(), usize::from(!empty));
+    }
 }

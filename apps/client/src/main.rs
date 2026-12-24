@@ -66,9 +66,11 @@ use std::io::Write as _;
 use std::process::ExitCode;
 use std::rc::Rc;
 
+use pigeon_client::screens::removed::deletion::ProfileFolder;
 use pigeon_client::start_refusal::{
     RefusalForm, SandboxNotAsked, StartRefusal, form, sandbox_words,
 };
+use pigeon_client::text::names::whole_path;
 use pigeon_client::text::{Catalogue, Texts};
 use pigeon_client::{app, report_hardening, secure_start, start_folder, start_language};
 use pigeon_platform::default_dir::default_profile_dir;
@@ -145,6 +147,7 @@ fn main() -> ExitCode {
         Ok(folder) => folder,
         Err(refusal) => return refuse(&refusal, Some(catalogue)),
     };
+    let shown = ProfileFolder(whole_path(folder.path()));
     let backends = match pigeon_client::backend::start(&folder) {
         Ok(backends) => backends,
         Err(cause) => {
@@ -156,5 +159,5 @@ fn main() -> ExitCode {
         }
     };
     let start = start_language(backends.language.saved());
-    app::launch(backends, catalogue, start)
+    app::launch(backends, catalogue, start, shown)
 }

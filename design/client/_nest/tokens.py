@@ -84,7 +84,7 @@ CONTRAST = [(f"{f} on {b}", f, b, None, 4.5) for b in ("bg/rail", "bg/panel", "b
     ("hovered message", "text/1", "bg/hover", "bg/chat", 4.5), ("line about a contact's devices", "text/2", "bg/hover", "bg/chat", 4.5),
     ("verified chip", "teal", "teal/bg", "bg/chat", 4.5), ("warning chip", "orange", "orange/bg", "bg/panel", 4.5),
     ("info chip", "text/brand", "bg/active", "bg/panel", 4.5),
-    ("danger text on chat", "danger", "bg/chat", None, 4.5), ("danger text on panel", "danger", "bg/panel", None, 4.5),
+    ("danger text on chat", "danger", "bg/chat", None, 4.5), ("orange text on chat", "orange", "bg/chat", None, 4.5), ("orange text in an open row", "orange", "bg/active", "bg/panel", 4.5), ("danger text on panel", "danger", "bg/panel", None, 4.5),
     ("paused bar text", "text/2", "danger/bg", "bg/chat", 4.5),
     ("unread badge", "text/on-orange", "orange", None, 4.5),
     ("answer label", "text/on-brand", "call/go", None, 4.5), ("decline label", "text/on-brand", "call/end", None, 4.5),

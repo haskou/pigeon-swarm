@@ -16,13 +16,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pigeon_sdk::{UnlockBudget, new_device_draft::ProfileEnvironment};
+use tokio::runtime::Runtime;
 
 use super::{Connector, Outlets, Reach, RestoreHeld, Way, Worker, way_of};
+use crate::backend::node_calls::Signal;
 use crate::backend::notices::OwnNotices;
 use crate::backend::settings::{LibrarySettings, parse};
+use crate::backend::standing::Standing;
 use crate::port::doubles::own_change;
 use crate::port::doubles::pasteboard::PastedSeedDouble;
-use crate::port::first_run::{FindFault, LowerTierChoice, SeedProblem, SeedSheet};
+use crate::port::first_run::{FindFault, LowerTierChoice, SeedProblem, SeedSheet, SessionFault};
 use crate::port::notices::{NotRead, OwnChangeKind, OwnChanges, ThisDevice, Unread};
 use crate::port::pasted_seed::{PastedCopy, PastedSeed};
 use crate::secret::SecretText;
@@ -64,25 +67,34 @@ fn the_worker_keeps_the_unlock_budget_of_the_settings_file_not_the_default() {
         .build()
         .expect("a runtime");
 
+    let gone = Signal::new();
     let worker = Worker::new(
-        runtime,
+        &runtime,
         "profile".into(),
         Outlets::none(),
         budget,
         ProfileEnvironment::for_open,
-        Reach::of_the_product(),
+        Reach::of_the_product(gone.end()),
         OwnNotices::default(),
     );
 
     assert_eq!(worker.unlock_budget, budget);
 }
 
-/// A worker whose accepted seeds go to `pasted_seed`.
-fn worker_over(pasted_seed: Option<Box<dyn PastedSeed>>) -> Worker<Connector> {
+/// A runtime that can ask a node, and the backend that is not gone.
+fn alive() -> (Runtime, Signal) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime");
+    (runtime, Signal::new())
+}
+
+/// A worker whose accepted seeds go to `pasted_seed`.
+fn worker_over(
+    (runtime, signal): &(Runtime, Signal),
+    pasted_seed: Option<Box<dyn PastedSeed>>,
+) -> Worker<'_, Connector> {
     Worker::new(
         runtime,
         "profile".into(),
@@ -92,7 +104,7 @@ fn worker_over(pasted_seed: Option<Box<dyn PastedSeed>>) -> Worker<Connector> {
         },
         UnlockBudget::DEFAULT,
         || ProfileEnvironment::for_open().without_key_store(),
-        Reach::of_the_product(),
+        Reach::of_the_product(signal.end()),
         OwnNotices::default(),
     )
 }
@@ -161,7 +173,8 @@ fn listener() -> (TcpListener, String) {
 #[test]
 fn an_accepted_seed_goes_to_the_clipboard_port_after_the_parse_and_before_the_lookup() {
     let pasteboard = PastedSeedDouble::default();
-    let mut worker = worker_over(Some(Box::new(pasteboard.clone())));
+    let alive = alive();
+    let mut worker = worker_over(&alive, Some(Box::new(pasteboard.clone())));
     let (listener, node) = listener();
     let seed = new_seed();
 
@@ -176,14 +189,15 @@ fn an_accepted_seed_goes_to_the_clipboard_port_after_the_parse_and_before_the_lo
         worker.find_account(&node, LowerTierChoice::FollowSelection)
     });
     assert!(callers > 0, "the node was not asked");
-    assert_eq!(found, Err(FindFault::Unreachable));
+    assert_eq!(found, Some(Err(FindFault::Unreachable)));
     assert_eq!(pasteboard.seen().len(), 1);
 }
 
 #[test]
 fn a_refused_seed_never_reaches_the_clipboard_port() {
     let pasteboard = PastedSeedDouble::default();
-    let mut worker = worker_over(Some(Box::new(pasteboard.clone())));
+    let alive = alive();
+    let mut worker = worker_over(&alive, Some(Box::new(pasteboard.clone())));
     let seed = new_seed();
     let short = seed.chars().take(20).collect::<String>();
     assert_eq!(worker.read_seed(typed(&short)), Err(SeedProblem::TooShort));
@@ -200,7 +214,8 @@ fn a_refused_seed_never_reaches_the_clipboard_port() {
 #[test]
 fn another_try_at_a_node_makes_no_second_clipboard_call() {
     let pasteboard = PastedSeedDouble::default();
-    let mut worker = worker_over(Some(Box::new(pasteboard.clone())));
+    let alive = alive();
+    let mut worker = worker_over(&alive, Some(Box::new(pasteboard.clone())));
     let (listener, node) = listener();
     assert!(worker.read_seed(typed(&new_seed())).is_ok());
     for _ in 0..2 {
@@ -208,7 +223,7 @@ fn another_try_at_a_node_makes_no_second_clipboard_call() {
             worker.find_account(&node, LowerTierChoice::FollowSelection)
         });
         assert!(callers > 0, "the node was not asked");
-        assert_eq!(found, Err(FindFault::Unreachable));
+        assert_eq!(found, Some(Err(FindFault::Unreachable)));
         // The seed is held for the next try.
         assert!(matches!(worker.custody.restore, RestoreHeld::Seed(_)));
     }
@@ -217,25 +232,28 @@ fn another_try_at_a_node_makes_no_second_clipboard_call() {
 
 #[test]
 fn a_worker_without_a_pasteboard_takes_the_seed_all_the_same() {
-    let mut worker = worker_over(None);
+    let alive = alive();
+    let mut worker = worker_over(&alive, None);
     assert!(worker.read_seed(typed(&new_seed())).is_ok());
     assert!(matches!(worker.custody.restore, RestoreHeld::Seed(_)));
 }
 
 #[test]
 fn a_lookup_without_a_seed_asks_no_node() {
-    let mut worker = worker_over(None);
+    let alive = alive();
+    let mut worker = worker_over(&alive, None);
     let (listener, node) = listener();
     assert_eq!(
         worker.find_account(&node, LowerTierChoice::FollowSelection),
-        Err(FindFault::Unclassified)
+        Some(Err(FindFault::Unclassified))
     );
     assert!(nobody_called(&listener));
 }
 
 #[test]
 fn a_cancel_drops_the_seed_of_the_restore() {
-    let mut worker = worker_over(None);
+    let alive = alive();
+    let mut worker = worker_over(&alive, None);
     assert!(worker.read_seed(typed(&new_seed())).is_ok());
     worker.cancel();
     assert!(matches!(worker.custody.restore, RestoreHeld::Nothing));
@@ -245,7 +263,8 @@ fn a_cancel_drops_the_seed_of_the_restore() {
 fn a_flow_that_starts_again_after_a_lock_finds_no_seed() {
     // The first run asks this at its start and after every lock, also the one
     // of a device that was removed.
-    let mut worker = worker_over(None);
+    let alive = alive();
+    let mut worker = worker_over(&alive, None);
     assert!(worker.read_seed(typed(&new_seed())).is_ok());
     let _ = worker.profile_start();
     assert!(matches!(worker.custody.restore, RestoreHeld::Nothing));
@@ -262,9 +281,31 @@ fn the_screen_says_that_the_app_tries_exactly_where_a_seed_reaches_the_port() {
             .clone()
             .map(|double| -> Box<dyn PastedSeed> { Box::new(double) });
         assert_eq!(PastedCopy::of(port.as_deref()), copy);
-        let mut worker = worker_over(port);
+        let alive = alive();
+        let mut worker = worker_over(&alive, port);
         assert!(worker.read_seed(typed(&new_seed())).is_ok());
         let seen = pasteboard.map_or(0, |double| double.seen().len());
         assert_eq!(seen, calls);
+    }
+}
+
+#[test]
+fn a_session_opens_only_in_the_account_and_every_other_standing_drops_the_password() {
+    for (standing, answer) in [
+        (Some(Standing::InAccount), Ok(())),
+        (Some(Standing::Removed), Err(SessionFault::PasswordGone)),
+        (Some(Standing::NotRead), Err(SessionFault::PasswordGone)),
+        (None, Err(SessionFault::PasswordGone)),
+    ] {
+        let alive = alive();
+        let mut worker = worker_over(&alive, None);
+        worker.custody.password = Some(typed("four random words typed here"));
+        assert_eq!(worker.only_in_the_account(standing), answer, "{standing:?}");
+        // The answer and the password say the same.
+        assert_eq!(
+            worker.custody.password.is_some(),
+            answer.is_ok(),
+            "{standing:?}"
+        );
     }
 }

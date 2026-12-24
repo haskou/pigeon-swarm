@@ -17,14 +17,14 @@ use pigeon_sdk::{
 
 use super::{
     InboxError, add_card_fault, add_fault, card_fault, find_fault, findable, inbox_error,
-    list_fault, listed_trust, nodes_changed, not_saved_why, number_fault, paste_fault, start_fault,
-    trust, trust_read, typed_number_fault,
+    list_fault, listed_trust, may_be_kept, nodes_changed, not_saved_why, number_fault, paste_fault,
+    start_fault, trust, trust_read, typed_number_fault,
 };
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::add::add_fault as add_words;
 use crate::port::chat::{
-    AddFault, CardFault, FindFault, Findable, ListFault, NotSavedWhy, NumberFault, PasteFault,
-    StartFault, Trust,
+    AddFault, CardFault, FindFault, Findable, ListFault, NodesChange, NotSavedWhy, NumberFault,
+    PasteFault, StartFault, Trust,
 };
 use crate::test_probes::english;
 use crate::text::Language;
@@ -49,13 +49,15 @@ fn a_closed_or_broken_account_is_closed_for_every_call() {
 #[test]
 fn only_new_nodes_of_a_contact_held_before_are_a_change_to_tell() {
     for (change, had, told) in [
-        (KeptNodesChange::Replaced, true, true),
-        (KeptNodesChange::Stored, true, true),
+        (KeptNodesChange::Replaced, true, NodesChange::Card),
+        (KeptNodesChange::Stored, true, NodesChange::Card),
         // The first add of a contact changes the way to nobody.
-        (KeptNodesChange::Stored, false, false),
-        (KeptNodesChange::Unchanged, true, false),
-        (KeptNodesChange::None, true, false),
-        (KeptNodesChange::None, false, false),
+        (KeptNodesChange::Stored, false, NodesChange::None),
+        (KeptNodesChange::Unchanged, true, NodesChange::None),
+        // An add by username: the nodes of a card are gone, or there were none.
+        (KeptNodesChange::Removed, true, NodesChange::OwnNode),
+        (KeptNodesChange::None, true, NodesChange::None),
+        (KeptNodesChange::None, false, NodesChange::None),
     ] {
         assert_eq!(nodes_changed(change, had), told, "{change:?} {had}");
     }
@@ -391,6 +393,26 @@ fn an_add_refused_for_the_request_or_the_full_history_has_a_fault_of_its_own() {
     ];
     for (error, fault) in rows {
         assert_eq!(add_fault(&error), fault, "{error:?}");
+    }
+}
+
+/// A store failure of the real library is made in `tests/chat_backend.rs`: a
+/// damaged store, whose contact list cannot be read either. The crypto and the
+/// core failure have no test, because the client cannot make those errors.
+#[test]
+fn an_add_refused_before_the_account_is_accepted_stored_no_contact() {
+    for error in [
+        HandleError::Closed,
+        HandleError::MessageRequestDamaged,
+        transport(TransportError::UnexpectedResponse),
+        HandleError::Sdk(SdkError::IntroNodeLacksKeys),
+        HandleError::Sdk(SdkError::OwnListAsContactList),
+        HandleError::Sdk(SdkError::OwnDeviceRemoved),
+        HandleError::Sdk(SdkError::ChangedIdentityNotAccepted),
+        HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ProfileFull)),
+        HandleError::Sdk(SdkError::NoNodeAddress),
+    ] {
+        assert!(!may_be_kept(&error), "{error:?}");
     }
 }
 

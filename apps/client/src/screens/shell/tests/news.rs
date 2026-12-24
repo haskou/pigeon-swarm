@@ -276,10 +276,10 @@ fn the_button_over_the_end_stands_between_the_messages_and_the_message_box() {
 fn the_button_is_not_there_before_the_page_spoke_nor_while_the_end_is_in_view() {
     let mut run = Run::at(open(0));
     assert_eq!(way_back(&run.html()), None);
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     assert_eq!(way_back(&run.html()), None);
-    run.page.send_last("visible", visible(false));
+    run.page.send_last_unnamed("visible", visible(false));
     run.page.redraw();
     assert!(way_back(&run.html()).is_some());
 }
@@ -335,7 +335,7 @@ fn a_press_on_the_button_draws_a_new_list_and_gives_the_message_box_the_focus() 
     assert_eq!(focused(&html), 1, "{html}");
     // The box is the same element: what was typed in it stays.
     assert_eq!(run.page.element(composer), before);
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     assert_eq!(focused(&run.html()), 0, "{}", run.html());
 }
@@ -394,11 +394,11 @@ fn the_end_mark_in_view_marks_the_chat_once_through_the_port_and_the_number_goes
         let is_mark = |call: &&ChatCall| matches!(call, ChatCall::MarkShown(..));
         calls.iter().filter(is_mark).cloned().collect::<Vec<_>>()
     };
-    run.page.send_last("visible", visible(false));
+    run.page.send_last_unnamed("visible", visible(false));
     run.page.redraw();
     assert_eq!(marks(&run), []);
     assert!(run.html().contains("chat-row-new"));
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     assert_eq!(marks(&run), [ChatCall::MarkShown(key(1), row(3))]);
     assert!(!run.html().contains("chat-row-new"), "it has not answered");
@@ -416,7 +416,7 @@ fn a_mark_that_did_not_work_shows_the_number_again_and_no_notice() {
     };
     let mut run = Run::with(open(2), script, None);
     let before = run.html();
-    run.page.send_last("visible", visible(true));
+    run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     assert_eq!(run.html(), before);
 }

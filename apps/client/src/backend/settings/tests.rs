@@ -20,7 +20,7 @@ use pigeon_test_support::files;
 use super::super::sdk_first_run::{BackendStartError, read_settings};
 use super::{
     LIMITS, LibraryRefusal, LibrarySettings, LoadError, SaveError, budget_from, load, parse,
-    save_language, save_node_addresses,
+    remove_node_address, save_language, save_node_addresses,
 };
 use crate::model::settings::{
     ConfigError, Key, Language, Limits, RECHECK_CEILING_MINUTES, Range, Settings,
@@ -560,10 +560,7 @@ fn a_fifth_node_is_refused_and_no_other_node_is_dropped_to_make_room() {
 
     let error = save_node_addresses(&profile.dir, &known(OTHER_NODE)).expect_err("refused");
 
-    assert!(
-        matches!(error, SaveError::Current(LoadError::Invalid(_))),
-        "{error:?}"
-    );
+    assert!(matches!(error, SaveError::FullList), "{error:?}");
     assert_eq!(bytes_of(&file_of(&profile)), text.as_bytes());
 }
 
@@ -580,4 +577,103 @@ fn a_file_that_breaks_a_rule_is_not_rewritten_by_a_saved_node() {
         "{error:?}"
     );
     assert_eq!(bytes_of(&file_of(&profile)), broken.as_bytes());
+}
+
+#[test]
+fn a_node_that_is_removed_leaves_every_other_value_of_the_file_as_it_was() {
+    let profile = profile();
+    let rest = "history_page_size = 20\nrecheck_min_minutes = 10\nrecheck_max_minutes = 30\n\
+                unlock_budget_ms = 1500\nlanguage = \"es\"\n";
+    plant(
+        &profile,
+        &format!("node_addresses = [\"{NODE}\", \"{OTHER_NODE}\"]\n{rest}"),
+    );
+
+    remove_node_address(&profile.dir, &known(NODE), &known(OTHER_NODE)).expect("removed");
+
+    let expected = parse(format!("node_addresses = [\"{OTHER_NODE}\"]\n{rest}").as_bytes());
+    assert_eq!(load(&profile.dir).ok(), expected.ok());
+}
+
+#[test]
+fn a_file_with_the_same_name_and_another_id_loses_only_the_row_that_was_pressed() {
+    let profile = profile();
+    plant(
+        &profile,
+        &format!("node_addresses = [\"{OTHER_NODE}\", \"{OTHER_NODE_NEW_ID}\", \"{NODE}\"]\n"),
+    );
+
+    remove_node_address(&profile.dir, &known(OTHER_NODE_NEW_ID), &known(OTHER_NODE))
+        .expect("removed");
+
+    assert_eq!(
+        load(&profile.dir).expect("loads").node_addresses(),
+        [OTHER_NODE.to_owned(), NODE.to_owned()]
+    );
+}
+
+#[test]
+fn the_last_other_node_gives_its_place_to_the_node_of_the_account() {
+    let profile = profile();
+    plant(&profile, &format!("node_addresses = [\"{NODE}\"]\n"));
+
+    remove_node_address(&profile.dir, &known(NODE), &known(OTHER_NODE)).expect("removed");
+
+    assert_eq!(
+        load(&profile.dir).expect("loads").node_addresses(),
+        [OTHER_NODE.to_owned()]
+    );
+}
+
+#[test]
+fn a_node_is_not_removed_from_a_file_that_cannot_be_used() {
+    let broken = profile();
+    plant(&broken, "history_page_size = 0\n");
+    let open = profile();
+    let text = format!("node_addresses = [\"{NODE}\", \"{OTHER_NODE}\"]\n");
+    files::write(file_of(&open), &text).expect("write");
+    files::set_permissions(file_of(&open), Permissions::from_mode(0o644)).expect("chmod");
+
+    for profile in [&broken, &open] {
+        let before = bytes_of(&file_of(profile));
+        let error = remove_node_address(&profile.dir, &known(NODE), &known(OTHER_NODE))
+            .expect_err("refused");
+        assert!(matches!(error, SaveError::Current(_)), "{error:?}");
+        assert_eq!(bytes_of(&file_of(profile)), before);
+    }
+}
+
+// ---- two writers of the file ----
+
+#[test]
+fn of_two_saves_at_once_none_is_lost() {
+    use std::sync::Barrier;
+
+    for round in 0..40 {
+        let profile = profile();
+        let start = Barrier::new(2);
+        let (language, node) = std::thread::scope(|scope| {
+            let language = scope.spawn(|| {
+                start.wait();
+                save_language(&profile.dir, Language::Spanish)
+            });
+            let node = scope.spawn(|| {
+                start.wait();
+                save_node_addresses(&profile.dir, &known(NODE))
+            });
+            (
+                language.join().expect("the thread of the language"),
+                node.join().expect("the thread of the node"),
+            )
+        });
+
+        language.expect("the language is saved");
+        node.expect("the node is saved");
+        let after = load(&profile.dir).expect("loads");
+        assert_eq!(
+            (after.language(), after.node_addresses()),
+            (Some(Language::Spanish), [NODE.to_owned()].as_slice()),
+            "round {round}"
+        );
+    }
 }

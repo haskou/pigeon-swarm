@@ -27,9 +27,9 @@ use std::rc::Rc;
 use std::task::Poll;
 
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, NamesEvent, NodeCopyEvent, NodeEvent,
-    NodeFormEvent, NodeSite, NoticesEvent, Outcome, ProtectEvent, ReadyEvent, RestoreEvent,
-    SeedGateEvent, UnlockEvent, WelcomeEvent,
+    CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FolderEvent, NamesEvent,
+    NodeCopyEvent, NodeEvent, NodeFormEvent, NodeSite, NoticesEvent, Outcome, ProtectEvent,
+    ReadyEvent, RestoreEvent, SeedGateEvent, UnlockEvent, WelcomeEvent,
 };
 use crate::model::shell::Op;
 use crate::port::first_run::{
@@ -131,6 +131,8 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::Publish(_)
         | Effect::SendAgain(_)
         | Effect::RemoveUnfinished
+        | Effect::DeleteRemains
+        | Effect::CloseApp
         | Effect::OpenSession
         | Effect::PublishDisplayName(_)
         | Effect::PublishUsername(..)
@@ -255,6 +257,8 @@ async fn perform_on_restore(
         | Effect::Publish(_)
         | Effect::SendAgain(_)
         | Effect::RemoveUnfinished
+        | Effect::DeleteRemains
+        | Effect::CloseApp
         | Effect::OpenSession
         | Effect::PublishDisplayName(_)
         | Effect::PublishUsername(..)
@@ -322,6 +326,8 @@ async fn perform_on_account(
         | Effect::Publish(_)
         | Effect::SendAgain(_)
         | Effect::RemoveUnfinished
+        | Effect::DeleteRemains
+        | Effect::CloseApp
         | Effect::OpenSession
         | Effect::PublishDisplayName(_)
         | Effect::PublishUsername(..)
@@ -377,6 +383,9 @@ async fn perform(
         Effect::RemoveUnfinished => Rest::Event(Event::Finishing(FinishingEvent::Removed(
             backend.remove_unfinished().await,
         ))),
+        Effect::DeleteRemains => Rest::Event(Event::Welcome(WelcomeEvent::Folder(
+            FolderEvent::Deleted(backend.delete_remains().await),
+        ))),
         Effect::OpenSession => Rest::Event(Event::Finishing(FinishingEvent::SessionOpened(
             backend.open_session().await,
         ))),
@@ -401,8 +410,11 @@ async fn perform(
         | Effect::DiscardRestoreSeed => perform_on_restore(backend, effect, carried).await,
         // A seed is revealed only by `reveal`, from the handler that holds
         // the place its node goes to, and an ID is copied only by
-        // `copy_node_id`, from the press of its button.
-        Effect::RevealSeed | Effect::CopyNodeId { .. } | Effect::None => Rest::Done,
+        // `copy_node_id`, from the press of its button. The window closes at the
+        // root of the flow, which holds the way to it.
+        Effect::RevealSeed | Effect::CopyNodeId { .. } | Effect::CloseApp | Effect::None => {
+            Rest::Done
+        }
         Effect::ConfirmGroup | Effect::DiscardSeed => Rest::NotMine(effect, carried),
     }
 }

@@ -31,6 +31,7 @@ mod profile;
 mod quit;
 mod render;
 mod requests;
+mod saved_nodes;
 mod security;
 mod strangers;
 mod stream;

@@ -12,7 +12,7 @@ use crate::model::first_run::strings::{
     self, NotBuilt, Notice, SetupStep, Tone, check, finishing, names, node, protect, ready,
     restore, seed, step_line, tier_notice, unlock, welcome,
 };
-use crate::model::first_run::{ProtectNotice, ReadyFor, SeedHistory, StartRefusal};
+use crate::model::first_run::{ProtectNotice, ReadyFor, SeedHistory};
 use crate::port::doubles::{different_node, group, node_address};
 use crate::port::first_run::{
     CreateFault, FindFault, Findability, GroupPlaces, IdOrigin, Leftover, MemorySize, NamesFault,
@@ -195,26 +195,8 @@ fn the_steps_count_from_one_to_five() {
 }
 
 #[test]
-fn every_refusal_of_the_start_has_its_notice() {
-    let refusals = [
-        StartRefusal::TargetRefused,
-        StartRefusal::FolderMissing,
-        StartRefusal::Unclassified,
-    ];
-    let mut titles = Vec::new();
-    for refusal in refusals {
-        let notice = welcome::refusal(refusal);
-        assert_says_something(notice);
-        titles.push(said(notice).title);
-    }
-    titles.sort_unstable();
-    titles.dedup();
-    assert_eq!(titles.len(), refusals.len());
-}
-
-#[test]
 fn a_refused_target_says_that_nothing_was_changed() {
-    let notice = welcome::refusal(StartRefusal::TargetRefused);
+    let notice = welcome::TARGET_REFUSED_NOTICE;
     assert_eq!(notice.tone, Tone::Danger);
     assert!(said(notice).text.ends_with("Nothing was changed."));
     assert_eq!(
@@ -228,8 +210,24 @@ fn a_refused_target_says_that_nothing_was_changed() {
 fn node_help(refusal: &NodeRefusal) -> Option<String> {
     match node::feedback(refusal) {
         node::Feedback::Help(key) => Some(say(key)),
-        node::Feedback::Notice(_) => None,
+        node::Feedback::Notice(_) | node::Feedback::Sentence(_) => None,
     }
+}
+
+#[test]
+fn a_full_list_of_nodes_is_one_sentence_that_blames_no_folder() {
+    let full = node::feedback(&NodeRefusal::ListFull);
+    let node::Feedback::Sentence(sentence) = full else {
+        panic!("{full:?}");
+    };
+    assert_eq!(
+        say(sentence),
+        "Four nodes are already saved on this device. Use one of them."
+    );
+    assert_eq!(
+        finishing::other_address_feedback(&NodeRefusal::ListFull),
+        full
+    );
 }
 
 #[test]

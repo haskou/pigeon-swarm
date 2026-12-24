@@ -4,14 +4,14 @@
 
 use super::{NODE, PROFILE_STARTS, flow_with, moved, node_form, refused, with_node};
 use crate::model::first_run::{
-    CameFrom, Effect, Event, Existing, ExistingEvent, Finishing, FinishingEvent, FirstRun, NodeFor,
-    NodeStep, Refusal, Restore, RestoreEvent, SeedHistory, Session, Setup, Stage, StartRefusal,
-    Welcome, WelcomeEvent,
+    CameFrom, Effect, Event, Existing, ExistingEvent, Finishing, FinishingEvent, FirstRun,
+    FolderPage, NodeFor, NodeStep, Refusal, Restore, RestoreEvent, SeedHistory, Session, Setup,
+    Stage, Welcome, WelcomeEvent,
 };
 use crate::port::doubles::node_address;
 use crate::port::first_run::{
-    CreateFault, FindFault, LeftBehind, ProfileStart, RemovedBecause, RestoreEnd, RestoreFailure,
-    RestoreFault, Tier,
+    CreateFault, FindFault, LeftBehind, ProfileStart, RestoreEnd, RestoreFailure, RestoreFault,
+    Tier,
 };
 
 const RESTORE: Event = Event::Existing(ExistingEvent::RestorePressed);
@@ -55,7 +55,10 @@ fn a_folder_with_account_data_leads_to_a_new_folder_and_back_to_the_two_ways() {
         ProfileStart::ProfileExists {
             tier: Some(Tier::SystemLogin),
         },
-        // A damaged key file, and a folder that cannot be read.
+        ProfileStart::KeyFileAlone,
+        ProfileStart::UnusableKeyFile,
+        ProfileStart::DatabaseAlone,
+        // A folder that cannot be read.
         ProfileStart::Unclassified,
     ] {
         let mut flow = looked(start);
@@ -115,24 +118,22 @@ fn the_folder_and_never_the_history_of_a_seed_decides_the_way() {
         // Another program may have made an account here in the meantime.
         let flow = looked_in(EXISTS, run.clone());
         assert_eq!(flow.stage(), &NEW_FOLDER, "{history:?}");
-        // What an unfinished setup left reads as an account and is none.
-        let flow = looked_in(EXISTS, run.clone().leftover_set());
+        // What an unfinished setup left reads as a folder that takes an account.
+        let flow = looked_in(ProfileStart::Fresh, run.clone());
         assert_eq!(flow.stage(), &node_of_a_restore(), "{history:?}");
         // What cannot be read is not known to be that leftover.
-        for run in [run.clone(), run.leftover_set()] {
-            let flow = looked_in(ProfileStart::Unclassified, run);
-            assert_eq!(flow.stage(), &NEW_FOLDER, "{history:?}");
-        }
+        let flow = looked_in(ProfileStart::Unclassified, run);
+        assert_eq!(flow.stage(), &NEW_FOLDER, "{history:?}");
     }
 }
 
 /// Presses "I already have an account" and then the restore, in a folder that
-/// reads as an account.
+/// holds `start`.
 #[track_caller]
-fn restores_from_the_welcome(flow: &mut FirstRun) {
+fn restores_from_the_welcome(flow: &mut FirstRun, start: ProfileStart) {
     let _ = moved(flow, Event::Welcome(WelcomeEvent::ExistingPressed));
     let _ = moved(flow, RESTORE);
-    let _ = moved(flow, Event::Existing(ExistingEvent::FolderChecked(EXISTS)));
+    let _ = moved(flow, Event::Existing(ExistingEvent::FolderChecked(start)));
 }
 
 #[test]
@@ -142,14 +143,18 @@ fn a_restore_that_finds_a_leftover_can_be_started_again_in_the_folder() {
         let fault = RestoreFault::NoProfile;
         let _ = moved(&mut flow, ended(Err(RestoreFailure { fault, left })));
         assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Interrupted));
-        restores_from_the_welcome(&mut flow);
+        let mut later = flow.clone();
+        restores_from_the_welcome(&mut flow, ProfileStart::Fresh);
         assert!(matches!(flow.stage(), Stage::Node(_)), "{left:?}");
+        // An account that came after the leftover was named is not restored over.
+        restores_from_the_welcome(&mut later, EXISTS);
+        assert_eq!(later.stage(), &NEW_FOLDER, "{left:?}");
     }
 }
 
 #[test]
-fn a_leftover_stays_known_when_a_new_setup_stops_and_is_gone_with_the_profile() {
-    let found = with_node().leftover_set();
+fn a_restore_can_start_after_a_new_setup_that_stopped() {
+    let found = with_node();
     // The creation failed and wrote nothing: back to the start.
     let failed = Stage::Finishing(Finishing::CreateFailed {
         fault: CreateFault::TargetRefused,
@@ -162,45 +167,26 @@ fn a_leftover_stays_known_when_a_new_setup_stops_and_is_gone_with_the_profile() 
     );
     assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
     assert_eq!(flow.session().seed_history(), SeedHistory::Discarded);
-    restores_from_the_welcome(&mut flow);
+    restores_from_the_welcome(&mut flow, ProfileStart::Fresh);
     assert!(matches!(flow.stage(), Stage::Node(_)), "{:?}", flow.stage());
     // The profile was made: what is in the folder now is an account.
-    let mut flow = flow_with(Stage::Finishing(Finishing::Creating), found.clone());
+    let mut flow = flow_with(Stage::Finishing(Finishing::Creating), found);
     let made = FinishingEvent::ProfileCreated(Ok(Tier::PasswordOnly));
     let _ = moved(&mut flow, Event::Finishing(made));
     assert_eq!(flow.session(), &with_node().tier_set(Tier::PasswordOnly));
-    // The same for each end of a restore.
-    let fault = RestoreFault::Unclassified;
-    for answer in [
-        Ok(RestoreEnd::Restored(Tier::PasswordOnly)),
-        Ok(RestoreEnd::Removed(RemovedBecause::KeyRevoked)),
-        Err(RestoreFailure {
-            fault: fault.clone(),
-            left: LeftBehind::Kept,
-        }),
-        Err(RestoreFailure {
-            fault,
-            left: LeftBehind::Nothing,
-        }),
-    ] {
-        let mut flows = [found.clone(), with_node()].map(|session| {
-            let mut flow = flow_with(Stage::Restore(Restore::Restoring), session);
-            let _ = moved(&mut flow, ended(answer.clone()));
-            flow
-        });
-        let [after, plain] = &mut flows;
-        assert_eq!(after.session(), plain.session(), "{answer:?}");
-    }
 }
 
 #[test]
 fn a_missing_folder_and_a_refused_system_keep_their_own_words() {
-    for (start, refusal) in [
-        (ProfileStart::FolderMissing, StartRefusal::FolderMissing),
-        (ProfileStart::TargetRefused, StartRefusal::TargetRefused),
+    for (start, welcome) in [
+        (
+            ProfileStart::FolderMissing,
+            Welcome::Folder(FolderPage::Missing),
+        ),
+        (ProfileStart::TargetRefused, Welcome::TargetRefused),
     ] {
         let flow = looked(start);
-        assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Refused(refusal)));
+        assert_eq!(flow.stage(), &Stage::Welcome(welcome));
     }
 }
 

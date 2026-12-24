@@ -220,7 +220,6 @@ pub(super) fn record_confirm<A: Account>(
     if let Some(session) = state.session.as_mut() {
         session.accounts.record(key, outcome);
         if outcome == Confirm::OtherAccount {
-            session.by_card.remove(&key);
             state.emit(ChatEvent::ContactsChanged);
         }
     }

@@ -4,7 +4,7 @@
 
 use super::{CLOSED, TRANSPORT};
 use crate::model::first_run::strings::Notice;
-use crate::port::chat::{AddFault, CardFault, FindFault, PasteFault};
+use crate::port::chat::{AddFault, CardFault, FindFault, NodesChange, PasteFault};
 use crate::text::shell::{add, notice};
 use crate::text::{Key, NoArgs};
 
@@ -86,6 +86,7 @@ pub const fn add_fault(fault: AddFault) -> Notice {
             notice::OPEN_DEVICE_REMOVED_TEXT,
         ),
         AddFault::Store => Notice::danger(add::ADD_STORE_TITLE, add::ADD_STORE_TEXT),
+        AddFault::NotKnown => Notice::warn(add::ADD_NOT_KNOWN_TITLE, add::ADD_NOT_KNOWN_TEXT),
         AddFault::KeysChanged => Notice::danger(add::ADD_UNCLASSIFIED_TITLE, add::ADD_KEYS_TEXT),
         AddFault::RequestUnreadable => {
             Notice::danger(add::ADD_REQUEST_TITLE, add::ADD_REQUEST_TEXT)
@@ -93,6 +94,18 @@ pub const fn add_fault(fault: AddFault) -> Notice {
         AddFault::HistoryFull => Notice::danger(add::ADD_HISTORY_TITLE, add::ADD_HISTORY_TEXT),
         AddFault::Closed => CLOSED,
         AddFault::Unclassified => Notice::warn(add::ADD_UNCLASSIFIED_TITLE, notice::TRY_AGAIN_TEXT),
+    }
+}
+
+/// The line of an add that changed the nodes a contact is looked for through, if
+/// it did. It never says through which node a message goes: a message can go to
+/// another one.
+#[must_use]
+pub const fn nodes_line(change: NodesChange) -> Option<Key<NoArgs>> {
+    match change {
+        NodesChange::None => None,
+        NodesChange::Card => Some(add::NODES_CHANGED),
+        NodesChange::OwnNode => Some(add::NODES_OWN),
     }
 }
 

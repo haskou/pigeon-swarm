@@ -15,9 +15,9 @@ use super::handlers::{ShellControl, retry_form, retry_pending_form};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
-use crate::model::shell::strings::chat::{DELIVERED, Loudness, delivery_words, send_fault};
+use crate::model::shell::strings::chat::{Loudness, delivery_words, send_fault};
 use crate::port::chat::{Delivery, HistoryPosition, Rest, RowKey};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::first_run::NoticeBox;
 use crate::text::common::words as common;
 use crate::text::shell::chat as text;
 
@@ -32,7 +32,8 @@ pub(super) const fn icon_of(state: Delivery, loudness: Loudness) -> IconName {
 }
 
 /// The delivery line under an own message in `state`, whose waiting copies the
-/// app sends again by itself when `app_retries`. `retry` is the message and its
+/// app sends again by itself when `app_retries`; `newest_paused` says that it is
+/// the newest message of the chat that is paused. `retry` is the message and its
 /// place when "Try again" may send it again; only a message that no device is
 /// known to have shows it. A device that never `sends` shows no words about a
 /// second send.
@@ -40,10 +41,11 @@ pub(super) const fn icon_of(state: Delivery, loudness: Loudness) -> IconName {
 pub fn DeliveryLine(
     state: Delivery,
     app_retries: bool,
+    newest_paused: bool,
     retry: Option<(HistoryPosition, RowKey)>,
     sends: bool,
 ) -> Element {
-    let words = delivery_words(state, app_retries);
+    let words = delivery_words(state, app_retries, newest_paused);
     let more = words
         .more
         .filter(|_| sends || state != Delivery::Partly(Rest::Lost));
@@ -62,10 +64,6 @@ pub fn DeliveryLine(
                 if let Some(line) = more {
                     p { class: "delivery-why", "{texts().plain(line)}" }
                 }
-            }
-            if state == Delivery::Sent {
-                // Not built yet: "Delivered", a receipt from the contact.
-                Unbuilt { part: DELIVERED }
             }
             if let Some((at, row)) = retry {
                 RetryForm { id: retry_form(at), control: ShellControl::Retry(row) }

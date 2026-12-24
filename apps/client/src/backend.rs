@@ -32,15 +32,19 @@ pub mod chat;
 mod connector;
 pub mod language;
 mod mapping;
+mod node_calls;
 mod notices;
 mod opening;
 mod own_thread;
 pub mod pasted_seed;
 pub mod public_copy;
+pub mod saved_nodes;
 pub mod sdk_first_run;
 pub mod settings;
 mod standing;
 mod worker;
+
+use pigeon_sdk::new_device_draft::ProfileEnvironment;
 
 pub use sdk_first_run::BackendStartError;
 
@@ -58,6 +62,8 @@ pub struct Backends {
     pub language: language::SettingsLanguage,
     /// The system pasteboard, for a public value the person copies.
     pub pasteboard: public_copy::SystemPasteboard,
+    /// The nodes the settings file named, for the list of the unlock screen.
+    pub saved_nodes: saved_nodes::SettingsNodes,
 }
 
 /// Starts both backends for the profile in `folder`. Only
@@ -72,16 +78,36 @@ pub struct Backends {
 /// [`BackendStartError`] when the settings file is refused or breaks a rule,
 /// or when a runtime or a thread cannot start.
 pub fn start(folder: &StartFolder) -> Result<Backends, BackendStartError> {
+    start_with_environment(folder, ProfileEnvironment::for_open)
+}
+
+/// As [`start`], with the environment of every profile call made by
+/// `environment_maker`: a test passes one without a key store, so it leaves no
+/// item in the one of the user. The product passes the default one and nothing
+/// else, through [`start`].
+///
+/// # Errors
+/// As [`start`].
+pub fn start_with_environment(
+    folder: &StartFolder,
+    environment_maker: fn() -> ProfileEnvironment,
+) -> Result<Backends, BackendStartError> {
     let profile_dir = folder.path().to_owned();
     let (settings, library) = sdk_first_run::read_settings(&profile_dir)?;
     let language = language::SettingsLanguage::new(profile_dir.clone(), &settings);
+    let saved_nodes = saved_nodes::SettingsNodes::new(profile_dir.clone(), &settings);
     let (chat, inbox) = chat::start(library, pasted_seed::for_this_system())?;
-    let first_run =
-        sdk_first_run::SdkFirstRunBackend::start_with(profile_dir, library, Some(inbox))?;
+    let first_run = sdk_first_run::SdkFirstRunBackend::start_with(
+        profile_dir,
+        library,
+        Some(inbox),
+        environment_maker,
+    )?;
     Ok(Backends {
         first_run,
         chat,
         language,
         pasteboard: public_copy::SystemPasteboard::new(),
+        saved_nodes,
     })
 }

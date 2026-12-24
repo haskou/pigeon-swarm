@@ -1,23 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The app of a device that was removed from its account: the screen that says
-//! so, and the stored chats, for reading only.
+//! so, the stored chats, for reading only, and the deletion of the account data
+//! ([`deletion`]).
 //!
 //! [`Removed`] is the whole state and [`Removed::apply`] the one way it
 //! changes. It is a model of its own and not a state of the shell: no event
 //! here sends, asks, adds, links or renews anything, and no effect starts
 //! anything, so what a removed device must not do cannot be written. It keeps
-//! the contacts and the conversation in the types of the shell, which hold the
-//! rules of a page of each.
+//! the chats, the contacts and the conversation in the types of the shell,
+//! which hold the rules of a page of each.
 
 use crate::model::shell::delivery::drawn_of;
-use crate::model::shell::{Contacts, Conversation, Drawn, Mark, MessageKey, Refusal};
-use crate::port::chat::{
-    AccountKey, ContactLine, ContactPage, ContactsCursor, Delivery, HistoryFault, HistoryPosition,
-    HistorySlice, ListFault, Me, Rest, StoredRequests,
+use crate::model::shell::{
+    Chats, Column, Contacts, Conversation, Drawn, Mark, MessageKey, Refusal,
 };
+use crate::port::chat::{
+    AccountKey, ChatPage, ContactLine, ContactPage, ContactsCursor, Delivery, HistoryFault,
+    HistoryPosition, HistorySlice, ListFault, Me, Rest, StoredRequests,
+};
+
+pub mod deletion;
+pub mod strings;
 
 #[cfg(test)]
 mod tests;
+
+pub use deletion::{Deletion, DeletionEvent, Question};
 
 /// The state of the app of a removed device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,9 +34,11 @@ pub struct Removed {
     pub page: Page,
     /// The person who uses this device, once it was read.
     pub me: Option<Me>,
-    /// The contacts with a stored chat.
+    /// The stored chats, the one with the newest message first.
+    pub chats: Chats,
+    /// The stored contacts.
     pub contacts: Contacts,
-    /// The first page of the contacts was read.
+    /// The first page of both lists was read.
     pub listed: bool,
     /// The open chat.
     pub chat: Option<Conversation>,
@@ -37,6 +47,8 @@ pub struct Removed {
     /// The account is being locked: nothing of it is held, and only the answer
     /// of the lock is taken.
     pub locking: bool,
+    /// Where the deletion of the account data stands.
+    pub deletion: Deletion,
 }
 
 /// The two pages of a removed device.
@@ -84,12 +96,18 @@ pub enum RemovedEvent {
         me: Option<Me>,
         /// Whether message requests are stored.
         requests: StoredRequests,
+        /// The first page of the chats, or why not.
+        chats: Result<ChatPage, ListFault>,
         /// The first page of the contacts, or why not.
         contacts: Result<ContactPage, ListFault>,
     },
+    /// The first page of the chats was read again.
+    ChatsLoaded(Result<ChatPage, ListFault>),
+    /// The page after the chats was read.
+    MoreChatsLoaded(Result<ChatPage, ListFault>),
     /// The first page of the contacts was read again.
     ContactsLoaded(Result<ContactPage, ListFault>),
-    /// The page after the rows was read.
+    /// The page after the contacts was read.
     MoreLoaded(Result<ContactPage, ListFault>),
     /// A page of the chat with `with`, asked with `older`, was read.
     PageLoaded {
@@ -102,9 +120,16 @@ pub enum RemovedEvent {
     },
     /// The account is closed.
     Locked,
+    /// Something happened to the deletion of the account data.
+    Deletion(DeletionEvent),
 }
 
 impl RemovedEvent {
+    /// A press of the person on a page of the stored chats or on the notice.
+    const fn is_a_press(&self) -> bool {
+        self.is_another_press() || matches!(self, Self::MoreTextPressed(_))
+    }
+
     /// A press of the person that is not "Show more of it": it ends what the
     /// page says of the last one.
     const fn is_another_press(&self) -> bool {
@@ -121,13 +146,21 @@ impl RemovedEvent {
 }
 
 /// What the driver must do after an event was taken. Each one reads the
-/// profile or closes it.
+/// profile, closes it or deletes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemovedEffect {
     /// Nothing.
     None,
-    /// Read the person, whether requests are stored, and the contacts.
+    /// Read the person, whether requests are stored, the chats and the
+    /// contacts.
     Open,
+    /// Read the chats again from the first page, as many rows as `keep`.
+    LoadChats {
+        /// The rows shown now.
+        keep: usize,
+    },
+    /// Read the page of chats after the cursor.
+    LoadMoreChats(ContactsCursor),
     /// Read the contacts again from the first page, as many rows as `keep`.
     LoadContacts {
         /// The rows shown now.
@@ -144,8 +177,21 @@ pub enum RemovedEffect {
     },
     /// Close the account.
     Lock,
-    /// The account is closed: the window goes back to the unlock screen.
+    /// The account is closed: the window reads the folder again, as after a
+    /// lock.
     ReturnToUnlock,
+    /// Delete the profile, with the password beside this effect.
+    DeleteProfile,
+    /// The account is closed and its page stays: the notices about its devices
+    /// leave the window.
+    AccountClosed,
+    /// The account data is gone: the window goes to the first screen.
+    ReturnToStart,
+    /// The account was closed by its deletion: the window reads the folder
+    /// again. Nobody locked the app, so no screen says so.
+    ReadFolderAgain,
+    /// Close the window.
+    CloseApp,
 }
 
 /// What [`Removed::apply`] did with an event.
@@ -158,11 +204,12 @@ pub enum Outcome {
 }
 
 /// What is said of an own message in `state` on a device that never sends
-/// again: what still waits here is not delivered, to any place or to some.
+/// again. Nobody can say whether a node has a copy of one that still waits here,
+/// so it is not known whether it arrived, at any place or at some.
 const fn never_sent(state: Delivery) -> Delivery {
     match state {
-        Delivery::Waiting => Delivery::NotDelivered(None),
-        Delivery::Partly(Rest::Waiting) => Delivery::Partly(Rest::Lost),
+        Delivery::Waiting | Delivery::Paused => Delivery::NotKnown,
+        Delivery::Partly(Rest::Waiting | Rest::Paused) => Delivery::Partly(Rest::Lost),
         Delivery::Sent
         | Delivery::Partly(Rest::NoAnswer | Rest::Lost)
         | Delivery::NoAnswer
@@ -182,11 +229,13 @@ impl Removed {
         Self {
             page: Page::Notice,
             me: None,
+            chats: Chats::empty(),
             contacts: Contacts::empty(),
             listed: false,
             chat: None,
             requests: StoredRequests::None,
             locking: false,
+            deletion: Deletion::Idle,
         }
     }
 
@@ -205,6 +254,25 @@ impl Removed {
         }
     }
 
+    /// The side column of the stored chats. An own newest message shows what
+    /// [`Removed::drawn`] shows of it.
+    #[must_use]
+    pub fn column(&self) -> Column {
+        let known = self.listed && !self.has_a_fault();
+        let mut column = Column::of(&self.chats, &self.contacts, known);
+        for row in &mut column.rows {
+            if let Some(last) = &mut row.last {
+                last.delivery = last.delivery.map(never_sent);
+            }
+        }
+        column
+    }
+
+    /// Whether a list could not be read.
+    const fn has_a_fault(&self) -> bool {
+        self.contacts.fault.is_some() || self.chats.fault.is_some()
+    }
+
     /// What the main pane of the stored chats shows.
     #[must_use]
     pub fn pane(&self) -> Pane<'_> {
@@ -213,16 +281,16 @@ impl Removed {
         {
             return Pane::Chat(chat, row);
         }
-        if !self.contacts.rows.is_empty() {
+        if !self.contacts.rows.is_empty() || !self.chats.rows.is_empty() {
             return Pane::Pick;
         }
-        let whole = self.listed && self.contacts.fault.is_none() && self.contacts.unreadable == 0;
+        let whole = self.listed && !self.has_a_fault() && self.contacts.unreadable == 0;
         if whole { Pane::NoChats } else { Pane::Empty }
     }
 
     /// The stored messages of the open chat, oldest first, each own one with
-    /// where it is. Nothing is sent from here: none was sent again, and one
-    /// that still waits is not delivered.
+    /// where it is. Nothing is sent from here: none was sent again, and none
+    /// waits.
     #[must_use]
     pub fn drawn(&self) -> Vec<Drawn<'_>> {
         let Some(chat) = &self.chat else {
@@ -237,15 +305,33 @@ impl Removed {
         drawn
     }
 
-    /// The row of `account`.
+    /// The row of `account`: of its chat, else of the contacts.
     fn row(&self, account: AccountKey) -> Option<&ContactLine> {
-        self.contacts.rows.iter().find(|row| row.account == account)
+        self.chats
+            .rows
+            .iter()
+            .map(|row| &row.contact)
+            .chain(&self.contacts.rows)
+            .find(|row| row.account == account)
     }
 
     /// The next state for `event`, or why the event is refused.
     fn step(&self, event: RemovedEvent) -> Step {
         if self.locking {
             return Self::closing(&event);
+        }
+        if let RemovedEvent::Deletion(event) = event {
+            return self.on_deletion(event);
+        }
+        match self.deletion {
+            Deletion::Idle => {}
+            // The question lies over the page, whose reads can still end.
+            Deletion::Asking(_) | Deletion::Running(_) => {
+                if event.is_a_press() {
+                    return Err(Refusal::Busy);
+                }
+            }
+            Deletion::Ended(_) => return Err(Refusal::Unexpected),
         }
         match event {
             RemovedEvent::ReadPressed => Ok(self.read()),
@@ -275,16 +361,7 @@ impl Removed {
                 chat.cuts.more(message, text.as_text())?;
                 Ok((self.with_chat(chat), RemovedEffect::None))
             }
-            RemovedEvent::MorePressed => {
-                let cursor = self.contacts.more.ok_or(Refusal::Unexpected)?;
-                if self.contacts.loading {
-                    return Err(Refusal::Busy);
-                }
-                Ok((
-                    self.with_contacts(self.contacts.reading()),
-                    RemovedEffect::LoadMore(cursor),
-                ))
-            }
+            RemovedEvent::MorePressed => self.more(),
             RemovedEvent::LockPressed => Ok((
                 Self {
                     locking: true,
@@ -295,14 +372,21 @@ impl Removed {
             RemovedEvent::Opened {
                 me,
                 requests,
+                chats,
                 contacts,
             } => {
                 let mut next = self.with_contacts(self.first_page(contacts));
+                next.chats = Chats::opened(chats);
                 next.me = me;
                 next.requests = requests;
                 next.listed = true;
                 Ok((next, RemovedEffect::None))
             }
+            RemovedEvent::ChatsLoaded(answer) => Ok((
+                self.with_chats(self.first_chats(answer)),
+                RemovedEffect::None,
+            )),
+            RemovedEvent::MoreChatsLoaded(answer) => Ok(self.more_chats_loaded(answer)),
             RemovedEvent::ContactsLoaded(answer) => Ok((
                 self.with_contacts(self.first_page(answer)),
                 RemovedEffect::None,
@@ -322,7 +406,7 @@ impl Removed {
                 let (next, _) = chat.answered(older, answer)?;
                 Ok((self.with_chat(next), RemovedEffect::None))
             }
-            RemovedEvent::Locked => Err(Refusal::Unexpected),
+            RemovedEvent::Locked | RemovedEvent::Deletion(_) => Err(Refusal::Unexpected),
         }
     }
 
@@ -338,10 +422,31 @@ impl Removed {
             | RemovedEvent::MorePressed
             | RemovedEvent::LockPressed => Err(Refusal::Busy),
             RemovedEvent::Opened { .. }
+            | RemovedEvent::ChatsLoaded(_)
+            | RemovedEvent::MoreChatsLoaded(_)
+            | RemovedEvent::Deletion(_)
             | RemovedEvent::ContactsLoaded(_)
             | RemovedEvent::MoreLoaded(_)
             | RemovedEvent::PageLoaded { .. } => Err(Refusal::Unexpected),
         }
+    }
+
+    /// "Show more contacts": the chats first, then the contacts with no message.
+    fn more(&self) -> Step {
+        if self.chats.loading || self.contacts.loading {
+            return Err(Refusal::Busy);
+        }
+        if let Some(cursor) = self.chats.more {
+            return Ok((
+                self.with_chats(self.chats.paging()),
+                RemovedEffect::LoadMoreChats(cursor),
+            ));
+        }
+        let cursor = self.contacts.more.ok_or(Refusal::Unexpected)?;
+        Ok((
+            self.with_contacts(self.contacts.reading()),
+            RemovedEffect::LoadMore(cursor),
+        ))
     }
 
     /// The page of the stored chats. They are read when it opens for the first
@@ -349,7 +454,7 @@ impl Removed {
     fn read(&self) -> (Self, RemovedEffect) {
         let mut next = self.clone();
         next.page = Page::Reading;
-        let known = self.listed && self.contacts.fault.is_none();
+        let known = self.listed && !self.has_a_fault();
         if self.contacts.loading || known {
             return (next, RemovedEffect::None);
         }
@@ -386,7 +491,35 @@ impl Removed {
         }
     }
 
-    /// The answer of the page after the rows. A list that changed is read
+    /// The chats after a read of the first page: the rows stay after a fault.
+    fn first_chats(&self, answer: Result<ChatPage, ListFault>) -> Chats {
+        match answer {
+            Ok(page) => Chats::opened(Ok(page)),
+            Err(fault) => Chats {
+                loading: false,
+                paging: false,
+                fault: Some(fault),
+                ..self.chats.clone()
+            },
+        }
+    }
+
+    /// As [`Removed::more_loaded`], for the chats.
+    fn more_chats_loaded(&self, answer: Result<ChatPage, ListFault>) -> (Self, RemovedEffect) {
+        let chats = match answer {
+            Ok(page) => self.chats.followed_by(page),
+            Err(ListFault::Changed) => {
+                let keep = self.chats.rows.len();
+                return (self.clone(), RemovedEffect::LoadChats { keep });
+            }
+            Err(fault @ (ListFault::Store | ListFault::Closed | ListFault::Unclassified)) => {
+                self.first_chats(Err(fault))
+            }
+        };
+        (self.with_chats(chats), RemovedEffect::None)
+    }
+
+    /// The answer of the page after the contacts. A list that changed is read
     /// again from its first page.
     fn more_loaded(&self, answer: Result<ContactPage, ListFault>) -> (Self, RemovedEffect) {
         let contacts = match answer {
@@ -403,6 +536,14 @@ impl Removed {
             }
         };
         (self.with_contacts(contacts), RemovedEffect::None)
+    }
+
+    /// This state with the chats `chats`.
+    fn with_chats(&self, chats: Chats) -> Self {
+        Self {
+            chats,
+            ..self.clone()
+        }
     }
 
     /// This state with the contacts `contacts`.

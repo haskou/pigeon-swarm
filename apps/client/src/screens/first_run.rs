@@ -39,8 +39,9 @@ use crate::components::texts::texts;
 use crate::driver::{self, Carried};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
-    CameFrom, Effect, Event, Finishing, FinishingEvent, FirstRun, MismatchStep, NodeFor, NodeStep,
-    Outcome, Protect, Restore, SeedGate, SeedShown, Session, Stage, WelcomeEvent,
+    CameFrom, Effect, Event, Finishing, FinishingEvent, FirstRun, FolderEvent, MismatchStep,
+    NodeFor, NodeStep, Outcome, Protect, Restore, SeedGate, SeedShown, Session, Stage, Welcome,
+    WelcomeEvent,
 };
 use crate::port::first_run::{FirstRunBackend, Tier};
 use crate::screens::node_copy::pasteboard;
@@ -51,11 +52,13 @@ pub mod check;
 pub mod device_state;
 pub mod existing;
 pub mod finishing;
+pub mod folder;
 pub mod forms;
 pub mod handlers;
 pub mod mismatch;
 pub mod names;
 pub mod node;
+pub mod node_list;
 pub mod protect;
 pub mod ready;
 pub mod restore;
@@ -342,9 +345,9 @@ pub(crate) fn top_row(banner: Option<Notice>) -> Element {
 /// is protected by its password alone (when there is one) and the development
 /// notice. Under it the stage: the screen of the current stage, which scrolls
 /// when it is taller than the room it has. A dialog covers the stage only.
-/// Nothing lies over anything.
+/// Nothing lies over anything. `on_close` closes the window.
 #[component]
-pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
+pub fn FirstRunFlow(model: Signal<FirstRun>, #[props(default)] on_close: Callback<()>) -> Element {
     let mut model = model;
     let backend = use_context::<BackendHandle>().0;
     let pasteboard = pasteboard();
@@ -374,15 +377,22 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                     let apply = move |event: Event| model.write().apply(event);
                     spawn(driver::copy_node_id(pasteboard.as_ref(), op, id, apply));
                 }
+                Job {
+                    effect: Effect::CloseApp,
+                    ..
+                } => on_close.call(()),
                 job => start(model, &backend, job),
             }
         }
     });
     let toggle = use_callback(move |which: Toggle| handlers::toggle(which, &mut model.write()));
     let stood = use_callback(move |()| {
-        model
-            .write()
-            .apply(Event::Finishing(FinishingEvent::QuestionStood));
+        let at_the_start = matches!(model.peek().stage(), Stage::Welcome(_));
+        model.write().apply(if at_the_start {
+            Event::Welcome(WelcomeEvent::Folder(FolderEvent::QuestionStood))
+        } else {
+            Event::Finishing(FinishingEvent::QuestionStood)
+        });
     });
     let flow = Flow {
         submit,
@@ -416,7 +426,8 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
             div { class: "stage",
                 main { class: "window",
                     match stage {
-                        Stage::Welcome(state) => rsx! { welcome::WelcomeView { state } },
+                        Stage::Welcome(Welcome::Folder(page)) => rsx! { folder::FolderView { page } },
+                        Stage::Welcome(state) => rsx! { welcome::WelcomeView { state, deleted: session.deleted() } },
                         Stage::ExistingAccount(_) => rsx! { existing::ExistingView {} },
                         Stage::Node(state) => rsx! { node::NodeView { state, copy } },
                         Stage::Protect(state) => rsx! {
@@ -438,7 +449,12 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                         Stage::Names(state) => rsx! { names::NamesView { state } },
                         Stage::Ready(state) => rsx! { ready::ReadyView { state } },
                         Stage::Unlock(unlock) => rsx! {
-                            unlock::UnlockView { unlock, generation, locked: session.lock_note() }
+                            div { class: "unlock-column",
+                                unlock::UnlockView { unlock, generation, locked: session.lock_note() }
+                                if node_list::shown_beside(unlock.state) {
+                                    node_list::NodeListPanel {}
+                                }
+                            }
                         },
                         Stage::Restore(state) => rsx! {
                             restore::RestoreView {

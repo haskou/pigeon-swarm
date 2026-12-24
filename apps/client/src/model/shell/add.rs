@@ -10,8 +10,8 @@
 use super::verify::Check;
 use super::{Op, OwnCard, Refusal, Shell, ShellEffect, Step, requests};
 use crate::port::chat::{
-    AccountKey, AddFault, Added, CardFound, ContactLine, FindFault, Found, PasteFault, PastedCard,
-    SearchText, Trust,
+    AccountKey, AddAnswer, AddFault, Added, CardFound, ContactLine, FindFault, Found, PasteFault,
+    PastedCard, SearchText, Trust,
 };
 
 /// The way the add flow takes.
@@ -450,7 +450,7 @@ pub(super) fn card_read(shell: &Shell, op: Op, answer: Result<CardFound, PasteFa
 /// The answer of `add_found` or `add_card`. An add the flow does not wait for
 /// (another operation waits) still landed: the list is read again, or queued
 /// to be read again when a read runs, so the new contact always shows.
-pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> Step {
+pub(super) fn added(shell: &Shell, op: Op, answer: Result<AddAnswer, AddFault>) -> Step {
     let waiting = shell.add.as_ref().filter(|flow| {
         matches!(
             flow.phase,
@@ -464,16 +464,16 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> S
         )
     });
     let Some(flow) = waiting else {
-        return match answer {
-            Ok(added) => Ok(shell
-                .clone()
-                .without_request(added.contact.account)
-                .reloading()),
-            Err(_) => Err(Refusal::Unexpected),
+        let account = match answer {
+            Ok(AddAnswer::Added(added)) => added.contact.account,
+            Ok(AddAnswer::Kept(contact)) => contact.account,
+            Err(_) => return Err(Refusal::Unexpected),
         };
+        return Ok(shell.clone().without_request(account).reloading());
     };
     match answer {
-        Ok(added) => {
+        Ok(AddAnswer::Kept(contact)) => Ok(kept(shell, contact)),
+        Ok(AddAnswer::Added(added)) => {
             let next = with_flow(
                 &shell.clone().without_request(added.contact.account),
                 AddFlow {
@@ -529,6 +529,29 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> S
             })
         }
     }
+}
+
+/// The chat of `contact`, which the library stored before it failed: the number
+/// to compare is not known here, so the flow ends as after "Send a message". A
+/// read of the list that runs may have started before the add.
+fn kept(shell: &Shell, contact: ContactLine) -> (Shell, ShellEffect) {
+    let account = contact.account;
+    let mut next = Shell {
+        add: None,
+        ..shell.clone().without_request(account)
+    };
+    next.contacts.again |= next.contacts.loading;
+    let place = next
+        .contacts
+        .rows
+        .iter()
+        .position(|row| row.account == account);
+    let mut next = next.with_lines(std::slice::from_ref(&contact));
+    match place.and_then(|place| next.contacts.rows.get_mut(place)) {
+        Some(row) => *row = contact,
+        None => next.contacts.rows.push(contact),
+    }
+    next.opening(account)
 }
 
 /// The account that `phase` can add.

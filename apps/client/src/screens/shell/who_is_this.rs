@@ -17,7 +17,7 @@ use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::NAMES_NOTE;
-use crate::model::shell::strings::add::{KEYS_COMPARE, add_fault};
+use crate::model::shell::strings::add::{KEYS_COMPARE, add_fault, nodes_line};
 use crate::model::shell::strings::requests::counted;
 use crate::model::shell::{AddStep, Check};
 use crate::port::chat::{Added, Trust};
@@ -104,8 +104,8 @@ pub fn AddedView(added: Added, check: Check, own: Option<UserText>) -> Element {
                     line: texts().words(accept::ACCEPTED_REMOVED, &counted(added.removed)),
                 }
             }
-            if added.nodes_changed {
-                BesideLine { line: texts().plain(add::NODES_CHANGED) }
+            if let Some(line) = nodes_line(added.nodes_changed) {
+                BesideLine { line: texts().plain(line) }
             }
             p { class: "who-number-title", "{texts().plain(key::NUMBER_WITH)}" }
             SafetyBlock { number: added.number }

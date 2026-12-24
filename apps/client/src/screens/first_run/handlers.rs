@@ -26,9 +26,9 @@ use super::seed_slot::{SeedSlot, seed_grid};
 use super::{Job, forms};
 use crate::driver::{self, Carried};
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FirstRun, MismatchEvent, NamesEvent,
-    NodeCopyEvent, NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent, RestoreEvent,
-    RevealField, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
+    CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, FirstRun, FolderEvent, MismatchEvent,
+    NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent, Outcome, ProtectEvent, ReadyEvent,
+    RestoreEvent, RevealField, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
 use crate::port::first_run::FirstRunBackend;
 use crate::secret;
@@ -42,6 +42,18 @@ pub enum Control {
     WelcomeCreate,
     /// Welcome: "I already have an account".
     WelcomeExisting,
+    /// Key file alone: "Keep it".
+    FolderKeep,
+    /// Key file alone: "Delete what is left".
+    FolderDelete,
+    /// A folder that was not read, or a deletion that ended: "Try again".
+    FolderReadAgain,
+    /// A deletion that left something: "Continue".
+    FolderContinue,
+    /// A folder that takes no new account: the way to a new one.
+    FolderNew,
+    /// A folder that takes no new account: "Close Pigeon Swarm".
+    FolderClose,
     /// I already have an account: "Back".
     ExistingBack,
     /// I already have an account: "Link with another device".
@@ -193,9 +205,15 @@ pub enum Control {
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 69] = [
+    pub const ALL: [Self; 75] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
+        Self::FolderKeep,
+        Self::FolderDelete,
+        Self::FolderReadAgain,
+        Self::FolderContinue,
+        Self::FolderNew,
+        Self::FolderClose,
         Self::ExistingBack,
         Self::ExistingLink,
         Self::ExistingRestore,
@@ -271,6 +289,12 @@ impl Control {
         match self {
             Self::WelcomeCreate => "welcome-create",
             Self::WelcomeExisting => "welcome-existing",
+            Self::FolderKeep => "folder-keep",
+            Self::FolderDelete => "folder-delete",
+            Self::FolderReadAgain => "folder-read-again",
+            Self::FolderContinue => "folder-continue",
+            Self::FolderNew => "folder-new",
+            Self::FolderClose => "folder-close",
             Self::ExistingBack => "existing-back",
             Self::ExistingLink => "existing-link",
             Self::ExistingRestore => "existing-restore",
@@ -445,6 +469,12 @@ fn dispatch(
         ),
         Control::WelcomeCreate
         | Control::WelcomeExisting
+        | Control::FolderKeep
+        | Control::FolderDelete
+        | Control::FolderReadAgain
+        | Control::FolderContinue
+        | Control::FolderNew
+        | Control::FolderClose
         | Control::ExistingBack
         | Control::ExistingLink
         | Control::ExistingRestore
@@ -523,6 +553,13 @@ const fn pressed(control: Control) -> Option<Event> {
     Some(match control {
         Control::WelcomeCreate => Event::Welcome(WelcomeEvent::CreatePressed),
         Control::WelcomeExisting => Event::Welcome(WelcomeEvent::ExistingPressed),
+        Control::FolderKeep => on_the_folder(FolderEvent::KeepPressed),
+        Control::FolderDelete => on_the_folder(FolderEvent::DeletePressed),
+        Control::FolderNew => on_the_folder(FolderEvent::NewFolderPressed),
+        Control::FolderClose => on_the_folder(FolderEvent::ClosePressed),
+        Control::FolderReadAgain | Control::FolderContinue => {
+            on_the_folder(FolderEvent::ReadAgainPressed)
+        }
         Control::ExistingBack => Event::Existing(ExistingEvent::BackPressed),
         // Not built yet: link this device with another device of the account.
         Control::ExistingLink => Event::Existing(ExistingEvent::LinkPressed),
@@ -598,6 +635,11 @@ const fn pressed(control: Control) -> Option<Event> {
         | Control::UnlockSubmit
         | Control::RestoreContinue => return None,
     })
+}
+
+/// The event of a press on the page of a folder that takes no new account.
+const fn on_the_folder(event: FolderEvent) -> Event {
+    Event::Welcome(WelcomeEvent::Folder(event))
 }
 
 /// "Continue" of the protect step. The two fields are read into wiping types

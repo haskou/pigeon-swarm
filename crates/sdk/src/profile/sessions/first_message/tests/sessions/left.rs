@@ -42,7 +42,7 @@ fn due_in(report: &ResendReport, now: SystemTime) -> Duration {
 
 /// Opens the profile file of `party` again on the wall clock of `clock`, the way the next run
 /// does: only the database file survives, and the profile reads the time of the test.
-fn restart_on(party: &mut Party, clock: &ManualClock) {
+pub(super) fn restart_on(party: &mut Party, clock: &ManualClock) {
     let path = party.directory.path().join("profile.db");
     let environment = ProfileEnvironment::for_open().with_wall_clock(clock.wall_clock());
     party.profile = Profile::sharing_the_file(|| {

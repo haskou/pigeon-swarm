@@ -343,6 +343,12 @@ impl Profile {
         SentRow::at(self.history_time_ms())
     }
 
+    /// The row a send of the unsent text `id` is stamped with: the id of the text and the time of
+    /// the send, read as for [`Profile::sent_row_now`].
+    pub(crate) fn sent_row_of_unsent(&self, id: RowId) -> std::sync::Arc<SentRow> {
+        SentRow::of_unsent(id, self.history_time_ms())
+    }
+
     /// The display time of a row: the wall clock in milliseconds since 1970, 0
     /// for a clock before 1970 (the time is never a reason to lose a message).
     fn history_time_ms(&self) -> u64 {

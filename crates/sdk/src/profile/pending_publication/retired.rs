@@ -7,13 +7,13 @@
 //! `pigeon_core::registration::retired`.
 //!
 //! A write compares and swaps the exact bytes that were read, so a lost race is
-//! [`ProfileError::PublicationChanged`] and nothing is written. The wipe runs
-//! at the step after an open's reads and refills
-//! (`Profile::settle_prekey_custody`): an id stamped at `s` leaves the sealed
-//! set and the list, in one transaction, at the first such step 30 days or more
-//! after `s`; an earlier clock, or one that gives no time, wipes nothing. A
-//! record that is not exactly what the SDK writes is
-//! [`ProfileError::StoredRecordMalformed`], never "no record".
+//! [`ProfileError::PublicationChanged`] and nothing is written. An id stamped
+//! at `s` leaves the sealed set and the list, in one transaction, at a wipe
+//! whose clock shows 30 days or more after `s`; an earlier clock, or one that
+//! gives no time, wipes nothing. Which time that clock shows is the rule of the
+//! caller (`prekeys::wipe`; ADR 0014 section 2.6.1). A record that is not
+//! exactly what the SDK writes is [`ProfileError::StoredRecordMalformed`],
+//! never "no record".
 
 use pigeon_core::registration::retired::{RetiredError, RetiredList};
 use pigeon_crypto::{clock::Clock, device::DeviceId, registration_id::RegistrationId};
@@ -100,25 +100,24 @@ impl StoredRetired {
 }
 
 /// The device a wipe works on: the keys and ids its sealed set is bound to.
-pub(super) struct WipedDevice<'a> {
+pub(in crate::profile) struct WipedDevice<'a> {
     /// The vault that holds the key the set is sealed under.
-    pub(super) vault: &'a Vault,
+    pub(in crate::profile) vault: &'a Vault,
     /// The registration id of the device.
-    pub(super) registration_id: RegistrationId,
+    pub(in crate::profile) registration_id: RegistrationId,
     /// The device id of the device.
-    pub(super) device_id: DeviceId,
+    pub(in crate::profile) device_id: DeviceId,
 }
 
 /// Wipes every retired one-time prekey whose 30 days have passed at `clock`:
 /// its private half leaves the sealed set and its id the list, in one
-/// transaction. Called by `Profile::settle_prekey_custody` after the open's
-/// reads and refills, when every held id was made a used id, so a wiped id is
-/// never drawn again; a clock with no time wipes nothing.
+/// transaction. The open made every held id a used id, so a wiped id is never
+/// drawn again; a clock with no time wipes nothing.
 ///
 /// # Errors
 /// A damaged list, `PublicationChanged`, or the sealed-set errors; nothing is
 /// wiped.
-pub(super) fn wipe_due(
+pub(in crate::profile) fn wipe_due(
     database: &Database,
     device: &WipedDevice<'_>,
     clock: &dyn Clock,
@@ -160,6 +159,29 @@ pub(super) fn wipe_due(
             stored.write_in(transaction, record.as_deref())
         })
         .map_err(publication_changed)
+}
+
+/// Stamps every key at stamp 0, one that waits for its publication, with `now` (Unix seconds): for
+/// a device that publishes nothing any more. A stamp that is there stays.
+///
+/// # Errors
+/// As [`wipe_due`]; nothing is stamped.
+pub(in crate::profile) fn stamp_unpublished(
+    database: &Database,
+    device: &WipedDevice<'_>,
+    now: u64,
+) -> Result<(), ProfileError> {
+    let stored = StoredRetired::read(database)?;
+    let held = device
+        .vault
+        .sealed_prekeys(database, device.registration_id, device.device_id)?
+        .map(|held| held.prekeys.one_time_prekey_ids())
+        .unwrap_or_default();
+    let stamped = stored.list.stamped(now, &held);
+    if stamped == stored.list {
+        return Ok(());
+    }
+    write_list(database, &stored, &stamped)
 }
 
 fn write_list(

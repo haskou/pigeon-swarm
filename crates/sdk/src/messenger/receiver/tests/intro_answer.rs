@@ -16,6 +16,7 @@ use pigeon_core::grants::gate::GrantRefusal as CoreGrantRefusal;
 use std::{
     cell::{Cell, RefCell},
     future::{Future, ready},
+    path::PathBuf,
     rc::Rc,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -223,17 +224,24 @@ fn public() -> NetworkId {
 
 /// A real profile of one device with its published records and the directory
 /// that serves what a node would about it.
-struct Peer {
+pub(super) struct Peer {
     directory: tempfile::TempDir,
     seed: Vec<u8>,
-    profile: Profile,
-    account: Account,
-    identity_doc: Vec<u8>,
-    device_list: Vec<u8>,
+    pub(super) profile: Profile,
+    pub(super) account: Account,
+    pub(super) identity_doc: Vec<u8>,
+    pub(super) device_list: Vec<u8>,
     served: DirectoryClient<MemoryDirectory>,
+    /// The ids of its one-time prekeys, in the order the directory hands them out.
+    pub(super) one_time_ids: Vec<u32>,
 }
 
-async fn peer(word: &str, device_id: u8) -> Peer {
+pub(super) async fn peer(word: &str, device_id: u8) -> Peer {
+    peer_in(word, device_id, &ProfileEnvironment::for_open()).await
+}
+
+/// As [`peer`], with the profile opened in `environment` (a test that moves its wall clock).
+pub(super) async fn peer_in(word: &str, device_id: u8, environment: &ProfileEnvironment) -> Peer {
     let seed = seed_of(word);
     let directory = tempfile::tempdir().unwrap();
     let profile = Profile::open_or_create_as_device_in(
@@ -241,7 +249,7 @@ async fn peer(word: &str, device_id: u8) -> Peer {
         PASSWORD.as_bytes(),
         &seed,
         SdkDeviceId::from_crypto(DeviceId::new(device_id).unwrap()),
-        &ProfileEnvironment::for_open(),
+        environment,
     )
     .unwrap();
     let account = profile.account(&seed).unwrap();
@@ -273,6 +281,7 @@ async fn peer(word: &str, device_id: u8) -> Peer {
         )
         .unwrap();
     let (identity_doc, device_list) = (records.identity_doc.clone(), records.device_list.clone());
+    let one_time_ids = batch.one_time_prekeys.iter().map(|key| key.id).collect();
     let permit = || crate::port::SendPermit::for_test();
     served
         .publish_record_proto(RecordKind::IdentityDoc, records.identity_doc, permit())
@@ -295,16 +304,105 @@ async fn peer(word: &str, device_id: u8) -> Peer {
         identity_doc,
         device_list,
         served,
+        one_time_ids,
     }
 }
 
 impl Peer {
-    fn id(&self) -> AccountId {
+    pub(super) fn id(&self) -> AccountId {
         self.account.account_id().unwrap()
     }
 
+    /// The application started again: the profile is dropped and opened from its file in
+    /// `environment`.
+    pub(super) fn reopened_in(self, environment: &ProfileEnvironment) -> Self {
+        drop(self.profile);
+        let profile = Profile::open_or_create_as_device_in(
+            &self.directory.path().join("profile.db"),
+            PASSWORD.as_bytes(),
+            &self.seed,
+            SdkDeviceId::from_crypto(self.account.device_id()),
+            environment,
+        )
+        .unwrap();
+        Self { profile, ..self }
+    }
+
+    /// The list of this peer's account that removes its device reaches its profile.
+    pub(super) fn remove_this_device(&self) {
+        self.profile
+            .observe_received_own_list(
+                &self.id(),
+                self.account.keys().unwrap(),
+                &removing_list(self),
+            )
+            .unwrap();
+        assert!(matches!(
+            self.profile.refuse_sending_when_removed(),
+            Err(SdkError::OwnDeviceRemoved)
+        ));
+    }
+
+    /// What brings the list that removes this device to its profile when it runs, through another
+    /// handle of the file opened in `environment`, and then does `after` with that handle.
+    pub(super) fn removal_by_another_handle(
+        &self,
+        environment: &ProfileEnvironment,
+        after: impl FnOnce(&Profile) + Send + 'static,
+    ) -> impl FnOnce() + Send + 'static {
+        let (id, list, seed) = (self.id(), removing_list(self), self.seed.clone());
+        let other = Profile::sharing_the_file(|| {
+            Profile::open_or_create_as_device_in(
+                &self.directory.path().join("profile.db"),
+                PASSWORD.as_bytes(),
+                &self.seed,
+                SdkDeviceId::from_crypto(self.account.device_id()),
+                environment,
+            )
+        })
+        .unwrap();
+        move || {
+            let account = other.account(&seed).unwrap();
+            other
+                .observe_received_own_list(&id, account.keys().unwrap(), &list)
+                .unwrap();
+            after(&other);
+        }
+    }
+
+    /// Every file of the profile, as a copy of its folder.
+    pub(super) fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let entries = std::fs::read_dir(self.directory.path()).unwrap();
+        let paths = entries.map(|entry| entry.unwrap().path());
+        paths
+            .map(|path| (path.clone(), std::fs::read(&path).unwrap()))
+            .collect()
+    }
+
+    /// The application started again in `environment` from `files`, an older copy of the profile.
+    pub(super) fn restored_in(
+        self,
+        files: &[(PathBuf, Vec<u8>)],
+        environment: &ProfileEnvironment,
+    ) -> Self {
+        // Closed before its files are replaced.
+        drop(self.profile);
+        for (path, bytes) in files {
+            pigeon_test_support::files::write(path, bytes).unwrap();
+        }
+        let profile = Profile::open_or_create_as_device_in(
+            &self.directory.path().join("profile.db"),
+            PASSWORD.as_bytes(),
+            &self.seed,
+            SdkDeviceId::from_crypto(self.account.device_id()),
+            environment,
+        )
+        .unwrap();
+        Self { profile, ..self }
+    }
+
     /// This peer's device as a contact sees it.
-    fn remote(&self) -> RemoteDevice {
+    pub(super) fn remote(&self) -> RemoteDevice {
         self.profile
             .published_records_crypto(&self.id())
             .unwrap()
@@ -331,6 +429,17 @@ impl Peer {
     /// `self` seals `text` for the device of `to` through the directory `to`
     /// serves, as a first message into the intro queue.
     async fn first_message_to(&self, to: &mut Self, text: &[u8]) -> Vec<u8> {
+        self.first_message_for(to, text, SdkSizeClass::IntroQueue)
+            .await
+    }
+
+    /// As [`Peer::first_message_to`], sealed for the queue that `class` names.
+    pub(super) async fn first_message_for(
+        &self,
+        to: &mut Self,
+        text: &[u8],
+        class: SdkSizeClass,
+    ) -> Vec<u8> {
         let handle = self.profile.device_account().unwrap();
         let (peer, device_id) = (to.id(), to.account.device_id());
         self.profile
@@ -342,7 +451,7 @@ impl Peer {
                 text,
                 crate::test_network::SENT_MS,
                 &SdkNetworkId::from_proto(public()),
-                SdkSizeClass::IntroQueue,
+                class,
                 clock(),
                 None,
             )

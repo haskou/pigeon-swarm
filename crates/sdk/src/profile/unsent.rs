@@ -4,17 +4,16 @@
 //! node, seals nothing and signs nothing.
 
 use pigeon_core::history::row_id::RowId;
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_store::{
     contacts, correspondents,
-    error::{OutboxError, StoreError},
-    outbox::{self, NewUnsentText, UnsentAccounts, UnsentOfAccount},
+    outbox::{self, NewUnsentText, UnsentAccounts, UnsentOfAccount, UnsentText},
 };
 
-use super::Profile;
+use super::{Profile, sessions::device_send::outbox_refusal};
 use crate::{
     NetworkId,
-    error::{NotKept, SdkError, UnsentRefused},
+    error::{NotKept, SdkError},
 };
 
 impl Profile {
@@ -57,7 +56,7 @@ impl Profile {
                 return Err(SdkError::OwnDeviceRemoved);
             }
             outbox::store_unsent_in(transaction, &settings, account, &new, replaces)
-                .map_err(unsent_refusal)
+                .map_err(outbox_refusal)
         })?;
         Ok(new.id)
     }
@@ -68,7 +67,7 @@ impl Profile {
     /// [`SdkError::UnsentRefused`] when there is none; [`SdkError::Store`] for the rest.
     pub(crate) fn delete_unsent(&self, row: &RowId) -> Result<(), SdkError> {
         self.transact(|transaction| {
-            outbox::delete_unsent_in(transaction, row).map_err(unsent_refusal)
+            outbox::delete_unsent_in(transaction, row).map_err(outbox_refusal)
         })
     }
 
@@ -80,25 +79,25 @@ impl Profile {
         Ok(outbox::unsent_of_account(&self.database, account)?)
     }
 
+    /// The unsent text of `row`, to send to the account whose bytes are `claim`: the claim of the
+    /// target, which the send proves later. Nothing is written.
+    ///
+    /// # Errors
+    /// [`SdkError::UnsentRefused`] when there is none and for one of another account;
+    /// [`SdkError::Store`] for the rest, a row that does not read back among them.
+    pub(crate) fn unsent_to_send(
+        &self,
+        claim: &[u8; ACCOUNT_ID_LEN],
+        row: &RowId,
+    ) -> Result<UnsentText, SdkError> {
+        outbox::unsent_of_claim(&self.database, claim, row).map_err(outbox_refusal)
+    }
+
     /// The accounts that have an unsent text. No text is read and nothing is written.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the database fails.
     pub(crate) fn accounts_with_unsent(&self) -> Result<UnsentAccounts, SdkError> {
         Ok(outbox::accounts_with_unsent(&self.database)?)
-    }
-}
-
-/// The error of a call that names an unsent text: its refusals and a full outbox as their own
-/// variants, the rest as it is.
-fn unsent_refusal(error: StoreError) -> SdkError {
-    match error {
-        StoreError::Outbox(OutboxError::UnsentNotThere) => UnsentRefused::NotThere.into(),
-        StoreError::Outbox(OutboxError::UnsentOfAnotherAccount) => {
-            UnsentRefused::OtherAccount.into()
-        }
-        StoreError::Outbox(OutboxError::UnsentAlreadySent) => UnsentRefused::AlreadyStored.into(),
-        StoreError::Outbox(OutboxError::OutboxFull(which)) => SdkError::OutboxFull(which.into()),
-        other => other.into(),
     }
 }

@@ -12,8 +12,10 @@
 //! - the set of fetched devices lives in memory: a second open asks again;
 //! - the exposure that stays, bounded (ADR 0014 section 2.9): a stale node, and a
 //!   list that a recovery signed over a stale node;
-//! - what the first send records as fetched (`mint_paths.rs`) and who a received
-//!   message is from after an open (`receive_standing.rs`).
+//! - what the first send records as fetched (`mint_paths.rs`), who a received
+//!   message is from after an open (`receive_standing.rs`), the fetch that names
+//!   it (`receive_fetch.rs`) and the wait while no node answers that fetch
+//!   (`receive_hold.rs`).
 
 use std::{fs, path::PathBuf};
 
@@ -34,6 +36,7 @@ use crate::scripted::device_list_fetches;
 
 mod mint_paths;
 mod receive_fetch;
+mod receive_hold;
 mod receive_standing;
 mod stale_node_send;
 

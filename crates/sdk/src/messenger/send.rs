@@ -35,6 +35,10 @@
 //! transaction that reads the mark of an identity change again on the contact just stored, and it
 //! stays on every error after it: the refusal of the first copy and the failure of every device.
 //!
+//! An unsent text ([`Messenger::send_unsent`]) is read before the first wait, and the transaction
+//! that writes the history row ends it. One that is gone by then ends the whole send: no copy
+//! exists, and no device after it is routed.
+//!
 //! A text for an accepted correspondent that cannot be sealed yet, because no node gave the list
 //! or the bundle or a session cannot be confirmed, is kept as one pending row per device and
 //! reported as [`Delivery::Queued`]; the drain seals it once the keys arrive (the `pending`
@@ -62,9 +66,16 @@ mod withheld;
 
 use std::sync::Arc;
 
-use pigeon_core::outbox::{MessageId as CoreMessageId, state::Admission};
+use pigeon_core::{
+    history::row_id::RowId,
+    outbox::{MessageId as CoreMessageId, state::Admission},
+};
 use pigeon_crypto::{account::AccountId, device::DeviceId};
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::{
+    error::{OutboxError, StoreError},
+    outbox::StateBaseKey,
+};
 
 use self::accepted::Delivered;
 pub use self::accepted::{AcceptReport, ReplyNotMade};
@@ -101,12 +112,15 @@ enum Content<'a> {
     /// text and no history row.
     GrantOnly,
     /// The one new seal of a copy a node took and nothing acknowledged: it keeps the id, takes
-    /// the text from the history row `history_index` and the time `sent_ms` of that row.
+    /// the text from the history row `history_index` and the time `sent_ms` of that row. `silent`
+    /// is the session state of the first seal, which this one never goes on; `None` for a copy
+    /// that is still queued.
     Reseal {
         text: &'a [u8],
         id: CoreMessageId,
         history_index: u64,
         sent_ms: u64,
+        silent: Option<StateBaseKey>,
     },
     /// The one seal of a text kept until its keys arrived: it keeps the id of the kept text and
     /// takes the text from its history row `history_index`, written at `sent_ms`; the queued
@@ -143,6 +157,13 @@ impl Content<'_> {
     }
 }
 
+/// The text a send is asked to carry.
+struct Outgoing<'a> {
+    text: &'a [u8],
+    /// The unsent text it was read from, which the write of its history row ends.
+    unsent: Option<RowId>,
+}
+
 /// One device of the recipient and what is sent to it.
 struct Target<'a> {
     peer: &'a AccountId,
@@ -163,6 +184,14 @@ impl Target<'_> {
         }
     }
 
+    /// The unsent text this send ends, whose place in the outbox its first copy takes.
+    fn unsent(&self) -> Option<&RowId> {
+        match &self.content {
+            Content::Text { row, .. } => row.unsent(),
+            Content::GrantOnly | Content::Reseal { .. } | Content::Kept { .. } => None,
+        }
+    }
+
     /// A new copy of this target for `route`: with a fresh id for a send, with the id of the copy
     /// it seals again for a re-seal.
     fn copy(&self, route: CopyRoute) -> QueueCopy {
@@ -173,8 +202,9 @@ impl Target<'_> {
                 id,
                 history_index,
                 sent_ms,
+                silent,
                 ..
-            } => QueueCopy::resealed(*id, route, *history_index, *sent_ms),
+            } => QueueCopy::resealed(*id, route, *history_index, *sent_ms, *silent),
             Content::Kept {
                 id,
                 history_index,
@@ -235,7 +265,45 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         text: &[u8],
     ) -> Result<SendReport, SdkError> {
         let target = target.messaging_target();
-        self.deliver(inbox, &target, network.as_proto(), Some(text))
+        let outgoing = Outgoing { text, unsent: None };
+        self.deliver(inbox, &target, network.as_proto(), Some(outgoing))
+            .await?
+            .into_send()
+    }
+
+    /// Sends the unsent text `row` (ADR 0021 section 2.6.2, "Unsent") to the account `target`
+    /// names: [`Messenger::send`] with its text, in the network it was stored for, under the id it
+    /// has. The message has the time of this call, not the time the text was stored at.
+    ///
+    /// The transaction that writes the history row of the message ends the unsent text, so the text
+    /// is in one of the two places and never in both, and an unsent text that is still there proves
+    /// that nothing of its message left. When the text was deleted or replaced while the send ran,
+    /// the send ends with [`SdkError::UnsentRefused`] and nothing of it leaves.
+    ///
+    /// # Errors
+    /// [`SdkError::UnsentRefused`], before any node is asked and before any wait, when there is no
+    /// unsent text of `row` (a message that was sent has none) and when it belongs to another
+    /// account; [`SdkError::Store`] with `RecordMalformed` for one that does not read back; else as
+    /// [`Messenger::send`]. After every error the unsent text is there as it was, unless something
+    /// else deleted it.
+    pub async fn send_unsent<T: AsMessagingTarget + ?Sized>(
+        &self,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
+        target: &T,
+        row: HistoryRowId,
+    ) -> Result<SendReport, SdkError> {
+        let target = target.messaging_target();
+        let unsent = self
+            .profile
+            .unsent_to_send(target.card().account_bytes(), &row.to_core())?;
+        let network = NetworkId::new(unsent.network().to_vec())
+            .map_err(|_| StoreError::from(OutboxError::RecordMalformed))?;
+        let text = unsent.into_text();
+        let outgoing = Outgoing {
+            text: text.as_slice(),
+            unsent: Some(row.to_core()),
+        };
+        self.deliver(inbox, &target, &network, Some(outgoing))
             .await?
             .into_send()
     }
@@ -314,7 +382,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .map(SdkAccountId::from_crypto)
     }
 
-    /// The send of `text`, or of the grant-only answer when it is `None`, to every active device.
+    /// The send of `outgoing`, or of the grant-only answer when it is `None`, to every active device.
     ///
     /// # Errors
     /// Whatever refuses before the account is accepted: the request is as it was. After that
@@ -324,7 +392,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         target: &MessagingTarget,
         network: &NetworkId,
-        text: Option<&[u8]>,
+        outgoing: Option<Outgoing<'_>>,
     ) -> Result<Delivered, SdkError> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
@@ -339,12 +407,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // A text that cannot be stored is refused before any node is asked or anything is sealed,
         // and so is a message request whose texts do not fit; the claim is the account the send
         // proves (resolution refuses another one).
-        self.profile
-            .check_history_room(card.account_bytes(), text.map(<[u8]>::len))?;
-        let content = match text {
-            Some(text) => Content::Text {
+        self.profile.check_history_room(
+            card.account_bytes(),
+            outgoing.as_ref().map(|outgoing| outgoing.text.len()),
+        )?;
+        let content = match outgoing {
+            Some(Outgoing { text, unsent }) => Content::Text {
                 text,
-                row: self.profile.sent_row_now(),
+                row: match unsent {
+                    Some(id) => self.profile.sent_row_of_unsent(id),
+                    None => self.profile.sent_row_now(),
+                },
             },
             None => Content::GrantOnly,
         };
@@ -433,6 +506,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 continue;
             }
             let routed = self.route_in_order(inbox, directory, nodes, &target).await;
+            // The unsent text of the send was deleted or replaced meanwhile. The first copy that
+            // commits ends it, so no copy exists: the whole send ends here, whatever failed before.
+            if let Delivery::Failed(SdkError::UnsentRefused(gone)) = routed.delivery {
+                return Err(gone.into());
+            }
             // The row is written with the first copy that commits, so a refusal of it leaves
             // nothing of the send and is the error of the send. A later copy is refused when a
             // delete of the conversation replaced the row the send holds: the copies already

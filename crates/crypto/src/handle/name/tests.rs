@@ -211,6 +211,13 @@ fn a_reserved_name_is_refused_also_when_typed_in_capitals() {
 }
 
 #[test]
+fn a_reserved_list_gives_its_names_in_the_order_of_the_config() {
+    let reserved = ReservedNames::new(["root", "admin", "a.team"]).expect("valid list");
+    let names: Vec<&str> = reserved.names().collect();
+    assert_eq!(names, ["root", "admin", "a.team"]);
+}
+
+#[test]
 fn an_empty_reserved_list_reserves_nothing() {
     let none = ReservedNames::new(Vec::<String>::new()).expect("empty list");
     let admin = HandleName::normalize("admin").expect("valid form");

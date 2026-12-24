@@ -312,10 +312,9 @@ impl Handle {
     /// a copy of a text that was shown builds no request again. The acknowledgements still owed
     /// for the account are settled, so accepting the same account later acknowledges no text that
     /// was deleted. The account can write again: a first message on a new session may make a new
-    /// request. A later message of the session this call removed depends on that session: a
-    /// ratchet message finds no session and is refused with nothing stored, a text on a session of
-    /// a one-time prekey fails on the spent prekey, and a text on a last-resort session whose
-    /// sender has had no reply starts the session again and makes a new request. The deletion is
+    /// request. A later message of this account on the old session does not open here. Its sender
+    /// seals the text again on a new session after the re-seal wait, and it then appears as a
+    /// message request, unless this device refuses strangers. The deletion is
     /// not synchronised to the other devices of the user, which keep their own copy of the request
     /// until they delete it too.
     ///

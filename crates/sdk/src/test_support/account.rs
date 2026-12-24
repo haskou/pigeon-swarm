@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The account of the unit tests that need real records: the keys of the shared test seed and the
+//! The account of the unit tests that need real records: the keys of a shared test seed and the
 //! records they sign, as `RecordSigner` signs them (`XEdDSA` and ML-DSA-87). A [`TestAccount`] holds no
 //! profile; the methods that keep records take the profile of the test.
 
@@ -22,7 +22,7 @@ use crate::{identity, profile::Profile};
 /// The network the identity document of a [`TestAccount`] lists.
 pub(crate) const NETWORK: &[u8] = b"public";
 
-/// The keys of test account A of the shared mothers of `pigeon-crypto`, and its signed identity
+/// The keys of a test account of the shared mothers of `pigeon-crypto`, and its signed identity
 /// document.
 pub(crate) struct TestAccount {
     identity: IdentityPrivateKey,
@@ -35,8 +35,12 @@ pub(crate) struct TestAccount {
 impl TestAccount {
     /// The account of the seed `provisioning_a`, with its identity document at version 1.
     pub(crate) fn provisioning_a() -> Self {
-        let seed =
-            seed::from_provisioning(mothers::provisioning_a()).expect("the seed is canonical");
+        Self::of(mothers::provisioning_a())
+    }
+
+    /// The account of the seed `provisioning`, with its identity document at version 1.
+    pub(crate) fn of(provisioning: &[u8; 64]) -> Self {
+        let seed = seed::from_provisioning(provisioning).expect("the seed is canonical");
         let (identity, identity_pq) = (
             seed.identity().expect("the identity key"),
             seed.identity_pq().expect("the post-quantum identity key"),

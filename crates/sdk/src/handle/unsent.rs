@@ -5,8 +5,8 @@
 //! A store and a deletion are no [`Command`]s: they do not wait behind the queue or behind the
 //! command that runs. They have a channel of their own, of one place, and the owner thread answers
 //! each with no await while it drives a command, between two commands, and after the last one: a
-//! request that is in the channel when the handle ends is served before the profile closes. The two
-//! reads are ordinary commands.
+//! request that is in the channel when the handle ends is served before the profile closes. The
+//! send of an unsent text and the two reads are ordinary commands.
 
 use std::future::Future;
 
@@ -15,12 +15,18 @@ use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 use super::{
-    Handle, HandleError, OutgoingText,
+    Handle, HandleError, OutgoingText, ReceiverId,
     call::Call,
     command::{Command, Reply},
     wire::{Slot, commands},
 };
-use crate::{NetworkId, identifiers::AccountId, messenger::HistoryRowId, profile::Profile};
+use crate::{
+    NetworkId,
+    identifiers::AccountId,
+    messaging_target::AsMessagingTarget,
+    messenger::{HistoryRowId, SendReport},
+    profile::Profile,
+};
 
 /// The requests the channel holds: one, for a front end stores one text at a time.
 const WAITING_REQUESTS: usize = 1;
@@ -305,6 +311,36 @@ impl Handle {
             reply,
         };
         Call::queue(&self.unsent, request, answer, None)
+    }
+
+    /// Sends the unsent text of `row` to the account of `target` from the mailbox `receiver`
+    /// names: [`Messenger::send_unsent`]. It is [`Handle::send`] with the text, the network and the
+    /// row of the unsent text, and it waits behind the commands as that one does. The time of the
+    /// message is the time of the send.
+    ///
+    /// The unsent text ends in the step that stores its message. So after any answer, and after
+    /// none, [`Handle::unsent_texts`] says where the text is: a row that is still there was not
+    /// sent, and one that is gone has its message in the history or was deleted.
+    ///
+    /// # Errors
+    /// The future gives [`HandleError::Sdk`] with
+    /// [`SdkError::UnsentRefused`](crate::error::SdkError::UnsentRefused) when there is no unsent
+    /// text of `row`, also when it is deleted while the send runs, and when it belongs to another
+    /// account: nothing was sent. Else as [`Handle::send`].
+    ///
+    /// [`Messenger::send_unsent`]: crate::Messenger::send_unsent
+    pub fn send_unsent<T: AsMessagingTarget + ?Sized>(
+        &self,
+        receiver: ReceiverId,
+        target: &T,
+        row: HistoryRowId,
+    ) -> impl Future<Output = Result<SendReport, HandleError>> + Send + use<T> {
+        self.call(|reply| Command::SendUnsent {
+            receiver: Slot::new(receiver),
+            target: Slot::new(target.messaging_target()),
+            row: Slot::new(row),
+            reply,
+        })
     }
 
     /// The unsent texts of `account`, in the order they were stored, and how many rows of it do not

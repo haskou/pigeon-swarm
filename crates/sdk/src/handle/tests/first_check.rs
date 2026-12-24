@@ -22,19 +22,21 @@ use pigeon_platform::{
 };
 
 use super::{
-    fixture::{network, roles, runtime, until, within},
+    contact_list::{added, of},
+    fixture::{card_of, network, roles, runtime, until, within},
     net::{Net, Script},
     recheck::{Removal, SCENE_PASSWORD, removal},
 };
 use crate::{
     AccountId, Messenger, NetworkId, Profile, ProfileEdit, Receiver, RecheckSettings,
-    error::SdkError,
+    error::{SdkError, UnsentRefused},
     handle::{Handle, HandleError, HandleLimits, OutgoingText},
+    messenger::HistoryRowId,
     new_device_draft::ProfileEnvironment,
     own_recheck::NetworkNodes,
     port::NodeConnector,
     profile::{own_observation::tests::NOW_SECONDS, username::UsernameOutcome},
-    test_profile_net::ADDRESS_TWO,
+    test_profile_net::{ADDRESS_TWO, Peer},
 };
 
 /// How finely the length of a wait is read.
@@ -192,6 +194,92 @@ async fn a_resend_waits_too() {
         ),
     )
     .await;
+}
+
+/// `sending` is refused for `why` with the clock not moved and no node asked.
+async fn is_refused_at_once<T>(
+    open: &Open,
+    sending: impl Future<Output = Result<T, SdkError>>,
+    why: UnsentRefused,
+) {
+    let asked = open.directory_connects();
+    let refused = timeout(&TokioTimer, Duration::from_millis(1), sending).await;
+    let refused = refused.expect("it waited for the clock").err();
+    assert_eq!(refused, Some(why.into()));
+    assert_eq!(open.directory_connects(), asked);
+}
+
+/// Bob as an accepted contact of the profile of `open`, and an unsent text for him.
+fn a_text_for_bob(open: &Open) -> (crate::ContactCard, HistoryRowId) {
+    let bob = added(&open.profile, pigeon_crypto::mothers::provisioning_b());
+    let account = of(&bob);
+    let row = open
+        .profile
+        .store_unsent(account.as_crypto(), &open.public, b"to bob", None);
+    let row = HistoryRowId::from_core(row.unwrap());
+    (card_of(account.as_crypto()), row)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stored_message_cannot_be_sent_again_by_its_unsent_row() {
+    let open = Open::new();
+    let (messenger, (card, row)) = (open.messenger(), a_text_for_bob(&open));
+    let roles = roles();
+    let mut inbox = messenger.publish_inbox(&open.public, &roles).await.unwrap();
+    // No node serves the list of Bob: the text is kept, and its history row is written.
+    let sent = messenger.send_unsent(&mut inbox, &card, row).await.unwrap();
+    assert_eq!(sent.history_row(), Some(row));
+    open.script.hold_directory();
+
+    beside_the_recheck(
+        &messenger,
+        is_refused_at_once(
+            &open,
+            messenger.send_unsent(&mut inbox, &card, row),
+            UnsentRefused::NotThere,
+        ),
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unsent_text_goes_to_its_own_account_only() {
+    let open = Open::new();
+    let (messenger, (_, row)) = (open.messenger(), a_text_for_bob(&open));
+    let carol = Peer::new(pigeon_crypto::mothers::provisioning_c());
+    let carol = card_of(&carol.account_id());
+    let mut inbox = open.inbox(&messenger).await;
+
+    beside_the_recheck(
+        &messenger,
+        is_refused_at_once(
+            &open,
+            messenger.send_unsent(&mut inbox, &carol, row),
+            UnsentRefused::OtherAccount,
+        ),
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_send_of_an_unsent_text_waits_too_and_a_removed_device_keeps_the_text() {
+    let open = Open::new();
+    open.removal.serve_on(&open.script);
+    let (messenger, (card, row)) = (open.messenger(), a_text_for_bob(&open));
+    let mut inbox = open.inbox(&messenger).await;
+
+    beside_the_recheck(
+        &messenger,
+        waits_and_is_refused(&open, messenger.send_unsent(&mut inbox, &card, row)),
+    )
+    .await;
+
+    let refused = messenger.send_unsent(&mut inbox, &card, row).await;
+    assert!(matches!(refused, Err(SdkError::OwnDeviceRemoved)));
+    let accounts = open.profile.accounts_with_unsent().unwrap().accounts;
+    let left = open.profile.unsent_texts(&accounts[0]).unwrap().texts;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id(), row.to_core());
 }
 
 #[tokio::test(start_paused = true)]

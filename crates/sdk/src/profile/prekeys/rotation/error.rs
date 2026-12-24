@@ -10,8 +10,8 @@ use crate::{
     profile::{ProfileError, StoredRecord},
 };
 
-/// Why the static prekey step of an open stopped (spec 3.2.1 rows P1 to P5).
-/// The receiver logs it and goes on; the next open tries again. A record
+/// Why a static prekey step stopped (spec 3.2.1 rows P1 to P4).
+/// The receiver logs it and goes on; the next step tries again. A record
 /// `prekeys.rotation.v1` that is not exactly what the step writes is
 /// [`ProfileError::StoredRecordMalformed`] (`RotationRecord`), carried by
 /// [`RotationError::Profile`].

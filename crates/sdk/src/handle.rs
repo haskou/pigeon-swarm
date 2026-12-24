@@ -134,6 +134,17 @@ pub use pigeon_proto::directory::{HandlePublishOutcome, HandleRefusedStep};
 /// The name of the owner thread: fixed, so no profile detail shows in a process listing.
 const OWNER_THREAD_NAME: &str = "pigeon-sdk-owner";
 
+/// The stack of the owner thread: 2.7 times the 1140 KiB that the deepest command, the first text to
+/// a contact, takes over a real connection in a build without optimisation.
+const OWNER_STACK_BYTES: usize = 3 * 1024 * 1024;
+
+/// The stack the owner thread starts with: the product's, and half of it (1536 KiB) in the tests of this
+/// crate, so a command that grows ends these tests while it still fits the product.
+#[cfg(not(test))]
+const STARTED_STACK_BYTES: usize = OWNER_STACK_BYTES;
+#[cfg(test)]
+const STARTED_STACK_BYTES: usize = 1_572_864;
+
 /// One profile, owned by a thread of its own, reached by commands. Cloning shares the thread.
 #[derive(Clone)]
 pub struct Handle {
@@ -257,6 +268,7 @@ impl Handle {
         };
         let owner = std::thread::Builder::new()
             .name(OWNER_THREAD_NAME.to_owned())
+            .stack_size(STARTED_STACK_BYTES)
             .spawn(move || owner::run(parts, open, runtime))
             .map_err(HandleError::Spawn)?;
         // The owner thread's `JoinHandle` moves to the reaper: every end of the thread, whoever
@@ -602,7 +614,8 @@ impl Handle {
         self.call(|reply| Command::CancelLinking { reply })
     }
 
-    /// Reads the own mailbox and intro queue once: [`Receiver::poll`].
+    /// Reads the own mailbox and intro queue once: [`Receiver::poll`]. A receiver whose directory
+    /// connection could not be dialled dials it first, at most once every 24 hours.
     ///
     /// [`Receiver::poll`]: crate::Receiver::poll
     pub fn poll(
@@ -629,6 +642,8 @@ impl Handle {
     }
 
     /// Polls every `interval` until a message opens or `timeout` passes: [`Receiver::receive`].
+    /// A receiver whose directory connection could not be dialled dials it first, at most once
+    /// every 24 hours and for at most `timeout`; the polls then have a `timeout` of their own.
     /// Dropping the future, or closing the handle, ends the wait at once; a message that was opened
     /// by then is not lost: the next call returns it, and a close hands it to the waiting call.
     ///

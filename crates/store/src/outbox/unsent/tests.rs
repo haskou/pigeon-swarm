@@ -127,7 +127,7 @@ const DAMAGES: [(&str, Damage); 10] = [
 ];
 
 #[test]
-fn a_damaged_row_between_two_sound_ones_is_counted_and_the_read_changes_nothing() {
+fn a_damaged_row_between_two_sound_ones_is_counted_and_refused_to_a_send_and_no_read_changes_it() {
     for (what, damage) in DAMAGES {
         let (_, database_key, _) = real_keys("unsent text test password");
         let directory = tempfile::tempdir().unwrap();
@@ -158,6 +158,14 @@ fn a_damaged_row_between_two_sound_ones_is_counted_and_the_read_changes_nothing(
             "{what}"
         );
         assert_eq!(read.unreadable, 1, "{what}");
+        let to_send = unsent_of_claim(&database, account().as_bytes(), &row(2));
+        assert!(
+            matches!(
+                to_send,
+                Err(StoreError::Outbox(OutboxError::RecordMalformed))
+            ),
+            "{what}: the send refuses it"
+        );
         let after = std::fs::read(&path).unwrap();
         assert!(after == before, "{what}: the file changed");
     }

@@ -10,9 +10,10 @@
 //!
 //! The rules of the prekey upkeep that follows are pure modules beside it:
 //! [`resign`] (the numbers of a re-sign and the signed counter), [`retired`]
-//! (the retired one-time keys), [`custody`] (the custody ledger),
-//! [`rotation_record`] (the record of the last static rotation) and [`window`]
-//! (the one test of a window of seconds).
+//! (the retired one-time keys), [`late_wipe`] (the latest wipe of a retired
+//! key), [`custody`] (the custody ledger), [`rotation_record`] (the record of
+//! the last static rotation) and [`window`] (the one test of a window of
+//! seconds).
 
 use pigeon_crypto::{
     clock::Clock,
@@ -34,6 +35,7 @@ use crate::{
 };
 
 pub mod custody;
+pub mod late_wipe;
 pub mod resign;
 pub mod retired;
 pub mod room;

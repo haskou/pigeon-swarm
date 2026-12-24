@@ -24,8 +24,9 @@ pub struct PublicationStatus {
     /// From this Unix second a publication at another node signs a fresh batch
     /// for it: 24 hours after the first refusal.
     pub may_move_after: Option<u64>,
-    /// When the private one-time keys of a replaced batch are next wiped (at
-    /// the first open at or after it); `None` when none waits for its 30 days.
+    /// From when the private one-time keys of a replaced batch are next wiped:
+    /// after it once every inbox was read to the end, or about 30 days later
+    /// whatever was read; `None` when none waits for its 30 days.
     pub next_wipe_at: Option<u64>,
     /// How many private one-time keys of replaced batches the profile still
     /// holds, those whose 30 days have not started included.

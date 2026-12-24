@@ -18,7 +18,7 @@ use pigeon_crypto::{
 };
 use pigeon_store::{
     database::Transaction,
-    error::{ContactError, StoreError},
+    error::{ContactError, OutboxError, StoreError},
     history,
     outbox::{self, PendingCopy},
 };
@@ -27,7 +27,7 @@ use super::{EnqueueError, SentRow, refusal_of};
 use crate::{
     error::{SdkError, StoreCause},
     profile::{
-        HistoryWriteError, Profile,
+        Profile,
         directory::{stored_contacts::ReadContact, trust::send_gate_in},
         transaction::SWAP_ROUNDS,
     },
@@ -70,8 +70,9 @@ impl Profile {
     /// [`SdkError::OwnDeviceRemoved`] when this device was removed from its account, also while
     /// the send was under way (nothing is written);
     /// [`SdkError::OutboxFull`] for a keep that passes a cap (nothing is written);
-    /// [`SdkError::HistoryWrite`] for a row that cannot be written; [`SdkError::Store`] for the
-    /// rest, and the contact that kept changing for [`SWAP_ROUNDS`] rounds.
+    /// [`SdkError::HistoryWrite`] for a row that cannot be written; [`SdkError::UnsentRefused`]
+    /// when the unsent text of the send is gone; [`SdkError::Store`] for the rest, and the contact
+    /// that kept changing for [`SWAP_ROUNDS`] rounds.
     pub(crate) fn keep_pending(
         &self,
         peer: &AccountId,
@@ -148,21 +149,12 @@ impl Profile {
                 .map(|(_, id, device)| (device.get(), *id))
                 .collect();
             let account = devices[0].account_id();
-            let (index, wrote) = match Self::row_of_keep(
-                transaction,
-                &history,
-                account,
-                keep.row,
-                keep.text,
-                &listed,
-            ) {
-                Ok(row) => row,
-                Err(EnqueueError::HistoryRow(error)) => {
-                    history_failed = Some(HistoryWriteError::from(error));
-                    return Err(error);
-                }
-                Err(EnqueueError::Store(error)) => return Err(error),
-            };
+            let (index, wrote) =
+                Self::row_of_keep(transaction, &history, account, keep.row, keep.text, &listed)
+                    .map_err(|error| {
+                        history_failed = error.history();
+                        error.into_store()
+                    })?;
             if wrote {
                 written = Some(index);
             }
@@ -205,6 +197,11 @@ impl Profile {
     /// still lists it at that index: a conversation delete that replaced the row removed the
     /// pointer with it, so the entry is refused (`HistoryDamaged`) and the copy is not queued,
     /// even when a new message took the index.
+    ///
+    /// The write of a new row ends the unsent text of the send first, so the text is in one place
+    /// at a time and its room is free for the copies counted after it. A text that is not there
+    /// any more was deleted or replaced while the send ran: the send is refused, and nothing of it
+    /// leaves.
     pub(super) fn row_of_keep(
         transaction: &Transaction<'_>,
         settings: &HistorySettings,
@@ -225,6 +222,12 @@ impl Profile {
             devices: row.devices(),
             copies: copies.to_vec(),
         };
+        if let Some(id) = row.unsent() {
+            outbox::end_unsent_in(transaction, account, id).map_err(|error| match error {
+                StoreError::Outbox(OutboxError::UnsentNotThere) => EnqueueError::UnsentNotThere,
+                other => EnqueueError::Store(other),
+            })?;
+        }
         let index =
             Self::write_sent_row(transaction, settings, account, row.time_ms(), text, &send)
                 .map_err(EnqueueError::HistoryRow)?;

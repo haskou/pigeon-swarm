@@ -557,7 +557,7 @@ fn queue_text_copy(
                     Ok(())
                 }
                 Err(EnqueueError::HistoryRow(_)) => Ok(()),
-                Err(EnqueueError::Store(error)) => Err(error),
+                Err(other) => Err(other.into_store()),
             }
         })
         .unwrap();
@@ -1108,7 +1108,8 @@ async fn a_full_queue_at_the_commit_rolls_the_seal_back_and_ends_the_copy_as_fai
 }
 
 #[tokio::test]
-async fn due_copies_above_the_queued_room_of_the_device_fail_at_once_and_none_fetches_a_bundle() {
+async fn due_copies_above_the_queued_room_of_the_device_fail_at_once_and_the_others_cost_one_bundle()
+ {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
@@ -1141,8 +1142,8 @@ async fn due_copies_above_the_queued_room_of_the_device_fail_at_once_and_none_fe
     assert_eq!(report.still_queued(), 1, "the address is stuck: one count");
     assert_eq!(
         run.bundle_fetches(),
-        bundles,
-        "each seal went on the stored session: no bundle was fetched"
+        bundles + 1,
+        "the first copy starts one state, which the fifteen after it use"
     );
 }
 
@@ -1321,6 +1322,7 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
 }
 
 mod inbox_first;
+mod new_state;
 mod queued_again;
 mod request_settle;
 mod sealed_state;

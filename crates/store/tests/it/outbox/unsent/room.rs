@@ -3,6 +3,7 @@
 //! alone they take at most half of each, and they never count per device or in the
 //! acknowledgement share.
 
+use pigeon_core::history::row_id::RowId;
 use pigeon_core::outbox::MAX_QUEUED_VALUE_BYTES;
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
 use pigeon_core::outbox::state::Admission;
@@ -10,7 +11,7 @@ use pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 use pigeon_store::database::Database;
 use pigeon_store::error::{OutboxError, StoreError};
-use pigeon_store::outbox::{check_room, reseal_in};
+use pigeon_store::outbox::{check_room, check_room_but, reseal_in};
 
 use super::super::support::{
     NOW, SEED_A, SEED_B, SEED_C, account, address, awaiting_first, copy, copy_of_len, enqueue,
@@ -161,6 +162,31 @@ fn queued_pending_and_unsent_rows_share_the_count_caps() {
         enqueue(database, &small(), &of_c, &copy(id(5, 0), NOW)),
         full(CapKind::Total)
     );
+}
+
+#[test]
+fn the_unsent_text_that_is_sent_holds_no_place_in_the_check_before_its_send() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let device = address(SEED_A, 1, key());
+    fill(database, &small(), SEED_A, 16);
+    for low in 0..16 {
+        enqueue(database, &small(), &device, &copy(id(1, low), NOW)).unwrap();
+    }
+    let other_device = address(SEED_A, 2, key());
+    let check = |sent: Option<&RowId>| {
+        let admission = Admission::Message;
+        check_room_but(database, &small(), &other_device, admission, sent)
+    };
+
+    assert_eq!(check(None), full(CapKind::Account));
+    assert_eq!(check(Some(&row(9, 9))), full(CapKind::Account));
+    check(Some(&row(SEED_A[0], 3))).unwrap();
+
+    // The place it leaves is one, not more.
+    super::delete(database, row(SEED_A[0], 4)).unwrap();
+    enqueue(database, &small(), &device, &copy(id(1, 16), NOW)).unwrap();
+    enqueue(database, &small(), &device, &copy(id(1, 17), NOW)).unwrap_err();
 }
 
 #[test]

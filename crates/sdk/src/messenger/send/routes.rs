@@ -171,7 +171,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         self.end_withheld_controls(inbox, &device, target.network, mailboxes)?;
         // Before the seal: a refusal by a cap spends no ratchet step, bundle fetch or network work.
         self.profile
-            .check_outbox_room(&device, target.admission())?;
+            .check_outbox_room_but(&device, target.admission(), target.unsent())?;
         let address = SessionRecordAddress::of(&device)?;
         if let Some(ahead) = self.profile.queue_head(&address, mailboxes)? {
             return self

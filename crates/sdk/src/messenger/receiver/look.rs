@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a read of the own mailbox proves about an acknowledgement that may wait there (ADR 0021
-//! section 2.6.2, "The inbox comes first"): the look that a drain makes, and the record of the
-//! reads of [`Receiver::poll`]. The rule is `pigeon_core::outbox::inbox_read`.
+//! What a read of a source proves about what may wait there: an acknowledgement in the own mailbox
+//! (ADR 0021 section 2.6.2, "The inbox comes first"), with the look that a drain makes and the
+//! record of the reads of [`Receiver::poll`], and a first message in either queue (ADR 0014
+//! section 2.6.1). The rule is `pigeon_core::outbox::inbox_read`.
 
 use pigeon_core::{
     outbox::inbox_read::{MailboxRead, OwnMailboxes},
     payload::BlobSource,
+    time::seconds_of,
 };
 
-use super::{Receiver, open::Answer};
+use super::{Read, Receiver, open::Answer};
 use crate::{
     error::SdkError,
     port::{IntroNode, OwnMailboxNode},
@@ -26,7 +28,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         &mut self,
     ) -> Result<OwnMailboxes, SdkError> {
         let (looked, read) = match self.read(BlobSource::Mailbox).await {
-            Ok(answer) => (Some(self.record_own_read(&answer)), Ok(None)),
+            Ok(answer) => (Some(self.record_own_read(&answer)), Ok(Read::Nothing(None))),
             Err(error) => (None, Err(error)),
         };
         self.settle(BlobSource::Mailbox, read)?;
@@ -41,16 +43,32 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// What `answer`, an answer of the own mailbox, shows now, recorded in the profile for the
     /// drains of the other networks.
     pub(super) fn record_own_read(&self, answer: &Answer) -> MailboxRead {
-        let read = MailboxRead {
+        let empty_since = self.to_empty_since(BlobSource::Mailbox, answer);
+        self.profile
+            .record_own_mailbox_read(self.mailbox.network(), empty_since.map(seconds_of));
+        self.what_it_shows(BlobSource::Mailbox, answer)
+    }
+
+    /// When the read of `source` that gave `answer` began (unix milliseconds), if it left nothing
+    /// at the node that this receiver has still to handle.
+    pub(super) fn to_empty_since(&self, source: BlobSource, answer: &Answer) -> Option<u64> {
+        answer
+            .began
+            .filter(|_| self.what_it_shows(source, answer).is_to_empty())
+    }
+
+    /// What `answer` of `source` shows, by the blobs this receiver has handled of that source.
+    fn what_it_shows(&self, source: BlobSource, answer: &Answer) -> MailboxRead {
+        let cursor = match source {
+            BlobSource::Mailbox => &self.mailbox_cursor,
+            BlobSource::IntroQueue => &self.intro_cursor,
+        };
+        MailboxRead {
             full: answer.full,
             all_handled: answer
                 .served
                 .iter()
-                .all(|entry| self.mailbox_cursor.is_handled(&entry.digest)),
-        };
-        let empty_since = answer.began.filter(|_| read.is_to_empty());
-        self.profile
-            .record_own_mailbox_read(self.mailbox.network(), empty_since);
-        read
+                .all(|entry| cursor.is_handled(&entry.digest)),
+        }
     }
 }

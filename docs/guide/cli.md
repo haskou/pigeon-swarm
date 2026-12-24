@@ -1079,11 +1079,12 @@ password is wrong:
   one-time prekeys for that node (the bundle is sent as it was signed) and
   publishes it. The private keys of a batch that a fresh one replaced are kept
   30 days after the fresh batch is published, so a first message that used one
-  of them can still be read, and are wiped at the first opening of the profile
-  after that; a key once wiped is never published again. After such a
-  publication `--resume` prints, on standard error, `the keys are published at
-  <node>; the private keys of the batch they replace are kept until <time>
-  (Unix seconds) and wiped at the first open after that`.
+  of them can still be read, and are wiped after that, once every inbox of the
+  profile was read to the end, or about 30 days later whatever was read; a key
+  once wiped is never published again. After such a publication `--resume`
+  prints, on standard error, `the keys are published at <node>; the private keys
+  of the batch they replace are kept until <time> (Unix seconds) and wiped after
+  that, once the waiting messages were read, or about 30 days later`.
 
 ### A publication stuck beyond the re-sign window
 
@@ -1305,13 +1306,19 @@ session does not open, and nothing is written for it. When a list fetch of this
 run confirmed the sender, the line is `sender: account <hex> device <id>`, with
 the account as lowercase hexadecimal. A run confirms the senders whose device
 list it fetched: the list of the account of `--expect-sender`, and the list of
-each accepted contact whose message the run opens, fetched once per contact in
-the run on the node that holds your bundle and intro queue (class N, the second
+each accepted contact whose message the run opens, fetched on the node that holds your bundle and intro queue (class N, the second
 `--node`). Each run of `receive` opens the profile again and keeps nothing from
 an earlier run, so a sender is confirmed only by a list
-fetched in this run: a contact whose list cannot be fetched and a device that the
-fetched list does not name stay unconfirmed, and so does a message request,
-whatever this run fetched.
+fetched in this run: a contact for whom the node has no usable list stays
+unconfirmed, and so does a message request, whatever this run fetched. A message of a
+device that the fetched list no longer names is refused.
+
+While the node does not answer the fetch of that list, the message is not opened: it
+waits at the node, the run asks for the list again every 15 to 30 seconds, and the
+message is written with its sender once the list arrives. A run that reaches its
+`--timeout-secs` first fails with the error of the fetch, and the next run of `receive`
+reads the message again: nothing is lost. In a run that waits longer than 10 minutes
+the message is then written with no sender.
 
 When that account removed or added devices that you have not seen yet, one more line for
 each kind on standard error says how many, for example `contact-device notice: account
@@ -1325,7 +1332,8 @@ claims.
 
 A message whose sender no list fetch of this run confirmed is still written to
 standard output as above, after the line `sender not confirmed: no device list of
-the sender was fetched in this run` on standard error. After a restore the
+the sender was fetched in this run` on standard error. It is not kept in the history
+and its sender is never told that it arrived, so the sender may send it once more. After a restore the
 sending device can be one the contact revoked, so treat such a message as coming
 from an unknown sender. With `--expect-sender` it fails instead.
 
@@ -1517,8 +1525,11 @@ numbers from the rows alone.
 
 A copy that a node took and no device acknowledged in time is sealed again once,
 or ends as failed, only after your own mailbox was read to empty, because the
-acknowledgement may wait there. A copy that was sealed again and that no node
-took yet is also sent only after such a read. `resend` looks into that mailbox
+acknowledgement may wait there. The new copy never goes on the session of the first
+one: while that session is still the current one, it starts a new session, so it also
+reaches a person who deleted the contact or the message request. A queued copy that
+`resend` tries again keeps its session and its bytes. A copy that was sealed again and
+that no node took yet is also sent only after such a read. `resend` looks into that mailbox
 but opens nothing in it, so no message is lost. While something in it is unread,
 or the mailbox node does not answer, the copy stays as it is:
 `waiting_for_inbox` in the log counts these copies, and standard error has the

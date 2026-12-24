@@ -19,6 +19,7 @@ mod contacts;
 mod conversations;
 mod deletion;
 mod delivery;
+mod directory_dial;
 mod first_check;
 pub(super) mod fixture;
 mod full_handle;

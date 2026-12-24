@@ -17,7 +17,7 @@
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
-use pigeon_core::payload::BlobSource;
+use pigeon_core::{payload::BlobSource, schedule::period_elapsed, time::seconds_of};
 use pigeon_crypto::clock::Clock;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_store::{own_mailboxes::OwnMailbox, received_grants::ReceivedGrant};
@@ -42,6 +42,7 @@ mod confirm;
 mod cursor;
 mod handler;
 mod handout;
+mod hold;
 mod look;
 mod notice;
 mod open;
@@ -60,6 +61,29 @@ pub(crate) use self::handout::Handout;
 /// 10, row "Receive poll interval floor: 500 ms"): a zero or tiny interval makes back-to-back
 /// fetches that load the node, so no caller can lower it and no configuration file holds it.
 pub const MIN_RECEIVE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// How often a receiver that stays open runs the prekey step and tries to dial a missing directory
+/// connection (ADR 0014 section 2.6.1).
+const DAILY: Duration = Duration::from_hours(24);
+
+/// The wall clock of `profile` in Unix seconds, 0 for one that gives no time, so what a receiver
+/// does once a day is then done once.
+fn seconds_on(profile: &Profile) -> u64 {
+    profile.read_begins_at().map_or(0, seconds_of)
+}
+
+/// Refuses an `interval` below [`MIN_RECEIVE_POLL_INTERVAL`], before any node is asked.
+///
+/// # Errors
+/// [`SdkError::PollIntervalBelowFloor`].
+pub(crate) fn check_poll_interval(interval: Duration) -> Result<(), SdkError> {
+    if interval < MIN_RECEIVE_POLL_INTERVAL {
+        return Err(SdkError::PollIntervalBelowFloor {
+            minimum: MIN_RECEIVE_POLL_INTERVAL,
+        });
+    }
+    Ok(())
+}
 
 /// Reads the mailbox that [`Messenger::publish_inbox`](super::Messenger::publish_inbox)
 /// opened and the intro queue of the same device.
@@ -82,8 +106,14 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// `device_send/grant_confirm.rs`), answering an intro (`IntroAnswerer`)
     /// and keeping the prekeys (`PrekeyUpkeep`). `None` when the node could not
     /// be dialled, and then every such grant is dropped and nothing is
-    /// answered or kept.
+    /// answered or kept until a later dial works
+    /// (`Messenger::dial_missing_directory`).
     directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+    /// The address of the intro node, the only one a missing directory connection is dialled at.
+    named_node: String,
+    /// When the directory connection was dialled last (unix seconds on the wall clock of the
+    /// profile).
+    directory_dialled_at: u64,
     mailbox: OwnMailbox,
     /// The linking state of the device, asked first about every blob.
     linking: OwnLinking,
@@ -104,8 +134,12 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// a source that fails does not hide the other one, and the failure stays
     /// visible here ([`Receiver::last_mailbox_error`]).
     last_errors: LastErrors,
-    /// The prekey step ran (`prekeys`): it runs once per receiver.
-    prekeys_kept: bool,
+    /// The error of the last fetch of a contact's list that a message waits for (`hold`): `None`
+    /// when it was cut before an answer.
+    list_error: Option<TransportError>,
+    /// When the prekey step ran last (`prekeys`; unix seconds on the wall clock of the profile):
+    /// it runs once a day. The wipes of the retired prekeys have their own times, in the profile.
+    prekeys_kept_at: Option<u64>,
     /// Every owed acknowledgement was tried since this receiver was made, or since a settle that
     /// did not end (`ack`).
     owed_settled: bool,
@@ -137,6 +171,8 @@ pub(super) struct ReceiverParts<'profile, N, I> {
     pub(super) intro_node: I,
     pub(super) mailbox: OwnMailbox,
     pub(super) directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+    /// The address of the intro node.
+    pub(super) named_node: String,
     pub(super) pacing: Arc<OutboxPacing>,
     /// The class U node when the roles are split, else `None`.
     pub(super) class_u_node: Option<String>,
@@ -187,25 +223,31 @@ fn linking_event(outcome: &InboxOutcome) -> Option<ReplyEvent> {
 /// How one source read ended, once a transport failure is kept apart.
 enum Read {
     Blob(Opened),
-    Nothing,
+    /// No blob to hand out. The time (unix milliseconds) is when a read to the end began: the
+    /// answer was not full, and every blob in it was opened or refused for good.
+    Nothing(Option<u64>),
     Failed(TransportError),
+}
+
+/// The normal handler of a receiver beside its `directory` connection. The inbox refuses a message
+/// for a fetch of its contact's list only for a connection that makes that fetch.
+fn handler_beside<'profile>(
+    directory: Option<&mut Box<dyn ReceiverDirectory + 'profile>>,
+    profile: &'profile Profile,
+    clock: &Arc<dyn Clock>,
+) -> Box<dyn Opens + 'profile> {
+    let mut inbox = profile.inbox(Arc::clone(clock));
+    if directory.is_some_and(|directory| directory.contacts().is_some()) {
+        inbox = inbox.asking_for_contact_lists();
+    }
+    Box::new(ProfileOpens::new(inbox))
 }
 
 impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The receiver over `parts`: its inbox opens the blobs and its one linking
     /// state is asked first.
     pub(super) fn over(mut parts: ReceiverParts<'profile, N, I>) -> Self {
-        // The inbox refuses a message for a fetch of its contact's list only for a receiver
-        // whose directory connection makes that fetch.
-        let fetches_contact_lists = parts
-            .directory
-            .as_mut()
-            .is_some_and(|directory| directory.contacts().is_some());
-        let mut inbox = parts.profile.inbox(Arc::clone(&parts.clock));
-        if fetches_contact_lists {
-            inbox = inbox.asking_for_contact_lists();
-        }
-        let opens = Box::new(ProfileOpens::new(inbox));
+        let opens = handler_beside(parts.directory.as_mut(), parts.profile, &parts.clock);
         let linking = parts.profile.linking().clone();
         Self::assemble(parts, opens, linking)
     }
@@ -231,6 +273,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             intro_node,
             mailbox,
             directory: None,
+            named_node: String::new(),
             pacing: Arc::new(OutboxPacing::new()),
             class_u_node: None,
             closing: Closing::never(),
@@ -257,6 +300,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             intro_node: nodes.1,
             mailbox,
             directory,
+            named_node: String::new(),
             pacing: Arc::new(OutboxPacing::new()),
             class_u_node: None,
             closing: Closing::never(),
@@ -278,6 +322,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             intro_node,
             mailbox,
             directory,
+            named_node,
             pacing,
             class_u_node,
             closing,
@@ -290,13 +335,17 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             profile,
             opens,
             directory,
+            named_node,
+            // The dial of the opening was the first.
+            directory_dialled_at: seconds_on(profile),
             mailbox,
             linking,
             mailbox_cursor: SourceCursor::default(),
             intro_cursor: SourceCursor::default(),
             opened_early: VecDeque::new(),
             last_errors: LastErrors::default(),
-            prekeys_kept: false,
+            list_error: None,
+            prekeys_kept_at: None,
             owed_settled: false,
             seat: profile.seen_sweep().seat(),
             pacing,
@@ -304,6 +353,26 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             notices: Notices::new(),
             closing,
         }
+    }
+
+    /// The address at which the missing directory connection is dialled now: a full day after the
+    /// last dial, which counts from here, so one that is cut is not made again by the next read.
+    /// `None` too for a receiver that has its connection.
+    pub(super) fn directory_dial_starts(&mut self) -> Option<String> {
+        let now = seconds_on(self.profile);
+        if self.directory.is_some() || !period_elapsed(Some(self.directory_dialled_at), now, DAILY)
+        {
+            return None;
+        }
+        self.directory_dialled_at = now;
+        Some(self.named_node.clone())
+    }
+
+    /// Takes the `directory` connection that a later dial opened, with the handler that goes with
+    /// it. The handler before it kept nothing that is not in the store.
+    pub(super) fn take_directory(&mut self, mut directory: Box<dyn ReceiverDirectory + 'profile>) {
+        self.opens = handler_beside(Some(&mut directory), self.profile, &self.clock);
+        self.directory = Some(directory);
     }
 
     /// Whether a `Put` at `address` is withheld: the roles are split and `address` is the node
@@ -447,10 +516,15 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The outcome it returns is not marked yet: the caller marks it as delivered
     /// ([`Receiver::poll`]) or as handed out (`handout`), with no await between.
     async fn poll_taking(&mut self, take: Take) -> Result<Option<Opened>, SdkError> {
+        // First of all, so that no node, sender or removal keeps a round from it.
+        if take == Take::Everything {
+            self.profile.check_late_wipe();
+        }
         self.release_delivered();
         if let Some(parked) = self.take_parked(take) {
             return Ok(Some(parked));
         }
+        self.profile.start_receive_round();
         let mailbox = self.poll_source(BlobSource::Mailbox, take).await;
         let mailbox = self.settle(BlobSource::Mailbox, mailbox)?;
         let mailbox = match mailbox {
@@ -462,14 +536,21 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         if let Read::Blob(outcome) = intro {
             return Ok(Some(outcome));
         }
-        // Both sources were read and neither gave a blob to handle: only now
-        // may a key be wiped, and only a round that opens blobs counts. The same
-        // round is the first one over every page waiting at its start, after
-        // which the expired seen message ids may be swept. The prune of the history needs no
-        // answer: a node that refuses its reads must not keep the rows the user chose to delete.
+        // Neither source gave a blob to handle. What needs a proof that nothing waits asks for
+        // it: the wipe of the retired prekeys for a read to the end of every own network, the
+        // sweep of the expired seen message ids for two answers and no held blob. The upkeep of
+        // the prekeys and the prune of the history need none: a node that refuses its reads must
+        // not stop the one, nor keep the rows the user chose to delete.
         if take == Take::Everything {
+            if let (Read::Nothing(Some(began)), Read::Nothing(Some(_))) = (&mailbox, &intro) {
+                self.profile
+                    .record_read_to_end(self.mailbox.network(), *began);
+            }
+            self.profile.wipe_read_to_end();
             self.keep_prekeys_after_reads().await;
-            if matches!((&mailbox, &intro), (Read::Nothing, Read::Nothing)) {
+            if !self.holds_a_message()
+                && matches!((&mailbox, &intro), (Read::Nothing(_), Read::Nothing(_)))
+            {
                 self.seat.caught_up();
                 self.profile.sweep_seen_ids_until(&self.closing);
             }
@@ -516,16 +597,16 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     fn settle(
         &mut self,
         source: BlobSource,
-        read: Result<Option<Opened>, SdkError>,
+        read: Result<Read, SdkError>,
     ) -> Result<Read, SdkError> {
         let slot = match source {
             BlobSource::Mailbox => &mut self.last_errors.mailbox,
             BlobSource::IntroQueue => &mut self.last_errors.intro,
         };
         match read {
-            Ok(found) => {
+            Ok(read) => {
                 *slot = None;
-                Ok(found.map_or(Read::Nothing, Read::Blob))
+                Ok(read)
             }
             Err(SdkError::Transport(error)) => {
                 tracing::warn!(?source, error = %chain_text(&error), "a source of the receiver cannot be read");
@@ -552,7 +633,9 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// [`SdkError::PollIntervalBelowFloor`] when `interval` is below the floor;
     /// [`SdkError::NothingReceived`] at the timeout, or, when a source failed on
     /// its last read, that source's [`SdkError::Transport`] (never a silent
-    /// timeout over a node that could not be read); the errors of
+    /// timeout over a node that could not be read), or, when a message of a
+    /// contact waits at the node for the list of its sender, the
+    /// [`SdkError::Transport`] of the fetch of that list; the errors of
     /// [`Receiver::poll`].
     pub async fn receive(
         &mut self,
@@ -574,11 +657,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         timeout: Duration,
         interval: Duration,
     ) -> Result<Opened, SdkError> {
-        if interval < MIN_RECEIVE_POLL_INTERVAL {
-            return Err(SdkError::PollIntervalBelowFloor {
-                minimum: MIN_RECEIVE_POLL_INTERVAL,
-            });
-        }
+        check_poll_interval(interval)?;
         let timer = self.profile.timer();
         let attempt = async {
             loop {
@@ -586,25 +665,32 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
                 if let Some(opened) = self.poll_taking(take).await? {
                     return Ok(opened);
                 }
-                self.wait_for_round(interval).await;
+                let held = match take {
+                    Take::Everything => self.held_wait(interval),
+                    Take::LinkingOnly => None,
+                };
+                self.wait_for_round(interval, held).await;
             }
         };
         match pigeon_crypto::clock::timeout(timer, timeout, attempt).await {
             Ok(settled) => settled,
-            Err(_elapsed) => Err(self.timeout_error()),
+            Err(_elapsed) => Err(self.timeout_error(take)),
         }
     }
 
     /// What `receive` reports at the timeout: the error of the source that
-    /// failed on its last read, else nothing was received.
-    fn timeout_error(&self) -> SdkError {
+    /// failed on its last read, else of the list that a held message waits for,
+    /// else nothing was received.
+    fn timeout_error(&self, take: Take) -> SdkError {
+        let held = match take {
+            Take::Everything => self.held_error(),
+            Take::LinkingOnly => None,
+        };
         self.last_errors
             .mailbox
-            .iter()
-            .chain(self.last_errors.intro.iter())
-            .next()
-            .map_or(SdkError::NothingReceived, |error| {
-                SdkError::Transport(error.clone())
-            })
+            .clone()
+            .or_else(|| self.last_errors.intro.clone())
+            .or(held)
+            .map_or(SdkError::NothingReceived, SdkError::Transport)
     }
 }

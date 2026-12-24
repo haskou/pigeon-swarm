@@ -369,4 +369,4 @@ fn end_of(text: &str, most: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

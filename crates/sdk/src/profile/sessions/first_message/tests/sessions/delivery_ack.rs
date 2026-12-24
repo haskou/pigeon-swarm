@@ -78,6 +78,16 @@ async fn sent_text(
     (blob, id)
 }
 
+/// `owner` holds `peer` as a contact whose list a node served in this open: the texts of `peer`
+/// name their sender, so they are stored and acknowledged.
+fn confirms(owner: &Party, peer: &Party) {
+    let contact = owner
+        .profile
+        .accept_contact_crypto(&peer.account_id(), &peer.identity_doc, &peer.device_list)
+        .unwrap();
+    owner.profile.note_lists_fetched_for_a_test(&contact);
+}
+
 /// `party` opens `blob` from its mailbox: what it came to and the replies due.
 fn open_with_replies(party: &Party, blob: &[u8]) -> (Read, Replies) {
     party
@@ -132,6 +142,7 @@ pub(super) async fn acknowledged_scene()
 
     bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
+    confirms(&bob, &alice);
     let (second, second_id) = sent_text(&alice, &mut bob, b"again").await;
     let (_, replies) = open_with_replies(&bob, &second);
     let due = replies
@@ -322,6 +333,7 @@ async fn no_acknowledgement_is_queued_without_a_grant_of_the_senders_mailbox() {
     let mut alice = party("alice", 3).await;
     let mut bob = party("bob", 3).await;
     with_mailbox(&bob, b"public");
+    confirms(&bob, &alice);
     bob.profile.accept_request_for_a_test(&alice.account_id());
     let (sealed, _) = sent_text(&alice, &mut bob, b"hello bob").await;
     let (_, replies) = open_with_replies(&bob, &sealed);

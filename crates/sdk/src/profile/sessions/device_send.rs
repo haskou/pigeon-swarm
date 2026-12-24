@@ -58,6 +58,7 @@ pub use first_send::VerifiedListFetch;
 pub(in crate::profile) use own_account::{ServedHolder, SiblingMessage};
 #[cfg(test)]
 pub(crate) use queue::ack_fault;
+pub(in crate::profile) use queue::outbox_refusal;
 pub(crate) use queue::{CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow};
 #[cfg(test)]
 pub(in crate::profile) use queue::{EnqueueError, Entry};
@@ -153,7 +154,9 @@ impl Profile {
         .await
     }
 
-    /// No usable session: resolves the device (`resolve.rs`: records stored as
+    /// No session the send may use: none is stored, or the current state is `stale` (too old, or
+    /// silent for a text that is sealed again, `rounds.rs`), which stays archived in the record.
+    /// Resolves the device (`resolve.rs`: records stored as
     /// the contact, the device read from the **stored** contact, then the
     /// bundle fetched), starts a state from it and seals. The row is committed
     /// against the contact the resolution stored, only while the key still

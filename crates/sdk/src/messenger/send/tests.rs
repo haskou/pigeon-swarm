@@ -45,6 +45,7 @@ fn reseal() -> Content<'static> {
         id: CoreMessageId::from_bytes([7; 16]),
         history_index: 3,
         sent_ms: ROW_TIME_MS,
+        silent: None,
     }
 }
 

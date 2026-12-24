@@ -11,9 +11,13 @@
 //! A round reads both sources, so a notice of either starts one. Each wake of the wait follows the
 //! floor, which starts with every round: a notice inside it waits for its end and gives one round,
 //! however many came (the stream coalesces them).
+//!
+//! No notice says that the list a held message waits for may be fetched again, so the next step of
+//! a held message starts a round too, whatever the streams are.
 
 use std::{
-    task::{Context, Waker},
+    future::ready,
+    task::{Context, Poll, Waker},
     time::Duration,
 };
 
@@ -83,9 +87,22 @@ impl Stream {
 /// other work is awaited first: the floor from the start of a round, the poll and the next
 /// attempt from the start of the wait that follows the floor. The waker of this poll is the
 /// next poll's to replace.
+///
+/// A sleep of 0 can end in this first poll, and a sleep that ended must not be polled again, so one
+/// that is ready is handed on in its place: the wait before the step of a held message can be 0.
 fn running(mut sleep: TimerSleep) -> TimerSleep {
-    let _ = sleep.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-    sleep
+    match sleep.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(()) => Box::pin(ready(())),
+        Poll::Pending => sleep,
+    }
+}
+
+/// The end of `sleep`, which never comes when there is none.
+async fn ends(sleep: Option<&mut TimerSleep>) {
+    match sleep {
+        Some(sleep) => sleep.await,
+        None => std::future::pending().await,
+    }
 }
 
 /// The wait before the next subscribe attempt of a source that `failures` attempts ended in Down:
@@ -180,6 +197,8 @@ enum Wake {
     Poll,
     Frame(BlobSource, NoticeEvent),
     Retry(BlobSource),
+    /// The next step of a held message is due.
+    Held,
 }
 
 impl Notices {
@@ -241,13 +260,15 @@ impl Notices {
 impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// Returns when the next round is due: a notice of an up stream, the end of the caller's
     /// `interval` while a source is polled, the status `0x00` of a stream attempted here (the one
-    /// read after the subscribe), the end of a stream, or at once for a full page behind an up
+    /// read after the subscribe), the end of a stream, the end of `held` (the wait before the next
+    /// step of a held message, `None` with none held), or at once for a full page behind an up
     /// stream. Nothing returns before the floor of the last round has passed.
-    pub(super) async fn wait_for_round(&mut self, interval: Duration) {
+    pub(super) async fn wait_for_round(&mut self, interval: Duration, held: Option<Duration>) {
         let profile = self.profile;
         let timer = profile.timer();
         let notices = &mut self.notices;
         let mut poll = running(timer.sleep(interval));
+        let mut held = held.map(|wait| running(timer.sleep(wait)));
         notices.mailbox.arm(timer, interval);
         notices.intro.arm(timer, interval);
         notices.floor_passed().await;
@@ -268,9 +289,10 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 () = notices.mailbox.retry_due() => Wake::Retry(BlobSource::Mailbox),
                 () = notices.intro.retry_due() => Wake::Retry(BlobSource::IntroQueue),
                 () = &mut poll, if notices.polls() => Wake::Poll,
+                () = ends(held.as_mut()) => Wake::Held,
             };
             match wake {
-                Wake::Poll => return,
+                Wake::Poll | Wake::Held => return,
                 Wake::Frame(source, event) => {
                     notices.source_mut(source).framed(event);
                     return;

@@ -16,6 +16,7 @@
 
 use std::collections::BTreeSet;
 
+use pigeon_core::history::row_id::RowId;
 use pigeon_core::outbox::{
     attempt::Attempt,
     settings::OutboxSettings,
@@ -33,7 +34,7 @@ use super::names::{
     pending_account_part, queued_account_part, queued_name,
 };
 use super::room::{check_acknowledgement_share, check_awaiting, check_bytes, check_counts};
-use super::unsent::unsent_names;
+use super::unsent::unsent_names_but;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, OutboxError, StoreError};
 
@@ -53,12 +54,28 @@ pub fn check_room(
     address: &SessionRecordAddress,
     admission: Admission,
 ) -> Result<(), StoreError> {
+    check_room_but(database, settings, address, admission, None)
+}
+
+/// As [`check_room`], for the send of the unsent text `sent`: that text holds no place against the
+/// copy, because the commit of the first copy ends it. An id that no unsent text has leaves
+/// nothing out.
+///
+/// # Errors
+/// As [`check_room`].
+pub fn check_room_but(
+    database: &Database,
+    settings: &OutboxSettings,
+    address: &SessionRecordAddress,
+    admission: Admission,
+    sent: Option<&RowId>,
+) -> Result<(), StoreError> {
     let names = counted_names(database)?;
-    check_admission(database, &names, settings, address, admission)
+    check_admission(database, &names, settings, address, admission, sent)
 }
 
 /// Every name that holds a place in the queue: the queued range and the pending range. An unsent
-/// text is no copy and holds its place in the caps by [`unsent_names`], so it never counts in the
+/// text is no copy and holds its place in the caps by its own names, so it never counts in the
 /// acknowledgement share.
 pub(super) fn counted_names(reader: &impl RawRecords) -> Result<Vec<String>, StoreError> {
     let mut names = reader.names_with_prefix(QUEUED_PREFIX)?;
@@ -68,7 +85,8 @@ pub(super) fn counted_names(reader: &impl RawRecords) -> Result<Vec<String>, Sto
 
 /// The count caps of a copy admitted as `admission`, on `names`, every name of
 /// the queued range and of the pending range read by `reader`. A kept copy replaces the pending
-/// text that already holds its place, so it meets no count cap.
+/// text that already holds its place, so it meets no count cap. The unsent text `sent` holds no
+/// place.
 #[deny(clippy::wildcard_enum_match_arm)]
 fn check_admission(
     reader: &impl RawRecords,
@@ -76,6 +94,7 @@ fn check_admission(
     settings: &OutboxSettings,
     address: &SessionRecordAddress,
     admission: Admission,
+    sent: Option<&RowId>,
 ) -> Result<(), StoreError> {
     match admission {
         Admission::Kept => {}
@@ -83,7 +102,7 @@ fn check_admission(
         | Admission::Control
         | Admission::Acknowledgement
         | Admission::Continuation => {
-            check_counts(names, &unsent_names(reader)?, address, settings)?;
+            check_counts(names, &unsent_names_but(reader, sent)?, address, settings)?;
         }
     }
     match admission {
@@ -186,7 +205,7 @@ pub(super) fn put_queued(
     admission: Admission,
 ) -> Result<(), StoreError> {
     let names = counted_names(transaction)?;
-    check_admission(transaction, &names, settings, address, admission)?;
+    check_admission(transaction, &names, settings, address, admission, None)?;
     let value = copy.encode_at(sequence);
     check_bytes(counted_bytes(transaction)?, value.len(), settings)?;
     RawRecords::put(

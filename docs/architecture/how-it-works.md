@@ -1202,13 +1202,15 @@ contact is reached by a target made of a held contact (ADR 0021 section 2.16.1, 
 took shows as sent until that acknowledgement arrives, then as acknowledged. An acknowledgement means that the receiving
 device stored the text in its history: a text the history refuses (conversation or profile full, damaged, unavailable) is handed out
 once, marked as not saved, and acknowledged by nobody; its second copy is stored and acknowledged once there is room, and while the
-history stays full a text may be shown twice. One case is not covered yet: a text of an accepted contact whose device no list confirmed in the
-open that read it has no history row and is acknowledged all the same (ADR 0021, "What stays open", item 3). A copy that no
+history stays full a text may be shown twice. A text that is handed out with no sender has no history row either and is
+acknowledged by nobody. A copy that no
 acknowledgement answers
 within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the text in the local
-history, under the same message id; if that gets no acknowledgement either it ends as failed (not
-acknowledged, or not answered when the contact never granted a mailbox), and the user can send it
-again by hand. A message request is acknowledged by nothing before the user accepts it. Its texts are stored with the
+history, under the same message id; the new copy goes on another session state than the first one,
+started from fresh keys when needed, so it also reaches a person who deleted the contact or the
+request; if that gets no acknowledgement either it ends as failed (not acknowledged, or not answered
+when the contact never granted a mailbox), and the user can send it again by hand. A message request
+is acknowledged by nothing before the user accepts it. Its texts are stored with the
 request, in the encrypted profile, and the user reads them there (`message_request_texts`) before the decision: at most 64 KiB for each
 request, and the list says when a text did not fit and was not kept, which is then never acknowledged. When the user accepts, by an
 answer, a first message or an add, the texts move into the chat in their order; a text of a device that the account has
@@ -1221,7 +1223,8 @@ see the open requests in a list of their own, apart from the contacts, and delet
 everything kept for the request through the same body as the eviction, settles the acknowledgements owed for its texts and
 makes no network request. A text that was already shown builds no request again when it arrives again, and a message of
 the session that the delete removed is refused when it is a ratchet message or rests on a one-time prekey, and makes a new
-request when it is a text on the last-resort prekey. A first message that carries no text is refused for an
+request when it is a text on the last-resort prekey. Its sender seals the text again after 72 hours on a new session, and it
+then appears as a new request, with the time it arrived. A first message that carries no text is refused for an
 account with no request that the user did not accept, and nothing of it is stored: it makes no empty request and no
 other request is evicted for it. One limit is known: a delete is not synchronised to the other devices of the account, each of
 which keeps its own requests. A setting, off by default and of this device only, refuses the first messages of strangers: a message of an account
@@ -1384,14 +1387,18 @@ A message names its sender only when a `DeviceList` that a node served in this o
 profile names the device it opened on; the list that a first message carries confirms nothing,
 and the confirmation lives in memory and is never read from the store. After a lock the open
 profile has fetched nothing yet, so a receiver that has a directory connection fetches the list
-of an accepted correspondent once per contact per open, when a message of that contact opened
+of an accepted correspondent when a message of that contact opened
 and no list of this open names its device. The trigger is the open itself, never the claim in
 the envelope: the first open authenticates the device on the stored session (or binds a first
 message to a device the contact rules accepted) and is rolled back whole, the receiver fetches
-and verifies the list, and the blob is opened once more; that second open is final. The message
-is held while the fetch is pending. A fetch that fails, a list the contact rules refuse and a
-device the list does not name leave the message with no sender, with no retry in this open, and
-a stranger, a sender of a message request, a claim that does not open and a control message or a
+and verifies the list, and the blob is opened once more; that second open is final. A node that
+answers with no usable list leaves the message with no sender at once, and a message of a device
+the list does not name is refused. While no node answers, the message waits at the node,
+unopened and with nothing stored, and the fetch is tried again every 15 to 30 seconds; the wait
+ends 10 minutes after the first failed fetch (a setting from 1 to 30 minutes), or when the clock
+is set back, and the text is then handed out once with no sender, no history row and no
+acknowledgement. A crash during the wait loses nothing, because the node still holds the
+message. A stranger, a sender of a message request, a claim that does not open and a control message or a
 copy of an established-session text shown before start no fetch. A receiver without a directory
 connection never holds a message back (ADR 0002 section 2.10, R7).
 

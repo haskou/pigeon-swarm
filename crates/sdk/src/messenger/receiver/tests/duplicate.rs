@@ -76,14 +76,14 @@ async fn a_copy_refused_by_its_sender_time_is_confirmed_and_deleted_and_never_op
 }
 
 /// The profile of `fixture` holds an expired entry of `sender()` under `id(number)`.
-fn plant_expired(fixture: &Fixture, number: u8) {
+pub(super) fn plant_expired(fixture: &Fixture, number: u8) {
     fixture
         .scene
         .profile
         .plant_shown_id_for_a_test(&sender(), &id(number), (0, 0));
 }
 
-fn holds(fixture: &Fixture, number: u8) -> bool {
+pub(super) fn holds(fixture: &Fixture, number: u8) -> bool {
     fixture
         .scene
         .profile

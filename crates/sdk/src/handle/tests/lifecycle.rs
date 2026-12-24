@@ -19,7 +19,7 @@ use super::{
 use crate::{
     Profile, ProfileError,
     error::SdkError,
-    handle::{Handle, HandleError, HandleLimits},
+    handle::{Handle, HandleError, HandleLimits, OWNER_STACK_BYTES, STARTED_STACK_BYTES},
     messenger::MIN_RECEIVE_POLL_INTERVAL,
     new_device_draft::ProfileEnvironment,
     profile::test_mailboxes::damage_the_stored_seed,
@@ -27,6 +27,12 @@ use crate::{
 
 /// The longest wait a receive may ask for, which is longer than any of these tests lasts.
 const LONG_WAIT: Duration = crate::handle::MAX_RECEIVE_WAIT;
+
+#[test]
+fn the_product_stack_is_three_mebibytes_and_these_tests_start_the_owner_thread_on_half_of_it() {
+    assert_eq!(OWNER_STACK_BYTES, 3_145_728);
+    assert_eq!(STARTED_STACK_BYTES * 2, OWNER_STACK_BYTES);
+}
 
 #[tokio::test]
 async fn the_profile_opens_and_every_connect_runs_on_the_owner_thread_and_the_connector_drops_there()

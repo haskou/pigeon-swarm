@@ -37,6 +37,7 @@ use super::{
     MAX_ONE_TIME_PREKEYS_PER_PUBLISH, RefillError, Refilled, merge, merge_refusal,
     sequence::next_sequence,
 };
+use crate::profile::prekeys::planted::wipe_what_is_due;
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
     error::TransportError,
@@ -191,10 +192,12 @@ impl Device {
         Self::open(directory, at, first_batch)
     }
 
-    /// The app started again at `at`, and the step after its reads and refills
-    /// run (it stamps the silent nodes and wipes what is due).
+    /// The app started again at `at`, with a round that read every queue to the
+    /// end: the wipe of what is due, then the step after the refills, which
+    /// stamps the silent nodes.
     fn settled_at(self, at: u64) -> Self {
         let device = self.reopened_at(at);
+        wipe_what_is_due(&device.profile);
         device
             .profile
             .settle_prekey_custody(&public(), true)

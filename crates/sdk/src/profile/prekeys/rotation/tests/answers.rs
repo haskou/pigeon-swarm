@@ -4,64 +4,18 @@
 //! one stamps the retired pair at the time of the answer; an answer that does
 //! not confirm keeps both pairs, the record and the counter, and the next step
 //! sends the same bytes; a step at or after the rotation plus 30 days that sent
-//! the bytes and got no confirmation stamps at its own time; the first step at
-//! or after the stamp plus 30 days wipes the pair and its seen base keys, then
-//! rotates, then sends the new bundle.
+//! the bytes and got no confirmation stamps at its own time; a round at or
+//! after the stamp plus 30 days wipes the pair and its seen base keys, and its
+//! step then rotates and sends the new bundle.
 
-use pigeon_core::base_key_list::{AccountBaseKeyCap, base_key_room};
-use pigeon_crypto::hex;
 use pigeon_crypto::prekeys::StaticPrekeyIds;
-use pigeon_crypto::session::seen_base_key::SeenBaseKey;
 use pigeon_proto::directory::ErrorCode;
-use pigeon_store::seen_base_keys::{self, BaseKeyEntry};
 
 use super::{
-    Answer, BundleNode, DAY, Device, GRACE, ROTATED, assert_rotated, remove_this_device,
-    set_before_answer,
+    Answer, BundleNode, DAY, Device, GRACE, ROTATED, assert_rotated,
+    planted::{plant_seen_row, seen_rows},
+    remove_this_device, set_before_answer,
 };
-
-/// The name prefix of the seen base keys in the store (`seen_base_keys`).
-const SEEN_PREFIX: &str = "seen-base-key.v1.";
-
-/// The name of the seen-base-key row of `entry`, in the layout of the store's `seen_base_keys`
-/// module: both ids in eight hex digits, then the 33-byte key.
-fn seen_name(entry: &BaseKeyEntry) -> String {
-    format!(
-        "{SEEN_PREFIX}{:08x}.{:08x}.{}",
-        entry.signed_prekey_id(),
-        entry.kyber_prekey_id(),
-        hex::encode(entry.base_key())
-    )
-}
-
-/// Lists the key `number` of `pair` under an account of the test and stores its seen-base-key row
-/// in the database of `device`, as a first message does; returns the name of the row.
-fn plant_seen_row(device: &Device, pair: StaticPrekeyIds, number: u32) -> String {
-    let key =
-        SeenBaseKey::for_tests(pair.signed_prekey_id(), pair.kyber_prekey_id(), number).unwrap();
-    let entry = BaseKeyEntry::of(&key);
-    let (account, cap) = ([7; 32], AccountBaseKeyCap::FULL);
-    device
-        .profile
-        .database
-        .transaction(|transaction| {
-            let read = seen_base_keys::read_list_in(transaction, &account, cap)?;
-            let room = base_key_room(cap, read).expect("the list has room");
-            seen_base_keys::insert_listed_in(transaction, room, &entry)
-        })
-        .unwrap();
-    seen_name(&entry)
-}
-
-fn seen_rows(device: &Device) -> Vec<String> {
-    let mut names = device
-        .profile
-        .database
-        .names_with_prefix(SEEN_PREFIX)
-        .unwrap();
-    names.sort();
-    names
-}
 
 /// A published device whose pair rotated at [`ROTATED`] in a step at a node
 /// that gave `answer`, with the old pair's ids.
@@ -210,21 +164,21 @@ async fn a_step_at_the_bound_that_sent_nothing_stamps_nothing() {
 // ---- P5: the wipe, then the rotation, then the send ---------------------------------
 
 #[tokio::test]
-async fn the_first_step_at_the_stamp_plus_thirty_days_wipes_the_pair_and_its_seen_keys_then_rotates()
+async fn the_first_round_at_the_stamp_plus_thirty_days_wipes_the_pair_and_its_seen_keys_then_rotates()
  {
     let (device, old) = rotated_answering(Answer::Confirm).await;
     let second = device.current();
     let stamp_millis = ROTATED * 1000;
     let planted: Vec<String> = [(old, 1), (old, 2), (second, 3)]
         .into_iter()
-        .map(|(pair, number)| plant_seen_row(&device, pair, number))
+        .map(|(pair, number)| plant_seen_row(&device.profile, pair, number))
         .collect();
 
     device.at_millis(stamp_millis + GRACE * 1000 - 1);
     let (_, node) = device.step(BundleNode::confirming()).await;
     assert_eq!(device.retired(), Some(old), "one millisecond short");
     assert_eq!(node.only_bundle().version, 2, "the kept bundle is sent");
-    assert_eq!(seen_rows(&device).len(), 3);
+    assert_eq!(seen_rows(&device.profile).len(), 3);
 
     device.at(ROTATED + GRACE);
     let (_, node) = device.step(BundleNode::confirming()).await;
@@ -237,7 +191,7 @@ async fn the_first_step_at_the_stamp_plus_thirty_days_wipes_the_pair_and_its_see
     assert_ne!(device.current(), old);
     assert_ne!(device.current(), second);
     assert_eq!(
-        seen_rows(&device),
+        seen_rows(&device.profile),
         vec![planted[2].clone()],
         "only the seen keys of the wiped pair are deleted"
     );

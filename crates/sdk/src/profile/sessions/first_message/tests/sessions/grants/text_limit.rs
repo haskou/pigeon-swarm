@@ -164,14 +164,14 @@ async fn kept_while_no_node_answered(text: &[u8]) -> Vec<u8> {
     read_by_bob(&bob, &run)
 }
 
-/// The new seal of a copy that nothing acknowledged, on the session of the first seal or, when
-/// Alice holds it no more, on a new one. The first seal is lost.
-async fn sealed_again(text: &[u8], on_a_new_session: bool) -> Vec<u8> {
+/// The new seal of a copy that nothing acknowledged, on a new state beside the one of the first
+/// seal or, when Alice lost her session, on a new session. The first seal is lost.
+async fn sealed_again(text: &[u8], session_lost: bool) -> Vec<u8> {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Kept::stored(&alice, &bob, node, clock).await;
     run.send(text).await.unwrap();
-    if on_a_new_session {
+    if session_lost {
         assert!(delete_session_row(&alice.profile, &bob.remote()));
     }
     run.pass(RESEAL_WAIT);
@@ -179,7 +179,7 @@ async fn sealed_again(text: &[u8], on_a_new_session: bool) -> Vec<u8> {
     run.resend().await.unwrap();
 
     assert_eq!(run.mesh.stored_intros().len(), 2);
-    let sessions = run
+    let started = run
         .directory
         .lock()
         .unwrap()
@@ -187,7 +187,7 @@ async fn sealed_again(text: &[u8], on_a_new_session: bool) -> Vec<u8> {
         .iter()
         .filter(|request| matches!(request, DirectoryRequest::FetchBundle { .. }))
         .count();
-    assert_eq!(sessions, 1 + usize::from(on_a_new_session));
+    assert_eq!(started, 2, "one state for each seal");
     read_by_bob(&bob, &run)
 }
 
@@ -213,11 +213,11 @@ async fn a_text_of_the_limit_goes_through_every_kind_of_send() {
             kept_while_no_node_answered(&text).await,
         ),
         (
-            "a new seal on the old session",
+            "a new seal on a new state",
             sealed_again(&text, false).await,
         ),
         (
-            "a new seal on a new session",
+            "a new seal after the session was lost",
             sealed_again(&text, true).await,
         ),
     ];

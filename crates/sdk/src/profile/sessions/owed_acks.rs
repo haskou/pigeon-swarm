@@ -3,12 +3,12 @@
 //! 2.6.2, "Seen message ids (receiver)"). The rules are `pigeon_core::seen_messages`, the records
 //! are `pigeon_store::seen_messages`; this module joins them to the profile (the sweep is
 //! `seen_sweep.rs`).
-//! - A text about to be shown adds its id and sender time for its sender account, in the
-//!   transaction of its history row, or in one of its own when it has no row (a sender that is
-//!   not confirmed). A text of a message request adds them in the transaction that keeps it with
-//!   its request (`first_message/store/request_text.rs`). A text whose row did not commit adds no
-//!   id. The entry is always owed, whoever the sender is: acceptance, not the carrier, decides
-//!   whether an acknowledgement is ever sent. It turns shown when its acknowledgement is queued or
+//! - A text adds its id and sender time for its sender account only in the transaction that
+//!   stores the text: the one of its history row, or the one that keeps it with its message
+//!   request (`first_message/store/request_text.rs`). A text with no row (its sender is not
+//!   confirmed, or its row did not commit) adds no id, so nobody is told that it arrived. The
+//!   entry is always owed, whoever the sender is: acceptance, not the carrier, decides whether an
+//!   acknowledgement is ever sent. It turns shown when its acknowledgement is queued or
 //!   a settle finds its device revoked or replaced. An id found present, or whose sender time the
 //!   marks of its account cover, is a duplicate (`seen_verdict.rs`).
 //! - An owed entry settles when the acknowledgement is queued (`delivery_ack.rs`), at the commit
@@ -81,9 +81,9 @@ pub(in crate::profile) enum IdState {
     /// The id was in the set already, or the marks of its sender cover its sender time: the text
     /// is a duplicate.
     Present(Found),
-    /// The id was not added, because the history row of the text did not commit (the history
-    /// refused it, or the store failed) or the id could not be written: the text is handed out
-    /// all the same, and nothing is acknowledged for it, so the sender's second copy is stored.
+    /// The id was not added, because the text has no history row: no list confirmed its sender, or
+    /// the row did not commit (the history refused it, or the store failed). The text is handed out
+    /// all the same, and nothing is acknowledged for it, so the sender seals a second copy.
     Unrecorded,
 }
 
@@ -116,31 +116,6 @@ impl Profile {
             Insert::Added => Ok(None),
             Insert::AtOrBelowWatermark => Ok(Some(Found::BelowWatermark)),
             Insert::Present => Ok(lookup_in(transaction, account, &entry.id)?.map(Found::Entry)),
-        }
-    }
-
-    /// Adds `entry` in a transaction of its own, for a text that has no history row. A store
-    /// that fails is not a reason to withhold the text: it is [`IdState::Unrecorded`].
-    pub(in crate::profile) fn record_shown_id(&self, entry: Option<&ShownId<'_>>) -> IdState {
-        let Some(entry) = entry else {
-            return IdState::Unnamed;
-        };
-        let Some(first_seen) = self.first_seen_now() else {
-            return IdState::Unrecorded;
-        };
-        let added = self.transact_with::<_, StoreError>(|transaction| {
-            Self::add_shown_id_in(transaction, entry, first_seen)
-        });
-        match added {
-            Ok(None) => IdState::Recorded,
-            Ok(Some(seen)) => IdState::Present(seen),
-            Err(error) => {
-                tracing::warn!(
-                    error = %pigeon_platform::error_chain::chain_text(&error),
-                    "the id of a shown message could not be recorded"
-                );
-                IdState::Unrecorded
-            }
         }
     }
 

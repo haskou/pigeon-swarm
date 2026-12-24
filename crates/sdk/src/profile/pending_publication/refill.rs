@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The refill of the one-time prekey pool of the intro node when the app opens
-//! (spec 3.2, "Prekey refresh"; ADR 0014 section 2.6.1): one batch per open,
-//! the room under the cap of held private keys (no keys when there is none),
-//! never on a timer, never deleting a held key to make room.
+//! The refill of the one-time prekey pool of the intro node, in the prekey step
+//! of a receiver (spec 3.2, "Prekey refresh"; ADR 0014 section 2.6.1): one batch
+//! per step, the room under the cap of held private keys (no keys when there is
+//! none), never deleting a held key to make room.
 //!
 //! In order: no publication in progress and the device not removed; a batch
 //! kept unconfirmed for this node is sent again as the same bytes; the sequence
@@ -11,7 +11,7 @@
 //! only then the batch leaves. It offers the keys the node's list holds first,
 //! then fresh keys. What an answer means is in `outcome`: no answer frees a
 //! key, so a refusing node cannot make the device draw new ids again. A node
-//! silent for 30 days is stamped by `silent`, after the refills of the open.
+//! silent for 30 days is stamped by `silent`, after the refill of the step.
 
 use std::cell::RefCell;
 

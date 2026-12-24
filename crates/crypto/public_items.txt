@@ -1071,6 +1071,7 @@ fn handle::name::HandleName::as_str(&self)->&str
 fn handle::name::HandleName::from_canonical(bytes:&[u8])->Result<Self,HandleNameError>
 fn handle::name::HandleName::normalize(typed:&str)->Result<Self,HandleNameError>
 fn handle::name::ReservedNames::check(&self,name:&HandleName)->Result<(),HandleNameError>
+fn handle::name::ReservedNames::names(&self)->impl Iterator<Item=&str>
 fn handle::name::ReservedNames::new<I>(names:I)->Result<Self,ReservedNamesError>where I:IntoIterator,I::Item:AsRef<str>,
 fn hex::encode(bytes:&[u8])->String
 fn history::HistoryHeader::from_parts(format_version:u8,cipher_id:u8,key_version:u8,object_id:[u8;OBJECT_ID_LEN])->Result<Self,HistoryError>

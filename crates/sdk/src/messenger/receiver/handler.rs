@@ -70,7 +70,7 @@ impl Opens for ProfileOpens<'_> {
                 },
             ),
             // The account the open authenticated and no list of this open confirms: the receiver
-            // fetches its list and opens the blob once more.
+            // fetches its list, or holds the blob until it is fetched.
             Err(ReceiveError::ContactListDue) => (
                 Err(ReceiveError::ContactListDue),
                 Replies {

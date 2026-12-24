@@ -3,7 +3,10 @@
 //! stored in the chat. Real `SQLCipher` files, real libsignal sessions, real signed records; the
 //! only double is the directory connection.
 
-use pigeon_store::{heard_from, seen_messages::watermark_row_name};
+use pigeon_store::{
+    heard_from,
+    seen_messages::{shown_row_name, watermark_row_name},
+};
 
 use super::delivery_ack::{acknowledged_scene, queue_ack};
 use super::seen_messages::{id, send_id, send_id_at};
@@ -33,9 +36,17 @@ async fn no_refused_duplicate_or_unconfirmed_message_marks_its_sender() {
     assert!(!marked(&bob, &alice), "no list was fetched in this open");
 
     bob.profile.note_lists_fetched_for_a_test(&contact);
-    let duplicate = send_id(&alice, &mut bob, b"hello", id(1)).await;
+    // The entry of a text shown before (`0x02`, the first-seen seconds, the sender time).
+    let mut shown = vec![0x02];
+    shown.extend_from_slice(&(SENT_MS / 1_000).to_be_bytes());
+    shown.extend_from_slice(&SENT_MS.to_be_bytes());
+    bob.plant_row_at(&shown_row_name(&alice.account_id(), &id(4)), &shown);
+    let duplicate = send_id(&alice, &mut bob, b"hello", id(4)).await;
     let refused = open(&bob, &duplicate).err();
-    assert!(refused.is_some(), "the id was shown already");
+    assert!(
+        matches!(refused, Some(ReceiveError::AlreadyShown)),
+        "{refused:?}"
+    );
     assert!(!marked(&bob, &alice));
 
     // The watermark of Alice covers the time of the next copy, and not of the one after it.

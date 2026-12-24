@@ -396,6 +396,7 @@ fn receiver_of<'p>(
         },
         mailbox,
         directory: Some(directory),
+        named_node: String::new(),
         pacing: Arc::new(OutboxPacing::new()),
         class_u_node: None,
         closing: crate::closing::Closing::never(),

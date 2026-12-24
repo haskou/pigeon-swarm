@@ -85,8 +85,8 @@ fn resume_refused(error: RecoveryError) -> CommandError {
 }
 
 /// The note line of a publication that replaced a batch: the node it now
-/// stands at and the Unix second from which the old batch's private keys are
-/// wiped (at the first open of the profile at or after it).
+/// stands at and the Unix second from which the old batch's private keys may be
+/// wiped (ADR 0014 section 2.6.1).
 fn write_retired_note(
     notes: &mut impl std::io::Write,
     node: &str,
@@ -95,7 +95,8 @@ fn write_retired_note(
     writeln!(
         notes,
         "the keys are published at {node}; the private keys of the batch they replace \
-         are kept until {wipe_at} (Unix seconds) and wiped at the first open after that"
+         are kept until {wipe_at} (Unix seconds) and wiped after that, once the waiting \
+         messages were read, or about 30 days later"
     )
 }
 
@@ -123,8 +124,8 @@ mod tests {
         assert_eq!(
             String::from_utf8(notes).unwrap(),
             "the keys are published at /ip4/127.0.0.1/tcp/4001/p2p/node; the private keys of \
-             the batch they replace are kept until 1792592000 (Unix seconds) and wiped at the \
-             first open after that\n"
+             the batch they replace are kept until 1792592000 (Unix seconds) and wiped after \
+             that, once the waiting messages were read, or about 30 days later\n"
         );
     }
 

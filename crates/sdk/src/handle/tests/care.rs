@@ -28,7 +28,7 @@ use crate::{
         wire::Slot,
     },
     identifiers::AccountId,
-    messenger::MessageId,
+    messenger::{HistoryRowId, MessageId},
     profile::devices::own_observation::tests::Scene,
 };
 
@@ -83,6 +83,16 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
                 target: Slot::new(target()),
                 network: Slot::new(network.clone()),
                 text: Slot::new(OutgoingText::new(b"text".to_vec()).unwrap()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "SendUnsent",
+            Command::SendUnsent {
+                receiver: Slot::new(receiver),
+                target: Slot::new(target()),
+                row: Slot::new(HistoryRowId::from_bytes([7; 16])),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -830,7 +840,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 77, "one row per command");
+    assert_eq!(table.len(), 78, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

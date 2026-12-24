@@ -20,7 +20,11 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::outbox::{QueuedCopy, Route};
 
 use super::{
-    CardNodes, answers::PutOutcome, copies::MessageId, report::ResendReport, reseal::ResealPass,
+    CardNodes,
+    answers::PutOutcome,
+    copies::MessageId,
+    report::ResendReport,
+    reseal::{ResealEnd, ResealPass},
     withheld::Settled,
 };
 use crate::{
@@ -241,10 +245,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             let moving = self
                 .move_pending(inbox, &mut pass, device, &due_pending, &mut report)
                 .await?;
-            if resealing || moving {
+            if moving || resealing == ResealEnd::Closed {
                 continue;
             }
-            let flushed = self.flush_address(inbox, &mut pass, device).await?;
+            let flushed = self
+                .flush_after(resealing, inbox, &mut pass, device)
+                .await?;
             report.sent += flushed.sent;
             report.failed += flushed.failed;
             report.dropped += flushed.dropped;
@@ -294,6 +300,29 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             self.outbox.cleared(address.as_str());
         }
         Ok(dropped)
+    }
+
+    /// [`Messenger::flush_address`] once the new seals of `device` ended as `resealing`. A new seal
+    /// that failed holds no copy back that is sealed already, and the flush neither ends the wait
+    /// that failure set nor starts its count again: else every resend would ask for the bundle at
+    /// the shortest wait.
+    async fn flush_after<N: DirectoryNode>(
+        &self,
+        resealing: ResealEnd,
+        inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
+        pass: &mut ResealPass<'_, N>,
+        device: &RemoteDevice,
+    ) -> Result<AddressFlush, SdkError> {
+        if resealing != ResealEnd::Waits {
+            return self.flush_address(inbox, pass, device).await;
+        }
+        let address = SessionRecordAddress::of(device)?;
+        let now_ms = timestamp_ms(self.clock.as_ref())?;
+        let failures = self.outbox.failures(address.as_str());
+        let due_ms = self.outbox.due_at(address.as_str(), now_ms, u64::MAX);
+        let flushed = self.flush_address(inbox, pass, device).await;
+        self.outbox.failed(address.as_str(), failures, due_ms);
+        flushed
     }
 
     /// Sends the copies of `device` in the order they were queued, until the queue is empty or one

@@ -6,6 +6,8 @@
 //! 2.8.4), one database connection, and `&mut` receivers. The fields drop in declaration order,
 //! which is the order the claims need: receivers, re-check, the messenger of the caller.
 
+use std::{future::Future, pin::Pin};
+
 use pigeon_platform::error_chain::chain_text;
 use tokio::sync::mpsc;
 
@@ -170,13 +172,17 @@ where
     async fn execute(&mut self, command: Command) {
         let mode = command.care();
         match command {
-            Command::ContactCard { roles, reply } => self.contact_card(mode, roles, reply).await,
+            Command::ContactCard { roles, reply } => {
+                apart(|| self.contact_card(mode, roles, reply)).await;
+            }
             Command::PublishInbox {
                 network,
                 roles,
                 reply,
-            } => self.publish_inbox(mode, network, roles, reply).await,
-            Command::AddContact { card, reply } => self.add_contact(mode, card, reply).await,
+            } => apart(|| self.publish_inbox(mode, network, roles, reply)).await,
+            Command::AddContact { card, reply } => {
+                apart(|| self.add_contact(mode, card, reply)).await;
+            }
             Command::OwnProfile { reply } => self.own_profile(reply),
             Command::StoredNode { reply } => self.stored_node(reply),
             Command::KeepNode { node, reply } => self.keep_node(node, reply),
@@ -194,13 +200,13 @@ where
                 self.acknowledge_contact_device_change(change, reply);
             }
             Command::PublishOwnProfile { roles, edit, reply } => {
-                self.publish_own_profile(mode, roles, edit, reply).await;
+                apart(|| self.publish_own_profile(mode, roles, edit, reply)).await;
             }
             Command::FetchContactProfile { target, reply } => {
-                self.fetch_contact_profile(mode, target, reply).await;
+                apart(|| self.fetch_contact_profile(mode, target, reply)).await;
             }
             Command::ContactProfile { account, reply } => self.contact_profile(account, reply),
-            Command::Username(command) => self.username(mode, command).await,
+            Command::Username(command) => apart(|| self.username(mode, command)).await,
             Command::ContactList {
                 cursor,
                 size,
@@ -249,17 +255,22 @@ where
                 text,
                 reply,
             } => {
-                self.send(mode, receiver, target, network, text, reply)
-                    .await;
+                apart(|| self.send(mode, receiver, target, network, text, reply)).await;
             }
+            Command::SendUnsent {
+                receiver,
+                target,
+                row,
+                reply,
+            } => apart(|| self.send_unsent(mode, receiver, target, row, reply)).await,
             Command::Accept {
                 receiver,
                 target,
                 network,
                 reply,
-            } => self.accept(mode, receiver, target, network, reply).await,
+            } => apart(|| self.accept(mode, receiver, target, network, reply)).await,
             Command::ConfirmSenders { target, reply } => {
-                self.confirm_senders(mode, target, reply).await;
+                apart(|| self.confirm_senders(mode, target, reply)).await;
             }
             Command::TargetOfContact {
                 account,
@@ -270,36 +281,38 @@ where
                 network,
                 roles,
                 reply,
-            } => self.run_due_rotations(mode, network, roles, reply).await,
+            } => apart(|| self.run_due_rotations(mode, network, roles, reply)).await,
             Command::RotationStatus { reply } => self.rotation_status(reply),
             Command::StartRecheck {
                 networks,
                 settings,
                 reply,
-            } => self.start_recheck(networks, settings, reply).await,
+            } => apart(|| self.start_recheck(networks, settings, reply)).await,
             Command::StopRecheck { reply } => self.stop_recheck(reply),
-            Command::LinkOffer { code, reply } => self.link_offer(mode, code, reply).await,
+            Command::LinkOffer { code, reply } => {
+                apart(|| self.link_offer(mode, code, reply)).await;
+            }
             Command::LinkConfirm { offer, how, reply } => self.link_confirm(offer, how, reply),
             Command::LinkSend {
                 offer,
                 password,
                 reply,
-            } => self.link_send(mode, offer, password, reply).await,
+            } => apart(|| self.link_send(mode, offer, password, reply)).await,
             Command::LinkConfirmAccountNumber { offer, reply } => {
-                self.link_confirm_account_number(offer, reply).await;
+                apart(|| self.link_confirm_account_number(offer, reply)).await;
             }
             Command::LinkApplyReply {
                 offer,
                 roles,
                 reply,
             } => {
-                self.link_apply_reply(mode, offer, roles, reply).await;
+                apart(|| self.link_apply_reply(mode, offer, roles, reply)).await;
             }
-            Command::LinkingStatus { reply } => self.linking_status(reply).await,
-            Command::CancelLinking { reply } => self.cancel_linking(reply).await,
-            Command::Poll { receiver, reply } => self.poll(mode, receiver, reply).await,
+            Command::LinkingStatus { reply } => apart(|| self.linking_status(reply)).await,
+            Command::CancelLinking { reply } => apart(|| self.cancel_linking(reply)).await,
+            Command::Poll { receiver, reply } => apart(|| self.poll(mode, receiver, reply)).await,
             Command::PollLinking { receiver, reply } => {
-                self.poll_linking(mode, receiver, reply).await;
+                apart(|| self.poll_linking(mode, receiver, reply)).await;
             }
             Command::Receive {
                 receiver,
@@ -307,10 +320,10 @@ where
                 interval,
                 reply,
             } => {
-                self.receive(mode, receiver, timeout, interval, reply).await;
+                apart(|| self.receive(mode, receiver, timeout, interval, reply)).await;
             }
             Command::ConfirmDelivered { receiver, reply } => {
-                self.confirm_delivered(mode, receiver, reply).await;
+                apart(|| self.confirm_delivered(mode, receiver, reply)).await;
             }
             Command::LastMailboxError { receiver, reply } => {
                 self.last_mailbox_error(receiver, reply);
@@ -363,9 +376,16 @@ where
                 network,
                 reply,
             } => {
-                self.resend_queued(mode, receiver, account, target, network, reply)
-                    .await;
+                apart(|| self.resend_queued(mode, receiver, account, target, network, reply)).await;
             }
         }
     }
+}
+
+/// The future that `make` builds, on the heap and built in a frame of its own. A build without
+/// optimisation keeps room in one frame for every future a function makes, so
+/// [`Session::execute`], which has one for each command, would hold the room of all of them on the
+/// stack of the owner thread while one of them runs.
+fn apart<F: Future>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(make())
 }

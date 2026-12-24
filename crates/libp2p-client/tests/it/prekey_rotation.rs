@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rotation of the own static prekey pair at app open, against the real
+//! The rotation of the own static prekey pair, against the real
 //! `pigeon-node` binary over TCP on the loopback address (spec 3.2.1 rows P1 to
 //! P5; ADR 0014 section 2.6.1). Accounts made the way F01 makes them (a seed
 //! shown and confirmed, a profile with Argon2id at the test cost of ADR 0002

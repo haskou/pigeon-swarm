@@ -15,7 +15,8 @@ use crate::{error::SdkError, profile::Profile};
 
 impl Profile {
     /// The copies awaiting their acknowledgement under exactly `address` that are due at `now`
-    /// (unix seconds), in name order. A row that is not canonical is deleted by the read.
+    /// (unix seconds), in the order their texts were written: the stored names sort by message
+    /// id, which is random. A row that is not canonical is deleted by the read.
     pub(crate) fn due_copies(
         &self,
         address: &SessionRecordAddress,
@@ -23,7 +24,10 @@ impl Profile {
     ) -> Result<Vec<AwaitingRecord>, SdkError> {
         self.sweep_contact_of(address)?;
         let settings = self.outbox_settings();
-        Ok(outbox::awaiting_of_address(&self.database, address, &settings, now)?.records)
+        let mut copies =
+            outbox::awaiting_of_address(&self.database, address, &settings, now)?.records;
+        copies.sort_by_key(|copy| copy.attempt().history_index());
+        Ok(copies)
     }
 
     /// Whether a copy awaiting its acknowledgement under exactly `address` is due at `now` (unix

@@ -5,11 +5,12 @@
 //! A rotation makes a new signed and Kyber pair and keeps the old one as the
 //! retired pair, so first messages to the old bundle still open. A set holds
 //! at most one retired pair. It is stamped once, with the wall-clock time a
-//! node first confirmed the new bundle, and wiped at the first app open at or
-//! after the stamp plus [`RETIRED_STATIC_PREKEY_GRACE`]. An unstamped pair is
-//! never wiped here: nodes still serve the old bundle, and the caller stamps it
-//! (spec 3.2.1 rows P3 and P4). Every clock doubt keeps it. A set is due for
-//! the next rotation only while it holds no retired pair (row P1).
+//! node first confirmed the new bundle, and never wiped before the stamp plus
+//! [`RETIRED_STATIC_PREKEY_GRACE`]; the caller says when after that. An
+//! unstamped pair is never wiped here: nodes still serve the old bundle, and
+//! the caller stamps it (spec 3.2.1 rows P3 and P4). Every clock doubt keeps
+//! it. A set is due for the next rotation only while it holds no retired pair
+//! (row P1).
 
 use std::mem;
 use std::num::NonZeroU64;
@@ -156,8 +157,8 @@ impl PrivatePrekeys {
 
     /// Wipes the retired pair once the grace period after its stamp has passed
     /// on `clock`, and returns its ids so the caller deletes its seen base keys
-    /// in the transaction that stores this set. Called at app open, after the
-    /// open read its mailboxes and intro queues (ADR 0014 section 2.6.1).
+    /// in the transaction that stores this set. The caller chooses the time
+    /// `clock` shows, by the two rules of ADR 0014 section 2.6.1.
     ///
     /// Wipes nothing, and returns `None`, for an unstamped pair, a clock before
     /// the stamp plus [`RETIRED_STATIC_PREKEY_GRACE`] or without a time, and a

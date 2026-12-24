@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The prekey step of the receiver (`prekeys.rs`): once per receiver, after a
-//! round that read both sources and handled no blob, never in a linking-only
-//! round, and never a reason for a poll to fail. A real profile; the class N
-//! connection is a double that counts the refills it is asked for. What a refill
-//! sends and what the custody step stamps and wipes is tested with the profile
-//! (`profile/pending_publication`).
+//! The prekey step of the receiver (`prekeys.rs`): in the first round that
+//! handed out no blob and then once a day, never in a linking-only round, and
+//! never a reason for a poll to fail. A real profile; the class N connection is a
+//! double that counts the refills it is asked for. What a refill sends and what
+//! the custody step stamps is tested with the profile
+//! (`profile/pending_publication`), and the wipes in `prekey_wipe`.
 
 use std::{
     future::{Future, ready},
@@ -29,12 +29,13 @@ use crate::{
         pending_publication::{
             Attempt, RefillError, ledgered_ids, plant_published_node, retired_ids,
         },
+        prekeys::planted::retired_pair,
     },
 };
 
 /// A class N connection that counts its refills and fails each with `fault`
 /// builds, or does them when it is `None`.
-struct CountingRefills {
+pub(super) struct CountingRefills {
     asked: Arc<AtomicUsize>,
     fault: Option<fn() -> RefillError>,
     /// What the attempt it returns says about a batch reaching the node.
@@ -48,7 +49,11 @@ struct CountingRefills {
 /// node of the profile when it was asked (the stamp moves its keys to the
 /// retired list).
 #[derive(Clone, Default)]
-struct Steps(Arc<Mutex<Vec<String>>>);
+pub(super) struct Steps {
+    taken: Arc<Mutex<Vec<String>>>,
+    /// Whether the profile held a retired pair when each static step was asked.
+    pairs_held: Arc<Mutex<Vec<bool>>>,
+}
 
 impl Steps {
     fn record(&self, step: &str, profile: &Profile) {
@@ -57,14 +62,22 @@ impl Steps {
         } else {
             "after"
         };
-        self.0
+        self.taken
             .lock()
             .unwrap()
             .push(format!("{step} {when} the stamp"));
+        if step == "static" {
+            let held = retired_pair(profile).is_some();
+            self.pairs_held.lock().unwrap().push(held);
+        }
     }
 
-    fn taken(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
+    pub(super) fn taken(&self) -> Vec<String> {
+        self.taken.lock().unwrap().clone()
+    }
+
+    pub(super) fn pairs_held(&self) -> Vec<bool> {
+        self.pairs_held.lock().unwrap().clone()
     }
 }
 
@@ -90,7 +103,7 @@ impl CountingRefills {
 
     /// A connection that records the order of its steps and says its refill
     /// reached the node (so the custody step stamps).
-    fn recording() -> (Box<Self>, Steps) {
+    pub(super) fn recording() -> (Box<Self>, Steps) {
         let steps = Steps::default();
         let (mut directory, _) = Self::reaching(None, true);
         directory.steps = Some(steps.clone());
@@ -152,7 +165,43 @@ async fn the_step_runs_once_after_the_first_round_that_read_both_sources() {
     assert_eq!(asked.load(Ordering::SeqCst), 1);
     assert!(receiver.poll().await.unwrap().is_none());
 
-    assert_eq!(asked.load(Ordering::SeqCst), 1, "once per receiver");
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "not in the next round");
+}
+
+#[tokio::test]
+async fn the_step_runs_once_in_each_period_of_24_hours_however_many_rounds_there_are() {
+    const DAY: Duration = Duration::from_hours(24);
+    const SECOND: Duration = Duration::from_secs(1);
+    let fixture = Fixture::new();
+    let clock = &fixture.scene.clock;
+    let node = Node::default();
+    let (directory, asked) = CountingRefills::answering(None);
+    let mut receiver = fixture.receiver(&node).with_directory(directory);
+    let almost = DAY.checked_sub(SECOND).unwrap();
+
+    // How far the clock goes on before the rounds, and how many steps ran after them.
+    for (forward, steps) in [
+        (Duration::ZERO, 1),
+        (almost, 1),
+        (SECOND, 2),
+        (almost, 2),
+        (SECOND, 3),
+        (DAY + SECOND, 4),
+        (almost, 4),
+        (DAY * 5, 5),
+    ] {
+        clock.advance(forward);
+        for _ in 0..3 {
+            assert!(receiver.poll().await.unwrap().is_none());
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), steps, "after {forward:?}");
+    }
+
+    clock.set_back(DAY * 2);
+    for _ in 0..3 {
+        assert!(receiver.poll().await.unwrap().is_none());
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 6, "a clock set back runs one");
 }
 
 #[tokio::test]
@@ -284,7 +333,7 @@ async fn a_failed_refill_that_reached_the_node_still_stamps_and_one_that_did_not
     .await;
 }
 
-// ---- the static prekey step (spec 3.2.1 rows P1 to P5; ADR 0014 section 2.6.1) ----
+// ---- the static prekey step (spec 3.2.1 rows P1 to P4; ADR 0014 section 2.6.1) ----
 //
 // The double stands in for `Profile::keep_prekeys`, so these tests prove when the
 // receiver asks for the entry and that its steps run before the settle. That the
@@ -293,8 +342,7 @@ async fn a_failed_refill_that_reached_the_node_still_stamps_and_one_that_did_not
 // (`profile::prekeys::rotation::tests::record`).
 
 #[tokio::test]
-async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_refill_and_the_settle()
- {
+async fn the_static_step_runs_once_after_both_reads_and_before_the_refill_and_the_settle() {
     let (fixture, planted) = silent_node_fixture();
     let node = Node::default();
     let (directory, steps) = CountingRefills::recording();
@@ -314,7 +362,7 @@ async fn the_static_step_runs_once_per_receiver_after_both_reads_and_before_the_
         "then the settle stamped the silent node"
     );
     assert!(receiver.poll().await.unwrap().is_none());
-    assert_eq!(steps.taken().len(), 2, "once per receiver");
+    assert_eq!(steps.taken().len(), 2, "not in the next round");
 }
 
 #[tokio::test]

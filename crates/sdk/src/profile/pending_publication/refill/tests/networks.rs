@@ -11,6 +11,7 @@ use super::{
     Answer, Device, PEER, PUBLIC, PoolNode, RefillError, START, ids_of, public, refill, sorted,
     spend,
 };
+use crate::profile::prekeys::planted::wipe_what_is_due;
 use crate::{
     profile::pending_publication::custody::{LEDGER_RECORD_NAME, is_damaged},
     test_network::network,
@@ -224,6 +225,7 @@ async fn a_damaged_ledger_still_wipes_the_retired_key_that_is_due() {
         matches!(&error, RefillError::Profile(error) if is_damaged(error)),
         "{error:?}"
     );
+    wipe_what_is_due(&device.profile);
     assert_eq!(
         device.held().len(),
         70,

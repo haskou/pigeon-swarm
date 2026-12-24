@@ -43,10 +43,12 @@ pub enum InboxOutcome {
     /// sender. Show it without any sender name: after a restore the device can
     /// be one the contact revoked (ADR 0002 section 2.10, R7 receive side). A
     /// [`Receiver`](crate::Receiver) that has a directory connection fetches the
-    /// list of an accepted correspondent once per contact per open before it
-    /// hands out the first message of that contact, so this outcome is a
-    /// message of a contact whose list could not be fetched or does not name the device, or of a
-    /// reader with no directory connection. A send to the contact fetches the list too. A text of
+    /// list of an accepted correspondent before it hands out the first message
+    /// of that contact, and leaves the message at the node while no node
+    /// answers, so this outcome is a message of a contact for whom the node has
+    /// no usable list or none answered in time, or of a reader with no
+    /// directory connection. It is in no history and nobody is acknowledged. A
+    /// send to the contact fetches the list too. A text of
     /// a message request never comes out here. A write grant it carried is not in it.
     UnconfirmedMessage(Zeroizing<Vec<u8>>),
     /// A message of an account that is no accepted correspondent: it made a message request, or

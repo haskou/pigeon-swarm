@@ -52,7 +52,7 @@ fn assert_accepted(run: &Kept<'_>, bob: &Party) {
 
 /// The outbox of `alice` has no room for one more copy: the queued copies of another account fill
 /// its byte cap.
-async fn fill_the_outbox(alice: &Party) {
+pub(super) async fn fill_the_outbox(alice: &Party) {
     const COPIES: usize = 16;
     let full = OutboxSettings::new(OutboxValues {
         bytes: (COPIES * MAX_QUEUED_VALUE_BYTES) as u64,
@@ -77,9 +77,9 @@ async fn fill_the_outbox(alice: &Party) {
     }
 }
 
-/// The node serves the records of `bob` and no bundle: each bundle fetch is `NOT_FOUND`.
-async fn serve_no_bundle(run: &Kept<'_>, bob: &Party) {
-    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+/// `directory` serves the records of `bob` in place of the ones it held.
+pub(super) async fn serving_records_of(bob: &Party, directory: MemoryDirectory) -> MemoryDirectory {
+    let mut directory = DirectoryClient::new(directory);
     for (kind, record) in [
         (RecordKind::IdentityDoc, &bob.identity_doc),
         (RecordKind::DeviceList, &bob.device_list),
@@ -89,7 +89,12 @@ async fn serve_no_bundle(run: &Kept<'_>, bob: &Party) {
             .await
             .unwrap();
     }
-    run.swap_directory(directory.into_node());
+    directory.into_node()
+}
+
+/// The node serves the records of `bob` and no bundle: each bundle fetch is `NOT_FOUND`.
+async fn serve_no_bundle(run: &Kept<'_>, bob: &Party) {
+    run.swap_directory(serving_records_of(bob, MemoryDirectory::default()).await);
 }
 
 #[tokio::test]
@@ -293,6 +298,12 @@ async fn a_text_whose_only_device_has_no_bundle_at_the_node_is_kept_and_never_lo
         "{report:?}"
     );
     assert_eq!(run.state(&id), Some(DeliveryState::Pending));
+    let at_once = run.resend().await.unwrap();
+    assert_eq!(
+        at_once.still_queued(),
+        0,
+        "the address waits, no text is tried"
+    );
 }
 
 #[tokio::test]

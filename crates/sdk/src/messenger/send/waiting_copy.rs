@@ -68,6 +68,7 @@ impl TextOfCopy<'_> {
                 id: *self.copy.id(),
                 history_index: self.copy.attempt().history_index(),
                 sent_ms: self.sent_ms,
+                silent: None,
             },
         }
     }

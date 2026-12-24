@@ -5,7 +5,7 @@
 use super::*;
 
 /// An account number that starts with a group with no digit: "ABCD 0000 0000 0000".
-fn number_that_starts_with_letters() -> CheckCode {
+pub(crate) fn number_that_starts_with_letters() -> CheckCode {
     let mut hash = [0_u8; 32];
     hash[..3].copy_from_slice(&[0x52, 0xd8, 0xd0]);
     let number = CheckCode::of_hash_bytes(&hash);

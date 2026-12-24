@@ -17,7 +17,8 @@ use pigeon_store::database::Database;
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::history::{self, SentRow, record_sent};
 use pigeon_store::outbox::{
-    NewUnsentText, accounts_with_unsent, delete_unsent_in, store_unsent_in, unsent_of_account,
+    NewUnsentText, accounts_with_unsent, delete_unsent_in, end_unsent_in, store_unsent_in,
+    unsent_of_account, unsent_of_claim,
 };
 
 use super::support::{NOW, settings};
@@ -351,6 +352,55 @@ fn a_deletion_takes_one_text_and_a_second_one_finds_nothing() {
     );
     assert_eq!(rows(&profile.database, ""), before);
     assert_eq!(texts(&profile.database, &bob()).len(), 1);
+}
+
+/// Ends the unsent text `id` of `account`, as the commit of its message does.
+fn end(database: &Database, account: &AccountId, id: RowId) -> Result<(), StoreError> {
+    database.transaction(|transaction| end_unsent_in(transaction, account, &id))
+}
+
+#[test]
+fn the_commit_of_a_message_ends_the_unsent_text_of_its_own_account_and_no_other() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    store_short(database, &alice(), row(1, 1), "first");
+    store_short(database, &alice(), row(1, 2), "second");
+    store_short(database, &bob(), row(2, 1), "to bob");
+    let not_there = Err(StoreError::Outbox(OutboxError::UnsentNotThere));
+    let before = rows(database, "outbox.");
+
+    assert_eq!(end(database, &bob(), row(1, 1)), not_there);
+    assert_eq!(end(database, &alice(), row(9, 9)), not_there);
+    assert_eq!(rows(database, "outbox."), before);
+    end(database, &alice(), row(1, 1)).unwrap();
+
+    assert_eq!(
+        texts(database, &alice()),
+        [(row(1, 2), "second".to_owned())]
+    );
+    assert_eq!(texts(database, &bob()).len(), 1);
+    assert_eq!(end(database, &alice(), row(1, 1)), not_there);
+}
+
+#[test]
+fn the_text_to_send_is_the_one_of_the_row_and_of_the_account() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    store_short(database, &alice(), row(1, 1), "first");
+    store_short(database, &alice(), row(1, 2), "second");
+    let read = |account: &AccountId, id| unsent_of_claim(database, account.as_bytes(), &id);
+
+    let second = read(&alice(), row(1, 2)).unwrap();
+    assert_eq!(second.id(), row(1, 2));
+    assert_eq!(second.into_text().as_slice(), b"second");
+    assert_eq!(
+        read(&bob(), row(1, 2)).err(),
+        Some(OutboxError::UnsentOfAnotherAccount.into())
+    );
+    assert_eq!(
+        read(&alice(), row(9, 9)).err(),
+        Some(OutboxError::UnsentNotThere.into())
+    );
 }
 
 #[test]

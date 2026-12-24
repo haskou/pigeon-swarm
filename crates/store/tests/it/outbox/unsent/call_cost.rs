@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What a deletion of an unsent text and the check before a send read of the other unsent texts:
+//! What a deletion, a send and the check before it read of the other unsent texts:
 //! their names and their stored lengths, never a value.
 //!
 //! The oracle is the one of the call costs of the queue: a page of the value of a large text is
@@ -14,11 +14,11 @@ use pigeon_sqlcipher::PAGE_SIZE;
 
 use super::super::support::{SEED_A, SEED_B, SEED_C, account, address, key};
 use super::{
-    OutboxSettings, StoreError, accounts_with_unsent, delete, row, store, store_short,
-    unsent_of_account,
+    OutboxSettings, StoreError, accounts_with_unsent, delete, end, row, store, store_short,
+    unsent_of_account, unsent_of_claim,
 };
 use crate::shared::Profile;
-use pigeon_store::outbox::check_room;
+use pigeon_store::outbox::{check_room, check_room_but};
 
 /// The short texts of each account.
 const SHORT: u8 = 40;
@@ -73,6 +73,18 @@ fn a_deletion_and_the_check_before_a_send_read_no_value_of_another_unsent_text()
     check_room(database, &settings, &device, Admission::Message).unwrap();
     assert_eq!(accounts_with_unsent(database).unwrap().unreadable, 3);
     delete(database, row(0, 0)).unwrap();
+    let sent = row(1, 5);
+    check_room_but(
+        database,
+        &settings,
+        &device,
+        Admission::Message,
+        Some(&sent),
+    )
+    .unwrap();
+    let text = unsent_of_claim(database, large.as_bytes(), &sent).unwrap();
+    assert_eq!(text.into_text().as_slice(), b"short");
+    end(database, large, sent).unwrap();
     store_short(database, &accounts[2].0, row(2, 100), "one more");
 
     assert_eq!(

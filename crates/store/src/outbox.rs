@@ -77,14 +77,14 @@ pub use keep::{PendingOfAddress, keep_pending_in, pending_of_address};
 pub use pending::PendingCopy;
 pub use pruning::prune_terminal_in;
 pub use queue::{
-    HeadOfLine, QueuedAccounts, ToSendKinds, accounts_to_send, check_room, enqueue_in,
-    head_of_line, queued_accounts,
+    HeadOfLine, QueuedAccounts, ToSendKinds, accounts_to_send, check_room, check_room_but,
+    enqueue_in, head_of_line, queued_accounts,
 };
 pub use state_key::{SealedBlob, StateBaseKey};
 pub use terminal::TerminalRecord;
 pub use unsent::{
     NewUnsentText, UnsentAccounts, UnsentOfAccount, UnsentText, accounts_with_unsent,
-    delete_unsent_in, store_unsent_in, unsent_of_account,
+    delete_unsent_in, end_unsent_in, store_unsent_in, unsent_of_account, unsent_of_claim,
 };
 
 pub(crate) use history_hold::history_hold_in;

@@ -170,6 +170,13 @@ impl ReservedNames {
         Ok(Self(list))
     }
 
+    /// The names as text, in the order of the config. A reader that looks for names that only
+    /// look like one of them compares by a rule of its own; [`ReservedNames::check`] is the one
+    /// that refuses.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(HandleName::as_str)
+    }
+
     /// Refuses a reserved name.
     ///
     /// # Errors

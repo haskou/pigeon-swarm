@@ -10,17 +10,25 @@
 //! row, a row the import refuses and a current state that went stale then end
 //! the send with [`Sealed::NoStoredSession`], before any bundle is fetched or
 //! any one-time prekey is spent.
+//!
+//! The new seal of a text that nothing answered never goes on the state of its first seal: the
+//! contact may have deleted that state, and nothing says so. While that state is the current one,
+//! the round starts a new one, as for a state that went stale. The stored state is read in each
+//! round, so a round that lost its commit to another new state uses that one.
 
 use std::sync::Arc;
 
-use pigeon_core::{account::Account, error::CoreError};
+use pigeon_core::{account::Account, error::CoreError, outbound::OutboundConversation};
 use pigeon_crypto::{
     clock::Clock,
     error::DirectoryError,
     identity_records::device_list::RemoteDevice,
     session::{binding::BindingError, record::SessionRecordError},
 };
-use pigeon_store::error::{ContactError, SessionError, StoreError};
+use pigeon_store::{
+    error::{ContactError, SessionError, StoreError},
+    outbox::StateBaseKey,
+};
 
 use super::{QueueCopy, Sealing, first_send::LearnedInSend};
 use crate::profile::transaction::SWAP_ROUNDS;
@@ -58,6 +66,18 @@ pub(in crate::profile) enum Sealed {
     /// No row, a row the import refuses, or a current state that went stale:
     /// nothing was sealed and the session state did not move.
     NoStoredSession,
+}
+
+/// Whether `queue` is the new seal of a text that nothing answered on the current state of
+/// `conversation`.
+fn is_silent_on(
+    queue: Option<&QueueCopy>,
+    conversation: &OutboundConversation,
+) -> Result<bool, SdkError> {
+    let Some(silent) = queue.and_then(QueueCopy::silent_state) else {
+        return Ok(false);
+    };
+    Ok(StateBaseKey::from_bytes(&conversation.current_base_key()?)? == silent)
 }
 
 impl Profile {
@@ -221,6 +241,7 @@ impl Profile {
                     .await?;
                 if let (Some(conversation), Some(remote)) =
                     (stored_session.as_mut(), *learned.chosen)
+                    && !is_silent_on(sealing.queue, conversation)?
                 {
                     match self.seal_and_commit(
                         conversation,

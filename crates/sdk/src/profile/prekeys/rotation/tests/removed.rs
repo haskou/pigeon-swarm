@@ -1,95 +1,67 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wipe of a retired pair has no gate (spec 3.2.1 row P5): a device that
-//! was removed after its rotation signs and sends nothing, yet its stamped
-//! retired pair and the seen base keys of that pair go when the grace ends.
+//! was removed after its rotation signs, sends and reads nothing, yet its
+//! stamped retired pair and the seen base keys of that pair go by the late
+//! rule, 60 days after the stamp and a day after the attempt that noted it.
 
 use pigeon_core::registration::resign::SignedFloor;
 
-use pigeon_core::base_key_list::{AccountBaseKeyCap, base_key_room};
-use pigeon_crypto::hex;
-use pigeon_crypto::session::seen_base_key::SeenBaseKey;
-use pigeon_store::seen_base_keys::{self, BaseKeyEntry};
-
-use super::{BundleNode, Device, GRACE, ROTATED, assert_rotated, remove_this_device};
+use super::{
+    BundleNode, DAY, Device, GRACE, ROTATED, assert_rotated,
+    planted::{late_note, plant_seen_row, seen_rows},
+    remove_this_device,
+};
 use crate::{
+    directory::DirectoryClient,
     error::SdkError,
     profile::{pending_publication::signed_floor::StoredFloor, prekeys::rotation::RotationError},
 };
 
-/// The name prefix of the seen base keys in the store.
-const SEEN_PREFIX: &str = "seen-base-key.v1.";
-
-/// The name of the seen-base-key row of `entry`, in the layout of the store's `seen_base_keys`
-/// module.
-fn seen_name(entry: &BaseKeyEntry) -> String {
-    format!(
-        "{SEEN_PREFIX}{:08x}.{:08x}.{}",
-        entry.signed_prekey_id(),
-        entry.kyber_prekey_id(),
-        hex::encode(entry.base_key())
-    )
-}
-
-/// Lists a base key of the pair (`signed`, `kyber`) under an account of the test and stores its
-/// seen-base-key row in the database of `device`, as a first message does; returns the name of
-/// the row.
-fn plant_seen_row(device: &Device, signed: u32, kyber: u32) -> String {
-    let entry = BaseKeyEntry::of(&SeenBaseKey::for_tests(signed, kyber, 1).unwrap());
-    let (account, cap) = ([7; 32], AccountBaseKeyCap::FULL);
-    device
-        .profile
-        .database
-        .transaction(|transaction| {
-            let read = seen_base_keys::read_list_in(transaction, &account, cap)?;
-            let room = base_key_room(cap, read).expect("the list has room");
-            seen_base_keys::insert_listed_in(transaction, room, &entry)
-        })
-        .unwrap();
-    seen_name(&entry)
-}
+/// The stamp plus 60 days, in seconds.
+const LATE: u64 = ROTATED + 2 * GRACE;
 
 #[tokio::test]
-async fn a_removed_device_drops_its_stamped_retired_pair_when_the_grace_ends() {
-    let device = Device::published();
+async fn a_removed_device_drops_its_stamped_retired_pair_by_the_late_rule() {
+    let mut device = Device::published();
     let old = device.current();
     device.at(ROTATED);
     let (_, node) = device.step(BundleNode::confirming()).await;
     assert_rotated(&device, old, 2, ROTATED, &node);
-    let seen = plant_seen_row(&device, old.signed_prekey_id(), old.kyber_prekey_id());
+    let seen = plant_seen_row(&device.profile, old, 1);
     remove_this_device(&device.profile);
     let record = device.record();
     let current = device.current();
 
-    device.at(ROTATED + GRACE - 1);
-    let (_, node) = device.step(BundleNode::confirming()).await;
-    assert!(node.saw_nothing(), "a removed device sends nothing");
-    assert_eq!(device.retired(), Some(old), "one second short");
-    assert_eq!(
-        device
-            .profile
-            .database
-            .names_with_prefix(SEEN_PREFIX)
-            .unwrap(),
-        vec![seen.clone()]
-    );
+    for at in [ROTATED + GRACE, LATE - 1, LATE, LATE + DAY - 1] {
+        device = device.reopened_at(at);
+        let node = attempt(&device).await;
+        assert!(node.saw_nothing(), "a removed device sends nothing");
+        assert_eq!(device.retired(), Some(old), "kept at {at}");
+        assert_eq!(seen_rows(&device.profile), std::slice::from_ref(&seen));
+        assert_eq!(late_note(&device.profile).is_some(), at >= LATE, "{at}");
+    }
 
-    device.at(ROTATED + GRACE);
-    let (_, node) = device.step(BundleNode::confirming()).await;
+    let device = device.reopened_at(LATE + DAY);
+    let node = attempt(&device).await;
 
     assert!(node.saw_nothing(), "a removed device sends nothing");
     assert_eq!(device.retired(), None, "the stamped pair is wiped");
-    assert!(
-        device
-            .profile
-            .database
-            .names_with_prefix(SEEN_PREFIX)
-            .unwrap()
-            .is_empty(),
+    assert_eq!(
+        seen_rows(&device.profile),
+        [] as [String; 0],
         "with its seen base keys"
     );
     assert_eq!(device.current(), current, "no rotation");
     assert_eq!(device.record(), record, "the record stays");
     assert_eq!(device.signed_version(), 2, "nothing signed");
+}
+
+/// An attempt of the late rule, the first of an open, then the static step alone.
+async fn attempt(device: &Device) -> BundleNode {
+    device.profile.check_late_wipe();
+    let mut directory = DirectoryClient::new(BundleNode::confirming());
+    let _ = device.profile.keep_static_prekeys(&mut directory).await;
+    directory.into_node()
 }
 
 /// The signing step itself refuses, with no refusal of the step before it: the

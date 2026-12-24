@@ -19,6 +19,7 @@ use super::{
     Answer, Device, PEER, PUBLIC, PoolNode, RefillError, Refilled, START, ids_of, public, refill,
     seed_bytes, set_before_answer, sorted, spend,
 };
+use crate::profile::prekeys::planted::wipe_what_is_due;
 use crate::{directory::PrekeyReceipt, error::SdkError, test_support::signing};
 
 pub(super) const OTHER_NODE: &[u8] = b"another node";
@@ -477,6 +478,7 @@ async fn a_clock_with_no_time_retires_at_stamp_zero_and_nothing_is_offered_or_wi
     );
 
     let device = device.reopened_at(START + 100 * KEEP_SECONDS);
+    wipe_what_is_due(&device.profile);
     device
         .profile
         .settle_prekey_custody(&public(), true)

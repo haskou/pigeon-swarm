@@ -18,7 +18,8 @@ use std::collections::BTreeSet;
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_core::record::RecordReader;
-use pigeon_crypto::account::AccountId;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::hex;
 use pigeon_crypto::random::history_row_id::HISTORY_ROW_ID_LEN;
 use pigeon_proto::identity_records::MAX_NETWORK_ID_BYTES;
 use pigeon_proto::payload_envelope::{MAX_TEXT_BYTES, text_body_length};
@@ -165,6 +166,46 @@ pub fn delete_unsent_in(transaction: &Transaction<'_>, id: &RowId) -> Result<(),
     RawRecords::delete(transaction, &names[at]).map(drop)
 }
 
+/// Ends the unsent text `id` of `account` in the caller's transaction, the one that writes the
+/// history row of its message: the room it held is free for what the transaction counts next.
+///
+/// # Errors
+/// [`OutboxError::UnsentNotThere`] when the account has no unsent text of the id: it was deleted or
+/// replaced since the send read it. The caller returns the error from its closure, which rolls
+/// every write back; [`StoreError::BackendFault`] and the authentication errors of the store.
+pub fn end_unsent_in(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+    id: &RowId,
+) -> Result<(), StoreError> {
+    let names = transaction.names_with_prefix(&NameRange::unsent_account(account).first)?;
+    let at = position_of(&names, id).ok_or(OutboxError::UnsentNotThere)?;
+    RawRecords::delete(transaction, &names[at]).map(drop)
+}
+
+/// The unsent text `id` of the account whose bytes are `claim`, for the send of it. One value is
+/// read, and nothing is written.
+///
+/// # Errors
+/// [`OutboxError::UnsentNotThere`] when no unsent text has the id;
+/// [`OutboxError::UnsentOfAnotherAccount`]; [`OutboxError::RecordMalformed`] for a row that does
+/// not read back, which stays; [`StoreError::BackendFault`] and the authentication errors of the
+/// store.
+pub fn unsent_of_claim(
+    database: &Database,
+    claim: &[u8; ACCOUNT_ID_LEN],
+    id: &RowId,
+) -> Result<UnsentText, StoreError> {
+    let names = unsent_names(database)?;
+    let name = &names[position_of(&names, id).ok_or(OutboxError::UnsentNotThere)?];
+    // The name is canonical, so its account part is exactly the digits of one account.
+    if !name.starts_with(&format!("{UNSENT_PREFIX}{}.", hex::encode(claim))) {
+        return Err(OutboxError::UnsentOfAnotherAccount.into());
+    }
+    let value = RawRecords::get(database, name)?.ok_or(OutboxError::UnsentNotThere)?;
+    canonical_unsent(name, &value).ok_or_else(|| OutboxError::RecordMalformed.into())
+}
+
 /// The unsent texts of `account`. Nothing is written.
 ///
 /// # Errors
@@ -218,6 +259,19 @@ pub fn accounts_with_unsent(database: &Database) -> Result<UnsentAccounts, Store
 /// Every name of the unsent range: each holds a place in the room, canonical or not.
 pub(super) fn unsent_names(reader: &impl RawRecords) -> Result<Vec<String>, StoreError> {
     reader.names_with_prefix(UNSENT_PREFIX)
+}
+
+/// As [`unsent_names`], without the unsent text `sent`: the one a send is about to end, whose
+/// place its first copy takes.
+pub(super) fn unsent_names_but(
+    reader: &impl RawRecords,
+    sent: Option<&RowId>,
+) -> Result<Vec<String>, StoreError> {
+    let mut names = unsent_names(reader)?;
+    if let Some(at) = sent.and_then(|id| position_of(&names, id)) {
+        names.remove(at);
+    }
+    Ok(names)
 }
 
 /// Where the canonical name with the id `id` is in `names`.

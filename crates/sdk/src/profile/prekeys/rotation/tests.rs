@@ -41,10 +41,12 @@ use crate::{
 
 mod answers;
 mod log;
+pub(crate) mod planted;
 mod record;
 mod removed;
 mod rival;
 mod schedule;
+mod wipe;
 
 const PASSWORD: &[u8] = b"static prekey rotation test password";
 /// The peer id of the node of the first publication's batch.
@@ -208,7 +210,7 @@ impl Device {
         Snapshot::of(&self.profile)
     }
 
-    /// Runs the static step of this open at `node` and hands the node back.
+    /// Runs one static step at `node` and hands the node back.
     async fn step(&self, node: BundleNode) -> (Result<(), RotationError>, BundleNode) {
         step(&self.profile, node).await
     }
@@ -501,8 +503,10 @@ impl DirectoryNode for BundleNode {
     }
 }
 
-/// Runs the static step of `profile` at `node` and hands the node back.
+/// Runs the wipe and then the static step of `profile` at `node`, the order of a round that read
+/// every queue to the end, and hands the node back.
 async fn step(profile: &Profile, node: BundleNode) -> (Result<(), RotationError>, BundleNode) {
+    planted::wipe_what_is_due(profile);
     let mut directory = DirectoryClient::new(node);
     let result = profile.keep_static_prekeys(&mut directory).await;
     (result, directory.into_node())

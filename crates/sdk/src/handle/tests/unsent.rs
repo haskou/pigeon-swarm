@@ -6,6 +6,7 @@
 mod beside_a_send;
 mod ending;
 mod refusals;
+mod sending;
 mod serving;
 
 use pigeon_crypto::mothers;

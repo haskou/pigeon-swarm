@@ -69,7 +69,8 @@ impl Names {
         self.state().published.len()
     }
 
-    /// The kinds of the requests received, in order: `publish`, `lookup`, `search`, `fetch`.
+    /// The kinds of the requests received, in order: `publish`, `lookup`, `search`, `fetch` and
+    /// `prekeys` for a batch of prekeys, which it refuses.
     pub(super) fn requests(&self) -> Vec<&'static str> {
         self.state().requests.clone()
     }
@@ -134,6 +135,10 @@ impl Names {
                             record: record.clone(),
                         },
                     )
+            }
+            DirectoryRequest::PublishPrekeys(_) => {
+                state.requests.push("prekeys");
+                DirectoryResponse::error(ErrorCode::Invalid)
             }
             _ => DirectoryResponse::error(ErrorCode::Invalid),
         }

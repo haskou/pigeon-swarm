@@ -121,7 +121,7 @@ pub(crate) trait ContactListLearner {
     ///
     /// # Errors
     /// The error of the fetch (`SdkError::Transport` when the node does not answer) or of the
-    /// store; the caller leaves the message unnamed and does not ask again in this open.
+    /// store. A transport error is no answer: the caller holds the message and asks again later.
     fn learn_contact_list<'call>(
         &'call mut self,
         profile: &'call Profile,
@@ -242,8 +242,7 @@ impl Profile {
         let replies = Replies {
             held,
             answer: IntroAnswer::minted(self, source.sender, from, repeat),
-            // A text whose id could not be recorded has no entry to settle: it is shown and
-            // not acknowledged.
+            // A text whose id was not recorded was not stored: it is shown and not acknowledged.
             ack: due.filter(|_| state == IdState::Recorded),
             granted,
             list_due: None,
@@ -254,10 +253,9 @@ impl Profile {
     /// `received` with its history row written when it is a message of a
     /// confirmed sender: the text is handed out whatever the write did, and a failed
     /// write rides beside it. The id of its text is added with the row, so a text whose row
-    /// did not commit has no id and is not acknowledged; a text of a sender that is not
-    /// confirmed has no row and adds its id alone. The commit of a message request wrote what there
-    /// is to write, and nobody is acknowledged before the user accepts. The entry that held the
-    /// id is the error.
+    /// did not commit, and a text of a sender that is not confirmed, which has no row, have no id
+    /// and are not acknowledged. The commit of a message request wrote what there is to write, and
+    /// nobody is acknowledged before the user accepts. The entry that held the id is the error.
     fn recorded(
         &self,
         received: Received,
@@ -273,12 +271,7 @@ impl Profile {
                     }
                 }
             }
-            Received::Unconfirmed(text) => match self.record_shown_id(id) {
-                IdState::Present(found) => Err(found),
-                state @ (IdState::Unnamed | IdState::Recorded | IdState::Unrecorded) => {
-                    Ok((Received::Unconfirmed(text), state))
-                }
-            },
+            unnamed @ Received::Unconfirmed(_) => Ok((unnamed, IdState::Unrecorded)),
             stored @ (Received::Request(_) | Received::Control) => Ok((stored, IdState::Unnamed)),
         }
     }

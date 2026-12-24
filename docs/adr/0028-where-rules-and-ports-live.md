@@ -1002,7 +1002,7 @@ domain (`prekeys` imports `pending_publication`, which never imports `prekeys`) 
 | `open/` | lifecycle | every entry that opens, creates or checks a profile, and the one function under them (`from.rs`) |
 | `key_protection/` | lifecycle | what the profile adds to the key protection of `pigeon-key-protection` (ADR 0008): the protection offer, the unlock hint, the class of the key store, and the forgetting of the attempts of a key store |
 | `pending_publication/` | lifecycle | the publication of a linked device's bundle and one-time prekeys, kept so that a stop in the middle can be finished, and the refill, custody ledger and retired list of the one-time pool |
-| `prekeys/` | lifecycle | the rotation of the own static prekey pair, the held private prekeys and the publication status, with the one entry `keep_prekeys` of the receiver |
+| `prekeys/` | lifecycle | the rotation of the own static prekey pair, the held private prekeys and the publication status, with three entries: `keep_prekeys` of the receiver, on the directory connection, and the two wipes of the retired prekeys, which need no node: `wipe_read_to_end` of the receiver and `check_late_wipe` of the start of the messenger, of the opening of an inbox and of the receiver |
 | `own_recheck/` | facade | the profile side of the periodic re-check of the own device list: the production draw (`draw.rs`) |
 | `tests/` | test code | the unit tests of the profile as a whole |
 | `activation_records/`, `environment/`, `error/`, `linking_send/`, `sibling_grant_send/`, `transaction/`, `wall_clock/` | test code | the tests of the root file of the same name |
@@ -1150,7 +1150,11 @@ the clock and the ends of the channels move, once, at spawn. The thread then mak
 a local of one function and keeps every `Receiver` in a `Session` that borrows it, so the borrow checker orders their
 drops and no `unsafe` and no self-referential type is needed. `Handle::spawn_confirmed` is the start of a front end: it
 takes a `ConfirmedProfile` that was opened elsewhere (see "The start of a session"), which moves into the thread once
-inside the same `spawn` body.
+inside the same `spawn` body. The thread has a stack of 3 MiB, and of 1.5 MiB in the unit tests of `pigeon-sdk`: the
+deepest command, the first text to a contact, takes 1140 KiB over a real connection in a build without optimisation, and
+a send behind a queued acknowledgement 1136 KiB, so a change that makes a command deeper ends those tests before it can
+end a program. The future of each command is on the heap, so a new command does not add its size to the stack of every
+other one.
 
 **Commands.** The `Handle` holds a bounded `mpsc::Sender` of a closed `Command` enum, and each command carries a oneshot
 for its reply. There is no accessor for the profile, the messenger or a receiver and no closure that runs on them, so the
@@ -1195,7 +1199,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `link_send` | the gate (`Profile::authorize`) and then `Profile::send_linking` (E9), in one command; the `UserAuthorization` never leaves the thread |
 | `link_confirm_account_number` | `PendingLinking::confirm_account_number` (A6), for the offer whose account was sent |
 | `link_apply_reply` | `ExistingDevice::apply_reply` (step four, A9), built from the own records like the command line builds it, over the directory of the node the roles name (`roles.named()`, class N; ADR 0021 section 2.13.1), never the node of the own mailbox, which must not learn the account |
-| `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT` |
+| `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT`. When the receiver has no directory connection, both dial its intro node again before the read, at most once every 24 hours (`Messenger::dial_missing_directory`): `receive` for at most its own timeout, which the read then has in full, and `poll` for at most the time limit of a dial. A dial that fails is no error of the read |
 | `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `close_receiver` | the `Receiver` method of that name |
 | `history_page`, `delete_conversation` | `Profile::history_page` and `Profile::delete_history` (section 2.10): one short store call each, no node |
 | `mark_conversation_read` | `pigeon_store::history::mark_read_in` (section 2.10, "Read place"): one store transaction that writes the counter of the conversation and nothing else; no node and no acknowledgement |
@@ -1216,6 +1220,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `contacts_to_send` | `Messenger::contacts_to_send` over `pigeon_store::outbox::accounts_to_send`: the stored contacts with a queued copy, a kept text or a copy awaiting its acknowledgement, from the names of the outbox and one contact row of each account that holds a name, no node. One page of 1 to 100 rows (`ContactListPageSize`, 50 by default), ascending by account bytes; the cursor is a `Revision` of the list (`Session::to_send`, the order of its own) and a changed list is `HandleError::ToSendChanged`. A row is the account and its `ToSendKinds`; the page and the row are `wire_secret` (they name accounts), the cursor and the page size `wire_public` |
 | `unsent_texts`, `accounts_with_unsent` | `Profile::unsent_texts` and `Profile::accounts_with_unsent` over `pigeon_store::outbox` (ADR 0021 section 2.6.2, "Unsent"): the unsent texts of one account in the order of the calls that stored them, each with its row id, the time of the press and the text, and the accounts that have one. Both ask no node and write nothing, and a row that does not read back is counted in the answer (`unreadable`). The answers are `wire_secret`: one holds texts, the other names contacts |
 | `store_unsent`, `delete_unsent` | `Profile::store_unsent` and `Profile::delete_unsent`, beside the queue and not commands of it ("Shutdown and drop order"): one local transaction that seals and signs nothing. With `replaces` the old text goes and the new one comes in one commit |
+| `send_unsent` | `Messenger::send_unsent` on the receiver the id names: `send` with the text, the network and the row id of an unsent text, at the time of the call. The text is read before the first wait, so one that is not there or belongs to another account is `SdkError::UnsentRefused` with no node asked. The transaction that writes the history row ends the unsent text; one that was deleted or replaced while the send ran ends the whole send, and nothing of it leaves |
 | `resend_queued` | `Messenger::resend_queued` on the receiver the id names, to a card or a target: the queued copies of one account are sent again in queue order; a `Whole` command, so a copy never stops half way between the node taking it and its row saying so |
 
 The two rotation drivers that take a future (`run_rotations_while_unlocked` and `run_with_rotation`) are not commands:
@@ -1338,7 +1343,7 @@ a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `ad
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `held_account_of_claim`, `check_paper_seed`, `change_password`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
 `linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`mark_conversation_read`, `delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_row`, `contact_list`, `contact_names`, `conversations`, `message_requests`, `message_request_texts`, `delete_message_request`, `delete_all_message_requests`, `refuses_strangers`, `set_refuse_strangers`, `outbox_state`, `outbox_states`, `delivery_of_rows`, `contacts_to_send`, `unsent_texts`, `accounts_with_unsent`, `resend_queued` and `target_of_contact`: 63, as the
+`mark_conversation_read`, `delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_row`, `contact_list`, `contact_names`, `conversations`, `message_requests`, `message_request_texts`, `delete_message_request`, `delete_all_message_requests`, `refuses_strangers`, `set_refuse_strangers`, `outbox_state`, `outbox_states`, `delivery_of_rows`, `contacts_to_send`, `unsent_texts`, `accounts_with_unsent`, `send_unsent`, `resend_queued` and `target_of_contact`: 64, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
@@ -1641,7 +1646,8 @@ a clear header, the identity key alone or a device id.
 every caller reaches, after the ratchet commit) only when the outcome is a `Received::Message` of a confirmed sender: a refused
 blob, a control message, a linking message and a message of an own device (a sibling) are never stored, and a text of an accepted
 account whose device no served list confirmed in this open (`UnconfirmedMessage`, which has no sender; ADR 0002 section 2.10, R7) is
-handed out once and not stored. The text of a message request is kept with its request and enters the history only when the user
+handed out once and not stored, with no id and no acknowledgement; before that it waits at the node for up to 10 minutes while no
+node answers the fetch of the list (the same row of ADR 0002). The text of a message request is kept with its request and enters the history only when the user
 accepts ("The texts of a message request" below). One row per send, written in the commit transaction of the
 first copy of the send (the transaction that stores its session row and its q row, `Profile::enqueue_in`, or the transaction of the
 keep that stores its p rows, `Profile::keep_pending`), only for a text: a send
@@ -1656,7 +1662,7 @@ further device is routed, while an earlier copy of the send may already be commi
 is handed out once with `MessageSender::history_error` beside it, which marks it as not saved, logged without text, account or index, and there is no retry: a
 second write for one opened blob would break "once per blob". The id of such a text is not added to the seen message ids and no
 acknowledgement is owed for it: an acknowledgement says that this device stored the text (ADR 0021 section 2.6.2, "Acknowledged
-means stored", with the one exception of "What stays open", item 3: a text of a sender that no list confirmed in this open has no row and is acknowledged all the same). The sender's second copy is stored and acknowledged once the history has room; while the history stays full, a text
+means stored"). The sender's second copy is stored and acknowledged once the history has room; while the history stays full, a text
 may be shown twice, and the sender sees the copy as not acknowledged. The row is written with the id in one transaction, so a
 crash between the ratchet commit and the row leaves no id, and the second copy recovers the text.
 
@@ -1881,7 +1887,8 @@ goes through the contact skipped it. The fill now holds documents that are signe
 The accepted account at `C` = 254 seen base keys (its correspondent record, its list of 10 416 bytes and 254 rows) adds
 0.333 ms to the open (the median of 5 opens of a profile holding only it, minus the empty profile), under the ceiling of 10 ms
 (1 % of the threshold); `C` is never lowered silently, because it carries the property that an honest device always opens its
-sessions.
+sessions, for up to 12 devices of one account whose texts stay unanswered while the queues are read to the end and the node
+confirms the new prekey bundle, and for fewer when one of the two fails (ADR 0014 section 2.6.2).
 
 *Covered by a cap, and filled in the measurement:* the seen base key rows, each listed under its sender account in one list (ADR 0014 section 2.6.2, "The per-account list"): at most `L` = 64 live entries with each message request and `C` = 254 (two fresh states for each of the 127 device ids) for each accepted or own account, a fresh state past the cap refused for good and no kept row evicted. The contact, session and notice rows that a first message from a new account creates are held to the message requests: at most `REQUEST_CAP` requests, each with at most `SESSION_BYTES_BOUND` bytes of session rows (ADR 0014 section 2.6.2, ADR 0021 section 2.7).
 

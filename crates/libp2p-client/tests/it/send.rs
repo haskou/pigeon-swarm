@@ -32,6 +32,7 @@ mod delivery_ack;
 mod identity_change;
 mod inbox_first;
 mod kept_nodes;
+mod list_hold;
 pub(crate) mod nodes;
 mod pending;
 mod refused_ticket;

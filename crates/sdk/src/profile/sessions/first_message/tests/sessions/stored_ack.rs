@@ -183,16 +183,15 @@ async fn a_crash_between_the_ratchet_step_and_the_history_row_acknowledges_nothi
     assert!(queue_ack(&bob, &mut alice, due).await.is_some());
 }
 
-/// The one case in which an acknowledgement does not wait for a row (ADR 0021, "What stays
-/// open"): a text of a sender that no list confirmed in this open has no history row, is handed
-/// out once and is acknowledged. Closing it inverts this test.
 #[tokio::test]
-async fn a_text_of_a_sender_no_list_confirmed_in_this_open_is_handed_out_with_no_row_and_acknowledged()
- {
-    let (alice, mut bob) = bob_accepted_alice().await;
+async fn a_text_of_a_sender_no_list_confirmed_in_this_open_has_no_row_no_id_and_no_acknowledgement()
+{
+    let (mut alice, mut bob) = bob_accepted_alice().await;
     // The next run has fetched no list of Alice yet.
     bob.restart();
+    let owed_before = bob.profile.owed_acks(None).len();
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
+    let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let mut inbox = bob.profile.inbox(clock());
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
@@ -203,6 +202,15 @@ async fn a_text_of_a_sender_no_list_confirmed_in_this_open_is_handed_out_with_no
     );
     assert_eq!(received.as_slice(), b"hello", "handed out once");
     assert_eq!(texts(&bob, &alice), [b"first".to_vec()], "no history row");
-    assert!(replies.ack.is_some(), "and still acknowledged");
+    assert!(replies.ack.is_none(), "nobody is told that it arrived");
+    assert_eq!(entry(&bob, &alice, &id(7)), None, "no id is recorded");
+    assert_eq!(bob.profile.owed_acks(None).len(), owed_before);
+    // Control: the second copy of the same text, once a send of this open fetched the list.
+    send(&bob, &mut alice, b"to Alice").await.unwrap();
+    let mut inbox = bob.profile.inbox(clock());
+    let (stored, replies) = open_in(&bob, &mut inbox, &again).unwrap();
+    assert!(matches!(*stored, Received::Message(_, _, None)));
+    assert_eq!(texts(&bob, &alice).len(), 2, "its row");
+    assert!(replies.ack.is_some());
     assert!(matches!(entry(&bob, &alice, &id(7)), Some(Seen::Owed(_))));
 }

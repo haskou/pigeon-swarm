@@ -312,7 +312,7 @@ async fn the_first_seen_time_is_the_wall_clock_of_the_profile() {
 
 #[tokio::test]
 async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
-    let (alice, mut bob) = established().await;
+    let (mut alice, mut bob) = established().await;
     bob.profile.accept_request_for_a_test(&alice.account_id());
     let (one, two) = (
         send_id(&alice, &mut bob, b"hello", id(7)).await,
@@ -326,6 +326,12 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
     })
     .unwrap();
     let account = other.account(&bob.seed).unwrap();
+    let alice_id = alice.account_id();
+    alice
+        .served
+        .learn_contact_list(&other, &alice_id)
+        .await
+        .unwrap();
     let second = std::rc::Rc::new(std::cell::RefCell::new(None));
     let _gap = {
         let second = std::rc::Rc::clone(&second);
@@ -353,9 +359,11 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
         b"hello".to_vec(),
         "the copy that inserted first is shown"
     );
-    // The other handle has no confirmed sender, so it wrote no row; the copy that lost the insert
-    // wrote none either.
-    assert_eq!(texts(&bob, &alice), [b"first".to_vec()]);
+    assert_eq!(
+        texts(&bob, &alice),
+        [b"hello".to_vec(), b"first".to_vec()],
+        "the copy that lost the insert wrote no second row"
+    );
     assert!(matches!(entry(&bob, &alice, &id(7)), Some(Seen::Owed(_))));
 }
 

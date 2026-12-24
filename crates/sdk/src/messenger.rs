@@ -41,6 +41,7 @@ pub(crate) use self::message_requests::{ListedMessageRequest, MessageRequestList
 use self::pacing::{OutboxPacing, RotationPacing};
 pub(crate) use self::receiver::Handout;
 use self::receiver::ReceiverParts;
+pub(crate) use self::receiver::check_poll_interval;
 pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
@@ -96,7 +97,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// all come from the profile.
     ///
     /// It deletes the admission tokens of the profile that expired at the time of
-    /// `clock` (ADR 0021 section 2.3.1), unused.
+    /// `clock` (ADR 0021 section 2.3.1), unused, and looks for retired prekeys that are kept past
+    /// their latest wipe (ADR 0014 section 2.6.1), for an application whose node is away opens no
+    /// inbox. An error of that look fails nothing.
     ///
     /// # Errors
     /// [`SdkError::SeedUnreadable`] when the profile cannot open its sealed seed;
@@ -108,6 +111,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, SdkError> {
         profile.discard_expired_admission(clock.as_ref())?;
+        profile.check_late_wipe();
         Ok(Self {
             connector,
             profile,
@@ -276,13 +280,18 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// The receiver also holds a class N directory connection to the intro
     /// node, on which it confirms a grant that a correspondent's new device
     /// sends on a `0x01` record (spec section 4.5.5), and fetches the
-    /// `DeviceList` of an accepted correspondent once per contact per open of
-    /// the profile, when a message of that contact opened and no list of this
-    /// open names its device: a profile opened again after a lock names the
-    /// sender of the messages of its held contacts after that fetch, and the
-    /// message waits for it (ADR 0002 section 2.10, R7 receive side). A node
+    /// `DeviceList` of an accepted correspondent when a message of that
+    /// contact opened and no list of this open of the profile names its device:
+    /// a profile opened again after a lock names the sender of the messages of
+    /// its held contacts after that fetch, and the message waits at the node
+    /// while no node answers it (ADR 0002 section 2.10, R7 receive side). A node
     /// that cannot be dialled there is no error: such grants are dropped and
-    /// such messages are returned with no sender instead.
+    /// such messages are returned with no sender instead. The [`Handle`] dials it
+    /// again once every 24 hours, at a read ([`Handle::poll`], [`Handle::receive`]).
+    ///
+    /// [`Handle`]: crate::Handle
+    /// [`Handle::poll`]: crate::Handle::poll
+    /// [`Handle::receive`]: crate::Handle::receive
     ///
     /// # Errors
     /// [`SdkError`] when the keys cannot be made or read, a node cannot be
@@ -295,6 +304,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     where
         <C as DirectoryConnector>::Node: 'profile,
     {
+        // Before anything that a node, or the removal of this device, can refuse.
+        self.profile.check_late_wipe();
         // A removed device registers nothing and publishes no bundle (ADR 0027
         // section 2.4). Checked first, so a removed device opens no connection;
         // the registration takes its own permit right before it is sent.
@@ -320,16 +331,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         self.profile
             .note_reading_node(network.as_proto(), roles.own());
         let intro = self.connector.connect_outbound(roles.named()).await?;
-        // Class N, on the node the intro queue is read on (ADR 0021 section
-        // 2.13), never on the class U node of the own mailbox.
-        let directory = self
-            .connector
-            .connect_directory(roles.named())
-            .await
-            .ok()
-            .map(|node| {
-                Box::new(DirectoryClient::new(node)) as Box<dyn ReceiverDirectory + 'profile>
-            });
+        let directory = self.receiver_directory(roles.named()).await;
         let receiver = Receiver::over(ReceiverParts {
             profile: self.profile,
             account: Arc::clone(&self.account),
@@ -338,6 +340,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             intro_node: intro,
             mailbox,
             directory,
+            named_node: roles.named().to_owned(),
             pacing: Arc::clone(&self.outbox),
             class_u_node: roles.is_split().then(|| roles.own().to_owned()),
             closing: self.closing.clone(),
@@ -352,6 +355,43 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // correspondent, and an inline future would grow every caller's.
         let _ = Box::pin(self.fan_out_grants(network, roles)).await;
         Ok(receiver)
+    }
+
+    /// A new directory connection for a receiver, `None` when the node at `address` cannot be
+    /// dialled. Class N, on the node the intro queue is read on (ADR 0021 section 2.13), never on
+    /// the class U node of the own mailbox.
+    async fn receiver_directory(
+        &self,
+        address: &str,
+    ) -> Option<Box<dyn ReceiverDirectory + 'profile>>
+    where
+        <C as DirectoryConnector>::Node: 'profile,
+    {
+        // Boxed: a dial is a large future, and a read of the owner thread holds this one.
+        let dial = Box::pin(self.connector.connect_directory(address));
+        let node = dial.await.ok()?;
+        Some(Box::new(DirectoryClient::new(node)))
+    }
+
+    /// Dials the intro node of `receiver` again when its directory connection is missing, at most
+    /// once every 24 hours counted from its opening or the last try, and has the receiver take the
+    /// connection. A removed device dials nothing: the read that follows says so. A dial that
+    /// fails, or that the caller cuts, changes nothing, and the next one comes a day later.
+    pub(crate) async fn dial_missing_directory(
+        &self,
+        receiver: &mut Receiver<'profile, C::Own, C::Outbound>,
+    ) where
+        <C as DirectoryConnector>::Node: 'profile,
+    {
+        if self.profile.refuse_when_removed().is_err() {
+            return;
+        }
+        let Some(address) = receiver.directory_dial_starts() else {
+            return;
+        };
+        if let Some(directory) = self.receiver_directory(&address).await {
+            receiver.take_directory(directory);
+        }
     }
 
     /// The mailbox of `network` from the store, or a new one.

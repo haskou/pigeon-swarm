@@ -32,6 +32,29 @@ fn the_defaults_are_the_values_of_the_design_and_pass_the_checks() {
     assert_eq!(defaults.awaiting_total(), 16_384);
     assert_eq!(defaults.acknowledgement_share(), 2048);
     assert_eq!(defaults.reseal_wait(), Duration::from_hours(72));
+    assert_eq!(defaults.list_hold(), Duration::from_mins(10));
+}
+
+#[test]
+fn the_list_hold_is_at_least_1_minute() {
+    let shortest = Duration::from_mins(1);
+    let taken = settings(|v| v.list_hold = shortest).unwrap();
+    assert_eq!(taken.list_hold(), shortest);
+    assert_eq!(
+        settings(|v| v.list_hold = Duration::from_millis(59_999)),
+        out_of_range(OutboxValue::ListHold)
+    );
+}
+
+#[test]
+fn the_list_hold_is_at_most_30_minutes() {
+    let longest = Duration::from_mins(30);
+    let taken = settings(|v| v.list_hold = longest).unwrap();
+    assert_eq!(taken.list_hold(), longest);
+    assert_eq!(
+        settings(|v| v.list_hold = Duration::from_millis(1_800_001)),
+        out_of_range(OutboxValue::ListHold)
+    );
 }
 
 #[test]

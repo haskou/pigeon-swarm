@@ -159,8 +159,8 @@ impl ProfileInbox<'_> {
     /// the profile has fetched no list yet, so a message of an accepted contact is
     /// unconfirmed here until a send or an accept fetched the contact's list in
     /// this open, or the inbox is read by a receiver that fetches it
-    /// ([`ProfileInbox::asking_for_contact_lists`], once per contact per open,
-    /// ADR 0002 section 2.10, R7 receive side). A text of a message request is kept
+    /// ([`ProfileInbox::asking_for_contact_lists`], ADR 0002 section 2.10, R7
+    /// receive side). A text of a message request is kept
     /// with it and is never handed out ([`Received::Request`]). A grant goes
     /// to the gate, never out. Crate-private (ADR 0025 section 2.8.4, rule A1).
     pub(crate) fn open(
@@ -305,8 +305,8 @@ impl ProfileInbox<'_> {
     }
 
     /// This inbox, read by a receiver that fetches the list of a held contact: a message of
-    /// an accepted correspondent that no list of this open confirms is then refused once per
-    /// contact per open with [`ReceiveError::ContactListDue`] (`list_due.rs`).
+    /// an accepted correspondent that no list of this open confirms is then refused with
+    /// [`ReceiveError::ContactListDue`] while its list is due or it is held (`list_due.rs`).
     #[must_use]
     pub(crate) const fn asking_for_contact_lists(mut self) -> Self {
         self.asks_for_contact_lists = true;

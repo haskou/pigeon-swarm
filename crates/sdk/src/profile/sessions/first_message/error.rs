@@ -54,9 +54,10 @@ pub enum ReceiveError {
     /// list served in this open confirmed, and the inbox was made for a receiver that fetches
     /// the list of such a contact before it names the sender
     /// (`ProfileInbox::asking_for_contact_lists`). The open was rolled back whole: the ratchet,
-    /// the prekeys, the seen ids, the history and the contacts are as before. Returned once per
-    /// contact per open; the receiver fetches the list and opens the blob once more, and that
-    /// result is final. An inbox that was not asked for it never returns it.
+    /// the prekeys, the seen ids, the history and the contacts are as before. The receiver
+    /// fetches the list and opens the blob once more; while no node answers, the blob waits at
+    /// the node, and is then opened with no sender when the hold ends (`list_due.rs`). An inbox
+    /// that was not asked for it never returns it.
     #[error("the list of the sender is due before the message is opened for good")]
     ContactListDue,
     /// The held record could not be read or replaced; a revocation the stale

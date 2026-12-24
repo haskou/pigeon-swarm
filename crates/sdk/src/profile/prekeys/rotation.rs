@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rotation of the own static prekey pair at app open (spec 3.2.1 rows P1
-//! to P5, "Transitions of the own static prekey pair"; ADR 0014 section 2.6.1).
+//! The rotation of the own static prekey pair (spec 3.2.1 rows P1 to P4,
+//! "Transitions of the own static prekey pair"; ADR 0014 section 2.6.1).
 //!
-//! One step per receiver, after its reads and before the one-time refill, on
-//! the class N directory connection of the intro node: drop a retired pair whose
-//! grace is over (P5, with no gate), then, for a device that is not removed and
-//! whose publication is `Published`, rotate a pair that is due (P1) and send the
-//! kept bundle of the last rotation while its retired pair is held (P2),
-//! stamping the pair at the first confirmation (P3) or at the silent bound (P4).
+//! One step a day of each receiver, after its reads and before the one-time refill, on
+//! the class N directory connection of the intro node: for a device that is not
+//! removed and whose publication is `Published`, rotate a pair that is due (P1)
+//! and send the kept bundle of the last rotation while its retired pair is held
+//! (P2), stamping the pair at the first confirmation (P3) or at the silent
+//! bound (P4). The wipe of a retired pair (P5) needs no node and comes before
+//! the step of its round (`super::wipe`), so the step may rotate again.
 //!
 //! The rotation, its signature at the next bundle version and the writes of the
 //! sealed set, the record `prekeys.rotation.v1` and the raised signed counter
@@ -16,10 +17,12 @@
 //! due. A held pair is checked against the record without the seed (`kept`).
 
 use pigeon_core::registration::{resign::FIRST_SIGNED, rotation_record::RotationRecord};
+use pigeon_platform::error_chain::chain_text;
 use pigeon_store::private_prekeys::HeldPrekeys;
 
 use crate::{
     directory::DirectoryClient,
+    error::TransportError,
     port::DirectoryNode,
     profile::{
         Profile,
@@ -38,37 +41,37 @@ use error::RotationError;
 const RECORD_NAME: &str = "prekeys.rotation.v1";
 
 impl Profile {
-    /// Runs the static prekey step of this open on `directory`, the class N
-    /// connection of the receiver's intro node (rows P5, P1 and P2 to P4, in
-    /// the module documentation). Errors: [`RotationError`] for a damaged or
+    /// Runs one static prekey step on `directory`, the class N
+    /// connection of the receiver's intro node (rows P1 and P2 to P4, in the
+    /// module documentation). Errors: [`RotationError`] for a damaged or
     /// missing record, a seed that does not open when due, a removed device or
     /// the store; [`Profile::keep_prekeys`] logs it.
     pub(super) async fn keep_static_prekeys<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
     ) -> Result<(), RotationError> {
-        self.drop_expired_retired_pair()?;
         let permit = self.refuse_sending_when_removed()?;
         let Some(kept) = self.settle_static_pair()? else {
             return Ok(());
         };
+        self.note_bundle_sent(&kept);
         let answer = directory
             .publish_bundle(kept.bundle().clone(), permit)
             .await;
+        let _ = self.take_bundle_sent();
         self.settle_after_send(&kept, answer)
     }
 
-    /// Row P5: wipes a retired pair whose grace is over, with its seen base keys.
-    /// It has no gate: a removed device or a profile that is not `Published` keeps
-    /// no old pair past its window (spec 3.2.1 row P5).
-    fn drop_expired_retired_pair(&self) -> Result<(), RotationError> {
-        self.vault.drop_retired_prekeys(
-            &self.database,
-            self.signer().registration_id(),
-            self.crypto_device_id(),
-            &*self.wall_clock,
-        )?;
-        Ok(())
+    /// Settles a step that was cut while the kept bundle was on its way as one that timed out, so
+    /// a node that takes the bundle and never answers does not escape the silent bound. Nothing
+    /// when no step was cut there. Synchronous, and an error is only logged, without a key.
+    pub(crate) fn settle_cut_step(&self) {
+        let Some(kept) = self.take_bundle_sent() else {
+            return;
+        };
+        if let Err(error) = self.settle_after_send(&kept, Err(TransportError::TimedOut)) {
+            tracing::warn!(error = %chain_text(&error), "a static prekey step that was cut was not settled");
+        }
     }
 
     /// Row P1, then the record of row P2: rotates a pair that is due, and
@@ -115,4 +118,4 @@ fn between_read_and_write() {
 const fn between_read_and_write() {}
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

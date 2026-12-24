@@ -30,10 +30,10 @@ pub(crate) use self::pending::{Keep, KeptCopy, Recipients};
 #[cfg(test)]
 use crate::profile::write_setting;
 use crate::{
-    error::{SdkError, StoreCause},
+    error::{SdkError, StoreCause, UnsentRefused},
     profile::{Profile, duration_ms, read_setting, wall_clock::unix_seconds},
 };
-use pigeon_core::history::settings::HistorySettings;
+use pigeon_core::history::{row_id::RowId, settings::HistorySettings};
 use pigeon_core::outbox::{
     MessageId,
     attempt::Attempt,
@@ -124,8 +124,20 @@ impl Profile {
         device: &RemoteDevice,
         admission: Admission,
     ) -> Result<(), SdkError> {
+        self.check_outbox_room_but(device, admission, None)
+    }
+
+    /// As [`Profile::check_outbox_room`], for the send of the unsent text `sent`: it leaves out the
+    /// place of that text, which the first copy of the send takes. Errors: `OutboxFull`.
+    pub(crate) fn check_outbox_room_but(
+        &self,
+        device: &RemoteDevice,
+        admission: Admission,
+        sent: Option<&RowId>,
+    ) -> Result<(), SdkError> {
         let address = SessionRecordAddress::of(device)?;
-        outbox::check_room(&self.database, &self.outbox_settings(), &address, admission)
+        let settings = self.outbox_settings();
+        outbox::check_room_but(&self.database, &settings, &address, admission, sent)
             .map_err(outbox_refusal)
     }
 
@@ -549,16 +561,21 @@ const fn longest_draw(bound: NonZeroU64) -> u64 {
     bound.get() - 1
 }
 
-/// An `OutboxFull` of the store as the error of the sdk; every other store
-/// error stays a store error.
+/// The error of the sdk for a refusal of the outbox: a full outbox and the refusals of an unsent
+/// text as their own variants; every other store error stays a store error.
 pub(in crate::profile) fn outbox_refusal(error: StoreError) -> SdkError {
     match error {
         StoreError::Outbox(OutboxError::OutboxFull(which)) => SdkError::OutboxFull(which.into()),
+        StoreError::Outbox(OutboxError::UnsentNotThere) => UnsentRefused::NotThere.into(),
+        StoreError::Outbox(OutboxError::UnsentOfAnotherAccount) => {
+            UnsentRefused::OtherAccount.into()
+        }
+        StoreError::Outbox(OutboxError::UnsentAlreadySent) => UnsentRefused::AlreadyStored.into(),
         other => other.into(),
     }
 }
 
-/// The refusal of a cap that came out of the commit transaction as a store
+/// The refusal of the outbox that came out of the commit transaction as a store
 /// error, as the error of the sdk; every other error stays as it is.
 pub(super) fn refusal_of(error: SdkError) -> SdkError {
     match error {

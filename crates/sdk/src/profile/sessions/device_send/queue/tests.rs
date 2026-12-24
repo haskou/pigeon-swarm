@@ -63,7 +63,13 @@ fn the_row_of_a_send_keeps_the_index_the_first_copy_wrote() {
 #[test]
 fn a_new_seal_is_queued_at_the_whole_seconds_of_its_row_time() {
     let route = CopyRoute::Intro { custodian: vec![1] };
-    let reseal = QueueCopy::resealed(MessageId::from_bytes([7; 16]), route.clone(), 3, 7_999);
+    let reseal = QueueCopy::resealed(
+        MessageId::from_bytes([7; 16]),
+        route.clone(),
+        3,
+        7_999,
+        None,
+    );
     let first = QueueCopy::of_text(route, SentRow::at(5_999));
 
     assert_eq!(reseal.queued_at(1_000_000), 7);

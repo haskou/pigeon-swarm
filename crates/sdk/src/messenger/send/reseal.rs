@@ -10,9 +10,15 @@
 //! keeps its state (`inbox_first.rs`). [`Messenger::reseal_due`] then seals each due copy again,
 //! after the list of the contact was fetched and its dropped keys were removed: the queued room is
 //! checked, the text is read from its history row, and the copy takes the route of a fresh send of
-//! the device, which queues it, in the transaction of its session row, as the one re-seal. A
-//! failure of any step before that transaction leaves the copy awaiting its acknowledgement for
-//! the next resend.
+//! the device, which queues it, in the transaction of its session row, as the one re-seal.
+//!
+//! A new seal never goes on the session state of the first one: the contact may have deleted that
+//! state, and nothing says so. When it is still the current state, the seal starts a new one from
+//! a fetched bundle (`device_send/rounds.rs`); the copies after it, in the order their texts were
+//! written, use the state it started. A failure of any step before the commit leaves the copy
+//! awaiting its acknowledgement for the next resend, and ends the new seals of the device for this
+//! pass: each of the others would ask for the same bundle, and a later text would go first. There
+//! is no seal on the old state instead.
 //!
 //! The text of a copy is read for one copy at a time and dropped with it.
 
@@ -32,6 +38,7 @@ use pigeon_crypto::{
     session::record::SessionRecordAddress,
 };
 use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::outbox::StateBaseKey;
 
 use super::{CardNodes, Content, Delivery, Target, report::ResendReport, routes::CopyTrail};
 use crate::{
@@ -56,6 +63,28 @@ pub(super) struct DueReseal {
     id: CoreMessageId,
     history_index: u64,
     written_at: u64,
+    /// The session state of its first seal.
+    state: StateBaseKey,
+}
+
+/// How the new seals of one device ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ResealEnd {
+    /// Every copy had its turn.
+    Done,
+    /// A new seal failed before its commit, or the outbox had no room for it at the commit: the
+    /// address waits now.
+    Waits,
+    /// A close of the handle ended the pass before the next copy.
+    Closed,
+}
+
+/// What one new seal came to, for the copies after it.
+enum Resealed {
+    /// The next copy has its turn.
+    Next,
+    /// The address waits: no later copy is sealed in this pass.
+    Last,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
@@ -133,6 +162,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                                 id,
                                 history_index,
                                 written_at,
+                                state: record.state(),
                             });
                         }
                     }
@@ -206,9 +236,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// route of a fresh send (module documentation). The caller sends the copies the seal queued
     /// behind older ones with the rest of the queue of the device.
     ///
-    /// Returns whether a new seal failed before its commit and the address waits now: the flush of
-    /// the address that follows would clear that wait, so the caller skips it. So does a close of
-    /// the handle, which ends the pass before the next copy: the copies left stay awaiting.
+    /// The first new seal that fails before its commit, and the first one the caps of the outbox
+    /// refuse at the commit, end the pass of the device: the copies left stay awaiting, as they do
+    /// when the handle closes.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] and the errors of the store the profile cannot read.
@@ -219,7 +249,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         device: &RemoteDevice,
         due: &[DueReseal],
         report: &mut ResendReport,
-    ) -> Result<bool, SdkError> {
+    ) -> Result<ResealEnd, SdkError> {
         let ResealPass {
             directory,
             nodes,
@@ -228,11 +258,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         } = pass;
         let address = SessionRecordAddress::of(device)?;
         let peer = device.account_id();
-        let mut waits = false;
         let mut point = self.closing.rows();
         for copy in due.iter().filter(|copy| copy.address == address) {
             if point.stops().await {
-                return Ok(true);
+                return Ok(ResealEnd::Closed);
             }
             // A holder the fetched list changed, or a revoked key, ended the copy meanwhile.
             let state = self.profile.queue_state(&address, &copy.id)?;
@@ -265,22 +294,25 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     id: copy.id,
                     history_index: copy.history_index,
                     sent_ms,
+                    silent: Some(copy.state),
                 },
             };
             let mut trail = CopyTrail::default();
             let sealed = self
                 .route_device(inbox, directory, nodes, &target, mailboxes, &mut trail)
                 .await;
-            waits |=
-                self.count_resealed(device, peer, &copy.id, copy.written_at, &sealed, report)?;
+            match self.count_resealed(device, peer, &copy.id, copy.written_at, &sealed, report)? {
+                Resealed::Next => {}
+                Resealed::Last => return Ok(ResealEnd::Waits),
+            }
         }
-        Ok(waits)
+        Ok(ResealEnd::Done)
     }
 
     /// What one new seal came to, in the counts of the report. A queued room that filled between
     /// the check and the commit ended the seal with nothing written: the copy fails. Any other
-    /// refusal before the commit leaves the copy awaiting, and the address waits (the answer is
-    /// `true`).
+    /// refusal before the commit leaves the copy awaiting. After both the address waits, for the
+    /// seal may have cost a bundle.
     fn count_resealed(
         &self,
         device: &RemoteDevice,
@@ -289,8 +321,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         written_at: u64,
         sealed: &Result<Delivery, SdkError>,
         report: &mut ResendReport,
-    ) -> Result<bool, SdkError> {
-        let waits = match sealed {
+    ) -> Result<Resealed, SdkError> {
+        let address_waits = match sealed {
             Ok(Delivery::Put | Delivery::Intro) => {
                 report.sent += 1;
                 false
@@ -312,15 +344,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
             Err(SdkError::OutboxFull(_)) => {
                 self.fail_unconfirmed(device, peer, id, written_at, report)?;
-                false
+                true
             }
             Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
             Err(_) => true,
         };
-        if waits {
-            self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+        if !address_waits {
+            return Ok(Resealed::Next);
         }
-        Ok(waits)
+        self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+        Ok(Resealed::Last)
     }
 }
 

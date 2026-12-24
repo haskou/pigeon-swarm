@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use pigeon_crypto::clock;
+
 use super::{Session, message_request_ops::acceptance_error};
 use crate::{
     InboxOutcome, MessagingTarget, NetworkId, Receiver,
@@ -18,7 +20,7 @@ use crate::{
         wire::Slot,
     },
     linking::ReplyEvent,
-    messenger::{AcceptReport, Handout, SendReport},
+    messenger::{AcceptReport, Handout, HistoryRowId, SendReport, check_poll_interval},
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
 };
 
@@ -57,6 +59,28 @@ where
         reply.finish(driven.map(|result| result.map_err(acceptance_error)));
     }
 
+    /// Sends the unsent text of `row` to the account of the target, in the network it was stored
+    /// for.
+    pub(super) async fn send_unsent(
+        &mut self,
+        mode: Care,
+        receiver: Slot<ReceiverId>,
+        target: Slot<MessagingTarget>,
+        row: Slot<HistoryRowId>,
+        mut reply: Reply<SendReport>,
+    ) {
+        let (messenger, target, row) = (self.messenger, target.into_inner(), row.into_inner());
+        let inbox = match self.receivers.get_mut(receiver.into_inner()) {
+            Ok(inbox) => inbox,
+            Err(error) => return reply.send(Err(error)),
+        };
+        let driven = self
+            .interrupts
+            .drive(mode, &mut reply, messenger.send_unsent(inbox, &target, row))
+            .await;
+        reply.finish(driven.map(|result| result.map_err(acceptance_error)));
+    }
+
     pub(super) async fn accept(
         &mut self,
         mode: Care,
@@ -84,15 +108,17 @@ where
         receiver: Slot<ReceiverId>,
         mut reply: Reply<Handed>,
     ) {
-        let id = receiver.into_inner();
+        let (id, messenger) = (receiver.into_inner(), self.messenger);
         let inbox = match self.receivers.get_mut(id) {
             Ok(inbox) => inbox,
             Err(error) => return reply.send(Err(error)),
         };
-        let driven = self
-            .interrupts
-            .drive(mode, &mut reply, inbox.poll_handing())
-            .await;
+        // Boxed: a read is a large future, and the owner thread moves it from call to call.
+        let operation = Box::pin(async {
+            messenger.dial_missing_directory(inbox).await;
+            inbox.poll_handing().await
+        });
+        let driven = self.interrupts.drive(mode, &mut reply, operation).await;
         self.hand_over(id, reply, driven);
     }
 
@@ -126,14 +152,20 @@ where
             timeout.into_inner(),
             interval.into_inner(),
         );
+        let (messenger, timer) = (self.messenger, self.profile.timer());
         let inbox = match self.receivers.get_mut(id) {
             Ok(inbox) => inbox,
             Err(error) => return reply.send(Err(error)),
         };
-        let driven = self
-            .interrupts
-            .drive(mode, &mut reply, inbox.receive_handing(timeout, interval))
-            .await;
+        // Boxed: a read is a large future, and the owner thread moves it from call to call.
+        let operation = Box::pin(async {
+            check_poll_interval(interval)?;
+            // The dial ends with the wait of the caller, and the read then has its own.
+            let dial = messenger.dial_missing_directory(inbox);
+            let _ = clock::timeout(timer, timeout, dial).await;
+            inbox.receive_handing(timeout, interval).await
+        });
+        let driven = self.interrupts.drive(mode, &mut reply, operation).await;
         self.hand_over(id, reply, driven.map(|read| read.map(Some)));
     }
 

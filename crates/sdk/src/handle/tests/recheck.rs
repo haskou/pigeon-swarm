@@ -76,6 +76,22 @@ impl Removal {
         script.serve_list(self.list.clone());
     }
 
+    /// The removing list reaches the profile through another handle of its file, as when another
+    /// receiver or the re-check learned it, while the owner thread runs.
+    pub(super) fn reaches_the_profile(&self) {
+        let seed = mothers::provisioning_a();
+        let environment = ProfileEnvironment::for_open();
+        let profile = Profile::sharing_the_file(|| {
+            Profile::open_or_create_in(&self.path, SCENE_PASSWORD, seed, &environment)
+        })
+        .unwrap();
+        let account = profile.account(seed).unwrap();
+        profile
+            .observe_received_own_list(&self.account, account.keys().unwrap(), &self.list)
+            .unwrap();
+        assert!(profile.own_device_is_removed().unwrap());
+    }
+
     /// The profile of `scene`, closed, with `list` as the list that its directory serves.
     pub(super) fn serving(scene: Scene, list: Vec<u8>) -> Self {
         let account = scene.account_id();

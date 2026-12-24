@@ -23,6 +23,7 @@ use pigeon_sdk::{
 mod gated;
 mod linking;
 mod lock_bound;
+mod owner_stack;
 mod strangers;
 mod unsent;
 
@@ -77,16 +78,20 @@ impl Account {
 
     /// A handle that opens this account's profile on its owner thread.
     async fn handle(&self) -> Handle {
-        let path = self.path.clone();
-        Handle::spawn(
-            HandleLimits::default(),
-            Arc::new(SystemClock),
-            crate::support::connector(),
-            move || open(&path),
-        )
-        .await
-        .unwrap()
+        handle_at(self.path.clone()).await
     }
+}
+
+/// A handle that opens the profile at `path` on its owner thread.
+async fn handle_at(path: PathBuf) -> Handle {
+    Handle::spawn(
+        HandleLimits::default(),
+        Arc::new(SystemClock),
+        crate::support::connector(),
+        move || open(&path),
+    )
+    .await
+    .unwrap()
 }
 
 fn open(path: &std::path::Path) -> Result<Profile, pigeon_sdk::ProfileError> {

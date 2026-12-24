@@ -4,7 +4,7 @@
 //! The node returns the whole queue, oldest first, and deletes only what a confirm names, so the
 //! receiver cannot count blobs: an index cursor would skip an honest blob after the node drops an
 //! older one. The receiver names every blob by the digest of the exact bytes it read (the `SHA-256`
-//! the write proof of its `Put` signs, spec section 4.5.9), never by a name the node told it. Four
+//! the write proof of its `Put` signs, spec section 4.5.9), never by a name the node told it. Five
 //! sets of digests per source, each pruned to the latest answer, so none holds more than
 //! [`MAX_GET_BLOBS`]:
 //! - `handled`: opened, or refused for good, and not opened again while the node still serves them;
@@ -14,14 +14,16 @@
 //! - `handed`: outcome given to a caller that has not yet said it has it (the owned handle: the
 //!   caller's future may be dropped before it reads the answer). It joins `delivered` when the
 //!   caller has it ([`SourceCursor::acknowledge`]) and leaves when the caller never took it
-//!   ([`SourceCursor::unhand`]); until then no confirm is due for it.
+//!   ([`SourceCursor::unhand`]); until then no confirm is due for it;
+//! - `held`: opened for a contact whose list must be fetched first (`hold`), and rolled back: not
+//!   handled, and opened again when its next step is due.
 //!
-//! A blob refused for a local cause is in none and is opened again on every poll. No digest reaches
-//! disk or log.
+//! A blob refused for another local cause is in none and is opened again on every poll. No digest
+//! reaches disk or log.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use pigeon_crypto::mailbox_write_proof::BlobDigest;
+use pigeon_crypto::{account::AccountId, mailbox_write_proof::BlobDigest};
 use pigeon_proto::mailbox_v1::limits::MAX_GET_BLOBS;
 
 /// The digest of one blob: the `SHA-256` of its exact bytes, ordered by its
@@ -40,6 +42,8 @@ pub(super) struct SourceCursor {
     due: BTreeSet<Digest>,
     delivered: BTreeSet<Digest>,
     handed: BTreeSet<Digest>,
+    /// Each held blob with the contact whose list it waits for.
+    held: BTreeMap<Digest, AccountId>,
 }
 
 impl SourceCursor {
@@ -55,6 +59,28 @@ impl SourceCursor {
         self.due.retain(|digest| answer.contains(digest));
         self.delivered.retain(|digest| answer.contains(digest));
         self.handed.retain(|digest| answer.contains(digest));
+        self.held.retain(|digest, _| answer.contains(digest));
+    }
+
+    /// The open of the blob authenticated a device of `contact` and was rolled back: it waits for
+    /// the list of that contact.
+    pub(super) fn hold(&mut self, digest: Digest, contact: AccountId) {
+        self.held.insert(digest, contact);
+    }
+
+    /// The blob waits for no list any more.
+    pub(super) fn release(&mut self, digest: &Digest) {
+        self.held.remove(digest);
+    }
+
+    /// The contact whose list the blob waits for, `None` for a blob that is not held.
+    pub(super) fn held_for(&self, digest: &Digest) -> Option<&AccountId> {
+        self.held.get(digest)
+    }
+
+    /// The contacts whose lists the held blobs wait for, one for each blob.
+    pub(super) fn held_accounts(&self) -> impl Iterator<Item = &AccountId> {
+        self.held.values()
     }
 
     /// The blob can never open: it is handled and its confirm is due now.

@@ -153,7 +153,7 @@ fn the_pause_doubles_from_the_interval_to_30_seconds_and_never_falls_below_the_i
 /// Brings both streams of `receiver` up: each source is attempted once, one interval in.
 async fn bring_both_up(receiver: &mut Receiver<'_, OwnConnection, NamedConnection>) {
     for _ in 0..2 {
-        let waited = timeout(&TokioTimer, WINDOW, receiver.wait_for_round(SECOND)).await;
+        let waited = timeout(&TokioTimer, WINDOW, receiver.wait_for_round(SECOND, None)).await;
         assert!(waited.is_ok(), "an attempt that comes up ends the wait");
     }
     assert_eq!(receiver.notices.streams(), (Stream::Up, Stream::Up));
@@ -166,7 +166,7 @@ async fn a_wait_with_no_stream_ends_at_the_interval() {
     let mut receiver = fixture.receiver(&node);
     let watch = Stopwatch::start();
 
-    let waited = timeout(&TokioTimer, WINDOW, receiver.wait_for_round(SECOND)).await;
+    let waited = timeout(&TokioTimer, WINDOW, receiver.wait_for_round(SECOND, None)).await;
 
     assert!(waited.is_ok(), "the wait ends");
     assert_near(
@@ -187,7 +187,7 @@ async fn a_wait_on_up_streams_ends_with_the_notice_and_not_before() {
 
     let (waited, ended_at) = tokio::join!(
         async {
-            let waited = timeout(&TokioTimer, WINDOW, receiver.wait_for_round(SECOND)).await;
+            let waited = timeout(&TokioTimer, WINDOW, receiver.wait_for_round(SECOND, None)).await;
             (waited, watch.read())
         },
         async {
@@ -216,7 +216,7 @@ async fn a_notice_inside_the_floor_ends_the_wait_when_the_floor_passes() {
     receiver.notices.round_started(&TokioTimer);
     node.notice(IDLE_MAILBOX);
 
-    let waited = timeout(&TokioTimer, WINDOW, receiver.wait_for_round(SECOND)).await;
+    let waited = timeout(&TokioTimer, WINDOW, receiver.wait_for_round(SECOND, None)).await;
 
     assert!(waited.is_ok(), "the wait ends");
     assert_near(

@@ -20,7 +20,7 @@ use pigeon_libp2p_client::{
     Libp2pConnector,
     libp2p_node::{ClassN, ClassU, Libp2pNode},
 };
-use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::{directory::RecordKind, mailbox_id::MailboxId};
 use pigeon_sdk::{
     error::TransportError,
     port::{DirectoryConnector, NodeConnector},
@@ -69,6 +69,7 @@ struct Controls {
     intros: IntroPolicy,
     holding_puts: bool,
     failing_puts: bool,
+    failing_device_lists: bool,
     /// The hooks, each run at one kind of connection.
     hooks: Vec<Rule>,
 }
@@ -89,6 +90,10 @@ impl Controls {
         }
         if self.failing_puts {
             rules.push(Rule::on(Op::Put).fails(TransportError::TimedOut));
+        }
+        if self.failing_device_lists {
+            let fetch = Rule::on(Op::FetchRecord(RecordKind::DeviceList));
+            rules.push(fetch.fails(TransportError::TimedOut));
         }
         rules
     }
@@ -200,6 +205,12 @@ impl Recording {
     /// From now on a `put` reaches the node again.
     pub fn pass_puts(&self) {
         self.set(|controls| controls.failing_puts = false);
+    }
+
+    /// Every fetch of a device list ends in a timeout before it reaches the node while `failing`
+    /// is set: a node that withholds the lists.
+    pub fn fail_device_lists(&self, failing: bool) {
+        self.set(|controls| controls.failing_device_lists = failing);
     }
 
     /// The mailbox and blob of every put kept back since [`Recording::hold_puts`],

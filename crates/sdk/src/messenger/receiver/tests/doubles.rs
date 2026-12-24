@@ -148,6 +148,10 @@ struct NodeState {
     holds_confirms: bool,
     /// The sources whose reads fail (a node that does not answer on that connection).
     unreadable: Vec<BlobSource>,
+    /// The reads of both sources wait for ever (a node that holds its answers back).
+    holds_reads: bool,
+    /// Runs once, when the next read of the intro queue arrives.
+    before_intro_read: Option<Box<dyn FnOnce() + Send>>,
 }
 
 /// The most reads or subscribes of one source that a test lets the receiver make. The tests run on
@@ -216,6 +220,38 @@ impl Node {
         unreadable.retain(|failed| *failed != source);
         if failing {
             unreadable.push(source);
+        }
+    }
+
+    /// The reads of both sources wait for ever from now on.
+    pub(super) fn hold_reads(&self) {
+        self.state().holds_reads = true;
+    }
+
+    /// `hook` runs when the next read of the intro queue arrives, before its answer.
+    pub(super) fn before_next_intro_read(&self, hook: impl FnOnce() + Send + 'static) {
+        self.state().before_intro_read = Some(Box::new(hook));
+    }
+
+    /// The answer of the node to a read of `source`.
+    async fn answered_read(&self, source: BlobSource) -> Result<Vec<Vec<u8>>, TransportError> {
+        if source == BlobSource::IntroQueue {
+            let hook = self.state().before_intro_read.take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        let (held, unreadable) = {
+            let state = self.state();
+            (state.holds_reads, state.unreadable.contains(&source))
+        };
+        if held {
+            std::future::pending::<()>().await;
+        }
+        if unreadable {
+            Err(TransportError::TimedOut)
+        } else {
+            Ok(self.read(source))
         }
     }
 
@@ -383,20 +419,17 @@ impl OwnMailboxNode for OwnConnection {
         ready(Ok(()))
     }
 
+    /// The node of `test_profile_net::address(1)`.
     fn node_peer_id(&self) -> Option<Vec<u8>> {
-        None
+        Some(crate::test_network::fixed_peer_id(1).to_bytes())
     }
 
     fn fetch(
         &mut self,
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        let unreadable = self.0.state().unreadable.contains(&BlobSource::Mailbox);
-        ready(if unreadable {
-            Err(TransportError::TimedOut)
-        } else {
-            Ok(self.0.read(BlobSource::Mailbox))
-        })
+        let node = self.0.clone();
+        async move { node.answered_read(BlobSource::Mailbox).await }
     }
 
     fn subscribe_mailbox(
@@ -456,12 +489,8 @@ impl IntroNode for NamedConnection {
         _own: &OwnIntroQueue,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
-        let unreadable = self.0.state().unreadable.contains(&BlobSource::IntroQueue);
-        ready(if unreadable {
-            Err(TransportError::TimedOut)
-        } else {
-            Ok(self.0.read(BlobSource::IntroQueue))
-        })
+        let node = self.0.clone();
+        async move { node.answered_read(BlobSource::IntroQueue).await }
     }
 
     fn confirm_own_intro(

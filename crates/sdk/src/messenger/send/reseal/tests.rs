@@ -4,7 +4,9 @@
 
 use pigeon_core::outbox::inbox_read::OwnMailboxes;
 
-use super::DueReseal;
+use pigeon_store::outbox::SealedBlob;
+
+use super::{DueReseal, ResealEnd};
 use crate::{
     closing::{
         Closing,
@@ -22,6 +24,7 @@ fn awaiting() -> (Rows, Vec<DueReseal>) {
     let rows = Rows::new();
     let ids = rows.send_copies();
     rows.pass_the_age_limit();
+    let state = SealedBlob::for_tests(&[]).state;
     let due = ids
         .into_iter()
         .map(|id| DueReseal {
@@ -29,6 +32,7 @@ fn awaiting() -> (Rows, Vec<DueReseal>) {
             id,
             history_index: 100,
             written_at: 0,
+            state,
         })
         .collect();
     (rows, due)
@@ -103,15 +107,15 @@ async fn the_new_seals_give_the_thread_back_between_two_copies() {
 async fn no_copy_is_sealed_again_once_a_close_was_requested_and_the_flush_is_left_out() {
     let (rows, due) = awaiting();
 
-    let (waits, _) = reseal_by(&rows, &due, already_requested()).await;
+    let (end, _) = reseal_by(&rows, &due, already_requested()).await;
 
-    assert_eq!(waits, Ok(true));
+    assert_eq!(end, Ok(ResealEnd::Closed));
     assert_eq!(rows.ended(), 0);
 
     let rows = rows.reopened();
     for ended in [ROWS, 0] {
-        let (waits, report) = reseal_by(&rows, &due, Closing::never()).await;
-        assert_eq!(waits, Ok(false));
+        let (end, report) = reseal_by(&rows, &due, Closing::never()).await;
+        assert_eq!(end, Ok(ResealEnd::Done));
         assert_eq!(report.dropped(), ended, "each once after the reopen");
     }
 }
@@ -121,12 +125,12 @@ async fn reseal_by(
     rows: &Rows,
     due: &[DueReseal],
     closing: Closing,
-) -> (Result<bool, SdkError>, ResendReport) {
+) -> (Result<ResealEnd, SdkError>, ResendReport) {
     let messenger = rows.messenger().ending_at(closing);
     let (mut inbox, mut node) = (rows.inbox().await, PassNode::new());
     let mut report = ResendReport::default();
-    let waits = messenger
+    let end = messenger
         .reseal_due(&mut inbox, &mut node.pass(), &rows.device, due, &mut report)
         .await;
-    (waits, report)
+    (end, report)
 }

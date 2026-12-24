@@ -19,10 +19,10 @@ use crate::profile::{
     tests::log_capture::Capture,
 };
 
-type BaseKey = [u8; BASE_KEY_BYTES];
+pub(super) type BaseKey = [u8; BASE_KEY_BYTES];
 
 /// The base key of the state that Alice's session with Bob's device has now.
-fn current_state(alice: &Party, bob: &Party) -> BaseKey {
+pub(super) fn current_state(alice: &Party, bob: &Party) -> BaseKey {
     conversation_with(alice, bob).current_base_key().unwrap()
 }
 
@@ -173,8 +173,16 @@ async fn no_log_line_and_no_report_of_a_resend_names_the_state_of_a_copy() {
     assert_eq!((refused.sent(), refused.still_queued()), (0, 1));
     assert_eq!(sent.sent(), 1, "{sent:?}");
     let copy = awaiting(&alice, &bob);
-    assert_eq!(copy.state().as_bytes(), &state);
-    let watched = [LogWatched::bytes("state", &state)];
+    let fresh = current_state(&alice, &bob);
+    assert_ne!(
+        fresh, state,
+        "nothing answered on the state of the first seal"
+    );
+    assert_eq!(copy.state().as_bytes(), &fresh);
+    let watched = [
+        LogWatched::bytes("state", &state),
+        LogWatched::bytes("fresh", &fresh),
+    ];
     capture.assert_prints_none_of(&watched);
     for shown in [
         format!("{refused:?}"),

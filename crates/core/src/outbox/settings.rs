@@ -58,6 +58,8 @@ pub enum OutboxValue {
     /// How long a copy a node took waits for its acknowledgement before it is
     /// sealed again.
     ResealWait,
+    /// How long a received message waits at the node for the list of its sender.
+    ListHold,
 }
 
 /// Which cap refuses a new queued copy or a new unsent text.
@@ -157,6 +159,12 @@ pub struct OutboxValues {
     /// sealed again (and, after that, before it fails). Default 72 hours,
     /// allowed 1 hour to 7 days.
     pub reseal_wait: Duration,
+    /// How long a received message of a contact waits at the node while no node
+    /// answers the fetch of the list of its sender. Default 10 min, allowed 1
+    /// to 30 min: the tries are up to 30 s apart, so less may allow no second
+    /// try, and more keeps the mail behind a full page of held messages back
+    /// too long (ADR 0002 section 2.10, R7).
+    pub list_hold: Duration,
 }
 
 impl Default for OutboxValues {
@@ -176,6 +184,7 @@ impl Default for OutboxValues {
             awaiting_per_account: 4096,
             awaiting_total: 16_384,
             reseal_wait: Duration::from_hours(72),
+            list_hold: Duration::from_mins(10),
         }
     }
 }
@@ -319,6 +328,13 @@ impl OutboxSettings {
     pub const fn reseal_wait(&self) -> Duration {
         self.values.reseal_wait
     }
+
+    /// How long a received message of a contact waits at the node for the list
+    /// of its sender, from the first fetch that no node answered.
+    #[must_use]
+    pub const fn list_hold(&self) -> Duration {
+        self.values.list_hold
+    }
 }
 
 /// An inclusive range of one value, with the reason it is that range in the
@@ -385,7 +401,12 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
         min: Duration::from_hours(1),
         max: LONGEST_RESEAL_WAIT,
     }
-    .check(&values.reseal_wait, OutboxValue::ResealWait)
+    .check(&values.reseal_wait, OutboxValue::ResealWait)?;
+    Bounds {
+        min: Duration::from_mins(1),
+        max: Duration::from_mins(30),
+    }
+    .check(&values.list_hold, OutboxValue::ListHold)
 }
 
 fn check_relations(values: &OutboxValues) -> Result<(), OutboxSettingsError> {

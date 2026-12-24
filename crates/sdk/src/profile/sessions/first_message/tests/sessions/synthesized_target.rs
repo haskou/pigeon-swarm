@@ -786,13 +786,8 @@ impl LinkingConnector for history::OneNode {
     }
 }
 
-/// The owned handle hands the target it made to the messenger as made: a send and an accept
-/// through the handle `Put` at the node of Bob's grant, though Alice's directory node is another
-/// one, and a card Bob issued that names a third node does not move the `Put`.
-#[tokio::test]
-async fn through_the_handle_a_synthesized_target_puts_at_the_node_of_the_grant() {
-    let (alice, bob, node) = scene(false).await;
-    let mesh = node.mesh.clone();
+/// The owned handle over the profile file of `alice`, which she keeps open too, and `node`.
+pub(super) async fn handle_of(alice: &Party, node: OneNode) -> Handle {
     let path = alice.directory.path().join("profile.db");
     let seed = alice.seed.clone();
     let open = move || {
@@ -800,9 +795,19 @@ async fn through_the_handle_a_synthesized_target_puts_at_the_node_of_the_grant()
     };
     let mut runtime = tokio::runtime::Builder::new_current_thread();
     runtime.enable_all();
-    let handle = Handle::spawn_on(runtime, HandleLimits::default(), clock(), node, open)
+    Handle::spawn_on(runtime, HandleLimits::default(), clock(), node, open)
         .await
-        .unwrap();
+        .unwrap()
+}
+
+/// The owned handle hands the target it made to the messenger as made: a send and an accept
+/// through the handle `Put` at the node of Bob's grant, though Alice's directory node is another
+/// one, and a card Bob issued that names a third node does not move the `Put`.
+#[tokio::test]
+async fn through_the_handle_a_synthesized_target_puts_at_the_node_of_the_grant() {
+    let (alice, bob, node) = scene(false).await;
+    let mesh = node.mesh.clone();
+    let handle = handle_of(&alice, node).await;
     let network = SdkNetworkId::from_proto(public());
     let roles = split_roles();
     let receiver = handle.publish_inbox(&network, &roles).await.unwrap();

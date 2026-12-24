@@ -126,6 +126,11 @@ commands! {
             network: NetworkId,
             text: OutgoingText,
         } -> SendReport,
+        SendUnsent {
+            receiver: ReceiverId,
+            target: MessagingTarget,
+            row: HistoryRowId,
+        } -> SendReport,
         Accept { receiver: ReceiverId, target: MessagingTarget, network: NetworkId } -> AcceptReport,
         ConfirmSenders { target: MessagingTarget } -> AccountId,
         TargetOfContact { account: AccountId, roles: NodeRoles } -> MessagingTarget,
@@ -241,6 +246,7 @@ impl Command {
             | Self::PublishInbox { .. }
             | Self::AddContact { .. }
             | Self::Send { .. }
+            | Self::SendUnsent { .. }
             | Self::Accept { .. }
             | Self::ConfirmSenders { .. }
             | Self::TargetOfContact { .. }

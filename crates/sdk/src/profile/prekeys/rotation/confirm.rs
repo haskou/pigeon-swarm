@@ -32,8 +32,9 @@ impl Profile {
         answer: Result<u64, TransportError>,
     ) -> Result<(), RotationError> {
         let confirmed = matches!(answer, Ok(version) if version == record.bundle().version);
-        let at_bound = unix_seconds(&*self.wall_clock)
-            .is_ok_and(|now| silent_bound_reached(record.rotated_at(), now));
+        let at_bound = may_have_left(&answer)
+            && unix_seconds(&*self.wall_clock)
+                .is_ok_and(|now| silent_bound_reached(record.rotated_at(), now));
         if confirmed || at_bound {
             self.stamp_retired_pair()?;
         }
@@ -49,7 +50,7 @@ impl Profile {
 
     /// Stamps the retired pair with the wall clock, once: a pair that is stamped
     /// already, or no pair, writes nothing.
-    fn stamp_retired_pair(&self) -> Result<(), RotationError> {
+    pub(in crate::profile::prekeys) fn stamp_retired_pair(&self) -> Result<(), RotationError> {
         let Some(held) = self.held_static_pair()? else {
             return Ok(());
         };
@@ -69,5 +70,28 @@ impl Profile {
                 &prekeys,
             )
             .map_err(|error| RotationError::Profile(publication_changed(error)))
+    }
+}
+
+/// Whether the request that ended with `answer` may have left the device: a connection that could
+/// not be opened, or a request that could not be made, sent nothing. A dial that got no answer
+/// ends with the timeout of a request, and counts as one.
+const fn may_have_left(answer: &Result<u64, TransportError>) -> bool {
+    match answer {
+        Err(
+            TransportError::InvalidAddress
+            | TransportError::Build(_)
+            | TransportError::Connect(_)
+            | TransportError::Proof(_),
+        ) => false,
+        Ok(_)
+        | Err(
+            TransportError::Request(_)
+            | TransportError::TimedOut
+            | TransportError::Rejected(_)
+            | TransportError::TimestampRefused { .. }
+            | TransportError::UnexpectedResponse
+            | TransportError::DirectoryRefused { .. },
+        ) => true,
     }
 }

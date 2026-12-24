@@ -52,15 +52,13 @@ const OTHER_ENTRIES: [&str; 5] = [
 const MODULE_LEVEL: &str = "wildcard_enum_match_arm";
 
 /// The files that carry the module-level `deny` of the state-table modules, exactly (spec 3.2.1). A
-/// `deny` covers the module file and every module declared under it, so a parent stands for its
-/// children. A new state-table module is added here in the same change.
-/// `the_state_table_modules_carry_the_deny_line_exactly` fails on a deleted line, on a line that is
-/// not live (see [`deny_lines`]), on a file outside this list that carries the line, and on a listed
-/// file that was moved or renamed. It does not see a `match` on a state or verdict enum that moves to
-/// a module outside this list: review holds that (`code-style.md`, "Device and grant states"). Error
-/// enums are not states: a catch-all over one inside these modules takes a reasoned `#[expect]` on
-/// its function.
-const STATE_TABLE_MODULES: [&str; 34] = [
+/// `deny` covers its file and every module declared under it. A new state-table module is added here
+/// in the same change. The test fails on a deleted line, on one that is not live (see [`deny_lines`]),
+/// on a file outside this list that carries it, and on a listed file that moved. It does not see a
+/// `match` on a state or verdict enum in a module outside this list: review holds that
+/// (`code-style.md`, "Device and grant states"). Error enums are not states: a catch-all over one
+/// inside these modules takes a reasoned `#[expect]` on its function.
+const STATE_TABLE_MODULES: [&str; 35] = [
     "crates/cli/src/commands/revoke_device/handoff.rs",
     "crates/core/src/contacts/trust.rs",
     "crates/core/src/grants/gate.rs",
@@ -69,6 +67,7 @@ const STATE_TABLE_MODULES: [&str; 34] = [
     "crates/core/src/own_list.rs",
     "crates/core/src/own_list/adoption.rs",
     "crates/core/src/own_list/standing.rs",
+    "crates/core/src/registration/late_wipe.rs",
     "crates/core/src/rotation/rounds.rs",
     "crates/crypto/src/identity_records/device_join.rs",
     "crates/crypto/src/identity_records/device_list.rs",

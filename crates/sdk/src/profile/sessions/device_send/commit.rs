@@ -26,12 +26,11 @@ use pigeon_store::{
 
 use super::{
     Profile, before_send_commit,
-    queue::{EnqueueError, Entry, QueueCopy, refusal_of},
+    queue::{Entry, QueueCopy, refusal_of},
 };
 use crate::{
     error::SdkError,
     profile::{
-        HistoryWriteError,
         devices::{
             grants::send::{DeviceAndBasis, SendContent},
             own_records::PublishedRecords,
@@ -135,17 +134,13 @@ impl Profile {
                 bytes: &blob,
                 state,
             };
-            match self.enqueue_in(transaction, device, queue, entry, sealed, now) {
-                Ok(index) => {
-                    written = index;
-                    Ok(())
-                }
-                Err(EnqueueError::HistoryRow(error)) => {
-                    history_failed = Some(HistoryWriteError::from(error));
-                    Err(error)
-                }
-                Err(EnqueueError::Store(error)) => Err(error),
-            }
+            written = self
+                .enqueue_in(transaction, device, queue, entry, sealed, now)
+                .map_err(|error| {
+                    history_failed = error.history();
+                    error.into_store()
+                })?;
+            Ok(())
         });
         // The write of the row is final only now: a row of a transaction that rolled back is not.
         if let Some(error) = history_failed {

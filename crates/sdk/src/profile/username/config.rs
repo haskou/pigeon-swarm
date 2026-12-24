@@ -13,6 +13,8 @@ use pigeon_proto::directory::handle_limits::{
 };
 use pigeon_proto::handle_entry::{HANDLE_ENTRY_LIFETIME_SECONDS, SECONDS_PER_DAY};
 
+use crate::{linking_code::CheckCode, name_key::NameKey};
+
 /// The age, in days, at which an entry is renewed when the client sets nothing.
 pub const DEFAULT_RENEW_AFTER_DAYS: u64 = 60;
 /// The lowest `renew_after_days`: a renewal more often than every 30 days only costs
@@ -117,6 +119,26 @@ impl UsernameConfig {
         &self.reserved
     }
 
+    /// Whether `shown_name`, a name that an account chose for itself, looks like a reserved name.
+    /// `account_number` is the number of that account.
+    ///
+    /// It is a warning for a person and refuses nothing: what a node or a publication refuses is
+    /// the exact name, by [`ReservedNames::check`]. `false` never means that an account is
+    /// official: "Pigeon Support" and "Support Team" are not found.
+    ///
+    /// Two names look alike when their [`NameKey`]s share a text for a warning. All the keys here
+    /// are made with the one number, so "Support K7QW" is found when the number of the account
+    /// starts with K7QW. Letters that start the number of another account are part of the name.
+    #[must_use]
+    pub fn imitates_reserved_name(&self, shown_name: &str, account_number: &CheckCode) -> bool {
+        let key_of = |name| NameKey::of(name, std::slice::from_ref(account_number));
+        let shown = key_of(shown_name);
+        self.reserved.names().map(key_of).any(|reserved| {
+            let texts = reserved.for_warning();
+            shown.for_warning().iter().any(|text| texts.contains(text))
+        })
+    }
+
     /// The skew a read tolerates, in seconds.
     #[must_use]
     pub const fn max_clock_skew_seconds(&self) -> u64 {
@@ -135,3 +157,6 @@ impl UsernameConfig {
         HandleEntryRules::new(self.reserved.clone(), self.max_clock_skew_seconds)
     }
 }
+
+#[cfg(test)]
+mod tests;

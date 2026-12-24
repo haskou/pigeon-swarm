@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one-time prekeys a replaced batch left behind (exits O1 and O2 of ADR
 //! 0014 section 8, "Re-sign window and publication exits: values", and section
-//! 2.9), kept 30 days after the new batch is published and then wiped.
+//! 2.9), kept 30 days after the new batch is published and then wiped by the
+//! two rules of ADR 0014 section 2.6.1.
 //!
 //! - **Stamp 0 is "not yet published".** An id enters at stamp 0 when its batch
 //!   is replaced and is stamped with the time of the finish; it is never due at
@@ -135,8 +136,9 @@ impl RetiredList {
             .collect()
     }
 
-    /// The earliest Unix second at which a stamped key is wiped (at the first
-    /// open at or after it), or `None` when no key is stamped.
+    /// The earliest Unix second from which a stamped key may be wiped: once the
+    /// queues of the device were read to the end after it, or by the late rule
+    /// 30 days later. `None` when no key is stamped.
     #[must_use]
     pub fn next_wipe_at(&self) -> Option<u64> {
         self.entries

@@ -20,8 +20,8 @@
 //! in the field: that one node can always finish it.
 
 use super::{
-    Effect, Next, Protect, Refusal, Session, Setup, Stage, Step, Unlock, UnlockState, Welcome,
-    restore,
+    Effect, Existing, Next, Protect, Refusal, Session, Setup, Stage, Step, Unlock, UnlockState,
+    Welcome, restore,
 };
 use crate::port::first_run::{
     AccountNumber, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
@@ -312,7 +312,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: NodeEvent) -> Step 
     match stage {
         Stage::Node(node) => on(node, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)
         | Stage::SeedShown(_)
@@ -356,7 +356,7 @@ fn back(state: &NodeStep, session: &Session) -> Next {
             Next::to(Stage::Unlock(gate), &Session::new()).then(Effect::CloseUnlocked)
         }
         NodeFor::Restore => Next::to(
-            Stage::ExistingAccount,
+            Stage::ExistingAccount(Existing::Choosing),
             &session.leading_to(Setup::NewAccount),
         ),
         NodeFor::RestoreElsewhere { .. } => restore::back_to_the_field(session),

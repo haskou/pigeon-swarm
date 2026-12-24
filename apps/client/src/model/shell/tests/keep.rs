@@ -75,7 +75,9 @@ fn the_page_opens_and_reads_the_space_once() {
     let effect = moved(&mut shell, user(UserEvent::SettingsPressed));
     assert!(matches!(effect, ShellEffect::LoadSpace { .. }));
     assert_eq!(saving(&shell), Save::Idle);
-    // A second press changes nothing and reads nothing.
+    // The setting of the page is read next; no press reads the space again.
+    let effect = moved(&mut shell, user(UserEvent::SettingsPressed));
+    assert!(matches!(effect, ShellEffect::ReadStrangers { .. }));
     assert_eq!(
         moved(&mut shell, user(UserEvent::SettingsPressed)),
         ShellEffect::None

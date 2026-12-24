@@ -28,7 +28,9 @@ use crate::model::first_run::strings::NotBuilt;
 use crate::model::shell::strings::RECEIVED_PICTURE;
 use crate::model::shell::strings::alias::remove_fault;
 use crate::model::shell::strings::profile::read_fault;
-use crate::model::shell::strings::trust::{compare_row, keys_changed, number_fault, verdict};
+use crate::model::shell::strings::trust::{
+    HOLD_BAR, compare_row, keys_changed, number_fault, verdict,
+};
 use crate::model::shell::strings::{BLOCK as BLOCK_PART, KEYS_DEVICES as KEYS_DEVICES_PART};
 use crate::model::shell::{Check, ContactProfile, Details, Number, Unalias};
 use crate::port::chat::{AccountHex, ContactLine, ContactName, Trust};
@@ -42,11 +44,13 @@ use crate::text::{Key, NoArgs, UserText};
 
 /// The details `details` of the contact `row`. `covered` when the add flow
 /// lies over it: then only the head is drawn, so no form of the comparison is
-/// on the page twice. `own` is the own name as the contact sees it.
+/// on the page twice. `own` is the own name as the contact sees it; `paused`
+/// says that a first send was refused for the changed keys.
 #[component]
 pub fn DetailsView(
     details: Details,
     row: ContactLine,
+    paused: bool,
     covered: bool,
     unalias: Unalias,
     own: Option<UserText>,
@@ -60,6 +64,12 @@ pub fn DetailsView(
     };
     let words = texts();
     let (tone, label) = verdict(row.trust);
+    // A warning that the person can still write is false once a send was refused.
+    let keys_notice = if paused {
+        Some(HOLD_BAR)
+    } else {
+        keys_changed(row.trust)
+    };
     rsx! {
         section { class: "details",
             header { class: "details-head",
@@ -84,7 +94,7 @@ pub fn DetailsView(
                 if let Some(notice) = refused {
                     NoticeBox { notice }
                 }
-                if let Some(notice) = keys_changed(row.trust) {
+                if let Some(notice) = keys_notice {
                     NoticeBox { notice }
                 }
                 ProfileCard { profile: details.profile.clone() }

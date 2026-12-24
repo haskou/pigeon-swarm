@@ -1,6 +1,8 @@
 //! Pigeon Swarm patch: AppKit keeps persistent state of an app between launches, and adds Edit
 //! menu items and fill panels that put text into a field from other parts of the system
-//! (Dictation, Emoji & Symbols, AutoFill) and may add Writing Tools, which reads a field. Each is switched off by a user default; the values are set in the
+//! (Dictation, Emoji & Symbols, AutoFill) and may add Writing Tools, which reads a field. A user
+//! default switches each addition off. With the default for the state, AppKit reads no stored
+//! state, and writes new state to a folder in the temporary directory. The values are set in the
 //! volatile argument domain, which wins over every stored default, before AppKit starts.
 
 /// The defaults set before the event loop is built, with the value each one gets.
@@ -81,10 +83,10 @@ mod tests {
     }
 
     #[test]
-    fn appkit_keeps_no_persistent_state_of_the_app() {
-        // AppKit neither reads nor writes its persistent state of the app. (Bundled harness, after
-        // a crash: without the pin four launches stopped before the page and one went through;
-        // with it they went through.)
+    fn appkit_reads_no_stored_state_of_the_app() {
+        // AppKit reads no stored state, and writes new state to a folder in the temporary
+        // directory. (Bundled harness, after a crash: without the pin four launches stopped before
+        // the page and one went through; with it they went through.)
         assert!(PINNED.contains(&("ApplePersistenceIgnoreState", true)));
     }
 

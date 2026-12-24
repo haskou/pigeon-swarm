@@ -10,7 +10,7 @@ use pigeon_platform::utc_offset::UtcOffset;
 use super::nodes::{at_question, inside_inert};
 use super::{Run, drawn, held, open_with_two, say};
 use crate::model::shell::strings::nodes::BANNER;
-use crate::model::shell::{Outcome, Page, Shell, ShellEffect, ShellEvent, UserEvent};
+use crate::model::shell::{Outcome, Page, Shell, ShellEvent, UserEvent};
 use crate::port::chat::{ChatEvent, NodeAnswer};
 use crate::port::doubles::chat::ChatScript;
 use crate::port::doubles::node_address;
@@ -35,7 +35,8 @@ fn report(name: &str, answer: NodeAnswer) -> ChatEvent {
 /// `shell` after another node answered for the saved node called `name`.
 fn named(mut shell: Shell, name: &str) -> Shell {
     let event = ShellEvent::Runtime(report(name, NodeAnswer::Another));
-    assert_eq!(shell.apply(event), Outcome::Moved(ShellEffect::None));
+    // A state that waits for a read asks for it now.
+    assert!(matches!(shell.apply(event), Outcome::Moved(_)));
     shell
 }
 

@@ -8,12 +8,16 @@
 //! waits for is refused, so a late answer of an earlier read never replaces a
 //! newer one.
 //!
+//! While the removal of a device is not finished the page says why, one cause
+//! at a time ([`first_wait`]). The cause comes with the devices, and then from
+//! the runtime after each round of its rotations. No other page shows it.
+//!
 //! An open conversation needs one fact of the same list: whether the account
 //! has two or more active devices ([`ActiveDevices`]). It is read each time a
 //! conversation opens, and taken from the page too.
 
 use super::{Op, Page, Refusal, Shell, ShellEffect, Step};
-use crate::port::devices::{DeviceRow, DeviceState, DevicesFault};
+use crate::port::devices::{DeviceRow, DeviceState, DevicesFault, OwnDevices, RemovalWait};
 use crate::port::first_run::Tier;
 
 /// What the Devices page shows.
@@ -25,7 +29,13 @@ pub enum DevicesPage {
     Loading(Op),
     /// The devices the library lists, in the order it gave them. The list may
     /// be empty, and may hold no row that is this device.
-    Loaded(Vec<DeviceRow>),
+    Loaded {
+        /// The devices.
+        rows: Vec<DeviceRow>,
+        /// Why the removal of a device is not finished, or `None` when nothing
+        /// waits.
+        removal: Option<RemovalWait>,
+    },
     /// The devices could not be read.
     Failed(DevicesFault),
 }
@@ -59,9 +69,12 @@ impl ActiveDevices {
     }
 
     /// Takes what a read of the devices gave.
-    fn learn(&mut self, answer: &Result<Vec<DeviceRow>, DevicesFault>) {
-        self.several = answer.as_ref().is_ok_and(|rows| {
-            let active = rows.iter().filter(|row| row.state == DeviceState::Active);
+    fn learn(&mut self, answer: &Result<OwnDevices, DevicesFault>) {
+        self.several = answer.as_ref().is_ok_and(|devices| {
+            let active = devices
+                .rows
+                .iter()
+                .filter(|row| row.state == DeviceState::Active);
             active.count() > 1
         });
     }
@@ -137,7 +150,7 @@ pub(super) fn retry(shell: &Shell) -> Step {
 
 /// The answer of `own_devices` of the operation `op`: for an opened
 /// conversation, or for the page.
-pub(super) fn loaded(shell: &Shell, op: Op, answer: Result<Vec<DeviceRow>, DevicesFault>) -> Step {
+pub(super) fn loaded(shell: &Shell, op: Op, answer: Result<OwnDevices, DevicesFault>) -> Step {
     if shell.active_devices.asked == Some(op) {
         let mut next = shell.clone();
         next.active_devices.asked = None;
@@ -151,10 +164,35 @@ pub(super) fn loaded(shell: &Shell, op: Op, answer: Result<Vec<DeviceRow>, Devic
     let mut next = shell.clone();
     next.active_devices.learn(&answer);
     next.devices = match answer {
-        Ok(rows) => DevicesPage::Loaded(rows),
+        Ok(OwnDevices { rows, waits }) => DevicesPage::Loaded {
+            rows,
+            removal: first_wait(&waits),
+        },
         Err(fault) => DevicesPage::Failed(fault),
     };
     Ok((next, ShellEffect::None))
+}
+
+/// The runtime says why the removal of a device is not finished. A page that is
+/// not read yet, or could not be read, waits for its own read.
+pub(super) fn waits_changed(shell: &Shell, waits: &[RemovalWait]) -> (Shell, ShellEffect) {
+    let mut next = shell.clone();
+    if let DevicesPage::Loaded { removal, .. } = &mut next.devices {
+        *removal = first_wait(waits);
+    }
+    (next, ShellEffect::None)
+}
+
+/// The one cause of `waits` the page shows: a node that refused, then a failure
+/// of this device, then a node that gave no answer, then the contacts.
+#[must_use]
+pub fn first_wait(waits: &[RemovalWait]) -> Option<RemovalWait> {
+    waits.iter().copied().min_by_key(|wait| match wait {
+        RemovalWait::Refused => 0_u8,
+        RemovalWait::LocalFailure => 1,
+        RemovalWait::NoAnswer => 2,
+        RemovalWait::ContactsNotTold => 3,
+    })
 }
 
 /// Whether the Devices page is the page of the settings that is open.

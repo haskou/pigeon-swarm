@@ -72,11 +72,12 @@ pub use node_copy::NodeCopyEvent;
 pub use notices::{Notices, NoticesEvent};
 pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
 pub use ready::{Ready, ReadyEvent, ReadyFor, ReadyPhase};
+pub use restore::new_folder::CameFrom;
 pub use restore::{Restore, RestoreEvent, SeedForm};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
 pub use session::{FormGeneration, LockNote, PasswordDoubt, SeedHistory, Session, Setup};
 pub use unlock::{Problem, Unlock, UnlockEvent, UnlockState};
-pub use welcome::{ExistingEvent, StartRefusal, Welcome, WelcomeEvent};
+pub use welcome::{Existing, ExistingEvent, StartRefusal, Welcome, WelcomeEvent};
 
 /// The state of the first-run flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +101,7 @@ pub enum Stage {
     /// The welcome.
     Welcome(Welcome),
     /// "I already have an account": the two ways to bring it here.
-    ExistingAccount,
+    ExistingAccount(Existing),
     /// Choose a node.
     Node(NodeStep),
     /// Protect this device: the password.
@@ -195,6 +196,8 @@ pub enum Effect {
     None,
     /// Ask what the profile folder holds.
     CheckStart,
+    /// Ask what the profile folder holds, before a restore starts in it.
+    CheckFolder,
     /// Reach the node typed on a node form.
     CheckNode(NodeSite, NodeEntry),
     /// Save the node that was reached, as the entry node of the profile.
@@ -393,7 +396,7 @@ impl FirstRun {
             }) => true,
             Stage::Unlock(unlock) => unlock.is_opened(),
             Stage::Welcome(_)
-            | Stage::ExistingAccount
+            | Stage::ExistingAccount(_)
             | Stage::Node(_)
             | Stage::Protect(_)
             | Stage::SeedGate(_)
@@ -414,7 +417,7 @@ impl FirstRun {
         match &self.stage {
             Stage::Unlock(unlock) => unlock.is_opened_to_read(),
             Stage::Welcome(_)
-            | Stage::ExistingAccount
+            | Stage::ExistingAccount(_)
             | Stage::Node(_)
             | Stage::Protect(_)
             | Stage::SeedGate(_)

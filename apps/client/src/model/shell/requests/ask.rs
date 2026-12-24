@@ -4,12 +4,15 @@
 //!
 //! Nothing is accepted or deleted before the confirmation, and a call that runs
 //! is neither repeated nor cancelled. A refusal stays in the question with its
-//! reason. An answer of another operation changes nothing, with one exception:
+//! reason; only a full history is said on the page, beside the two ways to make
+//! room. An answer of another operation changes nothing, with one exception:
 //! an accept or a deletion that succeeded reads the lists again, whoever waits.
 
-use super::{Chosen, Said, may_accept};
+use super::{Chosen, Said, Texts, may_accept};
 use crate::model::shell::{Link, Op, Refusal, Shell, ShellEffect, Step};
-use crate::port::chat::{AcceptFault, Accepted, AccountKey, RequestDeleteFault, RequestLine};
+use crate::port::chat::{
+    AcceptFault, Accepted, AccountKey, RequestDeleteFault, RequestLine, TextsFault,
+};
 
 /// Whether a deletion can be tried again after one that failed with `fault`.
 #[must_use]
@@ -120,7 +123,9 @@ pub(in crate::model::shell) fn ask_accept(shell: &Shell) -> Step {
         return Err(Refusal::Paused);
     }
     let line = chosen.line.clone();
-    Ok(asking(shell, RequestAsk::Accept { line, fault: None }))
+    let (mut next, effect) = asking(shell, RequestAsk::Accept { line, fault: None });
+    next.change_pane(|pane| pane.full = false);
+    Ok((next, effect))
 }
 
 /// "Delete" on the chosen request: its confirmation.
@@ -249,11 +254,20 @@ pub(in crate::model::shell) fn accepted(
     Ok(match answer {
         Ok(done) => ended(closed.saying(Said::Accepted(done)), with, true),
         Err(AcceptFault::Gone) => closed.saying(Said::Gone).reading_requests(),
+        Err(AcceptFault::HistoryFull) => {
+            let mut next = closed.settled();
+            next.change_pane(|pane| pane.full = pane.chosen.is_some());
+            next.reading_requests()
+        }
         Err(fault) => {
             let unreadable = fault == AcceptFault::Unreadable;
             let fault = Some(fault);
             let (mut next, _) = asking(shell, RequestAsk::Accept { line, fault });
-            next.change_chosen(|chosen| chosen.unreadable |= unreadable);
+            if unreadable {
+                next.change_chosen(|chosen| {
+                    chosen.texts = Texts::Failed(TextsFault::Unreadable);
+                });
+            }
             next.settled().reading_requests()
         }
     })

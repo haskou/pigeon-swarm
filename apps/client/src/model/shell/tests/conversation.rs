@@ -13,7 +13,7 @@ use crate::model::shell::{
 };
 use crate::port::chat::{
     ChatEvent, ContactPage, Direction, HistoryFault, HistorySlice, LinkState, MessageText,
-    SendFault, SendOutcome,
+    NotSavedWhy, SendFault, SendOutcome,
 };
 use crate::port::doubles::chat::{added, at, contact, held_only, key, line, me, row, slice};
 
@@ -483,6 +483,7 @@ fn a_received_message_does_not_rebuild_the_composer() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(1),
+            why: NotSavedWhy::Other,
             text: MessageText::new("y".to_owned()),
         }),
     );
@@ -496,6 +497,7 @@ fn a_message_this_device_could_not_store_shows_for_this_session() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(1),
+            why: NotSavedWhy::Other,
             text: MessageText::new("sin guardar".to_owned()),
         }),
     );
@@ -510,6 +512,7 @@ fn a_message_this_device_could_not_store_shows_for_this_session() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(2),
+            why: NotSavedWhy::Other,
             text: MessageText::new("otra".to_owned()),
         }),
     );
@@ -526,6 +529,7 @@ fn a_message_not_stored_for_a_chat_that_is_not_open_shows_when_it_opens() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(2),
+            why: NotSavedWhy::Other,
             text: MessageText::new("otra".to_owned()),
         }),
     );
@@ -548,6 +552,7 @@ fn the_messages_not_stored_of_one_contact_are_bounded_newest_last() {
             &mut shell,
             ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
                 from: key(1),
+                why: NotSavedWhy::Other,
                 text: MessageText::new(format!("m{n}")),
             }),
         );
@@ -610,6 +615,7 @@ fn a_message_the_contact_sent_that_this_device_could_not_store_ends_the_wait() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(1),
+            why: NotSavedWhy::Other,
             text: MessageText::new("hi".to_owned()),
         }),
     );

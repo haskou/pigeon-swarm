@@ -8,33 +8,36 @@
 //!   its own. The account number is always beside it, and is said before it.
 //! - A request says "Not confirmed" until its number was compared, and never
 //!   that the sender is verified.
+//! - The start of the first message is text of the sender too: cut to a fixed
+//!   length, isolated, and beside the button of the row, never in it.
 //! - A request that arrives changes the count and the list. It moves no page,
 //!   and nothing is announced.
 
 use dioxus::prelude::*;
 
 use super::conversation::offset_at;
-use super::handlers::{ShellControl, request_form};
+use super::handlers::{ShellControl, StrangersPress, request_form};
 use super::parts::{AccountLine, SpokenAccount, Who};
 use super::request_panel::Panel;
 use super::{Desk, Fixed, OffsetHandle};
 use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, NamelessAvatar, initial_of};
-use crate::components::button::ButtonKind;
+use crate::components::button::{Button, ButtonKind};
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::dialog::Opener;
 use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::note::{NoteKind, NoteLine};
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::requests::{GONE, chip, counted, intro, list_fault};
+use crate::model::shell::strings::requests::{GONE, accepted, chip, counted, intro, list_fault};
 use crate::model::shell::time::{Received, received};
-use crate::model::shell::{Requests, RequestsPane, Said};
-use crate::port::chat::{Accepted, ContactName, RequestLine, RequestTrust};
+use crate::model::shell::{Requests, RequestsPane, Said, Setting, Strangers};
+use crate::port::chat::{Accepted, ContactName, MessageText, RequestLine, RequestTrust};
 use crate::screens::first_run::NoticeBox;
 use crate::text::common::words as common;
 use crate::text::names::cut_name;
-use crate::text::requests::{accept, delete, entry, list, request};
+use crate::text::requests::{accept, delete, entry, list, request, setting};
 use crate::text::shell::time;
 use crate::text::{Message, UserText};
 
@@ -73,6 +76,8 @@ pub fn Entry(requests: Requests, open: bool) -> Element {
 }
 
 /// The page: the list, and beside it the panel of the chosen request.
+/// `strangers` is the setting that refuses strangers, and `deletable` says that
+/// a chat has a history that can be deleted.
 /// `covered` when the add flow lies over it: then the panel draws no
 /// comparison, so no form of one is on the page twice. `speaks` says that the
 /// status region of the page is here and not in a dialog. `today` is the local
@@ -82,6 +87,8 @@ pub fn Entry(requests: Requests, open: bool) -> Element {
 pub fn RequestsView(
     pane: RequestsPane,
     requests: Requests,
+    strangers: Strangers,
+    deletable: bool,
     covered: bool,
     speaks: bool,
     today: Option<u64>,
@@ -92,6 +99,7 @@ pub fn RequestsView(
     let empty = requests.list.is_some() && rows.is_empty() && requests.unreadable() == 0;
     let first_read = requests.list.is_none() && requests.loading.is_some();
     let chosen_line = pane.chosen.as_ref().map(|chosen| chosen.line.clone());
+    let full = pane.full_notice();
     rsx! {
         div { class: "requests",
             section { class: "requests-page",
@@ -132,7 +140,7 @@ pub fn RequestsView(
                     p { class: "requests-loading", "{words.plain(list::LOADING)}" }
                 }
                 if empty && requests.fault.is_none() {
-                    EmptyList {}
+                    EmptyList { setting: strangers.read }
                 }
                 if !rows.is_empty() {
                     ul { class: "requests-list",
@@ -143,6 +151,7 @@ pub fn RequestsView(
                                 open: chosen_line
                                     .as_ref()
                                     .is_some_and(|chosen| chosen.same_request(&line)),
+                                first: pane.first(line.key()).cloned(),
                                 line,
                                 today,
                             }
@@ -154,17 +163,27 @@ pub fn RequestsView(
                         "{words.words(list::NOT_READABLE, &counted(requests.unreadable()))}"
                     }
                 }
+                footer { class: "requests-privacy",
+                    span { "{words.plain(list::PRIVACY_HINT)}" }
+                    Button {
+                        kind: ButtonKind::Link,
+                        label: words.plain(list::PRIVACY_LINK),
+                        form: ShellControl::Strangers(StrangersPress::Open).form(),
+                    }
+                    Fixed { control: ShellControl::Strangers(StrangersPress::Open) }
+                }
             }
             if let Some(chosen) = pane.chosen {
-                Panel { chosen, covered, speaks, today, own }
+                Panel { chosen, full, deletable, covered, speaks, today, own }
             }
         }
     }
 }
 
-/// The list with no request in it.
+/// The list with no request in it. While strangers are refused, or may be, it
+/// does not say that one can appear; before that is known it says neither.
 #[component]
-fn EmptyList() -> Element {
+fn EmptyList(setting: Setting) -> Element {
     let words = texts();
     rsx! {
         div { class: "requests-empty",
@@ -172,7 +191,18 @@ fn EmptyList() -> Element {
                 Icon { name: IconName::Inbox, size: IconSize::Px28 }
             }
             h3 { class: "requests-title", "{words.plain(list::EMPTY_TITLE)}" }
-            p { class: "requests-intro", "{words.plain(list::EMPTY_TEXT)}" }
+            match setting {
+                Setting::Known(false) => rsx! {
+                    p { class: "requests-intro", "{words.plain(list::EMPTY_TEXT)}" }
+                },
+                Setting::Known(true) => rsx! {
+                    p { class: "requests-intro", "{words.plain(list::EMPTY_REFUSING)}" }
+                },
+                Setting::Failed(_) => rsx! {
+                    NoteLine { kind: NoteKind::Warn, text: words.plain(setting::NOT_READ) }
+                },
+                Setting::NotRead => rsx! {},
+            }
         }
     }
 }
@@ -222,12 +252,15 @@ pub(super) fn DoneLine(line: Message) -> Element {
 fn AcceptedLines(done: Accepted) -> Element {
     let words = texts();
     rsx! {
-        DoneLine { line: words.plain(accept::ACCEPTED_NO_TEXT) }
+        DoneLine { line: words.plain(accepted(&done)) }
         if done.no_reply {
             BesideLine { line: words.plain(accept::ACCEPTED_NO_REPLY) }
         }
         if done.removed > 0 {
             BesideLine { line: words.words(accept::ACCEPTED_REMOVED, &counted(done.removed)) }
+        }
+        if done.not_kept {
+            BesideLine { line: words.plain(request::NOT_KEPT) }
         }
     }
 }
@@ -349,14 +382,23 @@ pub(super) fn ReceivedLine(first_seen_ms: u64, today: Option<u64>) -> Element {
 }
 
 /// A row of the list: the whole row is the submit button of a form of its own.
-/// The account it stands for is held by the closure, never by the page.
+/// The account it stands for is held by the closure, never by the page. `first`,
+/// the start of the first message, stands beside the button and is drawn over
+/// the room the button keeps for it.
 #[component]
-fn Row(place: usize, line: RequestLine, open: bool, today: Option<u64>) -> Element {
+fn Row(
+    place: usize,
+    line: RequestLine,
+    first: Option<MessageText>,
+    open: bool,
+    today: Option<u64>,
+) -> Element {
     let desk = use_context::<Desk>();
     let account = line.account;
     let state = if open { " open" } else { "" };
+    let room = if first.is_some() { " with-text" } else { "" };
     rsx! {
-        li {
+        li { class: "request-item",
             form {
                 id: request_form(place),
                 class: "action-form",
@@ -364,7 +406,7 @@ fn Row(place: usize, line: RequestLine, open: bool, today: Option<u64>) -> Eleme
                     event.prevent_default();
                     desk.press(ShellControl::OpenRequest(account));
                 },
-                button { r#type: "submit", class: "request-row{state}",
+                button { r#type: "submit", class: "request-row{state}{room}",
                     Mark { line: line.clone(), size: AvatarSize::Px40 }
                     span { class: "request-words",
                         SpokenAccount { number: line.number.clone() }
@@ -376,6 +418,11 @@ fn Row(place: usize, line: RequestLine, open: bool, today: Option<u64>) -> Eleme
                         ReceivedLine { first_seen_ms: line.first_seen_ms, today }
                     }
                     Icon { name: IconName::Chevron, size: IconSize::Px16 }
+                }
+            }
+            if let Some(first) = first {
+                p { class: "request-first",
+                    Untrusted { text: UserText::new(first.as_text().to_owned()) }
                 }
             }
         }

@@ -2,7 +2,7 @@
 //! The calls on the open account and on its own person.
 
 use super::{CardFault, CardText, ChatEvent, PortFuture, StartFault, StartReport};
-use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -29,8 +29,9 @@ pub trait SessionPort {
     fn own_card(&self) -> PortFuture<Result<CardText, CardFault>>;
 
     /// The devices of the own account, one row for each device key the account
-    /// library lists, with the state of each. Nothing is asked of the network.
-    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>>;
+    /// library lists, with the state of each, and why the removal of a device
+    /// is not finished. Nothing is asked of the network.
+    fn own_devices(&self) -> PortFuture<Result<OwnDevices, DevicesFault>>;
 
     /// The node of the own account, as its encrypted profile holds it: the one
     /// the next unlock opens on. `None` when it holds none. No node is asked.

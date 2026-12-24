@@ -5,7 +5,8 @@ use super::routing::{unlock_events, unlock_states};
 use super::{NODE, NUMBER, flow, flow_with, moved, node_form, refused, take_node};
 use crate::model::first_run::{
     Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Outcome, PasswordDoubt, Problem, Refusal,
-    SeedHistory, Session, Stage, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
+    Restore, RestoreEvent, SeedHistory, Session, Stage, Unlock, UnlockEvent, UnlockState, Welcome,
+    WelcomeEvent, strings,
 };
 use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
@@ -375,7 +376,9 @@ fn the_leftover_of_an_unfinished_setup_sends_the_person_back_to_the_welcome() {
     assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Interrupted));
     assert_eq!(
         flow.session(),
-        &Session::new().seed_history_set(SeedHistory::LeftAtUnlock)
+        &Session::new()
+            .seed_history_set(SeedHistory::LeftAtUnlock)
+            .leftover_set()
     );
 }
 
@@ -740,16 +743,6 @@ fn only_a_wrong_password_after_try_anyway_gets_the_one_attempt_wording() {
 fn the_ways_that_are_not_built_are_refused_with_their_part() {
     let cases = [
         (
-            UnlockState::Form { problem: None },
-            UnlockEvent::RestorePressed,
-            strings::RESTORE_FROM_SEED,
-        ),
-        (
-            UnlockState::KeyLost,
-            UnlockEvent::RestorePressed,
-            strings::RESTORE_FROM_SEED,
-        ),
-        (
             UnlockState::KeyLost,
             UnlockEvent::LinkPressed,
             strings::LINK_DEVICE,
@@ -770,7 +763,7 @@ fn the_ways_that_are_not_built_are_refused_with_their_part() {
 }
 
 #[test]
-fn restore_is_offered_on_every_state_but_the_ones_that_wait_or_are_past_the_open() {
+fn restore_is_offered_on_every_state_where_a_new_folder_helps() {
     use crate::model::first_run::unlock::offers_restore;
     for state in unlock_states() {
         let expected = !matches!(
@@ -780,6 +773,8 @@ fn restore_is_offered_on_every_state_but_the_ones_that_wait_or_are_past_the_open
                 | UnlockState::Improving
                 | UnlockState::ImprovingAnyway
                 | UnlockState::AskingOldStoreGone
+                // No folder helps on this operating system.
+                | UnlockState::TargetRefused
                 | UnlockState::Opening
                 | UnlockState::HandOverFailed
                 | UnlockState::Opened
@@ -793,18 +788,38 @@ fn restore_is_offered_on_every_state_but_the_ones_that_wait_or_are_past_the_open
 }
 
 #[test]
-fn restore_from_seed_names_its_part_on_every_state_that_offers_it() {
+fn restore_from_seed_leads_to_a_new_folder_and_back_to_the_same_state() {
     use crate::model::first_run::unlock::offers_restore;
     for state in unlock_states() {
-        if !offers_restore(state) {
-            continue;
+        for revealed in [false, true] {
+            let before = Unlock {
+                tier: Some(Tier::SystemLogin),
+                state,
+                revealed,
+            };
+            let mut flow = flow(Stage::Unlock(before));
+            let press = Event::Unlock(UnlockEvent::RestorePressed);
+            if !offers_restore(state) {
+                refused(&mut flow, press);
+                assert_eq!(flow.stage(), &Stage::Unlock(before), "{state:?}");
+                continue;
+            }
+            // Nothing is asked of the backend, there and back.
+            assert_eq!(moved(&mut flow, press), Effect::None, "{state:?}");
+            assert!(
+                matches!(flow.stage(), Stage::Restore(Restore::NewFolder { .. })),
+                "{state:?}"
+            );
+            let back = Event::Restore(RestoreEvent::BackPressed);
+            assert_eq!(moved(&mut flow, back), Effect::None, "{state:?}");
+            // The field comes back masked, whatever it was.
+            let masked = Unlock {
+                revealed: false,
+                ..before
+            };
+            assert_eq!(flow.stage(), &Stage::Unlock(masked));
+            assert_eq!(flow.session(), &Session::new());
         }
-        let mut flow = flow(gate(state));
-        assert_eq!(
-            refused(&mut flow, Event::Unlock(UnlockEvent::RestorePressed)),
-            Refusal::NotBuilt(strings::RESTORE_FROM_SEED),
-            "{state:?}"
-        );
     }
 }
 

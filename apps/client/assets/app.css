@@ -26,6 +26,7 @@
   --type-support-strong: 600 13.5px/19px var(--font-ui);
   --type-label: 600 12.5px/17px var(--font-ui);
   --type-time: 400 12px/16px var(--font-ui);
+  --type-badge: 700 11px/14px var(--font-ui);
   --type-code: 400 18px/26px var(--font-code);
   --type-code-small: 400 12.5px/17px var(--font-code);
 
@@ -1071,22 +1072,6 @@ input {
   width: 100%;
 }
 
-/* A choice that is not built, with its marker beside it; under it where there is no room. */
-.marked-choice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px 12px;
-  width: 100%;
-}
-
-.marked-choice .button.wide {
-  flex: 1 1 auto;
-  width: auto;
-  white-space: nowrap;
-}
-
 /* It holds the focus after the question about the old key store and answers no press: no ring. */
 .old-store-gone:focus {
   outline: none;
@@ -1431,6 +1416,31 @@ input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A chat with new messages: its preview is brighter. */
+.chat-row.new .chat-row-preview {
+  color: var(--text-1);
+}
+
+/* The time over the number of new messages. */
+.chat-row-end {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-end;
+}
+
+.chat-row-new {
+  display: grid;
+  place-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--orange);
+  font: var(--type-badge);
+  color: var(--text-on-orange);
 }
 
 .chat-row-time {
@@ -2374,6 +2384,34 @@ input {
   color: var(--text-3);
 }
 
+/* The line over the first new message. */
+.chat-new {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 20px;
+}
+
+.chat-new::before,
+.chat-new::after {
+  flex: 1;
+  height: 1px;
+  background: var(--orange);
+  content: "";
+}
+
+.chat-new-label {
+  display: grid;
+  place-items: center;
+  min-height: 20px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--orange);
+  font: var(--type-badge);
+  color: var(--text-on-orange);
+}
+
 .message {
   display: flex;
   gap: 14px;
@@ -2455,6 +2493,53 @@ input {
 .delivery-why {
   margin: 0;
   color: var(--text-2);
+}
+
+/* The button over the end of the chat. It takes no room, so the messages keep
+   their place when it comes and goes. */
+.way-back {
+  position: relative;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  height: 0;
+}
+
+.way-back-button {
+  position: absolute;
+  bottom: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  max-width: calc(100% - 40px);
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  font: var(--type-support-strong);
+  color: var(--text-1);
+  cursor: pointer;
+}
+
+.way-back-button.new {
+  background: var(--orange);
+  box-shadow: none;
+  color: var(--text-on-orange);
+}
+
+/* What stands in the place of the message box takes the focus from a script
+   only. */
+.hold-words:focus,
+.composer.off:focus {
+  outline: none;
+}
+
+.hold-words:focus-visible,
+.composer.off:focus-visible {
+  outline: var(--focus-ring);
 }
 
 .composer-area {
@@ -3286,6 +3371,34 @@ input {
   color: var(--text-3);
 }
 
+/* The first line of a request stands over the row and not in its button, which
+   keeps the room for it: the line, and 2px over it. It takes no press, so one on
+   it goes to the button. The 71px are the border, the padding, the avatar and
+   the gap. */
+.request-item {
+  container-type: inline-size;
+  position: relative;
+}
+
+.request-row.with-text {
+  padding-bottom: calc(14px + 2px + 20px);
+}
+
+.request-first {
+  position: absolute;
+  inset-inline: 71px 17px;
+  bottom: 14px;
+  overflow: hidden;
+  height: 20px;
+  margin: 0;
+  font: var(--type-support);
+  line-height: 20px;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .request-words {
   display: flex;
   flex: 1 1 130px;
@@ -3339,6 +3452,32 @@ input {
   margin-inline-end: 30px;
 }
 
+/* The list beside the panel in a small window: the chip and the time have a line
+   of their own that starts under the avatar, as the first line does, and the
+   arrow is at the right edge. */
+@container (max-width: 380px) {
+  .request-meta {
+    flex: 0 0 calc(100% - 30px);
+    align-items: flex-start;
+  }
+
+  .request-first {
+    inset-inline-start: 17px;
+  }
+}
+
+/* A wider row is one line: a long time breaks inside its own room. */
+@container (min-width: 380.02px) {
+  .request-row {
+    flex-wrap: nowrap;
+  }
+
+  .request-meta {
+    flex-shrink: 1;
+    text-align: end;
+  }
+}
+
 .request-time {
   font: var(--type-time);
   color: var(--text-3);
@@ -3353,6 +3492,10 @@ input {
   max-width: 100%;
   margin: auto;
   text-align: center;
+}
+
+.requests-empty .note {
+  text-align: start;
 }
 
 .requests-empty-mark {
@@ -3411,6 +3554,169 @@ input {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+
+/* The messages of the request. They come from a stranger: many of them, or long
+   ones, scroll in their own box, so the choices stay where they are. */
+.request-texts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.request-texts-label {
+  margin: 0;
+  font: var(--type-label);
+  color: var(--text-3);
+}
+
+.request-texts-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 250px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+}
+
+.request-texts-box:focus-visible {
+  outline: var(--focus-ring);
+}
+
+.request-text {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-field);
+}
+
+.request-text.none {
+  font: var(--type-body);
+  color: var(--text-3);
+}
+
+.request-text-time {
+  margin: 0;
+  font: var(--type-time);
+  color: var(--text-3);
+}
+
+/* At the end of the list, and at the foot of the page when the list is short. */
+.requests-privacy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+.requests-privacy .button {
+  padding: 0;
+}
+
+/* The panel is narrow: a label of two lines stays inside its button. */
+.request-panel .note-actions .button {
+  padding-block: 7px;
+}
+
+/* ---- the switch ------------------------------------------------------------ */
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.switch-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switch-title,
+.switch-text {
+  margin: 0;
+}
+
+.switch-title {
+  font: var(--type-body-strong);
+  color: var(--text-1);
+}
+
+.switch-text {
+  font: var(--type-support);
+  color: var(--text-3);
+}
+
+.switch-state {
+  flex: none;
+  font: var(--type-support-strong);
+  color: var(--text-2);
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  cursor: pointer;
+}
+
+.switch-knob {
+  position: absolute;
+  top: 3px;
+  inset-inline-start: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--text-2);
+}
+
+.switch[aria-checked="true"] {
+  background: var(--brand);
+  box-shadow: none;
+}
+
+.switch[aria-checked="true"] .switch-knob {
+  inset-inline-start: 19px;
+  background: var(--text-on-brand);
+}
+
+.switch:focus-visible {
+  outline: var(--focus-ring);
+}
+
+.switch[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.switch-choices {
+  display: flex;
+  gap: 10px;
+}
+
+.switch-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 18px;
+  font: var(--type-support);
+  color: var(--text-2);
 }
 
 /* ---- the notices about the own devices ------------------------------------ */

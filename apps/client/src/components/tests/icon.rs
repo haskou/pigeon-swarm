@@ -25,7 +25,7 @@ fn every_icon_has_path_data_of_its_own() {
         assert!(seen.insert(path), "{name:?} repeats a path");
     }
     assert_eq!(seen.len(), IconName::ALL.len());
-    assert_eq!(seen.len(), 23);
+    assert_eq!(seen.len(), 24);
 }
 
 #[test]

@@ -21,6 +21,7 @@ mod check;
 mod device_state;
 mod finishing;
 mod names;
+mod new_folder;
 mod node;
 mod node_copy;
 mod notices;

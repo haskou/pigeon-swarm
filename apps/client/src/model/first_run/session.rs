@@ -74,6 +74,10 @@ pub struct Session {
     pub(super) lower_tier: LowerTierChoice,
     /// What happened to an earlier seed.
     pub(super) seed_history: SeedHistory,
+    /// An open in this run said that the account data in the folder is what an
+    /// unfinished setup left, and no profile was made since. It says what the
+    /// folder holds; `seed_history` says what happened to a seed.
+    pub(super) leftover: bool,
     /// The warning about a space at an end of the password was shown once.
     pub(super) edge_space_warned: bool,
     /// The protection of the profile. Known only once the profile exists.
@@ -102,6 +106,7 @@ impl Session {
             node: None,
             lower_tier: LowerTierChoice::FollowSelection,
             seed_history: SeedHistory::First,
+            leftover: false,
             edge_space_warned: false,
             tier: None,
             offered_tier: None,
@@ -213,13 +218,14 @@ impl Session {
 
     /// The session after the setup was stopped: the backend dropped the
     /// password and the seed, so the choices that belong to them start again.
-    /// The node stays, and so does what happened to the seed.
+    /// The node stays, and so does what the folder holds.
     pub(super) fn after_stop(&self, seed_history: SeedHistory) -> Self {
         Self {
             setup: Setup::NewAccount,
             node: self.node.clone(),
             lower_tier: LowerTierChoice::FollowSelection,
             seed_history,
+            leftover: self.leftover,
             edge_space_warned: false,
             tier: None,
             offered_tier: None,
@@ -234,6 +240,21 @@ impl Session {
     pub(super) fn without_offer(&self) -> Self {
         Self {
             offered_tier: None,
+            ..self.clone()
+        }
+    }
+
+    /// Whether the account data in the folder is known to be what an unfinished
+    /// setup left.
+    #[must_use]
+    pub const fn leftover(&self) -> bool {
+        self.leftover
+    }
+
+    /// This session with `leftover`.
+    pub(super) fn with_leftover(&self, leftover: bool) -> Self {
+        Self {
+            leftover,
             ..self.clone()
         }
     }
@@ -281,6 +302,13 @@ impl Session {
     #[must_use]
     pub(crate) const fn seed_history_set(mut self, history: SeedHistory) -> Self {
         self.seed_history = history;
+        self
+    }
+
+    /// This session where the folder holds what an unfinished setup left.
+    #[must_use]
+    pub(crate) const fn leftover_set(mut self) -> Self {
+        self.leftover = true;
         self
     }
 

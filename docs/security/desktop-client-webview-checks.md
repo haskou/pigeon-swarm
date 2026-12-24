@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-# Webview checks of the desktop client on macOS
+# Webview checks of the desktop client
 
 Some rules of [desktop-client.md](desktop-client.md) are behaviour of the system webview. A unit test cannot see
 them, and Apple ships no WebDriver for a WKWebView inside a third-party app. This page lists those checks and
@@ -53,6 +53,29 @@ hashes are in each record.
 | 33 | System log | 17 797 lines of the app and the WebKit helpers at debug level during typing, submit, Undo, Show, Copy and Cut (controls passed; the app's own AppKit lines are in the capture): none holds the planted text, its hex, the seed text, or a marker the page wrote with `console.log`, `console.error` and `console.warn` | `log stream` counts |
 | 36 | Capture of the window | macOS 27.3, 2026-12-22, the client itself in a test bundle with an ad-hoc signature, neither the harness nor the bundle of `docs/dev.md`: with the seed shown, and with a password field revealed, `screencapture` of the window ends with an error and makes no picture; a picture of the whole screen holds nothing of the window (control passed: the same command makes a picture of a TextEdit window with its text) | exit codes, text search in the pictures |
 
+### WebKitGTK
+
+Machine: Linux x86-64, WebKitGTK 2.54.4. Date: 2026-12-23. The window ran in a hidden KWin session with its own D-Bus,
+its own home folder and only the loopback network. A program sent the keys. "Before" is the client without the
+change that a row names.
+
+| Rule | Check | Result | Evidence |
+|---|---|---|---|
+| 2, 4 | 29 kinds of request in one page, then others one by one | None left the page, except the press on a link. The control, a plain window, sent all 29 | listener and name server logs |
+| 2, 3 | A press on a link, on one for a new window and on one with `download` | Before: a name lookup and a connection with no request. After: the press is refused, no connection | listener logs |
+| 5 | A message of a frame of another origin | With the policy or the navigation handler on: none. With both off: taken as a message of the page | print of the message handler |
+| 15 | Events between focus and submit, with the key listener of a dialog mounted | Only Escape made a request, with no value; the submit carried the text once, as hex in the body | print of each `POST` |
+| 15 | Undo after a submit | The new field stays empty (control: Undo right after typing) | probe answers |
+| 32 | Where stderr goes on a start from a desktop file | To the program that starts it (`gio launch`, `kioclient`) | its output |
+| 36 | Sandbox of the web process, on X11, on Wayland with XWayland and on Wayland alone | Before: the namespaces of the client and no filter of system calls. After: its own namespaces and a filter | `/proc` of the process |
+| 36 | `SNAP`, `SNAP_NAME` and `SNAP_REVISION` set | Before: the web process ran with no filter of system calls and in the namespaces of the client (control, `SNAP` alone: sandboxed). After: the start is refused, exit code 1 | `/proc` of the process, exit code |
+| 36 | Each of the nine variables of the list set by itself | The start is refused, exit code 1. Four of them were not on the list before; open decision 20 says what each of those did | stderr, exit code |
+| 36 | User namespaces forbidden (the client inside `bwrap --disable-userns`), new home folder | Before: the client ended with no window. After: the plain message in English and in Spanish, one line on stderr, exit code 1, no new file or folder in the home folder (without `XDG_RUNTIME_DIR`, which a login session sets, GLib makes an empty `~/.cache`; a plain GTK program does the same) | list of windows, picture, listing of the folder |
+| 36 | The shortcuts of the GTK inspector, with its setting on | Before: each one opened the inspector. After: none does (control, setting off: none before either) | list of windows |
+| 36 | A start with a screen reader running | Not measured: none on that machine | |
+| 36 | Window system on Wayland | A Wayland window, before and after | protocol trace, list of X11 windows |
+| 5.1 | A crash of the web process and of the network process (`SIGABRT`, empty first run) | Before, at a core limit of 0: no memory image, a record in the journal. After, at a limit of 1 with an empty dump filter: the kernel starts no dump program, no entry (control: a plain program at a limit of 0 has one) | `/proc` of the process, kernel log, `coredumpctl` |
+
 ## Not done
 
 - The harness as a program in the repository (`examples/webview_checks.rs` of the copy). It needs an `[[example]]`
@@ -68,4 +91,4 @@ hashes are in each record.
   (d) on the screen that asks for a group of the seed: two characters, Escape three times, "Keep going", then Tab ends
   in the field with the two characters in it. They need key presses from an input tool the user grants.
 - Screen sharing, screen recording and capture programs other than `screencapture` against the window (rule 36).
-- WebKitGTK: the `./dev` image has no GTK, so nothing of this page ran on Linux.
+- On WebKitGTK: the checks of rules 7, 8, 25 and 28, and the kinds of request with no result (open decision 1).

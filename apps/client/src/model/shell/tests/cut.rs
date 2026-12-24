@@ -8,7 +8,7 @@ use crate::model::shell::{
     LOCAL_KEPT, MessageKey, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent,
     UNNAMED_KEPT, UserEvent,
 };
-use crate::port::chat::{ChatEvent, Direction, HistorySlice, MessageText};
+use crate::port::chat::{ChatEvent, Direction, HistorySlice, MessageText, NotSavedWhy};
 use crate::port::doubles::chat::{key, line, row, slice};
 use crate::text::cut::LINES_PER_PIECE;
 
@@ -157,6 +157,7 @@ fn a_message_kept_for_the_session_and_an_own_one_not_stored_yet_grow_too() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(1),
+            why: NotSavedWhy::Other,
             text: text.clone(),
         }),
     );
@@ -200,6 +201,7 @@ fn a_history_numbered_anew_without_the_message_ends_what_was_said_of_it() {
 fn arrives(shell: &mut Shell) {
     let event = ChatEvent::ReceivedNotSaved {
         from: key(1),
+        why: NotSavedWhy::Other,
         text: MessageText::new(long(3)),
     };
     moved(shell, ShellEvent::Runtime(event));

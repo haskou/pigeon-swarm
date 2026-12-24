@@ -319,7 +319,7 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    without this every key typed in a secret field would reach the process); it goes away when an upstream
    release wipes the buffers and the client needs no key listener; `vendor/muda` builds the macOS menu icon without a
    PNG encoder, so no image codec is in the closure (section 7), and goes away when `muda` puts that code behind a
-   Cargo feature. The copy of `dioxus-desktop` makes three changes:
+   Cargo feature. The copy of `dioxus-desktop` makes six changes:
    - **Code removed.** The dependencies `image`, `infer`, `rfd`, `tray-icon`, `global-hotkey`, `webbrowser` and
      `dioxus-devtools` go, with the code that names them: the tray icon, the global shortcuts, the native file
      dialog, the decoding of a window icon, the call that hands an address to the operating system, the hot-reload
@@ -334,6 +334,18 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
      changes and the client answers that request when a batch is ready, so the process opens no socket at all. A
      request is answered only when it comes from the page of that webview (exact path, `GET`, the count header, no
      `Origin` header or the app's own). `tungstenite`, `rand` 0.9 and `subtle` leave the closure with it.
+   - **The web process in its sandbox (Linux).** The GTK 3 build of WebKitGTK runs its web process, which lays out
+     the text of other people, with every right of the user unless the program asks for the sandbox, and `wry` has no
+     call for it. The copy starts the process again with `WEBKIT_FORCE_SANDBOX=1` before anything else runs
+     (`src/webkit_env.rs`), and makes no window without it. The release also asked for the X11 backend on a Wayland
+     session; the copy does not. In a run with that variable the window was a Wayland window all the same, and only
+     the web process inherited it. Where the system cannot run that sandbox, the client says so in a message of GTK
+     with no webview and ends (`src/webkit_sandbox.rs`). For that message and for the refusal of the inspector of GTK
+     the copy names `gtk` 0.18.2 on Linux, the release that `tao` and `wry` bring; the lock gains no package.
+   - **A press on a link is refused** before the webview acts on it, because WebKitGTK connects to the host before it
+     asks the navigation handler.
+   - **No raw keys of the display (Linux).** `tao` is built without its feature `x11`, whose thread asks an X11
+     display for the keys of every program and keeps them in memory.
 
    Measured with the three copies and without `router` (2026-12-07): the union of the closures of `dioxus` and
    `dioxus-desktop` is 379 packages over all targets (177 on macOS; `cargo tree -e normal,build`), the client adds 222

@@ -19,8 +19,8 @@ use pigeon_sdk::{
 
 use super::super::mapping::{Reach, reach};
 use crate::port::chat::{
-    AddFault, CardFault, FindFault, Findable, HistoryFault, ListFault, NumberFault, PasteFault,
-    SendFault, StartFault, Trust,
+    AddFault, CardFault, FindFault, Findable, HistoryFault, ListFault, NotSavedWhy, NumberFault,
+    PasteFault, SendFault, ShownFault, StartFault, Trust,
 };
 
 /// Why the inbox did not open.
@@ -212,6 +212,7 @@ pub(super) const fn add_fault(error: &HandleError) -> AddFault {
         HandleError::Sdk(SdkError::OwnListAsContactList) => AddFault::OwnAccount,
         HandleError::Sdk(SdkError::OwnDeviceRemoved) => AddFault::DeviceRemoved,
         HandleError::Sdk(SdkError::Store(_)) => AddFault::Store,
+        HandleError::Sdk(SdkError::ChangedIdentityNotAccepted) => AddFault::KeysChanged,
         HandleError::MessageRequestDamaged => AddFault::RequestUnreadable,
         HandleError::Sdk(SdkError::HistoryWrite(
             HistoryWriteError::ConversationFull | HistoryWriteError::ProfileFull,
@@ -303,7 +304,9 @@ const fn unsent_fault(error: &SdkError) -> SendFault {
         },
         SdkError::RegistrationRefused => SendFault::Refused,
         SdkError::OwnDeviceRemoved => SendFault::DeviceRemoved,
-        SdkError::VerifiedIdentityChanged => SendFault::Paused,
+        SdkError::VerifiedIdentityChanged | SdkError::ChangedIdentityNotAccepted => {
+            SendFault::Paused
+        }
         SdkError::PeerRecord(_)
         | SdkError::PeerEquivocation { .. }
         | SdkError::PeerBundle(_)
@@ -318,6 +321,16 @@ const fn unsent_fault(error: &SdkError) -> SendFault {
         // same send was committed.
         SdkError::HistoryWrite(_) => SendFault::NotSaved,
         _ => SendFault::Unclassified,
+    }
+}
+
+/// Why a received message was not stored. Only the two bounds of the history are
+/// a cause that the person can act on.
+pub(super) const fn not_saved_why(error: HistoryWriteError) -> NotSavedWhy {
+    match error {
+        HistoryWriteError::ConversationFull => NotSavedWhy::ChatFull,
+        HistoryWriteError::ProfileFull => NotSavedWhy::HistoryFull,
+        _ => NotSavedWhy::Other,
     }
 }
 
@@ -352,6 +365,14 @@ pub(super) const fn history_fault(error: &HandleError) -> HistoryFault {
         HandleError::HistoryDamaged => HistoryFault::Damaged,
         HandleError::Sdk(SdkError::Store(_)) => HistoryFault::Store,
         _ => HistoryFault::Unclassified,
+    }
+}
+
+/// Why a chat was not marked as shown.
+pub(super) const fn shown_fault(error: &HandleError) -> ShownFault {
+    match error {
+        HandleError::HistoryMessageUnknown => ShownFault::UnknownMessage,
+        _ => ShownFault::Unclassified,
     }
 }
 

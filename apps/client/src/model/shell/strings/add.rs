@@ -58,6 +58,11 @@ pub const fn paste_fault(fault: PasteFault) -> Key<NoArgs> {
     }
 }
 
+/// An add refused for changed keys of a person whose message request waits: the
+/// number is compared there first.
+pub const KEYS_COMPARE: Notice =
+    Notice::danger(add::ADD_UNCLASSIFIED_TITLE, add::ADD_KEYS_COMPARE_TEXT);
+
 /// The words of a refused add. The design gives the record mismatch (its
 /// second sentence names the contact card, not the link, which is not built),
 /// the store and the entry out of date; the rest are not in the design.
@@ -81,6 +86,7 @@ pub const fn add_fault(fault: AddFault) -> Notice {
             notice::OPEN_DEVICE_REMOVED_TEXT,
         ),
         AddFault::Store => Notice::danger(add::ADD_STORE_TITLE, add::ADD_STORE_TEXT),
+        AddFault::KeysChanged => Notice::danger(add::ADD_UNCLASSIFIED_TITLE, add::ADD_KEYS_TEXT),
         AddFault::RequestUnreadable => {
             Notice::danger(add::ADD_REQUEST_TITLE, add::ADD_REQUEST_TEXT)
         }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A history with a small bound, through the model and the driver: a send is
 //! refused for want of room, the history of the chat is deleted, and the same
-//! text is sent again and accepted.
+//! text is sent again and accepted. A message received at the bound is shown and
+//! not stored, and its chat says so until room was made.
 //!
 //! The chat port is answered by a double with a bound: it keeps the messages
 //! of each chat and refuses a send once a chat holds its bound, as the account
@@ -41,7 +42,19 @@ impl Session {
     /// One user event, and every call it leads to, to the end.
     #[track_caller]
     fn press(&self, event: UserEvent) {
-        let outcome = self.shell.borrow_mut().apply(ShellEvent::User(event));
+        self.take(ShellEvent::User(event));
+    }
+
+    /// The message `text` of Ada comes in, and every call it leads to.
+    #[track_caller]
+    fn hear(&self, text: &str) {
+        self.take(ShellEvent::Runtime(self.port.receives(key(1), text)));
+    }
+
+    /// One event, and every call it leads to, to the end.
+    #[track_caller]
+    fn take(&self, event: ShellEvent) {
+        let outcome = self.shell.borrow_mut().apply(event);
         let Outcome::Moved(effect) = outcome else {
             panic!("refused: {outcome:?}");
         };
@@ -60,6 +73,15 @@ impl Session {
             to: key(1),
             text: MessageText::new(typed.to_owned()),
         });
+    }
+
+    /// The notice of a message that was not stored in the chat with Ada.
+    fn unsaved_notice(&self) -> Option<Full> {
+        let shell = self.shell.borrow();
+        match &shell.main {
+            Main::Conversation(chat) => shell.unsaved_notice(chat),
+            other => panic!("no conversation: {other:?}"),
+        }
     }
 
     /// The texts of the chat with Ada the shell shows, oldest first.
@@ -114,4 +136,33 @@ fn a_full_chat_refuses_the_send_a_deletion_makes_room_and_the_same_text_is_accep
     let shell = session.shell.borrow();
     assert_eq!(shell.composer(key(1)).phase, ComposerPhase::Ready);
     assert!(shell.pending.is_empty());
+}
+
+#[test]
+fn one_received_message_too_many_is_shown_with_the_notice_until_room_was_made() {
+    let session = Session::open(3, 2);
+    session.hear("Are you home?");
+    assert_eq!(session.shown(), ["old 0", "old 1", "Are you home?"]);
+    assert_eq!(session.unsaved_notice(), None);
+
+    // The chat is full: the message is shown for this session, and not stored.
+    session.hear("Ring twice");
+    assert_eq!(session.port.held(key(1)), 3);
+    assert_eq!(session.unsaved_notice(), Some(Full::Chat));
+    let local: Vec<String> = session
+        .shell
+        .borrow()
+        .local_of(key(1))
+        .iter()
+        .map(|line| line.text.as_text().to_owned())
+        .collect();
+    assert_eq!(local, ["Ring twice"]);
+
+    // The first action of the notice makes room, and the next one is stored.
+    session.press(UserEvent::EraseThisPressed);
+    session.press(UserEvent::EraseConfirmed);
+    assert_eq!(session.unsaved_notice(), None);
+    session.hear("At the door");
+    assert_eq!(session.shown(), ["At the door"]);
+    assert_eq!(session.unsaved_notice(), None);
 }

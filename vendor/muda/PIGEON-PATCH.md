@@ -4,7 +4,12 @@
 `vendor/muda` is the crates.io release `muda` 0.17.2 with one change: the macOS menu icon no
 longer goes through a PNG encoder, so the crate `png` (and its compression crates) leave the
 dependency closure of the client. The root manifest points `[patch.crates-io]` at this folder.
-Status: not reviewed.
+
+The folder was read for security at commit `7aa18ac5abffc917978c5d83aa8226e860875870` (as text;
+nothing was run in that reading), when its content had the git tree hash
+`82b7c2937e3517eaaa8ac5a9a0d9ce64ff7e9caf` (`git rev-parse <commit>:vendor/muda` prints it). No
+code of the folder changed after that reading. `tools/guards/metadata_check.py` holds the
+reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
 
 ## Pristine source
 
@@ -43,8 +48,8 @@ default menu of `dioxus-desktop`, whose items are predefined and carry no icon.
 ## What the patch does not cover
 
 - An icon menu item still keeps its RGBA pixels in memory; they are not drawn on macOS.
-- Linux and Windows icon code is unchanged (it does not use `png`); no build of the client
-  targets them today.
+- Linux and Windows icon code is unchanged (it does not use `png`). The client runs on Linux, where
+  it has no menu bar, and has no build for Windows.
 
 ## Upstream status and removal condition
 

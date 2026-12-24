@@ -5,18 +5,23 @@
 //! - A web engine without scroll anchoring moves the page when a message is
 //!   added under the one a person reads. So a message of the contact that comes
 //!   while the end is out of view is kept, and drawn when the end is in view
-//!   again. An own message is always drawn, and brings the ones that wait.
+//!   again. An own message is always drawn.
+//! - A message the person sends while the end is out of view brings the view to
+//!   the end, and so does the button over the end. Both draw the list anew: a
+//!   new box starts at its end, and no script moves one.
 //! - A scroll box at its end follows it. So a press on "Show more of it" there,
 //!   and the drawing of the messages that waited, hold the view: what they add
 //!   goes under the text in view, and the end counts as out of view until the
 //!   mark drawn with them answers.
 //! - The page says one yes or no, for what its end mark was drawn with
-//!   ([`EndPlace`]). An answer for another mark is dropped.
+//!   ([`EndPlace`]). An answer for another mark is dropped. A yes also means that
+//!   the chat was shown up to the message the mark was drawn with
+//!   ([`super::shown`]).
 
 use std::collections::BTreeMap;
 
 use super::{Conversation, MessageKey, Refusal, Shell, ShellEffect, Step};
-use crate::port::chat::{AccountKey, Direction, HistoryPosition};
+use crate::port::chat::{AccountKey, Direction, HistoryPosition, Line};
 
 /// What the end mark of the page was drawn with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +71,7 @@ impl Hold {
         let is_new = match message {
             MessageKey::Stored(_) => self.after.is_some_and(|after| at > Some(after)),
             MessageKey::Session(number) => self.session.is_some_and(|first| number >= first),
-            MessageKey::Pending(_) => false,
+            MessageKey::Pending(_) | MessageKey::Request(_) => false,
         };
         if is_new {
             return Growth::Whole;
@@ -93,6 +98,10 @@ pub struct End {
     /// The number of the last time messages that waited were drawn, or the
     /// history was numbered anew.
     releases: u64,
+    /// How often the list was drawn anew from its end.
+    starts: u64,
+    /// The message box takes the focus, until the page says where the end is.
+    takes_focus: bool,
 }
 
 impl End {
@@ -105,6 +114,8 @@ impl End {
             session: None,
             hold: None,
             releases: 0,
+            starts: 0,
+            takes_focus: false,
         }
     }
 }
@@ -147,9 +158,9 @@ impl Conversation {
         }
     }
 
-    /// Whether the stored message at `at` is drawn.
-    pub(super) fn draws(&self, at: HistoryPosition) -> bool {
-        self.end.after.is_none_or(|after| at <= after)
+    /// Whether the stored message `line` is drawn. An own one never waits.
+    pub(super) fn draws(&self, line: &Line) -> bool {
+        line.direction == Direction::Sent || self.end.after.is_none_or(|after| line.at <= after)
     }
 
     /// Whether the message of this session numbered `number` is drawn.
@@ -157,13 +168,47 @@ impl Conversation {
         self.end.session.is_none_or(|first| number < first)
     }
 
-    /// The place of the newest stored message that is drawn.
-    fn newest_drawn(&self) -> Option<HistoryPosition> {
+    /// The place of the newest stored message that is drawn with every one
+    /// before it.
+    pub(super) fn newest_drawn(&self) -> Option<HistoryPosition> {
         self.end.after.or_else(|| self.newest())
     }
 
-    /// Every message is drawn, and the view is free.
-    pub(super) fn draw_all(&mut self) {
+    /// The page said that the end is out of view: the button that leads back to
+    /// it is drawn. While it said nothing of the mark it shows, there is none.
+    #[must_use]
+    pub fn offers_the_end(&self) -> bool {
+        let out_of_view = self
+            .newest_drawn()
+            .is_some_and(|at| self.end.seen == Some((at, false)));
+        out_of_view && self.end.hold.is_none()
+    }
+
+    /// How often the list was drawn anew from its end: a list with another
+    /// number is another one.
+    #[must_use]
+    pub const fn starts(&self) -> u64 {
+        self.end.starts
+    }
+
+    /// Whether the message box, or what stands in its place, takes the focus.
+    #[must_use]
+    pub const fn takes_focus(&self) -> bool {
+        self.end.takes_focus
+    }
+
+    /// The list is drawn anew, whole and from its end.
+    fn draw_from_the_end(&mut self) {
+        self.forget_end();
+        self.end.starts = self.end.starts.wrapping_add(1);
+    }
+
+    /// The person sends a message: every one before it is drawn, and the view
+    /// goes to the end when the end is out of it.
+    pub(super) fn draw_for_a_send(&mut self) {
+        if matches!(self.end.seen, Some((_, false))) {
+            self.draw_from_the_end();
+        }
         self.end.after = None;
         self.end.session = None;
         self.end.hold = None;
@@ -190,26 +235,22 @@ impl Conversation {
     pub(super) fn forget_end(&mut self) {
         self.end = End {
             releases: self.end.releases.wrapping_add(1),
+            starts: self.end.starts,
             ..End::new()
         };
     }
 
     /// Messages were read into the lines, whose newest was `before`: the new
-    /// ones of the contact wait while the end is out of view.
+    /// ones of the contact wait while the end is out of view, also when an own
+    /// one comes with them.
     pub(super) fn grown_after(&mut self, before: HistoryPosition) {
-        let newer = || {
-            self.lines
-                .iter()
-                .rev()
-                .take_while(|(at, _)| **at > before)
-                .map(|(_, line)| line.direction)
-        };
-        if newer().any(|direction| direction == Direction::Sent) {
-            self.draw_all();
-        } else if newer().next().is_some()
-            && self.end.after.is_none()
-            && self.end.seen == Some((before, false))
-        {
+        let received = self
+            .lines
+            .iter()
+            .rev()
+            .take_while(|(at, _)| **at > before)
+            .any(|(_, line)| line.direction == Direction::Received);
+        if received && self.end.after.is_none() && self.end.seen == Some((before, false)) {
             self.end.after = Some(before);
         }
     }
@@ -235,8 +276,27 @@ pub(super) fn seen(shell: &Shell, place: EndPlace, in_view: bool) -> Step {
         .ok_or(Refusal::Unexpected)?;
     chat.end.seen = Some((place.at, in_view));
     chat.end.hold = None;
+    chat.end.takes_focus = false;
     if in_view {
         chat.release();
+        let row = chat.lines.get(&place.at).map(|line| line.row);
+        if let Some(row) = row.filter(|row| chat.news.marked != Some(*row)) {
+            next.marks.due(place.with, row);
+        }
     }
+    Ok((next, ShellEffect::None))
+}
+
+/// The button over the end of the chat: the view goes to the end, and the focus
+/// to the message box or to what stands in its place.
+pub(super) fn newest(shell: &Shell) -> Step {
+    shell.no_dialog()?;
+    let mut next = shell.clone();
+    let chat = next
+        .chat_mut()
+        .filter(|chat| chat.offers_the_end())
+        .ok_or(Refusal::Unexpected)?;
+    chat.draw_from_the_end();
+    chat.end.takes_focus = true;
     Ok((next, ShellEffect::None))
 }

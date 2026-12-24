@@ -5,7 +5,7 @@ use super::{ChatCall, ChatDouble, Waits};
 use crate::port::chat::{
     CardFault, CardText, ChatEvent, PortFuture, SessionPort, StartFault, StartReport,
 };
-use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -40,7 +40,7 @@ impl SessionPort for ChatDouble {
         Box::pin(std::future::ready(answer))
     }
 
-    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>> {
+    fn own_devices(&self) -> PortFuture<Result<OwnDevices, DevicesFault>> {
         self.record(ChatCall::OwnDevices);
         let answer = self.script.borrow().devices.clone();
         Box::pin(std::future::ready(answer))

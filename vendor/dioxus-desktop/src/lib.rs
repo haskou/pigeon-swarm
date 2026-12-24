@@ -28,6 +28,8 @@ mod query;
 #[cfg(test)]
 mod source_rules;
 mod waker;
+mod webkit_env;
+mod webkit_sandbox;
 #[cfg(target_os = "macos")]
 mod webkit_features;
 mod webview;
@@ -56,5 +58,7 @@ pub use desktop_context::{
 pub use event_handlers::WryEventHandler;
 pub use hooks::*;
 pub use malloc_scribble::scribble_freed_memory;
+pub use webkit_env::prepare_webkit_environment;
+pub use webkit_sandbox::{check_webkit_sandbox, show_plain_message, SandboxUnavailable};
 pub use wiping_alloc::WipeOnFree;
 pub use wry::RequestAsyncResponder;

@@ -12,6 +12,7 @@ pub mod full {
         SEND_CHAT_TEXT = "history-full-send-chat-text";
         SEND_DEVICE_TITLE = "history-full-send-device-title";
         SEND_DEVICE_TEXT = "history-full-send-device-text";
+        RECEIVED_TEXT = "history-full-received-text";
         ACCEPT_TITLE = "history-full-accept-title";
         ACCEPT_TEXT = "history-full-accept-text";
         ACTION_DELETE_THIS = "history-full-action-delete-this";

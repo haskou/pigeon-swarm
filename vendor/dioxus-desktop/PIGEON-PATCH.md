@@ -4,8 +4,17 @@
 `vendor/dioxus-desktop` is the crates.io release `dioxus-desktop` 0.7.10 with code removed, the
 edit transport replaced (see "Edit transport") and checks added (see "Own-page check", "Content
 security policy", "Closed surface" and "Event route"). The root manifest points
-`[patch.crates-io]` at this folder, so `pigeon-client` uses this copy and no other. Status:
-feasibility spike (macOS arm64), not reviewed.
+`[patch.crates-io]` at this folder, so `pigeon-client` uses this copy and no other.
+
+The folder was read for security at commit `7aa18ac5abffc917978c5d83aa8226e860875870` (as text;
+nothing was run in that reading), when its content had the git tree hash
+`349c3223a6767453f11c91b151c85f26cf3bde97` (`git rev-parse <commit>:vendor/dioxus-desktop`
+prints it). Changed after that reading: `muda` without `libxdo`, no default menu bar on Linux,
+the start of the webview library on Linux (`src/webkit_env.rs`), the check of its sandbox, the
+message without a webview and the refused GTK inspector (`src/webkit_sandbox.rs`, with the `gtk`
+dependency), the refused press on a link, and `tao` without its feature `x11`.
+`tools/guards/metadata_check.py` holds the reviewed sha256 of each file as it is now; a changed
+file fails `just guards-scan`.
 
 ## Pristine source
 
@@ -13,13 +22,15 @@ feasibility spike (macOS arm64), not reviewed.
 - Its sha256 is `236deb81f1a04de704fb80cf7838c65607441c76914de2e036709540c540a39d`.
 - Licence: `MIT OR Apache-2.0` (Jonathan Kelley and the Dioxus authors); the patched files keep
   the crate's own licence.
+- Removed from the unpacked crate: `.cargo-ok` (a mark of cargo) and `.vscode/settings.json` (editor).
 - To read only the changed lines, unpack the `.crate` beside this folder and run
   `diff -ru dioxus-desktop-0.7.10/src vendor/dioxus-desktop/src` and
   `diff -u dioxus-desktop-0.7.10/Cargo.toml vendor/dioxus-desktop/Cargo.toml`.
   Most changed lines carry no marker comment; code added after the first spike says
   "Pigeon Swarm patch" in a comment or a module header. Added files: `PIGEON-PATCH.md`,
   `src/own_page.rs`, `src/source_rules.rs` (tests only), `src/input_defaults.rs`,
-  `src/webkit_features.rs` (macOS only), `src/wiping_alloc.rs`, `src/malloc_scribble.rs`.
+  `src/webkit_features.rs` (macOS only), `src/wiping_alloc.rs`, `src/malloc_scribble.rs`,
+  `src/webkit_env.rs`, `src/webkit_sandbox.rs`.
 - Size: 2 459 lines removed and 2 514 added in `src` (`-` and `+` lines of `diff -ruN` over the
   two `src` folders without the 24 file header lines, 2026-12-06), plus three binary assets
   deleted. Most of the added lines are
@@ -52,9 +63,21 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
   file reads dropped files with `std::fs`); the import is removed with them. `deny.toml` bans the
   `fs` feature of `tokio` for every crate of the lock (no `tokio::fs` mutator outside the key-file
   store, ADR 0004 section 8).
+- Added on Linux: `gtk` 0.18.2, the release that `tao` and `wry` already bring; no package is new in the
+  lock. Neither of them exports it again. The refusal of the GTK inspector and the message without a
+  webview need it.
 - `muda`: `default-features = false` and the feature `gtk` alone, so its feature `libxdo` is off.
   With it the program needed `libxdo.so.3` and did not start on Arch or CachyOS, whose package
   has another version of that library. The crates `libxdo` and `libxdo-sys` leave the lock.
+- `tao`: `default-features = false` and the feature `rwh_06` alone (`wry` takes its window handle),
+  so its feature `x11` is off. With it `tao` starts a thread on every X11 session
+  (`src/platform_impl/linux/device.rs`) that asks the display for the raw key events of every
+  program and never frees them (no `XFreeEventData`), so the code of each typed key stays in the
+  memory of the client. The feature `rwh_05` had to go with it: that code of `tao` names `x11-dl`
+  with no check of the feature, and nothing here uses the old handles. The X11 window itself is
+  drawn by GTK and needs neither. On X11 `tao` now gives no raw window or display handle; no code
+  of this copy or of the client asks for one. The crates `x11-dl`, `gdkx11-sys`, `x11` and
+  `raw-window-handle` 0.5 leave the lock.
 - Removed the build script: the line `build = "build.rs"` and the build dependency
   `lazy-js-bundle`. See "Build script".
 
@@ -118,6 +141,8 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
 - Web inspector: field `show_devtools` and the menu arm `"dioxus-toggle-dev-tools"`. The arm
   called `WebView::open_devtools`, which `wry` compiles only with `debug_assertions` or its
   `devtools` feature; with `wry/devtools` gone the release build did not compile (E0599).
+- Linux: `disable_dma_buf` is gone, with the setting that switched it. `App::new` panics when nobody
+  asked for the sandbox of the web process (see "Web process on Linux").
 
 ### `src/menubar.rs`
 
@@ -145,6 +170,7 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
   `DIOXUS_APP_TITLE` or `DIOXUS_ALWAYS_ON_TOP` (`dioxus_cli_config`), no always-on-top in debug.
 - Added `Config::window_attributes` (read-only view of the window the configuration opens), for
   the client's wiring test.
+- Removed the field `disable_dma_buf_on_wayland` and `with_disable_dma_buf_on_wayland`.
 - A window on Linux has no default menu bar. There `muda` shows only Cut, Copy, Paste and Select
   All of the default items, and those four worked only through `libxdo` (see "`Cargo.toml`"); what
   is left is two menus with nothing but lines. The page itself handles Ctrl+C, Ctrl+X, Ctrl+V and
@@ -350,15 +376,16 @@ the check is about a frame of another origin.
 6. Defaults of `Config`: the context menu is off in every profile (was on in a debug build) and
    the drag-and-drop callback is off (was on). The setters are still there; the client bans
    them (`apps/client/clippy.toml`).
-7. No environment read but two platform checks (Windows `LOCALAPPDATA`, Linux
-   `XDG_SESSION_TYPE`), no `debug_assertions` path, no signal thread, no window-state file, no
+7. No environment read but the listed platform checks (Windows `LOCALAPPDATA`, macOS
+   `MallocScribble`, Linux `XDG_SESSION_TYPE` and the two variables of "Web process on Linux"), no `debug_assertions` path, no signal thread, no window-state file, no
    always-on-top: `src/source_rules.rs`.
 8. Window restoration (macOS): `setRestorable: NO`. Measured: `isRestorable` true before, false
    after; no `Saved Application State` folder was written in either run on this machine.
 9. AppKit state and Edit menu additions (macOS): `input_defaults::pin` sets, in the volatile
    argument domain (searched before every stored default), `ApplePersistenceIgnoreState` (AppKit
-   neither reads nor writes its persistent state of the app; after a crash, launches without it
-   stopped before the page in four runs and went through in one; with it they went through),
+   reads no stored state, and writes new state to a folder in the temporary directory; after a
+   crash, launches without it stopped before the page in four runs and went through in one;
+   with it they went through),
    `NSDisabledDictationMenuItem`,
    `NSDisabledCharacterPaletteMenuItem`, `NSAutoFillSystemInsertMenuEnabled`,
    `NSAutoFillHeuristicsEnabled`, `NSAutoFillPanelEnabled`, `NSCreditCardAutoFillEnabled` and
@@ -384,6 +411,11 @@ the check is about a frame of another origin.
     `setAttributeNS` and the `rel` property of `HTMLLinkElement`: after it, no lookup, and a
     `rel=stylesheet` link still applies. Not guarded: hint markup parsed from text
     (`innerHTML`; the client bans `dangerous_inner_html`) and `relList`.
+    A press on a link: WebKitGTK looks up the host and opens a connection before it asks the
+    navigation handler, which then refuses. So the same script refuses every press (`click` and
+    `auxclick`) on an `a` or an `area` before the engine acts on it. Measured on WebKitGTK 2.54.4 with
+    a listener on `127.0.0.1`: one connection with no request before, none after, for a plain link and
+    for one that asks for a new window. The client draws no link.
 11. Event route (see "Event route").
 12. Quit. `tao` ends the process on macOS right after `LoopDestroyed`, so nothing the loop owned
     was dropped. `handle_loop_destroyed` clears the pages: each `VirtualDom`, its root context
@@ -431,6 +463,42 @@ through `serde_json::Value` (copies of every string, an error text built from th
   `every_webview_starts_without_inspector_store_download_or_drop_callback`. Not measured with real
   input (needs the user's grant of the input tool).
 
+## Web process on Linux
+
+`src/webkit_env.rs`: `prepare_webkit_environment` starts the process again, same program and
+arguments, when a variable that WebKitGTK reads does not hold its value (`restart` of
+`src/malloc_scribble.rs` does it on both systems):
+
+- `WEBKIT_FORCE_SANDBOX=1`, always: the web process runs in the sandbox of WebKitGTK. The GTK 3
+  build leaves the sandbox off, and `wry` starts the web process before it hands out its context, so
+  no call can switch it on in time.
+- `WEBKIT_DISABLE_DMABUF_RENDERER=1`, on a Wayland session with `/dev/dri`: kept from upstream.
+
+Upstream also set `GDK_BACKEND=x11` there. That is gone. In a run on Wayland the window was a Wayland
+window with that variable too, because `tao` had opened its display before; only the web process
+inherited it. Upstream wrote both variables into the running process after its threads had started.
+The WebKitGTK of the development image starts a thread before `main`, so a write in `main` is not
+sound either.
+
+Measured with WebKitGTK 2.54.4 on X11, on Wayland with XWayland and on Wayland alone. Before: the web
+process shared the user, file, process and network namespaces of the client, with no filter of system
+calls. After: its own namespaces, a filter, no new privileges, only the loopback interface, and the data
+folder of the client cannot be seen; the page draws and answers. The network process of WebKitGTK stays
+outside: WebKitGTK does not put it in the sandbox.
+
+`src/webkit_sandbox.rs`: `check_webkit_sandbox` looks whether the system can run that sandbox: a trial
+run of `/usr/bin/bwrap` with the arguments WebKitGTK uses for its own, `/usr/bin/xdg-dbus-proxy`, and no
+Flatpak around the program. Without it WebKitGTK ends the program with no window or, in a container, goes
+on with no sandbox. `show_plain_message` shows a text in a message of GTK with one button and no webview.
+
+## Inspector of GTK
+
+GTK binds two shortcuts, Ctrl+Shift+D and Ctrl+Shift+I, that open its inspector on the window when the
+stored setting `enable-inspector-keybinding` is on. It is off by default, and any program of the user
+can switch it on. `refuse_gtk_inspector` (`src/webkit_sandbox.rs`) stops the signal `enable-debugging` of
+the window before the handler of GTK runs. Measured with the setting on: each shortcut opened the
+inspector before, and opens nothing now.
+
 ## Freed memory
 
 - `src/wiping_alloc.rs`: `WipeOnFree`, a `GlobalAlloc` over `System` that zeroes every block
@@ -446,7 +514,7 @@ through `serde_json::Value` (copies of every string, an error text built from th
   fills every freed block with `0x55`. It reaches the Foundation objects of the protocol handler
   (`NSURLRequest`, `NSData`) once WebKit releases them. One environment read, named in
   `no_file_reads_the_environment_but_the_listed_platform_checks`. macOS only; the Linux equivalent is
-  not built (needs a WebKitGTK build to verify, `./dev` has none).
+  not built.
 - The channel of the interpreter kept the last batch in its capacity after `reset`: fixed in the
   vendored `dioxus-interpreter-js` (`vendor/dioxus-interpreter-js/PIGEON-PATCH.md`).
 
@@ -463,8 +531,8 @@ through `serde_json::Value` (copies of every string, an error text built from th
 - `writingToolsBehavior` is a `WKWebViewConfiguration` property that `wry` sets up before the
   webview exists; only a patch of `wry` reaches it.
 - Event route: Android cannot hand a request body to the custom scheme, so the route does not
-  work there. Linux needs the `wry` feature `linux-body` and WebKitGTK 2.40 or newer; not built
-  or measured (the `./dev` image has no GTK).
+  work there. Linux needs the `wry` feature `linux-body` and WebKitGTK 2.40 or newer; run with
+  WebKitGTK 2.54.4.
 - The measurement harness (an example of the client with the `dioxus` feature `document`) is
   not part of the patch.
 - `muda` 0.17.2 depends on `png` on macOS without a feature gate (`platform_impl/macos/icon.rs`,
@@ -476,16 +544,19 @@ through `serde_json::Value` (copies of every string, an error text built from th
   `Cargo.toml`.
 - `headless_tests/` is unchanged and was not built or run: it needs the `dioxus` umbrella crate,
   which the published manifest does not declare, and the root build never compiles it.
-- Only macOS arm64 with `tokio_runtime` was built. Other targets and the build without
-  `tokio_runtime` are untested.
-- Edit transport, not verified: Windows, Linux, Android and iOS (their webviews may send other
+- Only macOS arm64 and Linux x86-64 with `tokio_runtime` were built. Other targets and the build
+  without `tokio_runtime` are untested.
+- Four tests of `src/webview.rs` fail on Linux, before the patch of the web process and after it: they
+  build a webview context, and nothing in them starts GTK.
+- Edit transport, not verified: Windows, Android and iOS (their webviews may send other
   headers, and upstream left long-polling "due to bugs in wry on android"); a frame of an
   `http:` or `https:` origin (the navigation handler denies every frame, so only a sandboxed
   `srcdoc` frame that the example allowed was tried); the repeat of a lost batch, which never
   happened in a run; an idle request longer than 122 s.
-- Own-page check, not verified: Linux, where `wry` gives the message handler the URL of the
-  main frame, so a message of a frame of another origin is not told apart there. The page
-  must have no such frame (the navigation handler denies every frame).
+- Own-page check on Linux: `wry` gives the message handler the URL of the main frame, so a message
+  of a frame of another origin is not told apart there. Measured on WebKitGTK 2.54.4: with the
+  policy and the navigation handler both off, such messages came through as the page's own; with
+  either one on, none did.
 - A window that is shown when it is created (every window but the first) has pages that are not
   `headless`, so `rafEdits` (upstream, unchanged) waits for `requestAnimationFrame`. While such
   a window is covered WebKit reports the page hidden and gives no frame: the batch arrives, is

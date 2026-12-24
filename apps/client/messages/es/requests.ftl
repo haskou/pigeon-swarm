@@ -27,7 +27,10 @@ requests-not-readable =
     }
 requests-empty-title = No hay solicitudes de mensaje
 requests-empty-text = Cuando alguien a quien no has añadido te escriba primero, puede aparecer aquí una solicitud. No recibes ningún aviso.
+requests-empty-refusing = Rechazas las solicitudes de personas que no has añadido. Puedes cambiarlo en los ajustes de privacidad.
 requests-delete-all = Eliminar todas
+requests-privacy-hint = Puedes rechazar las solicitudes de personas que no has añadido.
+requests-privacy-link = Ajustes de privacidad
 
 ## Una solicitud
 
@@ -39,6 +42,14 @@ requests-received-yesterday = Recibida ayer,
 requests-received-on = Recibida el
 requests-not-confirmed = Sin confirmar
 requests-compared = Número comparado
+requests-first-message = Primer mensaje
+requests-message-note = Este texto es de alguien sin confirmar. Se muestra como texto sin formato: los enlaces no se abren y no se carga nada.
+requests-messages-many = { $count } mensajes, del más antiguo al más reciente
+requests-messages-note-many = Estos textos son de alguien sin confirmar. Se muestran como texto sin formato: los enlaces no se abren y no se carga nada.
+requests-message-not-checked = Pigeon Swarm aún no ha comprobado que el dispositivo que envió esto siga siendo de esta persona. Lo hace cuando aceptas. Los enlaces no se abren y no se carga nada.
+requests-no-text = Esta solicitud no tiene ningún mensaje.
+requests-not-kept = Algunos mensajes de esta solicitud no se han guardado en este dispositivo.
+requests-texts-not-read = No se han podido leer los mensajes de esta solicitud. Inténtalo de nuevo o elimina la solicitud. Podrás aceptarla cuando se puedan leer.
 requests-matched-title = Los números coinciden.
 requests-matched-text = Comparaste el número y coincide. Esta cuenta es de la persona con la que lo comparaste.
 requests-keys-title = La clave de esta cuenta puede haber sido robada o estar rota
@@ -68,6 +79,7 @@ requests-accept-title = ¿Aceptar esta solicitud?
 requests-accept-body = No se ha confirmado quién escribe. Si aceptas, esa persona podrá escribirte y se añade a tus contactos. No se puede deshacer.
 requests-accept-confirm = Aceptar y añadir
 requests-accepting = Aceptando la solicitud…
+requests-accepted = Se ha añadido a tus contactos. Sus mensajes ya están en el chat.
 requests-accepted-no-text = Se ha añadido a tus contactos.
 requests-accepted-no-reply = No se ha enviado la respuesta automática a esta persona. Puede ir con el próximo mensaje que le escribas.
 requests-accepted-removed =
@@ -111,6 +123,19 @@ requests-delete-failed-title = No se ha eliminado nada.
 requests-delete-failed-unreadable = Este dispositivo no puede leer esta solicitud.
 requests-delete-failed-other = Inténtalo de nuevo. Si sigue pasando, cierra Pigeon Swarm y vuelve a abrirlo.
 
-## La parte que aún no está hecha
+## El ajuste que rechaza a desconocidos, en la página de privacidad
 
-requests-not-built-texts = Los mensajes de una solicitud
+requests-setting-intro = Elige quién puede enviarte un primer mensaje.
+requests-setting-card = Solicitudes de mensaje
+requests-setting-title = Rechazar solicitudes de personas que no has añadido
+requests-setting-text = Si lo activas, se descartan los primeros mensajes de personas que no has añadido. No puedes recuperarlos.
+requests-setting-off = Desactivado
+requests-setting-on = Activado
+requests-setting-added = Las personas que añadiste en este dispositivo pueden seguir escribiéndote.
+requests-setting-dropped-too = Si lo activas, también pueden descartarse los primeros mensajes de una persona que aceptaste solo en otro de tus dispositivos o de un contacto que eliminaste. Este dispositivo no te avisa.
+requests-setting-list = Las solicitudes que ya están en la lista se quedan hasta que las aceptes o las elimines.
+requests-setting-device = Este ajuste se aplica a este dispositivo.
+requests-setting-not-block = No bloquea a una persona concreta. Afecta a todas las personas que no has añadido y a las que has eliminado.
+requests-setting-on-note = Los mensajes que se descartan ahora se pierden. Si quieres saber de alguien, añade antes a esa persona.
+requests-setting-not-read = No se ha podido leer este ajuste. Hasta que elijas otra vez, puede que se descarten los primeros mensajes de personas que no has añadido.
+requests-setting-not-saved = No se ha guardado el ajuste.

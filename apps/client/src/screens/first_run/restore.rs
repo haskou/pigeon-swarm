@@ -13,10 +13,12 @@
 //! there from the form on and says only that the node is asked.
 //!
 //! Each step gives the focus to the title of the card, but for the one with no
-//! account, where "Check the seed" has it. So the title of a restore that runs,
+//! account, where "Check the seed" has it, and the one of a new folder, where
+//! "Back" has it. So the title of a restore that runs,
 //! failed or ended is read when it comes, and no other words are spoken.
 //!
-//! The restore itself, and one that stopped, are drawn in `attempt`.
+//! The restore itself, and one that stopped, are drawn in `attempt`, and how to
+//! restore beside an account that is in the folder in [`new_folder`].
 
 use dioxus::prelude::*;
 
@@ -41,11 +43,14 @@ use crate::port::first_run::{AccountNumber, FindFault, SeedProblem};
 use crate::port::pasted_seed::PastedCopy;
 use crate::text::arguments::Numbered;
 use crate::text::common::words as common;
-use crate::text::first_run::{node, restore as key, spoken as spoken_key};
+use crate::text::first_run::{
+    node, restore as key, restore_folder as folder_key, spoken as spoken_key,
+};
 use crate::text::spoken::SpokenWords;
 use crate::text::{Key, Message, NoArgs, UserText};
 
 mod attempt;
+pub mod new_folder;
 
 /// The id of what stands under the seed field after a refusal, which is part of
 /// the description of the field.
@@ -309,6 +314,7 @@ const fn title(state: &Restore) -> Key<NoArgs> {
         | Restore::Failed { .. }
         | Restore::OpeningSession
         | Restore::SessionFailed(_) => attempt::title(state),
+        Restore::NewFolder { .. } => folder_key::TITLE,
     }
 }
 
@@ -328,6 +334,7 @@ const fn step(state: &Restore) -> u8 {
         Restore::Restoring | Restore::OpeningSession => 7,
         Restore::Failed { .. } => 8,
         Restore::SessionFailed(_) => 9,
+        Restore::NewFolder { .. } => 10,
     }
 }
 
@@ -337,16 +344,23 @@ const fn step(state: &Restore) -> u8 {
 #[component]
 pub fn RestoreView(state: Restore, generation: u64, copy: PastedCopy, setup: Setup) -> Element {
     let words = texts();
-    let types = matches!(state, Restore::Form(_) | Restore::Reading);
+    let broad = matches!(
+        state,
+        Restore::Form(_) | Restore::Reading | Restore::NewFolder { .. }
+    );
     let looking = matches!(state, Restore::Looking { .. });
     rsx! {
-        GateCard { width: if types { GateWidth::Broad } else { GateWidth::Regular },
+        GateCard { width: if broad { GateWidth::Broad } else { GateWidth::Regular },
             for step in [step(&state)] {
                 GateTitle {
                     key: "{step}-{generation}",
                     text: words.plain(title(&state)),
-                    // Without an account "Check the seed" asks for the focus.
-                    focus: !matches!(state, Restore::NoAccount { .. }),
+                    // Without an account "Check the seed" asks for the focus,
+                    // and "Back" where a new folder is needed.
+                    focus: !matches!(
+                        state,
+                        Restore::NoAccount { .. } | Restore::NewFolder { .. }
+                    ),
                 }
             }
             Doing { now: looking.then_some(Work::LookingForAccount) }
@@ -365,6 +379,7 @@ pub fn RestoreView(state: Restore, generation: u64, copy: PastedCopy, setup: Set
                 Restore::Restoring | Restore::OpeningSession => rsx! { attempt::Busy {} },
                 Restore::Failed { fault, left } => rsx! { attempt::Failed { fault, left } },
                 Restore::SessionFailed(fault) => rsx! { attempt::SessionFailed { fault } },
+                Restore::NewFolder { .. } => rsx! { new_folder::NewFolder {} },
             }
         }
     }

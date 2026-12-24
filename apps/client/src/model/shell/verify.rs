@@ -166,8 +166,12 @@ fn asks_to_compare(shell: &Shell) -> bool {
 
 /// "Type …’s number" or "Verify …". The main pane computes the number first,
 /// unless it holds it. "Compare number" over a paused conversation opens
-/// the details of its contact with the comparison.
+/// the details of its contact with the comparison. After an add that was refused
+/// for changed keys it opens on the message request of that person.
 pub(super) fn open(shell: &Shell) -> Step {
+    if let Some(account) = shell.add_compares() {
+        return requests::compare_first(shell, account);
+    }
     if shell.add.is_none()
         && let Main::Conversation(chat) = &shell.main
     {

@@ -191,9 +191,10 @@ pub(super) fn open(shell: &Shell) -> Step {
     Ok(privacy(shell, KeepPage::unread(Page::Privacy)))
 }
 
-/// `shell` with the settings `settings`, whose space is read now.
+/// `shell` with the settings `settings`, whose space is read now, and after it
+/// the setting that refuses strangers.
 pub(super) fn privacy(shell: &Shell, settings: KeepPage) -> (Shell, ShellEffect) {
-    let mut next = shell.clone();
+    let mut next = shell.clone().reading_strangers();
     let op = next.take_op();
     next.settings = Some(KeepPage {
         read: Read::Loading(op),
@@ -334,7 +335,8 @@ pub(super) fn cancel(shell: &Shell) -> Step {
 
 /// The answer of `set_keep` of the operation `op`, which set `keep`. A
 /// success makes room, so the notices of a full history are lifted, and the
-/// space is read again; a failure leaves everything as it was.
+/// space is read again; a failure leaves everything as it was. The notice of a
+/// received message that was not stored goes only when messages were deleted.
 pub(super) fn saved(
     shell: &Shell,
     op: Op,
@@ -347,6 +349,13 @@ pub(super) fn saved(
     }
     let Err(fault) = answer else {
         let mut next = shell.clone().with_room_made(None);
+        let was = match settings.read {
+            Read::Loaded(space) => space.keep,
+            Read::NotAsked | Read::Loading(_) | Read::Failed(_) => None,
+        };
+        if keep.is_some_and(|new| deletes_now(was, new)) {
+            next.unsaved.fewer_kept();
+        }
         let reading = next.take_op();
         next.settings = Some(KeepPage {
             read: Read::Loading(reading),

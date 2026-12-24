@@ -29,7 +29,6 @@ pub(crate) struct App {
     pub(crate) control_flow: ControlFlow,
     pub(crate) is_visible_before_start: bool,
     pub(crate) exit_on_last_window_close: bool,
-    pub(crate) disable_dma_buf_on_wayland: bool,
     pub(crate) webviews: HashMap<WindowId, WebviewInstance>,
 
     /// This single blob of state is shared between all the windows so they have access to the runtime state
@@ -48,6 +47,7 @@ pub(crate) struct SharedContext {
 
 impl App {
     pub fn new(mut cfg: Config, virtual_dom: VirtualDom) -> (EventLoop<UserWindowEvent>, Self) {
+        crate::webkit_env::assert_prepared();
         let event_loop = cfg
             .event_loop
             .take()
@@ -55,7 +55,6 @@ impl App {
 
         let app = Self {
             exit_on_last_window_close: cfg.exit_on_last_window_close,
-            disable_dma_buf_on_wayland: cfg.disable_dma_buf_on_wayland,
             is_visible_before_start: true,
             webviews: HashMap::new(),
             control_flow: ControlFlow::Wait,
@@ -75,9 +74,6 @@ impl App {
         // Wire up the menubar receiver - this way any component can key into the menubar actions
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
         app.set_menubar_receiver();
-
-        // Make sure to disable DMA buffer rendering on Linux Wayland sessions
-        app.disable_dma_buf();
 
         (event_loop, app)
     }
@@ -240,27 +236,5 @@ impl App {
     /// dropped otherwise. Nothing is written: no window state is kept.
     pub(crate) fn handle_loop_destroyed(&mut self) {
         self.webviews.clear();
-    }
-
-    /// Disable DMA buffer rendering on Linux Wayland sessions to avoid bugs with WebKitGTK
-    fn disable_dma_buf(&self) {
-        if cfg!(target_os = "linux") && self.disable_dma_buf_on_wayland {
-            static INIT: std::sync::Once = std::sync::Once::new();
-            INIT.call_once(|| {
-                if std::path::Path::new("/dev/dri").exists()
-                    && std::env::var("XDG_SESSION_TYPE").unwrap_or_default() == "wayland"
-                {
-                    // Gnome Webkit is currently buggy under Wayland and KDE, so we will run it with XWayland mode.
-                    // See: https://github.com/DioxusLabs/dioxus/issues/3667
-                    unsafe {
-                        // Disable explicit sync for NVIDIA drivers on Linux when using Way
-                        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-                    }
-                }
-                unsafe {
-                    std::env::set_var("GDK_BACKEND", "x11");
-                }
-            });
-        }
     }
 }

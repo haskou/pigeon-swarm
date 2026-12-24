@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The calls of the chat port on the message requests: the list, the accept,
-//! and the deletion of one or of all.
+//! The calls of the chat port on the message requests: the list, the texts of
+//! one, the accept, the deletion of one or of all, and the setting that refuses
+//! strangers.
 //!
 //! The account library decides who is a stranger, how many requests are kept
 //! and what an accept moves. This module turns its rows into the rows of the
@@ -13,6 +14,9 @@
 //! an account. The library acts on an account, so the store is read before an
 //! accept and a deletion too: a newer request that the person never saw is left
 //! alone.
+//!
+//! A text of a request is text of a stranger: it goes to the UI and nowhere
+//! else.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -21,12 +25,14 @@ use pigeon_sdk::error::{DeleteRequestError, SdkError, TrustError};
 use pigeon_sdk::handle::MAX_MESSAGE_REQUEST_PAGE_SIZE;
 use pigeon_sdk::{
     AccountId, ContactTrustState, Handle, HandleError, MessageRequestCursor,
-    MessageRequestPageSize, MessageRequestRow, NetworkId, NodeRoles, ReceiverId,
+    MessageRequestPageSize, MessageRequestRow, MessageRequestText, NetworkId, NodeRoles,
+    ReceiverId,
 };
 use tokio::sync::Mutex;
 
 use super::super::connector;
 use super::calls::{fetch_once, fetch_profile, roles_of, stored};
+use super::inbox::text_of;
 use super::list::{Pages, walk_from_start};
 use super::mapping::{list_fault, send_fault, trust_read};
 use super::session::{SharedState, key_of, number_of};
@@ -34,7 +40,8 @@ use super::talk::{one_send, target_for};
 use super::thread::Answer;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, ChatEvent, ContactName, ListFault, RequestDeleteFault,
-    RequestKey, RequestLine, RequestList, RequestTrust, SendFault, signed_name,
+    RequestKey, RequestLine, RequestList, RequestText, RequestTexts, RequestTrust, SendFault,
+    StrangersFault, TextsFault, signed_name,
 };
 
 /// A request read from the library: its account and the row the client shows.
@@ -130,6 +137,67 @@ const fn listed_trust(state: ContactTrustState) -> RequestTrust {
         ContactTrustState::NotVerified => RequestTrust::NotCompared,
         ContactTrustState::KeysChanged => RequestTrust::KeysChanged,
     }
+}
+
+/// The port call `request_texts`.
+pub(super) async fn texts(
+    shared: &SharedState,
+    asked: RequestKey,
+) -> Result<RequestTexts, TextsFault> {
+    let request = request_of(shared, asked.account).map_err(|missing| match missing {
+        Missing::Session => TextsFault::Closed,
+        Missing::Request => TextsFault::Gone,
+    })?;
+    held_texts(&request.handle, &request.account)
+        .await
+        .map_err(|error| texts_fault(&error))
+}
+
+/// The texts the library holds of the request of `account`.
+async fn held_texts(handle: &Handle, account: &AccountId) -> Result<RequestTexts, HandleError> {
+    let held = handle.message_request_texts(account).await?;
+    let not_kept = held.text_not_kept();
+    Ok(texts_of(held.texts(), not_kept))
+}
+
+/// The texts of the client for `held`. The library keeps only UTF-8; a text
+/// that is none is said to be one that was not kept, and never left out in
+/// silence.
+fn texts_of(held: &[MessageRequestText], not_kept: bool) -> RequestTexts {
+    let texts: Vec<RequestText> = held
+        .iter()
+        .filter_map(|one| {
+            Some(RequestText {
+                time_ms: one.time_ms(),
+                text: text_of(one.text())?,
+            })
+        })
+        .collect();
+    RequestTexts {
+        not_kept: not_kept || texts.len() < held.len(),
+        texts,
+    }
+}
+
+/// The port call `refuses_strangers`.
+pub(super) async fn refuses_strangers(shared: &SharedState) -> Result<bool, StrangersFault> {
+    let handle = stored(shared).ok_or(StrangersFault::Closed)?;
+    handle
+        .refuses_strangers()
+        .await
+        .map_err(|error| strangers_fault(&error))
+}
+
+/// The port call `set_refuse_strangers`.
+pub(super) async fn set_refuse_strangers(
+    shared: &SharedState,
+    on: bool,
+) -> Result<(), StrangersFault> {
+    let handle = stored(shared).ok_or(StrangersFault::Closed)?;
+    handle
+        .set_refuse_strangers(on)
+        .await
+        .map_err(|error| strangers_fault(&error))
 }
 
 /// What a call on one request needs, copied out of the session.
@@ -255,6 +323,11 @@ async fn accept_held(
                 .map_err(|error| accept_fault(&error))
         },
         async |target| {
+            // Read under the same hold as the accept: these are the texts that
+            // it moves.
+            let held = held_texts(handle, account)
+                .await
+                .map_err(|error| accept_fault(&error))?;
             let report = handle
                 .accept(rid, &target, network)
                 .await
@@ -262,6 +335,8 @@ async fn accept_held(
             Ok(Accepted {
                 no_reply: report.reply().is_err(),
                 removed: report.request_texts_deleted(),
+                texts: held.texts.len(),
+                not_kept: held.not_kept,
             })
         },
     )
@@ -354,11 +429,31 @@ pub(super) async fn delete_all(shared: &SharedState) -> Result<usize, RequestDel
     Ok(done.unreadable())
 }
 
+/// Why the texts of a request were not read.
+const fn texts_fault(error: &HandleError) -> TextsFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => TextsFault::Closed,
+        HandleError::NoMessageRequest => TextsFault::Gone,
+        HandleError::MessageRequestDamaged => TextsFault::Unreadable,
+        _ => TextsFault::Unclassified,
+    }
+}
+
+/// Why the setting that refuses strangers was not read, or not set.
+const fn strangers_fault(error: &HandleError) -> StrangersFault {
+    match error {
+        HandleError::Closed | HandleError::ActorPanicked => StrangersFault::Closed,
+        HandleError::StrangerSettingDamaged => StrangersFault::Damaged,
+        _ => StrangersFault::Unclassified,
+    }
+}
+
 /// Why a request was not accepted.
 const fn accept_fault(error: &HandleError) -> AcceptFault {
     match error {
-        HandleError::Trust(TrustError::NotAContact) => AcceptFault::Gone,
-        HandleError::Sdk(SdkError::ChangedIdentityNotAccepted) => AcceptFault::KeysChanged,
+        HandleError::Trust(TrustError::NotAContact) | HandleError::NoMessageRequest => {
+            AcceptFault::Gone
+        }
         HandleError::MessageRequestDamaged => AcceptFault::Unreadable,
         _ => folded(send_fault(error)),
     }

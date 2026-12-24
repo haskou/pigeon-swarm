@@ -10,6 +10,10 @@
 //! library gives a device no name, no date and no time of use, so a row has
 //! none. The fingerprint is read for a screen reader character by character,
 //! only when the row has the focus; it is no live region.
+//!
+//! While the removal of a device is not finished, one plain text above the list
+//! says why, on this page only. It has no time, no count, no mark and no
+//! button, and it is no live region.
 
 use dioxus::prelude::*;
 
@@ -23,7 +27,9 @@ use crate::components::icon::IconName;
 use crate::components::texts::texts;
 use crate::model::shell::DevicesPage;
 use crate::model::shell::devices::{RemoveOffer, protection_of, remove_offer};
-use crate::model::shell::strings::account::{devices_fault, protection_chip, state_chip};
+use crate::model::shell::strings::account::{
+    devices_fault, protection_chip, removal_wait, state_chip,
+};
 use crate::model::shell::strings::{LINK_DEVICE, REMOVE_DEVICE};
 use crate::port::devices::DeviceRow;
 use crate::port::first_run::Tier;
@@ -40,6 +46,10 @@ const LINK_MARKER: &str = "shell-devices-link-marker";
 #[component]
 pub fn DevicesView(devices: DevicesPage, tier: Option<Tier>) -> Element {
     let words = texts();
+    let removal = match &devices {
+        DevicesPage::Loaded { removal, .. } => *removal,
+        DevicesPage::Closed | DevicesPage::Loading(_) | DevicesPage::Failed(_) => None,
+    };
     rsx! {
         p { class: "settings-card-text", "{words.plain(key::INTRO)}" }
         div { class: "device-actions",
@@ -54,6 +64,9 @@ pub fn DevicesView(devices: DevicesPage, tier: Option<Tier>) -> Element {
             }
         }
         Fixed { control: ShellControl::LinkDevice }
+        if let Some(wait) = removal {
+            p { class: "settings-card-text", "{words.plain(removal_wait(wait))}" }
+        }
         match devices {
             DevicesPage::Closed => rsx! {},
             DevicesPage::Loading(_) => rsx! {
@@ -68,10 +81,10 @@ pub fn DevicesView(devices: DevicesPage, tier: Option<Tier>) -> Element {
                 }
                 Fixed { control: ShellControl::DevicesRetry }
             },
-            DevicesPage::Loaded(rows) if rows.is_empty() => rsx! {
+            DevicesPage::Loaded { rows, .. } if rows.is_empty() => rsx! {
                 p { class: "settings-card-text", "{words.plain(key::EMPTY)}" }
             },
-            DevicesPage::Loaded(rows) => rsx! {
+            DevicesPage::Loaded { rows, .. } => rsx! {
                 section { class: "settings-card",
                     ul { class: "device-list",
                         for row in rows {

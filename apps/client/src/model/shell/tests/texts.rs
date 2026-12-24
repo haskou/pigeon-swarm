@@ -165,7 +165,7 @@ fn every_part_that_is_not_built_says_what_it_is_in_words_of_its_own() {
         assert!(!what.ends_with('.'), "{what}");
         assert!(named.insert(what.clone()), "{what}");
     }
-    assert_eq!(named.len(), 15);
+    assert_eq!(named.len(), NOT_BUILT.len());
 }
 
 #[test]
@@ -217,6 +217,7 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
         AddFault::DeviceRemoved,
         AddFault::Store,
         AddFault::RequestUnreadable,
+        AddFault::KeysChanged,
         AddFault::HistoryFull,
         AddFault::Closed,
         AddFault::Unclassified,
@@ -688,6 +689,14 @@ fn every_fault_of_a_profile_has_the_notice_that_is_true_for_it() {
     assert_eq!(saved.len(), FAULTS.len() - 1);
 }
 
+/// The texts that hold a straight quote because a shell reads it: the two lines
+/// to run, and the text that names the character.
+const SHELL_QUOTES: [&str; 3] = [
+    "first-run-restore-folder-line-linux = ",
+    "first-run-restore-folder-line-macos = ",
+    "first-run-restore-folder-path = ",
+];
+
 #[test]
 fn no_text_of_the_app_or_of_the_first_run_has_a_straight_apostrophe() {
     for source in [
@@ -697,7 +706,8 @@ fn no_text_of_the_app_or_of_the_first_run_has_a_straight_apostrophe() {
         include_str!("../../../../messages/es/first-run.ftl"),
     ] {
         for line in source.lines().filter(|line| !line.starts_with('#')) {
-            assert!(!line.contains('\''), "{line}");
+            let for_a_shell = SHELL_QUOTES.iter().any(|key| line.starts_with(key));
+            assert_eq!(line.contains('\''), for_a_shell, "{line}");
         }
     }
 }

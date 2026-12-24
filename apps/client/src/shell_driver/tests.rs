@@ -6,18 +6,18 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use super::{copy_node_id, pump, run};
+use super::{copy_node_id, end_the_wait, pump, run};
 use crate::model::first_run::PasswordDoubt;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
-    Op, Outcome, Page, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
+    Op, Outcome, Page, PortAnswer, Refusal, SPOKEN_EVERY, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
     CardText, ChatBackend, ChatEvent, ContactPage, ContactsCursor, LinkState, ListFault,
-    MessageText, PastedCard, SearchText, StartFault, Trust, TypedNumber,
+    MessageText, PastedCard, SearchText, ShownFault, StartFault, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatDouble, ChatScript, added, card_found, contact, found, key, number,
+    ChatCall, ChatDouble, ChatScript, added, card_found, contact, found, key, number, row,
 };
 use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{
@@ -91,6 +91,43 @@ fn reading_the_devices_calls_the_port_once_and_hands_the_answer_back_with_its_op
             answer: ChatScript::opened().devices,
         })]
     );
+}
+
+#[test]
+fn a_mark_calls_the_port_once_and_hands_the_answer_back_with_its_message() {
+    let double = Rc::new(ChatDouble::opened());
+    let answer = Err(ShownFault::UnknownMessage);
+    double.rewrite(|script| script.shown = answer);
+    let seen = RefCell::new(Vec::new());
+    let (with, row) = (key(4), row(9));
+    block_on(run(
+        scripted(&seen, vec![]),
+        port(&double),
+        nodes(),
+        ShellEffect::MarkShown { with, row },
+    ));
+    assert_eq!(double.calls(), [ChatCall::MarkShown(with, row)]);
+    let told = ShellEvent::Port(PortAnswer::MarkedShown { with, row, answer });
+    assert_eq!(seen.into_inner(), [told]);
+}
+
+#[test]
+fn a_wait_ends_after_its_time_and_what_the_model_asks_then_is_performed() {
+    let double = Rc::new(ChatDouble::opened());
+    double.end_the_pause();
+    let seen = RefCell::new(Vec::new());
+    let answers = vec![Outcome::Moved(ShellEffect::LoadCard)];
+    let op = Op::new(3);
+    block_on(end_the_wait(
+        scripted(&seen, answers),
+        port(&double),
+        nodes(),
+        op,
+    ));
+    let calls = [ChatCall::Pause(SPOKEN_EVERY), ChatCall::OwnCard];
+    assert_eq!(double.calls(), calls);
+    let first = seen.into_inner().into_iter().next();
+    assert_eq!(first, Some(ShellEvent::Port(PortAnswer::Waited { op })));
 }
 
 #[test]

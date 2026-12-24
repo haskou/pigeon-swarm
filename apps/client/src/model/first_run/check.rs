@@ -100,7 +100,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: CheckEvent) -> Step
     match stage {
         Stage::CheckNotes(notes) => on(*notes, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)
@@ -194,7 +194,7 @@ pub(super) fn route_mismatch(stage: &Stage, session: &Session, event: MismatchEv
     match stage {
         Stage::Mismatch(mismatch) => on_mismatch(*mismatch, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)

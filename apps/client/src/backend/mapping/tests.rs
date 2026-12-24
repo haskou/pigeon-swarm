@@ -17,7 +17,8 @@ use pigeon_crypto::{error::PasswordError, mothers::doubles::FixedMemory};
 use pigeon_platform::target_gate::TargetRefused;
 use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
-    HandleError, Profile, ProfileError, RecoveryError, RecoverySeed, UnfinishedState,
+    HandleError, Profile, ProfileError, RecoveryError, RecoverySeed, RotationRetryCause,
+    UnfinishedState,
     error::{SdkError, TransportError},
     handle::PublicationState,
     new_device_draft::ProfileEnvironment,
@@ -32,10 +33,11 @@ use pigeon_sdk::{
 use super::{
     OpenKind, after_removal, classify, confirm_fault, create_fault, endpoint_refusal,
     first_run_choice, hours_until, long_address_refusal, lookup_failure, names_fault, offered_tier,
-    profile_start, protect_refusal, publication_state, publish_fault, reach_refusal,
+    profile_start, protect_refusal, publication_state, publish_fault, reach_refusal, removal_wait,
     removed_because, restore_fault, reveal_fault, seed_problem, send_again_fault, session_fault,
     tier, unlock_fault,
 };
+use crate::port::devices::RemovalWait;
 use crate::port::first_run::{
     CharacterPlace, CreateFault, FindFault, Findability, GroupPlaces, Leftover, Lookup,
     LowerTierChoice, MemorySize, NamesFault, NodeRefusal, ProfileStart, ProtectRefusal,
@@ -1167,5 +1169,21 @@ fn each_reason_for_a_removed_restore_is_kept() {
         (Removal::KeyRevoked, RemovedBecause::KeyRevoked),
     ] {
         assert_eq!(removed_because(removal), because);
+    }
+}
+
+#[test]
+fn each_cause_of_a_rotation_that_waits_is_why_the_removal_is_not_finished() {
+    for (cause, wait) in [
+        (RotationRetryCause::Refused, RemovalWait::Refused),
+        (RotationRetryCause::LocalFailure, RemovalWait::LocalFailure),
+        (RotationRetryCause::NoAnswer, RemovalWait::NoAnswer),
+        (RotationRetryCause::QuotaExceeded, RemovalWait::NoAnswer),
+        (
+            RotationRetryCause::GrantMessages,
+            RemovalWait::ContactsNotTold,
+        ),
+    ] {
+        assert_eq!(removal_wait(cause), wait, "{cause:?}");
     }
 }

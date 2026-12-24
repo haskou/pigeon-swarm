@@ -9,10 +9,12 @@
 //!   the person did not see yet, [`HoldPlace`] keeps the view where it was,
 //!   until the end mark drawn with that text answers.
 //! - The box is a new element for each opening of a chat, so no chat starts
-//!   where another one was left.
+//!   where another one was left. It is a new one too when the view goes to the
+//!   end, which is where a new box starts.
 //! - The status region holds nothing, or a message of the client that takes no
-//!   value: no word of a contact is read aloud unasked. Each press writes a new
-//!   element, so a text that repeats is spoken again. A dialog that has a
+//!   value: no word of a contact is read aloud unasked. Each press, and each
+//!   message that is spoken of, writes a new element, so a text that repeats is
+//!   spoken again. A dialog that has a
 //!   region of its own makes the chat behind it inert, and this one is not in
 //!   the page then.
 
@@ -25,7 +27,7 @@ use crate::text::shell::chat as text;
 
 /// The key of the box of `chat`. It never reaches the page.
 fn stream_key(chat: &Conversation) -> String {
-    format!("{:?}-{}", chat.with.bytes(), chat.opening)
+    format!("{:?}-{}-{}", chat.with.bytes(), chat.opening, chat.starts())
 }
 
 /// The scroll box of `chat` around `children`, and its status region unless a
@@ -50,18 +52,22 @@ pub fn ChatStream(
             }
         }
         if speaks {
-            Status { last: chat.cuts.last() }
+            Status { last: chat.cuts.last(), said: chat.news.spoken.said() }
         }
     }
 }
 
-/// The status region: what the last press on "Show more of it" did.
+/// The status region: that a message came, for the text numbered `said`, else
+/// what the last press on "Show more of it" did.
 #[component]
-fn Status(last: Option<Opened>) -> Element {
+fn Status(last: Option<Opened>, said: Option<u64>) -> Element {
     let words = texts();
     rsx! {
         div { class: "for-assistive", role: "status",
-            for last in last {
+            for number in said {
+                p { key: "new-{number}", "{words.plain(text::SPOKEN_NEW)}" }
+            }
+            for last in last.filter(|_| said.is_none()) {
                 p { key: "{last.press}",
                     if last.whole {
                         "{words.plain(text::CUT_SPOKEN_ALL)}"

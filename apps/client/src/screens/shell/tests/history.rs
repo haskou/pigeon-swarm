@@ -110,7 +110,9 @@ pub(super) fn states() -> Vec<(String, Shell)> {
         details.erased = true;
     }
     states.push(("details, history deleted".to_owned(), gone));
+    states.extend(super::unsaved::states());
     states.extend(settings_states());
+    states.extend(super::strangers::states());
     states
 }
 

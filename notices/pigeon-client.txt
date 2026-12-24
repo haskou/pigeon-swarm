@@ -9069,7 +9069,6 @@ SOFTWARE.
 MIT License (MIT)
 
 Used by:
-  - raw-window-handle 0.5.2 [Osspial <osspial@gmail.com>]
   - raw-window-handle 0.6.2 [Osspial <osspial@gmail.com>]
 
 --------------------------------------------------------------------------------
@@ -9798,8 +9797,6 @@ Used by:
   - unic-langid-impl 0.9.6 [Zibi Braniecki <gandalf@mozilla.com>]
   - unic-langid 0.9.6 [Zibi Braniecki <gandalf@mozilla.com>]
   - unicode-ident 1.0.27 [David Tolnay <dtolnay@gmail.com>]
-  - x11-dl 2.21.0 [daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev>]
-  - x11 2.21.0 [daggerbot <daggerbot@gmail.com>, Erle Pereira <erle@erlepereira.com>, AltF02 <contact@altf2.dev>]
   - zmij 1.0.23 [David Tolnay <dtolnay@gmail.com>]
 
 --------------------------------------------------------------------------------
@@ -9895,7 +9892,6 @@ Used by:
   - gdk-sys 0.18.2 [The gtk-rs Project Developers]
   - gdk 0.18.2 [The gtk-rs Project Developers]
   - gdkwayland-sys 0.18.2 [The gtk-rs Project Developers]
-  - gdkx11-sys 0.18.2 [The gtk-rs Project Developers]
   - gio-sys 0.18.1 [The gtk-rs Project Developers]
   - gio 0.18.4 [The gtk-rs Project Developers]
   - glib-macros 0.18.5 [The gtk-rs Project Developers]

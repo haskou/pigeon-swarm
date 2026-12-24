@@ -15,7 +15,7 @@ use crate::model::shell::{
 };
 use crate::port::chat::{
     ChatEvent, ContactLine, ContactName, Direction, HistoryPosition, Line, MAX_MESSAGE_BYTES,
-    MessageText, SendFault, Trust,
+    MessageText, NotSavedWhy, SendFault, Trust,
 };
 use crate::port::doubles::chat::{
     ChatCall, ChatScript, Waits, at, contact, key, line, row, sent_at, slice,
@@ -542,6 +542,7 @@ fn one_message_of_the_session_that_waited_is_a_run_of_its_own() {
     run.page.send_last("visible", visible(false));
     run.apply(ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
         from: key(1),
+        why: NotSavedWhy::Other,
         text: MessageText::new("not stored".to_owned()),
     }));
     assert!(!run.html().contains("not stored"));

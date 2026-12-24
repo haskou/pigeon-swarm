@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Devices page of the settings: every state of the read, the rows of the
 //! devices with their chips, the rule that the device in use has no Remove and
-//! shows the protection level, and what each control does.
+//! shows the protection level, the text above the list while the removal of a
+//! device is not finished, and what each control does.
 
 use super::history::{loaded, settings_page, space};
-use super::variants::DEVICES_FAULTS;
+use super::variants::{DEVICES_FAULTS, REMOVAL_WAITS};
 use super::wiring::assert_does_nothing;
 use super::{Run, held, open_with_two};
-use crate::model::shell::{DevicesPage, KeepPage, Op, Page, Shell};
-use crate::port::devices::{DeviceRow, DeviceState, DevicesFault};
-use crate::port::doubles::chat::{ChatCall, ChatScript, device};
+use crate::model::shell::{DevicesPage, KeepPage, Op, Page, Shell, ShellEvent};
+use crate::port::chat::ChatEvent;
+use crate::port::devices::{DeviceRow, DeviceState, DevicesFault, OwnDevices, RemovalWait};
+use crate::port::doubles::chat::{ChatCall, ChatScript, device, own_devices};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::ShellControl;
+use crate::text::Language;
 
 /// Every protection level of this device, with the words the first run gives
 /// it.
@@ -45,10 +48,27 @@ fn at(devices: DevicesPage) -> Shell {
     }
 }
 
+/// The page that shows `rows` while no removal waits.
+const fn shown(rows: Vec<DeviceRow>) -> DevicesPage {
+    DevicesPage::Loaded {
+        rows,
+        removal: None,
+    }
+}
+
+/// The page that shows every state of a device while a removal waits for
+/// `wait`.
+fn waiting(wait: RemovalWait) -> DevicesPage {
+    DevicesPage::Loaded {
+        rows: every_state_of_a_device(),
+        removal: Some(wait),
+    }
+}
+
 /// The html of the Devices page showing `rows`, on a device protected at
 /// `tier`.
 fn html_of(rows: Vec<DeviceRow>, tier: Option<Tier>) -> String {
-    Run::with(at(DevicesPage::Loaded(rows)), held(), tier).html()
+    Run::with(at(shown(rows)), held(), tier).html()
 }
 
 /// The states of this page, by name.
@@ -58,25 +78,21 @@ pub(super) fn states() -> Vec<(String, Shell)> {
             "devices loading".to_owned(),
             at(DevicesPage::Loading(Op::new(1))),
         ),
-        (
-            "devices empty".to_owned(),
-            at(DevicesPage::Loaded(Vec::new())),
-        ),
+        ("devices empty".to_owned(), at(shown(Vec::new()))),
         (
             "devices listed".to_owned(),
-            at(DevicesPage::Loaded(every_state_of_a_device())),
+            at(shown(every_state_of_a_device())),
         ),
         (
             "devices none is this one".to_owned(),
-            at(DevicesPage::Loaded(vec![device(
-                2,
-                DeviceState::Active,
-                false,
-            )])),
+            at(shown(vec![device(2, DeviceState::Active, false)])),
         ),
     ];
     for &fault in DEVICES_FAULTS {
         states.push((format!("devices {fault:?}"), at(DevicesPage::Failed(fault))));
+    }
+    for &wait in REMOVAL_WAITS {
+        states.push((format!("devices removal {wait:?}"), at(waiting(wait))));
     }
     states
 }
@@ -254,7 +270,7 @@ fn a_page_that_is_read_says_so_and_a_list_with_nothing_says_that() {
     let loading = Run::at(at(DevicesPage::Loading(Op::new(1)))).html();
     assert!(loading.contains("Reading your devices"), "{loading}");
     assert!(rows_of(&loading).is_empty(), "{loading}");
-    let empty = Run::at(at(DevicesPage::Loaded(Vec::new()))).html();
+    let empty = Run::at(at(shown(Vec::new()))).html();
     assert!(
         empty.contains("No devices are listed for your account on this device yet."),
         "{empty}"
@@ -274,7 +290,7 @@ fn a_read_that_failed_has_its_notice_and_try_again() {
 #[test]
 fn the_page_reads_the_devices_when_it_opens_and_draws_them() {
     let script = ChatScript {
-        devices: Ok(every_state_of_a_device()),
+        devices: Ok(own_devices(every_state_of_a_device())),
         ..held()
     };
     let mut run = Run::with(
@@ -287,10 +303,7 @@ fn the_page_reads_the_devices_when_it_opens_and_draws_them() {
         run.chat.calls(),
         [ChatCall::NextEvent, ChatCall::OwnDevices]
     );
-    assert_eq!(
-        run.model().devices,
-        DevicesPage::Loaded(every_state_of_a_device())
-    );
+    assert_eq!(run.model().devices, shown(every_state_of_a_device()));
     assert_eq!(rows_of(&run.html()).len(), 5, "{}", run.html());
 }
 
@@ -298,7 +311,7 @@ fn the_page_reads_the_devices_when_it_opens_and_draws_them() {
 fn try_again_reads_the_devices_once_more_and_the_list_replaces_the_notice() {
     let mut run = Run::at(at(DevicesPage::Failed(DevicesFault::Store)));
     run.chat.rewrite(|script| {
-        script.devices = Ok(vec![device(1, DeviceState::Active, true)]);
+        script.devices = Ok(own_devices(vec![device(1, DeviceState::Active, true)]));
     });
     assert!(run.press(ShellControl::DevicesRetry));
     assert_eq!(
@@ -325,14 +338,14 @@ fn a_read_that_fails_again_shows_the_new_fault() {
 
 #[test]
 fn the_markers_of_the_page_do_nothing() {
-    let mut run = Run::at(at(DevicesPage::Loaded(every_state_of_a_device())));
+    let mut run = Run::at(at(shown(every_state_of_a_device())));
     assert_does_nothing(&mut run, ShellControl::LinkDevice);
     assert_does_nothing(&mut run, ShellControl::RemoveDevice);
 }
 
 #[test]
 fn nothing_is_asked_of_the_port_for_a_list_that_is_already_shown() {
-    let mut run = Run::at(at(DevicesPage::Loaded(every_state_of_a_device())));
+    let mut run = Run::at(at(shown(every_state_of_a_device())));
     assert!(run.press(ShellControl::PageDevices));
     assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
 }
@@ -341,4 +354,178 @@ fn nothing_is_asked_of_the_port_for_a_list_that_is_already_shown() {
 fn the_shell_without_the_page_open_draws_no_row() {
     let html = Run::at(open_with_two()).html();
     assert!(!html.contains("device-row"), "{html}");
+}
+
+// ---- the removal of a device that is not finished -------------------------
+
+/// The words for each cause, in English and in Spanish.
+const REMOVAL_WORDS: [(RemovalWait, &str, &str); 4] = [
+    (
+        RemovalWait::Refused,
+        "Removing a device is not finished. Your node did not accept the new key of your inbox. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open.",
+        "Todavía no se ha terminado de quitar un dispositivo. Tu nodo no ha aceptado la clave nueva de tu buzón. Hasta entonces, el dispositivo quitado puede seguir dejando mensajes en este buzón. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto.",
+    ),
+    (
+        RemovalWait::LocalFailure,
+        "Removing a device is not finished. Pigeon Swarm could not read or save data on this device. Check that this device has free space. It tries again by itself while it is open.",
+        "Todavía no se ha terminado de quitar un dispositivo. Pigeon Swarm no ha podido leer o guardar datos en este dispositivo. Comprueba que tiene espacio libre. Lo vuelve a intentar solo mientras esté abierto.",
+    ),
+    (
+        RemovalWait::NoAnswer,
+        "Removing a device is not finished. This device has not been able to change the key of your inbox at your node yet. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open.",
+        "Todavía no se ha terminado de quitar un dispositivo. Este dispositivo aún no ha podido cambiar la clave de tu buzón en tu nodo. Hasta entonces, el dispositivo quitado puede seguir dejando mensajes en este buzón. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto.",
+    ),
+    (
+        RemovalWait::ContactsNotTold,
+        "After a device was removed, your node took a new key for the inbox of this device. Some contacts have not been sent the new key yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open.",
+        "Después de quitar un dispositivo, tu nodo ha aceptado una clave nueva para el buzón de este dispositivo. Algunos contactos aún no han recibido la clave nueva, así que sus mensajes pueden tardar más en llegar. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto.",
+    ),
+];
+
+/// How the page draws `text`: a plain paragraph of the page.
+fn paragraph(text: &str) -> String {
+    format!("<p class=\"settings-card-text\">{text}</p>")
+}
+
+/// Asserts that `html` holds none of the texts of a removal that waits, in
+/// either language.
+#[track_caller]
+fn assert_no_removal_waits(html: &str) {
+    for (wait, english, spanish) in REMOVAL_WORDS {
+        assert!(!html.contains(english), "{wait:?} in {html}");
+        assert!(!html.contains(spanish), "{wait:?} in {html}");
+    }
+}
+
+#[test]
+fn each_cause_of_a_removal_that_waits_has_its_signed_words_in_both_languages() {
+    let covered: Vec<RemovalWait> = REMOVAL_WORDS.iter().map(|(wait, ..)| *wait).collect();
+    for wait in REMOVAL_WAITS {
+        assert!(covered.contains(wait), "{wait:?}");
+    }
+    for (wait, english, spanish) in REMOVAL_WORDS {
+        for (language, text) in [(Language::ENGLISH, english), (Language::SPANISH, spanish)] {
+            let html = Run::speaking(at(waiting(wait)), language).html();
+            assert!(html.contains(&paragraph(text)), "{wait:?} {html}");
+        }
+    }
+}
+
+#[test]
+fn the_text_of_a_removal_that_waits_is_all_that_it_adds_and_stands_above_the_list() {
+    let quiet = Run::at(at(shown(every_state_of_a_device()))).html();
+    assert_no_removal_waits(&quiet);
+    for (wait, english, _) in REMOVAL_WORDS {
+        let html = Run::at(at(waiting(wait))).html();
+        let text = paragraph(english);
+        // One text, and nothing beside it: no box, no mark, no button, no time
+        // and no count.
+        assert_eq!(html.replacen(&text, "", 1), quiet, "{wait:?}");
+        let place = html.find(&text);
+        assert!(html.find("These devices can use your account.") < place);
+        assert!(place < html.find("device-list"), "{html}");
+    }
+}
+
+#[test]
+fn the_text_of_a_removal_that_waits_stands_over_an_empty_list_too() {
+    let page = DevicesPage::Loaded {
+        rows: Vec::new(),
+        removal: Some(RemovalWait::LocalFailure),
+    };
+    let html = Run::at(at(page)).html();
+    let place = html.find(&paragraph(REMOVAL_WORDS[1].1));
+    assert!(place.is_some(), "{html}");
+    assert!(place < html.find("No devices are listed"), "{html}");
+}
+
+#[test]
+fn the_text_is_there_when_the_page_opens_follows_the_runtime_and_goes_when_nothing_waits() {
+    let script = ChatScript {
+        devices: Ok(OwnDevices {
+            rows: every_state_of_a_device(),
+            waits: vec![RemovalWait::ContactsNotTold, RemovalWait::NoAnswer],
+        }),
+        ..held()
+    };
+    let mut run = Run::with(
+        settings_page(loaded(space(40, None))),
+        script,
+        Some(Tier::SystemLogin),
+    );
+    assert!(run.press(ShellControl::PageDevices));
+    let [_, _, (_, no_answer, _), (_, messages, _)] = REMOVAL_WORDS;
+    assert!(run.html().contains(no_answer), "{}", run.html());
+    assert!(!run.html().contains(messages), "{}", run.html());
+    let round = |waits| ShellEvent::Runtime(ChatEvent::RemovalWaits(waits));
+    run.apply(round(vec![RemovalWait::ContactsNotTold]));
+    assert!(!run.html().contains(no_answer), "{}", run.html());
+    assert!(run.html().contains(messages), "{}", run.html());
+    run.apply(round(vec![]));
+    assert_no_removal_waits(&run.html());
+    assert_eq!(rows_of(&run.html()).len(), 5, "{}", run.html());
+    // The page read the devices once: the runtime told it the rest.
+    assert_eq!(
+        run.chat.calls(),
+        [ChatCall::NextEvent, ChatCall::OwnDevices]
+    );
+}
+
+#[test]
+fn no_other_page_says_that_a_removal_waits() {
+    for page in [
+        Page::Account,
+        Page::Security,
+        Page::Privacy,
+        Page::Language,
+        Page::Nodes,
+    ] {
+        let mut shell = at(waiting(RemovalWait::Refused));
+        if let Some(settings) = &mut shell.settings {
+            settings.page = page;
+        }
+        assert_no_removal_waits(&Run::at(shell).html());
+    }
+    let mut closed = at(waiting(RemovalWait::Refused));
+    closed.settings = None;
+    assert_no_removal_waits(&Run::at(closed).html());
+}
+
+#[test]
+fn no_text_of_the_page_gives_a_time_or_says_what_a_removed_device_cannot_read() {
+    let forbidden = [
+        (
+            Language::ENGLISH,
+            [
+                "48",
+                "hour",
+                "at once",
+                "safe",
+                "cannot read",
+                "can no longer",
+                "will no longer",
+            ],
+        ),
+        (
+            Language::SPANISH,
+            [
+                "48",
+                " hora",
+                "al instante",
+                "segur",
+                "no puede leer",
+                "ya no puede",
+                "ya no podrá leer",
+            ],
+        ),
+    ];
+    for (language, words) in forbidden {
+        for (name, shell) in states() {
+            let html = Run::speaking(shell, language).html().to_lowercase();
+            let start = html.find("settings-card-text").expect("the page is drawn");
+            for word in words {
+                assert!(!html[start..].contains(word), "{word} on {name}: {html}");
+            }
+        }
+    }
 }

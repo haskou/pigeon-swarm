@@ -22,6 +22,7 @@
 //! | `Failed` | the restore did not end, with why and what is left | nothing left: type the seed again or go back; kept: finish it |
 //! | `OpeningSession` | the account library said that the account is restored | nothing |
 //! | `SessionFailed` | the restored account did not open | try again |
+//! | `NewFolder` | "Restore" where the folder holds account data | go back; nothing starts here ([`new_folder`]) |
 //!
 //! Every way back to the field drops the held seed. "Choose another node" keeps
 //! it, and the accepted node is asked for the same account. A node that is not
@@ -36,6 +37,9 @@ use crate::port::first_run::{
 };
 
 pub mod attempt;
+pub mod new_folder;
+
+use new_folder::CameFrom;
 
 /// The restore step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +88,11 @@ pub enum Restore {
     OpeningSession,
     /// The account is restored and did not open.
     SessionFailed(SessionFault),
+    /// This folder holds account data: how to restore in a new one.
+    NewFolder {
+        /// The screen that "Back" returns to.
+        from: CameFrom,
+    },
 }
 
 /// The form of the typed seed.
@@ -157,6 +166,8 @@ pub enum RestoreEvent {
     TypeAgainPressed,
     /// "Back to the start", where no seed can help.
     BackToStartPressed,
+    /// "Restore from seed", of a restore that may never end.
+    NewFolderPressed,
 }
 
 impl RestoreEvent {
@@ -175,7 +186,8 @@ impl RestoreEvent {
             | Self::SessionOpened(_)
             | Self::FinishPressed
             | Self::TypeAgainPressed
-            | Self::BackToStartPressed => false,
+            | Self::BackToStartPressed
+            | Self::NewFolderPressed => false,
         }
     }
 
@@ -191,7 +203,8 @@ impl RestoreEvent {
             | Self::AnotherNodePressed
             | Self::FinishPressed
             | Self::TypeAgainPressed
-            | Self::BackToStartPressed => true,
+            | Self::BackToStartPressed
+            | Self::NewFolderPressed => true,
         }
     }
 }
@@ -201,7 +214,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: RestoreEvent) -> St
     match stage {
         Stage::Restore(restore) => on(restore, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)
@@ -248,7 +261,8 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
             | RestoreEvent::SessionOpened(_)
             | RestoreEvent::FinishPressed
             | RestoreEvent::TypeAgainPressed
-            | RestoreEvent::BackToStartPressed => Err(Refusal::Unexpected),
+            | RestoreEvent::BackToStartPressed
+            | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
         },
         Restore::NoAccount { number } => match event {
             RestoreEvent::BackPressed => Ok(back_to_the_field(session)),
@@ -263,7 +277,8 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
             | RestoreEvent::SessionOpened(_)
             | RestoreEvent::FinishPressed
             | RestoreEvent::TypeAgainPressed
-            | RestoreEvent::BackToStartPressed => Err(Refusal::Unexpected),
+            | RestoreEvent::BackToStartPressed
+            | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
         },
         Restore::NodeProblem { number, .. } => match event {
             RestoreEvent::BackPressed => Ok(back_to_the_field(session)),
@@ -278,8 +293,10 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
             | RestoreEvent::SessionOpened(_)
             | RestoreEvent::FinishPressed
             | RestoreEvent::TypeAgainPressed
-            | RestoreEvent::BackToStartPressed => Err(Refusal::Unexpected),
+            | RestoreEvent::BackToStartPressed
+            | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
         },
+        Restore::NewFolder { from } => new_folder::on(from, session, &event),
         Restore::Stopped { .. }
         | Restore::Restoring
         | Restore::Failed { .. }
@@ -312,7 +329,8 @@ fn on_form(form: &SeedForm, session: &Session, event: &RestoreEvent) -> Step {
         | RestoreEvent::SessionOpened(_)
         | RestoreEvent::FinishPressed
         | RestoreEvent::TypeAgainPressed
-        | RestoreEvent::BackToStartPressed => Err(Refusal::Unexpected),
+        | RestoreEvent::BackToStartPressed
+        | RestoreEvent::NewFolderPressed => Err(Refusal::Unexpected),
     }
 }
 

@@ -25,7 +25,6 @@ first-run-notice-seed-step-starts-again-text = That seed is discarded. You get a
 ## Not built
 
 first-run-not-built-link-device = Linking with another device
-first-run-not-built-restore-from-seed = Restoring with your recovery seed
 first-run-not-built-stop-restore = Stopping an unfinished restore
 first-run-not-built-node-discovery = Finding nodes on your network
 first-run-not-built-full-username = Showing your full username
@@ -458,6 +457,16 @@ first-run-restore-other-node-wait =
 first-run-restore-memory-text = Close some apps, then try again.
 first-run-restore-key-store-text = The restore cannot go on on this device right now.
 first-run-restore-failed-text = The cause is not known. Try again.
+first-run-restore-folder-title = Restore in a new profile folder
+first-run-restore-folder-text = Pigeon Swarm does not restore over the data in this folder. Open a terminal, copy this line into it and change the path. Then close Pigeon Swarm and run the line:
+first-run-restore-folder-line-linux = pigeon-client --profile-dir '/full/path/of/a/new-folder'
+first-run-restore-folder-line-macos = open -n -a "Pigeon Swarm" --args --profile-dir '/full/path/of/a/new-folder'
+first-run-restore-folder-path = Put the full path of your new folder, which starts with /, in the place of the example. Keep the quotes around it, and use no ' in the path. The folder above it must exist, and the new folder must not be inside this one.
+first-run-restore-folder-then = Choose “I already have an account” there. From then on, that line opens the account in the new folder.
+first-run-restore-folder-double-click-macos = A double click does not open it. It opens the default folder of the app, or brings the window that is already open to the front.
+first-run-restore-folder-double-click-linux = A start without that line does not open it. It opens the default folder of the app.
+first-run-restore-folder-nothing = If nothing opens, check that the path is a full one.
+first-run-restore-folder-keep = Keep this folder. The seed does not bring back the messages and contacts that are only here. Until you remove this device from your account, it still belongs to it.
 
 ## Spoken characters and group labels
 

@@ -6,7 +6,9 @@ use crate::model::shell::{
     Contacts, PortAnswer, REQUEST_CAP, Refusal, Shell, ShellEffect, ShellEvent, UNNAMED_KEPT,
     UserEvent,
 };
-use crate::port::chat::{ChatEvent, ContactPage, ContactsCursor, ListFault, MessageText};
+use crate::port::chat::{
+    ChatEvent, ContactPage, ContactsCursor, ListFault, MessageText, NotSavedWhy,
+};
 use crate::port::doubles::chat::{contact, key};
 
 fn open() -> Shell {
@@ -74,6 +76,7 @@ fn a_message_from_a_sender_the_list_does_not_hold_reads_the_list_once() {
     let mut shell = open();
     let event = ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
         from: key(9),
+        why: NotSavedWhy::Other,
         text: MessageText::new("hi".to_owned()),
     });
     let effect = moved(&mut shell, event.clone());

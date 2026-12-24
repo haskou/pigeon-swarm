@@ -9,6 +9,7 @@ history-full-send-chat-title = Este chat está lleno en este dispositivo
 history-full-send-chat-text = No se ha enviado nada. Tu texto sigue en el cuadro. Libera espacio en este dispositivo y vuelve a enviarlo.
 history-full-send-device-title = El historial de mensajes de este dispositivo está lleno
 history-full-send-device-text = No se ha enviado nada. Tu texto sigue en el cuadro. Libera espacio eliminando el historial de un chat o conservando menos mensajes, y vuelve a enviarlo.
+history-full-received-text = Un mensaje que has recibido se muestra aquí, pero no se ha guardado. Puede que no puedas volver a leerlo después de cerrar o bloquear Pigeon Swarm o de eliminar el historial de este chat. Libera espacio para que se puedan guardar los siguientes.
 history-full-accept-title = No se ha aceptado esta solicitud
 history-full-accept-text = El historial de mensajes de este dispositivo está lleno. No ha cambiado nada y la solicitud sigue en la lista. Libera espacio y vuelve a aceptarla.
 history-full-action-delete-this = Eliminar el historial de este chat

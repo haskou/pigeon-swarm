@@ -22,6 +22,8 @@ pub enum IconName {
     Check,
     /// A chevron that points right.
     Chevron,
+    /// A chevron that points down: the end of a chat.
+    Down,
     /// A computer screen.
     Device,
     /// A circle with the letter i: information.
@@ -62,12 +64,13 @@ pub enum IconName {
 
 impl IconName {
     /// Every icon, for a test that walks them.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Alert,
         Self::Back,
         Self::Build,
         Self::Check,
         Self::Chevron,
+        Self::Down,
         Self::Device,
         Self::Info,
         Self::Key,
@@ -97,6 +100,7 @@ impl IconName {
             Self::Build => "M10.5 7.5 L14 4 L20 10 L16.5 13.5 Z M13.5 10.5 L5 19",
             Self::Check => "M5 12.5 l4.5 4.5 9.5-9.5",
             Self::Chevron => "M9 6 l6 6-6 6",
+            Self::Down => "M6 9 l6 6 6-6",
             Self::Device => {
                 "M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2z M8 21h8M12 17v4"
             }

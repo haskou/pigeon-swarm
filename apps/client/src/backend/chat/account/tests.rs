@@ -28,12 +28,13 @@ use super::recording::{Call, INBOX, Recording};
 use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::{begin, spawn_once};
 use crate::backend::chat::reopen::Place;
-use crate::backend::chat::session::{ChatSession, Shared, SharedState};
+use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
 use crate::backend::chat::thread::shut_down;
 use crate::backend::chat::timing::{BACKOFF_START, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW};
 use crate::backend::connector::public_network;
 use crate::backend::settings::{LibrarySettings, parse};
 use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText};
+use crate::port::devices::RemovalWait;
 
 /// The node of the double: the library reads it as a name only.
 const NODE: &str = "/ip4/127.0.0.1/tcp/4003";
@@ -236,7 +237,12 @@ fn a_message_of_a_request_is_taken_from_the_node_and_tells_only_that_the_list_ch
             rig.double.calls(),
             [read(), Call::ConfirmDelivered(INBOX), read()]
         );
-        assert_eq!(rig.events.try_recv().ok(), Some(ChatEvent::RequestsChanged));
+        // The event names who wrote: only the texts of that request are read again.
+        let from = Some(key_of(&super::recording::account(7)));
+        assert_eq!(
+            rig.events.try_recv().ok(),
+            Some(ChatEvent::RequestsChanged { from })
+        );
         assert!(rig.events.try_recv().is_err());
     });
 }
@@ -247,7 +253,10 @@ fn a_message_with_no_text_tells_the_ui_only_that_the_requests_may_have_changed()
         let mut rig = Rig::new(Recording::answering(vec![Ok(InboxOutcome::Control)]));
         assert!(rig.spawn(NO_TICK));
         until("the second read", || rig.count(&read()) == 2).await;
-        assert_eq!(rig.events.try_recv().ok(), Some(ChatEvent::RequestsChanged));
+        assert_eq!(
+            rig.events.try_recv().ok(),
+            Some(ChatEvent::RequestsChanged { from: None })
+        );
         assert!(rig.events.try_recv().is_err());
     });
 }
@@ -425,5 +434,49 @@ fn an_account_that_was_never_started_is_closed_at_the_quit() {
         let rig = Rig::new(Recording::default());
         shut_down(&rig.shared).await;
         assert_eq!(rig.double.calls(), [Call::Close, Call::Closed]);
+    });
+}
+
+#[test]
+fn each_round_tells_why_a_removal_waits_and_once_more_when_nothing_waits() {
+    run(async {
+        let double = Recording::default();
+        let mut rig = Rig::new(double.clone());
+        rig.spawn(PERIOD);
+        let mut told = async |rounds: u32| {
+            tokio::time::sleep(PERIOD * rounds).await;
+            std::iter::from_fn(|| rig.events.try_recv().ok()).collect::<Vec<_>>()
+        };
+        // Between two ticks from here on.
+        tokio::time::sleep(PERIOD / 2).await;
+        assert_eq!(told(3).await, []);
+        let both = vec![RemovalWait::ContactsNotTold, RemovalWait::NoAnswer];
+        double.removal_waits_for(both.clone());
+        let event = ChatEvent::RemovalWaits(both);
+        assert_eq!(told(2).await, [event.clone(), event.clone()]);
+        // A read that fails says nothing, and is no end of the wait.
+        double.removal_cannot_be_read_once();
+        assert_eq!(told(1).await, []);
+        assert_eq!(told(1).await, [event]);
+        double.removal_waits_for(Vec::new());
+        assert_eq!(told(3).await, [ChatEvent::RemovalWaits(Vec::new())]);
+    });
+}
+
+#[test]
+fn a_wait_the_page_was_told_of_is_ended_by_the_next_round_that_finds_none() {
+    run(async {
+        let mut rig = Rig::new(Recording::default());
+        if let Some(session) = rig.shared.borrow_mut().session.as_mut() {
+            // As the read of the devices leaves it when a removal waits.
+            session.removal_told = vec![RemovalWait::NoAnswer];
+        }
+        rig.spawn(PERIOD);
+        tokio::time::sleep(PERIOD * 2 + PERIOD / 2).await;
+        assert_eq!(
+            rig.events.try_recv().ok(),
+            Some(ChatEvent::RemovalWaits(Vec::new()))
+        );
+        assert_eq!(rig.events.try_recv().ok(), None);
     });
 }

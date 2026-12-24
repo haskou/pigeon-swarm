@@ -13,12 +13,13 @@ use dioxus::prelude::*;
 
 use super::forms;
 use super::handlers::Control;
+use super::restore::new_folder::StartLine;
 use super::{BackendHandle, FirstRunFlow};
 use crate::model::first_run::{
-    CheckNotes, Finishing, FirstRun, MismatchStep, Names, NamesEntry, NamesPhase, NamesProgress,
-    NodeFor, NodeForm, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyFor,
-    ReadyPhase, Restore, Reveal, SeedForm, SeedGate, SeedHistory, SeedShown, Session, Setup, Stage,
-    StartRefusal, Welcome,
+    CameFrom, CheckNotes, Existing, Finishing, FirstRun, MismatchStep, Names, NamesEntry,
+    NamesPhase, NamesProgress, NodeFor, NodeForm, NodePhase, NodeStep, Protect, ProtectForm,
+    ProtectNotice, Ready, ReadyFor, ReadyPhase, Restore, Reveal, SeedForm, SeedGate, SeedHistory,
+    SeedShown, Session, Setup, Stage, StartRefusal, Unlock, Welcome,
 };
 use crate::port::doubles::{
     CHARACTER_SEVEN, Script, ScriptedBackend, account_number, group, node_address, reached_node,
@@ -36,6 +37,7 @@ mod device_state;
 mod dialogs;
 mod language;
 mod listeners;
+mod new_folder;
 mod node_copy;
 mod payloads;
 mod render;
@@ -115,6 +117,18 @@ impl Run {
         catalogue: Rc<Catalogue>,
         language: Language,
     ) -> Self {
+        let line = StartLine::of_system("linux");
+        Self::on_system(stage, session, script, (catalogue, language), line)
+    }
+
+    /// As [`Run::in_language`], on the system whose start line is `line`.
+    fn on_system(
+        stage: Stage,
+        session: Session,
+        script: Script,
+        (catalogue, language): (Rc<Catalogue>, Language),
+        line: StartLine,
+    ) -> Self {
         let start = FirstRun::at(stage, session);
         let backend = Rc::new(ScriptedBackend::new(script));
         let seen = Rc::new(RefCell::new(start.clone()));
@@ -123,6 +137,7 @@ impl Run {
             move || {
                 let handle: Rc<dyn FirstRunBackend> = backend.clone();
                 use_context_provider(|| BackendHandle(handle));
+                use_context_provider(|| line);
                 let model = use_signal(|| start.clone());
                 seen.replace(model.read().clone());
                 rsx! {
@@ -557,11 +572,25 @@ fn finishing_a_restore() -> Session {
     with_node().setup_set(Setup::StoppedRestore)
 }
 
+/// The screen that says how to restore in a new folder, reached from `from`.
+const fn new_folder_from(from: CameFrom) -> Restore {
+    Restore::NewFolder { from }
+}
+
 /// The states of the restore itself, and of one that stopped half way.
 fn attempt_states() -> Vec<(String, Stage, Session)> {
     let mut all = vec![
         (Restore::Stopped { listed: None }, finishing_a_restore()),
         (Restore::Form(SeedForm::empty()), finishing_a_restore()),
+        (new_folder_from(CameFrom::ExistingAccount), Session::new()),
+        (
+            new_folder_from(CameFrom::Unlock(Unlock::fresh(None))),
+            Session::new(),
+        ),
+        (
+            new_folder_from(CameFrom::Endless(RestoreFault::Stuck)),
+            finishing_a_restore(),
+        ),
         (Restore::Restoring, restoring()),
         (Restore::OpeningSession, restoring()),
         (
@@ -676,7 +705,12 @@ fn every_state() -> Vec<(String, Stage, Session)> {
         ),
         (
             "existing".to_owned(),
-            Stage::ExistingAccount,
+            Stage::ExistingAccount(Existing::Choosing),
+            Session::new(),
+        ),
+        (
+            "existing looks at the folder".to_owned(),
+            Stage::ExistingAccount(Existing::Looking),
             Session::new(),
         ),
         ("node".to_owned(), node_step("", None), Session::new()),

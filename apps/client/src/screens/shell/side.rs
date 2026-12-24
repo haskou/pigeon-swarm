@@ -11,6 +11,7 @@ use pigeon_platform::utc_offset::LocalOffset;
 use super::conversation::offset_at;
 use super::delivery::icon_of;
 use super::handlers::{ShellControl, row_form};
+use super::news::row_new;
 use super::{Desk, Fixed, OffsetHandle};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::chat_row::{ChatRow, RowLast, RowState, RowTime, RowTone};
@@ -25,7 +26,7 @@ use crate::model::shell::time::{RowDay, clock, day_line, day_number, row_day};
 use crate::model::shell::{Column, Link};
 use crate::port::chat::{AccountKey, Delivery, LastMessage, LinkState, Me};
 use crate::screens::first_run::Unbuilt;
-use crate::text::shell::{side as key, time as time_keys};
+use crate::text::shell::{chat as chat_keys, side as key, time as time_keys};
 use crate::text::{Texts, UserText};
 
 /// The tone of the status dot for `link`.
@@ -109,6 +110,17 @@ fn last_of(
     }
 }
 
+/// What a row says in the place of its newest message while a received one found
+/// no room and the chat was not opened since. The icon and the colour are the
+/// client's: no message can draw them.
+fn not_saved(words: &Texts) -> RowState {
+    RowState {
+        icon: IconName::Alert,
+        words: words.plain(chat_keys::NOT_SAVED),
+        tone: RowTone::Warn,
+    }
+}
+
 /// The local day of `now`, counted as [`day_number`] counts; `None` for a
 /// clock set before 1970.
 pub(super) fn day_of(offsets: &dyn LocalOffset, now: SystemTime) -> Option<u64> {
@@ -142,7 +154,8 @@ pub fn Side(
                 .last
                 .as_ref()
                 .map(|last| last_of(last, &words, &*offsets, today));
-            (row.contact, last)
+            let alert = row.unsaved.then(|| not_saved(&words));
+            (row.contact, last, row_new(row.unread, &words), alert)
         })
         .collect();
     rsx! {
@@ -172,7 +185,7 @@ pub fn Side(
                     }
                 } else {
                     // A row opens the conversation with its contact.
-                    for (place, (row, last)) in rows.into_iter().enumerate() {
+                    for (place, (row, last, new, alert)) in rows.into_iter().enumerate() {
                         ChatRow {
                             key: "{place}",
                             form: row_form(place),
@@ -180,6 +193,8 @@ pub fn Side(
                             open: open == Some(row.account),
                             colour: UserColour::of(row.account.bytes()),
                             last,
+                            new,
+                            alert,
                             onsubmit: move |()| desk.press(ShellControl::OpenChat(row.account)),
                         }
                     }

@@ -33,7 +33,6 @@ pub mod not_built {
 
     group! {
         LINK_DEVICE = "first-run-not-built-link-device";
-        RESTORE_FROM_SEED = "first-run-not-built-restore-from-seed";
         STOP_RESTORE = "first-run-not-built-stop-restore";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
         FULL_USERNAME = "first-run-not-built-full-username";
@@ -512,6 +511,24 @@ pub mod restore {
     }
 }
 
+/// How to restore in a new profile folder.
+pub mod restore_folder {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "first-run-restore-folder-title";
+        TEXT = "first-run-restore-folder-text";
+        LINE_LINUX = "first-run-restore-folder-line-linux";
+        LINE_MACOS = "first-run-restore-folder-line-macos";
+        PATH = "first-run-restore-folder-path";
+        THEN = "first-run-restore-folder-then";
+        DOUBLE_CLICK_MACOS = "first-run-restore-folder-double-click-macos";
+        DOUBLE_CLICK_LINUX = "first-run-restore-folder-double-click-linux";
+        NOTHING = "first-run-restore-folder-nothing";
+        KEEP = "first-run-restore-folder-keep";
+    }
+}
+
 /// The words a screen reader says for the characters of an account number or a
 /// seed, the name of a check letter and the label of a group of the seed. They
 /// are the same for every seed, so they are formatted before any seed exists
@@ -566,6 +583,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     names::ALL,
     ready::ALL,
     restore::ALL,
+    restore_folder::ALL,
     spoken::ALL,
     steps::ALL,
 ];

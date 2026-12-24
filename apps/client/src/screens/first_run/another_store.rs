@@ -10,14 +10,12 @@
 use dioxus::prelude::*;
 
 use super::handlers::Control;
-use super::unlock::RESTORE_MARKER;
-use super::{Act, Flow, Unbuilt};
+use super::{Act, Flow};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::gate::{Align, GateText};
 use crate::components::texts::texts;
-use crate::model::first_run::strings;
 use crate::text::first_run::unlock as key;
 
 /// The controls under the notice. `old_store_gone` is what the person
@@ -69,20 +67,15 @@ fn Retry(kind: ButtonKind) -> Element {
     }
 }
 
-/// "Restore from seed" and its marker.
+/// "Restore from seed": how to restore in a new folder.
 #[component]
 fn Restore(kind: ButtonKind) -> Element {
     rsx! {
-        // Not built yet: restore the account from its recovery seed.
-        div { class: "marked-choice",
-            ActionButton {
-                form: Control::UnlockRestore.form(),
-                kind,
-                label: texts().plain(key::RESTORE),
-                wide: true,
-                marker: Some(RESTORE_MARKER),
-            }
-            Unbuilt { part: strings::RESTORE_FROM_SEED, anchor: RESTORE_MARKER }
+        ActionButton {
+            form: Control::UnlockRestore.form(),
+            kind,
+            label: texts().plain(key::RESTORE),
+            wide: true,
         }
     }
 }

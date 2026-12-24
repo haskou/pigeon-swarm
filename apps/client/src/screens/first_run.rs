@@ -39,8 +39,8 @@ use crate::components::texts::texts;
 use crate::driver::{self, Carried};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
-    Effect, Event, Finishing, FinishingEvent, FirstRun, MismatchStep, NodeFor, NodeStep, Outcome,
-    Protect, SeedGate, SeedShown, Session, Stage, WelcomeEvent,
+    CameFrom, Effect, Event, Finishing, FinishingEvent, FirstRun, MismatchStep, NodeFor, NodeStep,
+    Outcome, Protect, Restore, SeedGate, SeedShown, Session, Stage, WelcomeEvent,
 };
 use crate::port::first_run::{FirstRunBackend, Tier};
 use crate::screens::node_copy::pasteboard;
@@ -265,7 +265,7 @@ const fn dialog_open(stage: &Stage) -> bool {
             | Finishing::OpenFailed(_),
         )
         | Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Names(_)
         | Stage::Ready(_)
@@ -295,16 +295,21 @@ pub(crate) const fn unlock_banner(tier: Option<Tier>) -> Option<Notice> {
 }
 
 /// The banner of the window at `stage` with the session `session`. The node
-/// step of an account the unlock opened keeps the banner of the gate.
+/// step of an account the unlock opened keeps the banner of the gate, and so
+/// does the way to a new folder from there: the folder is still the one of the
+/// gate.
 const fn window_banner(stage: &Stage, session: &Session) -> Option<Notice> {
     match stage {
-        Stage::Unlock(unlock) => unlock_banner(unlock.tier),
+        Stage::Unlock(unlock)
+        | Stage::Restore(Restore::NewFolder {
+            from: CameFrom::Unlock(unlock),
+        }) => unlock_banner(unlock.tier),
         Stage::Node(NodeStep {
             purpose: NodeFor::OpenedAccount { .. },
             ..
         }) => unlock_banner(session.tier()),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)
@@ -412,7 +417,7 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                 main { class: "window",
                     match stage {
                         Stage::Welcome(state) => rsx! { welcome::WelcomeView { state } },
-                        Stage::ExistingAccount => rsx! { existing::ExistingView {} },
+                        Stage::ExistingAccount(_) => rsx! { existing::ExistingView {} },
                         Stage::Node(state) => rsx! { node::NodeView { state, copy } },
                         Stage::Protect(state) => rsx! {
                             protect::ProtectView {

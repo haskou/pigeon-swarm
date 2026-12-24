@@ -212,7 +212,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: FinishingEvent) -> 
     match stage {
         Stage::Finishing(phase) => on(phase, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)
@@ -317,7 +317,7 @@ fn finishing(state: Finishing, session: &Session) -> Next {
 fn on_created(result: Result<Tier, CreateFault>, session: &Session) -> Next {
     match result {
         Ok(tier) => {
-            let mut session = session.clone();
+            let mut session = session.with_leftover(false);
             session.tier = Some(tier);
             publishing(&session)
         }

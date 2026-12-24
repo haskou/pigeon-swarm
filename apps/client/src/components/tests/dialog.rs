@@ -224,6 +224,26 @@ fn the_escape_scope_takes_the_focus_when_it_is_drawn() {
     );
 }
 
+#[test]
+fn an_escape_scope_drawn_under_an_open_dialog_asks_for_the_focus_only_after_it_was_active() {
+    let mut page = Page::open(|| {
+        let mut asked = use_signal(|| true);
+        rsx! {
+            ActionForm { id: "toggle", onsubmit: move |_| asked.toggle() }
+            EscapeScope { active: !asked(), on_escape: |()| {}, p { "screen" } }
+        }
+    });
+    let asks = |page: &Page| {
+        page.html()
+            .contains("class=\"escape-scope\" tabindex=\"-1\" autofocus=true")
+    };
+    assert!(!asks(&page), "it took the focus from the open dialog");
+    page.submit("toggle", &[]);
+    assert!(asks(&page), "the dialog closed");
+    page.submit("toggle", &[]);
+    assert!(asks(&page), "a dialog that opens later changes nothing");
+}
+
 /// One flow in a page: "open" opens a dialog and "close" closes it. The
 /// control "open" is an [`Opener`], so the focus goes back to it.
 fn flow() -> Element {

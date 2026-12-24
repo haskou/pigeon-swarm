@@ -108,7 +108,9 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    `X-DNS-Prefetch-Control: off`. Measured after: no datagram, no connection, no lookup by the webview, and a style
    sheet link still applies. Not built: the request filter of ADR 0017 (open decision 15); hint markup parsed from
    text and `relList` are not guarded (no path from the client: `dangerous_inner_html` is banned, the page runs
-   only its two constant scripts). WebKitGTK: not built or measured (the `./dev` image has no GTK).
+   only its two constant scripts). Measured on WebKitGTK 2.54.4: open decisions 1 and 15. There a press on a link
+   looked up the host and opened a connection before the navigation handler refused it, so the same script refuses
+   every press on a link before the engine acts on it; after that, no connection.
 
    **Why:** a remote load runs or decodes bytes of an attacker and tells a server the reader's address
    ([threat model section 2.1](threat-model.md#21-network-and-node-attackers)). A name lookup alone tells a
@@ -126,8 +128,8 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    A download is refused. `wry` 0.53.5 allows every download by default (its default `download_started_handler`
    returns true and the file goes to the download directory of the user). Built in the copy: every webview starts
    from `locked_attributes` (`src/webview.rs`), whose download handler `refuse_download` returns false for every
-   address. Measured on WKWebView: a click on an `a download` writes nothing to `~/Downloads`. WebKitGTK: not
-   measured (the `./dev` image has no GTK).
+   address. Measured on WKWebView: a click on an `a download` writes nothing to `~/Downloads`. Measured on WebKitGTK
+   2.54.4: the click opened a connection and sent no request; now the press is refused before that (rule 2).
 
    **Why:** a navigation replaces the app's page with a page of someone else inside a window the user trusts, and a
    download writes bytes of someone else to the disk.
@@ -444,7 +446,9 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     [client design notes](../../design/client/nest/NOTES.md#1-security-relevant-ui-claims), SEC-08 and SEC-11).
     Undo restores nothing of a cleared value. Measured on WKWebView (harness of the copy, 2026-12-06): the form is a
     new element after every submit, as in the client; Undo sent to the webview after the submit leaves the new field
-    empty (control: Undo right after typing removes the typed text, so the action reaches the page).
+    empty (control: Undo right after typing removes the typed text, so the action reaches the page). The same on
+    WebKitGTK 2.54.4, with the same control and with the key listener of a dialog mounted: the field was empty 0.08 s
+    after the submit.
     The form of the change of the password is a new one after every submit, whatever the answer, and after a way out of
     its page. The typed texts are wiped before the change waits for its turn behind a call that runs; the account
     library holds its own copies, which it wipes, until the change ends.
@@ -457,8 +461,16 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     both up in the one call that restores the account, and no failure gives them back: the seed is typed again. They
     are dropped without that call when another seed is typed, when the person goes back to the field, when the set-up
     is cancelled, when the first run starts again, as it does after every lock, and when the app quits.
+    On Linux the client reads the keys of its own window only. The window library `tao` has a thread for X11 sessions
+    that asks the display for the raw key events of every program and never frees them, so the code of each typed key,
+    in its order, would stay in the memory of the client to the end of the process. The copy of the window crate builds
+    `tao` without its feature `x11`, and that thread is not in the program (`PIGEON-PATCH.md` of the copy, "Cargo.toml").
+    Held by: the pinned file list of the copy (`tools/guards/metadata_check.py`), and the list of allowed packages in
+    `deny.toml`: the thread needs the library `x11-dl`, which is not in that list.
     Between the focus of a secret field and its submit, no request to `__events` carries a character of the field, a
-    key or composed text. The submit carries the value once.
+    key or composed text. The submit carries the value once. Measured on WebKitGTK 2.54.4 with the key listener of a
+    dialog mounted: the only request in between was the one of an Escape, with no value, and the submit was one request
+    with the value as hex in its body.
     The page script of the runtime (`serialize.ts` of `dioxus-interpreter-js`) serializes field content with these
     kinds of event; the copy now sends each event in the request body, removes `value` and `values` from every event
     that is not a form event, and sends the text of a form event as hex (see rule 5 and section 5.1):
@@ -486,18 +498,29 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     `the_page_script_sends_no_key_but_escape` in `apps/client/tests/source_rules.rs`; open decision 7).
 
     The end mark is an empty element after the last message of a conversation. The runtime tells the process when it
-    comes into the window or leaves it. The event carries the boxes of the element and of the window and the time; it
-    carries no text, no key, no field and no name, and it does not bubble. The client reads one yes or no from it, for
-    the chat, its opening, the message, the press and the last drawing of waiting messages the mark was drawn with, and
-    uses it on this device only, to keep the messages a person reads in their place. A message that comes while the end
-    of the chat is out of view waits undrawn. It is drawn when the end is in view again, when the person sends a message
-    or one of the person is stored, and when the history was numbered anew. A message that waits is in the history like
-    any other. One that this device could not store waits in memory only: the newest 50 of a contact are kept, and they
-    go with the lock. A press on "Show more of it" at the end, and the drawing of messages that waited, count as leaving
-    the end until the mark drawn with them answers. While no event came for a mark, no new message starts to wait
-    because of it. An event that does not say that the mark is in view counts as no. The value is never logged, stored
-    or sent, and no receipt depends on it. It says that the end of the chat was laid out in the window, not that a
-    person looked: a window behind another one counts. No scroll listener exists.
+    comes into the window or leaves it. The event carries the boxes of the element and of the window and the time;
+    it carries no text, no key, no field and no name, and it does not bubble. The client reads one yes or no from
+    it, for the chat, its opening, the message, the press and the last drawing of waiting messages the mark was
+    drawn with, and uses it on this device only: to keep the messages a person reads in their place, to stop
+    counting messages as new, and to offer the way to the newest message. A message of the contact that comes while
+    the end of the chat is out of view waits undrawn. It is drawn when the end is in view again, when the person
+    sends a message, when the person presses the button that leads to the newest message, and when the history was
+    numbered anew. That button is there only while the event says that the end is out of view. A press on it, and a
+    message sent while the end is out of view, draw the list anew, which starts at its end; no script moves the
+    view. A message that waits is in the history like any other. One that this device could not store waits in
+    memory only: the newest 50 of a contact are kept, and they go with the lock. When the account library names a full
+    history as the cause, a notice in the chat of the sender says so, and so does the row of a chat that is not open.
+    Both hold no part of the message, are never stored and go with the lock. A press on "Show more of it" at the
+    end, and the drawing of messages that waited, count as leaving the end until the mark drawn with them answers.
+    While no event came for a mark, no new message starts to wait because of it. A missing or damaged event counts
+    as no. After a yes, the account library records in the profile of this device that the chat was shown up to the
+    newest stored message that was drawn, and counts only later ones as new. The value is never logged or sent, and
+    no receipt depends on it. It says that the end of the chat was laid out in the window, not that a person looked:
+    a window behind another one counts, and so does a chat under an open dialog. A minimised window sends nothing on
+    X11. On Wayland the window system does not tell the app that it is minimised, so there it counts like one behind
+    another (both seen on WebKitGTK 2.54.4 with KWin; not yet seen on WKWebView). A message that comes to the open
+    chat at such a time is in the history, but it is no longer counted as new, also after a lock or a restart. No
+    scroll listener exists.
 
     **Why:** every crossing leaves copies of the secret in buffers that are not wiped (section 5.1), and each piece
     can reach the request dump of rule 33.
@@ -724,7 +747,7 @@ folder without one.
     |---|---|---|---|
     | `unlock_budget_ms` | `UnlockBudget::new` | 250 to 3000 ms | 1000 ms ([ADR 0002 section 2.5.1](../adr/0002-password-kdf.md#251-raising-m-on-unlock-the-floor-re-wrap)) |
     | `recheck_min_minutes` and `recheck_max_minutes` | `RecheckSettings::new` | each 5 to 45 minutes, minimum not above maximum | 15 and 45 minutes ([ADR 0027 section 10](../adr/0027-own-device-list-change-notice.md#10-values-and-stored-forms-of-the-notice)) |
-    | `history_page_size` | `HistoryPageSize::new` | 1 to 100 | 50 ([ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread)) |
+    | `history_page_size` | `HistoryPageSize::new` | 1 to 99, one less than the smallest history a chat can keep, so that a new message always changes the place of the newest one | 50 ([ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread)) |
     | `node_addresses` | `KnownNode::parse` of the SDK (`apps/client/src/backend/settings.rs`) | 1 to 4 distinct addresses, each exactly the text `KnownNode::address` writes: `/dns/<name>` or `/ip4/<address>`, `/tcp/<port>`, `/p2p/<peer id>` and nothing else, a name of at most 253 bytes in lower case, and at most `MAX_NODE_ADDRESS_BYTES` (255) bytes in binary form | none |
     | `language` | `Language` of `apps/client/src/model/settings.rs` | the string `"en"` or `"es"`, exactly: no trim, no case folding, no alias, no region | none: with no key the client uses the system language, and the system language never overrides a key that is present |
 
@@ -830,12 +853,13 @@ folder without one.
     | a start argument | no: AppKit would read the arguments (rule 36) |
     | the messages; a target or a folder that nobody can judge; a runtime or a thread that did not start | no: no words, no judged target, or no thread for a webview |
     | no default folder; a refused folder; `client.lock` held or not usable (rule 23); a refused `settings.toml` | yes |
+    | the sandbox of the webview cannot run on this system (Linux, rule 36) | a plain message of the system, with no webview |
 
     That window has the configuration of the app window (one window, capture protection, the same page files) and a
     root of its own that takes no backend, so no profile, key store or connection is in its reach. It shows a fixed
     sentence, at most one path as untrusted text (rule 10; a control character in it becomes U+FFFD) and one button that
     closes it. The text of a system error and a value of the settings file stay on standard error. A refusal with no
-    window ends the process with code 1. After a refusal window is closed the code is 0, as after the window of the
+    window, or with the plain message, ends the process with code 1. After a refusal window is closed the code is 0, as after the window of the
     app, so a script reads the line on standard error and not the code.
 
     **Why:** two accounts on one machine must not share files, and a folder that another local user can reach or swap
@@ -855,13 +879,35 @@ folder without one.
     `a_setup_that_ended_before_its_temporary_went_does_not_block_a_new_one` of `apps/client/tests/sdk_backend.rs`); the
     wiring in `apps/client/src/profile_dir/tests.rs` (the folder kept is the resolved one, the refusal and its cause,
     `Unsupported` as the refusal of the target only where the gate refuses it) and
-    `apps/client/tests/start_refusal.rs` (the binary ends the start on a link). No test starts the binary with no
+    `apps/client/tests/start_refusal.rs` (a start on a link is refused). No test starts the binary with no
     argument: it would open the profile of the person who runs the tests.
+
+22b. **A restore never runs in a folder that holds account data.** Every way to the restore looks at the folder first.
+With account data there, or when the folder cannot be read, the screen names no seed field and no node: it says to start
+the app with a new folder and to keep this one. The client writes nothing there. The restored account is a new device;
+the old one stays on the account until it is revoked. A restore that stopped in this folder is finished in it
+(rule 23d); where it may never end, the same screen is the second way on. What an unfinished setup left is no account:
+the restore takes its place, as a new account does, once an unlock or a restore in this run said what it is. What
+happened to a seed in this run never decides it: another program may have made an account in the folder since.
+
+The start line on that screen is a constant with an example path. It never holds a path of this computer, so no name of
+a folder can become part of a command.
+
+**Why:** a restore beside or over the old files could lose the only copy of messages that no seed brings back.
+
+**Held by:** the tests of `apps/client/src/model/first_run/tests/new_folder.rs`, of them
+`the_folder_and_never_the_history_of_a_seed_decides_the_way` for the leftover,
+`restore_from_seed_leads_to_a_new_folder_and_back_to_the_same_state` for every state of the unlock,
+`the_start_line_takes_no_value_and_holds_no_curly_quote` and `no_text_of_the_screen_claims_a_restore_or_a_removal`
+(screens, in both languages), `an_old_folder_is_byte_for_byte_the_same_after_restore_is_pressed` of
+`apps/client/tests/sdk_backend.rs`, and with a node
+`an_account_is_restored_from_its_seed_in_a_new_folder_and_receives_a_message` (`apps/client/tests/chat_backend.rs`).
 
 23. **A second start and a second open are refused.** Once the folder itself is judged and before its entries are, the
     start takes the lock `client.lock` in it (`data_dir::prepare_held` of `pigeon-platform`, through
     `ProfileLock::acquire`) and the client holds it to the end of the process. A second start on the same folder ends
-    before a backend starts and says that the folder is in use; a lock file that cannot be opened or locked says so in
+    before a backend starts and says that the folder is in use (`backend::start` takes the held folder,
+    `StartFolder`, which only that lock makes); a lock file that cannot be opened or locked says so in
     other words. The file is empty and never deleted. It does not replace the lock of the profile, which every program
     that opens the account takes, the command-line client among them.
 
@@ -880,7 +926,8 @@ folder without one.
     and gets the refusal (`a_second_unlock_while_the_account_is_open_is_refused_and_the_open_account_stays` and
     `two_instances_on_two_folders_run_side_by_side_and_each_folder_has_one_owner` of
     `apps/client/tests/sdk_backend.rs`), and the screen test that the refusal shows its own words
-    (`each_fault_screen_shows_its_own_words`).
+    (`each_fault_screen_shows_its_own_words`). No automated test repeats that `main` keeps the folder while the window
+    is open: a second start on the folder of a running client shows it.
 
 23a. **An account that no node confirmed never opens as a normal account.** `backend/opening.rs` is the one place that
 opens a profile and starts a session. It translates the answer of the SDK, which reads the state from the profile
@@ -992,8 +1039,9 @@ A node that refuses the last step for good leaves the same state; the way out of
 (`give_up_stuck_publication`) is not built in the client, and the screen marks it. A node whose list does not show this
 device leaves it too. The node can have an older list, and then the same step works later or with the right node. Or
 another device removed this one before its keys went out, and then the restore never ends and the SDK has no way out.
-The client cannot tell the two apart: the screen names both, does not ask the person to keep the folder, and says that
-the seed restores the account in another profile folder.
+The client cannot tell the two apart: the screen names both, does not promise that the restore can be finished later,
+and says that the seed restores the account in another profile folder. Its second way leads to the screen of rule 22b.
+That screen says to keep this folder, and this is right here too: the node may only have an older list.
 
 **Why:** a device that is listed and has no profile is a key nobody holds, and a person who reads "restored" too early
 throws the seed away.
@@ -1021,6 +1069,8 @@ throws the seed away.
     ([ADR 0008 section 2.10](../adr/0008-keystore-second-factor.md#210-the-locator-file)). Two first-run set-ups at
     the same time must both succeed: the marks made by such a race are all valid, and their number refuses no later
     set-up (ADR 0008 section 2.7).
+    A copy of a profile folder is no second profile: it names the same item, so removing one of the two can leave the
+    other unable to open. A question that comes before the removal of an account that was sent to a node must say so.
     The T1 adapter for the macOS Keychain is built, and its item rules ran on a real Mac; its unlock, lock and upgrade
     paths did not (section 1, "macOS"). A build without an Apple-issued signature puts no item in that store (section 1,
     "macOS"); it still opens and removes an item that it stored. ADR 0008 has no text for item names and the store mark on macOS (open
@@ -1322,12 +1372,19 @@ throws the seed away.
 
 ### 2.10 Logs
 
-32. **Where logs go.** The client writes its log to stderr and nowhere else: no log file, and
-    never the system log of the operating system. The `logger` feature of `dioxus` stays off (ADR 0004 section 6,
+32. **Where logs go.** The client writes its log to stderr and nowhere else: it writes no log file and
+    calls no system log. The `logger` feature of `dioxus` stays off (ADR 0004 section 6,
     item 5).
 
-    **Why:** stderr of a desktop app is seen only by whoever started it from a terminal; the system log is readable by
-    other programs and is kept.
+    Who started the client decides where stderr ends. From a terminal it is the terminal. On Linux a start from a
+    desktop file hands stderr to the program that starts it (seen with `gio launch` and `kioclient`). Where the desktop
+    runs its programs as services of the user, as KDE Plasma did in the measured session, `systemd` sends stderr to the
+    journal of the user. The journal is kept on the disk, the programs of the user can read it, and it stays when the
+    profile is deleted. So a line may name a node address and a time there, and rule 33 keeps secrets and message text
+    out of it.
+
+    **Why:** a log that the client keeps itself, or sends to the system on every start, is one more copy of what the
+    person did.
 
     **Held by:** the root `deny.toml` bans the crates of the usual other sinks (`env_logger`, `fern`, `oslog`, `syslog`,
     `tracing-appender`), and its closed `[bans] allow` list refuses any other crate (`tracing-journald`, `log4rs`,
@@ -1479,12 +1536,33 @@ throws the seed away.
     learned the removal. The old write keys end at the first attempt after it that the node accepts, so no text of the
     client promises 48 hours: a closed app, a sleeping device or a node that cannot be reached has no bound in hours.
 
+    **Where a wait is shown.** While `Handle::rotation_status` holds an entry, one text stands above the list of the
+    devices page and says why the removal of a device is not finished. No other page, no notice, no mark and no
+    notification says it, and the text gives no time, no count and no network. The page gets the causes with the
+    devices when it opens; then the tick reads them after each round and tells the page while something waits, and
+    once more when nothing does, so the text goes away by itself. With several entries the page shows the first of
+    this order: the node refused the new key, this device could not read or save its data, the node was not reached or
+    was full, the contacts were not told. `removal_wait` (`apps/client/src/backend/mapping.rs`) names every cause of
+    the library, so a new one does not compile. No text says that something is safe or done at once, that the removed
+    device cannot read messages, or that it can no longer leave any. A page with no such text is no proof that a removed
+    device is out. The library lists a rotation only after an attempt of it failed, and keeps the list in memory. So
+    nothing is shown from the moment this device learned the removal until the first attempt after the deadline failed,
+    and after an unlock until the first attempt of that run ended, although the old write key can still work in that
+    time. A read of the causes that fails on the tick changes nothing on the page; the next tick reads them again. When
+    it fails as the page opens, the page says that the devices could not be read.
+
     **Why:** the rotation of the write keys after a revocation has a deadline, and the owned handle runs no loop for
     it: the two rotation drivers of `Messenger` are not commands of `Handle` (ADR 0028 section 2.9), so the front
     end makes the call on its tick.
 
     **Held by:** a wiring test with a test clock (one call at the open, one for each tick, none after lock), and the
-    tests of `crates/sdk/src/messenger/rotation_run/tests/pacing.rs` for the retry.
+    tests of `crates/sdk/src/messenger/rotation_run/tests/pacing.rs` for the retry. For what is shown:
+    `each_round_tells_why_a_removal_waits_and_once_more_when_nothing_waits` of the runtime,
+    `each_cause_of_a_rotation_that_waits_is_why_the_removal_is_not_finished` of the mapping,
+    `of_several_causes_the_first_of_the_order_is_shown_wherever_it_stands` of the shell model, and
+    `each_cause_of_a_removal_that_waits_has_its_signed_words_in_both_languages`,
+    `no_other_page_says_that_a_removal_waits` and
+    `no_text_of_the_page_gives_a_time_or_says_what_a_removed_device_cannot_read` of the page.
 
 35a. **What waits for a contact goes out again by itself, slowly, and never before the inbox was read.** At the
     open and then every 10 seconds the client may send again what waits for one contact, whoever wrote it and in
@@ -1597,11 +1675,26 @@ throws the seed away.
     the bundled harness: `WebKitDeveloperExtras` leaves the inspector off; `NSQuitAlwaysKeepsWindows` and the Edit
     menu defaults are overridden by the copy's pins in the argument domain (`src/input_defaults.rs`, rules 26
     and 29).
-    On Linux the copy reads `XDG_SESSION_TYPE` and sets `WEBKIT_DISABLE_DMABUF_RENDERER` and `GDK_BACKEND` for
-    WebKitGTK and GDK (`disable_dma_buf` in `src/app.rs`), so those libraries read variables of their own, and the
-    guard below sees only `apps/client`. The switches of WebKitGTK and GTK that weaken the sandbox or open an
-    inspector stop the start, on every system, as `SSLKEYLOGFILE` does: `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS`,
-    `WEBKIT_INSPECTOR_SERVER`, `WEBKIT_INSPECTOR_HTTP_SERVER`, `WEBKIT_A11Y_BUS_ADDRESS` and `GTK_DEBUG`
+    On Linux the web process of WebKitGTK, which lays out the text of other people, runs in the sandbox of WebKitGTK.
+    The GTK 3 build of the library leaves the sandbox off, so the client starts itself again with
+    `WEBKIT_FORCE_SANDBOX=1` before the first window (`src/webkit_env.rs` of the copy), and the copy makes no window
+    without it. Measured with WebKitGTK 2.54.4 on X11 and on Wayland. Before the change the web process shared every
+    namespace of the client and had no filter of system calls. With it the process has its own user, file, process and
+    network namespaces, a filter of system calls and no way to gain a right, and it does not see the data folder of
+    the client. What the sandbox leaves open: the network process of WebKitGTK runs outside it; on X11 the web process
+    reaches the X server; and it reads the installed programs' libraries, the fonts and `/etc`.
+    Where the system forbids user namespaces, the client finds it before it opens the profile folder, says so in a
+    plain window with no webview and on stderr, and ends. It never runs without the sandbox. The look runs `bwrap`
+    with the arguments of the trial run of WebKitGTK and asks whether `xdg-dbus-proxy` is there
+    (`src/webkit_sandbox.rs` of the copy); it also refuses inside a Flatpak, where the sandbox is built in another way.
+    It comes before the folder is chosen, so a refused start makes no folder.
+    The same start sets `WEBKIT_DISABLE_DMABUF_RENDERER` on a Wayland session with a graphics device. The copy does
+    not choose the window system: on Wayland the window is a Wayland window, whose keys and pixels the other programs
+    of the session do not get. Those libraries read variables of their own, and the guard below sees only
+    `apps/client`. These switches of WebKitGTK and GTK, which weaken the sandbox, load code into it, hand out the page or
+    open an inspector, stop the start, on every system, as `SSLKEYLOGFILE` does: `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS`,
+    `WEBKIT_INSPECTOR_SERVER`, `WEBKIT_INSPECTOR_HTTP_SERVER`, `WEBKIT_A11Y_BUS_ADDRESS`, `AT_SPI_BUS_ADDRESS`,
+    `WEBKIT_INJECTED_BUNDLE_PATH`, `WEBKIT_ENABLE_DEBUG_PERMISSIONS_IN_SANDBOX`, `SNAP_REVISION` and `GTK_DEBUG`
     (`apps/client/src/webview_env.rs`, in `startup::secure_process`; the error names the variable, never its
     value).
 
@@ -1678,7 +1771,8 @@ Every screen of the client meets all of these:
     of the person. The title of an open dialog takes the focus in the same way when a notice of a change that lay over it
     leaves (`a_dialog_under_a_notice_takes_the_focus_each_time_the_notice_leaves`). The restore card of the first run is
     no dialog: each of its steps and the last screen of a restored account give the focus to their title, and the step
-    with no account to "Check the seed" (`each_step_of_the_restore_gives_the_focus_to_its_title`,
+    with no account to "Check the seed", and the screen of a new folder to "Back"
+    (`each_step_of_the_restore_gives_the_focus_to_its_title`,
     `each_state_of_the_restore_itself_gives_the_focus_to_its_title`).
     A button asks for the focus only while it is on: a button that opened a dialog and is off when the dialog
     closes gets the focus when it is on again. When the confirmed action takes that button away, no control has the
@@ -1701,8 +1795,8 @@ Every screen of the client meets all of these:
     chat. So a contact cannot choose a word that is read aloud. A received message is announced at most once in
     30 seconds; the ones that come in that time are announced once, at its end. A message request that arrives, another
     chat, the opening of a chat, an older page, an own message and a delivery state announce nothing. The conversation
-    announces nothing while a dialog is open, and a wait ends with the chat, the lock and the quit. Not built yet: the
-    message for a received message, and its rate.
+    announces nothing while a dialog is open, and a wait ends with the chat, the lock and the quit
+    (`a_hundred_messages_in_thirty_seconds_are_announced_twice_at_most`, `a_wait_ends_with_the_chat`).
 
     The add dialog, the dialog of an alias, the question about the accept of a message request, the question about the
     deletion of a history and the page of the own username have the region in place of the conversation or of the panel
@@ -1812,12 +1906,33 @@ Every screen of the client meets all of these:
     the name is a value of its own, always beside the account number, never in a title, a button label or a sentence. It is
     in no button but the row of the list, where it is an isolated element of its own. The state reads "Not confirmed", or "Number compared" when the account library says that the
     number was compared, so it is the same after a restart; no text says "verified" before the accept. A request gives
-    no notification, and its messages are not shown yet: their place holds the not-built-yet marker, and no text says
-    that a request has no message.
+    no notification.
+    The panel shows the messages of the chosen request as plain text: one isolated paragraph for each line, a link in it
+    opens nothing, nothing is loaded, and a long one is cut as in a chat (`MessageBody`). A note says that they are from
+    an unconfirmed sender, or, after a number that matched, that the device that sent them is not checked before the
+    accept. A row of the list shows the start of the first message: one line, cut at 44 characters (`cut_line` in
+    `src/text/names.rs`), beside the button of the row and never in it. No text of the sender is in a button, a title, a
+    status region or a log. Over each message stands when it arrived on this device; no text calls that time "written"
+    or "sent", here or in a chat.
+    The texts are in memory only while the page is open. The page reads one request at a time, and the first line of a
+    request once while it is held, so a sender who writes again and again causes no more reads of it (`texts.rs` in
+    `src/model/shell/requests/`). The messages of the request on the page are read again when its sender writes, one read
+    at a time and at most 64 KiB. "This request has no message" is said only when no message is held and none was lost; when some
+    were not kept, that is said, with no number.
+    "Accept" is off until the messages were read, and after every read that failed: the person can read them again or
+    delete the request. After an accept, "Their messages are now in the chat" is said only when at least one is there
+    and none was lost. In the chat they count as new until its end was in view (rule 15), also when the person read them
+    on the page of the request, which marks nothing.
     An accept is refused while the keys of the sender are marked as changed: at the button and at the confirmation
     (`may_accept` in `src/model/shell/requests.rs`), and in the backend, which reads the trust again right before
     the accept, because the list may be old (`accept_checked` in `src/backend/chat/requests.rs`, the only file that
-    accepts: `apps/client/tests/source_rules.rs`). A refusal says what happened and what to do (SEC-30). Accepting
+    accepts: `apps/client/tests/source_rules.rs`). The account library refuses an account that is marked as changed and
+    was never accepted here, for an accept, a first message and an add by username or by card: nothing is sent or added,
+    and the app leads to the comparison of the number. A refused first message pauses the chat until then, also for a
+    person who was never verified. The app holds this pause only until it locks or closes. After that the account
+    library refuses the next message as well, before anything is sealed, and the pause is back. An add leads to it
+    through the message request of that person; when no request waits, only the refusal is said, because the client
+    cannot compare the number of an account that is no contact and has no request. A refusal says what happened and what to do (SEC-30). Accepting
     and deleting ask first, with the safe action focused (SEC-31). A question acts only on the request it was drawn
     for: when a newer request of the same account took its place, the question closes (`settled` in
     `src/model/shell/requests.rs`), and the backend compares when the request was first seen right before the accept
@@ -1844,7 +1959,19 @@ Every screen of the client meets all of these:
     `a_request_whose_place_a_newer_one_took_is_not_accepted_and_not_deleted`,
     `a_read_overtaken_by_messages_again_and_again_still_shows_the_list_and_its_actions`,
     `all_deleted_is_never_said_beside_a_request_that_cannot_be_read`,
-    `lock_drops_the_requests_and_an_answer_after_it_is_refused` and
+    `lock_drops_the_requests_and_an_answer_after_it_is_refused`,
+    `a_message_of_a_request_shows_a_payload_as_text_in_the_row_and_the_panel`,
+    `a_text_of_a_stranger_is_never_in_a_button_a_title_or_a_status`,
+    `nothing_the_shell_prints_about_itself_holds_a_text_of_a_stranger`,
+    `ten_messages_of_one_sender_cost_one_read_of_the_first_line`,
+    `a_request_with_no_text_says_so_only_when_every_message_was_kept`,
+    `every_failed_read_turns_the_accept_off_and_leaves_try_again_and_the_deletion`,
+    `each_message_stands_under_its_arrival_and_no_word_calls_it_written_or_sent`,
+    `the_messages_of_an_accepted_request_are_new_in_its_chat_until_it_is_shown`,
+    `no_time_of_a_message_is_called_written_or_sent`,
+    `an_accept_refused_for_changed_keys_shows_the_screen_of_the_changed_keys`,
+    `a_first_send_refused_for_changed_keys_leads_to_the_comparison_and_then_goes_on`,
+    `an_add_refused_for_changed_keys_leads_to_the_comparison_and_then_goes_on` and
     `with_no_inbox_an_accept_and_a_send_say_why_it_did_not_open_and_call_no_library`.
 13. Where the person decides about another account, its whole account number (16 symbols) stands with the name: in the
     results of a search and the card before an add, in the contact just added, in the questions that accept or delete a
@@ -1884,6 +2011,26 @@ Every screen of the client meets all of these:
     `an_account_number_changes_no_chip` and, in the account library,
     `a_card_and_the_account_it_names_have_one_account_number` and
     `a_found_username_and_the_account_that_holds_it_have_one_account_number`.
+14. The privacy page has a switch that refuses the first messages of people the person has not added (SEC-55), off by
+    default. The account library holds the value and applies it; the client only shows it (`strangers.rs` in
+    `src/model/shell/`).
+    - **The switch shows the last answer of the library, never what was asked for.** The value is read when the page
+      opens and again after every change, also one that failed; a change that failed says "The setting was not saved."
+      While a call runs the switch keeps the old value and takes no press.
+    - **A value that cannot be read is shown as none.** The library may drop messages of strangers then, so the page says
+      so and offers two buttons, "On" and "Off", in the place of the switch.
+    - **The page says what the switch costs.** The dropped messages cannot be got back and this device tells nobody. The
+      setting is for one device, it does not block one person, and a person who was deleted counts as a stranger.
+    - An empty list of message requests says that strangers are refused while the switch is on, and never that a request
+      may appear.
+
+    **Held by:** `the_switch_shows_the_value_that_was_read_and_no_other`,
+    `the_switch_shows_the_new_value_only_when_the_library_gave_it`,
+    `a_set_that_failed_says_so_and_the_value_is_read_again`, `a_setting_that_is_not_known_shows_no_switch`,
+    `a_setting_that_cannot_be_read_has_no_value_and_takes_a_choice`,
+    `the_card_says_who_counts_as_a_stranger_in_both_languages`,
+    `an_empty_list_speaks_of_new_requests_only_when_strangers_are_let_in` and, on a real node,
+    `a_stranger_is_refused_while_the_setting_is_on_and_a_person_who_was_added_is_not`.
 
 ## 4. No idle auto-lock
 
@@ -1911,23 +2058,33 @@ What these rules do not protect against:
   ([threat model section 2.4](threat-model.md#24-a-compromised-operating-system-or-hypervisor)).
 - **The webview content process.** The page lives in helper processes of the system webview (three on macOS,
   measured). They hold everything the window shows and every character typed into a field before it is submitted.
-  `harden_process` acts on the process that calls it; of its dump protection the helpers inherit the core limit
-  and the dump filter
+  `harden_process` acts on the process that calls it; of its dump protection the helpers inherit the core limit and
+  the dump filter
   ([ADR 0001 section 2.12](../adr/0001-seed-and-identity-derivation.md#212-process-hardening-why-rlimit_core--0-is-not-enough-on-linux-272-item-4)),
-  and the client cannot wipe their memory. On Linux that limit is 1, soft and hard: when a helper crashes, the
-  kernel starts no dump program, also not one that ignores a limit of 0. This was measured on Linux 7.3.8 with
-  `systemd-coredump` 262 and a plain program ended by `SIGABRT`; it was not measured with the web process, on
-  another kernel, or with a plain file as the core pattern, where the kernel source says that no file is
-  written. In two cases a dump program may still start: on a system whose core pattern is a socket, where the
-  kernel does not read the limit, and on a system that starts the client with a hard core limit of 0, which the
-  client cannot raise. The image then holds no process memory, because the helpers also inherit an empty dump
-  filter; what is left is the registers of each thread (a few bytes of a copy in progress), the names of the mapped
-  files and the start of the command line. A program that runs as root can read the helpers anyway
-  ([threat model section 2.4](threat-model.md#24-a-compromised-operating-system-or-hypervisor)). That a started
-  program inherits the filter was measured on Linux 7.3.8; what the image holds was read in the kernel source, not
-  measured. On macOS `harden_process` sets the core limit only, to 0 (the module table of
-  `crates/platform/src/hardening.rs`), with no equivalent of the Linux `dumpable` switch. What another process of the same user can read in the client process and in the helpers
-  depends on the operating system and was not measured.
+  and the client cannot wipe their memory. On Linux that limit is 1, soft and hard: when a helper crashes, the kernel
+  starts no dump program, also not one that ignores a limit of 0. Measured on Linux 7.3.8 with `systemd-coredump` 262
+  and WebKitGTK 2.54.4, in a release build with an empty new profile: the web process in its sandbox and the network
+  process each had the limit of 1 and an empty dump filter. Each was ended by `SIGABRT`: the kernel wrote that it
+  aborts the core, and the dump program had no entry (control: a plain program with a limit of 0 had one). Not
+  measured: another kernel, another signal, and a plain file as the core pattern, where the kernel source says that
+  no file is written. In two cases a dump program may still start: on a system whose core pattern is a socket, where
+  the kernel does not read the limit, and on a system that starts the client with a hard core limit of 0, which the
+  client cannot raise. The image then holds no process memory, because the helpers also inherit an empty dump filter;
+  what is left is the registers of each thread (a few bytes of a copy in progress), the names of the mapped files and
+  the start of the command line. A program that runs as root can read the helpers anyway
+  ([threat model section 2.4](threat-model.md#24-a-compromised-operating-system-or-hypervisor)). Neither case was run with the web process
+  at these values, and what the image holds was read in the kernel source, not measured. In an older build, whose
+  limit was 0, `systemd-coredump` stored no memory image of the web process but wrote a record to the journal, with
+  the environment, the memory map and the open files. On macOS `harden_process` sets the core limit only, to 0 (the
+  module table of `crates/platform/src/hardening.rs`), with no equivalent of the Linux `dumpable` switch. What
+  another process of the same user can read in the client process and in the helpers depends on the operating system
+  and was not measured.
+- **One crash with no known cause.** On 2026-12-23 a test build of the client ended on Linux with a segmentation
+  fault while a group of a test seed was typed: the process jumped to an address with no code. The same steps were
+  run 1 065 times after it, 838 of them past that point, and it did not come back. The cause is not known, and
+  neither is whether input from another person can lead to it. The process is not dumpable, so the crash wrote none
+  of its memory to the disk
+  ([ADR 0001 section 2.12](../adr/0001-seed-and-identity-derivation.md#212-process-hardening-why-rlimit_core--0-is-not-enough-on-linux-272-item-4)).
 - **Memory of rendered and typed secrets.** The copy wipes what it holds: the event body `wry` hands over, the
   parsed form data and each clone of it, and the edit batches are zeroizing buffers (`src/webview.rs`,
   `src/file_upload.rs`, `src/edits.rs`), and form text crosses as hex so the parser makes no scratch copy. The
@@ -1984,11 +2141,12 @@ What these rules do not protect against:
   Cut of a revealed secret field put nothing on the pasteboard (rule 28, measured); a drag is refused and a drop
   consumed (rule 28, built), not measured with real input.
 - **Name lookups and connections outside the policy.** DNS prefetch, preconnect and WebRTC were measured and are
-  closed on WKWebView by the copy (rule 2). The request filter is not built; WebKitGTK is not measured.
+  closed on WKWebView by the copy (rule 2). The request filter is not built. On WebKitGTK the paths of open decision
+  15 are closed.
 - **User defaults and environment variables read by AppKit, the system webview and WebKitGTK.** Whoever writes the
   stored defaults or a launcher's environment is a program of the user (threat model section 2.3). The defaults
   measured on macOS are pinned or have no effect (rules 26, 29, 36). The environment switches of WebKitGTK and
-  GTK that weaken the sandbox or open an inspector stop the start (rule 36); WebKitGTK is not measured.
+  GTK that rule 36 names stop the start. Open decision 20 has the run on WebKitGTK.
 - **WKWebView behaviour that no automated test covers.** Until a driver exists, the webview checks on macOS are
   manual steps.
 - **What the system webview writes to the system log by itself.** Measured on macOS at debug level during typing,
@@ -2002,8 +2160,16 @@ What these rules do not protect against:
 An entry that says "needs" is still open, and says what is needed to decide it. An entry that only says "decided" needs
 no decision; what it calls "not measured" is still to be measured. The numbers stay, because other texts cite them.
 
-1. **The exact content security policy.** Needs the same measurement on WebKitGTK (only WKWebView on macOS arm64
-   was measured), a review of the default policy of the copy, and the point at which `blob:` joins `img-src`.
+1. **The exact content security policy.** Measured on WKWebView (macOS arm64) and on WebKitGTK 2.54.4. In the
+   WebKitGTK run one page tried 29 kinds of request (images, styles, scripts, fonts, frames, `fetch`, sockets,
+   workers, beacons), all of which reached a listener on `127.0.0.1` from a plain window. Under the policy none did,
+   also with the navigation handler off; without the policy the handler alone let 20 through. Tried one by one, with
+   a plain window that sent each: `preconnect`, `preload`, `modulepreload`, `ping`, a form, a refresh of the page, a
+   change of address, the poster and the track of a video. None left the page. A press on a link did open a
+   connection and is now refused (rule 2). No result, because the plain window sent nothing either: `dns-prefetch`,
+   `prefetch`, the icon and manifest links, `window.open`, a form for a new window, WebRTC (this build of the library
+   has none), a `file:` image or frame, video and audio. Needs a review of the default policy of the copy, and the
+   point at which `blob:` joins `img-src`.
 2. **The runtime builds functions from text.** Decided and built: the copy makes the script the body of a function
    in the evaluated text, and no function constructor is used (`query_script` in `src/query.rs`, with a unit test);
    measured with `get_client_rect` under the policy.
@@ -2011,14 +2177,18 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
    carries `X-Content-Type-Options: nosniff` (rule 6). Whether the system webview honours that header on a custom
    protocol was not measured; the content type of each file comes from the closed list.
 4. **The non-persistent data store.** Decided and built in the copy (rule 25).
-5. **The list of changes of the copy.** ADR 0004 section 6, item 5 names three changes (code removed, navigation
-   denied by default, no socket for the edits) and the own-page check of the edit route. Every further change needs
-   its line there and in `PIGEON-PATCH.md` (each change of the copy has its line in `PIGEON-PATCH.md`). Decided:
-   the field `DesktopService::webview` is `pub(crate)` (no ban can name a field); `DesktopService::print`,
+5. **The list of changes of the copy.** ADR 0004 section 6, item 5 names six changes (code removed, navigation denied
+   by default, no socket for the edits, the web process in its sandbox on Linux, a press on a link refused, no raw
+   keys of the display on Linux) and the own-page check of the edit route. Every further change needs its line there
+   and in `PIGEON-PATCH.md` (each change of the copy has its line in `PIGEON-PATCH.md`). Decided: the field
+   `DesktopService::webview` is `pub(crate)` (no ban can name a field); `DesktopService::print`,
    `Config::with_disable_context_menu`, `Config::with_custom_head`, `Config::with_custom_index` and
-   `Config::with_data_directory` stay public and are banned in `apps/client/clippy.toml`. On Linux the webview
-   gives the message handler the address of the main frame, so the check on messages holds there only while the
-   page has no frame of another origin; needs a decision whether that is enough.
+   `Config::with_data_directory` stay public and are banned in `apps/client/clippy.toml`. On Linux the webview gives
+   the message handler the address of the main frame, so the check on messages holds there only while the page has no
+   frame of another origin. Measured on WebKitGTK 2.54.4: the policy alone and the navigation handler alone each kept
+   every such frame from sending a message; with both off, the messages came through as the page's own. A
+   `javascript:` frame has the origin of the page itself, and the policy alone stops it. Needs a decision whether two
+   refusals are enough.
 6. **Drag and drop, the file panel and the media-capture answer.** Decided and built (rule 8): the drag-and-drop
    callback of the configuration is off and banned in the client, and the copy's own callback consumes every drop
    before WebKit sees it (`consume_drop`); the page has no media devices. Not measured with real input: a file
@@ -2027,8 +2197,9 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
    `screens/first_run/forms.rs`, and for the shell `screens/shell/handlers.rs`, with the same reader; listener rule in
    `apps/client/tests/source_rules.rs`); the copy parses only form events itself and strips field values from every
    other event (rule 5); its page script sends no key but Escape, for the key listeners of the dialog and of the Escape
-   scope (rule 15). Measured on WKWebView: rules 15 and 28, except a drag of a selection and the Escape filter. Not
-   measured: WebKitGTK, and the Escape filter on either webview.
+   scope (rule 15). Measured on WKWebView: rules 15 and 28, except a drag of a selection and the Escape filter.
+   Measured on WebKitGTK 2.54.4: rule 15 with the Escape filter. Not measured: rule 28 on WebKitGTK, and the Escape
+   filter on WKWebView.
 8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, six keys, and the
    client writes only `language` and `node_addresses`, through `pigeon-platform`. The file is read once at start
    (`backend::start`, `apps/client/src/backend.rs`): a refused file or value stops the start, and the unlock budget,
@@ -2059,19 +2230,28 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
 15. **The request filter of ADR 0017 section 2.6.** That section asks desktop builds for a filter that cancels
     every request that is not the app's handler or `blob:`. The copy has the navigation handler only. Needs a
     decision how the filter is built. Measured on WKWebView: the policy alone does not hold the rule (rule 2); the
-    copy closes the paths found. WebKitGTK is not measured.
+    copy closes the paths found. Measured on WebKitGTK 2.54.4: the one path found was the press on a link, and the
+    copy closes it (entry 1 has the kinds of request, and those with no result).
 16. **Webview checks on macOS.** Decided: the list and the results are in
     [desktop-client-webview-checks.md](desktop-client-webview-checks.md).
-17. **Downloads.** Decided and built (rule 3); measured on WKWebView. WebKitGTK is not measured.
+17. **Downloads.** Decided and built (rule 3); measured on WKWebView and WebKitGTK.
 18. **The memory residue of the UI.** Decided: it is risk R3 of
     [ADR 0002 section 2.10](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks), for typed
     secrets, the shown seed and message text, in the client process and in the helper processes of the webview. What was
     measured is in section 5.1.
 19. **Window restoration on macOS.** Decided and built in the copy, measured on a bundled build (rule 26). The
     packaged app repeats the check (entry 21).
-20. **User defaults and library environment variables.** macOS measured and pinned (rule 36). The WebKitGTK and
-    GTK variables that change the sandbox or the inspector stop the start (rule 36; list from the WebKitGTK
-    sources). Needs the WebKitGTK run of open decision 1 to confirm no other variable does in a release build.
+20. **User defaults and library environment variables.** macOS measured and pinned (rule 36). On Linux the variables
+    that rule 36 lists stop the start. Measured with a release build on WebKitGTK 2.54.4, before they were on the
+    list: `AT_SPI_BUS_ADDRESS` sent the accessibility tree of the whole page to the bus it named;
+    `WEBKIT_INJECTED_BUNDLE_PATH` made the web process load a library from the folder it named;
+    `WEBKIT_ENABLE_DEBUG_PERMISSIONS_IN_SANDBOX` showed the web process two more folders of programs; and with
+    `SNAP`, `SNAP_NAME` and `SNAP_REVISION` all set, as in a program started from a snap package, the web process ran
+    with no sandbox although it was asked for. `WEBKIT_FORCE_SANDBOX=0` changes nothing, because the client sets it.
+    Options of the script engine (`JSC_...`) opened no port, and a module named by `GTK_MODULES` was not loaded.
+    `LD_PRELOAD` and its kind act before any code of the client, so no list reaches them. The stored setting
+    `enable-inspector-keybinding` of GTK, off by default, let a shortcut open the inspector of GTK; the copy refuses
+    it. A start with a screen reader running was not measured.
 21. **The packaged app.** Decided for the local bundle: its identifier is `io.github.haskou.pigeonswarm.dev`, its
     fields are those of rule 37, its signature is ad-hoc with the hardened runtime and no entitlement, and
     [`docs/dev.md`](../dev.md#macos-app), "macOS app", makes and checks it. It is a local build, not a release (ADR 0004

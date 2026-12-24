@@ -3,14 +3,15 @@
 
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, moved, node_form, refused, take_node};
 use crate::model::first_run::{
-    Effect, Event, ExistingEvent, FirstRun, LockNote, NodeEvent, NodeFor, NodeStep, Protect,
-    ProtectEvent, Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal, Restore, RestoreEvent,
-    SeedForm, SeedHistory, Session, Setup, Stage, Unlock, UnlockEvent, UnlockState, Welcome,
+    CameFrom, Effect, Event, Existing, ExistingEvent, FirstRun, LockNote, NodeEvent, NodeFor,
+    NodeStep, Protect, ProtectEvent, Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal, Restore,
+    RestoreEvent, SeedForm, SeedHistory, Session, Setup, Stage, Unlock, UnlockEvent, UnlockState,
+    Welcome,
 };
 use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address, saved_node};
 use crate::port::first_run::{
-    AccountNumber, FindFault, GroupPlaces, LeftBehind, Lookup, LowerTierChoice, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, SeedProblem, SessionFault, Tier,
+    AccountNumber, FindFault, GroupPlaces, LeftBehind, Lookup, LowerTierChoice, ProfileStart,
+    RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault, SeedProblem, SessionFault, Tier,
 };
 use crate::secret::PasswordVerdict;
 
@@ -85,9 +86,11 @@ fn answered() -> Vec<Restore> {
 
 #[test]
 fn restore_leads_to_the_node_then_the_password_then_the_seed_field() {
-    let mut flow = flow_with(Stage::ExistingAccount, Session::new());
+    let mut flow = flow_with(Stage::ExistingAccount(Existing::Choosing), Session::new());
     let effect = moved(&mut flow, Event::Existing(ExistingEvent::RestorePressed));
-    assert_eq!(effect, Effect::None);
+    assert_eq!(effect, Effect::CheckFolder);
+    let fresh = ExistingEvent::FolderChecked(ProfileStart::Fresh);
+    assert_eq!(moved(&mut flow, Event::Existing(fresh)), Effect::None);
     assert_eq!(
         flow.stage(),
         &Stage::Node(NodeStep {
@@ -130,7 +133,7 @@ fn back_leads_one_step_back_each_time_and_the_way_in_is_open_again() {
         })
     );
     moved(&mut flow, Event::Node(NodeEvent::BackPressed));
-    assert_eq!(flow.stage(), &Stage::ExistingAccount);
+    assert_eq!(flow.stage(), &Stage::ExistingAccount(Existing::Choosing));
     assert_eq!(flow.session().setup(), Setup::NewAccount);
 }
 
@@ -388,6 +391,9 @@ fn every_restore() -> Vec<Restore> {
         Restore::Restoring,
         Restore::OpeningSession,
         Restore::SessionFailed(SessionFault::Unclassified),
+        Restore::NewFolder {
+            from: CameFrom::ExistingAccount,
+        },
     ]);
     for left in [LeftBehind::Nothing, LeftBehind::Kept] {
         all.extend(faults().into_iter().map(|fault| failed(fault, left)));
@@ -510,6 +516,7 @@ fn a_failure_that_kept_the_profile_offers_only_to_finish_it() {
         };
         let mut flow = at(Restore::Restoring);
         moved(&mut flow, ended_with(fault, LeftBehind::Kept));
+        // The way to a new folder beside it has a test of its own.
         for press in [
             RestoreEvent::TypeAgainPressed,
             RestoreEvent::BackPressed,
@@ -675,6 +682,7 @@ fn nothing_is_pressed_while_the_restore_runs_or_the_account_opens() {
             RestoreEvent::FinishPressed,
             RestoreEvent::TypeAgainPressed,
             RestoreEvent::BackToStartPressed,
+            RestoreEvent::NewFolderPressed,
         ] {
             let mut flow = at(state.clone());
             assert_eq!(refused(&mut flow, event(press)), Refusal::Busy);

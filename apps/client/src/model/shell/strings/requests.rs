@@ -8,7 +8,9 @@
 
 use super::CLOSED;
 use crate::model::first_run::strings::Notice;
-use crate::port::chat::{AcceptFault, ListFault, NumberFault, RequestDeleteFault, RequestTrust};
+use crate::port::chat::{
+    AcceptFault, Accepted, ListFault, NumberFault, RequestDeleteFault, RequestTrust,
+};
 use crate::text::arguments::Counted;
 use crate::text::history::full;
 use crate::text::requests::{accept, compare, delete, list, request};
@@ -40,6 +42,31 @@ pub const fn intro(any_compared: bool) -> Key<NoArgs> {
         list::INTRO_COMPARED
     } else {
         list::INTRO
+    }
+}
+
+/// The first line after an accept: it says that the messages are in the chat
+/// only when at least one is there and none is missing that was never kept.
+#[must_use]
+pub const fn accepted(done: &Accepted) -> Key<NoArgs> {
+    if done.texts_in_chat() {
+        accept::ACCEPTED
+    } else {
+        accept::ACCEPTED_NO_TEXT
+    }
+}
+
+/// The note under the messages of a request, `many` of them or one. After a
+/// comparison that matched the sender is no unconfirmed one any more, and the
+/// note says what is still not checked.
+#[must_use]
+pub const fn texts_note(trust: RequestTrust, many: bool) -> Key<NoArgs> {
+    match trust {
+        RequestTrust::Compared => request::MESSAGE_NOT_CHECKED,
+        RequestTrust::NotCompared | RequestTrust::KeysChanged if many => {
+            request::MESSAGES_NOTE_MANY
+        }
+        RequestTrust::NotCompared | RequestTrust::KeysChanged => request::MESSAGE_NOTE,
     }
 }
 

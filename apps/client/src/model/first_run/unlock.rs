@@ -44,6 +44,9 @@
 //! - A restore that stopped half way is no fault and no account: it leads to
 //!   the screen that says so and to the steps that finish it
 //!   (`restore::attempt::stopped`).
+//! - "Restore from seed" starts nothing in this folder: it leads to the screen
+//!   that says how to restore in a new one (`restore::new_folder`), and "Back"
+//!   returns to the same state.
 //! - The account of a device that was removed asks for no node: it goes to the
 //!   app for reading only ([`UnlockState::OpenedToRead`]). An account whose
 //!   device state or whose notices cannot be read stays closed on this gate:
@@ -57,7 +60,8 @@ mod device_state;
 
 use super::notices::Notices;
 use super::{
-    Effect, Next, NodeStep, Refusal, Session, Stage, Step, finishing, restore, strings, welcome,
+    CameFrom, Effect, Next, NodeStep, Refusal, Session, Stage, Step, finishing, restore, strings,
+    welcome,
 };
 use crate::port::first_run::{
     AccountNode, AccountNumber, HeldAccount, MemorySize, OpenAppFault, SavedNode, Tier, Unfinished,
@@ -391,7 +395,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: UnlockEvent) -> Ste
     match stage {
         Stage::Unlock(unlock) => on(*unlock, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)
@@ -517,10 +521,10 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         UnlockEvent::OldStoreGoneConfirmed if unlock.asks_about_the_old_store() => {
             Ok(to(another_store(true)))
         }
-        // Not built yet: restore the account from its recovery seed.
-        UnlockEvent::RestorePressed if offers_restore(unlock.state) => {
-            Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED))
-        }
+        // The gate stands over a folder with account data.
+        UnlockEvent::RestorePressed if offers_restore(unlock.state) => Ok(
+            restore::new_folder::shown(CameFrom::Unlock(unlock.at(unlock.state)), session),
+        ),
         // Not built yet: link this device with another device of the account.
         UnlockEvent::LinkPressed if unlock.state == UnlockState::KeyLost => {
             Err(Refusal::NotBuilt(strings::LINK_DEVICE))
@@ -564,8 +568,9 @@ fn opened_session(session: &Session, number: AccountNumber, tier: Tier) -> Sessi
 }
 
 /// `true` when the state offers "Restore from seed": every state but the
-/// two that wait for the backend, the open question about the old key store
-/// and the ones after the account opened.
+/// ones that wait for the backend, the open question about the old key store,
+/// the ones after the account opened and the refusal of this operating system,
+/// where no folder helps.
 #[must_use]
 pub const fn offers_restore(state: UnlockState) -> bool {
     match state {
@@ -581,9 +586,9 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::KeyLost
         | UnlockState::Damaged
         | UnlockState::OpenElsewhere
-        | UnlockState::TargetRefused
         | UnlockState::Unclassified => true,
         UnlockState::AskingOldStoreGone
+        | UnlockState::TargetRefused
         | UnlockState::Unlocking
         | UnlockState::UnlockingAnyway
         | UnlockState::Improving

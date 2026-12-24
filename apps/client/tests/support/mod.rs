@@ -7,6 +7,7 @@ pub mod log;
 pub mod relay;
 pub mod switch;
 
+use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
@@ -23,6 +24,7 @@ use pigeon_client::port::first_run::{
     ProfileStart, ProtectRefusal, UsernameText,
 };
 use pigeon_client::secret::SecretText;
+use pigeon_client::start_folder::{self, StartFolder};
 use pigeon_test_support::login_keychain;
 
 /// The password of the profiles these tests make.
@@ -82,10 +84,33 @@ pub fn folder() -> tempfile::TempDir {
     }
 }
 
-/// Both backends for the profile folder `dir`.
-pub fn start(dir: &Path) -> Backends {
-    match backend::start(dir.to_path_buf()) {
-        Ok(backends) => backends,
+/// Both backends and the held folder they run on, as `main` keeps them. The
+/// backends are the first field, so they end before the lock is free.
+pub struct Running {
+    backends: Backends,
+    _folder: StartFolder,
+}
+
+impl Deref for Running {
+    type Target = Backends;
+
+    fn deref(&self) -> &Backends {
+        &self.backends
+    }
+}
+
+/// Both backends for the profile folder `dir`, judged and held as a start of
+/// the app does it.
+pub fn start(dir: &Path) -> Running {
+    let folder = match start_folder::open(dir) {
+        Ok(folder) => folder,
+        Err(refusal) => panic!("the start was refused: {refusal:?}"),
+    };
+    match backend::start(&folder) {
+        Ok(backends) => Running {
+            backends,
+            _folder: folder,
+        },
         Err(error) => panic!("the backends do not start: {error}"),
     }
 }
@@ -202,7 +227,7 @@ pub fn open_and_name(first_run: &SdkFirstRunBackend, display: &str, username: &s
 
 /// An account of `display` made, published and opened by the chat runtime
 /// on `node`: its folder, its backends and its username.
-pub fn opened(node: &str, display: &str) -> (tempfile::TempDir, Backends, String) {
+pub fn opened(node: &str, display: &str) -> (tempfile::TempDir, Running, String) {
     let (dir, backends, username, _) = opened_with_seed(node, display);
     (dir, backends, username)
 }
@@ -211,7 +236,7 @@ pub fn opened(node: &str, display: &str) -> (tempfile::TempDir, Backends, String
 pub fn opened_with_seed(
     node: &str,
     display: &str,
-) -> (tempfile::TempDir, Backends, String, SecretText) {
+) -> (tempfile::TempDir, Running, String, SecretText) {
     let dir = folder();
     let backends = start(dir.path());
     let username = fresh_username();
@@ -289,7 +314,7 @@ pub fn wait_for_requests(backends: &Backends, count: usize, wait: Duration) -> V
             assert!(!left.is_zero(), "not {count} requests in {wait:?}");
             let mut next = backends.chat.next_event();
             match block_on_for(next.as_mut(), left) {
-                Some(Some(ChatEvent::RequestsChanged)) => break,
+                Some(Some(ChatEvent::RequestsChanged { .. })) => break,
                 Some(Some(_)) => {}
                 Some(None) => panic!("the runtime ended while a request was awaited"),
                 None => panic!("not {count} requests in {wait:?}"),
@@ -314,9 +339,10 @@ pub fn wait_for_message(backends: &Backends, from: AccountKey, wait: Duration) {
                 | ChatEvent::Opened(_)
                 | ChatEvent::OwnNode { .. }
                 | ChatEvent::UsernameChanged
+                | ChatEvent::RemovalWaits(_)
                 | ChatEvent::Delivery { .. }
                 | ChatEvent::Received { .. }
-                | ChatEvent::RequestsChanged
+                | ChatEvent::RequestsChanged { .. }
                 | ChatEvent::ContactsChanged,
             )) => {}
             Some(Some(

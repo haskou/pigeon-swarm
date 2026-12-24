@@ -325,10 +325,6 @@ fn messages_from_unnamed_senders_are_shown_as_text_with_their_notice() {
         html.contains("<div class=\"message-body\"><p dir=\"auto\">first</p></div><div class=\"message-body\"><p dir=\"auto\">second</p><p dir=\"auto\">line</p></div>"),
         "{html}"
     );
-    assert!(
-        marked_parts(&html).contains(&say(strings::REQUEST_TEXTS.what)),
-        "{html}"
-    );
 }
 
 #[test]
@@ -352,9 +348,6 @@ fn every_marker_of_a_state_names_its_part() {
         let mut expected = BTreeSet::new();
         if shell.contacts.unreadable > 0 {
             expected.insert(say(strings::UNREADABLE_RESET.what));
-        }
-        if !shell.unnamed.is_empty() {
-            expected.insert(say(strings::REQUEST_TEXTS.what));
         }
         assert_eq!(marked_parts(&html), expected, "{name}");
     }

@@ -24,6 +24,7 @@ use crate::backend::chat::session::{ChatSession, Shared, key_of};
 use crate::backend::chat::username::Renewal;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{AccountKey, DeleteFault, Delivery};
+use crate::port::devices::RemovalWait;
 use crate::port::doubles::chat::row;
 use crate::port::username::OwnName;
 
@@ -79,6 +80,10 @@ impl Account for Idle {
         _roles: &NodeRoles,
     ) -> Result<(), HandleError> {
         Ok(())
+    }
+
+    async fn removal_waits(&self) -> Result<Vec<RemovalWait>, HandleError> {
+        Ok(Vec::new())
     }
 
     async fn renew_username(&self, _network: &NetworkId, _roles: &NodeRoles) -> Renewal {

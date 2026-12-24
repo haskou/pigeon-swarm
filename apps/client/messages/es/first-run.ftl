@@ -25,7 +25,6 @@ first-run-notice-seed-step-starts-again-text = Esa semilla se descarta. Recibir�
 ## Aún no está hecho
 
 first-run-not-built-link-device = Vincular con otro dispositivo
-first-run-not-built-restore-from-seed = Restaurar con tu semilla de recuperación
 first-run-not-built-stop-restore = Detener una restauración sin terminar
 first-run-not-built-node-discovery = Buscar nodos en tu red
 first-run-not-built-full-username = Mostrar tu nombre de usuario completo
@@ -455,6 +454,16 @@ first-run-restore-other-node-wait =
 first-run-restore-memory-text = Cierra algunas aplicaciones y vuelve a intentarlo.
 first-run-restore-key-store-text = La restauración no puede continuar en este dispositivo ahora mismo.
 first-run-restore-failed-text = No se sabe la causa. Inténtalo de nuevo.
+first-run-restore-folder-title = Restaurar en una carpeta de perfil nueva
+first-run-restore-folder-text = Pigeon Swarm no restaura encima de los datos de esta carpeta. Abre un terminal, copia en él esta línea y cambia la ruta. Después cierra Pigeon Swarm y ejecuta la línea:
+first-run-restore-folder-line-linux = pigeon-client --profile-dir '/ruta/completa/de/una/carpeta-nueva'
+first-run-restore-folder-line-macos = open -n -a "Pigeon Swarm" --args --profile-dir '/ruta/completa/de/una/carpeta-nueva'
+first-run-restore-folder-path = Escribe la ruta completa de tu carpeta nueva, que empieza por /, en lugar del ejemplo. Deja las comillas y no uses ' en la ruta. La carpeta que la contiene tiene que existir, y la nueva no puede estar dentro de esta.
+first-run-restore-folder-then = Allí elige «Ya tengo una cuenta». A partir de entonces, esa línea abre la cuenta de la carpeta nueva.
+first-run-restore-folder-double-click-macos = Un doble clic no la abre: abre la carpeta predeterminada de la aplicación o trae al frente la ventana que ya está abierta.
+first-run-restore-folder-double-click-linux = Si abres la aplicación sin esa línea, no se abre esa cuenta: se abre la carpeta predeterminada de la aplicación.
+first-run-restore-folder-nothing = Si no se abre nada, comprueba que la ruta esté completa.
+first-run-restore-folder-keep = Conserva esta carpeta. La semilla no recupera los mensajes ni los contactos que solo están aquí. Hasta que quites este dispositivo de tu cuenta, seguirá formando parte de ella.
 
 ## Caracteres hablados y etiquetas de grupo
 

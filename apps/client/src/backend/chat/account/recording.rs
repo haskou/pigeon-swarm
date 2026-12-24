@@ -23,6 +23,7 @@ use crate::backend::chat::retry::{Outbox, Page, Resent};
 use crate::backend::chat::session::key_of;
 use crate::backend::chat::username::Renewal;
 use crate::port::chat::AccountKey;
+use crate::port::devices::RemovalWait;
 use crate::port::username::OwnName;
 
 /// The inbox the double opens.
@@ -82,6 +83,10 @@ struct State {
     reads: RefCell<VecDeque<Result<InboxOutcome, HandleError>>>,
     /// How long a rotation round takes.
     rotation_work: Cell<Duration>,
+    /// Why the removal of a device is not finished.
+    removal_waits: RefCell<Vec<RemovalWait>>,
+    /// The next read of why the removal of a device waits fails, once.
+    removal_silent: Cell<bool>,
     /// The answers of the next calls for the username, and what each leaves; a
     /// call after the last one has nothing to send.
     renewals: RefCell<VecDeque<(Renewal, Leaves)>>,
@@ -144,6 +149,16 @@ impl Recording {
     /// waits for the call that runs.
     pub(in crate::backend::chat) async fn ask(&self) {
         let _turn = self.0.owner.lock().await;
+    }
+
+    /// From now on the removal of a device waits for `waits`.
+    pub(in crate::backend::chat) fn removal_waits_for(&self, waits: Vec<RemovalWait>) {
+        *self.0.removal_waits.borrow_mut() = waits;
+    }
+
+    /// The next read of why the removal of a device waits fails.
+    pub(in crate::backend::chat) fn removal_cannot_be_read_once(&self) {
+        self.0.removal_silent.set(true);
     }
 
     /// Every rotation round takes `work` from now on.
@@ -304,6 +319,14 @@ impl Account for Recording {
         self.record(Call::Rotations);
         tokio::time::sleep(self.0.rotation_work.get()).await;
         Ok(())
+    }
+
+    fn removal_waits(&self) -> impl Future<Output = Result<Vec<RemovalWait>, HandleError>> {
+        std::future::ready(if self.0.removal_silent.take() {
+            Err(HandleError::Busy)
+        } else {
+            Ok(self.0.removal_waits.borrow().clone())
+        })
     }
 
     fn renew_username(

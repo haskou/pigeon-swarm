@@ -53,7 +53,7 @@ fn shown_id(stage: &Stage) -> Result<Option<&NodeId>, Refusal> {
         Stage::Node(step) => Ok(step.form.id_to_compare()),
         Stage::Finishing(step) => Ok(retry_form(step).and_then(NodeForm::id_to_compare)),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)
         | Stage::SeedShown(_)

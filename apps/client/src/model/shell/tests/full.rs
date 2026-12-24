@@ -4,12 +4,13 @@
 
 use super::conversation::{chatting, conversation, holding, listed};
 use super::moved;
+use super::requests::{accepted, accepting, answered, chosen, marta, nobody, pane};
 use crate::model::shell::{
     Composer, ComposerPhase, Full, MessageKey, Origin, PortAnswer, SendTicket, Shell, ShellEffect,
     ShellEvent, UserEvent,
 };
-use crate::port::chat::{Direction, MessageText, SendFault, SendOutcome};
-use crate::port::doubles::chat::{key, line, sent_at, slice};
+use crate::port::chat::{AcceptFault, Direction, MessageText, SendFault, SendOutcome};
+use crate::port::doubles::chat::{key, line, request_list, sent_at, slice};
 use crate::text::cut::LINES_PER_PIECE;
 
 /// `text` as a message.
@@ -277,4 +278,16 @@ fn room_made_lifts_the_notices_and_forgets_nothing_of_any_chat() {
     // For every chat, and for one chat only: the notice is all that goes.
     assert_eq!(both_full.clone().with_room_made(None), ready);
     assert_eq!(both_full.with_room_made(Some(key(2))), ada_full);
+}
+
+#[test]
+fn room_made_from_the_page_of_a_request_stays_on_it() {
+    let (mut shell, op) = accepting();
+    moved(&mut shell, accepted(op, 11, Err(AcceptFault::HistoryFull)));
+    let list = request_list(vec![marta(), nobody()]);
+    answered(&mut shell, Ok(list));
+    assert_eq!(pane(&shell).full_notice(), Some(Full::Accept));
+    let shell = shell.with_room_made(None);
+    assert_eq!(pane(&shell).full_notice(), None);
+    assert_eq!(chosen(&shell).line, marta());
 }

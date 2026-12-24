@@ -46,6 +46,7 @@ mod username;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use pigeon_sdk::Handle;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -58,11 +59,11 @@ use crate::port::chat::{
     ChatEvent, ChatPage, ContactPage, ContactsCursor, ContactsPort, DeleteFault, FindFault, Found,
     HistoryFault, HistoryPort, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me,
     MessageText, NumberFault, PasteFault, PastedCard, PortFuture, RequestDeleteFault, RequestKey,
-    RequestList, RequestsPort, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome,
-    SessionPort, StartFault, StartReport, StoredPort, StoredRequests, TalkPort, Told, Trust,
-    TypedNumber,
+    RequestList, RequestTexts, RequestsPort, RowKey, SafetyNumber, SearchText, SendFault,
+    SendOutcome, SessionPort, ShownFault, StartFault, StartReport, StoredPort, StoredRequests,
+    StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
 };
-use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -265,7 +266,7 @@ impl SessionPort for SdkChatBackend {
         self.ask(ChatCommand::OwnCard, Err(CardFault::Closed))
     }
 
-    fn own_devices(&self) -> PortFuture<Result<Vec<DeviceRow>, DevicesFault>> {
+    fn own_devices(&self) -> PortFuture<Result<OwnDevices, DevicesFault>> {
         self.ask(ChatCommand::OwnDevices, Err(DevicesFault::Closed))
     }
 
@@ -486,6 +487,27 @@ impl RequestsPort for SdkChatBackend {
             Err(RequestDeleteFault::Closed),
         )
     }
+
+    fn request_texts(&self, request: RequestKey) -> PortFuture<Result<RequestTexts, TextsFault>> {
+        self.ask(
+            |reply| ChatCommand::Requests(RequestsCommand::Texts(request, reply)),
+            Err(TextsFault::Closed),
+        )
+    }
+
+    fn refuses_strangers(&self) -> PortFuture<Result<bool, StrangersFault>> {
+        self.ask(
+            |reply| ChatCommand::Requests(RequestsCommand::RefusesStrangers(reply)),
+            Err(StrangersFault::Closed),
+        )
+    }
+
+    fn set_refuse_strangers(&self, on: bool) -> PortFuture<Result<(), StrangersFault>> {
+        self.ask(
+            |reply| ChatCommand::Requests(RequestsCommand::SetRefuseStrangers(on, reply)),
+            Err(StrangersFault::Closed),
+        )
+    }
 }
 
 impl TalkPort for SdkChatBackend {
@@ -516,6 +538,17 @@ impl TalkPort for SdkChatBackend {
             |reply| ChatCommand::Delivery(account, rows, reply),
             Vec::new(),
         )
+    }
+
+    fn mark_shown(&self, account: AccountKey, row: RowKey) -> PortFuture<Result<(), ShownFault>> {
+        self.ask(
+            |reply| ChatCommand::MarkShown(account, row, reply),
+            Err(ShownFault::Unclassified),
+        )
+    }
+
+    fn pause(&self, time: Duration) -> PortFuture<()> {
+        Box::pin(async move { tokio::time::sleep(time).await })
     }
 }
 

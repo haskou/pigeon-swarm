@@ -7,7 +7,7 @@
 use super::conversation::{chatting, conversation, listed};
 use super::{moved, refused};
 use crate::model::shell::{
-    ComposerPhase, MessageKey, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell,
+    ComposerPhase, Main, MessageKey, Origin, Pending, PortAnswer, Refusal, SendTicket, Shell,
     ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{Delivery, Direction, Line, MessageText, SendFault, SendOutcome, Trust};
@@ -342,6 +342,49 @@ fn a_failed_row_of_a_paused_contact_is_not_sent_again() {
         shown(&shell),
         [("hola".to_owned(), Some(SendFault::Paused))]
     );
+}
+
+/// `shell` with the trust `trust` in the contact 1.
+fn trusted(mut shell: Shell, trust: Trust) -> Shell {
+    for row in &mut shell.contacts.rows {
+        if row.account == key(1) {
+            row.trust = trust;
+        }
+    }
+    shell
+}
+
+#[test]
+fn a_first_send_refused_for_changed_keys_leads_to_the_comparison_and_then_goes_on() {
+    let mut shell = trusted(with_ada(), Trust::KeysChangedNotVerified);
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    // The contact is not verified and nothing was refused yet: a warning.
+    assert!(!shell.refused_for_keys(&shell.contacts.rows[0]));
+    moved(&mut shell, answer("hola", ticket, Err(SendFault::Paused)));
+    let mut shell = trusted(shell, Trust::KeysChangedNotVerified);
+    let retry = || ShellEvent::User(UserEvent::RetryPendingPressed(ticket));
+    assert_eq!(refused(&mut shell, submit("otra")), Refusal::Paused);
+    assert_eq!(refused(&mut shell, retry()), Refusal::Paused);
+    let mut compared = shell.clone();
+    moved(&mut compared, ShellEvent::User(UserEvent::ComparePressed));
+    assert!(matches!(compared.main, Main::Contact(_)));
+    // The number was compared: the same message goes out.
+    let mut shell = trusted(shell, Trust::Verified);
+    let effect = moved(&mut shell, retry());
+    assert!(matches!(effect, ShellEffect::Send { .. }), "{effect:?}");
+}
+
+#[test]
+fn a_send_refused_for_another_reason_pauses_no_contact_with_changed_keys() {
+    let mut shell = trusted(with_ada(), Trust::KeysChangedNotVerified);
+    let ticket = ticket_of(&moved(&mut shell, submit("hola")));
+    moved(
+        &mut shell,
+        answer("hola", ticket, Err(SendFault::Unreachable)),
+    );
+    let mut shell = trusted(shell, Trust::KeysChangedNotVerified);
+    let effect = moved(&mut shell, submit("otra"));
+    assert!(matches!(effect, ShellEffect::Send { .. }), "{effect:?}");
 }
 
 #[test]

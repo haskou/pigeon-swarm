@@ -178,6 +178,10 @@ pub const fn inert(open: bool) -> Option<&'static str> {
 /// `takes_back`: the screen has no button that opens its question, so the scope
 /// takes the focus back when the question closes: it asks for the focus only
 /// while it is active.
+///
+/// A scope that is first drawn while a dialog is open does not ask for the
+/// focus until it was active once: the dialog asks for it, and an Escape before
+/// that must not land behind it.
 #[component]
 pub fn EscapeScope(
     active: bool,
@@ -185,11 +189,16 @@ pub fn EscapeScope(
     on_escape: Callback<()>,
     children: Element,
 ) -> Element {
+    let mut was_active = use_hook(|| CopyValue::new(active));
+    if active && !*was_active.peek() {
+        was_active.set(true);
+    }
+    let asks = active || (!takes_back && *was_active.peek());
     rsx! {
         div {
             class: "escape-scope",
             tabindex: "-1",
-            autofocus: active || !takes_back,
+            autofocus: asks,
             onkeydown: move |event: KeyboardEvent| {
                 if active && event.key() == Key::Escape {
                     on_escape.call(());

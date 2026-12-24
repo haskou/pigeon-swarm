@@ -17,10 +17,10 @@ use crate::model::shell::{
 };
 use crate::port::chat::{
     AddFault, Added, CardFault, CardText, ChatBackend, ContactName, FindFault, PasteFault,
-    PastedCard, SearchText, Trust, TypedNumber,
+    PastedCard, RequestLine, RequestTrust, SearchText, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatDouble, ChatScript, added, card_found, found, key, number,
+    ChatCall, ChatDouble, ChatScript, added, card_found, found, key, number, request, request_list,
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::card_column::{CARD_TEXT, CopyKeys};
@@ -447,7 +447,7 @@ fn every_refused_card_has_its_own_words() {
 }
 
 #[test]
-fn every_refused_add_has_its_own_words_and_add_stays_offered() {
+fn every_refused_add_has_its_own_words_and_add_stays_offered_while_it_can_work() {
     for fault in [
         AddFault::RecordsDidNotCheck,
         AddFault::OwnAccount,
@@ -458,6 +458,7 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
         AddFault::DeviceRemoved,
         AddFault::Store,
         AddFault::RequestUnreadable,
+        AddFault::KeysChanged,
         AddFault::HistoryFull,
         AddFault::Closed,
         AddFault::Unclassified,
@@ -476,7 +477,12 @@ fn every_refused_add_has_its_own_words_and_add_stays_offered() {
             html.contains(&escaped(&say(notice.text))),
             "{fault:?}: {html}"
         );
-        assert!(html.contains(">Add this contact</button>"), "{fault:?}");
+        // The same add of a person whose keys changed would be refused again.
+        assert_eq!(
+            html.contains(">Add this contact</button>"),
+            fault != AddFault::KeysChanged,
+            "{fault:?}"
+        );
     }
 }
 
@@ -923,4 +929,48 @@ fn scan_a_code_is_the_small_button_of_the_design() {
         html[start..at].contains("class=\"button neutral small\""),
         "{html}"
     );
+}
+
+#[test]
+fn an_add_refused_for_changed_keys_leads_to_the_comparison_when_a_request_waits() {
+    let step = AddStep::Refused(AddFault::KeysChanged);
+    let by_name = || AddPhase::Chosen {
+        typed: typed("ana"),
+        found: vec![found(7, "ana")],
+        chosen: found(7, "ana"),
+        step,
+    };
+    let by_card = || AddPhase::CardRead {
+        card: card_found(7),
+        step,
+    };
+    let compare = ShellControl::Compare.form().expect("a fixed form");
+    for (way, phase) in [(Way::Username, by_name()), (Way::Card, by_card())] {
+        let waits = RequestLine {
+            trust: RequestTrust::KeysChanged,
+            ..request(7, Some("Zorro"), 1000)
+        };
+        let mut shell = flow(way, phase);
+        shell.requests.list = Some(request_list(vec![waits]));
+        let mut run = Run::at(shell.clone());
+        let html = run.html();
+        let there = escaped(&say(text_strings::KEYS_COMPARE.text));
+        let not_here = escaped(&say(text_strings::add_fault(AddFault::KeysChanged).text));
+        assert!(html.contains(&escaped(&say(text::ADD_UNCLASSIFIED_TITLE))));
+        assert!(html.contains(&there) && !html.contains(&not_here), "{html}");
+        assert!(run.page.shows_id(compare), "{html}");
+        assert!(run.press(ShellControl::Compare));
+        let html = run.html();
+        assert!(html.contains("request-panel"), "{html}");
+        assert!(run.page.shows_id(FieldForm::Number.form()), "{html}");
+        // With no request of this person, or before the list was read, there is
+        // no button that leads nowhere, and the text says what else to do.
+        for list in [Some(request_list(vec![])), None] {
+            shell.requests.list = list;
+            let run = Run::at(shell.clone());
+            assert!(!run.page.shows_id(compare));
+            let html = run.html();
+            assert!(html.contains(&not_here) && !html.contains(&there), "{html}");
+        }
+    }
 }

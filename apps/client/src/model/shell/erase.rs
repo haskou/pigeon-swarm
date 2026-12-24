@@ -3,11 +3,13 @@
 //! confirmation, the call, and what shows after it.
 //!
 //! Nothing is deleted before the confirmation, and the confirmation keeps the
-//! name and the account number it opened with ([`Subject`]). The deletion removes the history of that chat from this device only:
-//! the contact stays, and its other person keeps their own copy. After it the
-//! conversation of that chat opens, empty, with the text that was typed for it
-//! still in its box; a deletion asked from the details stays on the details,
-//! which say that it was done until the next press.
+//! name and the account number it opened with ([`Subject`]). The deletion removes
+//! the history of that chat from this device only: the contact stays, and its
+//! other person keeps their own copy. After it the conversation of that chat
+//! opens, empty, with the text that was typed for it still in its box; a
+//! deletion asked from the details stays on the details, which say that it was
+//! done until the next press, and one asked from the message requests stays on
+//! the request that waits for the room.
 
 use super::conversation::Forget;
 use super::{Main, Op, Refusal, Shell, ShellEffect, Step, Subject};
@@ -183,8 +185,9 @@ pub(super) fn deleted(
 
 /// This shell after the history of `with` is gone: what it kept of that chat
 /// is dropped, the notices of a full history are lifted, and the chat shows,
-/// read again, unless its details are open: they say that it was done. The
-/// contact stays: it keeps a row when its chat leaves the list.
+/// read again, unless its details are open: they say that it was done. The page
+/// of the message requests stays too: the request there can be accepted now.
+/// The contact stays: it keeps a row when its chat leaves the list.
 fn emptied(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
     let mut next = shell.clone().with_room_made(None);
     next.erase = None;
@@ -202,6 +205,9 @@ fn emptied(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
         && details.account == with
     {
         details.erased = true;
+        return (next, ShellEffect::None);
+    }
+    if matches!(next.main, Main::Requests(_)) {
         return (next, ShellEffect::None);
     }
     next.opening(with)

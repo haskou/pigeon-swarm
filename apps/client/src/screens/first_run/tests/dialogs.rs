@@ -95,7 +95,7 @@ fn has_the_escape_scope(stage: &Stage) -> bool {
         | Stage::SeedShown(SeedShown::CancelAsked { .. })
         | Stage::Mismatch(MismatchStep::CancelAsked)
         | Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::Finishing(_)
@@ -285,7 +285,7 @@ const fn has_the_scope_under_the_question(stage: &Stage) -> bool {
         | Stage::SeedShown(SeedShown::Shown { .. })
         | Stage::Mismatch(MismatchStep::Shown)
         | Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Names(_)
         | Stage::Ready(_)

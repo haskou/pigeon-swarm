@@ -218,7 +218,7 @@ fn page_rows_of(text: &str) -> usize {
 #[test]
 fn the_page_size_of_the_settings_file_is_the_page_size_of_the_history_calls() {
     assert_eq!(page_rows_of("history_page_size = 20"), 20);
-    assert_eq!(page_rows_of("history_page_size = 100"), 100);
+    assert_eq!(page_rows_of("history_page_size = 99"), 99);
     let default = Settings::defaults(&LIMITS).history_page_size();
     assert_eq!(u32::try_from(page_rows_of("")), Ok(default));
 }

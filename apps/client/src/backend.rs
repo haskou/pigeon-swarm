@@ -42,9 +42,9 @@ pub mod settings;
 mod standing;
 mod worker;
 
-use std::path::PathBuf;
-
 pub use sdk_first_run::BackendStartError;
+
+use crate::start_folder::StartFolder;
 
 /// The two backends of the window, and what goes with them.
 pub struct Backends {
@@ -60,16 +60,19 @@ pub struct Backends {
     pub pasteboard: public_copy::SystemPasteboard,
 }
 
-/// Starts both backends for the profile in `profile_dir`, a folder that
-/// [`crate::profile_dir::prepare`] made and judged. The settings file of the
-/// folder is read once, here, and its values reach the library calls and the
-/// start language; the only write is the language, when the person chooses
-/// one ([`language::SettingsLanguage`]), and no folder is made.
+/// Starts both backends for the profile in `folder`. Only
+/// [`crate::start_folder::open`] makes that value, so the folder is judged and
+/// its `client.lock` is held when this call begins; the caller keeps the value
+/// for as long as the backends run. The settings file of the folder is read
+/// once, here, and its values reach the library calls and the start language;
+/// the only write is the language, when the person chooses one
+/// ([`language::SettingsLanguage`]), and no folder is made.
 ///
 /// # Errors
 /// [`BackendStartError`] when the settings file is refused or breaks a rule,
 /// or when a runtime or a thread cannot start.
-pub fn start(profile_dir: PathBuf) -> Result<Backends, BackendStartError> {
+pub fn start(folder: &StartFolder) -> Result<Backends, BackendStartError> {
+    let profile_dir = folder.path().to_owned();
     let (settings, library) = sdk_first_run::read_settings(&profile_dir)?;
     let language = language::SettingsLanguage::new(profile_dir.clone(), &settings);
     let (chat, inbox) = chat::start(library, pasted_seed::for_this_system())?;

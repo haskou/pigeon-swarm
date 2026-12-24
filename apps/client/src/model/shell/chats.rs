@@ -81,6 +81,14 @@ impl Chats {
             .find(|row| row.contact.account == account)
             .map(|row| &row.last)
     }
+
+    /// The number of new messages read for the chat with `account`.
+    pub(super) fn unread(&self, account: AccountKey) -> u64 {
+        self.rows
+            .iter()
+            .find(|row| row.contact.account == account)
+            .map_or(0, |row| row.unread)
+    }
 }
 
 /// One row of the side column.
@@ -90,6 +98,11 @@ pub struct ColumnRow {
     pub contact: ContactLine,
     /// The newest message of the chat; `None` for a contact with no message.
     pub last: Option<LastMessage>,
+    /// The number of new messages to draw; 0 draws nothing.
+    pub unread: u64,
+    /// A message of the contact found no room in the history, and the chat was
+    /// not opened since.
+    pub unsaved: bool,
 }
 
 /// What the side column shows.
@@ -122,6 +135,8 @@ impl Shell {
             .map(|row| ColumnRow {
                 contact: row.contact.clone(),
                 last: Some(row.last.clone()),
+                unsaved: self.unsaved.on_row(row.contact.account),
+                unread: self.unread(row.contact.account),
             })
             .collect();
         let whole = self.chats.more.is_none();
@@ -129,6 +144,8 @@ impl Shell {
             rows.extend(self.with_no_chat().map(|contact| ColumnRow {
                 contact: contact.clone(),
                 last: None,
+                unread: 0,
+                unsaved: self.unsaved.on_row(contact.account),
             }));
         }
         Column {
@@ -274,6 +291,7 @@ pub(super) fn loaded(shell: &Shell, answer: Result<ChatPage, ListFault>) -> Shel
             next.chats.rows = page.rows;
             next.chats.more = page.more;
             next.chats.fault = None;
+            next.marks.settled();
             next.after_a_read(shell)
         }
         Err(fault) => {

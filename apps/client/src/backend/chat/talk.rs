@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The calls of the chat port that talk: a page of the history and a send,
-//! and the calls the retries make on the library.
+//! The calls of the chat port that talk: a page of the history, up to where a
+//! chat was shown, a send, and the calls the retries make on the library.
 //!
 //! Every contact is written to at the target the library makes of it at that
 //! call (`target_of_contact`): the library knows which nodes lead to the
@@ -45,12 +45,14 @@ use super::super::connector;
 use super::account::Account;
 use super::calls::{Contact, roles_of};
 use super::delivery::states_of;
-use super::mapping::{InboxError, history_fault, inbox_error, outgoing_fault, send_fault};
+use super::mapping::{
+    InboxError, history_fault, inbox_error, outgoing_fault, send_fault, shown_fault,
+};
 use super::retry::{Outbox, Page, Resent};
 use super::session::SharedState;
 use crate::port::chat::{
     AccountKey, Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
-    MessageText, RowKey, SendFault, SendOutcome,
+    MessageText, RowKey, SendFault, SendOutcome, ShownFault,
 };
 
 /// The page size of the history: the one of the settings file, checked by the
@@ -101,7 +103,7 @@ pub(super) async fn page(
     };
     let size = page_size(shared);
     let cursor = older.map(|place| HistoryCursor::new(place.value()));
-    let mut slice = read_page(&handle, &account, cursor, size).await?;
+    let mut slice = read_page(shared, &handle, &account, cursor, size).await?;
     tell_states(shared, &handle, key, &mut slice).await;
     Ok(slice)
 }
@@ -121,7 +123,7 @@ pub(super) async fn follow_newest(
         .as_ref()
         .and_then(|session| session.accounts.get(&key).copied())?;
     let one = HistoryPageSize::new(1).ok()?;
-    let mut slice = read_page(handle, &account, None, one).await.ok()?;
+    let mut slice = read_page(shared, handle, &account, None, one).await.ok()?;
     tell_states(shared, handle, key, &mut slice).await;
     let told = slice.lines.last()?.delivery?;
     Some(told.state)
@@ -152,17 +154,18 @@ async fn tell_states(
 /// The page of `account` that ends before `cursor`. A history that became
 /// shorter than the cursor is read from its newest page, marked reset.
 async fn read_page(
+    shared: &SharedState,
     handle: &Handle,
     account: &AccountId,
     cursor: Option<HistoryCursor>,
     size: HistoryPageSize,
 ) -> Result<HistorySlice, HistoryFault> {
     match handle.history_page(account, cursor, size).await {
-        Ok(page) => Ok(slice_of(page, false)),
+        Ok(page) => Ok(slice_of(shared, page, false)),
         Err(HandleError::HistoryCursorOutOfRange) => handle
             .history_page(account, None, size)
             .await
-            .map(|page| slice_of(page, true))
+            .map(|page| slice_of(shared, page, true))
             .map_err(|error| history_fault(&error)),
         Err(error) => Err(history_fault(&error)),
     }
@@ -176,8 +179,17 @@ const fn key_of_row(id: HistoryRowId) -> RowKey {
 /// The lines of `page`, oldest first, each at its place, with no delivery
 /// state yet. A row whose text is not UTF-8 (the envelope rule of the library
 /// makes that impossible) keeps its place and shows nothing.
-fn slice_of(page: HistoryPage, reset: bool) -> HistorySlice {
+///
+/// The session keeps where the library says each message is, for
+/// [`mark_shown`]: only a place of the library can name one.
+fn slice_of(shared: &SharedState, page: HistoryPage, reset: bool) -> HistorySlice {
     let (messages, next) = page.into_parts();
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        let named = messages
+            .iter()
+            .map(|message| (key_of_row(message.id()), message.place()));
+        session.places.extend(named);
+    }
     let places = places(next.map(HistoryCursor::value), messages.len());
     let lines = messages
         .into_iter()
@@ -203,6 +215,26 @@ fn slice_of(page: HistoryPage, reset: bool) -> HistorySlice {
         })
         .collect();
     HistorySlice { lines, reset }
+}
+
+/// The port call `mark_shown`. The library writes the place to the profile; no
+/// node is asked.
+pub(super) async fn mark_shown(
+    shared: &SharedState,
+    key: AccountKey,
+    row: RowKey,
+) -> Result<(), ShownFault> {
+    let (handle, account, place) = {
+        let state = shared.borrow();
+        let session = state.session.as_ref().ok_or(ShownFault::Unclassified)?;
+        let account = session.accounts.get(&key).ok_or(ShownFault::Unclassified)?;
+        let place = session.places.get(&row).ok_or(ShownFault::UnknownMessage)?;
+        (session.handle.clone(), *account, *place)
+    };
+    handle
+        .mark_conversation_read(&account, place)
+        .await
+        .map_err(|error| shown_fault(&error))
 }
 
 /// What a send needs, copied out of the session.
@@ -312,7 +344,7 @@ async fn send_held(
     let warned = report.identity_changed();
     // The message is stored: a read that fails from here on never turns it
     // into one not sent. The shell reads the page again when it is missing.
-    let mut slice = read_page(&talk.handle, &talk.account, None, size)
+    let mut slice = read_page(shared, &talk.handle, &talk.account, None, size)
         .await
         .unwrap_or_default();
     tell_states(shared, &talk.handle, key, &mut slice).await;

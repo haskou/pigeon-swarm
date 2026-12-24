@@ -15,6 +15,7 @@ mod devices;
 mod dialog;
 mod end;
 mod erase;
+mod fresh;
 mod full;
 mod keep;
 mod language;
@@ -28,17 +29,22 @@ mod pending;
 mod profile;
 mod qr;
 mod removal;
+mod request_texts;
 mod requests;
 mod security;
+mod shown;
+mod spoken;
 mod stored;
+mod strangers;
 mod texts;
 mod time;
+mod unsaved;
 mod username;
 mod verify;
 
 use super::{Op, Outcome, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent};
 use crate::port::chat::{ChatPage, ContactPage, StartReport};
-use crate::port::doubles::chat::{contact, me};
+use crate::port::doubles::chat::{contact, me, request_texts};
 
 /// What the account opens with: the own person and one contact.
 fn report() -> StartReport {
@@ -96,4 +102,27 @@ fn refused(shell: &mut Shell, event: ShellEvent) -> Refusal {
     };
     assert_eq!(shell, &before);
     refusal
+}
+
+/// Answers every read of a setting and of the messages of a request that runs
+/// or is due: strangers are not refused, and each request holds one message.
+#[track_caller]
+fn read_due(shell: &mut Shell) {
+    loop {
+        let texts = shell.requests_pane().and_then(|pane| pane.reading);
+        let answer = if let Some(op) = shell.strangers.running {
+            PortAnswer::StrangersRead {
+                op,
+                answer: Ok(false),
+            }
+        } else if let Some((op, _)) = texts {
+            PortAnswer::RequestTextsLoaded {
+                op,
+                answer: Ok(request_texts(&[(1000, "Hi")])),
+            }
+        } else {
+            return;
+        };
+        moved(shell, port(answer));
+    }
 }

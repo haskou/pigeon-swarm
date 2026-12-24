@@ -5,21 +5,25 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use dioxus_desktop::SandboxUnavailable;
 use pigeon_platform::data_dir::DataDirError;
 use pigeon_platform::default_dir::DefaultDirError;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_platform::key_files::SettingsFileError;
 use pigeon_platform::target_gate::TargetRefused;
 
-use super::{ClientLockBroken, RefusalForm, RefusalNotice, StartRefusal, form};
+use super::{
+    ClientLockBroken, RefusalForm, RefusalNotice, SandboxNotAsked, StartRefusal, form,
+    sandbox_words,
+};
 use crate::args::ArgsError;
 use crate::backend::BackendStartError;
 use crate::backend::settings::{LibraryRefusal, LibrarySettings, LoadError};
 use crate::model::settings::{Limits, Range, Settings};
 use crate::profile_dir::ProfileDirError;
 use crate::startup::StartupError;
-use crate::test_probes::user;
-use crate::text::{StartError, UserText};
+use crate::test_probes::{catalogue, user};
+use crate::text::{Language, StartError, Texts, UserText};
 
 const FOLDER: &str = "/home/ada/profile";
 
@@ -70,6 +74,62 @@ fn a_log_filter_that_is_already_set_opens_no_window() {
 #[test]
 fn an_allocator_that_does_not_wipe_opens_no_window() {
     assert_no_window(&StartRefusal::Allocator(failed()));
+}
+
+#[test]
+fn a_webview_without_its_sandbox_opens_no_window() {
+    let refusal = StartRefusal::WebviewSandbox(SandboxNotAsked(failed()));
+    assert_no_window(&refusal);
+    assert_eq!(
+        chain_text(refusal.error()),
+        "the client could not start itself again with the sandbox of its webview: planted system text"
+    );
+}
+
+#[test]
+fn a_system_that_cannot_run_the_sandbox_gets_a_message_with_no_webview() {
+    let refusal = StartRefusal::NoSandbox(SandboxUnavailable);
+    assert_eq!(form(&refusal), RefusalForm::PlainWindow);
+    assert_eq!(
+        chain_text(refusal.error()),
+        "the sandbox of the webview cannot run on this system: bubblewrap (bwrap) could not make \
+         a user namespace, or bwrap or xdg-dbus-proxy is missing; refusing to start without it"
+    );
+}
+
+#[test]
+fn the_message_about_the_sandbox_is_whole_in_both_languages() {
+    let words =
+        |language| sandbox_words(&Texts::new(catalogue().0, language)).map(|m| m.to_string());
+    assert_eq!(
+        words(Language::ENGLISH),
+        [
+            "Pigeon Swarm",
+            "Pigeon Swarm cannot start on this computer. The part that draws its window runs only in a sandbox, which limits what that part can reach. This system does not allow the sandbox, or a program it needs is missing. No account was opened and nothing was changed. Ask the person who manages this computer to install bubblewrap and xdg-dbus-proxy, and to allow bubblewrap to make user namespaces.",
+            "Close",
+        ]
+    );
+    assert_eq!(
+        words(Language::SPANISH),
+        [
+            "Pigeon Swarm",
+            "Pigeon Swarm no puede iniciarse en este equipo. La parte que dibuja su ventana solo funciona dentro de un entorno aislado (sandbox), que limita a qué puede acceder esa parte. Este sistema no permite ese entorno, o falta un programa que necesita. No se abrió ninguna cuenta y no se cambió nada. Pide a la persona que administra este equipo que instale bubblewrap y xdg-dbus-proxy, y que permita a bubblewrap crear user namespaces (espacios de nombres de usuario).",
+            "Cerrar",
+        ]
+    );
+}
+
+#[test]
+fn the_look_at_the_sandbox_comes_after_the_words_and_before_the_folder() {
+    let main = include_str!("../main.rs");
+    let at = |call: &str| {
+        assert_eq!(main.matches(call).count(), 1, "{call}");
+        main.find(call).unwrap()
+    };
+    let look = at("= dioxus_desktop::check_webkit_sandbox() {");
+    assert!(at("= dioxus_desktop::prepare_webkit_environment() {") < look);
+    assert!(at("match pigeon_client::text::load() {") < look);
+    assert!(look < at("match start_folder::choose(args.profile_dir, default_profile_dir)"));
 }
 
 #[test]

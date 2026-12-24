@@ -11,7 +11,6 @@ use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{LinkState, StartFault};
 use crate::text::arguments::Counted;
 use crate::text::profile::not_built as profile_not_built;
-use crate::text::requests::not_built as requests_not_built;
 use crate::text::shell::{add as add_text, home, link, name, not_built, notice};
 use crate::text::{Key, Named, NoArgs};
 
@@ -168,12 +167,6 @@ pub const UNREADABLE_RESET: NotBuilt = NotBuilt {
     what: not_built::UNREADABLE_RESET,
 };
 
-/// The messages a request came with: the account library keeps none of them
-/// for the client yet, so the page cannot say whether there were any.
-pub const REQUEST_TEXTS: NotBuilt = NotBuilt {
-    what: requests_not_built::TEXTS,
-};
-
 /// "Scan a code".
 pub const SCAN: NotBuilt = NotBuilt {
     what: not_built::SCAN,
@@ -227,7 +220,7 @@ pub const RECEIVED_PICTURE: NotBuilt = NotBuilt {
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 15] = [
+pub const NOT_BUILT: [NotBuilt; 14] = [
     chat::DELIVERED,
     SCAN,
     KEYS_DEVICES,
@@ -235,7 +228,6 @@ pub const NOT_BUILT: [NotBuilt; 15] = [
     SETTINGS_PAGES,
     PREVIEWS,
     UNREADABLE_RESET,
-    REQUEST_TEXTS,
     NODES_FILE,
     NODES_ADMIN,
     NODES_CLOSED,

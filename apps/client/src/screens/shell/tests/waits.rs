@@ -282,6 +282,7 @@ fn spoken_texts(language: Language) -> Vec<Vec<String>> {
     [
         &[chat::CUT_SPOKEN_MORE][..],
         &[chat::CUT_SPOKEN_ALL],
+        &[chat::SPOKEN_NEW],
         &[add::ADDING],
         &[alias_text::SAVING],
         &[ends::SENDING_TITLE, ends::SENDING_TEXT],

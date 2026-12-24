@@ -10,7 +10,9 @@ use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactPage, ContactsCursor, Delivery, Direction, ListFault,
     MessageText, RequestList, StartReport, Trust,
 };
-use crate::port::doubles::chat::{chat_row, contact, key, line, row, sent_at, slice, told};
+use crate::port::doubles::chat::{
+    chat_row, contact, key, line, own_devices, row, sent_at, slice, told,
+};
 use crate::port::space::ClearFault;
 
 /// The names of the people of the tests, by the byte of their key.
@@ -436,7 +438,7 @@ fn an_erased_history_leaves_the_contact_in_the_list_with_no_message() {
     // The calls of the opened chat end before the chats are read.
     let mut effect = moved(&mut shell, empty());
     if let ShellEffect::LoadDevices { op } = effect {
-        let answer = Ok(Vec::new());
+        let answer = Ok(own_devices(Vec::new()));
         effect = moved(&mut shell, port(PortAnswer::DevicesLoaded { op, answer }));
     }
     assert_eq!(effect, READ_ALL);

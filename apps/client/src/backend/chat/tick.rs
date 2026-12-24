@@ -3,7 +3,8 @@
 //! of one never delays the other.
 //!
 //! - [`rotations`]: the rotation rounds that are due (rule 35), scheduled by
-//!   deadline: the time a round takes does not move the next one.
+//!   deadline: the time a round takes does not move the next one. After each
+//!   round the UI is told why the removal of a device is not finished.
 //! - [`retries`]: a new confirm of one contact whose senders could not be
 //!   confirmed yet, in turn ([`NewTries`]), what waits for one contact sent
 //!   again, and the state of every own message that can still change read again.
@@ -29,6 +30,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior};
 use super::account::Account;
 use super::calls::{NewTries, confirm_senders};
 use super::delivery::follow_rows;
+use super::devices::tell_waits;
 use super::retry::resend_waiting;
 use super::session::SharedState;
 use super::username;
@@ -63,6 +65,7 @@ pub(super) async fn rotations<A: Account>(
         }
         // A round that fails leaves its state for the next tick.
         let _ = account.run_due_rotations(&network, &roles).await;
+        tell_waits(&shared, &account).await;
     }
 }
 

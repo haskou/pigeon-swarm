@@ -8,7 +8,7 @@ from flows import body
 from kit import F, IC, LINE, SP, T
 from msgreq_copy import DELETE_WAITING, MESSAGE_STATES
 from new_messages import TODAY, alice, me, stream
-from screens import ALICE, btn, day, desktop, mac_composer, mac_header, modal, rows_of, scrim, state_row, with_first_row
+from screens import ALICE, btn, day, desktop, mac_composer, mac_header, modal, rows_of, scrim, state_row, with_first_rows
 
 ENGLISH, SPANISH = 0, 1
 TEXTS = {**DELETE_WAITING, **MESSAGE_STATES}
@@ -32,7 +32,7 @@ def frames(lang=ENGLISH):
 
     def page(name, *own, row, overlay=None):
         chat = stream(day(TODAY[lang]), alice("17:40", "Are we still on for six?"), me("17:50", "Yes, six is good", under(w("shell-chat-sent"), "check")), me("17:55", *own))
-        return with_first_row(desktop(name, [mac_header(), LINE(), chat, mac_composer()], 0, mac=True, chats="all", overlay=overlay), row)
+        return with_first_rows(desktop(name, [mac_header(), LINE(), chat, mac_composer()], 0, mac=True, chats="all", overlay=overlay), row)
 
     waiting = lambda: state_row("Alice Martin", ALICE, w("shell-chats-waiting"), "clock", preview=TEXT, time="17:55", open=True)
     deleted = lambda: state_row("Alice Martin", ALICE, w("shell-chats-deleted"), time="17:55", open=True)

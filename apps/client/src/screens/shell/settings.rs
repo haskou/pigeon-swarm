@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The settings pages: the privacy page with its message history card, the
-//! language page, the Nodes page (`nodes`), the Account page (`account`) with
+//! The settings pages: the privacy page with the card of the message requests
+//! (`strangers`) and its message history card, the language page, the Nodes page (`nodes`), the Account page (`account`) with
 //! the page of the own username over it (`username`), the Devices page
 //! (`devices`), and the Security and recovery page (`security`), which draws its
 //! own title.
@@ -23,6 +23,7 @@ use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellContro
 use super::nodes::{NodesView, UseNewDialog, form_open};
 use super::profile::form_open as profile_form_open;
 use super::security::SecurityView;
+use super::strangers::StrangersCard;
 use super::username::{UsernameDialog, UsernameView};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -39,7 +40,7 @@ use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
 use crate::model::shell::{
     Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, PasswordPage, ProfilePage, Read,
-    Save, SecurityPage, UsernamePage,
+    Save, SecurityPage, Strangers, UsernamePage,
 };
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::pasted_seed::PastedCopy;
@@ -68,8 +69,8 @@ const LIMITS: Limits = Limits {
     max: KEEP_MAX as u64,
 };
 
-/// What the pages of the settings that are not the privacy page show, besides
-/// the state of the settings itself.
+/// What the pages of the settings show, besides the state of the settings
+/// itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pages {
     /// The Nodes page.
@@ -91,6 +92,8 @@ pub struct Pages {
     pub profile: ProfilePage,
     /// The page of the own username, over the Account page.
     pub username_page: UsernamePage,
+    /// The setting that refuses strangers, for the privacy page.
+    pub strangers: Strangers,
     /// The protection of this device, for the Devices page and the Security and
     /// recovery page.
     pub tier: Option<Tier>,
@@ -112,6 +115,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         username,
         profile,
         username_page,
+        strangers,
         tier,
         pasted_copy,
     } = pages;
@@ -171,6 +175,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                         SecurityView { page: security, password, tier, number, copy: pasted_copy }
                     },
                     Page::Privacy => rsx! {
+                        StrangersCard { strangers }
                         Card { settings }
                     },
                     Page::Language => rsx! {

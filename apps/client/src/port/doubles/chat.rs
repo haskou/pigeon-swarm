@@ -19,14 +19,16 @@ mod session;
 mod stored;
 mod talk;
 
-pub(crate) use requests::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS};
+pub(crate) use requests::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS, STRANGERS_FAULTS, TEXTS_FAULTS};
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::port::chat::{
-    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestTrust,
+    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestText,
+    RequestTexts, RequestTrust, StrangersFault, TextsFault,
 };
 use crate::port::chat::{
     AccountHex, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText, ChatEvent,
@@ -37,9 +39,11 @@ use crate::port::chat::{
 };
 use crate::port::chat::{
     Delivery, Direction, HistoryFault, HistoryPosition, HistorySlice, Line, MessageText, Route,
-    RowKey, SendFault, SendOutcome, Told,
+    RowKey, SendFault, SendOutcome, ShownFault, Told,
 };
-use crate::port::devices::{DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault};
+use crate::port::devices::{
+    DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault, OwnDevices,
+};
 use crate::port::first_run::{AccountNumber, NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -107,6 +111,7 @@ pub(crate) fn chat_row(
                 Direction::Received => None,
             },
         },
+        unread: 0,
     }
 }
 
@@ -133,6 +138,21 @@ pub(crate) const fn request_list(rows: Vec<RequestLine>) -> RequestList {
     RequestList {
         rows,
         unreadable: 0,
+    }
+}
+
+/// What this device kept of a request: `texts`, each with when it arrived in
+/// milliseconds after 1970, and none missing.
+pub(crate) fn request_texts(texts: &[(u64, &str)]) -> RequestTexts {
+    RequestTexts {
+        texts: texts
+            .iter()
+            .map(|(time_ms, text)| RequestText {
+                time_ms: *time_ms,
+                text: MessageText::new((*text).to_owned()),
+            })
+            .collect(),
+        not_kept: false,
     }
 }
 
@@ -297,6 +317,14 @@ pub(crate) fn device(digit: u8, state: DeviceState, this_device: bool) -> Device
     }
 }
 
+/// The devices `rows`, while no removal of a device waits.
+pub(crate) const fn own_devices(rows: Vec<DeviceRow>) -> OwnDevices {
+    OwnDevices {
+        rows,
+        waits: Vec::new(),
+    }
+}
+
 /// A published profile with no picture, named `name`, with the bio `bio`.
 pub(crate) fn profile(name: &str, bio: &str) -> ProfileView {
     ProfileView {
@@ -328,6 +356,9 @@ pub(crate) enum Waits {
     /// `change_password`: a change that is still running, until
     /// [`ChatDouble::end_the_change`].
     Change,
+    /// `mark_shown`: a mark that waits behind another call of the account
+    /// library, until [`ChatDouble::end_the_mark`].
+    Shown,
 }
 
 /// What a [`ChatDouble`] answers.
@@ -365,6 +396,8 @@ pub(crate) struct ChatScript {
     pub(crate) send: Result<SendOutcome, SendFault>,
     /// The answer of `delivery`.
     pub(crate) delivery: Vec<(RowKey, Told)>,
+    /// The answer of `mark_shown`.
+    pub(crate) shown: Result<(), ShownFault>,
     /// The answer of `delete_history`.
     pub(crate) delete: Result<(), ClearFault>,
     /// The answer of `delete_contact`.
@@ -377,6 +410,13 @@ pub(crate) struct ChatScript {
     pub(crate) delete_request: Result<(), RequestDeleteFault>,
     /// The answer of `delete_all_requests`.
     pub(crate) delete_requests: Result<usize, RequestDeleteFault>,
+    /// The answer of `request_texts` for each account; an account with none
+    /// has a request with no message.
+    pub(crate) request_texts: HashMap<AccountKey, Result<RequestTexts, TextsFault>>,
+    /// The answer of `refuses_strangers`. A set that works changes it.
+    pub(crate) refuses_strangers: Result<bool, StrangersFault>,
+    /// The answer of `set_refuse_strangers`.
+    pub(crate) set_refuse_strangers: Result<(), StrangersFault>,
     /// The answer of `set_alias`.
     pub(crate) alias: Result<(), AliasFault>,
     /// The answer of `clear_alias`.
@@ -386,7 +426,7 @@ pub(crate) struct ChatScript {
     /// The answer of `set_keep`.
     pub(crate) keep: Result<(), KeepFault>,
     /// The answer of `own_devices`.
-    pub(crate) devices: Result<Vec<DeviceRow>, DevicesFault>,
+    pub(crate) devices: Result<OwnDevices, DevicesFault>,
     /// The answer of `kept_node`.
     pub(crate) kept_node: Result<Option<SavedNode>, NodeRefusal>,
     /// The answer of `keep_node`.
@@ -436,12 +476,16 @@ impl ChatScript {
             page: Ok(HistorySlice::default()),
             send: Ok(sent_at(0, "hola")),
             delivery: Vec::new(),
+            shown: Ok(()),
             delete: Ok(()),
             delete_contact: Ok(()),
             requests: Ok(RequestList::default()),
             accept: Ok(Accepted::default()),
             delete_request: Ok(()),
             delete_requests: Ok(0),
+            request_texts: HashMap::new(),
+            refuses_strangers: Ok(false),
+            set_refuse_strangers: Ok(()),
             alias: Ok(()),
             unalias: Ok(()),
             space: Ok(Space {
@@ -449,7 +493,7 @@ impl ChatScript {
                 keep: None,
             }),
             keep: Ok(()),
-            devices: Ok(vec![device(1, DeviceState::Active, true)]),
+            devices: Ok(own_devices(vec![device(1, DeviceState::Active, true)])),
             kept_node: Ok(None),
             keep_node: Ok(()),
             own_profile: Ok(Some(profile("Sam Rivera", "Coffee, long walks."))),
@@ -500,6 +544,10 @@ pub(crate) enum ChatCall {
     Send(AccountKey, MessageText),
     /// `delivery`, with the account and the messages.
     Delivery(AccountKey, Vec<RowKey>),
+    /// `mark_shown`, with the account and the message.
+    MarkShown(AccountKey, RowKey),
+    /// `pause`, with the time.
+    Pause(Duration),
     /// `delete_history`, with the account.
     DeleteHistory(AccountKey),
     /// `delete_contact`, with the account.
@@ -512,6 +560,12 @@ pub(crate) enum ChatCall {
     DeleteRequest(RequestKey),
     /// `delete_all_requests`.
     DeleteAllRequests,
+    /// `request_texts`, with the request.
+    RequestTexts(RequestKey),
+    /// `refuses_strangers`.
+    RefusesStrangers,
+    /// `set_refuse_strangers`, with the setting.
+    SetRefuseStrangers(bool),
     /// `set_alias`, with the account and the name.
     SetAlias(AccountKey, LocalNameText),
     /// `clear_alias`, with the account.
@@ -582,9 +636,23 @@ pub(crate) struct ChatDouble {
     entries: RefCell<Vec<ChangeEntry>>,
     /// The answer of a `change_password` that waits.
     changed: Later<Result<PasswordChanged, ChangeFault>>,
+    /// The answer of a `mark_shown` that waits.
+    marked: Later<Result<(), ShownFault>>,
+    /// The end of a `pause`.
+    paused: Later<()>,
 }
 
 impl ChatDouble {
+    /// The mark that waits ([`Waits::Shown`]) answers `answer` now.
+    pub(crate) fn end_the_mark(&self, answer: Result<(), ShownFault>) {
+        self.marked.give(answer);
+    }
+
+    /// The time of the `pause` that runs is over: none ends by itself.
+    pub(crate) fn end_the_pause(&self) {
+        self.paused.give(());
+    }
+
     /// The account whose `lock` waits ([`Waits::Lock`]) is closed now.
     pub(crate) fn end_the_lock(&self) {
         self.locked.give(());
@@ -631,6 +699,8 @@ impl ChatDouble {
             checked: Later::default(),
             entries: RefCell::new(Vec::new()),
             changed: Later::default(),
+            marked: Later::default(),
+            paused: Later::default(),
         }
     }
 
@@ -650,6 +720,20 @@ impl ChatDouble {
     /// How many messages the chat with `account` holds: none without a bound.
     pub(crate) fn held(&self, account: AccountKey) -> usize {
         self.kept.as_ref().map_or(0, |kept| kept.held(account))
+    }
+
+    /// The event of the message `text`, just received from `account`: stored in
+    /// its chat, or not when a double with a bound has no room for it.
+    pub(crate) fn receives(&self, account: AccountKey, text: &str) -> ChatEvent {
+        let stored = self.kept.as_ref().map(|kept| kept.receive(account, text));
+        match stored {
+            Some(Err(why)) => ChatEvent::ReceivedNotSaved {
+                from: account,
+                why,
+                text: MessageText::new(text.to_owned()),
+            },
+            Some(Ok(())) | None => ChatEvent::Received { from: account },
+        }
     }
 
     /// Changes the script.

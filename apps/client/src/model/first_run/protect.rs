@@ -219,7 +219,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: ProtectEvent) -> St
         Stage::Protect(Protect::Editing(form)) => on_editing(*form, session, event),
         Stage::Protect(Protect::Checking) => on_checking(session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::SeedGate(_)
         | Stage::SeedShown(_)

@@ -71,12 +71,14 @@ fn the_android_entry_point_is_the_only_item_of_its_file() {
 
 #[test]
 fn no_file_reads_the_environment_but_the_listed_platform_checks() {
-    // Windows: where WebView2 keeps its data. Linux: whether the session is Wayland. macOS:
-    // whether the allocator of the system already wipes freed blocks (`malloc_scribble.rs`;
-    // only the exact value lets the start go on, any other starts the process again with it).
+    // Windows: where WebView2 keeps its data. macOS: whether the
+    // allocator of the system already wipes freed blocks (`malloc_scribble.rs`; only the exact
+    // value lets the start go on, any other starts the process again with it). Linux: whether
+    // the sandbox was asked for, and whether the session is Wayland (`webkit_env.rs`).
     let allowed = [
-        "app.rs: && std::env::var(\"XDG_SESSION_TYPE\").unwrap_or_default() == \"wayland\"",
         "malloc_scribble.rs: if needs_restart(std::env::var_os(SWITCH.0).as_deref()) {",
+        "webkit_env.rs: let sandbox = std::env::var_os(SANDBOX.0);",
+        "webkit_env.rs: let missing = missing(|name| std::env::var_os(name), device);",
         "webview.rs: let local_app_data = std::env::var(\"LOCALAPPDATA\").ok()?;",
     ];
     let mut reads = Vec::new();

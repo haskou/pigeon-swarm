@@ -164,6 +164,8 @@ pub mod add {
         ADD_HISTORY_TITLE = "shell-add-history-title";
         ADD_HISTORY_TEXT = "shell-add-history-text";
         ADD_UNCLASSIFIED_TITLE = "shell-add-unclassified-title";
+        ADD_KEYS_COMPARE_TEXT = "shell-add-keys-compare-text";
+        ADD_KEYS_TEXT = "shell-add-keys-text";
         ADD_ADDRESS_TEXT = "shell-add-address-text";
         YOUR_CARD = "shell-add-your-card";
         CARD_LOADING = "shell-add-card-loading";
@@ -192,6 +194,12 @@ pub mod chat {
         CUT_MORE = "shell-chat-cut-more";
         CUT_SPOKEN_MORE = "shell-chat-cut-spoken-more";
         CUT_SPOKEN_ALL = "shell-chat-cut-spoken-all";
+        SPOKEN_NEW = "shell-chat-spoken-new";
+        NEW_COUNT(Counted) = "shell-chats-new-count";
+        NEW_MANY = "shell-chats-new-many";
+        NEW_CAP = "shell-chats-new-cap";
+        NEW_LINE(Counted) = "shell-chat-new-line";
+        NEWEST = "shell-chat-newest";
         PRIVATE = "shell-chat-private";
         SEND = "shell-chat-send";
         PLACEHOLDER = "shell-chat-placeholder";
@@ -482,6 +490,10 @@ pub mod devices {
         REMOVE_HERE = "shell-devices-remove-here";
         REMOVE = "shell-devices-remove";
         LINK = "shell-devices-link";
+        REMOVAL_NO_ANSWER = "shell-devices-removal-no-answer";
+        REMOVAL_REFUSED = "shell-devices-removal-refused";
+        REMOVAL_MESSAGES = "shell-devices-removal-messages";
+        REMOVAL_LOCAL = "shell-devices-removal-local";
         NOT_READ_TITLE = "shell-devices-not-read-title";
         STORE_TEXT = "shell-devices-store-text";
     }

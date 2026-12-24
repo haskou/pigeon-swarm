@@ -4,12 +4,16 @@
 //!
 //! Who is a stranger, how many requests are kept and what an accept moves are
 //! rules of the account library. The client shows the list and hands back the
-//! key of a row. A request carries no message text here, and no value of this
-//! module prints a name or an account number.
+//! key of a row. No value of this module prints a name, an account number or
+//! the text of a message.
+//!
+//! The texts of a request are read on their own, for one request at a time.
+//! Whether this device refuses the first messages of strangers is a setting of
+//! the account library too: what the client shows is what the library answers.
 
 use std::fmt;
 
-use super::{AccountKey, ContactName, ListFault, PortFuture, Trust};
+use super::{AccountKey, ContactName, ListFault, MessageText, PortFuture, Trust};
 use crate::port::first_run::AccountNumber;
 
 /// How far the person checked the keys of the sender of a request.
@@ -106,6 +110,51 @@ pub struct RequestList {
     pub unreadable: usize,
 }
 
+/// One message that came with a request. Untrusted when shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestText {
+    /// When it arrived on this device, in milliseconds since 1970, UTC. Not
+    /// when it was written: nobody says that here.
+    pub time_ms: u64,
+    /// The text.
+    pub text: MessageText,
+}
+
+/// The messages that this device kept of a request.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RequestTexts {
+    /// The messages, oldest first.
+    pub texts: Vec<RequestText>,
+    /// More messages came with the request and this device did not keep them.
+    /// How many is not known.
+    pub not_kept: bool,
+}
+
+/// Why the messages of a request were not read. Nothing changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextsFault {
+    /// There is no such request.
+    Gone,
+    /// What this device kept of the request cannot be read.
+    Unreadable,
+    /// The account is closed, or the runtime ended.
+    Closed,
+    /// Anything else.
+    Unclassified,
+}
+
+/// Why the setting that refuses strangers was not read, or not set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrangersFault {
+    /// The stored value cannot be read. The account library refuses strangers
+    /// until it is set again.
+    Damaged,
+    /// The account is closed, or the runtime ended.
+    Closed,
+    /// Anything else.
+    Unclassified,
+}
+
 /// What an accept came to, once the account is a contact. The messages of the
 /// request are in its chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,6 +165,19 @@ pub struct Accepted {
     /// How many messages of the request were deleted, because the person has
     /// since removed the device that sent them.
     pub removed: usize,
+    /// How many messages the request held right before the accept.
+    pub texts: usize,
+    /// Some messages of the request were never kept on this device.
+    pub not_kept: bool,
+}
+
+impl Accepted {
+    /// Whether a message of the request is in the chat now and none is missing
+    /// that was never kept.
+    #[must_use]
+    pub const fn texts_in_chat(&self) -> bool {
+        self.texts > self.removed && !self.not_kept
+    }
 }
 
 /// Why a request was not accepted. Nothing changed, except for
@@ -170,6 +232,20 @@ pub enum RequestDeleteFault {
 pub trait RequestsPort {
     /// The whole list of requests, read from the store. No node is asked.
     fn requests(&self) -> PortFuture<Result<RequestList, ListFault>>;
+
+    /// The messages that this device kept of `request`, oldest first, in one
+    /// read of the store. No node is asked. The store knows a request by its
+    /// account: once a newer one took the place of `request`, these are the
+    /// messages of the newer one, until the list is read again.
+    fn request_texts(&self, request: RequestKey) -> PortFuture<Result<RequestTexts, TextsFault>>;
+
+    /// Whether this device refuses the first messages of strangers. While the
+    /// value cannot be read the account library refuses them.
+    fn refuses_strangers(&self) -> PortFuture<Result<bool, StrangersFault>>;
+
+    /// Sets whether this device refuses the first messages of strangers. What
+    /// it is set to then is what [`Self::refuses_strangers`] says.
+    fn set_refuse_strangers(&self, on: bool) -> PortFuture<Result<(), StrangersFault>>;
 
     /// Accepts `request`: its account becomes a contact and can write to the
     /// person. An account whose keys are marked as changed is refused,

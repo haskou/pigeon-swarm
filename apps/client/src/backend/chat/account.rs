@@ -18,6 +18,8 @@ use pigeon_sdk::{
 use super::own_node::{self, NotItself};
 use super::session::LastRenewal;
 use super::username::{self, Renewal, renew_if_due};
+use crate::backend::mapping::removal_wait;
+use crate::port::devices::RemovalWait;
 use crate::port::username::OwnName;
 
 /// The calls the runtime makes on its account from the open to the quit.
@@ -38,6 +40,10 @@ pub(super) trait Account: Clone + 'static {
         network: &NetworkId,
         roles: &NodeRoles,
     ) -> impl Future<Output = Result<(), HandleError>>;
+
+    /// Why the removal of a device is not finished, one for each mailbox that
+    /// waits. No node is asked.
+    fn removal_waits(&self) -> impl Future<Output = Result<Vec<RemovalWait>, HandleError>>;
 
     /// Renews the own username in `network` when that is due.
     fn renew_username(
@@ -101,6 +107,14 @@ impl Account for Handle {
         Self::run_due_rotations(self, network, roles)
             .await
             .map(|_report| ())
+    }
+
+    async fn removal_waits(&self) -> Result<Vec<RemovalWait>, HandleError> {
+        let waiting = self.rotation_status().await?;
+        Ok(waiting
+            .iter()
+            .map(|rotation| removal_wait(rotation.cause()))
+            .collect())
     }
 
     fn renew_username(

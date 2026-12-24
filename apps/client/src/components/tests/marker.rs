@@ -11,7 +11,7 @@ use crate::text::first_run::not_built;
 
 fn inline() -> String {
     render(|| {
-        rsx! { TodoMarker { what: not_built::RESTORE_FROM_SEED } }
+        rsx! { TodoMarker { what: not_built::LINK_DEVICE } }
     })
 }
 
@@ -43,11 +43,11 @@ fn an_inline_marker_is_a_tab_stop_named_after_the_part() {
     let html = inline();
     assert!(html.contains("tabindex=\"0\""), "{html}");
     assert!(
-        html.contains("aria-label=\"Not built yet: Restoring with your recovery seed\""),
+        html.contains("aria-label=\"Not built yet: Linking with another device\""),
         "{html}"
     );
     assert!(
-        html.contains("title=\"Restoring with your recovery seed\""),
+        html.contains("title=\"Linking with another device\""),
         "{html}"
     );
 }

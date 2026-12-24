@@ -13,7 +13,7 @@ use super::{
 };
 use crate::model::first_run::strings::{self, restore as notices};
 use crate::model::first_run::{
-    NodeFor, ReadyPhase, Restore, SeedForm, Session, Setup, Stage, Unlock, Welcome,
+    Existing, NodeFor, ReadyPhase, Restore, SeedForm, Session, Setup, Stage, Unlock, Welcome,
 };
 use crate::port::doubles::{Call, Script, account_number, saved_node};
 use crate::port::first_run::{
@@ -222,7 +222,8 @@ fn only_the_question_to_the_node_is_read_aloud() {
             | Restore::Restoring
             | Restore::Failed { .. }
             | Restore::OpeningSession
-            | Restore::SessionFailed(_) => "",
+            | Restore::SessionFailed(_)
+            | Restore::NewFolder { .. } => "",
         };
         assert_eq!(region(&draw(stage.clone())), expected, "{name}");
     }
@@ -432,13 +433,13 @@ fn no_text_of_the_restore_says_that_the_clipboard_was_cleared() {
 // ---- one test per control ----------------------------------------------------------
 
 #[test]
-fn restore_with_your_recovery_seed_leads_to_the_node_and_asks_the_backend_nothing() {
-    let mut run = Run::at(Stage::ExistingAccount, Session::new());
+fn restore_with_your_recovery_seed_looks_at_the_folder_and_leads_to_the_node() {
+    let mut run = Run::at(Stage::ExistingAccount(Existing::Choosing), Session::new());
     assert!(run.press(Control::ExistingRestore));
     assert_eq!(run.stage(), node_for(NodeFor::Restore));
-    assert_eq!(run.backend.calls(), []);
+    assert_eq!(run.backend.calls(), [Call::ProfileStart]);
     assert!(run.press(Control::NodeBack));
-    assert_eq!(run.stage(), Stage::ExistingAccount);
+    assert_eq!(run.stage(), Stage::ExistingAccount(Existing::Choosing));
     assert_eq!(run.session(), Session::new());
 }
 
@@ -753,7 +754,14 @@ fn a_failure_that_kept_something_says_what_to_keep_and_offers_to_finish_it() {
             !endless,
             "{html}"
         );
-        assert_eq!(run.shown(), [Control::RestoreFinish]);
+        if endless {
+            assert_eq!(
+                run.shown(),
+                [Control::RestoreFinish, Control::RestoreNewFolder]
+            );
+        } else {
+            assert_eq!(run.shown(), [Control::RestoreFinish]);
+        }
     }
 }
 
@@ -982,7 +990,10 @@ fn restored_says_what_is_not_on_this_device_and_what_stays() {
 #[test]
 fn each_state_of_the_restore_itself_gives_the_focus_to_its_title() {
     for (name, stage, _) in attempt_states() {
-        if !matches!(stage, Stage::Restore(_)) {
+        // "Back" has it where a new folder is needed.
+        if !matches!(stage, Stage::Restore(_))
+            || matches!(stage, Stage::Restore(Restore::NewFolder { .. }))
+        {
             continue;
         }
         let html = draw(stage);

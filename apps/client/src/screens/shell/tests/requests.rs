@@ -6,29 +6,38 @@ use pigeon_platform::utc_offset::UtcOffset;
 
 use super::stream::region;
 use super::variants::{ACCEPT_FAULTS, LIST_FAULTS, NUMBER_FAULTS, REQUEST_DELETE_FAULTS};
-use super::{Run, held, notice_said, open_with_two, said_clock, say, sheet};
-use crate::model::shell::strings::requests as strings;
-use crate::model::shell::strings::{REQUEST_TEXTS, UNNAMED};
+use super::{NOW_MS, Run, held, notice_said, open_with_two, said_clock, said_day, say, sheet};
+use crate::model::shell::requests::First;
+use crate::model::shell::strings::UNNAMED;
+use crate::model::shell::strings::{history, requests as strings};
 use crate::model::shell::{
-    AddPhase, AddStep, Check, LocalLine, Main, Number, Op, Outcome, PortAnswer, RequestAsk, Said,
-    Shell, ShellEvent, UserEvent, Way,
+    AddPhase, AddStep, Check, Full, LocalLine, Main, Number, Op, Outcome, PortAnswer, RequestAsk,
+    Said, Setting, Shell, ShellEvent, Strangers, Texts, UserEvent, Way,
 };
 use crate::port::chat::{
     AcceptFault, Accepted, ChatEvent, ContactPage, ListFault, MessageText, NumberFault,
-    RequestDeleteFault, RequestLine, RequestList, RequestTrust, Trust, TypedNumber,
+    RequestDeleteFault, RequestLine, RequestList, RequestTexts, RequestTrust, StrangersFault,
+    TextsFault, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
-    ChatCall, ChatScript, account_number, card_found, contact, key, number, request, request_list,
+    ChatCall, ChatScript, TEXTS_FAULTS, account_number, card_found, contact, key, number, request,
+    request_list, request_texts,
 };
 use crate::port::first_run::Tier;
-use crate::screens::shell::handlers::{FieldForm, ShellControl, request_form};
+use crate::screens::shell::handlers::{FieldForm, ShellControl, StrangersPress, request_form};
 use crate::test_probes::{
-    assert_only_user_colours, assert_stranger_name_shows_text, assert_takes_nothing_from_outside,
-    classes_of, declarations, english, escaped, has_rule_for, marked_parts, rule_body,
+    assert_line_shows_text, assert_only_user_colours, assert_slot_shows_text,
+    assert_stranger_name_shows_text, assert_takes_nothing_from_outside, classes_of, declarations,
+    english, escaped, has_rule_for, rule_body,
 };
 use crate::text::Language;
 use crate::text::arguments::Counted;
-use crate::text::requests::{accept, compare, delete, entry, list, request as one};
+use crate::text::requests::{accept, compare, delete, entry, list, request as one, setting};
+use crate::text::shell::{chat, time};
+use crate::text::{Key, NoArgs};
+
+/// A message that is in no text of ours.
+const HELLO: &str = "Hola, te escribo";
 
 /// A name that is in no text of ours.
 const NAME: &str = "Zorro";
@@ -68,12 +77,36 @@ fn page(rows: Vec<RequestLine>) -> Shell {
     page_of(request_list(rows))
 }
 
-/// The page with one request of the trust `trust`, chosen.
+/// The page with one request of the trust `trust`, chosen, whose one message
+/// was read.
 fn chosen(trust: RequestTrust) -> Shell {
-    pressed(
+    chosen_with(trust, Texts::Held(request_texts(&[(SEEN_MS, HELLO)])))
+}
+
+/// As [`chosen`], with its messages at `texts`.
+pub(super) fn chosen_with(trust: RequestTrust, texts: Texts) -> Shell {
+    let shell = pressed(
         page(vec![named(11, trust)]),
         UserEvent::RequestPressed(key(11)),
-    )
+    );
+    holding(shell, texts)
+}
+
+/// `shell` with the messages of its chosen request at `texts`, and nothing
+/// being read.
+fn holding(mut shell: Shell, texts: Texts) -> Shell {
+    shell.strangers = Strangers {
+        read: Setting::Known(false),
+        ..Strangers::unread()
+    };
+    let Main::Requests(pane) = &mut shell.main else {
+        panic!("not on the requests");
+    };
+    pane.reading = None;
+    let chosen = pane.chosen.as_mut().expect("a request is chosen");
+    chosen.due = false;
+    chosen.texts = texts;
+    shell
 }
 
 /// The page with one chosen request of changed keys, whose comparison is at
@@ -168,7 +201,8 @@ pub(super) fn matched(name: &str) -> Shell {
         trust: RequestTrust::Compared,
         ..request(11, Some(name), SEEN_MS)
     };
-    let mut shell = pressed(page(vec![line]), UserEvent::RequestPressed(key(11)));
+    let shell = pressed(page(vec![line]), UserEvent::RequestPressed(key(11)));
+    let mut shell = holding(shell, Texts::Held(RequestTexts::default()));
     let Main::Requests(pane) = &mut shell.main else {
         panic!("not on the requests");
     };
@@ -204,6 +238,7 @@ pub(super) fn matched_states() -> Vec<(String, Shell)> {
 pub(super) fn accept_stages(name: &str) -> [Shell; 3] {
     let line = request(11, Some(name), SEEN_MS);
     let shell = pressed(page(vec![line.clone()]), UserEvent::RequestPressed(key(11)));
+    let shell = holding(shell, Texts::Held(RequestTexts::default()));
     let accept = |fault| RequestAsk::Accept {
         line: line.clone(),
         fault,
@@ -229,6 +264,12 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         states.extend(states_of(trust));
     }
     states.push(("empty".to_owned(), page(vec![])));
+    for read in SETTINGS {
+        let mut shell = page(vec![]);
+        shell.strangers.read = read;
+        states.push((format!("empty {read:?}"), shell));
+    }
+    states.extend(texts_states());
     states.push(("unreadable alone".to_owned(), page_of(unreadable(vec![]))));
     states.push((
         "unreadable and a row".to_owned(),
@@ -262,10 +303,14 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         Said::Accepted(Accepted {
             no_reply: true,
             removed: 1,
+            texts: 0,
+            not_kept: true,
         }),
         Said::Accepted(Accepted {
             no_reply: false,
             removed: 2,
+            texts: 3,
+            not_kept: false,
         }),
         Said::Deleted,
         Said::DeletedAll,
@@ -298,6 +343,58 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
             op: Op::new(9),
         }),
     ));
+    states
+}
+
+/// Every state of the setting that refuses strangers.
+const SETTINGS: [Setting; 4] = [
+    Setting::NotRead,
+    Setting::Known(false),
+    Setting::Known(true),
+    Setting::Failed(StrangersFault::Damaged),
+];
+
+/// The messages `count` of a request, and whether some were not kept.
+fn texts_of(count: usize, not_kept: bool) -> Texts {
+    let held: Vec<(u64, &str)> = (0..count).map(|_| (SEEN_MS, HELLO)).collect();
+    Texts::Held(RequestTexts {
+        not_kept,
+        ..request_texts(&held)
+    })
+}
+
+/// The chosen request with its messages in each state, and with the notice of a
+/// full history.
+fn texts_states() -> Vec<(String, Shell)> {
+    let mut texts = vec![Texts::Reading];
+    texts.extend(TEXTS_FAULTS.iter().copied().map(Texts::Failed));
+    for count in [0, 1, 3] {
+        for not_kept in [false, true] {
+            texts.push(texts_of(count, not_kept));
+        }
+    }
+    let mut states = Vec::new();
+    for texts in texts {
+        for trust in [
+            RequestTrust::NotCompared,
+            RequestTrust::Compared,
+            RequestTrust::KeysChanged,
+        ] {
+            let name = format!("texts {trust:?} {texts:?}");
+            states.push((name, chosen_with(trust, texts.clone())));
+        }
+    }
+    let mut first = chosen(RequestTrust::NotCompared);
+    let Main::Requests(pane) = &mut first.main else {
+        panic!("not on the requests");
+    };
+    pane.full = true;
+    pane.firsts = vec![First {
+        key: named(11, RequestTrust::NotCompared).key(),
+        line: Some(MessageText::new(HELLO.to_owned())),
+        read: true,
+    }];
+    states.push(("first line and full history".to_owned(), first));
     states
 }
 
@@ -428,7 +525,7 @@ fn a_request_is_not_a_chat_and_a_chat_is_not_a_request() {
 fn a_list_that_is_read_once_more_stays_with_its_actions() {
     let mut shell = chosen(RequestTrust::NotCompared);
     for _ in 0..2 {
-        let changed = ShellEvent::Runtime(ChatEvent::RequestsChanged);
+        let changed = ShellEvent::Runtime(ChatEvent::RequestsChanged { from: None });
         assert!(matches!(shell.apply(changed), Outcome::Moved(_)));
     }
     assert!(shell.requests.loading.is_some());
@@ -487,7 +584,9 @@ fn a_new_request_is_a_row_and_a_count_and_nothing_else_moves() {
     let mut start = open_with_two();
     start.requests.list = Some(request_list(vec![]));
     let mut runtime = script(vec![named(11, RequestTrust::NotCompared)]);
-    runtime.events.push_back(ChatEvent::RequestsChanged);
+    runtime
+        .events
+        .push_back(ChatEvent::RequestsChanged { from: None });
     let mut run = over(start, runtime);
     run.page.redraw();
     let html = run.html();
@@ -568,6 +667,8 @@ fn an_accept_tells_the_reply_that_was_not_made_and_the_messages_it_deleted() {
         let done = Accepted {
             no_reply,
             removed: count,
+            texts: count,
+            not_kept: false,
         };
         let html = Run::at(saying(Said::Accepted(done))).html();
         // The first line is always there: the person is in.
@@ -585,7 +686,7 @@ fn an_accept_tells_the_reply_that_was_not_made_and_the_messages_it_deleted() {
 }
 
 #[test]
-fn a_request_whose_messages_cannot_be_read_leaves_only_the_deletion() {
+fn a_request_whose_messages_cannot_be_read_leaves_try_again_and_the_deletion() {
     let runtime = ChatScript {
         accept: Err(AcceptFault::Unreadable),
         ..script(vec![named(11, RequestTrust::NotCompared)])
@@ -597,9 +698,25 @@ fn a_request_whose_messages_cannot_be_read_leaves_only_the_deletion() {
     assert!(button_of(&html, ShellControl::RequestConfirm).contains("disabled"));
     assert!(run.press(ShellControl::RequestCancel));
     let html = run.html();
-    assert!(html.contains(&say(delete::FAILED_UNREADABLE)), "{html}");
+    assert!(html.contains(&say(one::TEXTS_NOT_READ)), "{html}");
     assert!(button_of(&html, ShellControl::RequestAccept).contains("disabled"));
     assert!(!button_of(&html, ShellControl::RequestDelete).contains("disabled"));
+    // Every read that failed says the same, with no reason that is not known.
+    for &fault in TEXTS_FAULTS {
+        let failed = chosen_with(RequestTrust::NotCompared, Texts::Failed(fault));
+        let html = Run::at(failed).html();
+        assert!(html.contains(&say(one::TEXTS_NOT_READ)), "{fault:?}");
+        assert!(!html.contains("damaged"), "{fault:?}");
+        assert!(button_of(&html, ShellControl::RequestAccept).contains("disabled"));
+        assert!(!button_of(&html, ShellControl::RequestDelete).contains("disabled"));
+    }
+    // "Try again" reads them, and the accept is on again.
+    let failed = Texts::Failed(TextsFault::Unclassified);
+    let mut run = Run::at(chosen_with(RequestTrust::NotCompared, failed));
+    assert!(run.press(ShellControl::RequestTextsRetry));
+    let html = run.html();
+    assert!(!html.contains(&say(one::TEXTS_NOT_READ)), "{html}");
+    assert!(!button_of(&html, ShellControl::RequestAccept).contains("disabled"));
 }
 
 #[test]
@@ -614,6 +731,16 @@ fn a_refused_accept_stays_in_the_question_with_its_reason() {
         assert!(run.press(ShellControl::RequestAccept));
         assert!(run.press(ShellControl::RequestConfirm));
         let html = run.html();
+        if fault == AcceptFault::HistoryFull {
+            // Said on the page, beside the two ways to make room.
+            let (title, text) = notice_said(history::full_notice(Full::Accept));
+            assert!(html.contains(&escaped(&title)), "{html}");
+            assert!(html.contains(&escaped(&text)), "{html}");
+            assert!(offers(&run, ShellControl::KeepFewer));
+            assert!(!html.contains("role=\"dialog\""), "{html}");
+            assert_eq!(run.model().requests.rows().len(), 1);
+            continue;
+        }
         let (title, text) = notice_said(strings::accept_fault(fault));
         assert!(html.contains(&escaped(&title)), "{fault:?}: {html}");
         assert!(html.contains(&escaped(&text)), "{fault:?}: {html}");
@@ -805,7 +932,9 @@ fn nothing_but_the_answer_that_the_numbers_match_is_said_of_a_request() {
     said_nothing(&run, "a request that changed");
     // Another request arrives.
     let mut run = Run::at(chosen(RequestTrust::Compared));
-    run.apply(ShellEvent::Runtime(ChatEvent::RequestsChanged));
+    run.apply(ShellEvent::Runtime(ChatEvent::RequestsChanged {
+        from: None,
+    }));
     let mut rows = row(RequestTrust::Compared);
     rows.push(request(12, None, SEEN_MS));
     read_again(&mut run, rows);
@@ -851,29 +980,61 @@ fn no_text_calls_a_compared_sender_unconfirmed_and_none_says_verified_before_the
     }
 }
 
+/// The panel of the chosen request in `html`.
+#[track_caller]
+fn panel_of(html: &str) -> &str {
+    html.split_once("request-panel").expect("the panel").1
+}
+
+/// What the panel says about the messages, for each of the texts it can say.
+fn said_of_the_texts(html: &str) -> Vec<Key<NoArgs>> {
+    let panel = panel_of(html);
+    [
+        chat::LOADING,
+        one::TEXTS_NOT_READ,
+        one::NO_TEXT,
+        one::NOT_KEPT,
+        one::MESSAGE_NOTE,
+        one::MESSAGES_NOTE_MANY,
+        one::MESSAGE_NOT_CHECKED,
+    ]
+    .into_iter()
+    .filter(|key| panel.contains(&escaped(&say(*key))))
+    .collect()
+}
+
 #[test]
-fn the_place_of_the_messages_is_a_marker_and_no_text_says_there_are_none() {
-    let marker = say(REQUEST_TEXTS.what);
-    for trust in [
-        RequestTrust::NotCompared,
-        RequestTrust::Compared,
-        RequestTrust::KeysChanged,
+fn a_request_with_no_text_says_so_only_when_every_message_was_kept() {
+    let drawn = |trust, texts| said_of_the_texts(&Run::at(chosen_with(trust, texts)).html());
+    let none = RequestTrust::NotCompared;
+    let compared = RequestTrust::Compared;
+    let lost = Texts::Failed(TextsFault::Unreadable);
+    for (trust, texts, said) in [
+        (none, texts_of(0, false), vec![one::NO_TEXT]),
+        (none, texts_of(0, true), vec![one::NOT_KEPT]),
+        (none, texts_of(1, false), vec![one::MESSAGE_NOTE]),
+        (
+            none,
+            texts_of(1, true),
+            vec![one::NOT_KEPT, one::MESSAGE_NOTE],
+        ),
+        (none, texts_of(3, false), vec![one::MESSAGES_NOTE_MANY]),
+        (
+            none,
+            texts_of(3, true),
+            vec![one::NOT_KEPT, one::MESSAGES_NOTE_MANY],
+        ),
+        (compared, texts_of(1, false), vec![one::MESSAGE_NOT_CHECKED]),
+        (compared, texts_of(3, false), vec![one::MESSAGE_NOT_CHECKED]),
+        (none, Texts::Reading, vec![chat::LOADING]),
+        (none, lost, vec![one::TEXTS_NOT_READ]),
     ] {
-        let html = Run::at(chosen(trust)).html();
-        assert!(marked_parts(&html).contains(&marker), "{trust:?}: {html}");
+        assert_eq!(drawn(trust, texts.clone()), said, "{trust:?} {texts:?}");
     }
-    for (name, shell) in every_state() {
-        let words = words_about_the_sender(&Run::at(shell).html());
-        for claim in [
-            "no message<",
-            "has no message",
-            "without a message",
-            "no text",
-        ] {
-            assert!(!words.contains(claim), "{name} says {claim:?}: {words}");
-        }
-    }
-    // The notice of a message with no sender keeps its marker as well.
+    // No number says how many were not kept.
+    let html = Run::at(chosen_with(none, texts_of(0, true))).html();
+    assert!(!say(one::NOT_KEPT).contains(char::is_numeric), "{html}");
+    // The notice of a message with no sender has no marker any more.
     let mut shell = open_with_two();
     shell.unnamed = vec![LocalLine {
         number: 0,
@@ -881,10 +1042,169 @@ fn the_place_of_the_messages_is_a_marker_and_no_text_says_there_are_none() {
     }];
     let html = Run::at(shell).html();
     assert!(html.contains(&say(UNNAMED.title)), "{html}");
-    assert!(marked_parts(&html).contains(&marker), "{html}");
+    assert!(!html.contains("shown once"), "{html}");
 }
 
-// ---- the deletion ---------------------------------------------------------------
+#[test]
+fn each_message_stands_under_its_arrival_and_no_word_calls_it_written_or_sent() {
+    let day = 24 * 60 * 60 * 1000;
+    let clock = said_clock(NOW_MS, UtcOffset::UTC);
+    let texts = Texts::Held(request_texts(&[
+        (NOW_MS - 9 * day, "old"),
+        (NOW_MS - day, "yesterday"),
+        (NOW_MS, "today"),
+    ]));
+    let html = Run::at(chosen_with(RequestTrust::NotCompared, texts)).html();
+    let panel = panel_of(&html);
+    let on = said_day(NOW_MS - 9 * day, UtcOffset::UTC);
+    let times: Vec<&str> = panel
+        .split("<p class=\"request-text-time\">")
+        .skip(1)
+        .map(|tail| tail.split("</p>").next().unwrap_or_default())
+        .collect();
+    let drawn = [
+        format!("{on} {clock}"),
+        format!("{} {clock}", say(time::YESTERDAY)),
+        clock,
+    ];
+    assert_eq!(times, drawn, "{panel}");
+    for time in times {
+        let time = time.to_lowercase();
+        assert!(
+            !time.contains("written") && !time.contains("sent"),
+            "{time}"
+        );
+    }
+}
+
+#[test]
+fn a_message_of_a_request_shows_a_payload_as_text_in_the_row_and_the_panel() {
+    // In the panel the text is whole; in the row it is the start of it.
+    assert_slot_shows_text(|text| {
+        let held = Texts::Held(request_texts(&[(SEEN_MS, text)]));
+        Run::at(chosen_with(RequestTrust::NotCompared, held)).html()
+    });
+    assert_line_shows_text(|text| {
+        let mut shell = chosen(RequestTrust::NotCompared);
+        let Main::Requests(pane) = &mut shell.main else {
+            panic!("not on the requests");
+        };
+        pane.chosen = None;
+        pane.firsts = vec![First {
+            key: named(11, RequestTrust::NotCompared).key(),
+            line: crate::text::names::cut_line(text).map(MessageText::new),
+            read: true,
+        }];
+        Run::at(shell).html()
+    });
+}
+
+#[test]
+fn a_text_of_a_stranger_is_never_in_a_button_a_title_or_a_status() {
+    let planted = "planted-7b1e";
+    let mut shell = chosen_with(
+        RequestTrust::NotCompared,
+        Texts::Held(request_texts(&[(SEEN_MS, planted), (SEEN_MS, planted)])),
+    );
+    let Main::Requests(pane) = &mut shell.main else {
+        panic!("not on the requests");
+    };
+    pane.firsts = vec![First {
+        key: named(11, RequestTrust::NotCompared).key(),
+        line: Some(MessageText::new(planted.to_owned())),
+        read: true,
+    }];
+    let html = Run::at(shell).html();
+    // The control: the row and the panel show it, three times in all.
+    assert_eq!(html.matches(planted).count(), 3, "{html}");
+    for (start, end) in [
+        ("<button", "</button>"),
+        ("<h1", "</h1>"),
+        ("<h2", "</h2>"),
+        ("role=\"status\"", "</div>"),
+        ("title=\"", "\""),
+        ("aria-label=\"", "\""),
+    ] {
+        for part in html.split(start).skip(1) {
+            let part = part.split(end).next().unwrap_or_default();
+            assert!(!part.contains(planted), "{start}: {part}");
+        }
+    }
+}
+
+#[test]
+fn the_page_reads_the_first_line_of_a_row_and_the_messages_of_the_chosen_request() {
+    let mut runtime = script(vec![named(11, RequestTrust::NotCompared)]);
+    let texts = Ok(request_texts(&[(SEEN_MS, HELLO), (SEEN_MS, "Otra")]));
+    runtime.request_texts.insert(key(11), texts);
+    let mut start = open_with_two();
+    start.requests.list = Some(request_list(vec![named(11, RequestTrust::NotCompared)]));
+    let mut run = over(start, runtime);
+    assert!(run.press(ShellControl::Requests));
+    let html = run.html();
+    let line = format!("<p class=\"request-first\"><bdi>{HELLO}</bdi></p>");
+    assert!(html.contains(&line), "{html}");
+    assert!(!html.contains("Otra"), "{html}");
+    assert!(run.page.submit(&request_form(0), &[]));
+    let html = run.html();
+    assert!(panel_of(&html).contains("Otra"), "{html}");
+    let many = english().words(one::MESSAGES_MANY, &Counted { count: 2 });
+    assert!(html.contains(&many.to_string()), "{html}");
+    let asked = ChatCall::RequestTexts(named(11, RequestTrust::NotCompared).key());
+    let reads = run
+        .chat
+        .calls()
+        .iter()
+        .filter(|call| **call == asked)
+        .count();
+    assert_eq!(reads, 2, "one for the row and one for the panel");
+}
+
+#[test]
+fn an_empty_list_speaks_of_new_requests_only_when_strangers_are_let_in() {
+    for read in SETTINGS {
+        let mut shell = page(vec![]);
+        shell.strangers.read = read;
+        let html = Run::at(shell).html();
+        let said: Vec<_> = [list::EMPTY_TEXT, list::EMPTY_REFUSING, setting::NOT_READ]
+            .into_iter()
+            .filter(|key| html.contains(&escaped(&say(*key))))
+            .collect();
+        let expected = match read {
+            Setting::NotRead => vec![],
+            Setting::Known(false) => vec![list::EMPTY_TEXT],
+            Setting::Known(true) => vec![list::EMPTY_REFUSING],
+            Setting::Failed(_) => vec![setting::NOT_READ],
+        };
+        assert_eq!(said, expected, "{read:?}");
+        assert!(html.contains(&say(list::EMPTY_TITLE)), "{read:?}");
+    }
+    // The foot of the page leads to the setting.
+    let mut run = Run::at(page(vec![]));
+    assert!(run.press(ShellControl::Strangers(StrangersPress::Open)));
+    let html = run.html();
+    assert!(html.contains(&say(setting::TITLE)), "{html}");
+}
+
+#[test]
+fn an_accept_says_that_messages_are_in_the_chat_only_when_they_are() {
+    let done = |texts, removed, not_kept| Accepted {
+        no_reply: false,
+        removed,
+        texts,
+        not_kept,
+    };
+    for (done, first) in [
+        (done(2, 0, false), accept::ACCEPTED),
+        (done(2, 2, false), accept::ACCEPTED_NO_TEXT),
+        (done(0, 0, true), accept::ACCEPTED_NO_TEXT),
+    ] {
+        let html = Run::at(saying(Said::Accepted(done))).html();
+        assert!(html.contains(&escaped(&say(first))), "{done:?}: {html}");
+        let told = html.contains(&escaped(&say(one::NOT_KEPT)));
+        assert_eq!(told, done.not_kept, "{done:?}: {html}");
+    }
+}
 
 #[test]
 fn delete_asks_first_then_deletes_that_request() {
@@ -1043,7 +1363,7 @@ fn a_name_is_never_in_a_button_a_title_or_a_sentence() {
 /// A row with too little room puts the chip and the time on a line of their
 /// own. With no line break, or with words that ask for no room, the words
 /// shrink to nothing and nobody sees who asks. A long date stays inside the
-/// row, and the arrow stays beside the chip.
+/// row, and the arrow stays on the line of the chip.
 #[test]
 fn a_row_breaks_into_lines_before_its_words_lose_their_room() {
     let sheet = sheet();

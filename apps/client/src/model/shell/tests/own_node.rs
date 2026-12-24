@@ -303,8 +303,9 @@ fn settings_that_opened_at_the_nodes_page_read_the_space_when_privacy_is_first_o
     };
     assert_eq!(read(&shell), Read::Loading(op));
     assert_eq!(page_of(&shell), Some(Page::Privacy));
-    // The next time nothing is read again.
+    // The next time the space is not read again, only the setting of the page.
     moved(&mut shell, show(Page::Language));
-    assert_eq!(moved(&mut shell, show(Page::Privacy)), ShellEffect::None);
+    let effect = moved(&mut shell, show(Page::Privacy));
+    assert!(matches!(effect, ShellEffect::ReadStrangers { .. }));
     assert_eq!(read(&shell), Read::Loading(op));
 }

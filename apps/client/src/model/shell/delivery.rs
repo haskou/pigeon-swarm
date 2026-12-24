@@ -111,7 +111,7 @@ impl Shell {
         let lines = chat
             .lines
             .values()
-            .filter(|line| chat.draws(line.at) && !answers(line))
+            .filter(|line| chat.draws(line) && !answers(line))
             .collect();
         drawn_of(lines, |line| self.retrying(chat.with, line.row))
     }

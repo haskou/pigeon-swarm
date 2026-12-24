@@ -19,6 +19,18 @@
 //!   the text of a revealed field, to the bus at that address instead of the
 //!   bus of the session (`WebProcessPoolGLib.cpp`,
 //!   `platformInitializeWebProcess`).
+//! - `AT_SPI_BUS_ADDRESS`: does the same for the page and the window (seen with a
+//!   release build). A screen reader does not need it: the bus is found through
+//!   the session. Flatpak sets it for the programs it starts, so a Flatpak
+//!   package of the client needs another rule here.
+//! - `SNAP_REVISION`: with `SNAP` and `SNAP_NAME`, as in a program that was started
+//!   from a snap package, `WebKitGTK` runs the web process with no sandbox, also
+//!   when the sandbox was asked for (seen with a release build). It takes all
+//!   three, so refusing one is enough.
+//! - `WEBKIT_INJECTED_BUNDLE_PATH`: the web process loads a library from the folder
+//!   it names (seen with a release build).
+//! - `WEBKIT_ENABLE_DEBUG_PERMISSIONS_IN_SANDBOX`: shows the web process more of the
+//!   system than its sandbox does (seen with a release build).
 //! - `GTK_DEBUG`: its value `interactive` opens the inspector of GTK on the
 //!   window; no value of it is needed by the client.
 //!
@@ -29,11 +41,15 @@ use std::ffi::OsString;
 use std::fmt;
 
 /// The variables that stop the start when they are set, whatever their value.
-pub const REFUSED: [&str; 5] = [
+pub const REFUSED: [&str; 9] = [
     "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS",
     "WEBKIT_INSPECTOR_SERVER",
     "WEBKIT_INSPECTOR_HTTP_SERVER",
     "WEBKIT_A11Y_BUS_ADDRESS",
+    "AT_SPI_BUS_ADDRESS",
+    "SNAP_REVISION",
+    "WEBKIT_INJECTED_BUNDLE_PATH",
+    "WEBKIT_ENABLE_DEBUG_PERMISSIONS_IN_SANDBOX",
     "GTK_DEBUG",
 ];
 
@@ -56,8 +72,9 @@ impl fmt::Display for WebviewSwitchSet {
         write!(
             f,
             "the {name} environment variable is set; refusing to start because it \
-             weakens the sandbox of the webview or opens an inspector on the window. \
-             Unset {name} and start again",
+             weakens the sandbox of the webview, loads code into it, opens an inspector \
+             on the window or sends what the window shows to another bus. Unset {name} \
+             and start again",
             name = self.name
         )
     }

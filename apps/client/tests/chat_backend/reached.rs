@@ -20,6 +20,14 @@ use super::{
 /// How long the fetch of a profile may take on the node of a test.
 const NAMED_WAIT: Duration = Duration::from_secs(60);
 
+/// An accept that moved `texts` messages into the chat and lost nothing.
+fn moved(texts: usize) -> Accepted {
+    Accepted {
+        texts,
+        ..Accepted::default()
+    }
+}
+
 /// Waits until `backends` lists `account` by the name `name`; every other name
 /// it was listed by until then, each once.
 pub(super) fn names_until(backends: &Backends, account: AccountKey, name: &str) -> Vec<String> {
@@ -47,7 +55,7 @@ fn an_accepted_person_is_listed_by_the_name_they_chose_with_no_restart_and_no_pr
     let request = wait_for_requests(&ada, 1, REQUEST_WAIT).remove(0);
 
     let accepted = block_on(ada.chat.accept_request(request.key()));
-    assert_eq!(accepted, Ok(Accepted::default()));
+    assert_eq!(accepted, Ok(moved(1)));
 
     // Until the profile was read the row shows the number of the request.
     let before = names_until(&ada, request.account, "Hugo Best");
@@ -77,7 +85,7 @@ fn a_contact_added_by_card_gets_a_text_after_a_restart() {
     assert_eq!(state, Some(Delivery::Sent));
     let request = wait_for_requests(&bruno, 1, REQUEST_WAIT).remove(0);
     let accepted = block_on(bruno.chat.accept_request(request.key()));
-    assert_eq!(accepted, Ok(Accepted::default()));
+    assert_eq!(accepted, Ok(moved(1)));
     assert_eq!(
         history(&bruno, request.account),
         [(Direction::Received, "after a restart".to_owned())]
@@ -111,8 +119,11 @@ fn eight_texts_to_a_person_who_has_not_answered_wait_and_all_arrive_in_order_aft
 
     // Bruno answers by accepting; Ada presses nothing.
     let request = wait_for_requests(&bruno, 1, REQUEST_WAIT).remove(0);
-    let accepted = block_on(bruno.chat.accept_request(request.key()));
-    assert_eq!(accepted, Ok(Accepted::default()));
+    // How many texts reached the request by now is up to the node.
+    match block_on(bruno.chat.accept_request(request.key())) {
+        Ok(accepted) if accepted.texts > 0 => assert_eq!(accepted, moved(accepted.texts)),
+        other => panic!("{other:?}"),
+    }
     let deadline = Instant::now() + ARRIVED_WAIT;
     loop {
         let states = own_states(&ada, bruno_key);

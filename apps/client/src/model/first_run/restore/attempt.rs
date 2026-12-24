@@ -23,6 +23,7 @@ use super::super::{
     Effect, Next, NodeForm, NodeStep, Ready, ReadyFor, ReadyPhase, Refusal, SeedHistory, Session,
     Setup, Stage, Step, protect, seed, welcome,
 };
+use super::new_folder::{self, CameFrom};
 use super::{Restore, RestoreEvent, SeedForm, refused_while_busy, to, to_the_field};
 use crate::port::first_run::{
     AccountNumber, LeftBehind, NodeEntry, RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault,
@@ -62,7 +63,8 @@ pub(super) fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Ste
         | Restore::Looking { .. }
         | Restore::Found { .. }
         | Restore::NoAccount { .. }
-        | Restore::NodeProblem { .. } => Err(Refusal::Unexpected),
+        | Restore::NodeProblem { .. }
+        | Restore::NewFolder { .. } => Err(Refusal::Unexpected),
     }
 }
 
@@ -87,7 +89,8 @@ fn to_its_node(entry: NodeEntry, session: &Session) -> Next {
 }
 
 /// `true` when a restore that was kept may never end. The words of the cause say
-/// so, and no line promises that it can be finished later.
+/// so, no line promises that it can be finished later, and the way to a new
+/// folder stands beside "Finish the restore".
 #[must_use]
 pub const fn may_never_end(fault: &RestoreFault) -> bool {
     match fault {
@@ -107,28 +110,35 @@ pub const fn may_never_end(fault: &RestoreFault) -> bool {
     }
 }
 
-/// What the end of a restore leads to.
+/// What the end of a restore leads to. After each of them but one the folder
+/// holds a profile of the restore or nothing, so no leftover is known there.
 fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Session) -> Next {
+    let settled = &session.with_leftover(false);
     match answer {
         Ok(RestoreEnd::Restored(tier)) => {
-            let mut session = session.clone();
+            let mut session = settled.clone();
             session.tier = Some(tier);
             opening(&session)
         }
-        Ok(RestoreEnd::Removed(because)) => removed(because, session),
-        // The folder holds no account: the person starts from the welcome.
+        Ok(RestoreEnd::Removed(because)) => removed(because, settled),
+        // The folder holds no account, but what an unfinished setup left: the
+        // person starts from the welcome. This restore made no seed, so the next
+        // gate names no notes.
         Err(RestoreFailure {
             fault: RestoreFault::NoProfile,
             ..
-        }) => welcome::interrupted(&session.after_stop(SeedHistory::First))
-            .keeping(session.after_stop(SeedHistory::First))
-            .then(Effect::CancelSetup),
+        }) => {
+            let session = session.after_stop(SeedHistory::First).with_leftover(true);
+            welcome::interrupted(&session)
+                .keeping(session)
+                .then(Effect::CancelSetup)
+        }
         Err(RestoreFailure { fault, left }) => {
             let setup = match left {
                 LeftBehind::Nothing => Setup::Restore,
                 LeftBehind::Kept => Setup::StoppedRestore,
             };
-            to(Restore::Failed { fault, left }, &session.leading_to(setup))
+            to(Restore::Failed { fault, left }, &settled.leading_to(setup))
         }
     }
 }
@@ -179,6 +189,9 @@ fn on_failed(
         (RestoreEvent::FinishPressed, WayOn::Finish) => {
             Ok(to_its_node(its_node(fault, session), session))
         }
+        (RestoreEvent::NewFolderPressed, WayOn::Finish) if may_never_end(fault) => {
+            Ok(new_folder::shown(CameFrom::Endless(fault.clone()), session))
+        }
         (RestoreEvent::TypeAgainPressed, WayOn::TypeAgain) => Ok(to_the_field(session)),
         (RestoreEvent::BackPressed, WayOn::TypeAgain) => Ok(protect::typed_again(session)),
         (RestoreEvent::BackToStartPressed, WayOn::Start) => {
@@ -197,7 +210,8 @@ fn on_failed(
             | RestoreEvent::SessionOpened(_)
             | RestoreEvent::FinishPressed
             | RestoreEvent::TypeAgainPressed
-            | RestoreEvent::BackToStartPressed,
+            | RestoreEvent::BackToStartPressed
+            | RestoreEvent::NewFolderPressed,
             WayOn::Finish | WayOn::TypeAgain | WayOn::Start,
         ) => Err(Refusal::Unexpected),
     }

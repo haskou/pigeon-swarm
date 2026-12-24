@@ -2,12 +2,12 @@
 //! The message requests: the list, the chosen request, the accept and the
 //! deletion behind their confirmations, and the answers that come late.
 
-use super::{moved, op, port, refused, reload, report, user};
+use super::{moved, op, port, read_due, refused, reload, report, user};
 use crate::model::shell::requests::may_accept;
 use crate::model::shell::strings::requests as strings;
 use crate::model::shell::{
-    Check, Chosen, Main, Number, Op, PortAnswer, Refusal, RequestAsk, RequestsPane, Said, Shell,
-    ShellEffect, ShellEvent, UserEvent,
+    Check, Chosen, Full, Main, Number, Op, PortAnswer, Refusal, RequestAsk, RequestsPane, Said,
+    Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
     AcceptFault, Accepted, ChatEvent, ChatPage, ContactPage, Direction, ListFault, MessageText,
@@ -20,35 +20,35 @@ use crate::port::doubles::chat::{
 use crate::test_probes::english;
 
 /// The first request: Marta (11), seen at 1000.
-fn marta() -> RequestLine {
+pub(super) fn marta() -> RequestLine {
     request(11, Some("Marta"), 1000)
 }
 
 /// The second request: no name (12), seen at 900.
-fn nobody() -> RequestLine {
+pub(super) fn nobody() -> RequestLine {
     request(12, None, 900)
 }
 
 /// `line` with the trust `trust`.
-fn trusted(line: RequestLine, trust: RequestTrust) -> RequestLine {
+pub(super) fn trusted(line: RequestLine, trust: RequestTrust) -> RequestLine {
     RequestLine { trust, ..line }
 }
 
 /// The operation of the read of the requests that runs.
 #[track_caller]
-fn reading(shell: &Shell) -> Op {
+pub(super) fn reading(shell: &Shell) -> Op {
     shell.requests.loading.expect("a read runs")
 }
 
 /// Answers the read that runs with `answer`.
 #[track_caller]
-fn answered(shell: &mut Shell, answer: Result<RequestList, ListFault>) -> ShellEffect {
+pub(super) fn answered(shell: &mut Shell, answer: Result<RequestList, ListFault>) -> ShellEffect {
     let op = reading(shell);
     moved(shell, port(PortAnswer::RequestsLoaded { op, answer }))
 }
 
 /// An account that opened with the requests `rows`, on the home.
-fn holding(rows: Vec<RequestLine>) -> Shell {
+pub(super) fn holding(rows: Vec<RequestLine>) -> Shell {
     let mut shell = Shell::new();
     moved(&mut shell, port(PortAnswer::Started(Ok(report()))));
     answered(&mut shell, Ok(request_list(rows)));
@@ -56,21 +56,23 @@ fn holding(rows: Vec<RequestLine>) -> Shell {
 }
 
 /// The page of the requests `rows`.
-fn on_page(rows: Vec<RequestLine>) -> Shell {
+pub(super) fn on_page(rows: Vec<RequestLine>) -> Shell {
     let mut shell = holding(rows);
     moved(&mut shell, user(UserEvent::RequestsPressed));
+    read_due(&mut shell);
     shell
 }
 
 /// The page with Marta chosen, over the two requests; hers has `trust`.
-fn on_marta(trust: RequestTrust) -> Shell {
+pub(super) fn on_marta(trust: RequestTrust) -> Shell {
     let mut shell = on_page(vec![trusted(marta(), trust), nobody()]);
     moved(&mut shell, user(UserEvent::RequestPressed(key(11))));
+    read_due(&mut shell);
     shell
 }
 
 /// `shell` after the press of `event`.
-fn after(mut shell: Shell, event: UserEvent) -> Shell {
+pub(super) fn after(mut shell: Shell, event: UserEvent) -> Shell {
     moved(&mut shell, user(event));
     shell
 }
@@ -96,7 +98,7 @@ pub(super) fn each_question() -> Vec<(&'static str, Shell)> {
 
 /// The pane of the page.
 #[track_caller]
-fn pane(shell: &Shell) -> &RequestsPane {
+pub(super) fn pane(shell: &Shell) -> &RequestsPane {
     let Main::Requests(pane) = &shell.main else {
         panic!("not on the requests: {:?}", shell.main)
     };
@@ -105,13 +107,13 @@ fn pane(shell: &Shell) -> &RequestsPane {
 
 /// The chosen request.
 #[track_caller]
-fn chosen(shell: &Shell) -> &Chosen {
+pub(super) fn chosen(shell: &Shell) -> &Chosen {
     pane(shell).chosen.as_ref().expect("a request is chosen")
 }
 
 /// Confirms the open question and gives the operation of its call.
 #[track_caller]
-fn confirmed(shell: &mut Shell) -> Op {
+pub(super) fn confirmed(shell: &mut Shell) -> Op {
     let effect = moved(shell, user(UserEvent::RequestConfirmed));
     let (ShellEffect::AcceptRequest { op, .. }
     | ShellEffect::DeleteRequest { op, .. }
@@ -123,7 +125,7 @@ fn confirmed(shell: &mut Shell) -> Op {
 }
 
 /// The accept of Marta running, and its operation.
-fn accepting() -> (Shell, Op) {
+pub(super) fn accepting() -> (Shell, Op) {
     let mut shell = after(
         on_marta(RequestTrust::NotCompared),
         UserEvent::RequestAcceptPressed,
@@ -153,12 +155,14 @@ fn deleting_all() -> (Shell, Op) {
 }
 
 /// An accept whose reply was not made and that deleted two messages.
-const DONE: Accepted = Accepted {
+pub(super) const DONE: Accepted = Accepted {
     no_reply: true,
     removed: 2,
+    texts: 3,
+    not_kept: false,
 };
 
-fn accepted(op: Op, byte: u8, answer: Result<Accepted, AcceptFault>) -> ShellEvent {
+pub(super) fn accepted(op: Op, byte: u8, answer: Result<Accepted, AcceptFault>) -> ShellEvent {
     port(PortAnswer::RequestAccepted {
         op,
         with: key(byte),
@@ -237,8 +241,8 @@ fn a_read_that_failed_keeps_the_list_and_can_be_tried_again() {
 }
 
 /// The runtime says that the requests may have changed.
-fn changed() -> ShellEvent {
-    ShellEvent::Runtime(ChatEvent::RequestsChanged)
+pub(super) fn changed() -> ShellEvent {
+    ShellEvent::Runtime(ChatEvent::RequestsChanged { from: None })
 }
 
 #[test]
@@ -278,7 +282,10 @@ fn a_read_overtaken_by_messages_again_and_again_still_shows_the_list_and_its_act
         assert_eq!(shell.requests.rows(), [marta(), nobody()], "round {round}");
     }
     moved(&mut shell, user(UserEvent::RequestsPressed));
+    // The messages overtake the list once more, and those of the request are read.
+    answered(&mut shell, Ok(request_list(vec![marta(), nobody()])));
     moved(&mut shell, user(UserEvent::RequestPressed(key(11))));
+    read_due(&mut shell);
     for event in [
         UserEvent::RequestAcceptPressed,
         UserEvent::RequestDeletePressed,
@@ -358,6 +365,9 @@ fn a_new_request_changes_the_list_and_moves_no_page() {
         let mut shell = start.clone();
         moved(&mut shell, changed());
         answered(&mut shell, Ok(request_list(vec![marta(), nobody()])));
+        // The page of the requests reads the first line of the new row.
+        read_due(&mut shell);
+        shell.change_pane(|pane| pane.firsts.retain(|first| first.key != marta().key()));
         assert_eq!(shell.main, start.main);
         assert_eq!(shell.contacts, start.contacts);
         assert_eq!(shell.unnamed, start.unnamed);
@@ -396,10 +406,14 @@ fn a_list_that_still_holds_a_contact_is_read_again() {
 // ---- the chosen request -----------------------------------------------------
 
 #[test]
-fn a_row_opens_its_request_with_nothing_compared_and_calls_nothing() {
+fn a_row_opens_its_request_with_nothing_compared_and_reads_its_messages() {
     let mut shell = on_page(vec![marta(), nobody()]);
     let effect = moved(&mut shell, user(UserEvent::RequestPressed(key(12))));
-    assert_eq!(effect, ShellEffect::None);
+    let request = nobody().key();
+    assert!(
+        matches!(effect, ShellEffect::LoadRequestTexts { request: asked, .. } if asked == request),
+        "{effect:?}"
+    );
     let request = chosen(&shell);
     assert_eq!(request.line, nobody());
     assert_eq!(request.number, Number::Hidden);
@@ -560,7 +574,7 @@ fn delete_all_with_no_row_is_refused() {
 // ---- the comparison and the accept ------------------------------------------
 
 /// The page with Marta's changed keys and the comparison `check` running.
-fn comparing() -> (Shell, Op) {
+pub(super) fn comparing() -> (Shell, Op) {
     let mut shell = on_marta(RequestTrust::KeysChanged);
     let effect = moved(&mut shell, user(UserEvent::ComparePressed));
     let ShellEffect::LoadNumber { op, account } = effect else {
@@ -585,7 +599,7 @@ fn comparing() -> (Shell, Op) {
     (shell, op)
 }
 
-fn verified(op: Op, byte: u8, answer: Result<Trust, NumberFault>) -> ShellEvent {
+pub(super) fn verified(op: Op, byte: u8, answer: Result<Trust, NumberFault>) -> ShellEvent {
     port(PortAnswer::Verified {
         op,
         account: key(byte),
@@ -817,6 +831,12 @@ fn a_refused_accept_stays_in_the_question_and_reads_the_list_again() {
         if fault == AcceptFault::Gone {
             assert_eq!(shell.request_ask, None);
             assert_eq!(pane(&shell).said, Some(Said::Gone));
+            continue;
+        }
+        if fault == AcceptFault::HistoryFull {
+            // Said on the page of the request, with the two ways to make room.
+            assert_eq!(shell.request_ask, None);
+            assert_eq!(pane(&shell).full_notice(), Some(Full::Accept));
             continue;
         }
         let line = marta();

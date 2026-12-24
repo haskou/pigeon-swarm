@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keys of the message requests: the entry in the side column, the list,
-//! one request, the comparison of its number, and the accept and the deletion.
+//! one request, the comparison of its number, the accept and the deletion, and
+//! the setting that refuses strangers.
 
 /// The texts of the entry in the side column.
 pub mod entry {
@@ -27,7 +28,10 @@ pub mod list {
         NOT_READABLE(Counted) = "requests-not-readable";
         EMPTY_TITLE = "requests-empty-title";
         EMPTY_TEXT = "requests-empty-text";
+        EMPTY_REFUSING = "requests-empty-refusing";
         DELETE_ALL = "requests-delete-all";
+        PRIVACY_HINT = "requests-privacy-hint";
+        PRIVACY_LINK = "requests-privacy-link";
     }
 }
 
@@ -44,6 +48,14 @@ pub mod request {
         RECEIVED_ON = "requests-received-on";
         NOT_CONFIRMED = "requests-not-confirmed";
         COMPARED = "requests-compared";
+        FIRST_MESSAGE = "requests-first-message";
+        MESSAGE_NOTE = "requests-message-note";
+        MESSAGES_MANY(Counted) = "requests-messages-many";
+        MESSAGES_NOTE_MANY = "requests-messages-note-many";
+        MESSAGE_NOT_CHECKED = "requests-message-not-checked";
+        NO_TEXT = "requests-no-text";
+        NOT_KEPT = "requests-not-kept";
+        TEXTS_NOT_READ = "requests-texts-not-read";
         MATCHED_TITLE = "requests-matched-title";
         MATCHED_TEXT = "requests-matched-text";
         KEYS_TITLE = "requests-keys-title";
@@ -83,6 +95,7 @@ pub mod accept {
         BODY = "requests-accept-body";
         CONFIRM = "requests-accept-confirm";
         ACCEPTING = "requests-accepting";
+        ACCEPTED = "requests-accepted";
         ACCEPTED_NO_TEXT = "requests-accepted-no-text";
         ACCEPTED_NO_REPLY = "requests-accepted-no-reply";
         ACCEPTED_REMOVED(Counted) = "requests-accepted-removed";
@@ -113,12 +126,25 @@ pub mod delete {
     }
 }
 
-/// The texts of the part of the requests that is not built yet.
-pub mod not_built {
+/// The texts of the setting that refuses strangers, on the privacy page.
+pub mod setting {
     use crate::text::key::group;
 
     group! {
-        TEXTS = "requests-not-built-texts";
+        INTRO = "requests-setting-intro";
+        CARD = "requests-setting-card";
+        TITLE = "requests-setting-title";
+        TEXT = "requests-setting-text";
+        OFF = "requests-setting-off";
+        ON = "requests-setting-on";
+        ADDED = "requests-setting-added";
+        DROPPED_TOO = "requests-setting-dropped-too";
+        LIST = "requests-setting-list";
+        DEVICE = "requests-setting-device";
+        NOT_BLOCK = "requests-setting-not-block";
+        ON_NOTE = "requests-setting-on-note";
+        NOT_READ = "requests-setting-not-read";
+        NOT_SAVED = "requests-setting-not-saved";
     }
 }
 
@@ -130,5 +156,5 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     compare::ALL,
     accept::ALL,
     delete::ALL,
-    not_built::ALL,
+    setting::ALL,
 ];

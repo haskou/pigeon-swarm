@@ -33,7 +33,7 @@ use pigeon_sdk::node_address::KnownNode;
 use pigeon_sdk::own_recheck::{
     DEFAULT_RECHECK_MAXIMUM, DEFAULT_RECHECK_MINIMUM, RECHECK_FLOOR, RecheckSettingsError,
 };
-use pigeon_sdk::{RecheckSettings, UnlockBudget};
+use pigeon_sdk::{MIN_RETENTION_ROWS, RecheckSettings, UnlockBudget};
 
 use crate::model::settings::{
     ConfigError, Language, Limits, Range, Settings, with_language, with_node_addresses,
@@ -155,6 +155,16 @@ fn node_address_ok(address: &str) -> bool {
     KnownNode::parse(address).is_ok()
 }
 
+/// The most messages of one page of a history: fewer than the smallest number a
+/// retention can keep. The page of a chat that has exactly as many messages as
+/// the page is always numbered from 0, so with a full chat its newest message
+/// would keep its place for ever, and nothing would tell a new one from it.
+const MAX_PAGE_ROWS: u32 = {
+    let library = fit(MAX_HISTORY_PAGE_SIZE as u128);
+    let kept = MIN_RETENTION_ROWS - 1;
+    if library < kept { library } else { kept }
+};
+
 /// The ranges and defaults of the number keys, from the bounds of the account
 /// library: the page size of the history, the floor and the defaults of the
 /// re-check, and the unlock budget. Only the widest re-check wait is the
@@ -165,7 +175,7 @@ fn node_address_ok(address: &str) -> bool {
 pub const LIMITS: Limits = Limits::new(
     Range {
         min: fit(MIN_HISTORY_PAGE_SIZE as u128),
-        max: fit(MAX_HISTORY_PAGE_SIZE as u128),
+        max: MAX_PAGE_ROWS,
         default: fit(DEFAULT_HISTORY_PAGE_SIZE as u128),
     },
     minutes(RECHECK_FLOOR),

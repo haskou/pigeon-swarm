@@ -681,18 +681,18 @@ def mac_rows(open_alice=True, in_call=False, only_alice=False, preview="See you 
              row("Dana", "Talk soon", "28 Nov", DANA), row("Eli", "Happy birthday!", "3 Oct", who("E", "eli#B6GF-0VXM-R2HS-8KD9")), d="v", w="fill")
 
 
-def state_row(name, person, words, glyph=None, color="text/3", preview=None, time=None, open=False):
-    """A row of the list whose last line starts with a state in the words of the app: an icon and a colour that no text of a person can draw. The words wrap and are never cut. `time`: None when the app has no time for it."""
+def state_row(name, person, words, glyph=None, color="text/3", preview=None, time=None, open=False, new=0):
+    """A row of the list whose last line starts with a state in the words of the app: an icon and a colour that no text of a person can draw. The words wrap and are never cut. `time`: None when the app has no time for it. `new`: how many stored messages are new, for a row with no time."""
     last = F("Last", IC(glyph, 13, color) if glyph else None, T(words, "support", color, w="hug" if preview else "fill") if words else None,
              T(preview, "support", "text/2", w="fill", lines=1) if preview else None, w="fill", gap=6, cross="center")
-    return F(f"Row {name}", avatar(40, **person), F("Who", T(name, "body/strong", w="fill", lines=1), last, d="v", w="fill"), T(time, "time", "text/3", name="Time") if time else None,
+    return F(f"Row {name}", avatar(40, **person), F("Who", T(name, "body/strong", w="fill", lines=1), last, d="v", w="fill"), T(time, "time", "text/3", name="Time") if time else X("Badge", {"Count": str(new)}, name="Unread") if new else None,
              w="fill", pad=(8, 10), gap=12, cross="center", r="radius/sm", fill="bg/active" if open else None)
 
 
-def with_first_row(frame, row):
-    """The frame of a chat window with `row` in the place of the first row of its list."""
+def with_first_rows(frame, *rows):
+    """The frame of a chat window with `rows` in the place of the first rows of its list."""
     column = next(kid for kid in frame["kids"] if kid["name"] == "Side column")
-    next(kid for kid in column["kids"] if kid["name"] == "List")["kids"][0]["kids"][0] = row
+    next(kid for kid in column["kids"] if kid["name"] == "List")["kids"][0]["kids"][:len(rows)] = rows
     return frame
 
 

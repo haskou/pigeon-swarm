@@ -15,13 +15,15 @@ use super::contacts::heard_from;
 use super::cut::Cuts;
 use super::delivery::read_of;
 use super::end::End;
+use super::fresh::Fresh;
+use super::spoken::Spoken;
 use super::{
     Erase, LOCAL_KEPT, Main, MessageKey, Refusal, RequestAsk, Shell, ShellEffect, Step, Stored,
     devices,
 };
 use crate::port::chat::{
     AccountKey, ContactLine, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
-    MessageText, RowKey, Told, Trust,
+    MessageText, NotSavedWhy, RowKey, Told, Trust,
 };
 
 /// One conversation.
@@ -52,6 +54,23 @@ pub struct Conversation {
     pub end: End,
     /// How much of each long message is drawn.
     pub cuts: Cuts,
+    /// What is known of its new messages. In a box: it is as large as all the
+    /// rest, and most values of a [`Main`] have none.
+    pub news: Box<News>,
+}
+
+/// What is known of the new messages of an open chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct News {
+    /// The ones it opened with.
+    pub fresh: Option<Fresh>,
+    /// What is said of the ones that come.
+    pub spoken: Spoken,
+    /// The last message the chat was marked as shown up to.
+    pub marked: Option<RowKey>,
+    /// The last message the account library did not know when the chat was
+    /// marked: its page was read again.
+    pub unknown: Option<RowKey>,
 }
 
 /// A read that waits for the one in flight: one step asks the port once.
@@ -87,7 +106,8 @@ pub(super) enum Forget {
 pub enum Gate {
     /// It does.
     Open,
-    /// A verified contact whose keys changed: sending is paused.
+    /// The keys of the contact changed and the library refuses to send: sending
+    /// is paused.
     Paused,
     /// The history cannot be read on this device: sending is off.
     Off,
@@ -96,7 +116,7 @@ pub enum Gate {
 impl Conversation {
     /// The conversation with `with`, whose newest page is being read.
     #[must_use]
-    pub const fn new(with: AccountKey) -> Self {
+    pub fn new(with: AccountKey) -> Self {
         Self {
             with,
             opening: 0,
@@ -109,6 +129,7 @@ impl Conversation {
             owed: Owed::Nothing,
             end: End::new(),
             cuts: Cuts::new(),
+            news: Box::default(),
         }
     }
 
@@ -125,9 +146,9 @@ impl Conversation {
 
     /// Whether the conversation with the contact of `row` takes a message.
     /// The pause of a verified contact whose keys changed wins over every
-    /// other reason.
+    /// other reason. A screen asks [`Shell::gate`], which knows a refused send.
     #[must_use]
-    pub fn gate(&self, row: &ContactLine) -> Gate {
+    pub(super) fn gate(&self, row: &ContactLine) -> Gate {
         if row.trust == Trust::KeysChangedVerified {
             Gate::Paused
         } else if self.fault == Some(HistoryFault::Damaged) {
@@ -238,6 +259,7 @@ impl Conversation {
         if slice.reset {
             self.lines.clear();
             self.loading_older = false;
+            self.news.fresh = None;
             self.forget_end();
         }
         let before = self.newest();
@@ -258,7 +280,7 @@ impl Conversation {
             let lines = &self.lines;
             self.cuts.keep(|one| match one {
                 MessageKey::Stored(row) => lines.values().any(|line| line.row == row),
-                MessageKey::Session(_) | MessageKey::Pending(_) => true,
+                MessageKey::Session(_) | MessageKey::Pending(_) | MessageKey::Request(_) => true,
             });
         }
         if let Some(before) = before {
@@ -336,6 +358,8 @@ impl Shell {
     pub(super) fn forget_chat(&mut self, with: AccountKey, scope: Forget) {
         self.sent_again.remove(&with);
         self.local.remove(&with);
+        self.marks.forget(with);
+        self.unsaved.deleted(with);
         match scope {
             Forget::Contact => {
                 self.composers.remove(&with);
@@ -427,6 +451,7 @@ impl Shell {
             ..Conversation::new(with)
         });
         next.openings = opening;
+        next.unsaved.opened(with);
         (next, ShellEffect::LoadPage { with, older: None })
     }
 }
@@ -508,6 +533,9 @@ pub(super) fn page_loaded(
         .ok_or(Refusal::Unexpected)?;
     let first = older.is_none() && !chat.read_newest();
     let (mut next, open) = chat.answered(older, answer)?;
+    if first {
+        next.news.fresh = shell.fresh_of(&next);
+    }
     if first && open.is_empty() {
         return Ok(devices::ask(shell.with_chat(next)));
     }
@@ -545,8 +573,9 @@ pub(super) fn received(shell: &Shell, from: AccountKey) -> (Shell, ShellEffect) 
 pub(super) fn received_not_saved(
     shell: &Shell,
     from: AccountKey,
+    why: NotSavedWhy,
     text: MessageText,
 ) -> (Shell, ShellEffect) {
-    let next = shell.clone().with_local(from, text);
+    let next = shell.clone().with_local(from, text).with_unsaved(from, why);
     heard_from(&next, from)
 }

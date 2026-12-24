@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The panel of the message request the person chose: who wrote, how far the
-//! number was compared, the place of the messages, and the two choices.
+//! number was compared, the messages ([`request_texts`](super::request_texts)),
+//! and the two choices.
 //!
 //! - "Accept" is off while the keys of the sender are marked as changed, and
 //!   "Compare number" is then the main action.
-//! - "Accept" is off once an accept found that the messages of the request
-//!   cannot be read here: the deletion is what is left.
+//! - "Accept" is off until the messages of the request were read, and while
+//!   they cannot be read: reading them again and the deletion are what is left.
 //! - The comparison never shows the name of the sender, who chose it, and says
 //!   where they find the number. That the numbers match is read aloud once, by
 //!   the status region of the panel.
-//! - The messages of a request are not built: the marker is in their place, and
-//!   no text says that a request has none.
+//! - A history with no room for the messages of the request is said here, beside
+//!   the two ways to make room.
 
 use dioxus::prelude::*;
 
 use super::compare::WhereNote;
 use super::handlers::{FieldForm, ShellControl};
+use super::history::FullNotice;
 use super::parts::SafetyBlock;
+use super::request_texts::TextsPart;
 use super::requests::{Mark, ReceivedLine, RequestChip, SenderName};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -26,25 +29,27 @@ use crate::components::dialog::Opener;
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::texts::texts;
-use crate::model::shell::strings::REQUEST_TEXTS;
 use crate::model::shell::strings::requests::{KEYS_CHANGED, number_fault};
-use crate::model::shell::{Check, Chosen, Number};
+use crate::model::shell::{Check, Chosen, Full, Number, Texts};
 use crate::port::chat::{NumberFault, RequestLine, RequestTrust};
+use crate::screens::first_run::NoticeBox;
 use crate::screens::first_run::ready::spoken;
-use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::UserText;
-use crate::text::requests::{compare, delete, request};
+use crate::text::requests::{compare, request};
 use crate::text::shell::{chat, trust};
 use crate::text::spoken::SpokenWords;
 
 /// The panel of the chosen request: who wrote, how far the number was
-/// compared, the place of the messages, and the two choices. `covered` when the
-/// add flow lies over it; `speaks` when no dialog has the status region of the
-/// page; `today` is the local day of now; `own` is the own name as the sender
-/// sees it.
+/// compared, the messages, and the two choices. `full` when an accept found no
+/// room in the history, and `deletable` when there is a chat whose history can
+/// go; `covered` when the add flow lies over it; `speaks` when no dialog has the
+/// status region of the page; `today` is the local day of now; `own` is the own
+/// name as the sender sees it.
 #[component]
 pub fn Panel(
     chosen: Chosen,
+    #[props(default)] full: Option<Full>,
+    deletable: bool,
     covered: bool,
     speaks: bool,
     today: Option<u64>,
@@ -74,18 +79,20 @@ pub fn Panel(
             if compared {
                 p { class: "request-hint", "{words.plain(request::MATCHED_TEXT)}" }
             }
-            // Not built yet: the messages of the request.
-            Unbuilt { part: REQUEST_TEXTS }
+            TextsPart { chosen: chosen.clone(), today }
             if changed {
                 NoticeBox { notice: KEYS_CHANGED }
             }
             if nothing {
                 NoticeBox { notice: number_fault(NumberFault::NotChanged) }
             }
+            if let Some(kind) = full {
+                FullNotice { kind, deletable }
+            }
             if comparing && !covered {
                 CompareNumber { number: chosen.number.clone(), check: chosen.check, own }
             } else {
-                Choices { chosen: chosen.clone(), changed }
+                Choices { chosen: chosen.clone(), changed, covered }
             }
         }
     }
@@ -126,9 +133,10 @@ fn Who(line: RequestLine, today: Option<u64>) -> Element {
 }
 
 /// "Accept" and "Delete"; before them "Compare number" when the keys of the
-/// sender changed, and then "Accept" is off.
+/// sender changed, and then "Accept" is off. `covered` when the add flow lies
+/// over it: the form of a comparison is there then.
 #[component]
-fn Choices(chosen: Chosen, changed: bool) -> Element {
+fn Choices(chosen: Chosen, changed: bool, covered: bool) -> Element {
     let words = texts();
     let busy = chosen.checking();
     let accept_kind = if changed {
@@ -137,14 +145,12 @@ fn Choices(chosen: Chosen, changed: bool) -> Element {
         ButtonKind::Primary
     };
     rsx! {
-        p { class: "request-hint",
-            if chosen.unreadable {
-                "{words.plain(delete::FAILED_UNREADABLE)}"
-            } else if changed {
-                "{words.plain(request::KEYS_WAIT)}"
-            } else {
-                "{words.plain(request::ACCEPT_HINT)}"
-            }
+        // The notice over the choices says why messages that were not read stop an
+        // accept.
+        if changed {
+            p { class: "request-hint", "{words.plain(request::KEYS_WAIT)}" }
+        } else if !matches!(chosen.texts, Texts::Failed(_)) {
+            p { class: "request-hint", "{words.plain(request::ACCEPT_HINT)}" }
         }
         div { class: "request-actions",
             if changed {
@@ -154,7 +160,9 @@ fn Choices(chosen: Chosen, changed: bool) -> Element {
                     label: words.plain(chat::COMPARE_NUMBER),
                     busy,
                 }
-                Fixed { control: ShellControl::Compare }
+                if !covered {
+                    Fixed { control: ShellControl::Compare }
+                }
             }
             Opener {
                 form: ShellControl::RequestAccept.form().unwrap_or_default(),

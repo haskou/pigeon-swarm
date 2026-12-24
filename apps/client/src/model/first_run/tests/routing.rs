@@ -9,12 +9,13 @@ use std::mem::discriminant;
 
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry, node_form};
 use crate::model::first_run::{
-    CheckEvent, CheckNotes, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
-    MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeCopyEvent,
-    NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeStep, Outcome, Problem, Protect,
-    ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal,
-    Restore, RestoreEvent, RevealField, SeedForm, SeedGate, SeedGateEvent, SeedShown,
-    SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent,
+    CameFrom, CheckEvent, CheckNotes, Event, Existing, ExistingEvent, Finishing, FinishingEvent,
+    FirstRun, MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress,
+    NodeCopyEvent, NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeStep, Outcome,
+    Problem, Protect, ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyFor,
+    ReadyPhase, Refusal, Restore, RestoreEvent, RevealField, SeedForm, SeedGate, SeedGateEvent,
+    SeedShown, SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome,
+    WelcomeEvent,
 };
 use crate::model::shell::Op;
 use crate::port::doubles::{account_number, group, node_address, reached_node};
@@ -36,7 +37,7 @@ const GROUPS: usize = 13;
 const fn group_of_stage(stage: &Stage) -> usize {
     match stage {
         Stage::Welcome(_) => 0,
-        Stage::ExistingAccount => 1,
+        Stage::ExistingAccount(_) => 1,
         Stage::Node(_) => 2,
         Stage::Protect(_) => 3,
         Stage::SeedGate(_) => 4,
@@ -81,7 +82,8 @@ fn early_stages() -> Vec<Stage> {
         Stage::Welcome(Welcome::Starting),
         Stage::Welcome(Welcome::Refused(StartRefusal::TargetRefused)),
         Stage::Welcome(Welcome::Interrupted),
-        Stage::ExistingAccount,
+        Stage::ExistingAccount(Existing::Choosing),
+        Stage::ExistingAccount(Existing::Looking),
         Stage::Node(NodeStep {
             form: node_form(NODE, None),
             purpose: NodeFor::NewAccount,
@@ -403,6 +405,9 @@ fn restore_stages() -> Vec<Stage> {
         }),
         Stage::Restore(Restore::Stopped { listed: None }),
         Stage::Restore(Restore::Restoring),
+        Stage::Restore(Restore::NewFolder {
+            from: CameFrom::ExistingAccount,
+        }),
         Stage::Restore(Restore::Failed {
             fault: RestoreFault::Unclassified,
             left: LeftBehind::Kept,
@@ -442,6 +447,7 @@ fn restore_events() -> Vec<Event> {
         RestoreEvent::FinishPressed,
         RestoreEvent::TypeAgainPressed,
         RestoreEvent::BackToStartPressed,
+        RestoreEvent::NewFolderPressed,
     ]
     .map(Event::Restore)
     .into()
@@ -471,6 +477,7 @@ fn early_events() -> Vec<Event> {
         Event::Existing(ExistingEvent::BackPressed),
         Event::Existing(ExistingEvent::LinkPressed),
         Event::Existing(ExistingEvent::RestorePressed),
+        Event::Existing(ExistingEvent::FolderChecked(ProfileStart::Fresh)),
         Event::Node(NodeEvent::BackPressed),
         Event::Node(NodeEvent::Form(NodeFormEvent::Submitted(typed()))),
         Event::Node(NodeEvent::Form(NodeFormEvent::Reached(Ok(reached_node(

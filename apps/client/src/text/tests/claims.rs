@@ -306,3 +306,51 @@ fn the_search_for_a_forbidden_claim_finds_one_of_each_in_each_language() {
     // A plural form is searched as well as the first line of a message.
     assert!(words_of(Language::DEFAULT, "notices-more").contains("more changes wait"));
 }
+
+/// Words that would say when a message was written or sent, in every language of
+/// the client.
+const NOT_TOLD: [&str; 6] = ["written", "wrote", "sent", "escrit", "escribi", "enviad"];
+
+/// The messages of `file` that draw a time, or stand beside one, and hold a word
+/// of [`NOT_TOLD`]. The time of a received message is that of its arrival.
+fn times_that_claim_more(file: &str) -> Vec<String> {
+    let mut claims = Vec::new();
+    let mut message = "";
+    for line in file.lines().filter(|line| !line.starts_with('#')) {
+        if let Some((name, _)) = line.split_once(" =").filter(|_| !line.starts_with(' ')) {
+            message = name;
+        }
+        let of_time = message.contains("-time-") || message.contains("-received-");
+        let line = line.to_lowercase();
+        if of_time && NOT_TOLD.iter().any(|word| line.contains(word)) {
+            claims.push(line);
+        }
+    }
+    claims
+}
+
+#[test]
+fn no_time_of_a_message_is_called_written_or_sent() {
+    for &language in Language::ALL {
+        for file in language.files() {
+            assert_eq!(
+                times_that_claim_more(file),
+                Vec::<String>::new(),
+                "{language:?}"
+            );
+        }
+        // The control: the messages it looks at are in the files.
+        for name in ["requests-received-today =", "shell-time-clock ="] {
+            let found = language.files().iter().any(|file| file.contains(name));
+            assert!(found, "{language:?}: {name}");
+        }
+    }
+    for planted in [
+        "requests-received-today = Written today,",
+        "shell-time-day =\n    Sent on { $day }",
+        "requests-received-on = Enviada el",
+        "shell-time-yesterday = Escrito ayer",
+    ] {
+        assert_eq!(times_that_claim_more(planted).len(), 1, "{planted}");
+    }
+}

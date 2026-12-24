@@ -274,10 +274,10 @@ things wait, it is the first of this table.
 | `shell-devices-removal-refused` | The node refused the new key. | Removing a device is not finished. Your node did not accept the new key of your inbox. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open. |
 | `shell-devices-removal-local` | This device could not read or write. | Removing a device is not finished. Pigeon Swarm could not read or save data on this device. Check that this device has free space. It tries again by itself while it is open. |
 | `shell-devices-removal-no-answer` | The node gave no answer, or has no room now. | Removing a device is not finished. This device has not been able to change the key of your inbox at your node yet. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open. |
-| `shell-devices-removal-messages` | Messages to contacts wait. | The removed device can no longer leave messages in the inbox of this device. Some contacts have not been sent the new key yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open. |
+| `shell-devices-removal-messages` | Messages to contacts wait. | After a device was removed, your node took a new key for the inbox of this device. Some contacts have not been sent the new key yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open. |
 
-No text says how long it takes, that all is safe, or that the removed device cannot read messages. It is not
-a live region: a screen reader meets it before the list.
+No text says how long it takes, that all is safe, that the removed device cannot read messages, or that it can
+no longer leave any. It is not a live region: a screen reader meets it before the list.
 
 ### The page Nodes and a saved node that is removed
 
@@ -946,7 +946,7 @@ What each frame shows:
 | `History / send refused, history of the device full` | The same, when the whole history is full (the other bound). Deleting this chat may not be enough, so the buttons are Delete the history of a chat (opens the list of chats) and Choose how many messages to keep. |
 | `History / received message not saved, chat full` | A received message that this device could not save. "Not saved on this device" stands under it, with no time in its head. The notice above the message box says why and what it means, with the same two buttons as a refused send. |
 | `History / received message not saved, history of the device full` | The same for the other bound, with its title and its buttons. |
-| `History / received message not saved, chat not open` | The row of the chat says "Not saved on this device" in the place of the preview, with the alert icon. It has no time and no orange number. |
+| `History / received message not saved, chat not open` | The row of the chat says "Not saved on this device" in the place of the preview, with the alert icon. It has no time. An orange number is there only for stored messages that are new, never for this one: the first row has none, the second has 3. |
 | `Requests / accept refused, history full` | A request with its panel open. The notice says the request was not accepted, nothing changed, the request is still in the list, and gives the same two buttons as the full device. |
 | `History / choose a chat` | The list of chats, opened by Delete the history of a chat. Picking one opens the confirmation for that chat. |
 | `History / chat details, delete history` | The chat details panel with one new row in a group of its own: "Delete chat history", "On this device only". The usual way in. |

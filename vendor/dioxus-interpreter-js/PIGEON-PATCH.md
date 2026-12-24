@@ -5,8 +5,14 @@
 changes: the channel of the edits wipes its buffers when it is reset, the build script is
 gone (see "Build script"), the page script sends no key event but Escape (see "Key events"), and it
 gives the focus to an element that newly has `autofocus` (see "Focus").
-The root manifest points `[patch.crates-io]` at this folder. Status:
-not reviewed.
+The root manifest points `[patch.crates-io]` at this folder.
+
+The folder was read for security at commit `7aa18ac5abffc917978c5d83aa8226e860875870` (as text;
+nothing was run in that reading), when its content had the git tree hash
+`edb3d3e50083883dd5cc2e49dfeaa1bd321a6ba7` (`git rev-parse
+<commit>:vendor/dioxus-interpreter-js` prints it). Changed after that reading: the page script
+gives the focus ("Focus"). `tools/guards/metadata_check.py` holds the reviewed sha256 of each
+file as it is now; a changed file fails `just guards-scan`.
 
 ## Pristine source
 
@@ -88,8 +94,9 @@ four setup screens that have a cancel control. So the script is changed to send 
   reads it.
 - Held by `the_page_script_sends_no_key_but_escape` and its negative control
   `a_page_script_that_lets_another_key_through_fails_the_rule` in `apps/client/tests/source_rules.rs`.
-  The webview run (WebKitGTK on Linux, WKWebView on macOS) that types a planted secret with a dialog
-  mounted and counts the requests to `__events` is not part of the patch and is not done yet.
+  Measured on WebKitGTK 2.54.4 with a dialog mounted: a planted value typed in a secret field made no
+  request to `__events` until the submit, except the one of an Escape. The same run on WKWebView is not
+  done yet.
 
 ## Focus
 

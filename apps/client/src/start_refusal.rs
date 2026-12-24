@@ -6,7 +6,8 @@
 //! (`docs/security/desktop-client.md` rule 22). No window opens when the
 //! process is not safe, when an argument was refused (the window system of
 //! macOS reads the arguments as settings), or when there are no words, no
-//! judged target or no thread for a webview. A window holds a fixed sentence
+//! judged target or no thread for a webview. A system that cannot run the
+//! sandbox of the webview gets a message with no webview. A window holds a fixed sentence
 //! and at most one path: the text of a system error and the values of the
 //! settings file go to standard error only.
 
@@ -14,6 +15,7 @@ use std::error::Error;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use dioxus_desktop::SandboxUnavailable;
 use pigeon_platform::data_dir::DataDirError;
 use pigeon_platform::default_dir::DefaultDirError;
 use pigeon_platform::target_gate::TargetRefused;
@@ -23,8 +25,10 @@ use crate::args::ArgsError;
 use crate::backend::BackendStartError;
 use crate::profile_dir::ProfileDirError;
 use crate::startup::StartupError;
+use crate::text::common::{controls, window};
 use crate::text::names::plain_path;
-use crate::text::{StartError, UserText};
+use crate::text::start::refusal;
+use crate::text::{Message, StartError, Texts, UserText};
 
 /// Another client holds `client.lock` of the folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
@@ -36,6 +40,12 @@ pub struct FolderInUse;
 #[error("the lock of the profile folder is broken: its client.lock cannot be used")]
 pub struct ClientLockBroken(#[source] pub io::Error);
 
+/// The process could not be started again with the variables that ask for the
+/// sandbox of the webview.
+#[derive(Debug, ThisError)]
+#[error("the client could not start itself again with the sandbox of its webview")]
+pub struct SandboxNotAsked(#[source] pub io::Error);
+
 /// Why the client did not start.
 #[derive(Debug)]
 pub enum StartRefusal {
@@ -45,10 +55,14 @@ pub enum StartRefusal {
     LogFilter(Box<dyn Error + Send + Sync>),
     /// The system allocator does not wipe freed blocks.
     Allocator(io::Error),
+    /// The web process of the webview cannot be told to run in its sandbox.
+    WebviewSandbox(SandboxNotAsked),
     /// The arguments are not the closed list.
     Arguments(ArgsError),
     /// The messages of the client cannot be used.
     Words(StartError),
+    /// This system cannot run the web process of the webview in its sandbox.
+    NoSandbox(SandboxUnavailable),
     /// No folder is named and the system gave no default one.
     DefaultFolder(DefaultDirError),
     /// The platform refused the profile folder.
@@ -84,8 +98,10 @@ impl StartRefusal {
             Self::Guards(error) => error,
             Self::LogFilter(error) => error.as_ref(),
             Self::Allocator(error) => error,
+            Self::WebviewSandbox(error) => error,
             Self::Arguments(error) => error,
             Self::Words(error) => error,
+            Self::NoSandbox(error) => error,
             Self::DefaultFolder(error) => error,
             Self::Folder(error) => error,
             Self::InUse { .. } => &FolderInUse,
@@ -127,6 +143,16 @@ pub enum RefusalForm {
     NoWindow,
     /// A window says why, and the process ends when it is closed.
     Window(RefusalNotice),
+    /// The same with no webview, because none may run: a message of the system
+    /// with [`sandbox_words`].
+    PlainWindow,
+}
+
+/// The title, the text and the button of the message about a system that cannot
+/// run the sandbox of the webview.
+#[must_use]
+pub fn sandbox_words(texts: &Texts) -> [Message; 3] {
+    [window::TITLE, refusal::SANDBOX, controls::CLOSE].map(|key| texts.plain(key))
 }
 
 /// The window of `refusal`, or none. The one table of this rule: a new refusal
@@ -138,6 +164,7 @@ pub fn form(refusal: &StartRefusal) -> RefusalForm {
         StartRefusal::Guards(_)
         | StartRefusal::LogFilter(_)
         | StartRefusal::Allocator(_)
+        | StartRefusal::WebviewSandbox(_)
         | StartRefusal::Arguments(_)
         | StartRefusal::Words(_)
         | StartRefusal::Target(_)
@@ -151,6 +178,7 @@ pub fn form(refusal: &StartRefusal) -> RefusalForm {
                 | BackendStartError::ChatThread(_),
             ..
         } => return RefusalForm::NoWindow,
+        StartRefusal::NoSandbox(_) => return RefusalForm::PlainWindow,
         StartRefusal::DefaultFolder(
             DefaultDirError::NoHome | DefaultDirError::RelativeBase { .. },
         ) => RefusalNotice::NoBase,

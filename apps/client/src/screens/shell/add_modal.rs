@@ -26,20 +26,26 @@ use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::add::{FindPlaced, NOT_UNIQUE, find_fault, paste_fault};
 use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, OwnCard, Way};
-use crate::port::chat::Found;
+use crate::port::chat::{AddFault, Found};
 use crate::screens::first_run::NoticeBox;
+use crate::text::UserText;
 use crate::text::arguments::Counted;
 use crate::text::common::words as common;
 use crate::text::shell::{add as text, chat, trust};
-use crate::text::{Message, UserText};
 
 /// The add flow `flow`, with the own card `card` beside it. `own` is the own
-/// name as a contact sees it.
+/// name as a contact sees it. `compares` when the add was refused until the
+/// number of the person is compared, and there is a place to compare it.
 #[component]
-pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element {
+pub fn AddModal(
+    flow: AddFlow,
+    card: OwnCard,
+    own: Option<UserText>,
+    #[props(default)] compares: bool,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let actions = actions(&flow.phase);
+    let actions = actions(&flow.phase, compares);
     let adding = flow.phase.is_adding();
     // "Try again" of the own card takes itself away: a failed card counts too.
     let step = step_of(&flow.phase) * 2 + u8::from(matches!(card, OwnCard::Failed(_)));
@@ -62,6 +68,7 @@ pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element 
                                 number: chosen.number,
                                 colour: UserColour::of(chosen.account.bytes()),
                                 step,
+                                compares,
                             }
                         },
                         AddPhase::CardRead { card, step } => rsx! {
@@ -70,6 +77,7 @@ pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element 
                                 number: card.number,
                                 colour: UserColour::of(card.account.bytes()),
                                 step,
+                                compares,
                             }
                         },
                         AddPhase::Added { added, check } => rsx! {
@@ -137,13 +145,11 @@ const fn says_who(phase: &AddPhase) -> bool {
 
 /// The foot of the dialog in `phase`: Back and Add before an add, Back, the
 /// comparison and "Send a message" after it, nothing on a form. No button holds
-/// a name.
-fn actions(phase: &AddPhase) -> Element {
+/// a name. `compares` as in [`AddModal`].
+fn actions(phase: &AddPhase, compares: bool) -> Element {
     let words = texts();
     match phase {
-        AddPhase::Chosen { .. } | AddPhase::CardRead { .. } => {
-            add_actions(words.plain(text::ADD_CARD), phase.is_adding())
-        }
+        AddPhase::Chosen { .. } | AddPhase::CardRead { .. } => add_actions(phase, compares),
         AddPhase::Added { added, check } => {
             let compare = offers_compare(*check, added.contact.trust);
             rsx! {
@@ -179,18 +185,41 @@ fn back() -> &'static str {
     ShellControl::Back.form().unwrap_or_default()
 }
 
-/// Back, and the add labelled `label`, `busy` while it runs. The flow cannot be
-/// closed then, so the way to lock is there too.
-fn add_actions(label: Message, busy: bool) -> Element {
-    let back_label = texts().plain(common::BACK);
+/// Back, and the add, off while it runs. The flow cannot be closed then, so the
+/// way to lock is there too. After a refusal for changed keys the same add would
+/// be refused again, so it is not offered: with `compares` the comparison of the
+/// number is, on the message request of the person.
+fn add_actions(phase: &AddPhase, compares: bool) -> Element {
+    let words = texts();
+    let busy = phase.is_adding();
+    let for_keys = matches!(
+        phase,
+        AddPhase::Chosen {
+            step: AddStep::Refused(AddFault::KeysChanged),
+            ..
+        } | AddPhase::CardRead {
+            step: AddStep::Refused(AddFault::KeysChanged),
+            ..
+        }
+    );
     rsx! {
         LockWhile { waiting: busy }
-        ActionButton { form: back(), kind: ButtonKind::Ghost, label: back_label }
-        ActionButton {
-            form: ShellControl::AddConfirm.form().unwrap_or_default(),
-            kind: ButtonKind::Primary,
-            label,
-            busy,
+        ActionButton { form: back(), kind: ButtonKind::Ghost, label: words.plain(common::BACK) }
+        if compares {
+            ActionButton {
+                form: ShellControl::Compare.form().unwrap_or_default(),
+                kind: ButtonKind::Primary,
+                label: words.plain(chat::COMPARE_NUMBER),
+            }
+            Fixed { control: ShellControl::Compare }
+        }
+        if !for_keys {
+            ActionButton {
+                form: ShellControl::AddConfirm.form().unwrap_or_default(),
+                kind: ButtonKind::Primary,
+                label: words.plain(text::ADD_CARD),
+                busy,
+            }
         }
     }
 }

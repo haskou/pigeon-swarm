@@ -36,15 +36,15 @@ fn needs_restart(current: Option<&OsStr>) -> bool {
 pub fn scribble_freed_memory() -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     if needs_restart(std::env::var_os(SWITCH.0).as_deref()) {
-        return Err(restart());
+        return Err(restart(&[SWITCH]));
     }
     Ok(())
 }
 
-/// Replaces the process with the same program and arguments and the switch set. Returns only
-/// when that fails.
-#[cfg(target_os = "macos")]
-fn restart() -> std::io::Error {
+/// Replaces the process with the same program and arguments and `variables` set. Returns only
+/// when that fails. The start of the webview library on Linux uses it too (`webkit_env.rs`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn restart(variables: &[(&str, &str)]) -> std::io::Error {
     use std::os::unix::process::CommandExt;
     let program = match std::env::current_exe() {
         Ok(program) => program,
@@ -55,15 +55,18 @@ fn restart() -> std::io::Error {
     if let Some(name) = arguments.next() {
         command.arg0(name);
     }
-    command.args(arguments).env(SWITCH.0, SWITCH.1).exec()
+    command
+        .args(arguments)
+        .envs(variables.iter().copied())
+        .exec()
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
+    #[cfg(target_os = "macos")]
     fn only_the_exact_switch_lets_the_start_go_on() {
+        use super::*;
         assert!(!needs_restart(Some(OsStr::new("1"))));
         assert!(needs_restart(None));
         assert!(needs_restart(Some(OsStr::new(""))));
@@ -75,10 +78,12 @@ mod tests {
     #[test]
     fn the_restart_keeps_the_program_and_the_arguments() {
         let text = include_str!("malloc_scribble.rs");
-        let body = &text[text.find("fn restart()").unwrap()..text.find("#[cfg(all(test").unwrap()];
+        let body = &text[text.find("fn restart(").unwrap()..text.find("#[cfg(test)]").unwrap()];
         assert!(body.contains("std::env::current_exe()"));
         assert!(body.contains("command.arg0(name);"));
-        assert!(body.contains("command.args(arguments).env(SWITCH.0, SWITCH.1).exec()"));
+        assert!(body.contains(".args(arguments)"));
+        assert!(body.contains(".envs(variables.iter().copied())"));
+        assert!(body.contains(".exec()"));
         assert!(!body.contains("env_remove") && !body.contains("env_clear"));
     }
 }

@@ -32,10 +32,10 @@ use crate::port::chat::{
     ChatEvent, ChatPage, ContactLine, ContactPage, ContactsCursor, DeleteFault, FindFault,
     Findable, Found, HistoryFault, HistoryPosition, HistorySlice, ListFault, LocalNameText, Me,
     MessageText, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList,
-    RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, StartFault, StartReport, Told, Trust,
-    TypedNumber,
+    RequestTexts, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault,
+    StartReport, StrangersFault, TextsFault, Told, Trust, TypedNumber,
 };
-use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{
     AccountNumber, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
@@ -61,6 +61,7 @@ pub mod details;
 pub mod devices;
 pub mod end;
 pub mod erase;
+pub mod fresh;
 pub mod full;
 pub mod keep;
 pub mod language;
@@ -77,10 +78,14 @@ pub mod qr;
 pub mod removal;
 pub mod requests;
 pub mod security;
+pub mod shown;
+pub mod spoken;
 pub mod stored;
+pub mod strangers;
 pub mod strings;
 pub mod subject;
 pub mod time;
+pub mod unsaved;
 pub mod username;
 pub mod verify;
 
@@ -92,13 +97,14 @@ pub use alias::{Alias, Unalias};
 pub use card::OwnCard;
 pub use chats::{Chats, Column, ColumnRow};
 pub use contacts::{Contacts, REQUEST_CAP};
-pub use conversation::{Conversation, Gate, LocalLine, Owed};
+pub use conversation::{Conversation, Gate, LocalLine, News, Owed};
 pub use cut::{Cuts, MessageKey, Opened};
 pub use delivery::{Drawn, Mark};
 pub use details::{ContactProfile, Details, Number};
 pub use devices::{ActiveDevices, DevicesPage};
 pub use end::{End, EndPlace, Growth, Hold};
 pub use erase::Erase;
+pub use fresh::{Fresh, FreshLine, FreshWords};
 pub use full::Full;
 pub use keep::{Choice, Form, KeepPage, Read, Save};
 pub use language::{Note as LanguageNote, Page};
@@ -112,10 +118,14 @@ pub use pending::{Composer, ComposerPhase, Origin, Pending, SendTicket};
 pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
-pub use requests::{Chosen, RequestAsk, Requests, RequestsPane, Said};
+pub use requests::{Chosen, RequestAsk, Requests, RequestsPane, Said, Texts};
 pub use security::{NotRight, Opener, SecurityPage};
+pub use shown::Marks;
+pub use spoken::{SPOKEN_EVERY, Spoken};
 pub use stored::{Kept, Stored};
+pub use strangers::{Setting, Strangers};
 pub use subject::Subject;
+pub use unsaved::Unsaved;
 pub use username::{NameEdit, NameRead, UsernamePage, WayOn};
 pub use verify::Check;
 
@@ -139,6 +149,8 @@ pub struct Shell {
     pub contacts: Contacts,
     /// The chats of the side column.
     pub chats: Chats,
+    /// The chats that are being marked as shown.
+    pub marks: Marks,
     /// The message requests, apart from the contacts.
     pub requests: Requests,
     /// What the main pane shows.
@@ -166,6 +178,8 @@ pub struct Shell {
     /// contact, oldest first, at most [`LOCAL_KEPT`] each. They are
     /// kept whatever conversation is open.
     pub local: BTreeMap<AccountKey, Vec<LocalLine>>,
+    /// Which chats say that such a message found no room in the history.
+    pub unsaved: Unsaved,
     /// The number the next message kept for this session only takes.
     pub next_local: u64,
     /// The number of the last opening of a chat.
@@ -192,6 +206,8 @@ pub struct Shell {
     pub deleted: Option<AccountKey>,
     /// The settings page, over the whole shell.
     pub settings: Option<KeepPage>,
+    /// The setting that refuses the first messages of strangers.
+    pub strangers: Strangers,
     /// The Nodes page of the settings: what it shows while it is open.
     pub nodes: NodesPage,
     /// The last press of a Copy button of the Nodes page, while its box is on
@@ -277,6 +293,8 @@ pub enum UserEvent {
     OlderPressed,
     /// "Show more of it" under a message that is not drawn whole.
     MorePressed(MessageKey),
+    /// The button over the end of the open chat: its newest message.
+    NewestPressed,
     /// "Show more contacts" under the rows of the side column.
     MoreContactsPressed,
     /// The composer form of the conversation with `to`, with the text as
@@ -346,6 +364,8 @@ pub enum UserEvent {
     RequestAcceptPressed,
     /// "Delete" on the request: its confirmation.
     RequestDeletePressed,
+    /// "Try again" on the request, after its messages could not be read.
+    RequestTextsRetryPressed,
     /// "Delete all" over the requests: its confirmation.
     RequestDeleteAllPressed,
     /// "Cancel", the cross, the backdrop or Escape of a dialog of the requests.
@@ -363,6 +383,10 @@ pub enum UserEvent {
     /// "User settings" in the user menu, or "Choose how many messages to
     /// keep" on the notice of a full history: the settings page opens.
     SettingsPressed,
+    /// The switch that refuses strangers.
+    StrangersSwitched,
+    /// "On" or "Off", while the setting that refuses strangers cannot be read.
+    StrangersChosen(bool),
     /// "Back to chats" on the settings page.
     SettingsClosed,
     /// "Lock": the account closes and the app goes back to the unlock screen.
@@ -559,6 +583,20 @@ pub enum PortAnswer {
         /// Where each message is now.
         rows: Vec<(RowKey, Told)>,
     },
+    /// The answer of `mark_shown` for the chat with `with`.
+    MarkedShown {
+        /// The contact.
+        with: AccountKey,
+        /// The message the chat was marked up to.
+        row: RowKey,
+        /// Done, or why nothing changed.
+        answer: Result<(), ShownFault>,
+    },
+    /// The wait `op` of the open chat ([`Shell::spoken_wait`]) is over.
+    Waited {
+        /// The wait.
+        op: Op,
+    },
     /// The answer of `delete_history` of the operation `op` for the chat with
     /// `with`.
     HistoryDeleted {
@@ -610,6 +648,27 @@ pub enum PortAnswer {
         op: Op,
         /// How many stay, or why nothing was removed.
         answer: Result<usize, RequestDeleteFault>,
+    },
+    /// The answer of `request_texts` of the operation `op`.
+    RequestTextsLoaded {
+        /// The operation that asked.
+        op: Op,
+        /// The messages of the request, or why not.
+        answer: Result<RequestTexts, TextsFault>,
+    },
+    /// The answer of `refuses_strangers` of the operation `op`.
+    StrangersRead {
+        /// The operation that asked.
+        op: Op,
+        /// The setting, or why not.
+        answer: Result<bool, StrangersFault>,
+    },
+    /// The answer of `set_refuse_strangers` of the operation `op`.
+    StrangersSet {
+        /// The operation that asked.
+        op: Op,
+        /// Done, or why it was not set.
+        answer: Result<(), StrangersFault>,
     },
     /// The answer of `set_alias` of the operation `op` for the contact
     /// `with`.
@@ -666,7 +725,7 @@ pub enum PortAnswer {
         /// The operation that asked.
         op: Op,
         /// The devices of the account, or why not.
-        answer: Result<Vec<DeviceRow>, DevicesFault>,
+        answer: Result<OwnDevices, DevicesFault>,
     },
     /// The answer of `check_paper_copy` of the operation `op`.
     PaperChecked {
@@ -852,6 +911,13 @@ pub enum ShellEffect {
         /// The messages whose state can still change.
         rows: Vec<RowKey>,
     },
+    /// Mark a chat as shown on this device: the port call `mark_shown`.
+    MarkShown {
+        /// The contact.
+        with: AccountKey,
+        /// The newest message that was shown.
+        row: RowKey,
+    },
     /// Delete the history of a chat: the port call `delete_history`. The
     /// answer comes back with `op`.
     DeleteHistory {
@@ -895,6 +961,28 @@ pub enum ShellEffect {
     DeleteAllRequests {
         /// The operation.
         op: Op,
+    },
+    /// Read the messages of a request: the port call `request_texts`. The
+    /// answer comes back with `op`.
+    LoadRequestTexts {
+        /// The operation.
+        op: Op,
+        /// The request.
+        request: RequestKey,
+    },
+    /// Read the setting that refuses strangers: the port call
+    /// `refuses_strangers`. The answer comes back with `op`.
+    ReadStrangers {
+        /// The operation.
+        op: Op,
+    },
+    /// Set the setting that refuses strangers: the port call
+    /// `set_refuse_strangers`. The answer comes back with `op`.
+    SetStrangers {
+        /// The operation.
+        op: Op,
+        /// The first messages of strangers are refused.
+        on: bool,
     },
     /// Alias a contact: the port call `set_alias`. The answer comes back
     /// with `op`.
@@ -1079,6 +1167,7 @@ impl Shell {
             me: None,
             contacts: Contacts::empty(),
             chats: Chats::empty(),
+            marks: Marks::new(),
             requests: Requests::unread(),
             main: Main::Home,
             add: None,
@@ -1089,6 +1178,7 @@ impl Shell {
             composers: BTreeMap::new(),
             pending: BTreeMap::new(),
             local: BTreeMap::new(),
+            unsaved: Unsaved::none(),
             next_local: 0,
             openings: 0,
             next_ticket: 0,
@@ -1100,6 +1190,7 @@ impl Shell {
             unalias: Unalias::Idle,
             deleted: None,
             settings: None,
+            strangers: Strangers::unread(),
             nodes: NodesPage::closed(),
             node_copy: None,
             devices: DevicesPage::Closed,
@@ -1151,7 +1242,11 @@ impl Shell {
     pub fn apply(&mut self, event: ShellEvent) -> Outcome {
         match self.step(event) {
             Ok((next, effect)) => {
-                let (mut next, effect) = next.with_due_read(effect);
+                let next = next.with_news_spoken(self);
+                let (next, effect) = next.with_due_mark(effect);
+                let (next, effect) = next.with_due_read(effect);
+                let (next, effect) = next.with_due_strangers(effect);
+                let (mut next, effect) = next.with_due_texts(effect);
                 next.drop_stale_node_copy();
                 *self = next;
                 Outcome::Moved(effect)
@@ -1201,6 +1296,7 @@ impl Shell {
             UserEvent::SendMessagePressed => conversation::send_message(self),
             UserEvent::OlderPressed => conversation::older(self),
             UserEvent::MorePressed(message) => cut::more(self, message),
+            UserEvent::NewestPressed => end::newest(self),
             UserEvent::SendSubmitted { to, text } => pending::submit(self, to, &text),
             UserEvent::RetryPressed(row) => delivery::retry(self, row),
             UserEvent::RetryPendingPressed(ticket) => pending::retry_pending(self, ticket),
@@ -1230,6 +1326,7 @@ impl Shell {
             UserEvent::RequestPressed(account) => requests::choose(self, account),
             UserEvent::RequestAcceptPressed => requests::ask_accept(self),
             UserEvent::RequestDeletePressed => requests::ask_delete(self),
+            UserEvent::RequestTextsRetryPressed => requests::texts::retry(self),
             UserEvent::RequestDeleteAllPressed => requests::ask_delete_all(self),
             UserEvent::RequestCancelled => requests::cancel(self),
             UserEvent::RequestConfirmed => requests::confirm(self),
@@ -1238,6 +1335,8 @@ impl Shell {
             UserEvent::RemoveAliasPressed => alias::unalias(self),
             UserEvent::AliasSubmitted(typed) => alias::submit(self, &typed),
             UserEvent::SettingsPressed => keep::open(self),
+            UserEvent::StrangersSwitched => strangers::switch(self),
+            UserEvent::StrangersChosen(on) => strangers::choose(self, on),
             UserEvent::SettingsClosed => keep::close(self),
             UserEvent::KeepSubmitted { choice, typed } => keep::submit(self, choice, &typed),
             UserEvent::KeepConfirmed => keep::confirm(self),
@@ -1316,6 +1415,10 @@ impl Shell {
                 to, ticket, answer, ..
             } => delivery::sent(self, to, ticket, answer),
             PortAnswer::DeliveryRead { with, rows } => Ok(delivery::read(self, with, &rows)),
+            PortAnswer::MarkedShown { with, row, answer } => {
+                shown::answered(self, with, row, answer)
+            }
+            PortAnswer::Waited { op } => spoken::waited(self, op),
             PortAnswer::HistoryDeleted { op, with, answer } => {
                 erase::deleted(self, op, with, answer)
             }
@@ -1332,6 +1435,11 @@ impl Shell {
             PortAnswer::AllRequestsDeleted { op, answer } => {
                 requests::all_deleted(self, op, answer)
             }
+            PortAnswer::RequestTextsLoaded { op, answer } => {
+                requests::texts::loaded(self, op, answer)
+            }
+            PortAnswer::StrangersRead { op, answer } => strangers::read(self, op, answer),
+            PortAnswer::StrangersSet { op, answer } => strangers::set(self, op, answer),
             PortAnswer::AliasSet { op, with, answer } => alias::aliased(self, op, with, answer),
             PortAnswer::AliasCleared { op, with, answer } => alias::removed(self, op, with, answer),
             PortAnswer::SpaceLoaded { op, answer } => keep::space_loaded(self, op, answer),
@@ -1363,8 +1471,8 @@ impl Shell {
             ChatEvent::Link(state) => link::changed(self, state),
             ChatEvent::Opened(answer) => link::opened(self, answer),
             ChatEvent::Received { from } => Ok(conversation::received(self, from)),
-            ChatEvent::ReceivedNotSaved { from, text } => {
-                Ok(conversation::received_not_saved(self, from, text))
+            ChatEvent::ReceivedNotSaved { from, why, text } => {
+                Ok(conversation::received_not_saved(self, from, why, text))
             }
             ChatEvent::Delivery { with, row, told } => Ok(delivery::changed(self, with, row, told)),
             ChatEvent::OwnNode {
@@ -1373,7 +1481,8 @@ impl Shell {
                 answer,
             } => own_node::reported(self, node, name_and_port, answer),
             ChatEvent::UsernameChanged => Ok(username::changed(self)),
-            ChatEvent::RequestsChanged => requests::changed(self),
+            ChatEvent::RemovalWaits(waits) => Ok(devices::waits_changed(self, &waits)),
+            ChatEvent::RequestsChanged { from } => requests::changed(self, from),
             ChatEvent::ContactsChanged => Ok(self.clone().reloading()),
             ChatEvent::Unnamed { text } => Ok((self.with_unnamed(text), ShellEffect::None)),
         }

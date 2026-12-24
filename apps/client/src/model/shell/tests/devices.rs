@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Devices page of the settings: the devices read when the page opens, the
 //! answers it takes and refuses, "Try again", the rule that the device in use
-//! has no Remove, and the rule that only it shows a protection level.
+//! has no Remove, the rule that only it shows a protection level, and which
+//! cause of a removal that is not finished the page holds.
 
 use super::conversation::{chatting, listed};
 use super::{moved, port, refused, user};
-use crate::model::shell::devices::{RemoveOffer, protection_of, remove_offer};
+use crate::model::shell::devices::{RemoveOffer, first_wait, protection_of, remove_offer};
 use crate::model::shell::{DevicesPage, Op, Page, PortAnswer, Refusal, Shell, ShellEffect};
 use crate::model::shell::{ShellEvent, UserEvent};
 use crate::port::chat::{ChatEvent, Direction, HistorySlice};
-use crate::port::devices::{DeviceRow, DeviceState, DevicesFault};
-use crate::port::doubles::chat::{device, key, line, slice};
+use crate::port::devices::{DeviceRow, DeviceState, DevicesFault, OwnDevices, RemovalWait};
+use crate::port::doubles::chat::{device, key, line, own_devices, slice};
 use crate::port::first_run::Tier;
 
 /// Every fault the page tells apart.
@@ -58,16 +59,21 @@ fn devices_page() -> (Shell, Op) {
 /// The Devices page after the read answered `answer`.
 fn answered(answer: Result<Vec<DeviceRow>, DevicesFault>) -> Shell {
     let (mut shell, op) = devices_page();
-    moved(&mut shell, port(PortAnswer::DevicesLoaded { op, answer }));
+    moved(&mut shell, answer_event(op, answer));
     shell
+}
+
+/// The page that shows `rows` while no removal waits.
+const fn shown(rows: Vec<DeviceRow>) -> DevicesPage {
+    DevicesPage::Loaded {
+        rows,
+        removal: None,
+    }
 }
 
 /// The answer of the read `op`.
 fn loaded_event(op: Op, rows: Vec<DeviceRow>) -> ShellEvent {
-    port(PortAnswer::DevicesLoaded {
-        op,
-        answer: Ok(rows),
-    })
+    answer_event(op, Ok(rows))
 }
 
 #[test]
@@ -124,25 +130,19 @@ fn the_devices_the_library_lists_are_the_rows_in_its_order_with_every_state() {
         device(3, DeviceState::Revoked, false),
         device(4, DeviceState::Removed, false),
     ];
-    assert_eq!(
-        answered(Ok(rows.clone())).devices,
-        DevicesPage::Loaded(rows)
-    );
+    assert_eq!(answered(Ok(rows.clone())).devices, shown(rows));
 }
 
 #[test]
 fn a_list_with_no_row_of_this_device_is_shown_as_it_is() {
     let rows = vec![device(2, DeviceState::Active, false)];
     let shell = answered(Ok(rows.clone()));
-    assert_eq!(shell.devices, DevicesPage::Loaded(rows));
+    assert_eq!(shell.devices, shown(rows));
 }
 
 #[test]
 fn an_empty_list_is_a_loaded_page() {
-    assert_eq!(
-        answered(Ok(Vec::new())).devices,
-        DevicesPage::Loaded(Vec::new())
-    );
+    assert_eq!(answered(Ok(Vec::new())).devices, shown(Vec::new()));
 }
 
 #[test]
@@ -318,6 +318,7 @@ fn opened_chat(mut shell: Shell, byte: u8) -> (Shell, Op) {
 
 /// The answer `answer` of the read `op`.
 fn answer_event(op: Op, answer: Result<Vec<DeviceRow>, DevicesFault>) -> ShellEvent {
+    let answer = answer.map(own_devices);
     port(PortAnswer::DevicesLoaded { op, answer })
 }
 
@@ -421,4 +422,90 @@ fn the_devices_page_tells_the_conversations_what_it_read() {
     let several = with_another(DeviceState::Active);
     moved(&mut shell, loaded_event(op_of(&effect), several));
     assert!(shell.active_devices.several());
+}
+
+// ---- the removal of a device that is not finished -------------------------
+
+/// The Devices page whose read said that the removal of a device waits for
+/// `waits`.
+fn waiting_for(waits: Vec<RemovalWait>) -> Shell {
+    let (mut shell, op) = devices_page();
+    let answer = Ok(OwnDevices {
+        rows: with_another(DeviceState::Revoked),
+        waits,
+    });
+    moved(&mut shell, port(PortAnswer::DevicesLoaded { op, answer }));
+    shell
+}
+
+/// What the runtime says after a round of the rotations.
+const fn round(waits: Vec<RemovalWait>) -> ShellEvent {
+    ShellEvent::Runtime(ChatEvent::RemovalWaits(waits))
+}
+
+/// The cause the page of `shell` shows.
+fn shown_cause(shell: &Shell) -> Option<RemovalWait> {
+    match &shell.devices {
+        DevicesPage::Loaded { removal, .. } => *removal,
+        other @ (DevicesPage::Closed | DevicesPage::Loading(_) | DevicesPage::Failed(_)) => {
+            panic!("the devices are not listed: {other:?}")
+        }
+    }
+}
+
+/// Every cause, in the order in which the page picks one.
+const PICKED_IN_THIS_ORDER: [RemovalWait; 4] = [
+    RemovalWait::Refused,
+    RemovalWait::LocalFailure,
+    RemovalWait::NoAnswer,
+    RemovalWait::ContactsNotTold,
+];
+
+#[test]
+fn of_several_causes_the_first_of_the_order_is_shown_wherever_it_stands() {
+    assert_eq!(first_wait(&[]), None);
+    for (place, first) in PICKED_IN_THIS_ORDER.into_iter().enumerate() {
+        let mut waits = PICKED_IN_THIS_ORDER[place..].to_vec();
+        assert_eq!(first_wait(&waits), Some(first), "{waits:?}");
+        waits.reverse();
+        assert_eq!(first_wait(&waits), Some(first), "{waits:?}");
+        assert_eq!(first_wait(&[first, first]), Some(first));
+    }
+}
+
+#[test]
+fn the_cause_comes_with_the_devices_and_nothing_waits_when_none_came() {
+    assert_eq!(shown_cause(&waiting_for(vec![])), None);
+    let both = vec![RemovalWait::ContactsNotTold, RemovalWait::NoAnswer];
+    let shell = waiting_for(both);
+    assert_eq!(shown_cause(&shell), Some(RemovalWait::NoAnswer));
+}
+
+#[test]
+fn a_round_of_the_runtime_changes_the_cause_and_takes_it_away_and_reads_nothing() {
+    let mut shell = waiting_for(vec![RemovalWait::NoAnswer]);
+    for (waits, cause) in [
+        (vec![RemovalWait::Refused], Some(RemovalWait::Refused)),
+        (
+            vec![RemovalWait::ContactsNotTold],
+            Some(RemovalWait::ContactsNotTold),
+        ),
+        (vec![], None),
+        (vec![RemovalWait::NoAnswer], Some(RemovalWait::NoAnswer)),
+    ] {
+        assert_eq!(moved(&mut shell, round(waits)), ShellEffect::None);
+        assert_eq!(shown_cause(&shell), cause);
+    }
+}
+
+#[test]
+fn a_round_of_the_runtime_changes_nothing_on_a_page_that_lists_no_devices() {
+    let loading = devices_page().0;
+    let failed = answered(Err(DevicesFault::Store));
+    for mut shell in [listed(), loading, failed] {
+        let before = shell.clone();
+        let effect = moved(&mut shell, round(vec![RemovalWait::Refused]));
+        assert_eq!(effect, ShellEffect::None);
+        assert_eq!(shell, before);
+    }
 }

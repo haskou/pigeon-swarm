@@ -16,9 +16,9 @@ use crate::model::first_run::finishing::can_start_again;
 use crate::model::first_run::notices::ANSWER_WAIT;
 use crate::model::first_run::strings;
 use crate::model::first_run::{
-    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NodePhase, Protect, ProtectForm,
-    ProtectNotice, ReadyFor, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage,
-    StartRefusal, Unlock, Welcome,
+    CheckNotes, Existing, Finishing, MismatchStep, Names, NamesPhase, NodePhase, Protect,
+    ProtectForm, ProtectNotice, ReadyFor, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown,
+    Session, Stage, StartRefusal, Unlock, Welcome,
 };
 use crate::port::doubles::{Call, PLANTED_NODE_ID, Script, account_number, group, node_address};
 use crate::port::first_run::{
@@ -102,13 +102,13 @@ fn create_a_new_account_on_a_folder_that_holds_one_opens_its_unlock_gate() {
 fn i_already_have_an_account_goes_to_the_two_ways_without_the_backend() {
     let mut run = Run::new();
     assert!(run.press(Control::WelcomeExisting));
-    assert_eq!(run.stage(), Stage::ExistingAccount);
+    assert_eq!(run.stage(), Stage::ExistingAccount(Existing::Choosing));
     assert_eq!(run.backend.calls(), []);
 }
 
 #[test]
 fn back_on_the_two_ways_goes_to_the_welcome() {
-    let mut run = Run::at(Stage::ExistingAccount, Session::new());
+    let mut run = Run::at(Stage::ExistingAccount(Existing::Choosing), Session::new());
     assert!(run.press(Control::ExistingBack));
     assert_eq!(run.stage(), Stage::Welcome(Welcome::Idle));
     assert_eq!(run.backend.calls(), []);
@@ -116,7 +116,7 @@ fn back_on_the_two_ways_goes_to_the_welcome() {
 
 #[test]
 fn link_with_another_device_does_nothing() {
-    let mut run = Run::at(Stage::ExistingAccount, Session::new());
+    let mut run = Run::at(Stage::ExistingAccount(Existing::Choosing), Session::new());
     assert_does_nothing(&mut run, Control::ExistingLink);
 }
 

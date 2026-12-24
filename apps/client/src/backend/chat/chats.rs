@@ -114,7 +114,7 @@ async fn row_of(
         }
         None => None,
     };
-    let (time_ms, cut) = (row.time_ms(), row.preview_is_cut());
+    let (time_ms, cut, unread) = (row.time_ms(), row.preview_is_cut(), row.unread());
     // The library gives strict UTF-8; a byte that is not would show as U+FFFD.
     let preview = MessageText::new(String::from_utf8_lossy(&row.into_preview()).into_owned());
     Ok(ChatRowLine {
@@ -126,6 +126,7 @@ async fn row_of(
             cut,
             delivery,
         },
+        unread,
     })
 }
 

@@ -552,7 +552,15 @@ pub(crate) fn assert_stranger_name_shows_text(draw: impl Fn(&str) -> String) {
     assert_payloads_shown(draw, crate::text::names::cut_name);
 }
 
-/// The check of all three: `shown` is the text the slot must show for a payload.
+/// Like [`assert_name_shows_text`] for the first line of a message of a
+/// stranger, which is cut to its limit.
+pub(crate) fn assert_line_shows_text(draw: impl Fn(&str) -> String) {
+    assert_payloads_shown(draw, |payload| {
+        crate::text::names::cut_line(payload).expect("every payload draws something")
+    });
+}
+
+/// The check of all four: `shown` is the text the slot must show for a payload.
 fn assert_payloads_shown(draw: impl Fn(&str) -> String, shown: impl Fn(&str) -> String) {
     let plain = draw("plain");
     for payload in PAYLOADS {

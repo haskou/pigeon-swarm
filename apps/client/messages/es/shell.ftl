@@ -129,6 +129,8 @@ shell-add-request-text = Esta persona tiene una solicitud de mensaje que este di
 shell-add-history-title = No se añadió el contacto: el historial de mensajes está lleno.
 shell-add-history-text = El historial de mensajes de este dispositivo está lleno y hay mensajes de esta persona en espera. Libera espacio y vuelve a añadir a esta persona.
 shell-add-unclassified-title = No se añadió el contacto.
+shell-add-keys-compare-text = La clave de esta cuenta puede haber sido robada o estar rota. Esta persona tiene una solicitud de mensaje en este dispositivo: compara primero el número allí y después vuelve a añadir a esta persona.
+shell-add-keys-text = La clave de esta cuenta puede haber sido robada o estar rota, y aquí no puedes comparar el número. Habla con esta persona fuera de Pigeon Swarm, por ejemplo en una llamada de confianza, antes de fiarte de esta cuenta.
 shell-add-address-text = El nodo de esta tarjeta está en una dirección que no es pública, así que Pigeon Swarm no se conectó a él. Pide a esta persona una tarjeta con una dirección pública.
 shell-add-your-card = Tu tarjeta de contacto
 shell-add-card-loading = Obteniendo tu tarjeta…
@@ -152,6 +154,20 @@ shell-chat-cut-text = Este mensaje es más largo de lo que se muestra aquí.
 shell-chat-cut-more = Mostrar más
 shell-chat-cut-spoken-more = Ahora se muestra más de este mensaje.
 shell-chat-cut-spoken-all = Ahora se muestra el mensaje completo.
+shell-chat-spoken-new = Mensaje nuevo en este chat
+shell-chat-newest = Ir al mensaje más reciente
+shell-chat-new-line =
+    { $count ->
+        [one] Mensaje nuevo
+       *[other] Mensajes nuevos
+    }
+shell-chats-new-count =
+    { $count ->
+        [one] { $count } mensaje nuevo
+       *[other] { $count } mensajes nuevos
+    }
+shell-chats-new-many = Más de 99 mensajes nuevos
+shell-chats-new-cap = 99+
 shell-chat-private = Solo tú y quien tiene esta cuenta podéis leer lo que pasa aquí.
 shell-chat-send = Enviar
 shell-chat-placeholder = Escribe un mensaje
@@ -460,6 +476,10 @@ shell-devices-state-removed = Quitado
 shell-devices-remove-here = Para quitar este dispositivo, usa otro dispositivo vinculado.
 shell-devices-remove = Quitar
 shell-devices-link = Vincular un dispositivo
+shell-devices-removal-no-answer = Todavía no se ha terminado de quitar un dispositivo. Este dispositivo aún no ha podido cambiar la clave de tu buzón en tu nodo. Hasta entonces, el dispositivo quitado puede seguir dejando mensajes en este buzón. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto.
+shell-devices-removal-refused = Todavía no se ha terminado de quitar un dispositivo. Tu nodo no ha aceptado la clave nueva de tu buzón. Hasta entonces, el dispositivo quitado puede seguir dejando mensajes en este buzón. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto.
+shell-devices-removal-messages = Después de quitar un dispositivo, tu nodo ha aceptado una clave nueva para el buzón de este dispositivo. Algunos contactos aún no han recibido la clave nueva, así que sus mensajes pueden tardar más en llegar. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto.
+shell-devices-removal-local = Todavía no se ha terminado de quitar un dispositivo. Pigeon Swarm no ha podido leer o guardar datos en este dispositivo. Comprueba que tiene espacio libre. Lo vuelve a intentar solo mientras esté abierto.
 shell-devices-not-read-title = No se han podido leer tus dispositivos
 shell-devices-store-text = Pigeon Swarm no ha podido leer los datos guardados en este dispositivo. Inténtalo de nuevo. Si sigue pasando, comprueba que este dispositivo tiene espacio libre.
 shell-not-built-link-device = Vincular un dispositivo nuevo

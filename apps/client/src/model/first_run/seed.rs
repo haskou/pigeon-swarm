@@ -97,7 +97,7 @@ pub(super) fn route_gate(stage: &Stage, session: &Session, event: SeedGateEvent)
     match stage {
         Stage::SeedGate(gate) => on_gate(*gate, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedShown(_)
@@ -184,7 +184,7 @@ pub(super) fn route_shown(stage: &Stage, session: &Session, event: SeedShownEven
     match stage {
         Stage::SeedShown(shown) => on_shown(*shown, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)

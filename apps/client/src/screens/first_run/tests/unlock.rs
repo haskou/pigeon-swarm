@@ -181,7 +181,7 @@ pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
 
 /// The parts the markers of the gate name in `state`.
 pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
-    let mut parts: BTreeSet<String> = match state {
+    match state {
         UnlockState::KeyStoreAdapterFault => BTreeSet::from([say(strings::unlock::CLOSE_APP.what)]),
         UnlockState::Unclassified => BTreeSet::from([say(strings::unlock::WHY_NOT_OPENED.what)]),
         UnlockState::HandOverFailed => BTreeSet::from([say(strings::unlock::WHY_NOT_HANDED.what)]),
@@ -210,11 +210,7 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
         | UnlockState::ReadingAgain(_)
         | UnlockState::OpeningToRead
         | UnlockState::OpenedToRead => BTreeSet::new(),
-    };
-    if draws_restore(state) {
-        parts.insert(say(strings::RESTORE_FROM_SEED.what));
     }
-    parts
 }
 
 /// `true` for a state whose screen draws "Restore from seed": the ones that
@@ -1609,9 +1605,6 @@ fn retry_leads_back_to_the_form_without_the_backend() {
 #[test]
 fn the_controls_that_are_not_built_do_nothing() {
     let cases = [
-        (UnlockState::Form { problem: None }, Control::UnlockRestore),
-        (ANOTHER_STORE, Control::UnlockRestore),
-        (OLD_STORE_GONE, Control::UnlockRestore),
         (UnlockState::KeyLost, Control::UnlockLink),
         (UnlockState::KeyStoreAdapterFault, Control::UnlockClose),
     ];

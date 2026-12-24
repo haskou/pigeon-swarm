@@ -26,7 +26,10 @@ requests-not-readable =
     }
 requests-empty-title = No message requests
 requests-empty-text = When someone you have not added writes to you first, a request may appear here. You get no notification.
+requests-empty-refusing = You refuse requests from people you have not added. You can change that in the privacy settings.
 requests-delete-all = Delete all
+requests-privacy-hint = You can refuse requests from people you have not added.
+requests-privacy-link = Privacy settings
 
 ## One request
 
@@ -38,6 +41,14 @@ requests-received-yesterday = Received yesterday,
 requests-received-on = Received on
 requests-not-confirmed = Not confirmed
 requests-compared = Number compared
+requests-first-message = First message
+requests-message-note = This text is from an unconfirmed sender. It is shown as plain text: links do not open and nothing is loaded.
+requests-messages-many = { $count } messages, oldest first
+requests-messages-note-many = These texts are from an unconfirmed sender. They are shown as plain text: links do not open and nothing is loaded.
+requests-message-not-checked = Pigeon Swarm has not checked yet that the device that sent this still belongs to this person. It does that when you accept. Links do not open and nothing is loaded.
+requests-no-text = This request has no message.
+requests-not-kept = Some messages of this request were not kept on this device.
+requests-texts-not-read = The messages of this request could not be read. Try again, or delete the request. You can accept it once they can be read.
 requests-matched-title = The numbers match.
 requests-matched-text = You compared the number and it matched. This account belongs to the person you compared it with.
 requests-keys-title = The key of this account may have been stolen or broken
@@ -67,6 +78,7 @@ requests-accept-title = Accept this request?
 requests-accept-body = The sender is not confirmed. If you accept, this person can write to you and is added to your contacts. You cannot undo this.
 requests-accept-confirm = Accept and add
 requests-accepting = Accepting the request…
+requests-accepted = Added to your contacts. Their messages are now in the chat.
 requests-accepted-no-text = Added to your contacts.
 requests-accepted-no-reply = The automatic reply to them was not sent. It can go with the next message you write to them.
 requests-accepted-removed =
@@ -110,6 +122,19 @@ requests-delete-failed-title = Nothing was deleted.
 requests-delete-failed-unreadable = This device cannot read this request.
 requests-delete-failed-other = Try again. If this keeps happening, close Pigeon Swarm and start it again.
 
-## The part that is not built yet
+## The setting that refuses strangers, on the privacy page
 
-requests-not-built-texts = The messages of a request
+requests-setting-intro = Choose who can send you a first message.
+requests-setting-card = Message requests
+requests-setting-title = Refuse requests from people you have not added
+requests-setting-text = When it is on, first messages from people you have not added are dropped. You cannot get them back.
+requests-setting-off = Off
+requests-setting-on = On
+requests-setting-added = People you added on this device can still write to you.
+requests-setting-dropped-too = When it is on, first messages from a person you accepted only on another of your devices, or from a contact you deleted, can be dropped too. This device does not tell you.
+requests-setting-list = Requests already in the list stay until you accept or delete them.
+requests-setting-device = This setting applies to this device.
+requests-setting-not-block = It is not a block of one person. It affects everyone you have not added, and people you deleted.
+requests-setting-on-note = Messages dropped now are gone. If you want to hear from someone, add that person first.
+requests-setting-not-read = This setting could not be read. Until you choose again, first messages from people you have not added may be dropped.
+requests-setting-not-saved = The setting was not saved.

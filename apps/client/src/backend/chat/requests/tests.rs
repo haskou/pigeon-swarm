@@ -15,14 +15,15 @@ use tokio::task::LocalSet;
 
 use super::{
     accept_checked, accept_fault, accept_one, accept_roles, delete, delete_all, delete_checked,
-    delete_fault, is_replaced, listed_trust, milliseconds, name_of, requests,
+    delete_fault, is_replaced, listed_trust, milliseconds, name_of, refuses_strangers, requests,
+    set_refuse_strangers, strangers_fault, texts, texts_fault,
 };
 use crate::backend::chat::session::{Shared, SharedState};
 use crate::backend::chat::thread::{RequestsCommand, serve_requests};
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, ContactName, ListFault, RequestDeleteFault, RequestKey,
-    RequestTrust,
+    RequestTrust, StrangersFault, TextsFault,
 };
 use crate::port::doubles::block_on;
 use crate::port::doubles::chat::request;
@@ -31,6 +32,8 @@ use crate::port::doubles::chat::request;
 const DONE: Accepted = Accepted {
     no_reply: true,
     removed: 2,
+    texts: 3,
+    not_kept: false,
 };
 
 /// Runs an accept whose target is `target`, whose request was replaced as
@@ -180,6 +183,9 @@ fn every_call_on_the_requests_ends_a_quiet_read_of_the_inbox() {
         counted(|reply| RequestsCommand::Accept(ASKED, reply)).await;
         counted(|reply| RequestsCommand::Delete(ASKED, reply)).await;
         counted(RequestsCommand::DeleteAll).await;
+        counted(|reply| RequestsCommand::Texts(ASKED, reply)).await;
+        counted(RequestsCommand::RefusesStrangers).await;
+        counted(|reply| RequestsCommand::SetRefuseStrangers(true, reply)).await;
     });
 }
 
@@ -201,6 +207,38 @@ fn with_no_account_open_every_call_is_closed() {
         block_on(delete_all(&shared)),
         Err(RequestDeleteFault::Closed)
     );
+    assert_eq!(block_on(texts(&shared, ASKED)), Err(TextsFault::Closed));
+    // Closed is no value: nothing says that strangers are let in.
+    assert_eq!(
+        block_on(refuses_strangers(&shared)),
+        Err(StrangersFault::Closed)
+    );
+    assert_eq!(
+        block_on(set_refuse_strangers(&shared, true)),
+        Err(StrangersFault::Closed)
+    );
+}
+
+#[test]
+fn every_failed_read_of_the_texts_and_of_the_setting_has_its_fault() {
+    let store = || HandleError::Sdk(SdkError::NothingReceived);
+    for (error, fault) in [
+        (HandleError::Closed, TextsFault::Closed),
+        (HandleError::ActorPanicked, TextsFault::Closed),
+        (HandleError::NoMessageRequest, TextsFault::Gone),
+        (HandleError::MessageRequestDamaged, TextsFault::Unreadable),
+        (store(), TextsFault::Unclassified),
+    ] {
+        assert_eq!(texts_fault(&error), fault, "{error:?}");
+    }
+    for (error, fault) in [
+        (HandleError::Closed, StrangersFault::Closed),
+        (HandleError::ActorPanicked, StrangersFault::Closed),
+        (HandleError::StrangerSettingDamaged, StrangersFault::Damaged),
+        (store(), StrangersFault::Unclassified),
+    ] {
+        assert_eq!(strangers_fault(&error), fault, "{error:?}");
+    }
 }
 
 #[test]
@@ -211,6 +249,7 @@ fn every_refusal_of_an_accept_has_its_fault() {
             HandleError::Trust(TrustError::NotAContact),
             AcceptFault::Gone,
         ),
+        (HandleError::NoMessageRequest, AcceptFault::Gone),
         (HandleError::Closed, AcceptFault::Closed),
         (HandleError::ActorPanicked, AcceptFault::Closed),
         (HandleError::Busy, AcceptFault::Busy),

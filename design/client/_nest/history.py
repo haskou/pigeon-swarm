@@ -10,7 +10,7 @@ from msgreq import REQUESTS, detail, page, request_row
 from msgreq_copy import HIST, MESSAGE_STATES
 from new_messages import TODAY, YESTERDAY, alice, me, stream
 from screens import (ALICE, DESK_W, rows_of, BRUNO_PIC, CHEN, DANA, avatar, btn, day, desktop, empty_main, field, intro_card, mac_composer, mac_details, mac_header, mac_history, mac_menu,
-                     mac_messages, modal, note, scrim, state_row, who, with_first_row)
+                     mac_messages, modal, note, scrim, state_row, who, with_first_rows)
 
 ENGLISH, SPANISH = 0, 1
 MIN_ROWS, MAX_ROWS = "100", "100,000"   # RetentionSetting: MIN_RETENTION_ROWS and MAX_RETENTION_ROWS of pigeon-core
@@ -160,7 +160,7 @@ def received(lang=ENGLISH):
     closed = desktop("History / received message not saved, chat not open", [empty_main()], 0, mac=True, chats="all", open_alice=False)
     return [shown("History / received message not saved, chat full", "HIST_SEND_CHAT_TITLE", delete_this(lang)),
             shown("History / received message not saved, history of the device full", "HIST_SEND_DEVICE_TITLE", delete_any(lang)),
-            with_first_row(closed, state_row("Alice Martin", ALICE, not_saved, "alert", "orange"))]
+            with_first_rows(closed, state_row("Alice Martin", ALICE, not_saved, "alert", "orange"), state_row("Bruno", BRUNO_PIC, not_saved, "alert", "orange", new=3))]
 
 
 def screens():

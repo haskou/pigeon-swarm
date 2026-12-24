@@ -22,6 +22,9 @@ pub enum MessageKey {
     Session(u64),
     /// An own message whose send did not answer yet, or was refused.
     Pending(SendTicket),
+    /// A message of the request on the page, by its place among them: they are
+    /// oldest first, and a later one never takes the place of another.
+    Request(usize),
 }
 
 /// The last press on "Show more of it".
@@ -144,10 +147,12 @@ impl Shell {
         self.cuts.quiet();
         if let Some(chat) = self.chat_mut() {
             chat.cuts.quiet();
+            chat.news.spoken.quiet();
         }
         if let Main::Contact(details) = &mut self.main {
             details.erased = false;
         }
+        self.strangers.not_saved = false;
         // That the numbers of a message request match is said once.
         self.change_chosen(Chosen::quiet);
         self
@@ -165,8 +170,18 @@ pub(super) fn more(shell: &Shell, message: MessageKey) -> Step {
         next.cuts.more(message, line.text.as_text())?;
         return Ok((next, ShellEffect::None));
     }
+    if let MessageKey::Request(place) = message {
+        let text = shell
+            .chosen_request()
+            .and_then(|chosen| chosen.text(place))
+            .ok_or(Refusal::Unexpected)?;
+        let mut grown = Ok(());
+        next.change_chosen(|chosen| grown = chosen.cuts.more(message, text.as_text()));
+        return grown.map(|()| (next, ShellEffect::None));
+    }
     let chat = shell.chat().ok_or(Refusal::Unexpected)?;
     let text = match message {
+        MessageKey::Request(_) => None,
         MessageKey::Stored(row) => chat.line(row).map(|line| &line.text),
         MessageKey::Session(number) => shell
             .local_of(chat.with)

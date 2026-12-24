@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The message requests: the list, the request the person chose, and the
-//! comparison of its number. The accept and the deletion are in [`ask`].
+//! comparison of its number. The accept and the deletion are in [`ask`], the
+//! messages of the requests in [`texts`].
 //!
 //! The list is what the account library holds. One read runs at a time; one
 //! asked for meanwhile runs after it ([`Overtaken`]). The answer of an older
@@ -9,18 +10,20 @@
 //! so a request that left the list is never replaced by another one.
 
 pub mod ask;
+pub mod texts;
 
 pub use ask::RequestAsk;
 pub(super) use ask::{
     accepted, all_deleted, ask_accept, ask_delete, ask_delete_all, cancel, confirm, deleted,
 };
+pub use texts::{First, Texts};
 
 use super::details::Number;
 use super::verify::Check;
-use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
+use super::{Cuts, Full, Main, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
-    AcceptFault, Accepted, AccountKey, ListFault, NumberFault, RequestLine, RequestList,
-    RequestTrust, SafetyNumber, Trust,
+    AcceptFault, Accepted, AccountKey, ListFault, MessageText, NumberFault, RequestKey,
+    RequestLine, RequestList, RequestTrust, SafetyNumber, Trust,
 };
 
 /// What overtook a read that runs. The list is read once more in both cases.
@@ -132,7 +135,7 @@ impl Requests {
     }
 
     /// The request of `account`.
-    fn row(&self, account: AccountKey) -> Option<&RequestLine> {
+    pub(super) fn row(&self, account: AccountKey) -> Option<&RequestLine> {
         self.rows().iter().find(|row| row.account == account)
     }
 
@@ -151,6 +154,21 @@ pub struct RequestsPane {
     pub chosen: Option<Chosen>,
     /// What the last action came to, until the next choice.
     pub said: Option<Said>,
+    /// An accept found no room in the history: the page says so, until there is
+    /// room or the person goes on to something else.
+    pub full: bool,
+    /// The first line of each request read since the page opened.
+    pub firsts: Vec<First>,
+    /// The request whose messages are being read.
+    pub reading: Option<(Op, RequestKey)>,
+}
+
+impl RequestsPane {
+    /// The notice of a full history, when the page shows it.
+    #[must_use]
+    pub fn full_notice(&self) -> Option<Full> {
+        self.full.then_some(Full::Accept)
+    }
 }
 
 /// The request the person chose, with the comparison of its number.
@@ -162,9 +180,12 @@ pub struct Chosen {
     pub number: Number,
     /// The comparison of the number.
     pub check: Check,
-    /// An accept found that its messages cannot be read on this device: the
-    /// request can only be deleted.
-    pub unreadable: bool,
+    /// Its messages.
+    pub texts: Texts,
+    /// They are read as soon as nothing else is asked for.
+    pub due: bool,
+    /// How much of each of them is drawn.
+    pub cuts: Cuts,
 }
 
 impl Chosen {
@@ -174,14 +195,25 @@ impl Chosen {
             line,
             number: Number::Hidden,
             check: Check::Idle,
-            unreadable: false,
+            texts: Texts::Reading,
+            due: true,
+            cuts: Cuts::new(),
         }
     }
 
-    /// Whether "Accept" is offered.
+    /// The message at `place` of those that were read.
+    pub(super) fn text(&self, place: usize) -> Option<&MessageText> {
+        match &self.texts {
+            Texts::Held(held) => held.texts.get(place).map(|one| &one.text),
+            Texts::Reading | Texts::Failed(_) => None,
+        }
+    }
+
+    /// Whether "Accept" is offered: its messages were read, and its keys are
+    /// not marked as changed.
     #[must_use]
     pub const fn may_accept(&self) -> bool {
-        !self.unreadable && may_accept(self.line.trust, None)
+        matches!(self.texts, Texts::Held(_)) && may_accept(self.line.trust, None)
     }
 
     /// Whether the account library compares the number now.
@@ -192,6 +224,7 @@ impl Chosen {
 
     /// The person did something else: a comparison that ended is said no more.
     pub(super) const fn quiet(&mut self) {
+        self.cuts.quiet();
         if matches!(self.check, Check::Done) {
             self.check = Check::Idle;
         }
@@ -276,15 +309,17 @@ impl Shell {
         }
     }
 
+    /// Changes the page of the requests, when the main pane shows it.
+    pub(super) fn change_pane(&mut self, change: impl FnOnce(&mut RequestsPane)) {
+        if let Main::Requests(pane) = &mut self.main {
+            change(pane);
+        }
+    }
+
     /// This shell with the page, when it shows, on no request and saying
     /// `said`.
     fn saying(mut self, said: Said) -> Self {
-        if let Main::Requests(pane) = &mut self.main {
-            *pane = RequestsPane {
-                chosen: None,
-                said: Some(said),
-            };
-        }
+        self.change_pane(|pane| *pane = pane.without_choice(Some(said)));
         self
     }
 
@@ -349,6 +384,8 @@ impl Shell {
         let Main::Requests(pane) = &mut self.main else {
             return self;
         };
+        pane.firsts
+            .retain(|first| requests.rows().iter().any(|row| row.key() == first.key));
         if matches!(pane.said, Some(Said::DeletedAll | Said::Rest(_))) {
             pane.said = requests.after_delete_all();
         }
@@ -367,19 +404,31 @@ impl Shell {
     }
 }
 
-/// "Message requests" in the side column: the page, on no request.
+/// "Message requests" in the side column: the page, on no request. The setting
+/// that refuses strangers is read with it: an empty list says when it is on. A
+/// list that could not be read is read again.
 pub(super) fn open(shell: &Shell) -> Step {
-    if !shell.uncovered() || !shell.requests.known() {
-        return Err(Refusal::Unexpected);
-    }
-    let next = Shell {
-        main: Main::Requests(RequestsPane::default()),
-        ..shell.clone()
-    };
+    let next = on_page(shell)?;
     if shell.requests.fault.is_some() && shell.requests.loading.is_none() {
         return Ok(next.reading_requests());
     }
     Ok((next, ShellEffect::None))
+}
+
+/// `shell` with the page of the requests, on no request. The list is not read.
+fn on_page(shell: &Shell) -> Result<Shell, Refusal> {
+    if !shell.uncovered() || !shell.requests.known() {
+        return Err(Refusal::Unexpected);
+    }
+    let pane = shell
+        .requests_pane()
+        .map(|pane| pane.without_choice(None))
+        .unwrap_or_default();
+    let next = Shell {
+        main: Main::Requests(pane),
+        ..shell.clone()
+    };
+    Ok(next.reading_strangers())
 }
 
 /// "Try again" after the list could not be read.
@@ -409,7 +458,7 @@ pub(super) fn choose(shell: &Shell, account: AccountKey) -> Step {
     }
     let pane = RequestsPane {
         chosen: Some(Chosen::of(line.clone())),
-        said: None,
+        ..pane.without_choice(None)
     };
     Ok((
         Shell {
@@ -420,12 +469,17 @@ pub(super) fn choose(shell: &Shell, account: AccountKey) -> Step {
     ))
 }
 
-/// The runtime says that the requests may have changed.
-pub(super) fn changed(shell: &Shell) -> Step {
+/// The runtime says that the requests may have changed. `from` wrote, when the
+/// runtime names an account: only the texts of that one can be others now.
+pub(super) fn changed(shell: &Shell, from: Option<AccountKey>) -> Step {
     if !matches!(shell.link, super::Link::Open(_)) {
         return Err(Refusal::Unexpected);
     }
-    Ok(due_after((shell.clone(), ShellEffect::None)))
+    let mut next = shell.clone();
+    if let Some(account) = from {
+        next.change_pane(|pane| pane.wrote(account));
+    }
+    Ok(due_after((next, ShellEffect::None)))
 }
 
 /// This shell with the requests read once more: after `effect`, which may read
@@ -552,4 +606,17 @@ pub(super) fn after_compare(shell: Shell, account: AccountKey) -> (Shell, ShellE
     } else {
         shell.reloading()
     }
+}
+
+/// The request of `account` on the page, with its keys marked as changed: an
+/// add of the account was refused for them. The comparison opens there, and its
+/// number is what is read: the list is read after the comparison, or by "Try
+/// again".
+pub(super) fn compare_first(shell: &Shell, account: AccountKey) -> Step {
+    let covered = Shell {
+        add: None,
+        ..shell.clone()
+    };
+    let (next, _) = choose(&on_page(&covered)?, account)?;
+    super::verify::open(&next)
 }

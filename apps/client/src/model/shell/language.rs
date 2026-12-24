@@ -75,12 +75,14 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
     }
     // The settings may have opened at another page: the space is read when the
     // privacy page is first opened, and again after a read that failed.
-    if page == Page::Privacy
-        && settings.page != Page::Privacy
-        && let Some(open) = next.settings.clone()
-        && matches!(open.read, Read::NotAsked | Read::Failed(_))
-    {
-        return Ok(keep::privacy(&next, open));
+    // The setting that refuses strangers is read each time.
+    if page == Page::Privacy && settings.page != Page::Privacy {
+        if let Some(open) = next.settings.clone()
+            && matches!(open.read, Read::NotAsked | Read::Failed(_))
+        {
+            return Ok(keep::privacy(&next, open));
+        }
+        return Ok((next.reading_strangers(), ShellEffect::None));
     }
     Ok((next, ShellEffect::None))
 }

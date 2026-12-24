@@ -108,10 +108,15 @@ Rules:
    item, not the TPM or Secure Enclave objects. A restore from the seed creates a **new** profile next to the old
    one; the old files are removed only by an explicit user action after the restore succeeded ("Remove the old
    data from this device"), never by the restore itself and never by a timer or a retry count.
+   **Next to the old one means in a profile folder of its own.** The desktop client does not restore in a folder that
+   holds account data, damaged or not. It says so before it asks for a seed, and the person starts it with a new folder.
+   So every file of the old profile stays as it is, also when the restore fails. The client keeps no pointer to another
+   profile and never moves or renames one. It does not offer to remove the old data: from the new folder it knows no
+   other profile, and in the old folder it cannot know that a restore succeeded.
    The desktop client opens only the profile in the folder that its start names or, when it names none, in the default
    folder of the user (ADR 0004 section 2, `default_dir`). A start without a named folder opens the default folder and
    no other. The client does not look for a profile in another place, so after a restore in another folder such a
-   start does not open the restored profile.
+   start does not open the restored profile. The screen that sends the person to a new folder says so.
 2. **The password-free mode exists only at T0.** T2 always has a password; the "hardware-backed" wording of
    ADR 0002 section 2.1.1 agrees (section 4, alternative 7). The writer and the reader enforce it on the pair (mode, kind) before any factor call, HKDF or AEAD (section 2.9).
    The T0 password-free mode also requires user presence at every unlock and is not offered where presence is
@@ -798,6 +803,8 @@ here.
     first failure is returned after the last. No store call: the item goes at the next clean-up, by the one retire rule
     of the list.
 - **The T1 item goes with the profile.** A locator `0x10` with no key file beside it still names an item; its name is listed before the file goes.
+  A copy of a profile folder names the same item, so removing one of the two can leave the other unable to open. A
+  question that comes before the removal of an account that was sent to a node must say so.
   - *One mint core* (W1): `list_the_t1_locator_name(lock, expected)` in `key_files/superseded.rs` is still the one
     site that mints `SupersededName`, with no name parameter, behind two `pub(super)` entries, each pinned by a
     constant of type `fn(&KeyFiles, &mut ProfileLock) -> Result<StrayT1, StoreError>`: `list_the_stray_t1_name`

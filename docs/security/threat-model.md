@@ -538,7 +538,12 @@ What follows from it ([ADR 0008 §2.12](../adr/0008-keystore-second-factor.md#21
 **The desktop client (built; it runs on Linux, and the target gate admits macOS, where no build is supported yet).** Its rules do not narrow this class. While a profile is unlocked, secrets are
 in clear in the client process and in the helper processes of the system webview, which `harden_process` does not
 cover; what another process of the same user can read there depends on the operating system and was not measured
-([desktop client §5.1](desktop-client.md#51-residuals)). What the window shows, a seed on screen included, such a process
+([desktop client §5.1](desktop-client.md#51-residuals)). On Linux the web process of WebKitGTK runs in a sandbox, so code
+that takes it over through a hostile text does not see the data folder and has no network of its own. It still talks to
+the network process, which has no sandbox, and on X11 to the X server
+([desktop client, rule 36](desktop-client.md#212-no-switch-weakens-protection)). Where the system cannot run it, the
+client does not start. The sandbox does not stop a program of
+the user. What the window shows, a seed on screen included, such a process
 can read through the accessibility interface of the system: on Linux with no permission, on macOS with the
 Accessibility permission. A macOS build opens a profile (section 2.2, "Platforms") as a
 local build, not a release, and no macOS build is supported; the residuals above were not measured on macOS, so there this describes the design.
@@ -581,8 +586,9 @@ In the desktop client (built; it runs on Linux, and the target gate admits macOS
 seed while it is shown, a typed secret and message text exist in buffers of the client process and in the helper
 processes of the webview. The client zeroes the blocks that its Rust code frees. It cannot wipe the buffers in use, the
 memory of the helper processes or, on Linux, the blocks that code other than Rust frees. All of these can reach swap or
-a hibernation image, and on Linux a crash of a helper process can write its memory to the disk. The shown seed is also
-the honest limit of
+a hibernation image. On Linux a helper process has a core limit of 1, at which the kernel starts no dump program, and an
+empty dump filter; what was measured, and the two cases in which a dump program may still start, are in
+[desktop client §5.1](desktop-client.md#51-residuals). The shown seed is also the honest limit of
 [ADR 0001 §2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed).
 What bounds the residue and what does not is in R3 of ADR 0002 §2.10. The rules of the client are in
 [desktop client §2.3](desktop-client.md#23-secrets-in-the-state-of-the-ui); what stays open is in
@@ -2463,3 +2469,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-23 | [ADR 0014 §2.9](../adr/0014-identity-record-transport.md#29-replay-and-rollback-version-floors), residual R9 | Section 2.2: a removal reaches only the node of the command, so a node that served the account before confirms the removed device until lists are copied between nodes or the owner runs `publish-device-list` with the address of that node; test `a_removal_published_to_a_node_that_served_the_account_reaches_the_contact_that_asks_it`. No other text changed |
 | 2026-12-23 | [ADR 0030 §2.1 to §2.3](../adr/0030-usernames.md#21-the-refusal-order) | Section 1, the squat row: a closed node takes a new username only from an account that holds a place and only in a served network; a withdrawal under a reserved name is taken only over a held entry. No other text changed |
 | 2026-12-23 | [Security rules of the desktop client](desktop-client.md), rules 12 and 13 | Section 2.1, the squat row and "Not built", section 2.12 (the 80-bit suffix) and section 3.1 (usernames): the client screens and the label "Not verified" are built, the marks for a name that several accounts share are not, and what a contact that takes the name of another contact can and cannot do. No other text changed |
+| 2026-12-23 | [Desktop client, rule 36](desktop-client.md#212-no-switch-weakens-protection) and [ADR 0004 §6, item 5](../adr/0004-crate-graph.md) | Section 2.3: on Linux the web process of the desktop client runs in the sandbox of WebKitGTK, and the network process does not; a system that cannot run the sandbox gets no client. Section 2.4: what keeps the memory of a helper process out of a dump after a crash on Linux. No other text changed |

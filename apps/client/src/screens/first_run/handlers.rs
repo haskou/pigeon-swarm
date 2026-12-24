@@ -186,11 +186,14 @@ pub enum Control {
     RestoreTypeAgain,
     /// Restore: "Back to the start", in a folder that takes no restore.
     RestoreToStart,
+    /// Restore: "Restore from seed", of one that may never end: how to restore
+    /// in a new folder.
+    RestoreNewFolder,
 }
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 68] = [
+    pub const ALL: [Self; 69] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -259,6 +262,7 @@ impl Control {
         Self::RestoreFinish,
         Self::RestoreTypeAgain,
         Self::RestoreToStart,
+        Self::RestoreNewFolder,
     ];
 
     /// The id of the form whose submit is this control.
@@ -333,6 +337,7 @@ impl Control {
             Self::RestoreFinish => "restore-finish",
             Self::RestoreTypeAgain => "restore-type-again",
             Self::RestoreToStart => "restore-to-start",
+            Self::RestoreNewFolder => "restore-new-folder",
         }
     }
 }
@@ -496,7 +501,8 @@ fn dispatch(
         | Control::RestoreAnotherNode
         | Control::RestoreFinish
         | Control::RestoreTypeAgain
-        | Control::RestoreToStart => press_of(control, model),
+        | Control::RestoreToStart
+        | Control::RestoreNewFolder => press_of(control, model),
     }
 }
 
@@ -581,6 +587,7 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::RestoreFinish => Event::Restore(RestoreEvent::FinishPressed),
         Control::RestoreTypeAgain => Event::Restore(RestoreEvent::TypeAgainPressed),
         Control::RestoreToStart => Event::Restore(RestoreEvent::BackToStartPressed),
+        Control::RestoreNewFolder => Event::Restore(RestoreEvent::NewFolderPressed),
         Control::NodeConnect
         | Control::ProtectContinue
         | Control::SeedShow

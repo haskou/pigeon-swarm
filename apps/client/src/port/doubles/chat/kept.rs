@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use super::{line, sent_at, slice};
 use crate::port::chat::{
-    AccountKey, Direction, HistorySlice, Line, MessageText, SendFault, SendOutcome,
+    AccountKey, Direction, HistorySlice, Line, MessageText, NotSavedWhy, SendFault, SendOutcome,
 };
 use crate::port::space::{Fullness, Space};
 
@@ -79,6 +79,16 @@ impl KeptChats {
         let mut outcome = sent_at(place, text.as_text());
         outcome.slice = self.page(account);
         Ok(outcome)
+    }
+
+    /// Keeps `text`, just received from `account`, or says that the chat is full.
+    pub(super) fn receive(&self, account: AccountKey, text: &str) -> Result<(), NotSavedWhy> {
+        if self.held(account) >= self.bound {
+            return Err(NotSavedWhy::ChatFull);
+        }
+        let mut chats = self.chats.borrow_mut();
+        chats.entry(account).or_default().push(text.to_owned());
+        Ok(())
     }
 
     /// Drops every message of `account`.

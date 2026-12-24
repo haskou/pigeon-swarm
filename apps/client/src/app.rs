@@ -28,6 +28,7 @@ use crate::backend::Backends;
 use crate::components::logo::LOGO_PATH;
 use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
 use crate::model::first_run::{Event, FirstRun, LockNote, NoticesEvent};
+use crate::screens::first_run::restore::new_folder::StartLine;
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
 use crate::screens::node_copy::PasteboardHandle;
 use crate::screens::notices::NoticesHost;
@@ -160,6 +161,7 @@ pub fn launch(backends: Backends, catalogue: Catalogue, start: Language) -> ! {
         .with_root_context(ChatHandle(Rc::new(chat)))
         .with_root_context(OffsetHandle(Arc::new(SystemLocalOffset)))
         .with_root_context(CopyKeys::of_system(std::env::consts::OS))
+        .with_root_context(StartLine::of_system(std::env::consts::OS))
         .with_root_context(CatalogueHandle(catalogue))
         .with_root_context(StartLanguage(start))
         .with_root_context(LanguageHandle(Rc::new(language)))
@@ -223,8 +225,8 @@ pub fn StyleSheets() -> Element {
 /// carries the language of the page. The page gets its words here, in the
 /// language of the [`StartLanguage`] of the root context (English without
 /// one). It needs a [`CatalogueHandle`]
-/// in the root context; the first-run flow needs a [`BackendHandle`], the
-/// shell a [`ChatHandle`], an [`OffsetHandle`] and [`CopyKeys`], the screen of a
+/// in the root context; the first-run flow needs a [`BackendHandle`] and a
+/// [`StartLine`], the shell a [`ChatHandle`], an [`OffsetHandle`] and [`CopyKeys`], the screen of a
 /// removed device the first two of these.
 /// At the launch the root looks at the profile folder once
 /// ([`first_run::launch`]).

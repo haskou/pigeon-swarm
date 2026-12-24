@@ -6,17 +6,19 @@ use super::{moved, refused, report, user};
 use crate::model::first_run::PasswordDoubt;
 use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Composer, EndPlace, Kept, Op, Origin, OwnCard, Page, Pending,
-    PortAnswer, Refusal, RequestAsk, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
+    PortAnswer, Refusal, RequestAsk, SendTicket, Shell, ShellEffect, ShellEvent, Unsaved,
+    UserEvent, Way,
 };
 use crate::port::chat::{
     CardText, ChatEvent, ChatPage, ContactPage, Findable, HistoryFault, LinkState, ListFault,
-    MessageText, RowKey, SearchText, SendFault, StartFault,
+    MessageText, NotSavedWhy, RowKey, SearchText, SendFault, StartFault,
 };
 use crate::port::doubles::chat::{account_number, at, contact, found, key, request, row};
 use crate::port::username::TypedName;
 
 /// A shell that holds what an unlocked account shows: the person, a contact,
-/// the own card, a message nobody could name, and a draft of a message.
+/// the own card, a message nobody could name, one that found no room, and a
+/// draft of a message.
 fn unlocked() -> Shell {
     let mut shell = Shell::new();
     moved(
@@ -32,6 +34,14 @@ fn unlocked() -> Shell {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Unnamed {
             text: MessageText::new("a secret that was written".to_owned()),
+        }),
+    );
+    moved(
+        &mut shell,
+        ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
+            from: key(1),
+            why: NotSavedWhy::ChatFull,
+            text: MessageText::new("a message with no room".to_owned()),
         }),
     );
     shell.composers.insert(
@@ -57,6 +67,7 @@ fn the_press_leaves_nothing_of_the_account_in_the_shell() {
     assert!(shell.me.is_some() && !shell.contacts.rows.is_empty());
     assert!(matches!(shell.card, OwnCard::Shown { .. }));
     assert!(!shell.unnamed.is_empty() && !shell.composers.is_empty());
+    assert_ne!(shell.unsaved, Unsaved::none());
     moved(&mut shell, user(UserEvent::LockPressed));
     assert_eq!(
         Shell {
@@ -112,9 +123,10 @@ fn a_late_answer_or_event_changes_nothing_while_the_account_closes() {
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(1),
+            why: NotSavedWhy::Other,
             text: text(),
         }),
-        ShellEvent::Runtime(ChatEvent::RequestsChanged),
+        ShellEvent::Runtime(ChatEvent::RequestsChanged { from: None }),
         ShellEvent::Runtime(ChatEvent::ContactsChanged),
         ShellEvent::Runtime(ChatEvent::Link(LinkState::Connected)),
     ] {
@@ -148,6 +160,7 @@ fn the_answer_of_the_lock_leaves_the_shell_of_a_first_draw_and_goes_back_to_unlo
     assert!(shell.me.is_some() && !shell.contacts.rows.is_empty());
     assert!(matches!(shell.card, OwnCard::Shown { .. }));
     assert!(!shell.unnamed.is_empty() && !shell.composers.is_empty());
+    assert_ne!(shell.unsaved, Unsaved::none());
     moved(&mut shell, user(UserEvent::LockPressed));
     assert_eq!(
         moved(&mut shell, ShellEvent::Port(PortAnswer::Locked)),
@@ -411,14 +424,16 @@ fn a_removal_locks_whatever_the_open_of_the_account_came_to() {
     // the removal.
     assert!(node_away().app_retries(&contact(1, "Ada")));
     let [by_the_inbox, by_the_open, by_the_start] = removals();
-    for (start, found) in [
-        (Shell::new(), by_the_inbox.clone()),
-        (node_away(), by_the_inbox),
-        (Shell::new(), by_the_open.clone()),
-        (node_away(), by_the_open),
-        (Shell::new(), by_the_start),
-    ] {
-        let mut shell = start;
+    let opening: fn() -> Shell = Shell::new;
+    let cases = [
+        (opening, by_the_inbox.clone()),
+        (node_away, by_the_inbox),
+        (opening, by_the_open.clone()),
+        (node_away, by_the_open),
+        (opening, by_the_start),
+    ];
+    for (start, found) in cases {
+        let mut shell = start();
         assert_eq!(moved(&mut shell, found.clone()), ShellEffect::Lock);
         assert!(shell.removed);
         assert_only_closing(&shell);

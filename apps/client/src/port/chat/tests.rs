@@ -104,8 +104,9 @@ fn the_debug_of_a_request_prints_no_name_no_number_and_no_account() {
         assert!(!shown.contains(PLANTED), "{shown}");
         assert!(!shown.contains("171"), "{shown}");
     }
-    let event = format!("{:?}", ChatEvent::RequestsChanged);
-    assert_eq!(event, "RequestsChanged");
+    let from = Some(AccountKey::new([0xAB; 32]));
+    let event = format!("{:?}", ChatEvent::RequestsChanged { from });
+    assert_eq!(event, "RequestsChanged { from: Some(AccountKey(..)) }");
 }
 
 #[test]

@@ -63,6 +63,7 @@ pub mod forms;
 pub mod handlers;
 pub mod history;
 pub mod home;
+pub mod news;
 pub mod nodes;
 pub mod notices;
 pub mod parts;
@@ -70,10 +71,12 @@ pub mod password;
 pub mod profile;
 pub mod request_modal;
 pub mod request_panel;
+pub mod request_texts;
 pub mod requests;
 pub mod security;
 pub mod settings;
 pub mod side;
+pub mod strangers;
 pub mod stream;
 pub mod username;
 pub mod who_is_this;
@@ -149,8 +152,8 @@ impl Desk {
         self.press.call(control);
     }
 
-    /// The end mark drawn with `place` came into view, or left it. No receipt
-    /// and no log line follows from it.
+    /// The end mark drawn with `place` came into view, or left it. What follows
+    /// from it stays on this device: no receipt and no log line.
     pub(crate) fn end_seen(self, place: EndPlace, in_view: bool) {
         self.end.call((place, in_view));
     }
@@ -392,6 +395,24 @@ pub fn ShellView(
         }
     });
     use_context_provider(|| Desk { press, submit, end });
+    // The time between two spoken texts about messages that come. A wait that
+    // is not the one of the open chat any more is refused by the model.
+    let wait = use_memo(move || shell.read().spoken_wait());
+    use_effect({
+        let backend = Rc::clone(&backend);
+        let nodes = Rc::clone(&nodes);
+        move || {
+            if let Some(op) = wait() {
+                let (backend, nodes) = (Rc::clone(&backend), Rc::clone(&nodes));
+                spawn(shell_driver::end_the_wait(
+                    applier(shell, locks),
+                    backend,
+                    nodes,
+                    op,
+                ));
+            }
+        }
+    });
 
     let state = shell.read().clone();
     password::use_password_news(state.unsure_unseen());
@@ -471,6 +492,7 @@ pub fn ShellView(
                         username: own_username(state.me.as_ref()),
                         profile: state.profile.clone(),
                         username_page: state.username.clone(),
+                        strangers: state.strangers.clone(),
                         tier,
                         pasted_copy,
                     } }
@@ -506,6 +528,7 @@ pub fn ShellView(
                         (Main::Contact(details), Some(row)) => rsx! {
                             details::DetailsView {
                                 details,
+                                paused: state.refused_for_keys(&row),
                                 row,
                                 covered,
                                 unalias: state.unalias,
@@ -524,11 +547,14 @@ pub fn ShellView(
                                 me: side::name_or_you(state.me.as_ref()),
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                                 composer: state.composer(chat.with),
+                                unread: state.unread(chat.with),
+                                unsaved: state.unsaved_notice(&chat),
                                 emptied: state.deleted == Some(chat.with),
                                 awaiting: state.awaits_answer(),
                                 app_retries: state.app_retries(&row),
                                 several_devices: state.active_devices.several(),
                                 speaks,
+                                gate: state.gate(&chat, &row),
                                 chat,
                                 row,
                             }
@@ -537,6 +563,8 @@ pub fn ShellView(
                             requests::RequestsView {
                                 pane,
                                 requests: state.requests.clone(),
+                                strangers: state.strangers.clone(),
+                                deletable: !held.is_empty(),
                                 covered,
                                 speaks,
                                 today,
@@ -550,7 +578,12 @@ pub fn ShellView(
                 }
                 }
                 if let Some(flow) = state.add.clone() {
-                    add_modal::AddModal { flow, card: state.card.clone(), own: own_for_contacts }
+                    add_modal::AddModal {
+                        flow,
+                        card: state.card.clone(),
+                        own: own_for_contacts,
+                        compares: state.add_compares().is_some(),
+                    }
                 }
                 }
                 if let Some(erase) = state.erase.clone() {

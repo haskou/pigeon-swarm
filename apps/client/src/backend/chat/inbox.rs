@@ -47,14 +47,14 @@ use tokio::time::Instant;
 
 use super::account::Account;
 use super::commands::Commands;
-use super::mapping::{InboxError, inbox_error};
+use super::mapping::{InboxError, inbox_error, not_saved_why};
 use super::own_node;
 use super::retry::Outbox;
 use super::session::{SharedState, key_of};
 use super::timing::{
     BACKOFF_START, BUSY_PAUSE, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW, next_backoff,
 };
-use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText, NodeAnswer};
+use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText, NodeAnswer, NotSavedWhy};
 
 /// What the loop reads with.
 pub(super) struct Reading<A: Account> {
@@ -312,7 +312,7 @@ fn on_error<A: Account>(
 
 /// The text of a message as UTF-8, or `None` for bytes that are not (the
 /// envelope rule of the library makes that impossible; nothing is shown).
-fn text_of(bytes: &[u8]) -> Option<MessageText> {
+pub(super) fn text_of(bytes: &[u8]) -> Option<MessageText> {
     std::str::from_utf8(bytes)
         .ok()
         .map(|text| MessageText::new(text.to_owned()))
@@ -321,21 +321,21 @@ fn text_of(bytes: &[u8]) -> Option<MessageText> {
 /// The event of a message from `from`: none for a message of the own account,
 /// which the library names for a message of a linked device and which is no
 /// contact. The library never stores such a message and reports no history
-/// error for it, so none of its text is left unsaved. `own` is `None` when no
+/// error for it, so none of its text is left unsaved. `unsaved` says why the
+/// message was not stored, `None` for one that was. `own` is `None` when no
 /// account is open.
 fn message_event(
     own: Option<AccountKey>,
     from: AccountKey,
-    saved: bool,
+    unsaved: Option<NotSavedWhy>,
     text: &[u8],
 ) -> Option<ChatEvent> {
     if own == Some(from) {
         return None;
     }
-    if saved {
-        Some(ChatEvent::Received { from })
-    } else {
-        text_of(text).map(|text| ChatEvent::ReceivedNotSaved { from, text })
+    match unsaved {
+        None => Some(ChatEvent::Received { from }),
+        Some(why) => text_of(text).map(|text| ChatEvent::ReceivedNotSaved { from, why, text }),
     }
 }
 
@@ -359,8 +359,8 @@ pub(super) async fn deliver<A: Account>(
     let (from, event) = match outcome {
         InboxOutcome::Message(text, sender) => {
             let from = sender.account_id();
-            let saved = sender.history_error().is_none();
-            let event = message_event(own, key_of(&from), saved, &text);
+            let unsaved = sender.history_error().map(not_saved_why);
+            let event = message_event(own, key_of(&from), unsaved, &text);
             // The own account is no contact: nothing waits for it.
             ((Some(key_of(&from)) != own).then_some(from), event)
         }
@@ -368,13 +368,17 @@ pub(super) async fn deliver<A: Account>(
             (None, text_of(&text).map(|text| ChatEvent::Unnamed { text }))
         }
         // The library keeps the text with the request. Nothing is announced:
-        // the list is read again.
-        InboxOutcome::MessageRequest { .. } => (None, Some(ChatEvent::RequestsChanged)),
+        // the list is read again, and the texts of this account.
+        InboxOutcome::MessageRequest { account } => {
+            let from = Some(key_of(&account));
+            (None, Some(ChatEvent::RequestsChanged { from }))
+        }
         // A grant-only message has nothing to show; its sender may be one the
         // person has not accepted yet.
         InboxOutcome::Control => {
             heard(shared, None);
-            shared.borrow().emit(ChatEvent::RequestsChanged);
+            let changed = ChatEvent::RequestsChanged { from: None };
+            shared.borrow().emit(changed);
             return;
         }
         // A blob of a linking: nothing to show.

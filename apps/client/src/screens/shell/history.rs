@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Freeing space when the history is full: the notice over the composer, the
+//! Freeing space when the history is full: the notices over the composer, the
 //! list of chats to delete from, and the confirmation of a deletion.
 //!
 //! - The notice says that nothing was sent and the text is still in the box,
 //!   and gives the two ways out as buttons: delete the history of a chat, or
-//!   choose how many messages to keep.
+//!   choose how many messages to keep. The notice of a received message that
+//!   found no room gives the same two.
 //! - Nothing is deleted before "Delete history", and the confirmation says whose
 //!   chat it is in a box of its own, with the account number. The backdrop and
 //!   the cross cancel.
@@ -24,8 +25,9 @@ use crate::components::doing::{Doing, Work};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
+use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::NAMES_NOTE;
-use crate::model::shell::strings::history::{clear_fault, full_notice};
+use crate::model::shell::strings::history::{clear_fault, full_notice, received_notice};
 use crate::model::shell::{Erase, Full, Subject};
 use crate::port::chat::{ContactLine, Trust};
 use crate::port::space::ClearFault;
@@ -35,11 +37,30 @@ use crate::text::history::{erase, full};
 
 /// The notice of a full history of the kind `kind`, with its two buttons. The
 /// first deletes the history of the open chat when `kind` is a full chat, and
-/// opens the list of chats otherwise.
+/// opens the list of chats otherwise: without a chat, `deletable` is false and
+/// the button is not there.
 #[component]
-pub fn FullNotice(kind: Full) -> Element {
+pub fn FullNotice(kind: Full, deletable: bool) -> Element {
+    rsx! {
+        WaysOut { kind, notice: full_notice(kind), deletable }
+    }
+}
+
+/// The notice of a received message that found no room in the history of the
+/// kind `kind`, with the two buttons of [`FullNotice`]. It holds no part of the
+/// message, and it is no live region.
+#[component]
+pub fn UnsavedNotice(kind: Full) -> Element {
+    rsx! {
+        WaysOut { kind, notice: received_notice(kind), deletable: true }
+    }
+}
+
+/// `notice` with the two ways to free space in a history of the kind `kind`; the
+/// first is there only when `deletable`.
+#[component]
+fn WaysOut(kind: Full, notice: Notice, deletable: bool) -> Element {
     let words = texts();
-    let notice = full_notice(kind);
     let (first, label) = if kind.deletes_this_chat() {
         (ShellControl::EraseThis, full::ACTION_DELETE_THIS)
     } else {
@@ -52,11 +73,13 @@ pub fn FullNotice(kind: Full) -> Element {
                 p { class: "note-title", "{words.plain(notice.title)}" }
                 p { class: "note-text", "{words.plain(notice.text)}" }
                 div { class: "note-actions",
-                    Opener {
-                        kind: ButtonKind::Neutral,
-                        label: words.plain(label),
-                        form: first.form().unwrap_or_default(),
-                        small: true,
+                    if deletable {
+                        Opener {
+                            kind: ButtonKind::Neutral,
+                            label: words.plain(label),
+                            form: first.form().unwrap_or_default(),
+                            small: true,
+                        }
                     }
                     Button {
                         kind: ButtonKind::Neutral,
@@ -67,7 +90,9 @@ pub fn FullNotice(kind: Full) -> Element {
                 }
             }
         }
-        Fixed { control: first }
+        if deletable {
+            Fixed { control: first }
+        }
         Fixed { control: ShellControl::KeepFewer }
     }
 }

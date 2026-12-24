@@ -49,8 +49,6 @@ use crate::text::{Message, Texts};
 pub const UNLOCKING_BODY_ID: &str = "unlocking-body";
 /// The id of the status region.
 pub const STATUS_ID: &str = "unlock-status";
-/// The id of the marker of "Restore from seed".
-pub(super) const RESTORE_MARKER: &str = "marker-unlock-restore";
 /// The id of the marker of "Link with another device".
 const LINK_MARKER: &str = "marker-unlock-link";
 /// The id of the marker of "Close Pigeon Swarm".
@@ -395,15 +393,12 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         if offers_restore(state) && !another_store_answered(state) {
             div { class: "choices",
                 GateText { text: words.plain(key::FORGOT), align: Align::Centre }
-                // Not built yet: restore the account from its recovery seed.
                 ActionButton {
                     form: Control::UnlockRestore.form(),
                     kind: ButtonKind::Ghost,
                     label: words.plain(key::RESTORE),
                     wide: true,
-                    marker: Some(RESTORE_MARKER),
                 }
-                Unbuilt { part: strings::RESTORE_FROM_SEED, anchor: RESTORE_MARKER }
             }
         }
     }

@@ -28,6 +28,7 @@ mod talk;
 
 use std::fmt;
 
+use crate::port::devices::RemovalWait;
 use crate::port::first_run::{AccountNumber, NodeAddress};
 use crate::port::username::OwnName;
 use crate::text::names::{first_visible, reads_as_account_number};
@@ -36,8 +37,8 @@ pub use contacts::ContactsPort;
 pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
 pub use history::HistoryPort;
 pub use requests::{
-    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestTrust,
-    RequestsPort,
+    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestText,
+    RequestTexts, RequestTrust, RequestsPort, StrangersFault, TextsFault,
 };
 pub use session::SessionPort;
 pub use stored::{StoredChats, StoredPort, StoredRequests};
@@ -408,6 +409,9 @@ pub struct ChatRowLine {
     pub contact: ContactLine,
     /// Its newest message.
     pub last: LastMessage,
+    /// How many messages of the contact this device has not shown yet, as the
+    /// account library counts them; 0 when there is none.
+    pub unread: u64,
 }
 
 /// A page of the chats, the one with the newest message first.
@@ -453,6 +457,17 @@ pub enum NodeAnswer {
     Another,
 }
 
+/// Why a received message was not stored on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotSavedWhy {
+    /// The history of the chat of its sender is full.
+    ChatFull,
+    /// The history of all the chats together is full.
+    HistoryFull,
+    /// Any other failure of the store: it says nothing about room.
+    Other,
+}
+
 /// Something the runtime found by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatEvent {
@@ -465,6 +480,8 @@ pub enum ChatEvent {
     ReceivedNotSaved {
         /// Who sent it.
         from: AccountKey,
+        /// Why it was not stored.
+        why: NotSavedWhy,
         /// The text, for this session only.
         text: MessageText,
     },
@@ -483,9 +500,13 @@ pub enum ChatEvent {
         /// Its state now.
         told: Told,
     },
-    /// The message requests may have changed: the list is read again. It
-    /// names no account and gives no notification.
-    RequestsChanged,
+    /// The message requests may have changed: the list is read again. It gives
+    /// no notification.
+    RequestsChanged {
+        /// The account whose message was kept with its request; `None` when
+        /// the runtime does not know whether a request changed.
+        from: Option<AccountKey>,
+    },
     /// What the app does by itself after an add came to its end, or it found
     /// that a card is not of its contact: the row of a contact may have changed,
     /// so the list is read again. It names no account and gives no notification.
@@ -508,6 +529,10 @@ pub enum ChatEvent {
     /// The daily renewal of the own username had something to send: what this
     /// device holds of the username may have changed.
     UsernameChanged,
+    /// Why the removal of a device is not finished, read after a round of the
+    /// rotations: empty once nothing waits. It says nothing while nothing
+    /// waits, and it gives no notification.
+    RemovalWaits(Vec<RemovalWait>),
 }
 
 /// The largest message the account library sends, in UTF-8 bytes. A backend
@@ -598,6 +623,15 @@ pub enum HistoryFault {
     Store,
     /// The account is closed, or the runtime ended.
     Closed,
+    /// Anything else.
+    Unclassified,
+}
+
+/// Why a chat was not marked as shown. Nothing changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShownFault {
+    /// The chat does not hold the message any more.
+    UnknownMessage,
     /// Anything else.
     Unclassified,
 }
@@ -901,6 +935,9 @@ pub enum AddFault {
     DeviceRemoved,
     /// The store could not write the contact.
     Store,
+    /// The keys of this person are marked as changed and the person was never
+    /// accepted: the number is compared first.
+    KeysChanged,
     /// This person has a message request that this device cannot read.
     RequestUnreadable,
     /// The message history has no room for the messages of the request of

@@ -15,9 +15,9 @@ use crate::components::texts::texts;
 use crate::components::untrusted::MessageBody;
 use crate::model::shell::link::can_retry;
 use crate::model::shell::strings::nodes::BANNER;
-use crate::model::shell::strings::{REQUEST_TEXTS, UNNAMED, start_fault};
+use crate::model::shell::strings::{UNNAMED, start_fault};
 use crate::model::shell::{Cuts, Link, LocalLine, MessageKey};
-use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::common::words;
 use crate::text::history::settings::MENU_NODE;
@@ -78,9 +78,6 @@ pub fn UnnamedNotice(messages: Vec<LocalLine>, cuts: Cuts) -> Element {
     rsx! {
         div { class: "shell-notice",
             NoticeBox { notice: UNNAMED }
-            // Not built yet: the messages of a request, kept until it is
-            // accepted or deleted.
-            Unbuilt { part: REQUEST_TEXTS }
             for (key, text) in messages.into_iter().map(|one| (MessageKey::Session(one.number), one.text)) {
                 MessageBody {
                     key: "{more_form(key, None)}",

@@ -7,11 +7,11 @@
 //! writes back what came of it.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use pigeon_sdk::handle::ConversationListCursor;
+use pigeon_sdk::handle::{ConversationListCursor, MessagePlace};
 use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::profile::username::AccountHandle;
 use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle};
@@ -29,8 +29,9 @@ use super::mapping::no_inbox_fault;
 use super::retry::Due;
 use super::timing::{CONFIRM_WAIT_START, next_confirm_wait};
 use crate::port::chat::{
-    AccountKey, ChatEvent, ContactName, ContactsCursor, Route, SendFault, StartFault,
+    AccountKey, ChatEvent, ContactName, ContactsCursor, Route, RowKey, SendFault, StartFault,
 };
+use crate::port::devices::RemovalWait;
 use crate::port::first_run::AccountNumber;
 use crate::port::pasted_seed::PastedSeed;
 
@@ -179,6 +180,9 @@ pub(super) struct ChatSession<H: Account = Handle> {
     /// The contacts whose profile was asked for since the account was opened, or
     /// since they were added or accepted.
     pub(super) fetched: HashSet<AccountKey>,
+    /// Where the library says each message of the pages given out is, by its
+    /// lasting key. In memory only.
+    pub(super) places: BTreeMap<RowKey, MessagePlace>,
     /// Held by each send: one send at a time, so the messages are stored in
     /// the order they were sent.
     pub(super) send_lock: Rc<Mutex<()>>,
@@ -192,6 +196,8 @@ pub(super) struct ChatSession<H: Account = Handle> {
     pub(super) username_turns: Rc<Mutex<()>>,
     /// What the last renewal of the own username in this run came to.
     pub(super) last_renewal: LastRenewal,
+    /// Why the removal of a device is not finished, as the UI was told last.
+    pub(super) removal_told: Vec<RemovalWait>,
 }
 
 /// What the last renewal of the own username came to, as far as the page of the
@@ -229,11 +235,13 @@ impl<H: Account> ChatSession<H> {
             last_card: None,
             by_card: HashSet::new(),
             fetched: HashSet::new(),
+            places: BTreeMap::new(),
             send_lock: Rc::new(Mutex::new(())),
             due: Due::default(),
             follow: Follow::default(),
             username_turns: Rc::new(Mutex::new(())),
             last_renewal: LastRenewal::KeysKept,
+            removal_told: Vec::new(),
         }
     }
 

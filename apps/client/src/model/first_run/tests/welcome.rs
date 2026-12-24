@@ -3,8 +3,8 @@
 
 use super::{NODE, PROFILE_STARTS, flow, flow_with, moved, node_form, refused, with_node};
 use crate::model::first_run::{
-    Effect, Event, ExistingEvent, NodeFor, NodeStep, Refusal, Stage, StartRefusal, Unlock, Welcome,
-    WelcomeEvent, strings,
+    Effect, Event, Existing, ExistingEvent, NodeFor, NodeStep, Refusal, Stage, StartRefusal,
+    Unlock, Welcome, WelcomeEvent, strings,
 };
 use crate::port::first_run::{ProfileStart, Tier};
 
@@ -50,7 +50,7 @@ fn existing_after_an_unfinished_setup_opens_the_two_ways() {
     let mut flow = flow(Stage::Welcome(Welcome::Interrupted));
     let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::ExistingPressed));
     assert_eq!(effect, Effect::None);
-    assert_eq!(flow.stage(), &Stage::ExistingAccount);
+    assert_eq!(flow.stage(), &Stage::ExistingAccount(Existing::Choosing));
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn existing_opens_the_two_ways_for_an_account_that_exists() {
         let mut flow = flow(Stage::Welcome(state));
         let effect = moved(&mut flow, Event::Welcome(WelcomeEvent::ExistingPressed));
         assert_eq!(effect, Effect::None);
-        assert_eq!(flow.stage(), &Stage::ExistingAccount);
+        assert_eq!(flow.stage(), &Stage::ExistingAccount(Existing::Choosing));
     }
 }
 
@@ -221,7 +221,7 @@ fn at_the_launch_a_folder_that_cannot_be_used_is_a_typed_refusal_on_the_welcome(
 
 #[test]
 fn back_from_the_existing_account_is_the_welcome() {
-    let mut flow = flow(Stage::ExistingAccount);
+    let mut flow = flow(Stage::ExistingAccount(Existing::Choosing));
     let effect = moved(&mut flow, Event::Existing(ExistingEvent::BackPressed));
     assert_eq!(effect, Effect::None);
     assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
@@ -229,7 +229,7 @@ fn back_from_the_existing_account_is_the_welcome() {
 
 #[test]
 fn linking_a_device_is_not_built() {
-    let mut flow = flow(Stage::ExistingAccount);
+    let mut flow = flow(Stage::ExistingAccount(Existing::Choosing));
     let refusal = refused(&mut flow, Event::Existing(ExistingEvent::LinkPressed));
     assert_eq!(refusal, Refusal::NotBuilt(strings::LINK_DEVICE));
 }

@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use super::{Carried, copy_node_id, reveal, run, run_sync};
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, Finishing, FinishingEvent, FirstRun, NamesEvent, NodeCopyEvent,
-    NodeEvent, NodeFormEvent, NodeSite, Outcome, ProtectEvent, ReadyEvent, Refusal, RestoreEvent,
-    SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
+    CheckEvent, Effect, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun, NamesEvent,
+    NodeCopyEvent, NodeEvent, NodeFormEvent, NodeSite, Outcome, ProtectEvent, ReadyEvent, Refusal,
+    RestoreEvent, SeedGateEvent, SeedShownEvent, Stage, UnlockEvent, WelcomeEvent,
 };
 use crate::model::shell::Op;
 use crate::port::doubles::pasteboard::PasteboardDouble;
@@ -74,6 +74,19 @@ fn check_start_asks_what_the_folder_holds() {
     assert_eq!(
         events,
         [Event::Welcome(WelcomeEvent::StartChecked(
+            crate::port::first_run::ProfileStart::Fresh
+        ))]
+    );
+}
+
+#[test]
+fn check_folder_asks_the_same_before_a_restore() {
+    let backend = Rc::new(ScriptedBackend::all_good());
+    let events = events_of(&backend, Effect::CheckFolder, Carried::Nothing);
+    assert_eq!(backend.calls(), [Call::ProfileStart]);
+    assert_eq!(
+        events,
+        [Event::Existing(ExistingEvent::FolderChecked(
             crate::port::first_run::ProfileStart::Fresh
         ))]
     );

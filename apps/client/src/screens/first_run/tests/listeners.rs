@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::{Run, check, every_state, protect, restore_form, with_node};
-use crate::model::first_run::{Session, Stage, Welcome};
+use crate::model::first_run::{Existing, Session, Stage, Welcome};
 use crate::port::doubles::{Call, Script, account_number, group};
 use crate::port::first_run::{
     AfterPublish, CreateFault, FindFault, Findability, GroupCheck, LeftBehind, Lookup,
@@ -94,6 +94,8 @@ fn the_walk_from_the_welcome_to_the_last_screen_listens_only_for_the_closed_list
         run.backend.calls(),
         [
             Call::ProfileStart,
+            // The folder is looked at before a restore starts.
+            Call::ProfileStart,
             Call::ReachNode(FIELDS[0].1.to_owned()),
             Call::SaveNode(FIELDS[0].1.to_owned()),
             Call::ProtectionOffer,
@@ -118,12 +120,16 @@ fn the_walk_from_the_welcome_to_the_last_screen_listens_only_for_the_closed_list
 
 #[test]
 fn the_walk_of_the_restore_listens_only_for_the_closed_list() {
-    let mut run = Run::with(Stage::ExistingAccount, Session::new(), {
-        let mut script = Script::all_good();
-        script.read_seed = Err(SeedProblem::TooShort);
-        script.find = Err(FindFault::Unreachable);
-        script
-    });
+    let mut run = Run::with(
+        Stage::ExistingAccount(Existing::Choosing),
+        Session::new(),
+        {
+            let mut script = Script::all_good();
+            script.read_seed = Err(SeedProblem::TooShort);
+            script.find = Err(FindFault::Unreachable);
+            script
+        },
+    );
     for control in [
         Control::ExistingRestore,
         Control::NodeConnect,

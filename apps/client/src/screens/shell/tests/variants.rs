@@ -9,7 +9,7 @@ use crate::port::chat::{
     AddFault, CardFault, Delivery, FindFault, HistoryFault, LinkState, ListFault, NotDeliveredWhy,
     NumberFault, PasteFault, Rest, SendFault, StartFault, Trust,
 };
-use crate::port::devices::DevicesFault;
+use crate::port::devices::{DevicesFault, RemovalWait};
 pub(super) use crate::port::doubles::chat::{ACCEPT_FAULTS, REQUEST_DELETE_FAULTS};
 use crate::port::doubles::every_variant;
 use crate::port::profile::ProfileFault;
@@ -120,6 +120,7 @@ every_variant!(pub(super) ADD_FAULTS: AddFault = [
     AddFault::DeviceRemoved,
     AddFault::Store,
     AddFault::RequestUnreadable,
+    AddFault::KeysChanged,
     AddFault::HistoryFull,
     AddFault::Closed,
     AddFault::Unclassified,
@@ -160,6 +161,13 @@ every_variant!(pub(super) DEVICES_FAULTS: DevicesFault = [
     DevicesFault::Store,
     DevicesFault::Closed,
     DevicesFault::Unclassified,
+]);
+
+every_variant!(pub(super) REMOVAL_WAITS: RemovalWait = [
+    RemovalWait::Refused,
+    RemovalWait::LocalFailure,
+    RemovalWait::NoAnswer,
+    RemovalWait::ContactsNotTold,
 ]);
 
 every_variant!(pub(super) PROFILE_FAULTS: ProfileFault = [
@@ -228,6 +236,7 @@ fn every_list_has_each_variant_once() {
     distinct(NUMBER_FAULTS);
     distinct(CARD_FAULTS);
     distinct(DEVICES_FAULTS);
+    distinct(REMOVAL_WAITS);
     distinct(PROFILE_FAULTS);
     distinct(NODE_FAULTS);
     distinct(STANDINGS);

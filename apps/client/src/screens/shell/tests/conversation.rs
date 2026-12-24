@@ -26,8 +26,8 @@ use crate::port::chat::{
 };
 use crate::port::devices::DeviceState;
 use crate::port::doubles::chat::{
-    ChatCall, at, contact, device, held_only, key, line, me, number, own_line, row, sent_at, slice,
-    told,
+    ChatCall, at, contact, device, held_only, key, line, me, number, own_devices, own_line, row,
+    sent_at, slice, told,
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::FixedOffset;
@@ -265,7 +265,7 @@ fn on_devices(states: &[DeviceState]) -> Shell {
     };
     let loaded = PortAnswer::DevicesLoaded {
         op,
-        answer: Ok(rows),
+        answer: Ok(own_devices(rows)),
     };
     assert_eq!(
         shell.apply(ShellEvent::Port(loaded)),
@@ -343,6 +343,7 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         ),
     ];
     states.extend(states_of_every_variant());
+    states.extend(super::news::states());
     let mut older = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
     states.push((
         "older".to_owned(),
@@ -1437,6 +1438,33 @@ fn the_hold_bar_says_the_words_of_the_design_in_one_row() {
     ] {
         assert!(bar.contains(part), "{part}: {bar}");
     }
+}
+
+#[test]
+fn a_first_send_refused_for_changed_keys_shows_the_comparison_and_no_word_to_go_on() {
+    let warned = "You can still write";
+    let start = || {
+        let mut shell = talking();
+        shell.contacts.rows = vec![ada(Trust::KeysChangedNotVerified)];
+        shell
+    };
+    let html = Run::at(start()).html();
+    assert!(html.contains(warned), "{html}");
+    assert!(!html.contains("hold-bar"), "{html}");
+    let refused = pending(start(), 7, "hola", Some(SendFault::Paused));
+    let html = Run::at(refused.clone()).html();
+    assert!(!html.contains(warned), "{html}");
+    let bar = format!(
+        "form=\"{}\"",
+        ShellControl::Compare.form().unwrap_or_default()
+    );
+    assert!(html.contains("hold-bar") && html.contains(&bar), "{html}");
+    // The page of the comparison says the same.
+    let mut details = refused;
+    let _ = details.apply(ShellEvent::User(UserEvent::ComparePressed));
+    let html = Run::at(details).html();
+    assert!(!html.contains(warned), "{html}");
+    assert!(html.contains("Sending is paused."), "{html}");
 }
 
 #[test]

@@ -33,11 +33,11 @@ use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
     ChatEvent, ChatPage, ContactPage, ContactsCursor, DeleteFault, FindFault, Found, HistoryFault,
     HistoryPosition, HistorySlice, ListFault, LocalNameText, Me, MessageText, NumberFault,
-    PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RowKey, SafetyNumber,
-    SearchText, SendFault, SendOutcome, StartFault, StartReport, StoredRequests, Told, Trust,
-    TypedNumber,
+    PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestTexts, RowKey,
+    SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault, StartReport,
+    StoredRequests, StrangersFault, TextsFault, Told, Trust, TypedNumber,
 };
-use crate::port::devices::{DeviceRow, DevicesFault};
+use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
@@ -108,6 +108,8 @@ pub(super) enum ChatCommand {
     ),
     /// The port call `delivery`.
     Delivery(AccountKey, Vec<RowKey>, Reply<Vec<(RowKey, Told)>>),
+    /// The port call `mark_shown`.
+    MarkShown(AccountKey, RowKey, Reply<Result<(), ShownFault>>),
     /// The port call `delete_history`.
     DeleteHistory(AccountKey, Reply<Result<(), ClearFault>>),
     /// The port call `delete_contact`.
@@ -121,7 +123,7 @@ pub(super) enum ChatCommand {
     /// The port call `set_keep`.
     SetKeep(Option<KeepNewest>, Reply<Result<(), KeepFault>>),
     /// The port call `own_devices`.
-    OwnDevices(Reply<Result<Vec<DeviceRow>, DevicesFault>>),
+    OwnDevices(Reply<Result<OwnDevices, DevicesFault>>),
     /// A port call about the own account.
     Own(OwnCommand),
     /// The port call `contact_profile`.
@@ -170,6 +172,12 @@ pub(super) enum RequestsCommand {
     Delete(RequestKey, Reply<Result<(), RequestDeleteFault>>),
     /// The port call `delete_all_requests`.
     DeleteAll(Reply<Result<usize, RequestDeleteFault>>),
+    /// The port call `request_texts`.
+    Texts(RequestKey, Reply<Result<RequestTexts, TextsFault>>),
+    /// The port call `refuses_strangers`.
+    RefusesStrangers(Reply<Result<bool, StrangersFault>>),
+    /// The port call `set_refuse_strangers`.
+    SetRefuseStrangers(bool, Reply<Result<(), StrangersFault>>),
 }
 
 impl ChatCommand {
@@ -190,6 +198,7 @@ impl ChatCommand {
             | Self::Page(..)
             | Self::Send(..)
             | Self::Delivery(..)
+            | Self::MarkShown(..)
             | Self::DeleteHistory(..)
             | Self::DeleteContact(..)
             | Self::SetAlias(..)
@@ -315,6 +324,9 @@ pub(super) async fn serve_one(shared: &SharedState, command: ChatCommand) -> Ser
         ChatCommand::Delivery(key, rows, reply) => spawn(shared, reply, |state| async move {
             delivery::delivery(&state, key, rows).await
         }),
+        ChatCommand::MarkShown(key, row, reply) => spawn(shared, reply, |state| async move {
+            talk::mark_shown(&state, key, row).await
+        }),
         ChatCommand::DeleteHistory(key, reply) => spawn(shared, reply, |state| async move {
             space::delete_history(&state, key).await
         }),
@@ -398,6 +410,17 @@ pub(super) fn serve_requests(shared: &SharedState, command: RequestsCommand) {
         RequestsCommand::DeleteAll(reply) => spawn(shared, reply, |state| async move {
             requests::delete_all(&state).await
         }),
+        RequestsCommand::Texts(request, reply) => spawn(shared, reply, |state| async move {
+            requests::texts(&state, request).await
+        }),
+        RequestsCommand::RefusesStrangers(reply) => spawn(shared, reply, |state| async move {
+            requests::refuses_strangers(&state).await
+        }),
+        RequestsCommand::SetRefuseStrangers(on, reply) => {
+            spawn(shared, reply, |state| async move {
+                requests::set_refuse_strangers(&state, on).await
+            });
+        }
     }
 }
 

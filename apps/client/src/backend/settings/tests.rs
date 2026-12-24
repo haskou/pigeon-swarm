@@ -14,7 +14,7 @@ use pigeon_sdk::handle::{
 use pigeon_sdk::node_address::KnownNode;
 use pigeon_sdk::own_recheck::RecheckSettingsError;
 use pigeon_sdk::own_recheck::{DEFAULT_RECHECK_MAXIMUM, DEFAULT_RECHECK_MINIMUM, RECHECK_FLOOR};
-use pigeon_sdk::{RecheckSettings, UnlockBudget};
+use pigeon_sdk::{MIN_RETENTION_ROWS, RecheckSettings, UnlockBudget};
 use pigeon_test_support::files;
 
 use super::super::sdk_first_run::{BackendStartError, read_settings};
@@ -104,7 +104,7 @@ fn every_range_and_default_of_the_model_is_the_value_of_the_library() {
 
     let history = limits.history_page_size;
     assert_eq!(history.min, page(MIN_HISTORY_PAGE_SIZE));
-    assert_eq!(history.max, page(MAX_HISTORY_PAGE_SIZE));
+    assert_eq!(history.max, 99);
     assert_eq!(history.default, page(DEFAULT_HISTORY_PAGE_SIZE));
     let budget = limits.unlock_budget_ms;
     assert_eq!(budget.min, millis(UnlockBudget::MIN));
@@ -118,6 +118,22 @@ fn every_range_and_default_of_the_model_is_the_value_of_the_library() {
     assert_eq!(longest.default, whole_minutes(DEFAULT_RECHECK_MAXIMUM));
     assert_eq!(shortest.max, RECHECK_CEILING_MINUTES);
     assert_eq!(longest.max, RECHECK_CEILING_MINUTES);
+}
+
+#[test]
+fn a_page_of_the_history_is_smaller_than_any_retention_and_than_the_limit_of_the_library() {
+    let most = LIMITS.history_page_size.max;
+    let library = u32::try_from(MAX_HISTORY_PAGE_SIZE).expect("fits");
+    assert!(most < MIN_RETENTION_ROWS && most <= library);
+
+    assert!(parse(format!("history_page_size = {most}").as_bytes()).is_ok());
+    let text = format!("history_page_size = {MIN_RETENTION_ROWS}");
+    let refused = ConfigError::OutOfRange {
+        key: Key::HistoryPageSize,
+        min: 1,
+        max: most,
+    };
+    assert_eq!(parse(text.as_bytes()), Err(refused));
 }
 
 #[test]

@@ -143,7 +143,7 @@ fn a_chat_shows_the_name_the_start_of_the_message_and_the_clock_of_today() {
     let row = row_at(&html, 0);
     assert!(
         row.ends_with(&format!(
-            "<span class=\"chat-row-words\"><span class=\"chat-row-name\"><bdi>Bruno</bdi></span><span class=\"chat-row-last\"><span class=\"chat-row-preview\"><bdi>Hi Sam</bdi></span></span></span><span class=\"chat-row-time\">{}</span></button>",
+            "<span class=\"chat-row-words\"><span class=\"chat-row-name\"><bdi>Bruno</bdi></span><span class=\"chat-row-last\"><span class=\"chat-row-preview\"><bdi>Hi Sam</bdi></span></span></span><span class=\"chat-row-end\"><span class=\"chat-row-time\">{}</span></span></button>",
             said_clock(NOW_MS - HOUR, UtcOffset::UTC)
         )),
         "{row}"
@@ -172,14 +172,14 @@ fn time_said(time_ms: u64, offset: UtcOffset) -> String {
 /// `time_ms`: a screen reader gets the full day in its place.
 fn short(shown: &str, time_ms: u64, offset: UtcOffset) -> String {
     format!(
-        "<span class=\"chat-row-time\"><span aria-hidden=\"true\">{shown}</span><span class=\"for-assistive\">{}</span></span></button>",
+        "<span class=\"chat-row-time\"><span aria-hidden=\"true\">{shown}</span><span class=\"for-assistive\">{}</span></span></span></button>",
         said_day(time_ms, offset)
     )
 }
 
 #[test]
 fn the_time_of_a_row_is_the_clock_the_word_or_the_short_day_in_the_local_time() {
-    let whole = |said: &str| format!("<span class=\"chat-row-time\">{said}</span></button>");
+    let whole = |said: &str| format!("<span class=\"chat-row-time\">{said}</span></span></button>");
     let ago = |hours: u64| NOW_MS - hours * HOUR;
     // It is Thursday, 18:30: at 00:30 it was today, and an hour before it was
     // yesterday.

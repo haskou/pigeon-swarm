@@ -117,12 +117,6 @@ pub const STOP_RESTORE: NotBuilt = NotBuilt {
     what: keys::not_built::STOP_RESTORE,
 };
 
-/// "Restore from seed" of the unlock gate: a restore beside the account that is
-/// in the folder.
-pub const RESTORE_FROM_SEED: NotBuilt = NotBuilt {
-    what: keys::not_built::RESTORE_FROM_SEED,
-};
-
 /// The part "Found on your network" of the design: a node found on the local
 /// network, offered under the address field. Nothing builds it yet.
 pub const NODE_DISCOVERY: NotBuilt = NotBuilt {

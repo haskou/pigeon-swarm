@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A chat row of the side column: the avatar and the name of a contact and,
 //! when the chat has a message, the state, the start and the time of the
-//! newest.
+//! newest, and how many are new.
 //!
 //! The whole row is the submit button of a form of its own, so a press sends
 //! no field. The contact it stands for is held by the closure of the screen,
@@ -30,7 +30,8 @@ pub enum RowTone {
     Danger,
 }
 
-/// Where the newest message is, for an own one.
+/// What the client says in the last line of a row: where an own newest message
+/// is, or what is wrong with the chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowState {
     /// The icon, which only repeats the words.
@@ -64,12 +65,23 @@ pub struct RowLast {
     pub time: RowTime,
 }
 
+/// The new messages of a chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowNew {
+    /// The number the row draws. Assistive technology does not see it.
+    pub shown: String,
+    /// The words a screen reader says in its place, after the name.
+    pub spoken: Message,
+}
+
 /// A chat row. `form` is the id of its form; `name` is the name of the
 /// contact as text the client did not write; `marker` is the id of the
 /// not-built marker that describes the row, when there is one; `colour` is
 /// the colour of the contact, which fills the avatar; `last` is the newest
-/// message, for a chat that has one. The words read in the order name, state,
-/// message, time.
+/// message, for a chat that has one, and `new` its new messages, when there are
+/// any. `alert` is what the client says of the chat in the place of the message
+/// and its time; the new messages stay. The words read in the order name, new
+/// messages, state, message, time.
 #[component]
 pub fn ChatRow(
     form: String,
@@ -79,8 +91,11 @@ pub fn ChatRow(
     #[props(default)] marker: Option<&'static str>,
     #[props(default)] colour: Option<UserColour>,
     #[props(default)] last: Option<RowLast>,
+    #[props(default)] new: Option<RowNew>,
+    #[props(default)] alert: Option<RowState>,
 ) -> Element {
     let state = if open { " open" } else { "" };
+    let fresh = if new.is_some() { " new" } else { "" };
     let unavailable = marker.map(|_| "true");
     rsx! {
         form {
@@ -92,12 +107,14 @@ pub fn ChatRow(
             },
             button {
                 r#type: "submit",
-                class: "chat-row{state}",
+                class: "chat-row{state}{fresh}",
                 "aria-disabled": unavailable,
                 "aria-describedby": marker,
                 Avatar { initial: initial_of(&name), size: AvatarSize::Px40, colour }
-                if let Some(last) = last {
-                    Words { name, last }
+                if let Some(state) = alert {
+                    AlertWords { name, state, new }
+                } else if let Some(last) = last {
+                    Words { name, last, new }
                 } else {
                     span { class: "chat-row-name",
                         Untrusted { text: name }
@@ -108,13 +125,16 @@ pub fn ChatRow(
     }
 }
 
-/// The name over the newest message, and its time.
+/// The name over the newest message, and its time over the number of new ones.
 #[component]
-fn Words(name: UserText, last: RowLast) -> Element {
+fn Words(name: UserText, last: RowLast, new: Option<RowNew>) -> Element {
     rsx! {
         span { class: "chat-row-words",
             span { class: "chat-row-name",
                 Untrusted { text: name }
+            }
+            if let Some(new) = new.clone() {
+                NewSpoken { spoken: new.spoken }
             }
             span { class: "chat-row-last",
                 if let Some(state) = last.state {
@@ -128,18 +148,63 @@ fn Words(name: UserText, last: RowLast) -> Element {
                 }
             }
         }
-        span { class: "chat-row-time",
-            if let Some(spoken) = &last.time.spoken {
-                span { "aria-hidden": "true", "{last.time.shown}" }
-                span { class: "for-assistive", "{spoken}" }
-            } else {
-                "{last.time.shown}"
+        span { class: "chat-row-end",
+            span { class: "chat-row-time",
+                if let Some(spoken) = &last.time.spoken {
+                    span { "aria-hidden": "true", "{last.time.shown}" }
+                    span { class: "for-assistive", "{spoken}" }
+                } else {
+                    "{last.time.shown}"
+                }
+            }
+            if let Some(new) = new {
+                NewShown { shown: new.shown }
             }
         }
     }
 }
 
-/// The icon and the words of the state of an own message.
+/// The name over what the client says of the chat, and the number of new
+/// messages.
+#[component]
+fn AlertWords(name: UserText, state: RowState, new: Option<RowNew>) -> Element {
+    rsx! {
+        span { class: "chat-row-words",
+            span { class: "chat-row-name",
+                Untrusted { text: name }
+            }
+            if let Some(new) = new.clone() {
+                NewSpoken { spoken: new.spoken }
+            }
+            span { class: "chat-row-last",
+                State { state }
+            }
+        }
+        if let Some(new) = new {
+            span { class: "chat-row-end",
+                NewShown { shown: new.shown }
+            }
+        }
+    }
+}
+
+/// How many messages are new, for assistive technology.
+#[component]
+fn NewSpoken(spoken: Message) -> Element {
+    rsx! {
+        span { class: "for-assistive", "{spoken}" }
+    }
+}
+
+/// The number of new messages as it is drawn.
+#[component]
+fn NewShown(shown: String) -> Element {
+    rsx! {
+        span { class: "chat-row-new", "aria-hidden": "true", "{shown}" }
+    }
+}
+
+/// The icon and the words of a [`RowState`].
 #[component]
 fn State(state: RowState) -> Element {
     let class = match state.tone {

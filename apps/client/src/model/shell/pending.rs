@@ -18,7 +18,8 @@ use super::conversation::{Conversation, Gate};
 use super::full::Full;
 use super::{Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
-    AccountKey, HistoryPosition, MAX_MESSAGE_BYTES, MessageText, RowKey, SendFault,
+    AccountKey, ContactLine, HistoryPosition, MAX_MESSAGE_BYTES, MessageText, RowKey, SendFault,
+    Trust,
 };
 
 /// The composer of the conversation with one contact. It holds no text but
@@ -142,6 +143,29 @@ impl Shell {
         self.pending.get(&with).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether a send to the contact of `row` was refused for changed keys while
+    /// the contact is not verified. The library refuses that only for a person who
+    /// was never accepted: a warning is not enough then.
+    #[must_use]
+    pub fn refused_for_keys(&self, row: &ContactLine) -> bool {
+        row.trust == Trust::KeysChangedNotVerified
+            && self
+                .pending_of(row.account)
+                .iter()
+                .any(|one| one.failed == Some(SendFault::Paused))
+    }
+
+    /// Whether `chat`, the conversation with the contact of `row`, takes a
+    /// message.
+    #[must_use]
+    pub fn gate(&self, chat: &Conversation, row: &ContactLine) -> Gate {
+        if self.refused_for_keys(row) {
+            Gate::Paused
+        } else {
+            chat.gate(row)
+        }
+    }
+
     /// This shell with a pending row of `text` to `to` kept last, sent again
     /// from the message `source` if any; gives the ticket of its send.
     pub(super) fn with_pending(
@@ -156,8 +180,7 @@ impl Shell {
         let after = chat.and_then(Conversation::newest);
         let known = chat.is_some_and(Conversation::read_newest);
         if let Some(chat) = self.chat_mut().filter(|chat| chat.with == to) {
-            // An own message is always drawn, after all that came before it.
-            chat.draw_all();
+            chat.draw_for_a_send();
         }
         self.pending.entry(to).or_default().push(Pending {
             ticket,
@@ -202,7 +225,7 @@ pub(super) fn writable(shell: &Shell) -> Result<(&Conversation, Composer), Refus
     shell.no_dialog()?;
     let chat = shell.chat().ok_or(Refusal::Unexpected)?;
     let row = shell.row(chat.with).ok_or(Refusal::Unexpected)?;
-    match chat.gate(row) {
+    match shell.gate(chat, row) {
         Gate::Open => {}
         Gate::Paused => return Err(Refusal::Paused),
         Gate::Off => return Err(Refusal::Off),

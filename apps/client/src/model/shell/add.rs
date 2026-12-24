@@ -8,10 +8,10 @@
 //! the same card shows next ("Who is this, with the number").
 
 use super::verify::Check;
-use super::{Op, OwnCard, Refusal, Shell, ShellEffect, Step};
+use super::{Op, OwnCard, Refusal, Shell, ShellEffect, Step, requests};
 use crate::port::chat::{
     AccountKey, AddFault, Added, CardFound, ContactLine, FindFault, Found, PasteFault, PastedCard,
-    SearchText,
+    SearchText, Trust,
 };
 
 /// The way the add flow takes.
@@ -487,6 +487,7 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> S
             Ok(next.reloading())
         }
         Err(fault) => {
+            let refused = asked_for(&flow.phase).filter(|_| fault == AddFault::KeysChanged);
             let phase = match &flow.phase {
                 AddPhase::Chosen {
                     typed,
@@ -512,17 +513,59 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<Added, AddFault>) -> S
                 | AddPhase::PasteRefused(_)
                 | AddPhase::Added { .. } => return Err(Refusal::Unexpected),
             };
-            Ok((
-                with_flow(
-                    shell,
-                    AddFlow {
-                        phase,
-                        ..flow.clone()
-                    },
-                ),
-                ShellEffect::None,
-            ))
+            let next = with_flow(
+                shell,
+                AddFlow {
+                    phase,
+                    ..flow.clone()
+                },
+            );
+            Ok(match refused {
+                // The library says that the keys changed: the request of this
+                // person, if one waits, says so too.
+                Some(account) => requests::with_trust(next, account, Trust::KeysChangedNotVerified)
+                    .reading_requests(),
+                None => (next, ShellEffect::None),
+            })
         }
+    }
+}
+
+/// The account that `phase` can add.
+const fn asked_for(phase: &AddPhase) -> Option<AccountKey> {
+    match phase {
+        AddPhase::Chosen { chosen, .. } => Some(chosen.account),
+        AddPhase::CardRead { card, .. } => Some(card.account),
+        AddPhase::Idle
+        | AddPhase::Searching(..)
+        | AddPhase::Results { .. }
+        | AddPhase::NotFound(_)
+        | AddPhase::FindRefused { .. }
+        | AddPhase::Reading(_)
+        | AddPhase::PasteRefused(_)
+        | AddPhase::Added { .. } => None,
+    }
+}
+
+impl Shell {
+    /// The account whose number is compared before it can be added: its add was
+    /// refused for changed keys, and its message request waits. The number is
+    /// compared there, for the runtime knows a person who is no contact by
+    /// their request.
+    #[must_use]
+    pub fn add_compares(&self) -> Option<AccountKey> {
+        let phase = &self.add.as_ref()?.phase;
+        let refused = matches!(
+            phase,
+            AddPhase::Chosen {
+                step: AddStep::Refused(AddFault::KeysChanged),
+                ..
+            } | AddPhase::CardRead {
+                step: AddStep::Refused(AddFault::KeysChanged),
+                ..
+            }
+        );
+        asked_for(phase).filter(|account| refused && self.requests.row(*account).is_some())
     }
 }
 

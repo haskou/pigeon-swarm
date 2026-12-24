@@ -4,6 +4,7 @@
 //! The profile rules let direction controls and invisible characters through.
 //! Six functions say what the client does with them: [`plain_name`] makes the
 //! text it draws, [`cut_name`] keeps the name of a stranger short,
+//! [`cut_line`] makes one short line of a message of a stranger,
 //! [`plain_path`] makes a path ready for it, [`first_visible`] finds the first
 //! character a reader sees, [`reads_as_account_number`] finds a name in the form
 //! of an account number, and [`is_direction_control`] names the characters that
@@ -68,20 +69,50 @@ pub const STRANGER_NAME_CHARACTERS: usize = 32;
 #[must_use]
 pub fn cut_name(text: &str) -> String {
     let plain = plain_name(text);
+    shortened(&plain, STRANGER_NAME_CHARACTERS).unwrap_or(plain)
+}
+
+/// The most characters that a reader sees of the first line of a message
+/// request, spaces among them.
+pub const FIRST_LINE_CHARACTERS: usize = 44;
+
+/// The most characters of a message that are looked at for its first line, so
+/// one that is full of characters that draw nothing makes no long line.
+const FIRST_LINE_READ: usize = 400;
+
+/// The start of the message `text` of a stranger on one line: every line break
+/// a space, then as [`cut_name`], with at most [`FIRST_LINE_CHARACTERS`]
+/// characters. `None` when no character of it draws anything.
+#[must_use]
+pub fn cut_line(text: &str) -> Option<String> {
+    let mut rest = text.trim_start().chars();
+    let start: String = rest.by_ref().take(FIRST_LINE_READ).collect();
+    let line = plain_name(&start.split_whitespace().collect::<Vec<_>>().join(" "));
+    first_visible(&line)?;
+    let goes_on = rest.any(|character| !character.is_whitespace());
+    Some(
+        shortened(&line, FIRST_LINE_CHARACTERS)
+            .unwrap_or_else(|| if goes_on { format!("{line}…") } else { line }),
+    )
+}
+
+/// `plain` cut to `most` characters that a reader sees, "…" among them; `None`
+/// when it has no more than that.
+fn shortened(plain: &str, most: usize) -> Option<String> {
     let counts = |character: &char| !draws_nothing(*character) || character.is_whitespace();
-    if plain.chars().filter(counts).count() <= STRANGER_NAME_CHARACTERS {
-        return plain;
+    if plain.chars().filter(counts).count() <= most {
+        return None;
     }
     let mut counted = 0;
     let kept: String = plain
         .chars()
         .take_while(|character| {
             counted += usize::from(counts(character));
-            counted < STRANGER_NAME_CHARACTERS
+            counted < most
         })
         .collect();
     let end = kept.trim_end_matches([' ', '.', ',', ';', ':', '!', '?', '…']);
-    format!("{end}…")
+    Some(format!("{end}…"))
 }
 
 /// The first character of `name` that a reader sees, by the rule of the account

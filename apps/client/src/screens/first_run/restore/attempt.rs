@@ -23,7 +23,7 @@ use crate::model::first_run::strings::{self, restore as notices};
 use crate::port::first_run::{LeftBehind, NodeAddress, RestoreFault, SessionFault};
 use crate::text::arguments::{Counted, Named};
 use crate::text::common::words as common;
-use crate::text::first_run::{finishing as finishing_key, restore as key};
+use crate::text::first_run::{finishing as finishing_key, restore as key, unlock as unlock_key};
 use crate::text::{Key, NoArgs, UserText};
 
 /// The title of the card in a state of this file. A state of the parent has the
@@ -42,7 +42,8 @@ pub(super) const fn title(state: &Restore) -> Key<NoArgs> {
         | Restore::Looking { .. }
         | Restore::Found { .. }
         | Restore::NoAccount { .. }
-        | Restore::NodeProblem { .. } => key::TITLE,
+        | Restore::NodeProblem { .. }
+        | Restore::NewFolder { .. } => key::TITLE,
     }
 }
 
@@ -61,6 +62,33 @@ fn OneWayOn(control: Control, label: Key<NoArgs>) -> Element {
             },
         }
         Act { control }
+    }
+}
+
+/// The two ways on from a restore that may never end. "Finish the restore" stays
+/// the main one: the node can have an old answer.
+#[component]
+fn FinishOrNewFolder() -> Element {
+    let words = texts();
+    rsx! {
+        Footer {
+            start: rsx! {
+                ActionButton {
+                    form: Control::RestoreNewFolder.form(),
+                    kind: ButtonKind::Ghost,
+                    label: words.plain(unlock_key::RESTORE),
+                }
+            },
+            end: rsx! {
+                ActionButton {
+                    form: Control::RestoreFinish.form(),
+                    kind: ButtonKind::Primary,
+                    label: words.plain(key::FINISH),
+                }
+            },
+        }
+        Act { control: Control::RestoreNewFolder }
+        Act { control: Control::RestoreFinish }
     }
 }
 
@@ -122,7 +150,11 @@ pub(super) fn Failed(fault: RestoreFault, left: LeftBehind) -> Element {
                 if !may_never_end(&fault) {
                     GateText { text: words.plain(key::KEPT_TEXT) }
                 }
-                OneWayOn { control: Control::RestoreFinish, label: key::FINISH }
+                if may_never_end(&fault) {
+                    FinishOrNewFolder {}
+                } else {
+                    OneWayOn { control: Control::RestoreFinish, label: key::FINISH }
+                }
             },
             WayOn::TypeAgain => rsx! {
                 GateText { text: words.plain(key::NOTHING_LEFT) }

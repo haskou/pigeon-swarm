@@ -16,9 +16,9 @@
 //! only, with no node, and it still reads the message. An account is restored
 //! in a new folder by the first run itself, and receives a message there. A
 //! message written with no node goes out after the next start, and one that
-//! arrived long ago is not told as lost. The address of the node comes from the
-//! file named by `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the
-//! client).
+//! arrived long ago is not told as lost. The number of new messages of a chat
+//! outlives a restart. The address of the node comes from the file named by
+//! `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the client).
 //!
 //! The log tests at the end send real messages through the node and read what
 //! the client logged: the log of the client holds no message text, no name, no
@@ -39,6 +39,7 @@
 //! target the platform gate does not admit.
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -49,11 +50,11 @@ use pigeon_client::port::chat::{
     AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, ChatEvent, ChatPage,
     ContactsPort, DeleteFault, Delivery, Direction, FindFault, Findable, Found, HistoryPort,
     LinkState, ListFault, LocalNameText, MessageText, NodeAnswer, NumberFault, PasteFault,
-    PastedCard, RequestDeleteFault, RequestTrust, RequestsPort, Route, RowKey, SearchText,
-    SendOutcome, SessionPort, StartFault, StartReport, StoredPort, StoredRequests, TalkPort, Told,
-    Trust, TypedNumber,
+    PastedCard, RequestDeleteFault, RequestKey, RequestTrust, RequestsPort, Route, RowKey,
+    SearchText, SendOutcome, SessionPort, StartFault, StartReport, StoredPort, StoredRequests,
+    StrangersFault, TalkPort, TextsFault, Told, Trust, TypedNumber,
 };
-use pigeon_client::port::devices::DeviceState;
+use pigeon_client::port::devices::{DeviceState, OwnDevices};
 use pigeon_client::port::first_run::{
     AccountNode, AfterPublish, DisplayName, FirstRunBackend, IdOrigin, Lookup, LowerTierChoice,
     NodeAddress, NodeBackend, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal,
@@ -99,6 +100,8 @@ mod node_process;
 #[path = "chat_backend/reached.rs"]
 mod reached;
 use reached::names_until;
+#[path = "chat_backend/shown.rs"]
+mod shown;
 mod support;
 
 use accounts::Reached;
@@ -107,13 +110,13 @@ use support::log::{HEX_RUN_LIMIT, Installed, Log, install, leaks};
 use support::relay::Relay;
 use support::switch::Switch;
 use support::{
-    PASSWORD, add_by_card, block_on, block_on_for, card_of, create, folder, fresh_username,
-    node_address, open_and_name, opened, opened_with_seed, start, use_node, wait_for_message,
-    wait_for_requests,
+    PASSWORD, Running, add_by_card, block_on, block_on_for, card_of, create, folder,
+    fresh_username, node_address, open_and_name, opened, opened_with_seed, start, use_node,
+    wait_for_message, wait_for_requests,
 };
 
 /// Drops `backends` and gives how long the drop took.
-fn timed_drop(backends: Backends) -> Duration {
+fn timed_drop(backends: Running) -> Duration {
     let begun = Instant::now();
     drop(backends);
     begun.elapsed()
@@ -152,7 +155,9 @@ fn entry_count(dir: &Path) -> usize {
 fn starting_and_dropping_the_backends_touches_no_file() {
     let dir = folder();
     drop(start(dir.path()));
-    assert_eq!(entry_count(dir.path()), 0);
+    // The one file is the lock of the start, made before the backends.
+    assert!(dir.path().join("client.lock").exists());
+    assert_eq!(entry_count(dir.path()), 1);
 }
 
 /// Checks that the runtime opened the account with the username `own`: `name`,
@@ -252,7 +257,12 @@ fn a_first_send_lost_before_a_restart_is_sent_again_and_the_app_opens_the_accoun
     assert_eq!(report.contacts.unreadable, 0);
     // The devices of a new account: this device is the one active key, and its
     // fingerprint is four groups of four symbols apart by a dash.
-    let devices = block_on(backends.chat.own_devices()).expect("the devices are read");
+    let OwnDevices {
+        rows: devices,
+        waits,
+    } = block_on(backends.chat.own_devices()).expect("the devices are read");
+    // No device was removed, so no removal waits.
+    assert_eq!(waits, []);
     assert_eq!(devices.len(), 1, "{devices:?}");
     assert!(devices[0].this_device, "{devices:?}");
     assert_eq!(devices[0].state, DeviceState::Active);
@@ -1331,7 +1341,7 @@ fn learns_of_the_removal(dir: &Path, node: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let rows = match block_on(device.chat.own_devices()) {
-            Ok(rows) => rows,
+            Ok(devices) => devices.rows,
             Err(fault) => panic!("the own devices were not read: {fault:?}"),
         };
         if rows
@@ -1392,8 +1402,10 @@ fn an_account_is_restored_from_its_seed_in_a_new_folder_and_receives_a_message()
     let own = own_account(&first);
     drop(first);
     let number = own_number(dir_a.path());
+    let old = files_of(dir_a.path());
 
-    // Another computer: a new folder, the node, a password and the seed.
+    // The person starts the app with a new folder: the node, a password and the
+    // seed.
     let dir = folder();
     let ada = start(dir.path());
     assert_eq!(block_on(ada.first_run.profile_start()), ProfileStart::Fresh);
@@ -1421,6 +1433,11 @@ fn an_account_is_restored_from_its_seed_in_a_new_folder_and_receives_a_message()
     let started = block_on(ada.chat.start());
     assert!(started.is_ok(), "{started:?}");
     assert_eq!(own_account(&ada), own);
+    // The old folder is as it was, byte for byte.
+    assert!(
+        files_of(dir_a.path()) == old,
+        "a file of the old folder changed"
+    );
 
     // A person writes to it, and it answers.
     let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
@@ -1430,11 +1447,34 @@ fn an_account_is_restored_from_its_seed_in_a_new_folder_and_receives_a_message()
         history(&ada, bruno_key).last(),
         Some(&(Direction::Received, "hello, Ada".to_owned()))
     );
+
+    // The old folder still opens with its own password.
+    drop(ada);
+    let old = opened_again(dir_a.path(), &node);
+    assert_eq!(own_account(&old), own);
+}
+
+/// The name and the bytes of each file in `dir`.
+fn files_of(dir: &Path) -> Vec<(OsString, Vec<u8>)> {
+    let Ok(read) = pigeon_test_support::files::read_dir(dir) else {
+        panic!("the folder cannot be read");
+    };
+    let mut files: Vec<_> = read
+        .flatten()
+        .map(|entry| {
+            let Ok(bytes) = pigeon_test_support::files::read(entry.path()) else {
+                panic!("a file of the folder cannot be read");
+            };
+            (entry.file_name(), bytes)
+        })
+        .collect();
+    files.sort();
+    files
 }
 
 /// The backends on the account of the folder `dir`, opened again by its
 /// password on `node` after a quit.
-fn opened_again(dir: &Path, node: &str) -> Backends {
+fn opened_again(dir: &Path, node: &str) -> Running {
     let again = start(dir);
     let _ = block_on(again.first_run.profile_start());
     let checked = use_node(&again.first_run, node);
@@ -2061,6 +2101,24 @@ fn own_number(dir: &Path) -> String {
     CheckCode::of(&id).to_display_text()
 }
 
+/// The texts that `backends` holds with the request `request`, oldest first.
+/// None of them was lost, and each has the time at which it arrived.
+fn texts_of(backends: &Backends, request: RequestKey) -> Vec<String> {
+    let Ok(held) = block_on(backends.chat.request_texts(request)) else {
+        panic!("the texts were not read")
+    };
+    assert!(!held.not_kept);
+    assert!(
+        held.texts
+            .iter()
+            .all(|one| one.time_ms >= request.first_seen_ms)
+    );
+    held.texts
+        .iter()
+        .map(|one| one.text.as_text().to_owned())
+        .collect()
+}
+
 /// How long a test waits for a first message to become a request.
 const REQUEST_WAIT: Duration = Duration::from_secs(90);
 
@@ -2077,6 +2135,8 @@ fn a_first_message_is_a_request_that_opens_nothing_until_it_is_accepted() {
     let bruno_key = requests[0].account;
     assert_eq!(requests[0].trust, RequestTrust::NotCompared);
     assert!(requests[0].first_seen_ms > 0);
+    let held = texts_of(&ada, requests[0].key());
+    assert_eq!(held, [MESSAGE]);
 
     // A request is no contact, and its key opens no chat and sends nothing.
     assert_eq!(listed(&ada), []);
@@ -2108,12 +2168,21 @@ fn a_first_message_is_a_request_that_opens_nothing_until_it_is_accepted() {
     let requests = wait_for_requests(&ada, 1, REQUEST_WAIT);
     assert_eq!(requests[0].account, bruno_key);
     assert_eq!(requests[0].trust, RequestTrust::Compared);
+    assert_eq!(texts_of(&ada, requests[0].key()), [MESSAGE]);
 
     // The accept: the account is a contact and no request, its message is in the chat, and Ada
     // can write to Bruno.
     assert_eq!(
         block_on(ada.chat.accept_request(requests[0].key())),
-        Ok(Accepted::default())
+        Ok(Accepted {
+            texts: 1,
+            ..Accepted::default()
+        })
+    );
+    // The texts left with the request.
+    assert_eq!(
+        block_on(ada.chat.request_texts(requests[0].key())),
+        Err(TextsFault::Gone)
     );
     assert_eq!(
         history(&ada, bruno_key),
@@ -2220,6 +2289,48 @@ fn a_deleted_request_is_gone_for_good_and_the_person_can_write_again() {
     assert_eq!(listed(&ada), []);
     // The control: asked about the new one, it is deleted.
     assert_eq!(block_on(ada.chat.delete_request(again[0].key())), Ok(()));
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_stranger_is_refused_while_the_setting_is_on_and_a_person_who_was_added_is_not() {
+    let node = node_address();
+    let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, bruno_name) = opened(&node, "Bruno Diaz");
+    let (_dir_c, cy, _) = opened(&node, "Cy Young");
+    let (_dir_d, dee, _) = opened(&node, "Dee Moss");
+    let refuses = || block_on(ada.chat.refuses_strangers());
+
+    // Off by default, and what is set is what is read, also after a lock.
+    assert_eq!(refuses(), Ok(false));
+    assert_eq!(block_on(ada.chat.set_refuse_strangers(true)), Ok(()));
+    assert_eq!(refuses(), Ok(true));
+    block_on(ada.chat.lock());
+    assert_eq!(refuses(), Err(StrangersFault::Closed));
+    opened_on(&ada, &node);
+    assert_eq!(refuses(), Ok(true));
+
+    // Cy is a stranger: the message makes no request. Bruno was added, so his arrives. It is
+    // written after that of Cy, so once it is here the one of Cy was taken as well.
+    let bruno_key = add_by_name(&ada, &bruno_name);
+    write_by_name(&cy, &ada_name, "from a stranger");
+    write_by_name(&bruno, &ada_name, "from a friend");
+    wait_for_message(&ada, bruno_key, REQUEST_WAIT);
+    assert_eq!(
+        history(&ada, bruno_key),
+        [(Direction::Received, "from a friend".to_owned())]
+    );
+    assert_eq!(
+        block_on(ada.chat.requests()).map(|list| list.rows),
+        Ok(vec![])
+    );
+
+    // The control: off again, another stranger is a request. The one that was dropped is gone.
+    assert_eq!(block_on(ada.chat.set_refuse_strangers(false)), Ok(()));
+    assert_eq!(refuses(), Ok(false));
+    write_by_name(&dee, &ada_name, "from another stranger");
+    let requests = wait_for_requests(&ada, 1, REQUEST_WAIT);
+    assert_eq!(texts_of(&ada, requests[0].key()), ["from another stranger"]);
 }
 
 #[test]

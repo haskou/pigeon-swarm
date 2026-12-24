@@ -56,7 +56,7 @@ pub(super) fn route(stage: &Stage, session: &Session, event: ReadyEvent) -> Step
     match stage {
         Stage::Ready(ready) => on(ready, session, event),
         Stage::Welcome(_)
-        | Stage::ExistingAccount
+        | Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)

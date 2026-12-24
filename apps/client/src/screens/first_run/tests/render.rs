@@ -16,9 +16,9 @@ use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{WayOn, can_start_again, offers_lower_tier, way_on};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
-    CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, NodeFor, NodePhase,
-    NodeStep, Protect, ProtectForm, ProtectNotice, ReadyFor, ReadyPhase, Restore, Reveal, SeedGate,
-    SeedHistory, SeedShown, Session, Setup, Stage, Welcome,
+    CameFrom, CheckNotes, Existing, Finishing, MismatchStep, Names, NamesPhase, NamesProgress,
+    NodeFor, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, ReadyFor, ReadyPhase,
+    Restore, Reveal, SeedGate, SeedHistory, SeedShown, Session, Setup, Stage, Welcome,
 };
 use crate::port::doubles::{
     PLANTED_CHECK_LETTERS, PLANTED_NODE_ID, Script, different_node, group, node_address,
@@ -288,7 +288,7 @@ fn welcome_says_why_the_folder_cannot_take_a_new_account() {
 
 #[test]
 fn existing_account_offers_the_seed_and_shows_the_link_as_not_built() {
-    let html = draw(Stage::ExistingAccount, Session::new());
+    let html = draw(Stage::ExistingAccount(Existing::Choosing), Session::new());
     assert!(opens_with(&html, "<section class=\"gate\">"), "{html}");
     assert!(
         html.contains(&title("Add your account to this device")),
@@ -2518,7 +2518,7 @@ fn the_notice_of_the_system_login_is_on_the_ready_screen_at_that_level_only() {
             // The gate names the level its key file names, under its title.
             Stage::Unlock(unlock) => unlock.tier == Some(Tier::SystemLogin),
             Stage::Welcome(_)
-            | Stage::ExistingAccount
+            | Stage::ExistingAccount(_)
             | Stage::Node(_)
             | Stage::Protect(_)
             | Stage::SeedGate(_)
@@ -2547,15 +2547,19 @@ fn the_banner_of_a_password_only_device_is_on_every_screen_once_the_level_is_kno
     for (name, stage, session) in every_state() {
         // The unlock gate fails closed: every level but the system login,
         // and a level that is not known yet, shows the banner. So does the
-        // node step of the account it opened.
+        // node step of the account it opened, and the way to a new folder from
+        // the gate.
         let expected = match &stage {
-            Stage::Unlock(unlock) => unlock.tier != Some(Tier::SystemLogin),
+            Stage::Unlock(unlock)
+            | Stage::Restore(Restore::NewFolder {
+                from: CameFrom::Unlock(unlock),
+            }) => unlock.tier != Some(Tier::SystemLogin),
             Stage::Node(NodeStep {
                 purpose: NodeFor::OpenedAccount { .. },
                 ..
             }) => session.tier() != Some(Tier::SystemLogin),
             Stage::Welcome(_)
-            | Stage::ExistingAccount
+            | Stage::ExistingAccount(_)
             | Stage::Node(_)
             | Stage::Protect(_)
             | Stage::SeedGate(_)
@@ -2890,7 +2894,7 @@ fn every_marker_of_a_state_names_its_part() {
         let html = draw(stage.clone(), session);
         let expected: BTreeSet<String> = match &stage {
             Stage::Unlock(unlock) => super::unlock::parts_of(unlock.state),
-            Stage::ExistingAccount => parts_of(&[strings::LINK_DEVICE]),
+            Stage::ExistingAccount(_) => parts_of(&[strings::LINK_DEVICE]),
             Stage::Restore(Restore::Failed {
                 fault: RestoreFault::Stuck,
                 ..
@@ -2973,7 +2977,7 @@ fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
             )
             | Stage::Node(_)
             | Stage::Welcome(_)
-            | Stage::ExistingAccount
+            | Stage::ExistingAccount(_)
             | Stage::Ready(_)
             | Stage::Restore(_)
             | Stage::Unlock(_) => None,
@@ -2995,13 +2999,16 @@ fn no_screen_of_a_new_account_from_the_seed_on_has_a_way_back() {
         let expected = match stage {
             Stage::Protect(Protect::Editing(form)) => !form.offers_lower_tier(),
             // The form for another address leads back to the account.
-            Stage::ExistingAccount
+            Stage::ExistingAccount(_)
             | Stage::Node(_)
             | Stage::Finishing(Finishing::NotConfirmed { form: Some(_), .. })
             | Stage::Protect(Protect::Reading | Protect::Checking)
-            | Stage::Restore(Restore::Form(_) | Restore::Reading | Restore::NodeProblem { .. }) => {
-                true
-            }
+            | Stage::Restore(
+                Restore::Form(_)
+                | Restore::Reading
+                | Restore::NodeProblem { .. }
+                | Restore::NewFolder { .. },
+            ) => true,
             // With something kept the one way on is to finish it.
             Stage::Restore(Restore::Failed { fault, left }) => {
                 left == LeftBehind::Nothing && fault != RestoreFault::ProfileExists

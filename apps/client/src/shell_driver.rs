@@ -12,7 +12,7 @@
 
 use std::rc::Rc;
 
-use crate::model::shell::{Kept, Op, Outcome, PortAnswer, ShellEffect, ShellEvent};
+use crate::model::shell::{Kept, Op, Outcome, PortAnswer, SPOKEN_EVERY, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::{NodeBackend, NodeEntry, NodeId, NodeRefusal, ReachedNode};
 use crate::port::paper::PaperFault;
@@ -244,6 +244,18 @@ async fn requests_answer(
             op,
             answer: backend.delete_all_requests().await,
         }),
+        ShellEffect::LoadRequestTexts { op, request } => Ok(PortAnswer::RequestTextsLoaded {
+            op,
+            answer: backend.request_texts(request).await,
+        }),
+        ShellEffect::ReadStrangers { op } => Ok(PortAnswer::StrangersRead {
+            op,
+            answer: backend.refuses_strangers().await,
+        }),
+        ShellEffect::SetStrangers { op, on } => Ok(PortAnswer::StrangersSet {
+            op,
+            answer: backend.set_refuse_strangers(on).await,
+        }),
         other => Err(other),
     }
 }
@@ -359,6 +371,11 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
             with,
             rows: backend.delivery(with, rows).await,
         },
+        ShellEffect::MarkShown { with, row } => PortAnswer::MarkedShown {
+            with,
+            row,
+            answer: backend.mark_shown(with, row).await,
+        },
         ShellEffect::DeleteHistory { op, with } => PortAnswer::HistoryDeleted {
             op,
             with,
@@ -390,6 +407,9 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::AcceptRequest { .. }
         | ShellEffect::DeleteRequest { .. }
         | ShellEffect::DeleteAllRequests { .. }
+        | ShellEffect::LoadRequestTexts { .. }
+        | ShellEffect::ReadStrangers { .. }
+        | ShellEffect::SetStrangers { .. }
         | ShellEffect::None
         | ShellEffect::ReturnToUnlock { .. }
         | ShellEffect::ReadNode { .. }
@@ -415,6 +435,20 @@ pub async fn pump(
         if let Outcome::Moved(effect) = apply(ShellEvent::Runtime(event)) {
             run(&mut apply, Rc::clone(&backend), Rc::clone(&nodes), effect).await;
         }
+    }
+}
+
+/// Ends the wait `op` of the open chat after [`SPOKEN_EVERY`], and performs what
+/// the model asks then.
+pub async fn end_the_wait(
+    mut apply: impl FnMut(ShellEvent) -> Outcome,
+    backend: Rc<dyn ChatBackend>,
+    nodes: Rc<dyn NodeBackend>,
+    op: Op,
+) {
+    backend.pause(SPOKEN_EVERY).await;
+    if let Outcome::Moved(effect) = apply(ShellEvent::Port(PortAnswer::Waited { op })) {
+        run(apply, backend, nodes, effect).await;
     }
 }
 

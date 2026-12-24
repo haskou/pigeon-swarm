@@ -11,7 +11,8 @@
 //! row with its own "Try again", as every other refusal does.
 //!
 //! The notice goes when a send of its chat is taken, when a deletion or a new
-//! retention made room, or when the person sends again.
+//! retention made room, or when the person sends again. The page of the message
+//! requests shows the same notice after an accept that found no room.
 
 use std::collections::BTreeMap;
 
@@ -116,9 +117,12 @@ impl Shell {
     }
 
     /// This shell with the notice of a full history gone from the composer of
-    /// `only`, or from every composer when `only` is `None`. The text a
-    /// refused send put back stays in its box.
+    /// `only`, or from every composer and from the message requests when `only`
+    /// is `None`. The text a refused send put back stays in its box.
     pub(super) fn with_room_made(mut self, only: Option<AccountKey>) -> Self {
+        if only.is_none() {
+            self.change_pane(|pane| pane.full = false);
+        }
         let relieved: BTreeMap<AccountKey, Composer> = self
             .composers
             .iter()

@@ -15,6 +15,7 @@ pub mod refusal {
         NO_ACCESS(Named) = "start-refusal-no-access";
         NO_BASE = "start-refusal-no-base";
         SETTINGS(Named) = "start-refusal-settings";
+        SANDBOX = "start-refusal-sandbox";
     }
 }
 

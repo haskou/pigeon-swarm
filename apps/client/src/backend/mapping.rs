@@ -11,12 +11,15 @@
 //! words of a refused long node address from the text the person typed, never
 //! from an error text; whether the address is accepted stays the library's
 //! decision.
+//!
+//! Why a rotation waits is a closed type of the library, so [`removal_wait`]
+//! names every cause and has no wildcard arm: a new cause does not compile.
 
 use std::num::NonZeroUsize;
 use std::time::SystemTime;
 
 use pigeon_sdk::{
-    HandleError, ProfileError, RecoveryError, UnfinishedState,
+    HandleError, ProfileError, RecoveryError, RotationRetryCause, UnfinishedState,
     error::{SdkError, SeedRefusalKind, TransportError},
     handle::PublicationState,
     node_address::{ConnectFailure, NodeAddressError, ReachError},
@@ -28,6 +31,7 @@ use pigeon_sdk::{
 };
 
 use super::sdk_first_run::node::{reached_of, stored_node};
+use crate::port::devices::RemovalWait;
 use crate::port::first_run::{
     CharacterPlace, CreateFault, DifferentNode, FindFault, Findability, GroupPlaces, IdOrigin,
     Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart,
@@ -615,6 +619,18 @@ pub(super) const fn names_fault(error: &HandleError) -> NamesFault {
             Reach::AddressRefused => NamesFault::Unclassified,
         },
         _ => NamesFault::Unclassified,
+    }
+}
+
+/// Why the removal of a device is not finished, from why its rotation waits. A
+/// node that was full and one that gave no answer are one cause here: in both
+/// cases the node has not taken the new key yet, and the app tries again.
+pub(super) const fn removal_wait(cause: RotationRetryCause) -> RemovalWait {
+    match cause {
+        RotationRetryCause::Refused => RemovalWait::Refused,
+        RotationRetryCause::LocalFailure => RemovalWait::LocalFailure,
+        RotationRetryCause::NoAnswer | RotationRetryCause::QuotaExceeded => RemovalWait::NoAnswer,
+        RotationRetryCause::GrantMessages => RemovalWait::ContactsNotTold,
     }
 }
 

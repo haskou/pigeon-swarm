@@ -5,10 +5,11 @@
 use super::conversation::{chatting, conversation, listed};
 use super::{moved, refused};
 use crate::model::shell::{
-    EndPlace, Growth, MessageKey, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
+    EndPlace, Growth, MessageKey, Origin, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent,
+    UserEvent,
 };
-use crate::port::chat::{ChatEvent, Direction, HistorySlice, Line, MessageText};
-use crate::port::doubles::chat::{at, key, line, own_line, row, slice, told};
+use crate::port::chat::{ChatEvent, Direction, HistorySlice, Line, MessageText, NotSavedWhy};
+use crate::port::doubles::chat::{at, key, line, own_line, row, sent_at, slice, told};
 use crate::text::cut::LINES_PER_PIECE;
 
 /// A chat with three messages, the newest at place 7.
@@ -25,7 +26,11 @@ fn open() -> Shell {
 fn end(shell: &mut Shell, in_view: bool) {
     let place = conversation(shell).end_place().expect("an end mark");
     let effect = moved(shell, ShellEvent::End { place, in_view });
-    assert_eq!(effect, ShellEffect::None);
+    let marks = matches!(effect, ShellEffect::MarkShown { .. });
+    assert!(
+        effect == ShellEffect::None || in_view && marks,
+        "{effect:?}"
+    );
 }
 
 /// The page read for the answer with `lines`.
@@ -106,15 +111,132 @@ fn an_own_message_is_drawn_at_once_and_brings_the_ones_that_wait() {
     let mut shell = open();
     end(&mut shell, false);
     receives(&mut shell, 8);
+    sends(&mut shell);
+    assert_eq!(drawn(&shell), [5, 6, 7, 8]);
+    assert_eq!(shell.pending_of(key(1)).len(), 1);
+}
+
+/// The person sends "hola" to the contact.
+fn sends(shell: &mut Shell) {
     moved(
-        &mut shell,
+        shell,
         ShellEvent::User(UserEvent::SendSubmitted {
             to: key(1),
             text: MessageText::new("hola".to_owned()),
         }),
     );
+}
+
+#[test]
+fn a_send_while_the_end_is_out_of_view_draws_the_list_anew_from_its_end() {
+    let mut shell = open();
+    end(&mut shell, false);
+    receives(&mut shell, 8);
+    let before = conversation(&shell).clone();
+    let mark = before.end_place().expect("an end mark");
+    sends(&mut shell);
+    let chat = conversation(&shell);
+    assert_eq!(chat.starts(), before.starts() + 1);
+    assert_eq!(chat.opening, before.opening, "it is the same chat");
+    assert!(chat.hold().is_none());
     assert_eq!(drawn(&shell), [5, 6, 7, 8]);
-    assert_eq!(shell.pending_of(key(1)).len(), 1);
+    // What the page said of the list before says nothing of this one.
+    let late = ShellEvent::End {
+        place: mark,
+        in_view: false,
+    };
+    assert_eq!(refused(&mut shell, late), Refusal::Unexpected);
+}
+
+#[test]
+fn a_send_at_the_end_and_a_message_of_the_contact_leave_the_list_as_it_is() {
+    for in_view in [Some(true), None] {
+        let mut shell = open();
+        if let Some(in_view) = in_view {
+            end(&mut shell, in_view);
+        }
+        sends(&mut shell);
+        assert_eq!(conversation(&shell).starts(), 0, "the box follows its end");
+    }
+    let mut shell = open();
+    end(&mut shell, false);
+    receives(&mut shell, 8);
+    let chat = conversation(&shell);
+    assert_eq!((chat.starts(), chat.hold()), (0, None));
+}
+
+#[test]
+fn an_answered_send_does_not_draw_the_messages_that_wait() {
+    // The person scrolled up again before the send answered.
+    let mut shell = open();
+    end(&mut shell, true);
+    sends(&mut shell);
+    end(&mut shell, false);
+    let ticket = shell.pending_of(key(1))[0].ticket;
+    let mut outcome = sent_at(9, "hola");
+    let new = line(8, Direction::Received, "new", 8);
+    outcome.slice.lines.insert(0, new);
+    moved(
+        &mut shell,
+        ShellEvent::Port(PortAnswer::Sent {
+            to: key(1),
+            text: MessageText::new("hola".to_owned()),
+            origin: Origin::Typed,
+            ticket,
+            answer: Ok(outcome),
+        }),
+    );
+    assert_eq!(drawn(&shell), [5, 6, 7, 9], "the own one stays drawn");
+    let place = conversation(&shell).end_place().expect("an end mark");
+    assert_eq!(place.at, at(7), "message 8 was not drawn yet");
+    end(&mut shell, true);
+    assert_eq!(drawn(&shell), [5, 6, 7, 8, 9]);
+}
+
+/// The press on the button over the end of the chat.
+const NEWEST: ShellEvent = ShellEvent::User(UserEvent::NewestPressed);
+
+#[test]
+fn the_button_over_the_end_is_there_only_while_the_page_says_that_the_end_is_out_of_view() {
+    let mut shell = open();
+    let offers = |shell: &Shell| conversation(shell).offers_the_end();
+    assert!(!offers(&shell), "the page said nothing yet");
+    end(&mut shell, true);
+    assert!(!offers(&shell));
+    assert_eq!(refused(&mut shell, NEWEST), Refusal::Unexpected);
+    end(&mut shell, false);
+    assert!(offers(&shell));
+    receives(&mut shell, 8);
+    assert!(offers(&shell), "the message waits, the mark is the same");
+    end(&mut shell, true);
+    assert!(!offers(&shell), "the new mark did not answer yet");
+    end(&mut shell, false);
+    assert!(offers(&shell));
+}
+
+#[test]
+fn the_button_over_the_end_draws_the_list_anew_and_gives_the_focus_once() {
+    let mut shell = open();
+    end(&mut shell, false);
+    receives(&mut shell, 8);
+    assert_eq!(moved(&mut shell, NEWEST), ShellEffect::None);
+    let chat = conversation(&shell);
+    assert_eq!(chat.starts(), 1);
+    assert!(chat.takes_focus());
+    assert!(!chat.offers_the_end());
+    assert_eq!(drawn(&shell), [5, 6, 7, 8]);
+    end(&mut shell, true);
+    let chat = conversation(&shell);
+    assert!(!chat.takes_focus());
+    assert_eq!(chat.starts(), 1);
+}
+
+#[test]
+fn the_button_over_the_end_takes_no_press_under_a_dialog() {
+    let mut shell = open();
+    end(&mut shell, false);
+    moved(&mut shell, ShellEvent::User(UserEvent::AddPressed));
+    assert_eq!(refused(&mut shell, NEWEST), Refusal::Unexpected);
 }
 
 #[test]
@@ -127,7 +249,7 @@ fn an_own_message_read_from_the_history_never_waits() {
     };
     let new = line(8, Direction::Received, "new", 8);
     moved(&mut shell, page(None, slice(vec![new, own])));
-    assert_eq!(drawn(&shell), [5, 6, 7, 8, 9]);
+    assert_eq!(drawn(&shell), [5, 6, 7, 9]);
 }
 
 #[test]
@@ -136,6 +258,7 @@ fn a_message_this_device_could_not_store_waits_too() {
     let arrives = |text: &str| {
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(1),
+            why: NotSavedWhy::Other,
             text: MessageText::new(text.to_owned()),
         })
     };
@@ -338,6 +461,7 @@ fn messages_of_the_session_that_waited_are_drawn_with_a_new_end_mark() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::ReceivedNotSaved {
             from: key(1),
+            why: NotSavedWhy::Other,
             text: MessageText::new("not stored".to_owned()),
         }),
     );

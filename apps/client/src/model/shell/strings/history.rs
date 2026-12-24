@@ -20,6 +20,17 @@ pub const fn full_notice(kind: Full) -> Notice {
     }
 }
 
+/// The notice of a received message that was not stored: what is full, and that
+/// the message may not be read again. The two buttons under it are the ones of
+/// [`full_notice`].
+#[must_use]
+pub const fn received_notice(kind: Full) -> Notice {
+    match kind {
+        Full::Chat => Notice::warn(full::SEND_CHAT_TITLE, full::RECEIVED_TEXT),
+        Full::Device | Full::Accept => Notice::warn(full::SEND_DEVICE_TITLE, full::RECEIVED_TEXT),
+    }
+}
+
 /// Why the history of a chat was not deleted: nothing was removed.
 #[must_use]
 pub const fn clear_fault(fault: ClearFault) -> Notice {

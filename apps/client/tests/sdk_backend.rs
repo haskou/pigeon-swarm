@@ -15,6 +15,7 @@
 use pigeon_client::port::first_run::NodeBackend as _;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
@@ -34,6 +35,11 @@ use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_client::backend;
 use pigeon_client::backend::sdk_first_run::{
     PROFILE_DATABASE_FILE, SdkFirstRunBackend, stored_node,
+};
+use pigeon_client::driver::{self, Carried};
+use pigeon_client::model::first_run::{
+    CameFrom, Effect, Event, ExistingEvent, FirstRun, Outcome, Restore, RestoreEvent, Stage,
+    UnlockEvent, WelcomeEvent,
 };
 use pigeon_client::port::chat::{
     ContactPage, ContactsPort, HistoryPort, ListFault, SessionPort, StartFault, StoredPort,
@@ -1881,6 +1887,92 @@ fn changed_since(before: &[(String, Vec<u8>)], dir: &Path) -> Vec<String> {
     names
 }
 
+/// The node that a restore in the folder would write into the settings file.
+const TAKEN_NODE: &str =
+    "/ip4/127.0.0.1/tcp/2/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// Hands `event` to `flow` and performs what follows on `backend`, as the window
+/// does.
+fn go_on(flow: &mut FirstRun, backend: &Rc<SdkFirstRunBackend>, event: Event) {
+    let Outcome::Moved(effect) = flow.apply(event) else {
+        panic!("a press was refused at {:?}", flow.stage());
+    };
+    if effect != Effect::None {
+        let backend: Rc<dyn FirstRunBackend> = Rc::<SdkFirstRunBackend>::clone(backend);
+        let apply = |event| flow.apply(event);
+        block_on(driver::run(apply, backend, effect, Carried::Nothing));
+    }
+}
+
+/// Where a restore leads in the folder `dir`, from the start of the app. When
+/// it goes on to a node, the person takes one, which writes the settings file.
+fn restore_pressed_in(dir: &Path) -> Stage {
+    let backend = Rc::new(start(dir));
+    let mut flow = FirstRun::new();
+    go_on(&mut flow, &backend, Event::Welcome(WelcomeEvent::Launched));
+    if matches!(flow.stage(), Stage::Unlock(_)) {
+        go_on(
+            &mut flow,
+            &backend,
+            Event::Unlock(UnlockEvent::RestorePressed),
+        );
+    } else {
+        for event in [
+            Event::Welcome(WelcomeEvent::ExistingPressed),
+            Event::Existing(ExistingEvent::RestorePressed),
+        ] {
+            go_on(&mut flow, &backend, event);
+        }
+    }
+    let led_to = flow.stage().clone();
+    if matches!(led_to, Stage::Node(_)) {
+        // No node answers here, so the write of the node step is made by hand.
+        list_nodes(dir, &[NODE, TAKEN_NODE]);
+    } else {
+        go_on(
+            &mut flow,
+            &backend,
+            Event::Restore(RestoreEvent::BackPressed),
+        );
+    }
+    led_to
+}
+
+#[test]
+fn an_old_folder_is_byte_for_byte_the_same_after_restore_is_pressed() {
+    let whole = folder();
+    make_confirmed_account(whole.path());
+    let damaged = folder();
+    make_confirmed_account(damaged.path());
+    let key_file = damaged
+        .path()
+        .join(format!("{PROFILE_DATABASE_FILE}.rootkey"));
+    write(&key_file, b"no key file");
+    for (dir, unlocks) in [(&whole, true), (&damaged, false)] {
+        list_nodes(dir.path(), &[NODE]);
+        let before = snapshot(dir.path());
+        assert!(settings_bytes(dir.path()).is_some());
+        let led_to = restore_pressed_in(dir.path());
+        assert_eq!(changed_since(&before, dir.path()), Vec::<String>::new());
+        let Stage::Restore(Restore::NewFolder { from }) = led_to else {
+            panic!("the restore goes on in this folder: {led_to:?}");
+        };
+        assert_eq!(matches!(from, CameFrom::Unlock(_)), unlocks, "{from:?}");
+    }
+    // The old account still opens with its own password.
+    let backend = start(whole.path());
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    backend.shut_down();
+}
+
+#[test]
+fn an_empty_folder_takes_the_restore() {
+    let dir = folder();
+    let led_to = restore_pressed_in(dir.path());
+    assert!(matches!(led_to, Stage::Node(_)), "{led_to:?}");
+    assert!(settings_bytes(dir.path()).is_some());
+}
+
 /// The name and the bytes of each file in `dir`.
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
     entries(dir)
@@ -2180,7 +2272,8 @@ fn closing_the_unlocked_account_frees_it_for_the_next_unlock() {
 fn the_unlocked_account_goes_to_the_chat_runtime_with_its_node() {
     let dir = folder();
     make_confirmed_account(dir.path());
-    let backends = match backend::start(dir.path().to_path_buf()) {
+    let held = judged_and_held(dir.path());
+    let backends = match backend::start(&held) {
         Ok(backends) => backends,
         Err(error) => panic!("the backends do not start: {error}"),
     };
@@ -2319,7 +2412,8 @@ fn after_a_start_and_after_a_lock_the_app_dials_the_node_of_the_account_and_neve
     list_nodes(dir.path(), &[&listed_node]);
     let file = settings_bytes(dir.path());
 
-    let backends = match backend::start(dir.path().to_path_buf()) {
+    let held = judged_and_held(dir.path());
+    let backends = match backend::start(&held) {
         Ok(backends) => backends,
         Err(error) => panic!("the backends do not start: {error}"),
     };
@@ -2380,7 +2474,8 @@ fn an_unlock_of_a_removed_device_calls_no_start() {
     };
     let address = NODE.replace("/tcp/1/", &format!("/tcp/{port}/"));
     make_removed_account(dir.path(), &address);
-    let backends = match backend::start(dir.path().to_path_buf()) {
+    let held = judged_and_held(dir.path());
+    let backends = match backend::start(&held) {
         Ok(backends) => backends,
         Err(error) => panic!("the backends do not start: {error}"),
     };
@@ -2434,7 +2529,8 @@ fn an_unlock_of_a_removed_device_calls_no_start() {
 fn only_a_removed_device_opens_for_reading() {
     let dir = folder();
     make_confirmed_account(dir.path());
-    let backends = match backend::start(dir.path().to_path_buf()) {
+    let held = judged_and_held(dir.path());
+    let backends = match backend::start(&held) {
         Ok(backends) => backends,
         Err(error) => panic!("the backends do not start: {error}"),
     };
@@ -2495,7 +2591,8 @@ fn quit_child() {
     let Some(dir) = std::env::var_os(QUIT_DIR_VARIABLE).map(PathBuf::from) else {
         return;
     };
-    let backends = match backend::start(dir.clone()) {
+    let held = judged_and_held(&dir);
+    let backends = match backend::start(&held) {
         Ok(backends) => backends,
         Err(error) => panic!("the backends do not start: {error}"),
     };
@@ -2520,7 +2617,7 @@ fn quit_child() {
     // The quit returned only after the owner thread of the account ended: the lock of
     // the profile is free in this process, with no thread of the store left to run
     // under the exit cleanup of the libraries, and the database opens and reads.
-    let again = match backend::start(dir) {
+    let again = match backend::start(&held) {
         Ok(backends) => backends,
         Err(error) => panic!("the backends do not start again: {error}"),
     };

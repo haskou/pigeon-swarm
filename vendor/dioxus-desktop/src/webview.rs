@@ -281,7 +281,9 @@ pub(crate) const CONTEXT_MENU_SCRIPT: &str = r#"
 /// `connect-src`), `navigator.mediaDevices` (camera and microphone; `wry` grants every media
 /// request on macOS) and a resource hint on a `link` element (`dns-prefetch` resolved a name and
 /// `preconnect` opened a connection on WKWebView under the policy; the interpreter sets
-/// attributes with `setAttribute`, which drops a hint `rel` here).
+/// attributes with `setAttribute`, which drops a hint `rel` here) and a press on a link (WebKitGTK
+/// looked the host up and connected to it before the navigation handler refused the press). The
+/// client draws no link, so every press on one is refused.
 pub(crate) const NO_CONNECTIONS_SCRIPT: &str = r#"(function () {
     for (const name of [
         "RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription",
@@ -317,6 +319,11 @@ pub(crate) const NO_CONNECTIONS_SCRIPT: &str = r#"(function () {
         },
         configurable: false,
     });
+    const refuseLink = (event) => {
+        const link = event.target instanceof Element && event.target.closest("a, area");
+        if (link) event.preventDefault();
+    };
+    for (const name of ["click", "auxclick"]) window.addEventListener(name, refuseLink, true);
 })();
 "#;
 
@@ -831,6 +838,12 @@ impl WebviewInstance {
             }
         }
 
+        #[cfg(target_os = "linux")]
+        {
+            use tao::platform::unix::WindowExtUnix;
+            crate::webkit_sandbox::refuse_gtk_inspector(window.gtk_window());
+        }
+
         #[cfg(any(
             target_os = "windows",
             target_os = "macos",
@@ -1068,6 +1081,12 @@ mod tests {
         ] {
             assert!(NO_CONNECTIONS_SCRIPT.contains(guarded), "{guarded}");
         }
+        // A press on a link looks its host up and connects before the navigation handler is
+        // asked (measured on WebKitGTK), so no press on a link goes on.
+        assert!(NO_CONNECTIONS_SCRIPT.contains("event.target.closest(\"a, area\")"));
+        assert!(NO_CONNECTIONS_SCRIPT.contains(
+            "for (const name of [\"click\", \"auxclick\"]) window.addEventListener(name, refuseLink, true);\n"
+        ));
     }
 
     #[test]

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the double answers to the calls on a conversation.
 
+use std::time::Duration;
+
 use super::{ChatCall, ChatDouble, Waits};
 use crate::port::chat::{
     AccountKey, HistoryFault, HistoryPosition, HistorySlice, MessageText, PortFuture, RowKey,
-    SendFault, SendOutcome, TalkPort, Told,
+    SendFault, SendOutcome, ShownFault, TalkPort, Told,
 };
 
 impl TalkPort for ChatDouble {
@@ -42,5 +44,19 @@ impl TalkPort for ChatDouble {
         self.record(ChatCall::Delivery(account, rows));
         let answer = self.script.borrow().delivery.clone();
         Box::pin(std::future::ready(answer))
+    }
+
+    fn mark_shown(&self, account: AccountKey, row: RowKey) -> PortFuture<Result<(), ShownFault>> {
+        self.record(ChatCall::MarkShown(account, row));
+        let script = self.script.borrow();
+        if script.waits == Waits::Shown {
+            return self.marked.answer();
+        }
+        Box::pin(std::future::ready(script.shown))
+    }
+
+    fn pause(&self, time: Duration) -> PortFuture<()> {
+        self.record(ChatCall::Pause(time));
+        self.paused.answer()
     }
 }

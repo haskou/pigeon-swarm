@@ -5,9 +5,15 @@
 //! button can be pressed: a folder that holds an account opens on its unlock
 //! gate, any other folder on the welcome. "Create a new account" looks again,
 //! and a folder that holds an account leads to the same gate.
+//!
+//! "Restore with your recovery seed" looks at the folder too, before it asks for
+//! a node or a seed. A folder with account data, damaged or not, takes no
+//! restore: the screen says how to start the app with a new one
+//! ([`super::restore::new_folder`]).
 
 use super::{
-    Effect, Next, NodeStep, Refusal, SeedHistory, Session, Setup, Stage, Step, Unlock, strings,
+    CameFrom, Effect, Next, NodeStep, Refusal, SeedHistory, Session, Setup, Stage, Step, Unlock,
+    restore, strings,
 };
 use crate::port::first_run::ProfileStart;
 
@@ -52,6 +58,15 @@ pub enum WelcomeEvent {
     StartChecked(ProfileStart),
 }
 
+/// "I already have an account".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Existing {
+    /// The two ways wait.
+    Choosing,
+    /// The backend looks at the profile folder before a restore starts in it.
+    Looking,
+}
+
 /// What can happen on "I already have an account".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExistingEvent {
@@ -61,13 +76,15 @@ pub enum ExistingEvent {
     LinkPressed,
     /// "Restore with your recovery seed".
     RestorePressed,
+    /// The backend said what the profile folder holds.
+    FolderChecked(ProfileStart),
 }
 
 /// The welcome events, on the stage the flow is at.
 pub(super) fn route(stage: &Stage, session: &Session, event: WelcomeEvent) -> Step {
     match stage {
         Stage::Welcome(welcome) => on(*welcome, session, event),
-        Stage::ExistingAccount
+        Stage::ExistingAccount(_)
         | Stage::Node(_)
         | Stage::Protect(_)
         | Stage::SeedGate(_)
@@ -102,7 +119,10 @@ fn on(state: Welcome, session: &Session, event: WelcomeEvent) -> Step {
         (
             Welcome::Idle | Welcome::Refused(_) | Welcome::Interrupted,
             WelcomeEvent::ExistingPressed,
-        ) => Ok(Next::to(Stage::ExistingAccount, session)),
+        ) => Ok(Next::to(
+            Stage::ExistingAccount(Existing::Choosing),
+            session,
+        )),
         (Welcome::Starting, WelcomeEvent::CreatePressed | WelcomeEvent::ExistingPressed) => {
             Err(Refusal::Busy)
         }
@@ -120,13 +140,15 @@ fn on(state: Welcome, session: &Session, event: WelcomeEvent) -> Step {
     }
 }
 
-/// The welcome after an unlock found the leftover of an unfinished setup. A new
+/// The welcome after an open found the leftover of an unfinished setup. A new
 /// account left it, and then the notes of its seed open nothing; or a restore
 /// did, and then they open an account that exists. The next gate says both.
 pub(super) fn interrupted(session: &Session) -> Next {
     Next::to(
         Stage::Welcome(Welcome::Interrupted),
-        &session.with_seed_history(SeedHistory::LeftAtUnlock),
+        &session
+            .with_leftover(true)
+            .with_seed_history(SeedHistory::LeftAtUnlock),
     )
 }
 
@@ -162,7 +184,7 @@ fn after_launch(start: ProfileStart, session: &Session) -> Next {
 /// The events of "I already have an account", on the stage the flow is at.
 pub(super) fn route_existing(stage: &Stage, session: &Session, event: ExistingEvent) -> Step {
     match stage {
-        Stage::ExistingAccount => on_existing(session, event),
+        Stage::ExistingAccount(existing) => on_existing(*existing, session, event),
         Stage::Welcome(_)
         | Stage::Node(_)
         | Stage::Protect(_)
@@ -178,17 +200,47 @@ pub(super) fn route_existing(stage: &Stage, session: &Session, event: ExistingEv
     }
 }
 
-fn on_existing(session: &Session, event: ExistingEvent) -> Step {
-    match event {
-        ExistingEvent::BackPressed => Ok(Next::to(Stage::Welcome(Welcome::Idle), session)),
+fn on_existing(state: Existing, session: &Session, event: ExistingEvent) -> Step {
+    match (state, event) {
+        (Existing::Choosing, ExistingEvent::BackPressed) => {
+            Ok(Next::to(Stage::Welcome(Welcome::Idle), session))
+        }
         // Not built yet: link this device with another device of the account.
-        ExistingEvent::LinkPressed => Err(Refusal::NotBuilt(strings::LINK_DEVICE)),
-        ExistingEvent::RestorePressed => {
-            let session = session.leading_to(Setup::Restore);
-            Ok(Next::to(
-                Stage::Node(NodeStep::for_session(&session)),
-                &session,
-            ))
+        (Existing::Choosing, ExistingEvent::LinkPressed) => {
+            Err(Refusal::NotBuilt(strings::LINK_DEVICE))
+        }
+        (Existing::Choosing, ExistingEvent::RestorePressed) => {
+            Ok(Next::to(Stage::ExistingAccount(Existing::Looking), session)
+                .then(Effect::CheckFolder))
+        }
+        (Existing::Looking, ExistingEvent::FolderChecked(start)) => Ok(after_look(start, session)),
+        (
+            Existing::Looking,
+            ExistingEvent::BackPressed | ExistingEvent::LinkPressed | ExistingEvent::RestorePressed,
+        ) => Err(Refusal::Busy),
+        (Existing::Choosing, ExistingEvent::FolderChecked(_)) => Err(Refusal::Unexpected),
+    }
+}
+
+/// The step after the backend looked at the profile folder for a restore. What
+/// an unfinished creation left reads as an account and is none: the restore
+/// makes its profile there, as a new creation does.
+fn after_look(start: ProfileStart, session: &Session) -> Next {
+    match start {
+        ProfileStart::ProfileExists { .. } if session.leftover() => to_the_node(session),
+        ProfileStart::Fresh => to_the_node(session),
+        ProfileStart::ProfileExists { .. } | ProfileStart::Unclassified => {
+            restore::new_folder::shown(CameFrom::ExistingAccount, session)
+        }
+        // Another folder is no help here: the welcome says what is.
+        other @ (ProfileStart::TargetRefused | ProfileStart::FolderMissing) => {
+            after_launch(other, session)
         }
     }
+}
+
+/// To the first step of a restore in this folder: the node that has the account.
+fn to_the_node(session: &Session) -> Next {
+    let session = session.leading_to(Setup::Restore);
+    Next::to(Stage::Node(NodeStep::for_session(&session)), &session)
 }

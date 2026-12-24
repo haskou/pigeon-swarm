@@ -34,7 +34,8 @@ use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
 use super::delivery::{DeliveryLine, NotKnownAbove, PendingLine};
 use super::handlers::{FieldForm, ShellControl, more_form};
-use super::history::FullNotice;
+use super::history::{FullNotice, UnsavedNotice};
+use super::news::{NewLine, WayBack};
 use super::parts::TrustChip;
 use super::requests::DoneLine;
 use super::stream::ChatStream;
@@ -51,8 +52,8 @@ use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, send_fault};
 use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
 use crate::model::shell::time::{clock, day_line, day_number};
 use crate::model::shell::{
-    Composer, ComposerPhase, Conversation, Drawn, EndPlace, Gate, Growth, LocalLine, Mark,
-    MessageKey, Pending, SendTicket,
+    Composer, ComposerPhase, Conversation, Drawn, EndPlace, FreshWords, Full, Gate, Growth,
+    LocalLine, Mark, MessageKey, Pending, SendTicket,
 };
 use crate::port::chat::{
     AccountKey, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault, Trust,
@@ -89,6 +90,8 @@ pub struct Shown {
     pub offset: UtcOffset,
     /// It is the first stored message of its day: the day line goes over it.
     pub first_of_day: bool,
+    /// The line over the first new message stands over it, and says this.
+    pub fresh: Option<FreshWords>,
     /// The text. `Debug` prints its length only.
     pub text: MessageText,
     /// What is said of it, for an own message.
@@ -114,29 +117,33 @@ pub enum PendingMark {
 /// messages, oldest first, each with its delivery line; `composer` is the
 /// composer the shell keeps for the contact; `awaiting` says that the contact
 /// is held by username and has not written yet; `app_retries` says that the app
-/// sends the messages that wait again by itself; `emptied` says that the
+/// sends the messages that wait again by itself; `unsaved` is what was full when
+/// a message of the contact was not stored; `emptied` says that the
 /// history of the chat was just deleted from this device; `several_devices`
 /// says that the account has two or more active devices: the messages of the
-/// others are not shown here; `speaks` says that the status region of the page
-/// is the one of the chat.
+/// others are not shown here; `unread` is the number of new messages to draw for
+/// the chat; `speaks` says that the status region of the page is the one of the
+/// chat; `gate` says whether the chat takes a message.
 #[component]
 pub fn ConversationView(
     chat: Conversation,
     row: ContactLine,
+    gate: Gate,
     me: UserText,
     #[props(default)] own: Option<UserColour>,
     shown: Vec<Shown>,
     composer: Composer,
+    #[props(default)] unsaved: Option<Full>,
     #[props(default)] emptied: bool,
     awaiting: bool,
     app_retries: bool,
     #[props(default)] several_devices: bool,
+    #[props(default)] unread: u64,
     speaks: bool,
 ) -> Element {
     let name = UserText::new(row.name.text().to_owned());
     let words = texts();
     let colour = UserColour::of(row.account.bytes());
-    let gate = chat.gate(&row);
     let retry = gate == Gate::Open;
     let held = row.is_held();
     let empty = shown.is_empty() && chat.is_known();
@@ -184,8 +191,16 @@ pub fn ConversationView(
                     EndOfChat { key: "{place.at.value()}-{place.press}-{place.release}", place }
                 }
             }
+            if chat.offers_the_end() {
+                WayBack { unread }
+            }
             if several_devices {
                 p { class: "chat-empty", role: "note", "{words.plain(text::OTHER_DEVICES)}" }
+            }
+            if let Some(kind) = unsaved {
+                div { class: "composer-area",
+                    UnsavedNotice { kind }
+                }
             }
             ComposerArea { chat, composer, row, gate, awaiting, emptied: emptied && empty }
         }
@@ -297,6 +312,7 @@ fn message_key(key: MessageKey) -> String {
         MessageKey::Stored(row) => format!("stored-{:?}", row.bytes()),
         MessageKey::Session(number) => format!("session-{number}"),
         MessageKey::Pending(ticket) => format!("pending-{}", ticket.value()),
+        MessageKey::Request(place) => format!("request-{place}"),
     }
 }
 
@@ -363,6 +379,7 @@ pub fn shown_of(
         chat.hold()
             .map_or(Growth::None, |hold| hold.growth(key, at))
     };
+    let fresh = chat.fresh_line();
     let mut previous_day = None;
     let mut shown: Vec<Shown> = stored
         .iter()
@@ -383,6 +400,9 @@ pub fn shown_of(
                 time_ms: Some(line.time_ms),
                 offset,
                 first_of_day,
+                fresh: fresh
+                    .filter(|fresh| fresh.over == line.at)
+                    .map(|fresh| fresh.words),
                 text: line.text.clone(),
                 mark: drawn.mark,
                 pending: None,
@@ -400,6 +420,7 @@ pub fn shown_of(
         time_ms: None,
         offset: UtcOffset::UTC,
         first_of_day: false,
+        fresh: None,
         text: MessageText::new(String::new()),
         mark: None,
         pending: None,
@@ -473,6 +494,9 @@ fn Message(
                 p { class: "chat-day-label", "{day}" }
             }
         }
+        if let Some(fresh) = one.fresh {
+            NewLine { fresh }
+        }
         article { class,
             Avatar { initial: initial_of(&writer), size: AvatarSize::Px40, colour }
             div { class: "message-main",
@@ -538,12 +562,15 @@ fn ComposerArea(
     awaiting: bool,
     emptied: bool,
 ) -> Element {
+    // After a press on the button over the end of the chat, the focus goes to
+    // the message box, or to what stands in its place.
+    let focus = chat.takes_focus();
     match gate {
         Gate::Paused => rsx! {
             div { class: "composer-area",
                 div { class: "hold-bar", role: "note",
                     Icon { name: IconName::Alert, size: IconSize::Px22 }
-                    div { class: "hold-words",
+                    div { class: "hold-words", tabindex: "-1", autofocus: focus,
                         p { class: "hold-title", "{texts().plain(HOLD_BAR.title)}" }
                         p { class: "hold-text", "{texts().plain(HOLD_BAR.text)}" }
                     }
@@ -559,7 +586,7 @@ fn ComposerArea(
         },
         Gate::Off => rsx! {
             div { class: "composer-area",
-                ComposerOff {}
+                ComposerOff { focus }
             }
         },
         Gate::Open => rsx! {
@@ -577,26 +604,31 @@ fn ComposerArea(
                         NoticeBox { notice: send_fault(fault) }
                     },
                     ComposerPhase::Full(kind) => rsx! {
-                        FullNotice { kind }
+                        FullNotice { kind, deletable: true }
                     },
                     ComposerPhase::Ready => rsx! {},
                 }
                 if emptied {
                     DoneLine { line: texts().plain(erase::DELETED) }
                 }
-                ComposerForm { with: chat.with, composer }
+                ComposerForm { with: chat.with, composer, focus }
             }
         },
     }
 }
 
 /// A composer that takes nothing: no form, no listener, and the Send mark
-/// drawn off, as a picture with no control in it.
+/// drawn off, as a picture with no control in it. `focus` gives it the focus.
 #[component]
-fn ComposerOff() -> Element {
+fn ComposerOff(focus: bool) -> Element {
     let off = texts().plain(text::COMPOSER_OFF);
     rsx! {
-        div { class: "composer off",
+        div {
+            class: "composer off",
+            role: "group",
+            "aria-label": off.clone(),
+            tabindex: "-1",
+            autofocus: focus,
             input {
                 class: "composer-input",
                 r#type: "text",
@@ -624,9 +656,10 @@ fn form_key(with: AccountKey, generation: u32) -> String {
 /// generation, so a new one replaces it only when the contact changes or the
 /// model says so, and its submit names the contact it was drawn for. It takes
 /// the next message while a send runs. Its field is described by the name in the
-/// head of the chat.
+/// head of the chat. `focus` gives the field the focus, and what is typed in it
+/// stays.
 #[component]
-fn ComposerForm(with: AccountKey, composer: Composer) -> Element {
+fn ComposerForm(with: AccountKey, composer: Composer, focus: bool) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let placeholder = words.plain(text::PLACEHOLDER);
@@ -648,6 +681,7 @@ fn ComposerForm(with: AccountKey, composer: Composer) -> Element {
                     initial_value: composer.refill.as_ref().map(MessageText::as_text),
                     autocomplete: "off",
                     required: true,
+                    autofocus: focus,
                 }
                 button {
                     r#type: "submit",

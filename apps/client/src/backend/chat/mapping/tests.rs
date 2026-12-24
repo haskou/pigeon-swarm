@@ -17,13 +17,14 @@ use pigeon_sdk::{
 
 use super::{
     InboxError, add_card_fault, add_fault, card_fault, find_fault, findable, inbox_error,
-    list_fault, listed_trust, nodes_changed, number_fault, paste_fault, start_fault, trust,
-    trust_read, typed_number_fault,
+    list_fault, listed_trust, nodes_changed, not_saved_why, number_fault, paste_fault, start_fault,
+    trust, trust_read, typed_number_fault,
 };
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::strings::add::add_fault as add_words;
 use crate::port::chat::{
-    AddFault, CardFault, FindFault, Findable, ListFault, NumberFault, PasteFault, StartFault, Trust,
+    AddFault, CardFault, FindFault, Findable, ListFault, NotSavedWhy, NumberFault, PasteFault,
+    StartFault, Trust,
 };
 use crate::test_probes::english;
 use crate::text::Language;
@@ -370,6 +371,10 @@ fn an_add_refused_for_the_request_or_the_full_history_has_a_fault_of_its_own() {
             AddFault::RequestUnreadable,
         ),
         (
+            HandleError::Sdk(SdkError::ChangedIdentityNotAccepted),
+            AddFault::KeysChanged,
+        ),
+        (
             history(HistoryWriteError::ConversationFull),
             AddFault::HistoryFull,
         ),
@@ -480,6 +485,12 @@ mod talk {
                 HandleError::Sdk(SdkError::VerifiedIdentityChanged),
                 SendFault::Paused,
             ),
+            // A first send to a person who was never accepted here: the same
+            // pause, and the same comparison.
+            (
+                HandleError::Sdk(SdkError::ChangedIdentityNotAccepted),
+                SendFault::Paused,
+            ),
             (
                 HandleError::Sdk(SdkError::OwnListAsContactList),
                 SendFault::OwnAccount,
@@ -584,5 +595,17 @@ fn every_refusal_of_the_card_reader_has_its_fault() {
     ];
     for (error, fault) in rows {
         assert_eq!(paste_fault(error), fault, "{error:?}");
+    }
+}
+
+#[test]
+fn a_message_that_was_not_stored_names_the_history_that_is_full_and_no_other_cause() {
+    for (error, why) in [
+        (HistoryWriteError::ConversationFull, NotSavedWhy::ChatFull),
+        (HistoryWriteError::ProfileFull, NotSavedWhy::HistoryFull),
+        (HistoryWriteError::Damaged, NotSavedWhy::Other),
+        (HistoryWriteError::Unavailable, NotSavedWhy::Other),
+    ] {
+        assert_eq!(not_saved_why(error), why, "{error:?}");
     }
 }

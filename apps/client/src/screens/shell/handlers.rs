@@ -36,6 +36,19 @@ use crate::secret::{self, ChangeEntry};
 use crate::shell_secret::{Asked, ShellCarried};
 use crate::text::Language;
 
+/// A control of the setting that refuses strangers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrangersPress {
+    /// "Privacy settings" under the list of requests: the page of the setting.
+    Open,
+    /// The switch.
+    Switch,
+    /// "On", while the setting cannot be read.
+    On,
+    /// "Off", while the setting cannot be read.
+    Off,
+}
+
 /// A control of the shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellControl {
@@ -108,6 +121,8 @@ pub enum ShellControl {
     RequestAccept,
     /// "Delete" on a request: its confirmation.
     RequestDelete,
+    /// "Try again" after the messages of a request could not be read.
+    RequestTextsRetry,
     /// "Delete all" over the requests: its confirmation.
     RequestDeleteAll,
     /// The cross, the backdrop and "Cancel" of a dialog of the requests.
@@ -118,6 +133,8 @@ pub enum ShellControl {
     ChatDetails,
     /// "Show older messages" over the messages of a conversation.
     Older,
+    /// The button over the end of a conversation: its newest message.
+    Newest,
     /// "Show more of it" under a message that is not drawn whole.
     MoreText(MessageKey),
     /// "Show more contacts" under the rows of the side column.
@@ -139,6 +156,8 @@ pub enum ShellControl {
     EraseConfirm,
     /// "Choose how many messages to keep" on the notice of a full history.
     KeepFewer,
+    /// One about the setting that refuses strangers.
+    Strangers(StrangersPress),
     /// "Back to chats" on the settings page.
     SettingsBack,
     /// "Delete older messages": the retention is confirmed.
@@ -243,7 +262,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 89] = [
+    pub const FIXED: [Self; 95] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -274,17 +293,23 @@ impl ShellControl {
         Self::RequestsRetry,
         Self::RequestAccept,
         Self::RequestDelete,
+        Self::RequestTextsRetry,
+        Self::Strangers(StrangersPress::Open),
         Self::RequestDeleteAll,
         Self::RequestCancel,
         Self::RequestConfirm,
         Self::ChatDetails,
         Self::Older,
+        Self::Newest,
         Self::MoreContacts,
         Self::EraseThis,
         Self::ErasePick,
         Self::EraseCancel,
         Self::EraseConfirm,
         Self::KeepFewer,
+        Self::Strangers(StrangersPress::Switch),
+        Self::Strangers(StrangersPress::On),
+        Self::Strangers(StrangersPress::Off),
         Self::SettingsBack,
         Self::KeepConfirm,
         Self::KeepCancel,
@@ -371,17 +396,20 @@ impl ShellControl {
             Self::RequestsRetry => Some("shell-requests-retry"),
             Self::RequestAccept => Some("shell-request-accept"),
             Self::RequestDelete => Some("shell-request-delete"),
+            Self::RequestTextsRetry => Some("shell-request-texts-retry"),
             Self::RequestDeleteAll => Some("shell-request-delete-all"),
             Self::RequestCancel => Some("shell-request-cancel"),
             Self::RequestConfirm => Some("shell-request-confirm"),
             Self::ChatDetails => Some("shell-chat-details"),
             Self::Older => Some("shell-older"),
+            Self::Newest => Some("shell-newest"),
             Self::MoreContacts => Some("shell-more-contacts"),
             Self::EraseThis => Some("shell-erase-this"),
             Self::ErasePick => Some("shell-erase-pick"),
             Self::EraseCancel => Some("shell-erase-cancel"),
             Self::EraseConfirm => Some("shell-erase-confirm"),
             Self::KeepFewer => Some("shell-keep-fewer"),
+            Self::Strangers(press) => Some(strangers_form(press)),
             Self::SettingsBack => Some("shell-settings-back"),
             Self::KeepConfirm => Some("shell-keep-confirm"),
             Self::KeepCancel => Some("shell-keep-cancel"),
@@ -437,6 +465,16 @@ impl ShellControl {
             | Self::RetryPending(_)
             | Self::EraseChat(_) => None,
         }
+    }
+}
+
+/// The id of the form of `press`.
+const fn strangers_form(press: StrangersPress) -> &'static str {
+    match press {
+        StrangersPress::Open => "shell-strangers-open",
+        StrangersPress::Switch => "shell-strangers-switch",
+        StrangersPress::On => "shell-strangers-on",
+        StrangersPress::Off => "shell-strangers-off",
     }
 }
 
@@ -588,6 +626,7 @@ pub fn more_form(key: MessageKey, at: Option<HistoryPosition>) -> String {
         }
         MessageKey::Session(number) => format!("shell-more-session-{number}"),
         MessageKey::Pending(ticket) => format!("shell-more-pending-{}", ticket.value()),
+        MessageKey::Request(place) => format!("shell-more-request-{place}"),
     }
 }
 
@@ -602,6 +641,17 @@ pub fn retry_form(at: HistoryPosition) -> String {
 #[must_use]
 pub fn retry_pending_form(ticket: SendTicket) -> String {
     format!("shell-retry-pending-{}", ticket.value())
+}
+
+/// The event of the model for `press`. The setting is on the page that the
+/// "User settings" row opens.
+const fn strangers_event(press: StrangersPress) -> UserEvent {
+    match press {
+        StrangersPress::Open => UserEvent::SettingsPressed,
+        StrangersPress::Switch => UserEvent::StrangersSwitched,
+        StrangersPress::On => UserEvent::StrangersChosen(true),
+        StrangersPress::Off => UserEvent::StrangersChosen(false),
+    }
 }
 
 /// The event of the model for `control`, or `None` for a control of a part
@@ -632,11 +682,13 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::OpenRequest(account) => UserEvent::RequestPressed(account),
         ShellControl::RequestAccept => UserEvent::RequestAcceptPressed,
         ShellControl::RequestDelete => UserEvent::RequestDeletePressed,
+        ShellControl::RequestTextsRetry => UserEvent::RequestTextsRetryPressed,
         ShellControl::RequestDeleteAll => UserEvent::RequestDeleteAllPressed,
         ShellControl::RequestCancel => UserEvent::RequestCancelled,
         ShellControl::RequestConfirm => UserEvent::RequestConfirmed,
         ShellControl::ChatDetails => UserEvent::DetailsPressed,
         ShellControl::Older => UserEvent::OlderPressed,
+        ShellControl::Newest => UserEvent::NewestPressed,
         ShellControl::MoreText(message) => UserEvent::MorePressed(message),
         ShellControl::MoreContacts => UserEvent::MoreContactsPressed,
         ShellControl::Retry(row) => UserEvent::RetryPressed(row),
@@ -655,6 +707,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         // The notice of a full history leads to the same page as the
         // "User settings" row.
         ShellControl::UserSettings | ShellControl::KeepFewer => UserEvent::SettingsPressed,
+        ShellControl::Strangers(press) => strangers_event(press),
         ShellControl::Lock => UserEvent::LockPressed,
         ShellControl::SettingsBack => UserEvent::SettingsClosed,
         ShellControl::KeepConfirm => UserEvent::KeepConfirmed,

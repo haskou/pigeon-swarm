@@ -129,6 +129,8 @@ shell-add-request-text = This person has a message request that this device cann
 shell-add-history-title = The contact was not added: the message history is full.
 shell-add-history-text = The message history of this device is full, and this person has messages waiting. Free some space, then add them again.
 shell-add-unclassified-title = The contact was not added.
+shell-add-keys-compare-text = The key of this account may have been stolen or broken. This person has a message request on this device: compare the number there first, then add them again.
+shell-add-keys-text = The key of this account may have been stolen or broken, and you cannot compare the number here. Talk to this person outside Pigeon Swarm, for example on a call you trust, before you rely on this account.
 shell-add-address-text = The node in this card is at an address that is not public, so Pigeon Swarm did not connect to it. Ask this person for a card with a public address.
 shell-add-your-card = Your contact card
 shell-add-card-loading = Getting your card…
@@ -152,6 +154,20 @@ shell-chat-cut-text = This message is longer than what is shown here.
 shell-chat-cut-more = Show more of it
 shell-chat-cut-spoken-more = More of this message is shown now.
 shell-chat-cut-spoken-all = The whole message is shown now.
+shell-chat-spoken-new = New message in this chat
+shell-chat-newest = Go to the newest message
+shell-chat-new-line =
+    { $count ->
+        [one] New message
+       *[other] New messages
+    }
+shell-chats-new-count =
+    { $count ->
+        [one] { $count } new message
+       *[other] { $count } new messages
+    }
+shell-chats-new-many = More than 99 new messages
+shell-chats-new-cap = 99+
 shell-chat-private = Only you and whoever holds this account can read what happens here.
 shell-chat-send = Send
 shell-chat-placeholder = Write a message
@@ -463,6 +479,10 @@ shell-devices-state-removed = Removed
 shell-devices-remove-here = To remove this device, use another linked device.
 shell-devices-remove = Remove
 shell-devices-link = Link a device
+shell-devices-removal-no-answer = Removing a device is not finished. This device has not been able to change the key of your inbox at your node yet. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open.
+shell-devices-removal-refused = Removing a device is not finished. Your node did not accept the new key of your inbox. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open.
+shell-devices-removal-messages = After a device was removed, your node took a new key for the inbox of this device. Some contacts have not been sent the new key yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open.
+shell-devices-removal-local = Removing a device is not finished. Pigeon Swarm could not read or save data on this device. Check that this device has free space. It tries again by itself while it is open.
 shell-devices-not-read-title = Your devices could not be read
 shell-devices-store-text = Pigeon Swarm could not read the data kept on this device. Try again. If this keeps happening, check that this device has free space.
 shell-not-built-link-device = Linking a new device

@@ -27,9 +27,9 @@ use std::rc::Rc;
 use std::task::Poll;
 
 use crate::model::first_run::{
-    CheckEvent, Effect, Event, FinishingEvent, NamesEvent, NodeCopyEvent, NodeEvent, NodeFormEvent,
-    NodeSite, NoticesEvent, Outcome, ProtectEvent, ReadyEvent, RestoreEvent, SeedGateEvent,
-    UnlockEvent, WelcomeEvent,
+    CheckEvent, Effect, Event, ExistingEvent, FinishingEvent, NamesEvent, NodeCopyEvent, NodeEvent,
+    NodeFormEvent, NodeSite, NoticesEvent, Outcome, ProtectEvent, ReadyEvent, RestoreEvent,
+    SeedGateEvent, UnlockEvent, WelcomeEvent,
 };
 use crate::model::shell::Op;
 use crate::port::first_run::{
@@ -120,6 +120,7 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         }
         Effect::None => Rest::Done,
         Effect::CheckStart
+        | Effect::CheckFolder
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
         | Effect::ReadOffer
@@ -241,6 +242,7 @@ async fn perform_on_restore(
             Rest::Done
         }
         Effect::CheckStart
+        | Effect::CheckFolder
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
         | Effect::ReadOffer
@@ -307,6 +309,7 @@ async fn perform_on_account(
             Rest::Event(Event::Notices(NoticesEvent::Answered { change, result }))
         }
         Effect::CheckStart
+        | Effect::CheckFolder
         | Effect::CheckNode(..)
         | Effect::SaveNode(..)
         | Effect::ReadOffer
@@ -341,6 +344,9 @@ async fn perform(
 ) -> Rest {
     match effect {
         Effect::CheckStart => Rest::Event(Event::Welcome(WelcomeEvent::StartChecked(
+            backend.profile_start().await,
+        ))),
+        Effect::CheckFolder => Rest::Event(Event::Existing(ExistingEvent::FolderChecked(
             backend.profile_start().await,
         ))),
         Effect::CheckNode(site, entry) => Rest::Event(node_event(

@@ -17,7 +17,7 @@ use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
 use crate::model::shell::strings::NAMES_NOTE;
-use crate::model::shell::strings::add::add_fault;
+use crate::model::shell::strings::add::{KEYS_COMPARE, add_fault};
 use crate::model::shell::strings::requests::counted;
 use crate::model::shell::{AddStep, Check};
 use crate::port::chat::{Added, Trust};
@@ -29,13 +29,15 @@ use crate::text::shell::{add, alias, trust as key};
 
 /// An account before the add: its username when a search found it, its account
 /// `number`, and the refusal of an add that failed. `colour` is the colour of the
-/// account, which fills the avatar.
+/// account, which fills the avatar. `compares` when the add was refused until the
+/// number is compared on the message request of the person.
 #[component]
 pub fn Preview(
     name: Option<UserText>,
     number: AccountNumber,
     colour: UserColour,
     step: AddStep,
+    compares: bool,
 ) -> Element {
     let initial = name
         .as_ref()
@@ -58,7 +60,7 @@ pub fn Preview(
                 NoticeBox { notice: NAMES_NOTE }
             }
             if let AddStep::Refused(fault) = step {
-                NoticeBox { notice: add_fault(fault) }
+                NoticeBox { notice: if compares { KEYS_COMPARE } else { add_fault(fault) } }
             }
         }
     }

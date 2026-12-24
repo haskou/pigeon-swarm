@@ -92,6 +92,7 @@ pub struct HandleEntryContext<'a> {
 pub struct PendingHandleEntry {
     signed: SignedHandleEntry,
     name: HandleName,
+    is_name_reserved: bool,
     keys: AccountKeys,
     index_key: HandleIndexKey,
     bytes: Vec<u8>,
@@ -110,7 +111,7 @@ impl PendingHandleEntry {
         context: &HandleEntryContext<'_>,
     ) -> Result<Self, HandleEntryError> {
         let signed = SignedHandleEntry::decode(bytes)?;
-        let name = check_fields(&signed.fields, rules, context)?;
+        let (name, is_name_reserved) = check_fields(&signed.fields, rules, context)?;
         let identity = IdentityPublicKey::from_serialized(&signed.fields.identity_public_key)
             .map_err(|_| HandleEntryError::InvalidKey)?;
         let identity_pq =
@@ -128,6 +129,7 @@ impl PendingHandleEntry {
         Ok(Self {
             signed,
             name,
+            is_name_reserved,
             keys,
             index_key,
             bytes: bytes.to_vec(),
@@ -156,6 +158,13 @@ impl PendingHandleEntry {
     #[must_use]
     pub const fn published_at(&self) -> u64 {
         self.signed.fields.published_at
+    }
+
+    /// Whether the name of the record is reserved. [`Self::check`] refuses an entry under such a
+    /// name, so only a withdrawal says yes, and the node decides whether it takes something back.
+    #[must_use]
+    pub const fn is_name_reserved(&self) -> bool {
+        self.is_name_reserved
     }
 
     /// The received bytes, for the node's byte-equal check against the record
@@ -225,16 +234,24 @@ impl fmt::Debug for PendingHandleEntry {
     }
 }
 
-/// Step 4, the field rules that need no hash: the name is canonical and not
-/// reserved, the network is this one, and `published_at` is neither ahead of
-/// the clock by more than the skew nor older than the lifetime.
+/// Step 4, the field rules that need no hash: the name is canonical and, for an
+/// entry, not reserved, the network is this one, and `published_at` is neither
+/// ahead of the clock by more than the skew nor older than the lifetime.
+///
+/// Returns the name and whether it is reserved. A withdrawal passes under a
+/// reserved name because it only takes a name back (ADR 0030 section 1).
 fn check_fields(
     fields: &HandleEntry,
     rules: &HandleEntryRules,
     context: &HandleEntryContext<'_>,
-) -> Result<HandleName, HandleEntryError> {
+) -> Result<(HandleName, bool), HandleEntryError> {
     let name = HandleName::from_canonical(fields.name.as_bytes())?;
-    rules.reserved.check(&name)?;
+    let reserved = rules.reserved.check(&name);
+    let is_name_reserved = reserved.is_err();
+    match fields.kind {
+        HandleKind::Entry => reserved?,
+        HandleKind::Withdrawal => {}
+    }
     if fields.network_id != *context.network_id {
         return Err(HandleEntryError::WrongNetwork);
     }
@@ -248,7 +265,7 @@ fn check_fields(
     {
         return Err(HandleEntryError::Expired);
     }
-    Ok(name)
+    Ok((name, is_name_reserved))
 }
 
 /// A `HandleEntry` that passed every step of spec 3.6.4 that needs no store,
@@ -418,7 +435,8 @@ pub enum HandleEntryError {
     /// Steps 1 to 3: size, layout, `kind` byte or canonical form (`pigeon-proto`).
     #[error("handle entry refused by its encoding")]
     Encoding(#[from] HandleEntryEncodingError),
-    /// Step 4: the name is not canonical, or it is reserved.
+    /// Step 4: the name is not canonical, or it is reserved and the record is
+    /// an entry.
     #[error("handle entry name refused")]
     Name(#[from] HandleNameError),
     /// Step 4: the entry is for another network.

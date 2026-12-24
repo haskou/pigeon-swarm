@@ -4,27 +4,30 @@
 
 use std::collections::BTreeSet;
 
-use super::alias::over_ada;
+use super::alias::{on_ada, over_ada};
 use super::conversation::{ada, chatting, pending, read};
 use super::stream::{region, regions};
 use super::{Run, requests, say, username};
 use crate::model::shell::{
-    AddPhase, AddStep, Alias, Conversation, Op, Origin, PortAnswer, SendTicket, Shell, ShellEvent,
-    Way,
+    AddPhase, AddStep, Alias, ChangeState, Conversation, Erase, Main, Op, Origin, PortAnswer,
+    SecurityPage, SendTicket, Shell, ShellEvent, Subject, Way,
 };
 use crate::port::chat::{
-    AddFault, AliasFault, ChatEvent, Delivery, HistoryFault, HistorySlice, MessageText,
-    SendOutcome, Trust,
+    AcceptFault, Accepted, AddFault, AliasFault, ChatEvent, Delivery, HistoryFault, HistorySlice,
+    MessageText, SendOutcome, Trust,
 };
 use crate::port::doubles::chat::{card_found, contact, found, key, own_line, row, slice, told};
+use crate::port::space::ClearFault;
 use crate::port::username::{HeldNow, UsernameFault, Written};
 use crate::screens::shell::handlers::ShellControl;
 use crate::test_probes::{
     PAYLOADS, Region, assert_only_texts, catalogue, escaped, regions_of, texts_in,
 };
 use crate::text::first_run::node;
+use crate::text::history::erase;
 use crate::text::notices::bar;
-use crate::text::requests::request;
+use crate::text::password::end;
+use crate::text::requests::{accept, request};
 use crate::text::shell::{add, alias as alias_text, chat, locking};
 use crate::text::username::ends;
 use crate::text::{Key, Language, NoArgs, Texts};
@@ -159,16 +162,39 @@ fn naming_over_a_chat(alias: Alias) -> Shell {
     }
 }
 
-/// The save of the alias of Ada that runs.
-fn saving() -> Alias {
+/// The save of the alias of the contact of `name` that runs.
+fn saving(name: &str) -> Alias {
     Alias::Saving {
-        with: key(1),
+        with: Subject::of(&contact(1, name)),
         op: Op::new(0),
     }
 }
 
+/// The confirmation of the deletion of the history of the contact of `name` over
+/// `behind`: before its call, while it runs as the operation 0, and after it failed.
+fn erase_stages(behind: &Shell, name: &str) -> [Shell; 3] {
+    let with = Subject::of(&contact(1, name));
+    let asking = |fault| Erase::Asking {
+        with: with.clone(),
+        fault,
+    };
+    let runs = Erase::Deleting {
+        with: with.clone(),
+        op: Op::new(0),
+    };
+    [asking(None), runs, asking(Some(ClearFault::Store))].map(|erase| Shell {
+        erase: Some(erase),
+        ..behind.clone()
+    })
+}
+
+/// The chat with a contact of `name` that holds no message.
+fn with_a_chat(name: &str) -> Shell {
+    chatting(contact(1, name), read(Vec::new()))
+}
+
 /// Before, during and after each of the calls that a dialog makes, and its words.
-fn dialogs() -> [(Box<[Shell; 3]>, Key<NoArgs>); 4] {
+fn dialogs() -> [(Box<[Shell; 3]>, Key<NoArgs>); 7] {
     let steps = || {
         [
             AddStep::Preview,
@@ -177,10 +203,10 @@ fn dialogs() -> [(Box<[Shell; 3]>, Key<NoArgs>); 4] {
         ]
     };
     let asking = |fault| Alias::Asking {
-        with: key(1),
+        with: Subject::of(&contact(1, "Ada")),
         fault,
     };
-    let aliases = || [asking(None), saving(), asking(Some(AliasFault::Store))];
+    let aliases = || [asking(None), saving("Ada"), asking(Some(AliasFault::Store))];
     [
         (Box::new(steps().map(adding)), add::ADDING),
         (Box::new(steps().map(adding_a_card)), add::ADDING),
@@ -189,6 +215,12 @@ fn dialogs() -> [(Box<[Shell; 3]>, Key<NoArgs>); 4] {
             Box::new(aliases().map(naming_over_a_chat)),
             alias_text::SAVING,
         ),
+        (Box::new(requests::accept_stages("Ana")), accept::ACCEPTING),
+        (
+            Box::new(erase_stages(&with_a_chat("Ada"), "Ada")),
+            erase::DELETING,
+        ),
+        (Box::new(erase_stages(&on_ada(), "Ada")), erase::DELETING),
     ]
 }
 
@@ -254,6 +286,8 @@ fn spoken_texts(language: Language) -> Vec<Vec<String>> {
         &[alias_text::SAVING],
         &[ends::SENDING_TITLE, ends::SENDING_TEXT],
         &[request::MATCHED_TITLE],
+        &[accept::ACCEPTING],
+        &[erase::DELETING],
     ]
     .iter()
     .map(|keys| keys.iter().map(|key| words(*key, language)).collect())
@@ -277,6 +311,22 @@ fn assert_the_title_takes_the_focus(html: &str, language: Language) {
     assert_eq!(html.matches(&sentence).count(), 1, "{html}");
 }
 
+/// Whether `shell` is where the window says that the password may have changed: a
+/// change is not confirmed, and the page is not its own and not the one of a lock.
+fn in_doubt(shell: &Shell) -> bool {
+    matches!(shell.password.state, ChangeState::Unsure { .. })
+        && shell.security != SecurityPage::Password
+        && !shell.locking
+}
+
+/// What the region of the window holds over `shell`, where a change of the
+/// devices just came.
+fn window_of(shell: &Shell, language: Language) -> String {
+    let line = |key| format!("<p>{}</p>", words(key, language));
+    let doubt = in_doubt(shell).then(|| line(end::UNSURE_TITLE));
+    line(bar::SPOKEN) + &doubt.unwrap_or_default()
+}
+
 #[test]
 fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
     let mut states = super::language::every_page();
@@ -286,8 +336,8 @@ fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
     states.extend(requests::every_state());
     states.extend(requests::matched_states());
     states.extend(super::node_copy::answered());
+    assert!(states.iter().any(|(_, shell)| in_doubt(shell)));
     for language in [Language::ENGLISH, Language::SPANISH] {
-        let news = format!("<p>{}</p>", words(bar::SPOKEN, language));
         let list = spoken_texts(language);
         let answers = [node::COPIED, node::NOT_COPIED].map(|key| words(key, language));
         let (mut said, mut answered) = (BTreeSet::new(), BTreeSet::new());
@@ -295,7 +345,7 @@ fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
             // As the window draws it, with a change that just came.
             let html = Run::under_news(shell.clone(), language).html();
             let parts = regions_of(&html);
-            assert_eq!(parts.window, [news.as_str()], "{name}: {html}");
+            assert_eq!(parts.window, [window_of(shell, language)], "{name}: {html}");
             // The box of a node ID has its own region. One of them speaks at a
             // time, and beside it there is only the one of the window.
             let (lines, all) = (parts.copy_lines, parts.others);
@@ -346,8 +396,8 @@ fn every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list() {
 
 #[test]
 fn a_name_that_is_markup_changes_nothing_in_the_region_of_a_dialog_or_a_request() {
-    // An add of `name`, a save of an alias for `name`, and a request of `name`
-    // whose number matched.
+    // An add of `name`, a save of an alias for `name`, a request of `name` whose
+    // number matched, its accept, and the deletion of the history of `name`.
     let regions = |name: &str, language| {
         let phase = AddPhase::Chosen {
             typed: super::add::typed("ana"),
@@ -355,16 +405,20 @@ fn a_name_that_is_markup_changes_nothing_in_the_region_of_a_dialog_or_a_request(
             chosen: found(5, name),
             step: AddStep::Adding(Op::new(0)),
         };
+        let [_, accepting, _] = requests::accept_stages(name);
+        let [_, deleting, _] = erase_stages(&with_a_chat(name), name);
         [
             Shell {
                 add: super::add::flow(Way::Username, phase).add,
-                ..chatting(contact(1, name), read(Vec::new()))
+                ..with_a_chat(name)
             },
             Shell {
-                alias: Some(saving()),
-                ..chatting(contact(1, name), read(Vec::new()))
+                alias: Some(saving(name)),
+                ..with_a_chat(name)
             },
             requests::matched(name),
+            accepting,
+            deleting,
         ]
         .map(|shell| {
             let html = Run::speaking(shell, language).html();
@@ -385,7 +439,7 @@ fn a_name_that_is_markup_changes_nothing_in_the_region_of_a_dialog_or_a_request(
 #[test]
 fn the_words_of_an_alias_go_with_its_answer() {
     let answered = |answer| {
-        let mut run = Run::at(over_ada(saving()));
+        let mut run = Run::at(over_ada(saving("Ada")));
         let said = format!("<p>{}</p>", say(alias_text::SAVING));
         assert_eq!(region(&run.html()), said);
         run.apply(ShellEvent::Port(PortAnswer::AliasSet {
@@ -403,6 +457,63 @@ fn the_words_of_an_alias_go_with_its_answer() {
     let html = answered(Err(AliasFault::Store));
     assert!(html.contains("role=\"dialog\""), "{html}");
     assert_eq!(region(&html), "");
+}
+
+#[test]
+fn the_words_of_an_accept_go_with_its_answer() {
+    let said = format!("<p>{}</p>", say(accept::ACCEPTING));
+    for (answer, asks) in [
+        (Ok(Accepted::default()), false),
+        (Err(AcceptFault::Refused), true),
+    ] {
+        let [_, runs, _] = requests::accept_stages("Ana");
+        let mut run = Run::at(runs);
+        assert_eq!(region(&run.html()), said);
+        run.apply(ShellEvent::Port(PortAnswer::RequestAccepted {
+            op: Op::new(0),
+            with: key(11),
+            answer,
+        }));
+        let html = run.html();
+        assert!(!html.contains(&say(accept::ACCEPTING)), "{html}");
+        // The question and its region stay after a refusal only.
+        assert_eq!(html.contains("role=\"dialog\""), asks, "{html}");
+        assert_eq!(regions(&html), vec![""; usize::from(asks)], "{html}");
+    }
+}
+
+#[test]
+fn after_a_deletion_the_page_it_was_asked_on_says_that_it_was_done() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let [deleting, deleted] = [erase::DELETING, erase::DELETED].map(|key| words(key, language));
+        for behind in [with_a_chat("Ada"), on_ada()] {
+            let on_the_chat = matches!(behind.main, Main::Conversation(_));
+            for (answer, done) in [(Ok(()), 1), (Err(ClearFault::Store), 0)] {
+                let [_, runs, _] = erase_stages(&behind, "Ada");
+                let mut run = Run::speaking(runs, language);
+                let html = run.html();
+                assert_eq!(region(&html), format!("<p>{deleting}</p>"));
+                assert!(!html.contains(&deleted), "{html}");
+                run.apply(ShellEvent::Port(PortAnswer::HistoryDeleted {
+                    op: Op::new(0),
+                    with: key(1),
+                    answer,
+                }));
+                if on_the_chat && done == 1 {
+                    // The chat shows it once its empty page is read again.
+                    run.apply(page(Ok(slice(Vec::new()))));
+                }
+                let html = run.html();
+                assert!(!html.contains(&deleting), "{html}");
+                assert_eq!(html.matches(&deleted).count(), done, "{html}");
+                assert_eq!(html.contains("role=\"dialog\""), done == 0, "{html}");
+                // Shown on the page and not read aloud.
+                let all = regions(&html);
+                assert!(all.iter().all(|region| region.is_empty()), "{all:?}");
+                assert_eq!(all.len(), usize::from(on_the_chat || done == 0), "{html}");
+            }
+        }
+    }
 }
 
 #[test]

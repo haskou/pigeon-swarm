@@ -6,7 +6,7 @@ use super::{
 };
 use crate::model::first_run::{
     Effect, Event, FirstRun, LockNote, Names, NamesEntry, NamesEvent, NamesPhase, NamesProgress,
-    Ready, ReadyEvent, ReadyPhase, Refusal, Session, Stage,
+    Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal, Session, Stage,
 };
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{
@@ -108,6 +108,7 @@ fn ready_at(phase: ReadyPhase) -> Stage {
         node: node_address(NODE),
         tier: Tier::PasswordOnly,
         account_number: account_number(NUMBER),
+        account: ReadyFor::NewAccount,
         phase,
     })
 }

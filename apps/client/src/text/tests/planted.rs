@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The keys, shapes and message files the tests plant.
 
-use crate::text::arguments::{
-    Arguments, Counted, CountedNamed, Declared, Kind, Named, Slot, Value,
-};
+use crate::text::arguments::{Arguments, Counted, Declared, Kind, Named, Slot, Value};
 use crate::text::catalogue::{bundle, render};
 use crate::text::key::{Key, KeyInfo};
 use crate::text::pieces::{Piece, words_of};
@@ -20,6 +18,28 @@ pub(super) const NAME_LAST: Key<Named> = Key::new("planted-name-last");
 pub(super) const SENT: Key<CountedNamed> = Key::new("planted-sent");
 /// A sentence with two names.
 pub(super) const PAIR: Key<Pair> = Key::new("planted-pair");
+
+/// A message that counts and holds the place of one name.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CountedNamed {
+    /// How many.
+    pub(super) count: u64,
+}
+
+impl Arguments for CountedNamed {
+    const DECLARED: &'static [Declared] = &[
+        Declared::new("count", Kind::Count),
+        Declared::new("name", Kind::Slot),
+    ];
+
+    fn values(&self) -> Vec<Value> {
+        vec![Value::Count(self.count), Value::Slot(Slot::FIRST)]
+    }
+}
+
+impl crate::text::arguments::Places for CountedNamed {
+    type Names = [crate::text::UserText; 1];
+}
 
 /// Two places for names.
 #[derive(Debug, Clone, Copy)]

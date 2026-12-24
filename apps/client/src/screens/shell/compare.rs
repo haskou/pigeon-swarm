@@ -6,7 +6,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, ShellControl};
-use super::parts::{LineView, PersonNote, SafetyBlock};
+use super::parts::{LabelledName, SafetyBlock};
 use super::{Desk, Fixed};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::field::{Field, FieldState};
@@ -14,22 +14,17 @@ use crate::components::icon::{Icon, IconSize};
 use crate::components::note::NoteKind;
 use crate::components::texts::texts;
 use crate::model::shell::Check;
-use crate::model::shell::strings::Line;
 use crate::model::shell::strings::trust::number_fault;
 use crate::port::chat::{NumberFault, SafetyNumber};
+use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::shell::trust as key;
 
-/// The comparison with the contact `name`, who sees this person as `own`.
-/// `number` is the own number when this view shows it; `check` is where the
-/// comparison is.
+/// The comparison with a contact, who sees the user as `own`. `number` is the
+/// own number when this view shows it; `check` is where the comparison is. It
+/// names nobody: the page around it says who the contact is.
 #[component]
-pub fn Compare(
-    name: UserText,
-    own: Option<UserText>,
-    number: Option<SafetyNumber>,
-    check: Check,
-) -> Element {
+pub fn Compare(own: Option<UserText>, number: Option<SafetyNumber>, check: Check) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let busy = matches!(check, Check::Checking(_));
@@ -44,19 +39,13 @@ pub fn Compare(
     };
     rsx! {
         section { class: "compare",
-            h3 { class: "compare-title",
-                LineView { line: Line::Named(key::COMPARE_TITLE), name: name.clone() }
-            }
-            p { class: "compare-intro",
-                LineView { line: Line::Named(key::COMPARE_INTRO), name: name.clone() }
-            }
+            h3 { class: "compare-title", "{words.plain(key::COMPARE_TITLE)}" }
+            p { class: "compare-intro", "{words.plain(key::COMPARE_INTRO)}" }
             if let Some(number) = number {
                 p { class: "compare-label", "{words.plain(key::YOUR_SCREEN)}" }
                 SafetyBlock { number }
             }
-            if let Some(own) = own {
-                WhereNote { own }
-            }
+            WhereNote { own }
             form {
                 id: FieldForm::Number.form(),
                 class: "compare-form",
@@ -68,7 +57,7 @@ pub fn Compare(
                     state,
                 }
                 if let Some(fault) = refused {
-                    PersonNote { notice: number_fault(fault), name }
+                    NoticeBox { notice: number_fault(fault) }
                 }
                 div { class: "compare-actions",
                     Button { kind: ButtonKind::Primary, label: words.plain(key::COMPARE), busy }
@@ -85,20 +74,22 @@ pub fn Compare(
     }
 }
 
-/// Where the contact finds the number on their screen: their row "Verify" with
-/// `own`, the name they see of this person. It stands under the words that ask
-/// to take the number over a call and never over this chat. The name of the
-/// contact is not in it: a name could read as an instruction of the app.
+/// Where the other person finds the number on their screen, a contact or the
+/// sender of a request, and under it `own`, the name they see of the user, once
+/// it is known. It stands under the words that ask to take the number over a call
+/// and never in writing here. The name of the other person is not in it: a name
+/// could read as an instruction of the app.
 #[component]
-fn WhereNote(own: UserText) -> Element {
+pub fn WhereNote(own: Option<UserText>) -> Element {
     let kind = NoteKind::Info;
     rsx! {
         div { class: kind.class(), role: "note",
             Icon { name: kind.icon(), size: IconSize::Px17 }
             div { class: "note-words",
                 p { class: "note-title", "{texts().plain(key::WHERE_TITLE)}" }
-                p { class: "note-text",
-                    LineView { line: Line::Named(key::WHERE_TEXT), name: own }
+                p { class: "note-text", "{texts().plain(key::WHERE_TEXT)}" }
+                if let Some(own) = own {
+                    LabelledName { label: texts().plain(key::WHERE_SEEN_AS), name: own }
                 }
             }
         }

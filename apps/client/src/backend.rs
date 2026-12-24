@@ -72,7 +72,7 @@ pub struct Backends {
 pub fn start(profile_dir: PathBuf) -> Result<Backends, BackendStartError> {
     let (settings, library) = sdk_first_run::read_settings(&profile_dir)?;
     let language = language::SettingsLanguage::new(profile_dir.clone(), &settings);
-    let (chat, inbox) = chat::start(library)?;
+    let (chat, inbox) = chat::start(library, pasted_seed::for_this_system())?;
     let first_run =
         sdk_first_run::SdkFirstRunBackend::start_with(profile_dir, library, Some(inbox))?;
     Ok(Backends {

@@ -24,6 +24,7 @@ history-erase-title = Delete the history of this chat?
 history-erase-body = This removes every message of this chat from this device only. You cannot undo this.
 history-erase-note = The other person keeps their own copy and is not told. They stay in your contacts.
 history-erase-confirm = Delete history
+history-erase-deleting = Deleting the history…
 history-erase-failed-title = The history was not deleted
 history-erase-failed-text = Nothing was removed. Try again.
 history-erase-damaged-text = This device cannot read the history of this chat, so nothing was removed.

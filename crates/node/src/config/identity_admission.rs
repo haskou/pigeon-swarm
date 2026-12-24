@@ -3,9 +3,11 @@
 //! 2.4.1): `--allow-new-identities`, `--max-identities` and
 //! `--served-network`, validated together at start-up like the other limits.
 //!
-//! The node refuses to start with a number that cannot work, with
-//! `--max-identities` and `--served-network` in the wrong company of the switch,
-//! or with a network id that is not 1 to 255 bytes of hexadecimal. There is no
+//! The node refuses to start with a number that cannot work, with the switch
+//! and no quota or no network, with a quota and no switch, or with a network id
+//! that is not 1 to 255 bytes of hexadecimal. Served networks without the switch
+//! are for the accounts that already hold a place on this node; no network
+//! means none of them, never every network (ADR 0030 section 2.3). There is no
 //! default quota (no number is decided: the owner chooses, as for
 //! `--max-mailboxes`), and no default network.
 
@@ -18,7 +20,7 @@ use super::{
     builder::{ExtractError, option, optional, repeated, switch},
     id,
 };
-use crate::records::identity_doc::{IdentityAdmission, ServedNetworks};
+use crate::records::identity_doc::{IdentityAdmission, NoServedNetwork, ServedNetworks};
 
 /// Why the flags of the admission of new identities do not make a policy. The
 /// text names the flag, never a value that was given.
@@ -36,9 +38,6 @@ pub enum IdentityAdmissionError {
     /// A quota without the switch would be ignored in silence.
     #[error("--max-identities has no effect without --allow-new-identities")]
     QuotaWithoutSwitch,
-    /// A served network without the switch would be ignored in silence.
-    #[error("--served-network has no effect without --allow-new-identities")]
-    NetworkWithoutSwitch,
     /// `--served-network` is not 1 to 255 bytes written as hexadecimal.
     #[error("--served-network must be 1 to {MAX_NETWORK_ID_BYTES} bytes written as hexadecimal")]
     BadNetworkId,
@@ -62,8 +61,10 @@ pub struct IdentityAdmissionArgs {
 
     /// A network this node serves, as the hexadecimal of its id (1 to 255
     /// bytes; repeatable, or comma-separated in the env var). A first
-    /// `IdentityDoc` is taken only if it lists one of them. Needed with
-    /// `--allow-new-identities`, meaningless without it.
+    /// `IdentityDoc` is taken only if it lists one of them, and a username only
+    /// in one of them. Needed with `--allow-new-identities`; without it, the
+    /// accounts that already entered through this node can still publish a new
+    /// username in these networks.
     pub served_networks: Vec<String>,
 }
 
@@ -102,8 +103,9 @@ impl IdentityAdmissionArgs {
                 "PIGEON_SERVED_NETWORKS",
                 "A network this node serves, as the hexadecimal of its id (1 to 255 bytes; \
              repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken \
-             only if it lists one of them. Needed with `--allow-new-identities`, meaningless \
-             without it",
+             only if it lists one of them, and a username only in one of them. Needed with \
+             `--allow-new-identities`; without it, the accounts that already entered through \
+             this node can still publish a new username in these networks",
             )
             .action(ArgAction::Append)
             .value_delimiter(',')
@@ -134,10 +136,12 @@ impl IdentityAdmissionArgs {
             .map(|text| network_id(text))
             .collect::<Result<Vec<_>, _>>()?;
         if !self.allow_new_identities {
-            return match (self.max_identities, served.is_empty()) {
+            return match (self.max_identities, ServedNetworks::new(served)) {
                 (Some(_), _) => Err(IdentityAdmissionError::QuotaWithoutSwitch),
-                (None, false) => Err(IdentityAdmissionError::NetworkWithoutSwitch),
-                (None, true) => Ok(IdentityAdmission::Closed),
+                (None, Ok(served_networks)) => {
+                    Ok(IdentityAdmission::ClosedServing { served_networks })
+                }
+                (None, Err(NoServedNetwork)) => Ok(IdentityAdmission::Closed),
             };
         }
         let max_identities = self

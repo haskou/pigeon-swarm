@@ -6,9 +6,10 @@ use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 
 use super::planted::{
-    ENGLISH, NAME_FIRST, NAME_LAST, NAME_MIDDLE, PAIR, Pair, REVERSED, SENT, pieces_of,
+    CountedNamed, ENGLISH, NAME_FIRST, NAME_LAST, NAME_MIDDLE, PAIR, Pair, REVERSED, SENT,
+    pieces_of,
 };
-use crate::text::arguments::{CountedNamed, Named, Slot};
+use crate::text::arguments::{Named, Slot};
 use crate::text::pieces::{Piece, cut};
 
 fn words(text: &str) -> Piece {

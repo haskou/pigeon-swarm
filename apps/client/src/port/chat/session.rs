@@ -4,12 +4,16 @@
 use super::{CardFault, CardText, ChatEvent, PortFuture, StartFault, StartReport};
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
+use crate::port::paper::{PaperCopy, PaperFault};
+use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::pasted_seed::PastedCopy;
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
+use crate::secret::{ChangeEntry, SecretText};
 
 /// What the shell asks of the open account itself: its opening, its events and
-/// its lock, and the card, the devices, the profile and the username of its own
-/// person.
+/// its lock, the card, the devices, the profile and the username of its own
+/// person, and the check of the paper copy of its seed.
 pub trait SessionPort {
     /// Opens the inbox of the account the first run handed over, reads the
     /// person, the contacts and the chats, and starts the loop that reads the
@@ -64,6 +68,27 @@ pub trait SessionPort {
     /// goes to the account library as it was typed. The answer says what came
     /// of the change and what is held after it.
     fn write_username(&self, write: &UsernameWrite) -> PortFuture<Written>;
+
+    /// Whether [`SessionPort::check_paper_copy`] tries to clear a pasted copy of
+    /// a seed that matched. The page says what this says: the call and the
+    /// words come from the one value.
+    fn pasted_copy(&self) -> PastedCopy;
+
+    /// Compares `typed`, the whole seed from the paper of the person, with the
+    /// open account. Nothing is written and no node is asked. After a match the
+    /// text is handed over once to be cleared from the pasteboard where
+    /// [`SessionPort::pasted_copy`] says so; any other text is wiped with the
+    /// answer.
+    fn check_paper_copy(&self, typed: SecretText) -> PortFuture<Result<PaperCopy, PaperFault>>;
+
+    /// Changes the password of the open account, which stays open. The change
+    /// waits for the send that runs. A lock stops one that did not start and
+    /// waits for the end of one that did; neither is told, so an answer that
+    /// never came says nothing about the password.
+    fn change_password(
+        &self,
+        entry: ChangeEntry,
+    ) -> PortFuture<Result<PasswordChanged, ChangeFault>>;
 
     /// Locks the app: every call in flight is stopped, the loop that reads
     /// the inbox and the re-check of the own device list stop, and the account

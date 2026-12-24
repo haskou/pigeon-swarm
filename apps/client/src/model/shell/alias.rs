@@ -9,7 +9,7 @@
 //! a save the list of contacts is read again, so every place shows the alias
 //! the library stores.
 
-use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
+use super::{Main, Op, Refusal, Shell, ShellEffect, Step, Subject};
 use crate::port::chat::{AccountKey, AliasFault, LocalNameText};
 
 /// The dialog of the alias of a contact, over the shell.
@@ -20,14 +20,14 @@ pub enum Alias {
     /// same button tries again.
     Asking {
         /// The contact that is aliased.
-        with: AccountKey,
+        with: Subject,
         /// Why the last save failed.
         fault: Option<AliasFault>,
     },
     /// The save of the alias of `with` runs, for the operation `op`.
     Saving {
         /// The contact that is aliased.
-        with: AccountKey,
+        with: Subject,
         /// The operation that asked.
         op: Op,
     },
@@ -63,13 +63,11 @@ pub(super) fn ask(shell: &Shell) -> Step {
     let Main::Contact(details) = &shell.main else {
         return Err(Refusal::Unexpected);
     };
-    if !shell.holds(details.account) {
-        return Err(Refusal::Unexpected);
-    }
+    let row = shell.row(details.account).ok_or(Refusal::Unexpected)?;
     Ok((
         Shell {
             alias: Some(Alias::Asking {
-                with: details.account,
+                with: Subject::of(row),
                 fault: None,
             }),
             ..shell.clone()
@@ -97,7 +95,7 @@ pub(super) fn cancel(shell: &Shell) -> Step {
 /// "Save", with the text as typed. The spaces around it are not part of the
 /// alias.
 pub(super) fn submit(shell: &Shell, typed: &LocalNameText) -> Step {
-    let Some(Alias::Asking { with, .. }) = shell.alias else {
+    let Some(Alias::Asking { with, .. }) = &shell.alias else {
         return Err(if matches!(shell.alias, Some(Alias::Saving { .. })) {
             Refusal::Busy
         } else {
@@ -108,18 +106,21 @@ pub(super) fn submit(shell: &Shell, typed: &LocalNameText) -> Step {
     let mut next = shell.clone();
     if name.is_empty() {
         next.alias = Some(Alias::Asking {
-            with,
+            with: with.clone(),
             fault: Some(AliasFault::Empty),
         });
         return Ok((next, ShellEffect::None));
     }
     let op = next.take_op();
-    next.alias = Some(Alias::Saving { with, op });
+    next.alias = Some(Alias::Saving {
+        with: with.clone(),
+        op,
+    });
     Ok((
         next,
         ShellEffect::SetAlias {
             op,
-            with,
+            with: with.account,
             name: LocalNameText::new(name.to_owned()),
         },
     ))
@@ -135,14 +136,20 @@ pub(super) fn aliased(
     with: AccountKey,
     answer: Result<(), AliasFault>,
 ) -> Step {
-    if shell.alias != Some(Alias::Saving { with, op }) {
-        return Err(Refusal::Unexpected);
-    }
+    let subject = match &shell.alias {
+        Some(Alias::Saving {
+            with: held,
+            op: runs,
+        }) if (held.account, *runs) == (with, op) => held.clone(),
+        Some(Alias::Asking { .. } | Alias::Saving { .. }) | None => {
+            return Err(Refusal::Unexpected);
+        }
+    };
     let mut next = shell.clone();
     match answer {
         Err(fault) if shell.holds(with) => {
             next.alias = Some(Alias::Asking {
-                with,
+                with: subject,
                 fault: Some(fault),
             });
             Ok((next, ShellEffect::None))

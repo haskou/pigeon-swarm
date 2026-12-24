@@ -332,6 +332,7 @@ fn the_settings_have_a_way_to_lock_on_every_page() {
     for page in [
         ShellControl::PageAccount,
         ShellControl::PageDevices,
+        ShellControl::PageSecurity,
         ShellControl::PagePrivacy,
         ShellControl::PageLanguage,
         ShellControl::PageNodes,

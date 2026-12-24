@@ -102,7 +102,12 @@ mod tests {
             .lines()
             .find_map(|line| line.split_once(MARKER_PREFIX).map(|(_, rest)| rest))
             .unwrap_or_else(|| panic!("the check never ran before the refusal: {stdout}"));
-        assert_eq!(saw, "core=Some(0)/Some(0) not_dumpable=true");
+        // A hard limit that is already 0 stays 0 (`harden_process`).
+        let limit = u64::from(getrlimit(Resource::Core).maximum != Some(0));
+        assert_eq!(
+            saw,
+            format!("core=Some({limit})/Some({limit}) not_dumpable=true")
+        );
         assert!(stdout.contains("OUTCOME=false"), "{stdout}");
     }
 }

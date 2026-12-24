@@ -16,8 +16,8 @@ use super::handlers::Control;
 use super::{BackendHandle, FirstRunFlow};
 use crate::model::first_run::{
     CheckNotes, Finishing, FirstRun, MismatchStep, Names, NamesEntry, NamesPhase, NamesProgress,
-    NodeFor, NodeForm, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyPhase,
-    Restore, Reveal, SeedForm, SeedGate, SeedHistory, SeedShown, Session, Setup, Stage,
+    NodeFor, NodeForm, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, Ready, ReadyFor,
+    ReadyPhase, Restore, Reveal, SeedForm, SeedGate, SeedHistory, SeedShown, Session, Setup, Stage,
     StartRefusal, Welcome,
 };
 use crate::port::doubles::{
@@ -25,8 +25,9 @@ use crate::port::doubles::{
 };
 use crate::port::first_run::{
     AfterPublish, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupPlaces,
-    MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFailure,
-    PublishFault, SeedFault, SeedProblem, SessionFault, Tier, Unsendable, UsernameText,
+    LeftBehind, Leftover, MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
+    ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreFault, SeedFault,
+    SeedProblem, SessionFault, Tier, Unsendable, UsernameText,
 };
 use crate::test_probes::{Page, english};
 use crate::text::{Catalogue, Key, Language, NoArgs};
@@ -328,6 +329,21 @@ fn unsendable(why: Unsendable) -> Stage {
     })
 }
 
+/// Everything the removal of an account that was never signed can leave.
+const LEFTOVERS: [Leftover; 6] = [
+    Leftover::Account,
+    Leftover::KeyFile,
+    Leftover::KeyStoreEntry,
+    Leftover::KeyStoreNote,
+    Leftover::DamagedKeyStoreNote,
+    Leftover::NotRead,
+];
+
+/// A removal that left `left`.
+const fn not_all_removed(left: Leftover) -> Stage {
+    Stage::Finishing(Finishing::NotAllRemoved(left))
+}
+
 /// The answer of a publication that failed with `fault` and left `left`.
 const fn publish_failure(fault: PublishFault, left: AfterPublish) -> PublishFailure {
     PublishFailure { fault, left }
@@ -355,7 +371,17 @@ fn unfinished_states() -> Vec<(String, Stage, Session)> {
                 "never signed".to_owned(),
                 Stage::Finishing(Finishing::NeverSigned),
             ),
+            (
+                "asking to remove".to_owned(),
+                Stage::Finishing(Finishing::AskingToRemove { waiting: false }),
+            ),
+            (
+                "asking to remove, just drawn".to_owned(),
+                Stage::Finishing(Finishing::AskingToRemove { waiting: true }),
+            ),
+            ("removing".to_owned(), Stage::Finishing(Finishing::Removing)),
         ])
+        .chain(LEFTOVERS.map(|left| (format!("left {left:?}"), not_all_removed(left))))
         .map(|(name, stage)| (name, stage, created(Tier::PasswordOnly)))
         .collect();
     for (name, phase) in [
@@ -388,6 +414,7 @@ fn restoring() -> Session {
 const fn restore_form(problem: Option<SeedProblem>) -> Stage {
     Stage::Restore(Restore::Form(SeedForm {
         problem,
+        removed: None,
         revealed: false,
     }))
 }
@@ -469,6 +496,7 @@ fn restore_states() -> Vec<(String, Stage, Session)> {
             "restore form, shown".to_owned(),
             Stage::Restore(Restore::Form(SeedForm {
                 problem: None,
+                removed: None,
                 revealed: true,
             })),
             restoring(),
@@ -487,7 +515,110 @@ fn restore_states() -> Vec<(String, Stage, Session)> {
         ));
     }
     states.extend(looked_states());
+    states.extend(attempt_states());
     states
+}
+
+/// Every cause of a restore that did not end.
+fn restore_faults() -> Vec<RestoreFault> {
+    let mut all = vec![
+        RestoreFault::DevicesChanged,
+        RestoreFault::ListNotTaken,
+        RestoreFault::DeviceNotListed,
+        RestoreFault::ProfileExists,
+        RestoreFault::OpenElsewhere,
+        RestoreFault::OtherAccount,
+        RestoreFault::Stuck,
+        RestoreFault::OtherNode {
+            node: node_address(NODE),
+            hours: 5,
+        },
+        RestoreFault::Memory,
+        RestoreFault::KeyStoreTemporary,
+        RestoreFault::KeyStoreUnusable,
+        RestoreFault::NoProfile,
+        RestoreFault::Unclassified,
+    ];
+    all.extend(FIND_FAULTS.map(RestoreFault::Node));
+    all
+}
+
+/// The seed form after a restore that had stopped was removed.
+const fn removed_form(because: RemovedBecause) -> Restore {
+    Restore::Form(SeedForm {
+        problem: None,
+        removed: Some(because),
+        revealed: false,
+    })
+}
+
+/// A session on the way to the end of a restore that stopped.
+fn finishing_a_restore() -> Session {
+    with_node().setup_set(Setup::StoppedRestore)
+}
+
+/// The states of the restore itself, and of one that stopped half way.
+fn attempt_states() -> Vec<(String, Stage, Session)> {
+    let mut all = vec![
+        (Restore::Stopped { listed: None }, finishing_a_restore()),
+        (Restore::Form(SeedForm::empty()), finishing_a_restore()),
+        (Restore::Restoring, restoring()),
+        (Restore::OpeningSession, restoring()),
+        (
+            Restore::SessionFailed(SessionFault::KeyStoreTemporary),
+            restoring(),
+        ),
+        (
+            Restore::SessionFailed(SessionFault::Unclassified),
+            restoring(),
+        ),
+        (removed_form(RemovedBecause::NothingWasSent), restoring()),
+        (removed_form(RemovedBecause::KeyRevoked), restoring()),
+    ];
+    for fault in restore_faults() {
+        for (left, session) in [
+            (LeftBehind::Nothing, restoring()),
+            (LeftBehind::Kept, finishing_a_restore()),
+        ] {
+            let fault = fault.clone();
+            all.push((Restore::Failed { fault, left }, session));
+        }
+    }
+    let mut states: Vec<_> = all
+        .into_iter()
+        .map(|(state, session)| {
+            let name = format!("restore {state:?}, to {:?}", session.setup());
+            (name, Stage::Restore(state), session)
+        })
+        .collect();
+    states.push((
+        "node of a stopped restore".to_owned(),
+        node_for(NodeFor::StoppedRestore),
+        finishing_a_restore(),
+    ));
+    for phase in [
+        ReadyPhase::Shown,
+        ReadyPhase::Opening,
+        ReadyPhase::Failed(OpenAppFault::Unclassified),
+    ] {
+        states.push((
+            format!("restored, {phase:?}"),
+            restored_at(phase),
+            opened(Tier::SystemLogin).setup_set(Setup::Restore),
+        ));
+    }
+    states
+}
+
+/// The last screen of a restored account, with the hand-over at `phase`.
+fn restored_at(phase: ReadyPhase) -> Stage {
+    Stage::Ready(Ready {
+        node: node_address(NODE),
+        tier: Tier::SystemLogin,
+        account_number: account_number(NUMBER),
+        account: ReadyFor::RestoredAccount,
+        phase,
+    })
 }
 
 /// What a person typed on the names form.
@@ -518,6 +649,7 @@ fn ready_at(tier: Tier, phase: ReadyPhase) -> Stage {
         node: node_address(NODE),
         tier,
         account_number: account_number(NUMBER),
+        account: ReadyFor::NewAccount,
         phase,
     })
 }
@@ -827,10 +959,11 @@ fn protect_notices() -> Vec<ProtectNotice> {
 }
 
 /// Every history of a seed.
-const SEED_HISTORIES: [SeedHistory; 3] = [
+const SEED_HISTORIES: [SeedHistory; 4] = [
     SeedHistory::First,
     SeedHistory::Discarded,
     SeedHistory::Interrupted,
+    SeedHistory::LeftAtUnlock,
 ];
 
 /// Every fault of the seed calls.
@@ -956,6 +1089,16 @@ fn the_lists_of_variants_hold_every_variant() {
             Unsendable::RecordsDoNotMatch | Unsendable::DeviceRemoved | Unsendable::Damaged => {}
         }
     }
+    for left in LEFTOVERS {
+        match left {
+            Leftover::Account
+            | Leftover::KeyFile
+            | Leftover::KeyStoreEntry
+            | Leftover::KeyStoreNote
+            | Leftover::DamagedKeyStoreNote
+            | Leftover::NotRead => {}
+        }
+    }
     for fault in SESSION_FAULTS {
         match fault {
             SessionFault::KeyStoreTemporary | SessionFault::Unclassified => {}
@@ -978,7 +1121,10 @@ fn the_lists_of_variants_hold_every_variant() {
     }
     for history in SEED_HISTORIES {
         match history {
-            SeedHistory::First | SeedHistory::Discarded | SeedHistory::Interrupted => {}
+            SeedHistory::First
+            | SeedHistory::Discarded
+            | SeedHistory::Interrupted
+            | SeedHistory::LeftAtUnlock => {}
         }
     }
     assert!(every_state().len() > 50);

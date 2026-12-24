@@ -2,14 +2,15 @@
 //! Deleting the history of one chat: the list of chats to pick from, the
 //! confirmation, the call, and what shows after it.
 //!
-//! Nothing is deleted before the confirmation, and the confirmation names the
-//! chat. The deletion removes the history of that chat from this device only:
+//! Nothing is deleted before the confirmation, and the confirmation keeps the
+//! name and the account number it opened with ([`Subject`]). The deletion removes the history of that chat from this device only:
 //! the contact stays, and its other person keeps their own copy. After it the
 //! conversation of that chat opens, empty, with the text that was typed for it
-//! still in its box; a deletion asked from the details stays on the details.
+//! still in its box; a deletion asked from the details stays on the details,
+//! which say that it was done until the next press.
 
 use super::conversation::Forget;
-use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
+use super::{Main, Op, Refusal, Shell, ShellEffect, Step, Subject};
 use crate::port::chat::AccountKey;
 use crate::port::space::ClearFault;
 
@@ -23,14 +24,14 @@ pub enum Erase {
     /// again.
     Asking {
         /// The chat whose history goes.
-        with: AccountKey,
+        with: Subject,
         /// Why the last deletion failed.
         fault: Option<ClearFault>,
     },
     /// The deletion of the history of `with` runs, for the operation `op`.
     Deleting {
         /// The chat whose history goes.
-        with: AccountKey,
+        with: Subject,
         /// The operation that asked.
         op: Op,
     },
@@ -66,7 +67,8 @@ pub(super) fn ask_open(shell: &Shell) -> Step {
     }
     let with = shell
         .open_contact()
-        .filter(|account| shell.holds(*account))
+        .and_then(|account| shell.row(account))
+        .map(Subject::of)
         .ok_or(Refusal::Unexpected)?;
     Ok((
         Shell {
@@ -94,13 +96,14 @@ pub(super) fn choose(shell: &Shell) -> Step {
 
 /// A chat of the list: its confirmation.
 pub(super) fn picked(shell: &Shell, account: AccountKey) -> Step {
-    if shell.erase != Some(Erase::Choosing) || !shell.holds(account) {
+    if shell.erase != Some(Erase::Choosing) {
         return Err(Refusal::Unexpected);
     }
+    let row = shell.row(account).ok_or(Refusal::Unexpected)?;
     Ok((
         Shell {
             erase: Some(Erase::Asking {
-                with: account,
+                with: Subject::of(row),
                 fault: None,
             }),
             ..shell.clone()
@@ -127,7 +130,7 @@ pub(super) fn cancel(shell: &Shell) -> Step {
 
 /// "Delete history": the one press that deletes.
 pub(super) fn confirm(shell: &Shell) -> Step {
-    let Some(Erase::Asking { with, .. }) = shell.erase else {
+    let Some(Erase::Asking { with, .. }) = &shell.erase else {
         return Err(if matches!(shell.erase, Some(Erase::Deleting { .. })) {
             Refusal::Busy
         } else {
@@ -136,7 +139,11 @@ pub(super) fn confirm(shell: &Shell) -> Step {
     };
     let mut next = shell.clone();
     let op = next.take_op();
-    next.erase = Some(Erase::Deleting { with, op });
+    next.erase = Some(Erase::Deleting {
+        with: with.clone(),
+        op,
+    });
+    let with = with.account;
     Ok((next, ShellEffect::DeleteHistory { op, with }))
 }
 
@@ -149,9 +156,15 @@ pub(super) fn deleted(
     with: AccountKey,
     answer: Result<(), ClearFault>,
 ) -> Step {
-    if shell.erase != Some(Erase::Deleting { with, op }) {
-        return Err(Refusal::Unexpected);
-    }
+    let subject = match &shell.erase {
+        Some(Erase::Deleting {
+            with: held,
+            op: runs,
+        }) if (held.account, *runs) == (with, op) => held.clone(),
+        Some(Erase::Choosing | Erase::Asking { .. } | Erase::Deleting { .. }) | None => {
+            return Err(Refusal::Unexpected);
+        }
+    };
     let fault = match answer {
         Ok(()) => return Ok(emptied(shell, with)),
         Err(fault) => fault,
@@ -159,7 +172,7 @@ pub(super) fn deleted(
     Ok((
         Shell {
             erase: Some(Erase::Asking {
-                with,
+                with: subject,
                 fault: Some(fault),
             }),
             ..shell.clone()
@@ -170,8 +183,8 @@ pub(super) fn deleted(
 
 /// This shell after the history of `with` is gone: what it kept of that chat
 /// is dropped, the notices of a full history are lifted, and the chat shows,
-/// read again, unless its details are open. The contact stays: it keeps a row
-/// when its chat leaves the list.
+/// read again, unless its details are open: they say that it was done. The
+/// contact stays: it keeps a row when its chat leaves the list.
 fn emptied(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
     let mut next = shell.clone().with_room_made(None);
     next.erase = None;
@@ -184,8 +197,11 @@ fn emptied(shell: &Shell, with: AccountKey) -> (Shell, ShellEffect) {
     // The start of the deleted message goes now, not with the next read, which
     // can fail and keeps the rows then.
     next.chats.rows.retain(|row| row.contact.account != with);
-    let next = next.chats_due();
-    if matches!(&next.main, Main::Contact(details) if details.account == with) {
+    let mut next = next.chats_due();
+    if let Main::Contact(details) = &mut next.main
+        && details.account == with
+    {
+        details.erased = true;
         return (next, ShellEffect::None);
     }
     next.opening(with)

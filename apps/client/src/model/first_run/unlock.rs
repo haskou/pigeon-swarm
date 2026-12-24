@@ -41,6 +41,9 @@
 //!   [`UnlockState::Opening`].
 //! - An account that is not finished is no fault and is not opened: it leads to
 //!   the screens of the finishing stage (`finishing::unfinished`).
+//! - A restore that stopped half way is no fault and no account: it leads to
+//!   the screen that says so and to the steps that finish it
+//!   (`restore::attempt::stopped`).
 //! - The account of a device that was removed asks for no node: it goes to the
 //!   app for reading only ([`UnlockState::OpenedToRead`]). An account whose
 //!   device state or whose notices cannot be read stays closed on this gate:
@@ -53,9 +56,11 @@
 mod device_state;
 
 use super::notices::Notices;
-use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, finishing, strings, welcome};
+use super::{
+    Effect, Next, NodeStep, Refusal, Session, Stage, Step, finishing, restore, strings, welcome,
+};
 use crate::port::first_run::{
-    AccountNode, AccountNumber, HeldAccount, MemorySize, OpenAppFault, Tier, Unfinished,
+    AccountNode, AccountNumber, HeldAccount, MemorySize, OpenAppFault, SavedNode, Tier, Unfinished,
     UnlockFault, UnlockPolicy, Unlocked,
 };
 use crate::port::notices::{NotRead, OwnChange, Unread};
@@ -204,6 +209,9 @@ pub enum UnlockEvent {
     /// The password is right, and the account in the folder is not finished.
     /// The protection is the one the opened account names.
     FoundUnfinished(Unfinished, Tier),
+    /// The password is right, and a restore stopped half way in the folder.
+    /// With it, the first node of the settings file.
+    FoundStoppedRestore(Option<SavedNode>),
     /// The password is right, and this device was removed from the account.
     /// With it, the changes that wait for an answer.
     FoundRemoved(HeldAccount, Result<Vec<OwnChange>, NotRead>),
@@ -233,6 +241,7 @@ impl UnlockEvent {
             | Self::BackPressed
             | Self::Answered(_)
             | Self::FoundUnfinished(..)
+            | Self::FoundStoppedRestore(_)
             | Self::FoundRemoved(..)
             | Self::NotRead(..)
             | Self::LockPressed
@@ -414,6 +423,14 @@ fn opened(unlock: Unlock, session: &Session, answer: Unlocked) -> Next {
     Next::to(Stage::Node(step), &opened)
 }
 
+/// The state after the app took the opened account, or did not.
+const fn after_the_hand_over(answer: Result<(), OpenAppFault>) -> UnlockState {
+    match answer {
+        Ok(()) => UnlockState::Opened,
+        Err(OpenAppFault::NotOpen | OpenAppFault::Unclassified) => UnlockState::HandOverFailed,
+    }
+}
+
 fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
     let to = |state| Next::to(Stage::Unlock(unlock.at(state)), session);
     match event {
@@ -468,13 +485,11 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
             held.tier = Some(tier);
             Ok(finishing::unfinished(found, None, &held))
         }
+        UnlockEvent::FoundStoppedRestore(listed) if unlock.awaits_an_answer() => {
+            Ok(restore::attempt::stopped(listed, unlock.tier, session))
+        }
         UnlockEvent::AppOpened(answer) if unlock.state == UnlockState::Opening => {
-            Ok(to(match answer {
-                Ok(()) => UnlockState::Opened,
-                Err(OpenAppFault::NotOpen | OpenAppFault::Unclassified) => {
-                    UnlockState::HandOverFailed
-                }
-            }))
+            Ok(to(after_the_hand_over(answer)))
         }
         // "Try anyway": the password is typed again, and the next submit is
         // the one attempt that runs the derivation with less free memory than
@@ -526,6 +541,7 @@ fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Step {
         | UnlockEvent::RaiseStarted
         | UnlockEvent::Answered(_)
         | UnlockEvent::FoundUnfinished(..)
+        | UnlockEvent::FoundStoppedRestore(_)
         | UnlockEvent::AppOpened(_) => Err(Refusal::Unexpected),
     }
 }

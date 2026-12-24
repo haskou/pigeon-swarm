@@ -850,7 +850,14 @@ fn the_components_name_no_model_port_or_backend() {
 }
 
 /// The types that hold the text of a secret outside the backend.
-const SECRET_HOLDERS: [&str; 3] = ["SecretText", "PasswordEntry", "Carried"];
+const SECRET_HOLDERS: [&str; 6] = [
+    "SecretText",
+    "PasswordEntry",
+    "ChangeEntry",
+    "Carried",
+    "ShellCarried",
+    "Asked",
+];
 
 #[test]
 fn the_text_of_a_secret_is_read_only_by_the_backend() {

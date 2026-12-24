@@ -13,6 +13,7 @@
 //! decision.
 
 use std::num::NonZeroUsize;
+use std::time::SystemTime;
 
 use pigeon_sdk::{
     HandleError, ProfileError, RecoveryError, UnfinishedState,
@@ -20,18 +21,20 @@ use pigeon_sdk::{
     handle::PublicationState,
     node_address::{ConnectFailure, NodeAddressError, ReachError},
     profile::{
-        FirstRunChoice, KeyStoreClass, MemoryShortfall, PasswordRefusalKind, ProtectionLevel,
-        TierOffer, UnlockHint, UnlockMode, UnlockRefusal,
+        FirstRunChoice, KeyStoreClass, MemoryShortfall, PasswordRefusalKind, ProfileRemoved,
+        ProtectionLevel, StoredProfile, TierOffer, UnlockHint, UnlockMode, UnlockRefusal,
     },
+    recovery::Removal,
 };
 
-use super::sdk_first_run::node::reached_of;
+use super::sdk_first_run::node::{reached_of, stored_node};
 use crate::port::first_run::{
     CharacterPlace, CreateFault, DifferentNode, FindFault, Findability, GroupPlaces, IdOrigin,
-    Lookup, LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart,
-    ProtectRefusal, PublishFault, SeedFault, SeedProblem, SendAgainFault, SessionFault, Tier,
-    UnlockFault, Unsendable,
+    Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart,
+    ProtectRefusal, PublishFault, RemovedBecause, RestoreFault, SeedFault, SeedProblem,
+    SendAgainFault, SessionFault, Tier, UnlockFault, Unsendable,
 };
+use crate::port::password::ChangeFault;
 
 /// The first-run choice of the library for the choice of the person.
 pub(super) const fn first_run_choice(choice: LowerTierChoice) -> FirstRunChoice {
@@ -225,6 +228,21 @@ const fn password_refusal(error: &ProfileError) -> ProtectRefusal {
     }
 }
 
+/// Why a change of the password was refused, for an error that says that nothing
+/// was changed. A refusal of the unlock names the current password, or why the
+/// key file could not be opened.
+pub(super) const fn change_fault(error: &ProfileError) -> ChangeFault {
+    match error {
+        ProfileError::Password(_) | ProfileError::PasswordEncoding => {
+            ChangeFault::New(password_refusal(error))
+        }
+        _ => match error.unlock_refusal() {
+            Some(refusal) => ChangeFault::Current(classify(Some(refusal), OpenKind::Other)),
+            None => ChangeFault::NotChanged,
+        },
+    }
+}
+
 /// What a refusal for memory counted: what the derivation needs and what was
 /// free.
 const fn memory_sizes(shortfall: MemoryShortfall) -> (MemorySize, MemorySize) {
@@ -346,6 +364,92 @@ pub(super) const fn lookup_failure(error: &RecoveryError) -> Result<Lookup, Find
     })
 }
 
+/// Why a restore was removed, as the account library says it.
+pub(super) const fn removed_because(removal: Removal) -> RemovedBecause {
+    match removal {
+        Removal::NothingWasSent => RemovedBecause::NothingWasSent,
+        Removal::KeyRevoked => RemovedBecause::KeyRevoked,
+    }
+}
+
+/// Why a restore did not end, at the time `now`. It says nothing of what is
+/// left on this computer: only the folder does.
+///
+/// The refusals of the calls this client never makes (a removal, the preview of
+/// one) and the ones that cannot come (the password was checked) have no words
+/// of their own.
+pub(super) fn restore_fault(error: &RecoveryError, now: SystemTime) -> RestoreFault {
+    match error {
+        RecoveryError::DeviceIdTaken => RestoreFault::DevicesChanged,
+        RecoveryError::DeviceListConflict
+        | RecoveryError::VersionFloorNotReached
+        | RecoveryError::StaleNotConfirmed => RestoreFault::ListNotTaken,
+        // The resume of a restore sends no list: it reads the one of the node.
+        RecoveryError::ListingNotConfirmed => RestoreFault::DeviceNotListed,
+        RecoveryError::Profile(error) => restored_profile_fault(error),
+        RecoveryError::PublicationForAnotherNode {
+            node_address,
+            may_move_after,
+            ..
+        } => stored_node(node_address).map_or(RestoreFault::Unclassified, |node| {
+            RestoreFault::OtherNode {
+                node,
+                hours: hours_until(*may_move_after, now),
+            }
+        }),
+        RecoveryError::DeviceListMissing
+        | RecoveryError::IdentityDoc(_)
+        | RecoveryError::DeviceList(_)
+        | RecoveryError::Sdk(SdkError::Transport(_)) => match lookup_failure(error) {
+            Err(fault) if !matches!(fault, FindFault::Unclassified) => RestoreFault::Node(fault),
+            Ok(_) | Err(_) => RestoreFault::Unclassified,
+        },
+        _ => RestoreFault::Unclassified,
+    }
+}
+
+/// Why the profile of a restore was not made or not used. The class of a
+/// refusal for memory or of the key store is the one of the unlock.
+const fn restored_profile_fault(error: &ProfileError) -> RestoreFault {
+    match error {
+        ProfileError::AlreadyExists => RestoreFault::ProfileExists,
+        ProfileError::AlreadyOpen => RestoreFault::OpenElsewhere,
+        ProfileError::IncompleteCreation => RestoreFault::NoProfile,
+        ProfileError::AccountMismatch => RestoreFault::OtherAccount,
+        ProfileError::PublicationNodeFault { .. } => RestoreFault::Stuck,
+        _ => match unlock_fault(error) {
+            UnlockFault::MemoryShort { .. } | UnlockFault::AllocFailed => RestoreFault::Memory,
+            UnlockFault::KeyStoreTemporary => RestoreFault::KeyStoreTemporary,
+            UnlockFault::AnotherKeyStore
+            | UnlockFault::KeyStoreAdapterFault
+            | UnlockFault::KeyOfAnotherBuild
+            | UnlockFault::KeyLost => RestoreFault::KeyStoreUnusable,
+            UnlockFault::WrongPasswordOrFactor
+            | UnlockFault::OpenElsewhere
+            | UnlockFault::TargetRefused
+            | UnlockFault::IncompleteCreation
+            | UnlockFault::Damaged
+            | UnlockFault::Busy
+            | UnlockFault::Unclassified => match key_store(error) {
+                KeyStore::Temporary => RestoreFault::KeyStoreTemporary,
+                KeyStore::Lost => RestoreFault::KeyStoreUnusable,
+                KeyStore::NotTheCause => RestoreFault::Unclassified,
+            },
+        },
+    }
+}
+
+/// The seconds of an hour.
+const HOUR: u64 = 3600;
+
+/// The hours from `now` to the Unix second `then`, rounded up and at least 1.
+fn hours_until(then: u64, now: SystemTime) -> u64 {
+    let now = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |passed| passed.as_secs());
+    then.saturating_sub(now).div_ceil(HOUR).max(1)
+}
+
 /// What a failure of the transport means for the person.
 pub(super) enum Reach {
     /// The text is not an address the library can dial.
@@ -408,6 +512,28 @@ pub(super) const fn send_again_fault(state: &UnfinishedState, error: &SdkError) 
             SdkError::CustodyLedgerMalformed => SendAgainFault::Unsendable(Unsendable::Damaged),
             _ => SendAgainFault::NotConfirmed(publish_fault(error)),
         },
+    }
+}
+
+/// What the folder holds after the removal of an account that was never signed:
+/// `stored`, read after the call, decides. Over an empty folder `removed`
+/// (`None` when no account was held) adds what is left beside the files: a
+/// removal that ended says it, and one that did not end may not have reached
+/// the entry in the key store. The kind of its error says nothing here.
+pub(super) const fn after_removal(
+    stored: &Result<StoredProfile, ProfileError>,
+    removed: Option<&Result<ProfileRemoved, ProfileError>>,
+) -> Result<(), Leftover> {
+    match stored {
+        Ok(StoredProfile::Nothing) => match removed {
+            Some(Ok(ProfileRemoved::T1ItemKept) | Err(_)) => Err(Leftover::KeyStoreEntry),
+            Some(Ok(ProfileRemoved::LocatorKept)) => Err(Leftover::KeyStoreNote),
+            Some(Ok(ProfileRemoved::UnusableT1LocatorKept)) => Err(Leftover::DamagedKeyStoreNote),
+            Some(Ok(ProfileRemoved::Complete)) | None => Ok(()),
+        },
+        Ok(StoredProfile::Profile) => Err(Leftover::Account),
+        Ok(StoredProfile::KeyFileWithoutDatabase) => Err(Leftover::KeyFile),
+        Ok(StoredProfile::UnusableKeyFile) | Err(_) => Err(Leftover::NotRead),
     }
 }
 

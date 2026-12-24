@@ -6,10 +6,10 @@ use super::conversation::{chatting, conversation, holding, listed};
 use super::{moved, op, refused, user};
 use crate::model::shell::{
     Composer, ComposerPhase, Erase, Full, Main, Op, PortAnswer, Refusal, Shell, ShellEffect,
-    ShellEvent, UserEvent,
+    ShellEvent, Subject, UserEvent,
 };
 use crate::port::chat::Direction;
-use crate::port::doubles::chat::{key, line, slice};
+use crate::port::doubles::chat::{contact, key, line, slice};
 use crate::port::space::ClearFault;
 
 /// The chat with Ada, one message in it.
@@ -62,7 +62,7 @@ fn delete_in_the_chat_asks_first_and_deletes_nothing() {
     assert_eq!(
         shell.erase,
         Some(Erase::Asking {
-            with: key(1),
+            with: Subject::of(&contact(1, "Ada")),
             fault: None
         })
     );
@@ -77,7 +77,7 @@ fn delete_in_the_details_asks_first_for_that_contact() {
     assert_eq!(
         shell.erase,
         Some(Erase::Asking {
-            with: key(2),
+            with: Subject::of(&contact(2, "Bruno")),
             fault: None
         })
     );
@@ -129,7 +129,7 @@ fn a_chat_of_the_list_asks_for_the_confirmation_of_that_chat() {
     assert_eq!(
         shell.erase,
         Some(Erase::Asking {
-            with: key(2),
+            with: Subject::of(&contact(2, "Bruno")),
             fault: None
         })
     );
@@ -255,8 +255,47 @@ fn a_deletion_from_the_details_stays_on_the_details() {
     let op = op_of(&effect);
     let effect = moved(&mut shell, deleted(op, 2, Ok(())));
     assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
-    assert!(matches!(shell.main, Main::Contact(_)));
+    assert!(says_erased(&shell));
     assert_eq!(shell.erase, None);
+}
+
+/// Whether the details, which are open, say that the history was deleted.
+fn says_erased(shell: &Shell) -> bool {
+    let Main::Contact(details) = &shell.main else {
+        panic!("not on the details: {:?}", shell.main);
+    };
+    details.erased
+}
+
+#[test]
+fn the_details_say_that_the_history_is_gone_until_the_next_press() {
+    let mut shell = listed();
+    moved(&mut shell, user(UserEvent::ContactPressed(key(2))));
+    moved(&mut shell, user(UserEvent::EraseThisPressed));
+    assert!(!says_erased(&shell));
+    let effect = moved(&mut shell, user(UserEvent::EraseConfirmed));
+    moved(&mut shell, deleted(op_of(&effect), 2, Ok(())));
+    assert!(says_erased(&shell));
+
+    // A press on the same page, and another contact and back.
+    let mut compared = shell.clone();
+    moved(&mut compared, user(UserEvent::ComparePressed));
+    assert!(!says_erased(&compared));
+    let mut left = shell.clone();
+    moved(&mut left, user(UserEvent::ContactPressed(key(1))));
+    assert!(!says_erased(&left));
+    moved(&mut left, user(UserEvent::ContactPressed(key(2))));
+    assert!(!says_erased(&left));
+
+    // Asked again: a deletion that then fails leaves no line of the one before.
+    moved(&mut shell, user(UserEvent::EraseThisPressed));
+    assert!(!says_erased(&shell));
+    let effect = moved(&mut shell, user(UserEvent::EraseConfirmed));
+    moved(
+        &mut shell,
+        deleted(op_of(&effect), 2, Err(ClearFault::Store)),
+    );
+    assert!(!says_erased(&shell));
 }
 
 #[test]
@@ -326,7 +365,7 @@ fn a_deletion_that_failed_stays_on_the_confirmation_with_its_reason() {
         assert_eq!(
             shell.erase,
             Some(Erase::Asking {
-                with: key(1),
+                with: Subject::of(&contact(1, "Ada")),
                 fault: Some(fault)
             })
         );

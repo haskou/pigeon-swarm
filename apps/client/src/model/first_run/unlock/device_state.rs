@@ -52,7 +52,8 @@ pub(super) fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Resul
         // The account is closed, and the gate asks for the password again. While
         // the read runs the lock waits, so no late answer meets a later unlock.
         UnlockEvent::LockPressed if matches!(unlock.state, UnlockState::NotRead(_)) => {
-            // The removal that led to this unlock stays the cause that is said.
+            // The removal that led to this unlock stays the cause that is said. The
+            // password is known: it just opened the account.
             let locked = Session::after_lock(LockNote {
                 removed: session.lock_note().is_some_and(|note| note.removed),
                 ..LockNote::default()
@@ -81,6 +82,7 @@ pub(super) fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Resul
         | UnlockEvent::OldStoreGoneConfirmed
         | UnlockEvent::Answered(Ok(_))
         | UnlockEvent::FoundUnfinished(..)
+        | UnlockEvent::FoundStoppedRestore(_)
         | UnlockEvent::FoundRemoved(..)
         | UnlockEvent::NotRead(..)
         | UnlockEvent::LockPressed

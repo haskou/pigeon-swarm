@@ -15,7 +15,10 @@ use super::contacts::heard_from;
 use super::cut::Cuts;
 use super::delivery::read_of;
 use super::end::End;
-use super::{LOCAL_KEPT, Main, MessageKey, Refusal, Shell, ShellEffect, Step, Stored, devices};
+use super::{
+    Erase, LOCAL_KEPT, Main, MessageKey, Refusal, RequestAsk, Shell, ShellEffect, Step, Stored,
+    devices,
+};
 use crate::port::chat::{
     AccountKey, ContactLine, Direction, HistoryFault, HistoryPosition, HistorySlice, Line,
     MessageText, RowKey, Told, Trust,
@@ -131,6 +134,16 @@ impl Conversation {
             Gate::Off
         } else {
             Gate::Open
+        }
+    }
+
+    /// Whether the keys of the contact, trusted as `trust`, are marked as
+    /// changed: by the account library, or by a send that went ahead to them.
+    #[must_use]
+    pub const fn keys_marked(&self, trust: Trust) -> bool {
+        match trust {
+            Trust::KeysChangedVerified | Trust::KeysChangedNotVerified => true,
+            Trust::Verified | Trust::NotVerified => self.warned,
         }
     }
 
@@ -352,6 +365,24 @@ impl Shell {
             || self.request_ask.is_some()
             || self.alias.is_some()
             || in_settings
+    }
+
+    /// Whether the open dialog says in words what it does: the add flow, the
+    /// alias of a contact, the confirmation of a deleted history and the accept
+    /// of a message request. The status region of the page is then its own, and
+    /// nothing behind it has one.
+    #[must_use]
+    pub const fn dialog_speaks(&self) -> bool {
+        self.add.is_some()
+            || self.alias.is_some()
+            || matches!(
+                self.erase,
+                Some(Erase::Asking { .. } | Erase::Deleting { .. })
+            )
+            || matches!(
+                self.request_ask,
+                Some(RequestAsk::Accept { .. } | RequestAsk::Accepting { .. })
+            )
     }
 
     /// Whether the person may act on a conversation now: not while a dialog

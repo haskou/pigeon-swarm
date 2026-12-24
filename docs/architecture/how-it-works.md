@@ -476,9 +476,9 @@ Source: `pigeon-sdk` `handle` (`Handle`, `Command`, `Handle::spawn`, `HandleErro
 [ADR 0028](../adr/0028-where-rules-and-ports-live.md) sections 2.5 and 2.9.
 
 Every native binary starts the same way, before it reads its command line: it refuses to start
-on a native target other than Linux, disables core dumps (core limit zero, and
-`PR_SET_DUMPABLE=0` on Linux), checks the operating-system random generator once and aborts the
-process if the check fails, and refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
+on a native target other than Linux and macOS, disables core dumps (on Linux a core limit of 1,
+at which the kernel starts no dump program, an empty dump filter and `PR_SET_DUMPABLE=0`), checks
+the operating-system random generator once and aborts the process if the check fails, and refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
 can reach a file.
 
 Source: `pigeon-platform` `target_gate`, `hardening`, `startup` (`secure_process`, called by
@@ -846,7 +846,7 @@ keyring) stops the creation instead, unless the user asks for T2 with `--passwor
 per-profile attempt list (at most 8 entries), so an item whose creation answered late can be
 found and removed later. The hardware tier T0 (Secure Enclave, TPM) and the factor-only mode
 `pigeon.unlock.nopw.v1` exist in the code, but no hardware adapter is built, so the product
-never selects them. Every native target other than Linux refuses to create or open a profile,
+never selects them. Every native target other than Linux and macOS refuses to create or open a profile,
 so no other key store adapter is needed yet.
 
 Source: `pigeon-crypto` `kdf::combine`, `factor`, `local_protection::factor_modes`,
@@ -1642,7 +1642,7 @@ Source: `pigeon-sdk` `node_address::{ConnectFailure, ReachError, NodeEndpoint}`,
 
 ```mermaid
 flowchart TD
-    A["Refuse a non-Linux target, disable core dumps, check the random generator, refuse SSLKEYLOGFILE"] --> B["Parse flags and PIGEON_ variables"]
+    A["Refuse a target other than Linux and macOS, disable core dumps, check the random generator, refuse SSLKEYLOGFILE"] --> B["Parse flags and PIGEON_ variables"]
     B --> C["Install the log filter"]
     C --> D["Runtime with a fixed blocking-thread cap"]
     D --> E["Validate every setting, else exit 1"]

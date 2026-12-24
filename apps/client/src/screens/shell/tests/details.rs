@@ -74,7 +74,7 @@ fn the_details_show_the_verdict_the_library_stores() {
 }
 
 #[test]
-fn keys_that_changed_have_their_note_with_the_name_isolated() {
+fn keys_that_changed_have_their_note() {
     let html = Run::at(details(
         Trust::KeysChangedVerified,
         Number::Hidden,
@@ -83,10 +83,13 @@ fn keys_that_changed_have_their_note_with_the_name_isolated() {
     .html();
     assert!(html.contains("class=\"note danger\""), "{html}");
     assert!(
-        html.contains("<bdi>Ada</bdi>’s key may have been stolen or broken"),
+        html.contains("This person’s key may have been stolen or broken"),
         "{html}"
     );
-    assert!(html.contains("Sending is paused."), "{html}");
+    assert!(
+        html.contains("Sending is paused. Talk to this person outside"),
+        "{html}"
+    );
     let html = Run::at(details(
         Trust::KeysChangedNotVerified,
         Number::Hidden,
@@ -105,7 +108,7 @@ fn block_is_a_marker_that_does_nothing() {
     let html = run.html();
     let what = say(strings::BLOCK.what);
     assert!(marked_parts(&html).contains(&what), "{what}: {html}");
-    assert!(html.contains("Block <bdi>Ada</bdi>"), "{html}");
+    assert!(html.contains(">Block this person</span>"), "{html}");
     let (model, calls) = (run.model(), run.chat.calls());
     assert!(run.press(ShellControl::Block));
     assert_eq!(run.html(), html);
@@ -135,7 +138,7 @@ fn send_a_message_opens_the_conversation_and_reads_its_newest_page() {
 fn verify_computes_the_number_and_the_library_compares_it() {
     let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
     assert!(
-        run.html().contains("Verify <bdi>Ada</bdi>"),
+        run.html().contains(">Verify this person</span>"),
         "{}",
         run.html()
     );
@@ -172,7 +175,7 @@ fn a_number_that_could_not_be_computed_says_why() {
     ))
     .html();
     assert!(
-        html.contains("<bdi>Ada</bdi> is not in your contacts."),
+        html.contains("This person is not in your contacts."),
         "{html}"
     );
     let html = Run::at(details(
@@ -199,7 +202,7 @@ fn not_now_closes_the_comparison() {
 #[test]
 fn a_verified_contact_offers_no_verify_but_its_number() {
     let html = Run::at(details(Trust::Verified, Number::Hidden, Check::Idle)).html();
-    assert!(!html.contains("Verify <bdi>"), "{html}");
+    assert!(!html.contains(">Verify this person<"), "{html}");
     assert!(html.contains("Safety number"), "{html}");
 }
 
@@ -249,8 +252,8 @@ fn the_details_of_a_contact_held_by_username_are_the_ones_of_any_other_contact()
     let mut by_name = shell.clone();
     by_name.contacts.rows[0] = held_only(1, "Ada");
     let html = Run::at(by_name).html();
-    assert!(html.contains("Verify <bdi>Ada</bdi>"), "{html}");
-    assert!(!html.contains("Confirm <bdi>"), "{html}");
+    assert!(html.contains(">Verify this person</span>"), "{html}");
+    assert!(!html.contains(">Confirm this person<"), "{html}");
     assert_eq!(marked_parts(&html), marked_parts(&Run::at(shell).html()));
 }
 
@@ -268,11 +271,8 @@ fn the_details_show_the_whole_id_of_an_unnamed_contact_and_the_list_its_number()
     shell.main = Main::Contact(Details::of(key(1)));
     let html = Run::at(shell).html();
     assert_eq!(html.matches(&format!("<bdi>{hex}</bdi>")).count(), 1);
-    // The rows of the details name the contact by the number.
-    assert!(
-        html.contains("Verify <bdi>0101 0101 0101 0101</bdi>"),
-        "{html}"
-    );
+    // The account number stands under it, as under any name.
+    assert!(html.contains(">0101 0101 0101 0101</span>"), "{html}");
 }
 
 #[test]
@@ -297,17 +297,17 @@ fn the_details_show_the_whole_id_of_an_unnamed_contact_that_has_an_alias() {
 }
 
 #[test]
-fn two_contacts_with_the_same_username_have_details_with_different_fingerprints() {
+fn two_contacts_with_the_same_username_have_details_with_different_account_numbers() {
     let rows = vec![contact(1, "ana"), contact(2, "ana")];
     let mut shell = open_with(me("Sam", "sam"), rows, 0);
-    let mut fingerprint_of = |byte| {
+    let mut number_of = |byte| {
         shell.main = Main::Contact(Details::of(key(byte)));
         let html = Run::at(shell.clone()).html();
-        assert_eq!(html.matches("class=\"fingerprint\"").count(), 1, "{html}");
-        let start = html.find("class=\"fingerprint-digits\">").expect("shown");
+        assert_eq!(html.matches("class=\"account-line\"").count(), 1, "{html}");
+        let start = html.find("class=\"request-number\">").expect("shown");
         html[start..].split('<').next().map(str::to_owned)
     };
-    let (first, second) = (fingerprint_of(1), fingerprint_of(2));
+    let (first, second) = (number_of(1), number_of(2));
     assert!(
         first
             .as_deref()
@@ -325,7 +325,7 @@ fn two_contacts_with_the_same_username_have_details_with_different_fingerprints(
         ..shell
     };
     let html = Run::at(covered).html();
-    assert!(!html.contains("class=\"fingerprint\""), "{html}");
+    assert!(!html.contains("class=\"account-line\""), "{html}");
 }
 
 /// The add flow as it opens.
@@ -342,14 +342,22 @@ fn page_in(shell: Shell, language: Language) -> String {
 #[test]
 fn the_comparison_says_where_the_number_is_under_the_words_that_keep_it_out_of_the_chat() {
     let english = [
+        "Ask this person for the safety number in their app.",
         "show it on a call you trust, not in this chat.",
         "Where do they find it?",
-        "Chat details → Verify <bdi>Sam</bdi>. The two numbers must be the same.",
+        "In their chat with you: Chat details, then the row about the number.",
+        "That chat is there once they have added you or accepted your request.",
+        "The two numbers must be the same.",
+        "They may see you as</span> <bdi>Sam</bdi>",
     ];
     let spanish = [
-        "te lo enseñe en una llamada de confianza, no en este chat.",
+        "Pide a esta persona el número de seguridad que ve en su aplicación.",
+        "enseñártelo en una llamada de confianza, no en este chat.",
         "¿Dónde lo encuentra la otra persona?",
-        "Detalles del chat → Verificar a <bdi>Sam</bdi>. Los dos números tienen que ser iguales.",
+        "En su chat contigo: Detalles del chat y después la fila del número.",
+        "Ese chat aparece cuando te ha añadido o ha aceptado tu solicitud.",
+        "Los dos números tienen que ser iguales.",
+        "Puede que te vea como</span> <bdi>Sam</bdi>",
     ];
     for check in [
         Check::Typing,
@@ -388,12 +396,12 @@ fn nothing_says_that_the_two_numbers_are_the_same_before_the_check() {
     );
     let html = page_in(shell.clone(), Language::DEFAULT);
     assert!(
-        html.contains("<bdi>Ada</bdi> must see the same number."),
+        html.contains("This person must see the same number."),
         "{html}"
     );
     let html = page_in(shell, Language::SPANISH);
     assert!(
-        html.contains("<bdi>Ada</bdi> tiene que ver el mismo número."),
+        html.contains("Esta persona tiene que ver el mismo número."),
         "{html}"
     );
 }
@@ -414,8 +422,8 @@ fn a_name_that_reads_like_an_instruction_is_not_in_the_words_that_say_where_the_
     just_added.me = Some(me("Sam", "sam"));
     for shell in [of_contact, just_added] {
         for (language, title, end) in [
-            (Language::DEFAULT, "Where do they", "must be the same."),
-            (Language::SPANISH, "¿Dónde lo", "tienen que ser iguales."),
+            (Language::DEFAULT, "Where do they", "<form"),
+            (Language::SPANISH, "¿Dónde lo", "<form"),
         ] {
             let html = page_in(shell.clone(), language);
             assert!(html.contains(evil), "{html}");

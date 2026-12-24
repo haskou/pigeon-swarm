@@ -1,32 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Restore from your recovery seed: the typed seed is read on this computer,
-//! and the one node the person chose is asked for its account.
+//! the one node the person chose is asked for its account, and the account the
+//! person confirms is restored on this device.
 //!
 //! The typed seed never comes here. The submit handler reads the field into a
 //! wiping type and this model learns only that the form was sent. The backend
-//! keeps the parsed seed until the account is found or the person goes back.
+//! keeps the parsed seed until the restore uses it up or the person goes back.
 //!
 //! The states, what leads to each and what leaves it:
 //!
 //! | State | Comes from | The person can |
 //! |---|---|---|
-//! | `Form` | the password was taken; one step back; a refused seed, with why | type and continue; show or hide; go back to the password |
+//! | `Stopped` | an unlock found a restore that stopped half way | go on to its node |
+//! | `Form` | the password was taken; the node of a stopped restore; one step back; a refused seed, with why; a stopped restore that was removed, with why | type and continue; show or hide; go one step back |
 //! | `Reading` | the form was sent | nothing: it takes milliseconds |
 //! | `Looking` | the seed was read; "Try again"; another node was accepted | nothing: the request has a time limit |
-//! | `Found` | the node has the account | go back; say yes (not built) |
+//! | `Found` | the node has the account | go back; say yes |
 //! | `NoAccount` | the node has none for this seed | check the seed; choose another node |
 //! | `NodeProblem` | the node gave no answer about it | try again; choose another node; go back |
+//! | `Restoring` | "Yes, this is my account" | nothing: the backend ends it or says why not |
+//! | `Failed` | the restore did not end, with why and what is left | nothing left: type the seed again or go back; kept: finish it |
+//! | `OpeningSession` | the account library said that the account is restored | nothing |
+//! | `SessionFailed` | the restored account did not open | try again |
 //!
 //! Every way back to the field drops the held seed. "Choose another node" keeps
 //! it, and the accepted node is asked for the same account. A node that is not
 //! the one the person accepted is never asked.
+//!
+//! What follows "Yes, this is my account" is in [`attempt`].
 
-use super::{Effect, Next, NodeStep, Refusal, Session, Stage, Step, protect, strings};
-use crate::port::first_run::{AccountNumber, FindFault, Lookup, SeedProblem};
+use super::{Effect, Next, NodeStep, Refusal, Session, Setup, Stage, Step, protect};
+use crate::port::first_run::{
+    AccountNumber, FindFault, LeftBehind, Lookup, RemovedBecause, RestoreEnd, RestoreFailure,
+    RestoreFault, SavedNode, SeedProblem, SessionFault,
+};
+
+pub mod attempt;
 
 /// The restore step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Restore {
+    /// A restore stopped half way in this folder: the seed is needed again.
+    Stopped {
+        /// The first node of the settings file, a start value of the field.
+        listed: Option<SavedNode>,
+    },
     /// The person types the seed.
     Form(SeedForm),
     /// The backend reads the seed. No node is asked.
@@ -53,6 +71,19 @@ pub enum Restore {
         /// Why.
         fault: FindFault,
     },
+    /// The backend adds this device to the account.
+    Restoring,
+    /// The restore did not end.
+    Failed {
+        /// Why.
+        fault: RestoreFault,
+        /// What is left on this computer, read from the folder.
+        left: LeftBehind,
+    },
+    /// The account is restored; the backend opens it.
+    OpeningSession,
+    /// The account is restored and did not open.
+    SessionFailed(SessionFault),
 }
 
 /// The form of the typed seed.
@@ -60,6 +91,9 @@ pub enum Restore {
 pub struct SeedForm {
     /// Why the last submitted seed was not taken.
     pub problem: Option<SeedProblem>,
+    /// Why the restore that had stopped in this folder is gone, until a seed is
+    /// sent.
+    pub removed: Option<RemovedBecause>,
     /// The field shows its text.
     pub revealed: bool,
 }
@@ -70,6 +104,16 @@ impl SeedForm {
     pub const fn empty() -> Self {
         Self {
             problem: None,
+            removed: None,
+            revealed: false,
+        }
+    }
+
+    /// The form after a restore that had stopped was removed.
+    const fn after_the_removal(because: RemovedBecause) -> Self {
+        Self {
+            problem: None,
+            removed: Some(because),
             revealed: false,
         }
     }
@@ -78,6 +122,7 @@ impl SeedForm {
     const fn refused(problem: SeedProblem) -> Self {
         Self {
             problem: Some(problem),
+            removed: None,
             revealed: false,
         }
     }
@@ -102,6 +147,16 @@ pub enum RestoreEvent {
     TryAgainPressed,
     /// "Choose another node".
     AnotherNodePressed,
+    /// The restore ended, or failed.
+    Ended(Result<RestoreEnd, RestoreFailure>),
+    /// The backend opened the restored account, or could not.
+    SessionOpened(Result<AccountNumber, SessionFault>),
+    /// "Finish the restore".
+    FinishPressed,
+    /// "Type the seed again".
+    TypeAgainPressed,
+    /// "Back to the start", where no seed can help.
+    BackToStartPressed,
 }
 
 impl RestoreEvent {
@@ -115,20 +170,28 @@ impl RestoreEvent {
             | Self::BackPressed
             | Self::ConfirmPressed
             | Self::TryAgainPressed
-            | Self::AnotherNodePressed => false,
+            | Self::AnotherNodePressed
+            | Self::Ended(_)
+            | Self::SessionOpened(_)
+            | Self::FinishPressed
+            | Self::TypeAgainPressed
+            | Self::BackToStartPressed => false,
         }
     }
 
     /// `true` for a press of the person, `false` for an answer of the backend.
     const fn is_a_press(&self) -> bool {
         match self {
-            Self::SeedRead(_) | Self::Looked(_) => false,
+            Self::SeedRead(_) | Self::Looked(_) | Self::Ended(_) | Self::SessionOpened(_) => false,
             Self::Submitted
             | Self::RevealToggled
             | Self::BackPressed
             | Self::ConfirmPressed
             | Self::TryAgainPressed
-            | Self::AnotherNodePressed => true,
+            | Self::AnotherNodePressed
+            | Self::FinishPressed
+            | Self::TypeAgainPressed
+            | Self::BackToStartPressed => true,
         }
     }
 }
@@ -155,39 +218,37 @@ pub(super) fn route(stage: &Stage, session: &Session, event: RestoreEvent) -> St
 fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
     match state {
         Restore::Form(form) => on_form(form, session, &event),
-        Restore::Reading => match event {
-            RestoreEvent::SeedRead(Ok(number)) => Ok(looking(number, session)),
-            RestoreEvent::SeedRead(Err(problem)) => {
-                Ok(to(Restore::Form(SeedForm::refused(problem)), session))
-            }
-            event @ (RestoreEvent::Submitted
-            | RestoreEvent::RevealToggled
-            | RestoreEvent::Looked(_)
-            | RestoreEvent::BackPressed
-            | RestoreEvent::ConfirmPressed
-            | RestoreEvent::TryAgainPressed
-            | RestoreEvent::AnotherNodePressed) => Err(refused_while_busy(&event)),
-        },
-        Restore::Looking { number } => match event {
-            RestoreEvent::Looked(answer) => Ok(to(looked(number.clone(), answer), session)),
-            event @ (RestoreEvent::Submitted
-            | RestoreEvent::RevealToggled
-            | RestoreEvent::SeedRead(_)
-            | RestoreEvent::BackPressed
-            | RestoreEvent::ConfirmPressed
-            | RestoreEvent::TryAgainPressed
-            | RestoreEvent::AnotherNodePressed) => Err(refused_while_busy(&event)),
-        },
+        Restore::Reading => {
+            let RestoreEvent::SeedRead(answer) = event else {
+                return Err(refused_while_busy(&event));
+            };
+            Ok(match answer {
+                Ok(number) => looking(number, session),
+                Err(problem) => to(Restore::Form(SeedForm::refused(problem)), session),
+            })
+        }
+        Restore::Looking { number } => {
+            let RestoreEvent::Looked(answer) = event else {
+                return Err(refused_while_busy(&event));
+            };
+            Ok(to(looked(number.clone(), answer), session))
+        }
         Restore::Found { .. } => match event {
             RestoreEvent::BackPressed => Ok(back_to_the_field(session)),
-            // Not built yet: make the profile of the account that was found.
-            RestoreEvent::ConfirmPressed => Err(Refusal::NotBuilt(strings::RESTORE_FROM_SEED)),
+            RestoreEvent::ConfirmPressed => {
+                Ok(to(Restore::Restoring, session).then(Effect::Restore))
+            }
             RestoreEvent::Submitted
             | RestoreEvent::RevealToggled
             | RestoreEvent::SeedRead(_)
             | RestoreEvent::Looked(_)
             | RestoreEvent::TryAgainPressed
-            | RestoreEvent::AnotherNodePressed => Err(Refusal::Unexpected),
+            | RestoreEvent::AnotherNodePressed
+            | RestoreEvent::Ended(_)
+            | RestoreEvent::SessionOpened(_)
+            | RestoreEvent::FinishPressed
+            | RestoreEvent::TypeAgainPressed
+            | RestoreEvent::BackToStartPressed => Err(Refusal::Unexpected),
         },
         Restore::NoAccount { number } => match event {
             RestoreEvent::BackPressed => Ok(back_to_the_field(session)),
@@ -197,7 +258,12 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
             | RestoreEvent::SeedRead(_)
             | RestoreEvent::Looked(_)
             | RestoreEvent::ConfirmPressed
-            | RestoreEvent::TryAgainPressed => Err(Refusal::Unexpected),
+            | RestoreEvent::TryAgainPressed
+            | RestoreEvent::Ended(_)
+            | RestoreEvent::SessionOpened(_)
+            | RestoreEvent::FinishPressed
+            | RestoreEvent::TypeAgainPressed
+            | RestoreEvent::BackToStartPressed => Err(Refusal::Unexpected),
         },
         Restore::NodeProblem { number, .. } => match event {
             RestoreEvent::BackPressed => Ok(back_to_the_field(session)),
@@ -207,8 +273,18 @@ fn on(state: &Restore, session: &Session, event: RestoreEvent) -> Step {
             | RestoreEvent::RevealToggled
             | RestoreEvent::SeedRead(_)
             | RestoreEvent::Looked(_)
-            | RestoreEvent::ConfirmPressed => Err(Refusal::Unexpected),
+            | RestoreEvent::ConfirmPressed
+            | RestoreEvent::Ended(_)
+            | RestoreEvent::SessionOpened(_)
+            | RestoreEvent::FinishPressed
+            | RestoreEvent::TypeAgainPressed
+            | RestoreEvent::BackToStartPressed => Err(Refusal::Unexpected),
         },
+        Restore::Stopped { .. }
+        | Restore::Restoring
+        | Restore::Failed { .. }
+        | Restore::OpeningSession
+        | Restore::SessionFailed(_) => attempt::on(state, session, event),
     }
 }
 
@@ -218,16 +294,25 @@ fn on_form(form: &SeedForm, session: &Session, event: &RestoreEvent) -> Step {
         RestoreEvent::RevealToggled => Ok(to(
             Restore::Form(SeedForm {
                 problem: form.problem.clone(),
+                removed: form.removed,
                 revealed: !form.revealed,
             }),
             session,
         )),
-        RestoreEvent::BackPressed => Ok(protect::typed_again(session)),
+        RestoreEvent::BackPressed => Ok(match session.setup() {
+            Setup::NewAccount | Setup::Restore => protect::typed_again(session),
+            Setup::StoppedRestore => Next::to(Stage::Node(NodeStep::for_session(session)), session),
+        }),
         RestoreEvent::SeedRead(_)
         | RestoreEvent::Looked(_)
         | RestoreEvent::ConfirmPressed
         | RestoreEvent::TryAgainPressed
-        | RestoreEvent::AnotherNodePressed => Err(Refusal::Unexpected),
+        | RestoreEvent::AnotherNodePressed
+        | RestoreEvent::Ended(_)
+        | RestoreEvent::SessionOpened(_)
+        | RestoreEvent::FinishPressed
+        | RestoreEvent::TypeAgainPressed
+        | RestoreEvent::BackToStartPressed => Err(Refusal::Unexpected),
     }
 }
 
@@ -266,7 +351,12 @@ fn looked(number: AccountNumber, answer: Result<Lookup, FindFault>) -> Restore {
 
 /// Back to the empty field: the held seed is dropped.
 pub(super) fn back_to_the_field(session: &Session) -> Next {
-    to(Restore::Form(SeedForm::empty()), session).then(Effect::DiscardRestoreSeed)
+    to_the_field(session).then(Effect::DiscardRestoreSeed)
+}
+
+/// To the empty field. No seed is held.
+pub(super) fn to_the_field(session: &Session) -> Next {
+    to(Restore::Form(SeedForm::empty()), session)
 }
 
 /// To the node step for another node. The seed stays held.

@@ -34,7 +34,10 @@ pub use node::{
     AccountNode, CONFIRM_ID_CHARACTERS, DifferentNode, IdOrigin, NoNodes, NodeAddress, NodeBackend,
     NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
-pub use restore::{FindFault, GroupPlaces, Lookup, SeedProblem};
+pub use restore::{
+    FindFault, GroupPlaces, LeftBehind, Lookup, RemovedBecause, RestoreEnd, RestoreFailure,
+    RestoreFault, SeedProblem,
+};
 pub use seed::{SeedGroup, SeedSheet, spell_group, spell_seed_group};
 
 /// The answer of a call that takes time. It is awaited on the thread of the
@@ -408,6 +411,33 @@ pub enum SendAgainFault {
     Closed,
 }
 
+/// What the folder still holds after an account that was never signed was
+/// asked to be removed. It is read from the folder after the call, never told
+/// from the kind of an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leftover {
+    /// The account, with its data and its key file. The backend no longer
+    /// holds it: the password opens it again.
+    Account,
+    /// The key file of the account with no database. No password opens it, and
+    /// no account can be made beside it.
+    KeyFile,
+    /// The account is gone. An entry of it may still be in the key store of
+    /// the system: the removal said so, or did not end. A new account can be
+    /// made in the folder.
+    KeyStoreEntry,
+    /// The account is gone. A small file that says which key store it used is
+    /// still there. A new account can be made in the folder.
+    KeyStoreNote,
+    /// The account is gone. The small file about its key store is still there
+    /// and cannot be used: an account that uses the key store cannot be made
+    /// in the folder.
+    DamagedKeyStoreNote,
+    /// The folder could not be read, or holds a key file this version cannot
+    /// use.
+    NotRead,
+}
+
 /// Why the account was not opened after it was published.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionFault {
@@ -524,6 +554,12 @@ pub enum UnlockAnswer {
         /// The protection the opened account names.
         tier: Tier,
     },
+    /// The restore of an account stopped half way in this folder. Nothing is
+    /// held of it but the password, for [`FirstRunBackend::restore`].
+    RestoreStopped {
+        /// The first node of the settings file, as a start value of the field.
+        listed: Option<SavedNode>,
+    },
 }
 
 /// Why the account in the folder was not opened. A cause the account library
@@ -631,8 +667,19 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     /// and the answer is the protection the account names.
     fn send_again(&self, node: &NodeAddress) -> PortFuture<Result<Tier, SendAgainFault>>;
 
-    /// Opens the account for the calls of the last step and answers with its
-    /// account number. The kept password is dropped when this succeeds.
+    /// Removes the held account that is [`Unfinished::NeverSigned`] from the
+    /// folder, all of it. The person was asked first: nothing can be undone.
+    /// The account library reads again that the account was never signed and
+    /// removes no other. Whatever the answer, the backend holds no unfinished
+    /// account afterwards. On `Ok` nothing of it is left in the folder.
+    ///
+    /// # Errors
+    /// [`Leftover`]: what the folder holds after the call.
+    fn remove_unfinished(&self) -> PortFuture<Result<(), Leftover>>;
+
+    /// Opens the account that was published or restored, for the calls of the
+    /// last step, and answers with its account number. The kept password is
+    /// dropped when this succeeds.
     fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>>;
 
     /// Publishes the display name.
@@ -658,8 +705,10 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     fn cancel(&self) -> PortFuture<()>;
 
     /// Opens the account that is already in the folder under `password`. The
-    /// password is dropped when the attempt ends, whatever came of it; it is
-    /// never kept for a later step. A failed attempt changes no file. An
+    /// password is dropped when the attempt ends, whatever came of it but
+    /// [`UnlockAnswer::RestoreStopped`]: finishing that restore needs it, so it
+    /// is kept until the account is open, the next unlock or
+    /// [`FirstRunBackend::cancel`]. A failed attempt changes no file. An
     /// account that is not finished is held and not opened: a second unlock is
     /// [`UnlockFault::Busy`] until [`FirstRunBackend::cancel`].
     fn unlock(
@@ -714,15 +763,30 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
 
     /// Asks `node`, and no other node, for the account of the seed that is
     /// held. It writes no file. The seed stays held after an answer that is
-    /// not [`Lookup::Found`]. `choice` is what the restore that follows would
-    /// make the profile with.
+    /// not [`Lookup::Found`]; a found account takes its place, for
+    /// [`FirstRunBackend::restore`]. `choice` is what that restore makes the
+    /// profile with.
     fn find_account(
         &self,
         node: &NodeAddress,
         choice: LowerTierChoice,
     ) -> PortFuture<Result<Lookup, FindFault>>;
 
-    /// Drops the seed that [`FirstRunBackend::read_seed`] keeps.
+    /// Makes the profile of the account that was found, adds this device to the
+    /// account on the node it was found on, and publishes its keys. After
+    /// [`UnlockAnswer::RestoreStopped`], or a failure that left
+    /// [`LeftBehind::Kept`], it goes on with the restore in the folder instead.
+    /// On [`RestoreEnd::Restored`], and on nothing else, the account is on this
+    /// device and [`FirstRunBackend::open_session`] opens it.
+    ///
+    /// The seed is used up, whatever the answer. The kept password stays.
+    ///
+    /// # Errors
+    /// [`RestoreFailure`]: why, and what the folder holds after the call.
+    fn restore(&self) -> PortFuture<Result<RestoreEnd, RestoreFailure>>;
+
+    /// Drops the seed that [`FirstRunBackend::read_seed`] keeps, and the
+    /// account that was found with it.
     fn discard_restore_seed(&self) -> PortFuture<()>;
 }
 

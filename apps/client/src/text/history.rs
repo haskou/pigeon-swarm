@@ -32,6 +32,7 @@ pub mod erase {
         BODY = "history-erase-body";
         NOTE = "history-erase-note";
         CONFIRM = "history-erase-confirm";
+        DELETING = "history-erase-deleting";
         FAILED_TITLE = "history-erase-failed-title";
         FAILED_TEXT = "history-erase-failed-text";
         DAMAGED_TEXT = "history-erase-damaged-text";

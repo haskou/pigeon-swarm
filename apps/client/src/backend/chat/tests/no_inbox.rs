@@ -25,6 +25,7 @@ use crate::port::chat::{
     AcceptFault, MessageText, RequestKey, RequestsPort, SendFault, StartFault, TalkPort,
 };
 use crate::port::doubles::chat::key;
+use crate::port::pasted_seed::PastedCopy;
 
 /// The node of the account. The in-memory network proves the id it names. It is not in the form of
 /// a saved node (`dns4`, not `dns`), so an open asks no real node whether it answers.
@@ -87,6 +88,7 @@ impl Rig {
             events: Rc::new(RefCell::new(events_in)),
             quit: QuitOnDrop(commands),
             thread: Joined(None),
+            pasted_copy: PastedCopy::Left,
         };
         Self { port, shared }
     }

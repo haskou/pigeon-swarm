@@ -19,7 +19,7 @@ fn panel() -> String {
     render(|| {
         rsx! {
             TodoMarker {
-                what: not_built::MEMORY_MESSAGE,
+                what: not_built::FULL_USERNAME,
                 kind: MarkerKind::Panel,
             }
         }
@@ -61,9 +61,7 @@ fn a_panel_marker_says_in_a_visible_line_what_is_not_built() {
         "{html}"
     );
     assert!(
-        html.contains(
-            "<span class=\"todo-panel-detail\">Saying when there is not enough memory, and trying anyway</span>"
-        ),
+        html.contains("<span class=\"todo-panel-detail\">Showing your full username</span>"),
         "{html}"
     );
     assert!(html.contains("class=\"icon icon-22\""), "{html}");
@@ -74,7 +72,7 @@ fn a_panel_marker_is_a_tab_stop_named_after_the_part() {
     let html = panel();
     assert!(html.contains("tabindex=\"0\""), "{html}");
     assert!(
-        html.contains("aria-label=\"Not built yet: Saying when there is not enough memory, and trying anyway\""),
+        html.contains("aria-label=\"Not built yet: Showing your full username\""),
         "{html}"
     );
 }

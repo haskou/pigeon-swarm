@@ -4,12 +4,13 @@
 //! free place (the count read before the lock) and neither has the write lock;
 //! the quota is decided again inside the write transaction.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 
 use super::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
-use crate::records::fixtures::{Directory, SEED_CAROL, open_admission};
+use crate::records::fixtures::{Directory, SEED_CAROL, closed_serving, open_admission};
 use crate::records::probe;
 use pigeon_crypto::mothers::Account;
 
@@ -146,4 +147,34 @@ fn an_account_removed_before_the_lock_is_admitted_again_only_under_the_policy() 
         RecordPublishOutcome::Refused(AdmissionRefusal::RegistrationClosed)
     );
     assert_eq!(stored_documents(&node), 0);
+}
+
+#[test]
+fn a_place_lost_between_the_decision_and_the_lock_keeps_a_first_document_out_of_a_closed_node() {
+    let node = Directory::with_admission(closed_serving(&[SERVED]));
+    node.hold_place_by_username(&node.alice);
+    let decided = Arc::new(AtomicBool::new(false));
+    let _window = {
+        let (docs, decided) = (node.docs.clone(), Arc::clone(&decided));
+        let alice = node.alice.account_id_bytes();
+        probe::install_after_decision(move || {
+            decided.store(true, Ordering::Relaxed);
+            let _ = docs.remove_account(&alice).unwrap();
+        })
+    };
+
+    let outcome = node
+        .docs
+        .publish_from_client(&node.alice.doc(1, &[SERVED]))
+        .unwrap();
+
+    assert_eq!(
+        (decided.load(Ordering::Relaxed), outcome),
+        (
+            true,
+            RecordPublishOutcome::Refused(AdmissionRefusal::RegistrationClosed)
+        ),
+        "decided to store, then refused"
+    );
+    assert_eq!((stored_documents(&node), admitted_count(&node)), (0, 0));
 }

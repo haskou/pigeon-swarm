@@ -4,15 +4,15 @@
 //! The words are the messages of `messages/en/shell.ftl`; a key names one
 //! ([`crate::text::shell`]). A text is picked by the variant of a typed state; no text is built
 //! from a value in code. The one value that reaches a message is the count of unreadable contacts:
-//! a number, never a name. A name from another person has a place in a message of its own
-//! ([`Line::Named`]) and the screen puts it there.
+//! a number, never a name. A username of the user or the address of a node has a place in a message
+//! of its own ([`Line::Named`]) and the screen puts it there; the name of another person has none.
 
 use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
 use crate::port::chat::{LinkState, StartFault};
 use crate::text::arguments::Counted;
 use crate::text::profile::not_built as profile_not_built;
 use crate::text::requests::not_built as requests_not_built;
-use crate::text::shell::{home, link, not_built, notice};
+use crate::text::shell::{add as add_text, home, link, name, not_built, notice};
 use crate::text::{Key, Named, NoArgs};
 
 use super::Link;
@@ -25,22 +25,27 @@ pub mod delete;
 pub mod history;
 pub mod language;
 pub mod nodes;
+pub mod password;
 pub mod profile;
 pub mod requests;
+pub mod security;
 pub mod trust;
 pub mod username;
 
-/// One line of a notice or a row: a message with no name, or one with the
-/// place of a name. The screen puts the name at that place.
+/// One line of a notice: a message with no name, or one with the place of a
+/// text the client did not write, which the screen puts there. That text is the
+/// username of the user or the address of a node, never the name of another
+/// person: a name can read as a sentence of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Line {
     /// A message with no name in it.
     Plain(Key<NoArgs>),
-    /// A message with the place of the name of a contact.
+    /// A message with the place of a username of the user or of an address.
     Named(Key<Named>),
 }
 
-/// A notice that may name a person in its title or its sentence.
+/// A notice that may hold a username of the user, or the address of a node, in
+/// its title or its sentence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PersonNotice {
     /// How loud it is.
@@ -58,7 +63,7 @@ impl PersonNotice {
         Self { tone, title, text }
     }
 
-    /// A notice that names nobody.
+    /// A notice with neither.
     #[must_use]
     pub const fn plain(notice: Notice) -> Self {
         Self::new(
@@ -68,6 +73,10 @@ impl PersonNotice {
         )
     }
 }
+
+/// The note under the box that says who a dialog is about: a name proves
+/// nothing, and how to ask for the account number.
+pub const NAMES_NOTE: Notice = Notice::info(add_text::NOT_UNIQUE_TITLE, name::ASK);
 
 /// The note of a username that is not published.
 pub const NOT_PUBLISHED: Notice = Notice::warn(home::NOT_PUBLISHED_TITLE, home::NOT_PUBLISHED_TEXT);
@@ -144,8 +153,7 @@ pub fn unreadable(count: usize) -> Counted {
     }
 }
 
-/// The settings pages that are not built yet: security and recovery, and
-/// networks.
+/// The settings page that is not built yet: the networks.
 pub const SETTINGS_PAGES: NotBuilt = NotBuilt {
     what: not_built::SETTINGS_PAGES,
 };

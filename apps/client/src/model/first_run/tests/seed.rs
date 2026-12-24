@@ -36,10 +36,11 @@ fn shown_asked(new_seed: bool) -> Stage {
 }
 
 /// Every seed history.
-const HISTORIES: [SeedHistory; 3] = [
+const HISTORIES: [SeedHistory; 4] = [
     SeedHistory::First,
     SeedHistory::Discarded,
     SeedHistory::Interrupted,
+    SeedHistory::LeftAtUnlock,
 ];
 
 #[test]
@@ -77,6 +78,8 @@ fn a_seed_after_an_earlier_one_is_marked_as_new() {
         (SeedHistory::First, false),
         (SeedHistory::Discarded, true),
         (SeedHistory::Interrupted, true),
+        // No seed of this run was discarded, so none is called worthless.
+        (SeedHistory::LeftAtUnlock, false),
     ];
     for (history, new_seed) in cases {
         let mut flow = flow_with(gate(None), Session::new().seed_history_set(history));
@@ -155,6 +158,7 @@ fn stop_setup_at_the_gate_is_the_welcome_and_the_backend_drops_what_it_holds() {
         (SeedHistory::First, SeedHistory::First),
         (SeedHistory::Discarded, SeedHistory::Interrupted),
         (SeedHistory::Interrupted, SeedHistory::Interrupted),
+        (SeedHistory::LeftAtUnlock, SeedHistory::LeftAtUnlock),
     ];
     for (before, after) in cases {
         let mut flow = flow_with(gate_asked(None), with_node().seed_history_set(before));

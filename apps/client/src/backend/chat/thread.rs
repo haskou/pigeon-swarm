@@ -26,8 +26,8 @@ use super::account::Account;
 use super::commands::{Commands, Running};
 use super::session::{ChatSession, Shared, SharedState};
 use super::{
-    adding, chats, delivery, devices, list, naming, open, own_node, profile, removal, requests,
-    space, stored, talk, trust, username,
+    adding, chats, delivery, devices, list, naming, open, own_node, paper, password, profile,
+    removal, requests, space, stored, talk, trust, username,
 };
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
@@ -39,9 +39,13 @@ use crate::port::chat::{
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
+use crate::port::paper::{PaperCopy, PaperFault};
+use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::pasted_seed::PastedSeed;
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
+use crate::secret::{ChangeEntry, SecretText};
 
 /// Where the answer of a call goes.
 type Reply<T> = oneshot::Sender<T>;
@@ -135,8 +139,8 @@ pub(super) enum ChatCommand {
     Quit,
 }
 
-/// One port call about the own account: the node it keeps, its profile and its
-/// username.
+/// One port call about the own account: the node it keeps, its profile, its
+/// username, the paper copy of its seed and its password.
 pub(super) enum OwnCommand {
     /// The port call `kept_node`.
     KeptNode(Reply<Result<Option<SavedNode>, NodeRefusal>>),
@@ -150,6 +154,10 @@ pub(super) enum OwnCommand {
     OwnUsername(Reply<Result<Option<OwnName>, UsernameFault>>),
     /// The port call `write_username`.
     WriteUsername(UsernameWrite, Reply<Written>),
+    /// The port call `check_paper_copy`.
+    CheckPaper(SecretText, Reply<Result<PaperCopy, PaperFault>>),
+    /// The port call `change_password`.
+    ChangePassword(ChangeEntry, Reply<Result<PasswordChanged, ChangeFault>>),
 }
 
 /// The port calls on the message requests.
@@ -201,16 +209,22 @@ impl ChatCommand {
 }
 
 /// Runs the runtime on this thread until the quit. The commands of the person
-/// are counted in `running`.
+/// are counted in `running`, and a paper copy that matched goes to
+/// `pasted_seed`.
 pub(super) fn run(
     runtime: &Runtime,
     commands: UnboundedReceiver<ChatCommand>,
     events: UnboundedSender<ChatEvent>,
     library: LibrarySettings,
     running: Commands,
+    pasted_seed: Option<Box<dyn PastedSeed>>,
 ) {
     let shared = Shared::new(events, library);
-    shared.borrow_mut().commands = running;
+    {
+        let mut state = shared.borrow_mut();
+        state.commands = running;
+        state.pasted_seed = pasted_seed;
+    }
     let local = LocalSet::new();
     local.block_on(runtime, serve(commands, shared));
 }
@@ -357,6 +371,12 @@ fn serve_own(shared: &SharedState, command: OwnCommand) {
         }),
         OwnCommand::WriteUsername(write, reply) => spawn(shared, reply, |state| async move {
             username::write_username(&state, &write).await
+        }),
+        OwnCommand::CheckPaper(typed, reply) => spawn(shared, reply, |state| async move {
+            paper::check_paper_copy(&state, typed).await
+        }),
+        OwnCommand::ChangePassword(entry, reply) => spawn(shared, reply, |state| async move {
+            password::change_password(&state, entry).await
         }),
     }
 }

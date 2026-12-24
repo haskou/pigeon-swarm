@@ -62,7 +62,7 @@ fn environment() -> ProfileEnvironment {
 /// The two backends of the window on the profile folder `dir`.
 fn both(dir: &Path) -> Both {
     let library = defaults_for_no_file().expect("the defaults are taken");
-    let (chat, inbox) = chat::start(library).expect("the chat runtime starts");
+    let (chat, inbox) = chat::start(library, None).expect("the chat runtime starts");
     let first_run = SdkFirstRunBackend::start_all(
         dir.to_path_buf(),
         library,

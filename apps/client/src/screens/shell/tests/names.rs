@@ -8,14 +8,13 @@ use super::add::{flow, typed};
 use super::conversation::{
     ada, chatting, composing, own_messages, pending, read, talking, three_sends,
 };
+use super::variants::{DELIVERY_STATES, NOT_DELIVERED_REASONS, NUMBER_FAULTS, TRUSTS};
 use super::{Run, open_with};
 use crate::model::shell::{
     AddPhase, AddStep, Check, ComposerPhase, Conversation, Details, Main, Number, Op, Removal,
-    Shell, Way,
+    Shell, Subject, Way,
 };
-use crate::port::chat::{
-    ContactName, Delivery, Found, NotDeliveredWhy, NumberFault, Rest, SendFault, Trust,
-};
+use crate::port::chat::{ContactName, Delivery, Found, SendFault, Trust};
 use crate::port::doubles::chat::{added, contact, found, held_only, key, me, number};
 
 /// The names that hold a mark of an isolate or of an override.
@@ -79,7 +78,7 @@ fn the_name_and_the_initial_in_a_chat_row() {
 }
 
 #[test]
-fn the_name_in_the_head_of_a_conversation_and_in_the_composer() {
+fn the_name_in_the_head_of_a_conversation() {
     assert_inert("conversation head", |name| {
         Run::at(renamed(
             chatting(ada(Trust::NotVerified), read(Vec::new())),
@@ -87,12 +86,6 @@ fn the_name_in_the_head_of_a_conversation_and_in_the_composer() {
         ))
         .html()
     });
-    // The placeholder is an attribute: the name sits between the two marks.
-    let html = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
-    assert!(
-        html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
-        "{html}"
-    );
 }
 
 #[test]
@@ -110,75 +103,6 @@ fn the_name_in_the_first_card_of_an_empty_conversation() {
 fn the_name_over_a_message_the_contact_wrote() {
     assert_inert("writer of a message", |name| {
         Run::at(renamed(talking(), name)).html()
-    });
-}
-
-#[test]
-fn the_name_in_the_line_of_a_message_not_delivered() {
-    assert_inert("not delivered", |name| {
-        Run::at(renamed(three_sends(), name)).html()
-    });
-}
-
-#[test]
-fn the_name_in_the_reason_a_message_was_not_delivered() {
-    for why in [
-        NotDeliveredWhy::ContactGone,
-        NotDeliveredWhy::AccountSealed,
-        NotDeliveredWhy::Unacknowledged,
-    ] {
-        let state = Delivery::NotDelivered(Some(why));
-        assert_inert(&format!("{why:?}"), |name| {
-            let shell = own_messages(ada(Trust::NotVerified), &[state]);
-            Run::at(renamed(shell, name)).html()
-        });
-    }
-}
-
-#[test]
-fn the_name_in_the_line_of_a_message_that_may_not_have_arrived() {
-    for state in [
-        Delivery::Partly(Rest::Waiting),
-        Delivery::Partly(Rest::NoAnswer),
-        Delivery::Partly(Rest::Lost),
-        Delivery::NoAnswer,
-    ] {
-        assert_inert(&format!("{state:?}"), |name| {
-            let shell = own_messages(ada(Trust::NotVerified), &[state]);
-            Run::at(renamed(shell, name)).html()
-        });
-    }
-}
-
-#[test]
-fn the_name_in_the_line_of_a_message_that_is_sending() {
-    assert_inert("sending", |name| {
-        let shell = pending(three_sends(), 0, "fourth", Some(SendFault::Unreachable));
-        Run::at(renamed(shell, name)).html()
-    });
-}
-
-#[test]
-fn the_name_in_the_bar_of_a_conversation_the_keys_of_changed() {
-    for trust in [Trust::KeysChangedVerified, Trust::KeysChangedNotVerified] {
-        assert_inert(&format!("keys changed {trust:?}"), |name| {
-            Run::at(renamed(chatting(ada(trust), read(Vec::new())), name)).html()
-        });
-    }
-}
-
-#[test]
-fn the_name_in_the_notes_of_a_contact_held_by_username() {
-    assert_inert("held contact", |name| {
-        let mut shell = chatting(held_only(1, "Ada"), read(Vec::new()));
-        shell = renamed(shell, name);
-        Run::at(shell).html()
-    });
-    assert_inert("held contact, a text refused", |name| {
-        let mut shell = chatting(held_only(1, "Ada"), read(Vec::new()));
-        shell = renamed(shell, name);
-        let phase = ComposerPhase::Refused(SendFault::TooLong);
-        Run::at(composing(shell, phase)).html()
     });
 }
 
@@ -213,7 +137,7 @@ fn the_name_in_the_rows_of_the_details() {
 }
 
 #[test]
-fn the_name_in_the_form_that_compares_the_number() {
+fn the_name_over_the_form_that_compares_the_number() {
     assert_inert("compare form", |name| {
         let shown = Number::Shown(number());
         Run::at(details(Trust::NotVerified, shown, Check::Typing, name)).html()
@@ -235,37 +159,125 @@ fn the_own_name_in_the_form_that_compares_the_number() {
 }
 
 #[test]
-fn the_name_in_the_notes_of_a_refused_comparison() {
-    for fault in [
-        NumberFault::Mismatch,
-        NumberFault::NotAContact,
-        NumberFault::NotChanged,
-    ] {
-        assert_inert(&format!("refused {fault:?}"), |name| {
-            let shown = Number::Shown(number());
-            let check = Check::Refused(fault);
-            Run::at(details(Trust::NotVerified, shown, check, name)).html()
+fn the_name_in_the_confirmation_of_a_deletion() {
+    type Open = fn(Subject) -> Removal;
+    let states: [(&str, Open); 2] = [
+        ("asking", |with| Removal::Asking { with, fault: None }),
+        ("running", |with| Removal::Deleting {
+            with,
+            op: Op::new(0),
+        }),
+    ];
+    for (state, removal) in states {
+        assert_inert(state, |name| {
+            let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle, name);
+            shell.removal = Some(removal(Subject::of(&contact(1, name))));
+            Run::at(shell).html()
         });
     }
 }
 
+/// A name that is in no text of ours.
+const NAME: &str = "Zorro";
+
+/// The places of `html` where [`NAME`] is not the whole text of an element of
+/// its own, but a part of a sentence or of an attribute: what stands there.
+fn in_a_sentence(html: &str) -> Vec<&str> {
+    html.match_indices(NAME)
+        .map(|(place, _)| html.split_at(place))
+        .filter(|(before, after)| {
+            let alone = before
+                .strip_suffix("<bdi>")
+                .is_some_and(|before| before.ends_with('>'))
+                && after[NAME.len()..].starts_with("</bdi></");
+            !alone
+        })
+        .map(|(_, after)| after.lines().next().unwrap_or_default())
+        .collect()
+}
+
 #[test]
-fn the_name_in_the_confirmation_of_a_deletion() {
-    for removal in [
-        Removal::Asking {
-            with: key(1),
-            fault: None,
-        },
-        Removal::Deleting {
-            with: key(1),
-            op: Op::new(0),
-        },
+fn no_sentence_about_a_contact_holds_its_name() {
+    let mut states = vec![
+        (
+            "a message that is sending".to_owned(),
+            pending(three_sends(), 0, "fourth", Some(SendFault::Unreachable)),
+        ),
+        (
+            "a contact held by username".to_owned(),
+            chatting(held_only(1, NAME), read(Vec::new())),
+        ),
+        (
+            "a contact held by username, a text refused".to_owned(),
+            composing(
+                chatting(held_only(1, NAME), read(Vec::new())),
+                ComposerPhase::Refused(SendFault::TooLong),
+            ),
+        ),
+    ];
+    let reasons = NOT_DELIVERED_REASONS
+        .iter()
+        .map(|why| Delivery::NotDelivered(Some(*why)));
+    for state in DELIVERY_STATES.iter().copied().chain(reasons) {
+        states.push((
+            format!("{state:?}"),
+            own_messages(ada(Trust::NotVerified), &[state]),
+        ));
+    }
+    for trust in TRUSTS {
+        states.push((
+            format!("an empty chat, {trust:?}"),
+            chatting(ada(*trust), read(Vec::new())),
+        ));
+        states.push((
+            format!("the details, {trust:?}"),
+            details(*trust, Number::Hidden, Check::Idle, NAME),
+        ));
+    }
+    let refusals = NUMBER_FAULTS.iter().map(|fault| Check::Refused(*fault));
+    for check in [Check::Idle, Check::Typing, Check::Done]
+        .into_iter()
+        .chain(refusals)
+    {
+        let shown = Number::Shown(number());
+        states.push((
+            format!("the comparison of a contact, {check:?}"),
+            details(Trust::Verified, shown, check, NAME),
+        ));
+        let mut just = added(5, NAME);
+        just.contact.trust = Trust::Verified;
+        states.push((
+            format!("the contact just added, {check:?}"),
+            flow(Way::Card, AddPhase::Added { added: just, check }),
+        ));
+    }
+    for fault in NUMBER_FAULTS {
+        states.push((
+            format!("a number that failed, {fault:?}"),
+            details(
+                Trust::NotVerified,
+                Number::Failed(*fault),
+                Check::Typing,
+                NAME,
+            ),
+        ));
+    }
+    for (state, mut shell) in states {
+        // The contact just added is in no list yet.
+        if let Some(row) = shell.contacts.rows.first_mut() {
+            row.name = ContactName::chosen(NAME.to_owned());
+        }
+        let html = Run::at(shell).html();
+        assert!(html.contains(NAME), "{state}: {html}");
+        assert_eq!(in_a_sentence(&html), Vec::<&str>::new(), "{state}");
+    }
+    // The control: a name in a sentence, at its start, and in an attribute.
+    for planted in [
+        "<p>Talk to <bdi>Zorro</bdi> outside.</p>",
+        "<p><bdi>Zorro</bdi> may not have it.</p>",
+        "<input placeholder=\"Message Zorro\">",
     ] {
-        assert_inert(&format!("deletion {removal:?}"), |name| {
-            let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle, name);
-            shell.removal = Some(removal.clone());
-            Run::at(shell).html()
-        });
+        assert_eq!(in_a_sentence(planted).len(), 1, "{planted}");
     }
 }
 
@@ -289,7 +301,7 @@ fn the_name_searched_and_the_names_found_with_the_note_about_them() {
 }
 
 #[test]
-fn the_name_of_the_result_chosen_and_the_label_of_the_button_that_adds_it() {
+fn the_name_of_the_result_chosen() {
     assert_inert("chosen result", |name| {
         let phase = AddPhase::Chosen {
             typed: typed("ana"),
@@ -302,7 +314,7 @@ fn the_name_of_the_result_chosen_and_the_label_of_the_button_that_adds_it() {
 }
 
 #[test]
-fn the_name_of_the_contact_just_added_and_the_label_of_the_button_that_compares() {
+fn the_name_of_the_contact_just_added() {
     for check in [Check::Idle, Check::Typing, Check::Done] {
         assert_inert(&format!("added {check:?}"), |name| {
             let mut just = added(5, "x");

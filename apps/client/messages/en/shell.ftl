@@ -69,7 +69,7 @@ shell-notice-unnamed-text = It is not kept after you close the app. To talk, ask
 
 ## What each marker of the shell says is not built yet
 
-shell-not-built-settings-pages = Security and recovery, and your networks
+shell-not-built-settings-pages = Your networks
 shell-not-built-previews = The last message and time of each chat
 shell-not-built-unreadable-reset = Resetting an unreadable contact
 shell-not-built-scan = Scanning a code
@@ -87,14 +87,12 @@ shell-add-search-label = Username
 shell-add-search = Search
 shell-add-searching = Searching…
 shell-add-not-found = No one has this username. Check the spelling, or ask for their contact card.
-shell-add-fingerprint = Fingerprint
-shell-add-add-named = Add { $name }
 shell-add-not-unique-title = Names are not unique.
-shell-add-not-unique = Anyone can call themselves { $name }. Compare the fingerprint, and after you add, the safety number. A search by name may also miss people.
+shell-add-not-unique = Anyone can use this name. Ask the person, on a call you trust, for their account number (User settings, My account) and compare it with the one here. After you add them, compare the safety number. A search by name may also miss people.
 shell-add-result-line =
     { $count ->
-        [one] 1 person named “{ $name }” in the Public network. This search looks only in that network.
-       *[other] { $count } people named “{ $name }” in the Public network. This search looks only in that network.
+        [one] 1 account found with this username in the Public network. This search looks only in that network.
+       *[other] { $count } accounts found with this username in the Public network. This search looks only in that network.
     }
 shell-add-find-format-help = This is not a username. Lowercase letters, numbers, dot and underscore.
 shell-add-find-suffix-help = The part after the # is not written correctly. It looks like K7Q2-M9XD-3F6T-HW48, never has I, L, O or U, and has no second #. Check it, or ask for it again.
@@ -154,9 +152,9 @@ shell-chat-cut-text = This message is longer than what is shown here.
 shell-chat-cut-more = Show more of it
 shell-chat-cut-spoken-more = More of this message is shown now.
 shell-chat-cut-spoken-all = The whole message is shown now.
-shell-chat-private = Only you and { $name } can read what happens here.
+shell-chat-private = Only you and whoever holds this account can read what happens here.
 shell-chat-send = Send
-shell-chat-placeholder = Message { $name }
+shell-chat-placeholder = Write a message
 shell-chat-composer-off = Sending is off for this chat
 shell-chat-compare-number = Compare number
 shell-chat-not-saved = Not saved on this device
@@ -169,29 +167,29 @@ shell-chats-partly-lost = May not have arrived everywhere
 shell-chats-no-answer = No confirmation so far
 shell-chats-not-known = Not known whether it arrived
 shell-chats-not-delivered = May not have arrived
-shell-chat-partly-waiting = Not sent to every place where { $name } uses Pigeon Swarm. The app keeps trying while it is open and unlocked.
-shell-chat-partly-no-answer = No confirmation so far that it arrived in every place where { $name } uses Pigeon Swarm.
-shell-chat-partly-lost = It may not have arrived in every place where { $name } uses Pigeon Swarm.
-shell-chat-partly-lost-more = If you send it again, { $name } may get it twice.
-shell-chat-no-answer = No confirmation so far. { $name } may have it.
+shell-chat-partly-waiting = Not sent to every place where this person uses Pigeon Swarm. The app keeps trying while it is open and unlocked.
+shell-chat-partly-no-answer = No confirmation so far that it arrived in every place where this person uses Pigeon Swarm.
+shell-chat-partly-lost = It may not have arrived in every place where this person uses Pigeon Swarm.
+shell-chat-partly-lost-more = If you send it again, it may arrive twice.
+shell-chat-no-answer = No confirmation so far. This person may have it.
 shell-chat-not-known = It is not known whether it arrived.
 shell-chat-not-known-above = It is not known whether your messages above this line arrived.
 shell-chat-sent = Sent
 shell-chat-sending = Sending…
-shell-chat-not-delivered = Not delivered. { $name } may not have it.
+shell-chat-not-delivered = Not delivered. This person may not have it.
 shell-chat-why-expired = It waited too long.
-shell-chat-why-contact-gone = { $name } is no longer your contact.
-shell-chat-why-account-sealed = { $name }’s account is closed.
-shell-chat-why-unacknowledged = { $name } did not confirm that it arrived.
+shell-chat-why-contact-gone = This person is no longer your contact.
+shell-chat-why-account-sealed = This person’s account is closed.
+shell-chat-why-unacknowledged = This person did not confirm that it arrived.
 shell-chat-why-history-gone = The message is no longer on this device.
 shell-chat-damaged-title = This conversation cannot be read on this device
 shell-chat-damaged-text = Sending is off for this chat.
 shell-chat-history-unreadable-title = The messages could not be read
 shell-chat-history-unreadable-text = Open the chat again to try once more.
-shell-chat-held-note-title = { $name } has not written back yet
-shell-chat-held-note-text = Your messages go to { $name } as a request. They can accept or ignore it. You are not told if they ignore it.
+shell-chat-held-note-title = This person has not written back yet
+shell-chat-held-note-text = Your messages go to this person as a request. They can accept or ignore it. You are not told if they ignore it.
 shell-chat-held-private = Only you and the owner of this username can read what happens here.
-shell-chat-held-empty = Say hello. { $name } gets your first message as a request.
+shell-chat-held-empty = Say hello. Your first message goes as a request.
 shell-chat-send-not-sent-title = Not sent.
 shell-chat-send-not-sent-text = No node took your message. Try again.
 shell-chat-send-not-saved-title = The message could not be saved on this device.
@@ -217,58 +215,60 @@ shell-chat-send-busy-text = Pigeon Swarm was busy. Try again.
 shell-chat-send-not-known-title = It is not known whether this was sent.
 shell-chat-send-not-known-text = Your account closed while this was being sent. Quit Pigeon Swarm, open it again and look in this chat before you write the message again.
 
+## The name of another person in a dialog, beside the account number
+
+shell-name-shown-as = Shown as
+shell-name-ask = If you are not sure who this is, ask them on a call you trust for their account number (User settings, My account) and compare it with the one here.
+
 ## The trust in a contact: the card of a contact just added, the details and the comparison of the number
 
-shell-trust-number-with = Your safety number with { $name }
-shell-trust-same-number = { $name } must see the same number. Compare it together on a call you trust before you rely on this chat.
-shell-trust-type-number = Type { $name }’s number
+shell-trust-number-with = Your safety number with this person
+shell-trust-same-number = This person must see the same number. Compare it together on a call you trust before you rely on this chat.
 shell-trust-send-message = Send a message
 shell-trust-chip-verified = Verified
 shell-trust-chip-not-verified = Not verified
 shell-trust-chip-keys-changed = Keys changed
 shell-trust-verdict-verified = Verified by you
 shell-trust-verdict-not-verified = Not verified yet
-shell-trust-keys-changed-title = { $name }’s key may have been stolen or broken
-shell-trust-keys-changed-verified-text = Sending is paused. Talk to { $name } outside Pigeon Swarm, for example on a call you trust, before you trust this chat. Then compare the number again.
-shell-trust-keys-changed-not-verified-text = You can still write, but do not trust this chat until you have talked to { $name } outside Pigeon Swarm.
-shell-trust-hold-bar-text = Sending is paused. Talk to { $name } outside Pigeon Swarm, for example on a call you trust, before you trust this chat.
-shell-trust-compare-row-verify = Verify { $name }
-shell-trust-compare-row-verify-line = Compare a number, once
+shell-trust-keys-changed-title = This person’s key may have been stolen or broken
+shell-trust-keys-changed-verified-text = Sending is paused. Talk to this person outside Pigeon Swarm, for example on a call you trust, before you trust this chat. Then compare the number again.
+shell-trust-keys-changed-not-verified-text = You can still write, but do not trust this chat until you have talked to this person outside Pigeon Swarm.
+shell-trust-hold-bar-text = Sending is paused. Talk to this person outside Pigeon Swarm, for example on a call you trust, before you trust this chat.
+shell-trust-compare-row-verify = Verify this person
+shell-trust-compare-row-verify-line = Compare a number
 shell-trust-compare-row-safety-number = Safety number
 shell-trust-compare-row-compared-line = You compared it
 shell-trust-compare-row-again = Compare the number again
 shell-trust-keys-devices = Keys and devices
-shell-trust-block = Block { $name }
+shell-trust-block = Block this person
 shell-trust-block-line = Stops them writing to you
-shell-trust-delete = Delete { $name }
 shell-trust-delete-line = Removes them from your contacts
-shell-trust-compare-title = Check that this is really { $name }
-shell-trust-compare-intro = { $name } sees a number on their screen. Ask them to read it to you or show it on a call you trust, not in this chat. Type it here. You only do this once.
+shell-trust-compare-title = Compare the number with this person
+shell-trust-compare-intro = Ask this person for the safety number in their app. They can read it to you or show it on a call you trust, not in this chat. Type it here.
 shell-trust-your-screen = Your screen
 shell-trust-where-title = Where do they find it?
-shell-trust-where-text = Chat details → Verify { $name }. The two numbers must be the same.
+shell-trust-where-text = In their chat with you: Chat details, then the row about the number. That chat is there once they have added you or accepted your request. If they do not find it, ask them to add you with your contact card. The two numbers must be the same.
+shell-trust-where-seen-as = They may see you as
 shell-trust-number-field = Number on their screen
 shell-trust-number-help = Twelve groups of five digits. Type them as they show them.
 shell-trust-compare = Compare
 shell-trust-not-now = Not now
 shell-trust-number-loading = Computing the safety number…
-shell-trust-verified-done = You verified { $name }.
-shell-trust-mismatch-title = That is not the number for you and { $name }.
-shell-trust-mismatch-text = Check each group with { $name } and type it again. If it still does not match, do not trust this chat.
-shell-trust-not-a-contact-title = { $name } is not in your contacts.
-shell-trust-not-a-contact-text = Add { $name } first, then compare numbers.
+shell-trust-verified-done = You verified this person.
+shell-trust-mismatch-title = That is not the number for you and this person.
+shell-trust-mismatch-text = Check each group with this person and type it again. If it still does not match, do not trust this chat.
+shell-trust-not-a-contact-title = This person is not in your contacts.
+shell-trust-not-a-contact-text = Add this person first, then compare numbers.
 shell-trust-retry-title = This contact changed while you were checking.
 shell-trust-retry-text = Open it again and try once more.
 shell-trust-not-changed-title = There is nothing to confirm.
-shell-trust-not-changed-text = { $name }’s key has not changed since you last checked.
+shell-trust-not-changed-text = This person’s key has not changed since you last checked.
 shell-trust-number-unclassified-title = The number could not be compared.
 
 ## Deleting a contact
 
-shell-delete-title = Delete { $name }?
-shell-delete-body = This removes { $name } from your contacts on this device, with your chat. To write to them again, you have to add them again. You cannot undo this.
-shell-delete-note-title = { $name } can still write to you
-shell-delete-note-text = Deleting does not stop { $name } from writing to you.
+shell-delete-title = Delete this contact?
+shell-delete-body = This removes the contact from this device, with your chat. This person can still write to you. To write to them again, you have to add them again. You cannot undo this.
 shell-delete-cancel = Cancel
 shell-delete-confirm = Delete contact
 shell-delete-failed-title = The contact was not deleted
@@ -277,11 +277,10 @@ shell-delete-not-a-contact-text = This contact is not in your list on this devic
 shell-alias-set = Set alias
 shell-alias-set-line = Only you see the alias
 shell-alias-remove = Remove alias
-shell-alias-remove-line = Shows { $name } again
-shell-alias-title = Alias for { $name }
+shell-alias-remove-line = Shows the contact without your alias
 shell-alias-field = Alias only you see
-shell-alias-help = Only you see this. { $name }’s own name stays the same for everyone else.
-shell-alias-chosen-line = Their own name: { $name }
+shell-alias-help = Only you see this. It changes nothing for anyone else.
+shell-alias-chosen-line = Name without your alias
 shell-alias-cancel = Cancel
 shell-alias-save = Save
 shell-alias-saving = Saving the alias…

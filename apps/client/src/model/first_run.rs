@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! First run: the state machine of the flow that creates an account, or finds
-//! the one of a recovery seed.
+//! First run: the state machine of the flow that creates an account, or
+//! restores the one of a recovery seed.
 //!
 //! [`FirstRun`] is the whole state. It changes in one place,
 //! [`FirstRun::apply`], which takes an [`Event`] and answers with an
@@ -71,10 +71,10 @@ pub use node::{NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeSite,
 pub use node_copy::NodeCopyEvent;
 pub use notices::{Notices, NoticesEvent};
 pub use protect::{Protect, ProtectEvent, ProtectForm, ProtectNotice, Reveal, RevealField};
-pub use ready::{Ready, ReadyEvent, ReadyPhase};
+pub use ready::{Ready, ReadyEvent, ReadyFor, ReadyPhase};
 pub use restore::{Restore, RestoreEvent, SeedForm};
 pub use seed::{SeedGate, SeedGateEvent, SeedShown, SeedShownEvent};
-pub use session::{FormGeneration, LockNote, SeedHistory, Session, Setup};
+pub use session::{FormGeneration, LockNote, PasswordDoubt, SeedHistory, Session, Setup};
 pub use unlock::{Problem, Unlock, UnlockEvent, UnlockState};
 pub use welcome::{ExistingEvent, StartRefusal, Welcome, WelcomeEvent};
 
@@ -218,6 +218,8 @@ pub enum Effect {
     /// Send the kept first records again, to the node they are signed for at
     /// this address.
     SendAgain(NodeAddress),
+    /// Remove the held account that was never signed from the folder.
+    RemoveUnfinished,
     /// Open the account for the last step.
     OpenSession,
     /// Publish the display name.
@@ -243,6 +245,11 @@ pub enum Effect {
     ReadSeed,
     /// Ask this node for the account of the seed the backend holds.
     FindAccount(NodeAddress, LowerTierChoice),
+    /// Restore the account that was found, or go on with the restore that
+    /// stopped in the folder.
+    Restore,
+    /// Open the restored account for the last step.
+    OpenRestored,
     /// Drop the seed the backend holds for the restore.
     DiscardRestoreSeed,
     /// Copy the ID to the pasteboard. The answer comes back with `op`.

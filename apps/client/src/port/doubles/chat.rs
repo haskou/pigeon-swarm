@@ -41,6 +41,9 @@ use crate::port::chat::{
 };
 use crate::port::devices::{DeviceFingerprintText, DeviceRow, DeviceState, DevicesFault};
 use crate::port::first_run::{AccountNumber, NodeRefusal, ReachedNode, SavedNode};
+use crate::port::paper::{PaperCopy, PaperFault};
+use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::pasted_seed::PastedCopy;
 use crate::port::profile::{
     PictureState, ProfileBio, ProfileEntry, ProfileFault, ProfileName, ProfileView,
 };
@@ -48,6 +51,7 @@ use crate::port::space::{ClearFault, Fullness, KeepFault, KeepNewest, Space, Spa
 use crate::port::username::{
     FullNameText, HeldNow, NameCheck, OwnName, Standing, UsernameFault, UsernameWrite, Written,
 };
+use crate::secret::{ChangeEntry, SecretText};
 use kept::KeptChats;
 
 use super::later::Later;
@@ -68,6 +72,7 @@ pub(crate) fn contact(byte: u8, name: &str) -> ContactLine {
         account: key(byte),
         name: ContactName::chosen(name.to_owned()),
         hex: hex(byte),
+        number: account_number(byte),
         trust: Trust::NotVerified,
         route: Route::PeerCard,
         chosen: None,
@@ -244,7 +249,7 @@ pub(crate) fn found(byte: u8, username: &str) -> Found {
     Found {
         account: key(byte),
         username: ContactName::chosen(username.to_owned()),
-        hex: hex(byte),
+        number: account_number(byte),
     }
 }
 
@@ -252,7 +257,7 @@ pub(crate) fn found(byte: u8, username: &str) -> Found {
 pub(crate) fn card_found(byte: u8) -> CardFound {
     CardFound {
         account: key(byte),
-        hex: hex(byte),
+        number: account_number(byte),
     }
 }
 
@@ -317,6 +322,12 @@ pub(crate) enum Waits {
     /// `lock`: an account that is still closing, until
     /// [`ChatDouble::end_the_lock`].
     Lock,
+    /// `check_paper_copy`: a check that is still running, until
+    /// [`ChatDouble::end_the_check`].
+    Paper,
+    /// `change_password`: a change that is still running, until
+    /// [`ChatDouble::end_the_change`].
+    Change,
 }
 
 /// What a [`ChatDouble`] answers.
@@ -388,7 +399,13 @@ pub(crate) struct ChatScript {
     pub(crate) username: Result<Option<OwnName>, UsernameFault>,
     /// The answer of `write_username`.
     pub(crate) written: Written,
-    /// The answer of `contact_profile`.
+    /// The answer of `check_paper_copy`.
+    pub(crate) paper: Result<PaperCopy, PaperFault>,
+    /// The answer of `pasted_copy`.
+    pub(crate) pasted_copy: PastedCopy,
+    /// The answer of `change_password`.
+    pub(crate) change: Result<PasswordChanged, ChangeFault>,
+    /// The answer of `contact_profile` and `refresh_contact_profile`.
     pub(crate) contact_profile: Result<Option<ProfileView>, ProfileFault>,
     /// The answer of `own_person`.
     pub(crate) person: Option<Me>,
@@ -442,6 +459,9 @@ impl ChatScript {
                 outcome: Ok(()),
                 held: HeldNow::Read(Some(own_name("sam", Findable::ByName))),
             },
+            paper: Ok(PaperCopy::Match),
+            pasted_copy: PastedCopy::Tried,
+            change: Ok(PasswordChanged::Confirmed),
             contact_profile: Ok(None),
             person: Some(me("Sam Rivera", "sam")),
             stored_requests: StoredRequests::None,
@@ -514,6 +534,12 @@ pub(crate) enum ChatCall {
     OwnUsername,
     /// `write_username`, with the change.
     WriteUsername(UsernameWrite),
+    /// `check_paper_copy`. What it was handed is in
+    /// [`ChatDouble::typed_seeds`], so no printed call holds it.
+    CheckPaperCopy,
+    /// `change_password`. What it was handed is in
+    /// [`ChatDouble::typed_passwords`], so no printed call holds it.
+    ChangePassword,
     /// `contact_profile`, with the account.
     ContactProfile(AccountKey),
     /// `own_person`.
@@ -548,12 +574,49 @@ pub(crate) struct ChatDouble {
     kept: Option<KeptChats>,
     /// The answer of a `lock` that waits.
     locked: Later<()>,
+    /// The seeds `check_paper_copy` was handed, in order.
+    typed: RefCell<Vec<SecretText>>,
+    /// The answer of a `check_paper_copy` that waits.
+    checked: Later<Result<PaperCopy, PaperFault>>,
+    /// The passwords `change_password` was handed, in order.
+    entries: RefCell<Vec<ChangeEntry>>,
+    /// The answer of a `change_password` that waits.
+    changed: Later<Result<PasswordChanged, ChangeFault>>,
 }
 
 impl ChatDouble {
     /// The account whose `lock` waits ([`Waits::Lock`]) is closed now.
     pub(crate) fn end_the_lock(&self) {
         self.locked.give(());
+    }
+
+    /// The check that waits ([`Waits::Paper`]) answers `answer` now.
+    pub(crate) fn end_the_check(&self, answer: Result<PaperCopy, PaperFault>) {
+        self.checked.give(answer);
+    }
+
+    /// The planted seeds that arrived at `check_paper_copy`, in order.
+    pub(crate) fn typed_seeds(&self) -> Vec<String> {
+        self.typed
+            .borrow()
+            .iter()
+            .map(SecretText::planted)
+            .collect()
+    }
+
+    /// The change that waits ([`Waits::Change`]) answers `answer` now.
+    pub(crate) fn end_the_change(&self, answer: Result<PasswordChanged, ChangeFault>) {
+        self.changed.give(answer);
+    }
+
+    /// The planted passwords that arrived at `change_password`, in order: the
+    /// current one and the new one of each call.
+    pub(crate) fn typed_passwords(&self) -> Vec<[String; 2]> {
+        self.entries
+            .borrow()
+            .iter()
+            .map(|entry| [entry.current.planted(), entry.new.planted()])
+            .collect()
     }
 
     /// A double that answers from `script`.
@@ -564,6 +627,10 @@ impl ChatDouble {
             record: Rc::new(DropRecord::default()),
             kept: None,
             locked: Later::default(),
+            typed: RefCell::new(Vec::new()),
+            checked: Later::default(),
+            entries: RefCell::new(Vec::new()),
+            changed: Later::default(),
         }
     }
 

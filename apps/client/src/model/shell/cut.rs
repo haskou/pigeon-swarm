@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use super::requests::Chosen;
-use super::{Refusal, SendTicket, Shell, ShellEffect, Step};
+use super::{Main, Refusal, SendTicket, Shell, ShellEffect, Step};
 use crate::port::chat::RowKey;
 use crate::text::cut::cut;
 
@@ -144,6 +144,9 @@ impl Shell {
         self.cuts.quiet();
         if let Some(chat) = self.chat_mut() {
             chat.cuts.quiet();
+        }
+        if let Main::Contact(details) = &mut self.main {
+            details.erased = false;
         }
         // That the numbers of a message request match is said once.
         self.change_chosen(Chosen::quiet);

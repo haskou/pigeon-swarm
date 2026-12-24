@@ -126,11 +126,9 @@ pub mod add {
         SEARCH = "shell-add-search";
         SEARCHING = "shell-add-searching";
         NOT_FOUND = "shell-add-not-found";
-        FINGERPRINT = "shell-add-fingerprint";
-        ADD_NAMED(Named) = "shell-add-add-named";
         NOT_UNIQUE_TITLE = "shell-add-not-unique-title";
-        NOT_UNIQUE(Named) = "shell-add-not-unique";
-        RESULT_LINE(CountedNamed) = "shell-add-result-line";
+        NOT_UNIQUE = "shell-add-not-unique";
+        RESULT_LINE(Counted) = "shell-add-result-line";
         FIND_FORMAT_HELP = "shell-add-find-format-help";
         FIND_SUFFIX_HELP = "shell-add-find-suffix-help";
         FIND_NOT_COMPLETE_TITLE = "shell-add-find-not-complete-title";
@@ -194,9 +192,9 @@ pub mod chat {
         CUT_MORE = "shell-chat-cut-more";
         CUT_SPOKEN_MORE = "shell-chat-cut-spoken-more";
         CUT_SPOKEN_ALL = "shell-chat-cut-spoken-all";
-        PRIVATE(Named) = "shell-chat-private";
+        PRIVATE = "shell-chat-private";
         SEND = "shell-chat-send";
-        PLACEHOLDER(Named) = "shell-chat-placeholder";
+        PLACEHOLDER = "shell-chat-placeholder";
         COMPOSER_OFF = "shell-chat-composer-off";
         COMPARE_NUMBER = "shell-chat-compare-number";
         NOT_SAVED = "shell-chat-not-saved";
@@ -209,29 +207,29 @@ pub mod chat {
         NO_ANSWER_SHORT = "shell-chats-no-answer";
         NOT_KNOWN_SHORT = "shell-chats-not-known";
         NOT_DELIVERED_SHORT = "shell-chats-not-delivered";
-        PARTLY_WAITING(Named) = "shell-chat-partly-waiting";
-        PARTLY_NO_ANSWER(Named) = "shell-chat-partly-no-answer";
-        PARTLY_LOST(Named) = "shell-chat-partly-lost";
-        PARTLY_LOST_MORE(Named) = "shell-chat-partly-lost-more";
-        NO_ANSWER(Named) = "shell-chat-no-answer";
+        PARTLY_WAITING = "shell-chat-partly-waiting";
+        PARTLY_NO_ANSWER = "shell-chat-partly-no-answer";
+        PARTLY_LOST = "shell-chat-partly-lost";
+        PARTLY_LOST_MORE = "shell-chat-partly-lost-more";
+        NO_ANSWER = "shell-chat-no-answer";
         NOT_KNOWN = "shell-chat-not-known";
         NOT_KNOWN_ABOVE = "shell-chat-not-known-above";
         SENT = "shell-chat-sent";
         SENDING = "shell-chat-sending";
-        NOT_DELIVERED(Named) = "shell-chat-not-delivered";
+        NOT_DELIVERED = "shell-chat-not-delivered";
         WHY_EXPIRED = "shell-chat-why-expired";
-        WHY_CONTACT_GONE(Named) = "shell-chat-why-contact-gone";
-        WHY_ACCOUNT_SEALED(Named) = "shell-chat-why-account-sealed";
-        WHY_UNACKNOWLEDGED(Named) = "shell-chat-why-unacknowledged";
+        WHY_CONTACT_GONE = "shell-chat-why-contact-gone";
+        WHY_ACCOUNT_SEALED = "shell-chat-why-account-sealed";
+        WHY_UNACKNOWLEDGED = "shell-chat-why-unacknowledged";
         WHY_HISTORY_GONE = "shell-chat-why-history-gone";
         DAMAGED_TITLE = "shell-chat-damaged-title";
         DAMAGED_TEXT = "shell-chat-damaged-text";
         HISTORY_UNREADABLE_TITLE = "shell-chat-history-unreadable-title";
         HISTORY_UNREADABLE_TEXT = "shell-chat-history-unreadable-text";
-        HELD_NOTE_TITLE(Named) = "shell-chat-held-note-title";
-        HELD_NOTE_TEXT(Named) = "shell-chat-held-note-text";
+        HELD_NOTE_TITLE = "shell-chat-held-note-title";
+        HELD_NOTE_TEXT = "shell-chat-held-note-text";
         HELD_PRIVATE = "shell-chat-held-private";
-        HELD_EMPTY(Named) = "shell-chat-held-empty";
+        HELD_EMPTY = "shell-chat-held-empty";
         SEND_NOT_SENT_TITLE = "shell-chat-send-not-sent-title";
         SEND_NOT_SENT_TEXT = "shell-chat-send-not-sent-text";
         SEND_NOT_SAVED_TITLE = "shell-chat-send-not-saved-title";
@@ -259,54 +257,63 @@ pub mod chat {
     }
 }
 
+/// The name of another person in a dialog, beside the account number.
+pub mod name {
+    use crate::text::key::group;
+
+    group! {
+        SHOWN_AS = "shell-name-shown-as";
+        ASK = "shell-name-ask";
+    }
+}
+
 /// The trust in a contact: the card of a contact just added, the details and
 /// the comparison of the number.
 pub mod trust {
     use crate::text::key::group;
 
     group! {
-        NUMBER_WITH(Named) = "shell-trust-number-with";
-        SAME_NUMBER(Named) = "shell-trust-same-number";
-        TYPE_NUMBER(Named) = "shell-trust-type-number";
+        NUMBER_WITH = "shell-trust-number-with";
+        SAME_NUMBER = "shell-trust-same-number";
         SEND_MESSAGE = "shell-trust-send-message";
         CHIP_VERIFIED = "shell-trust-chip-verified";
         CHIP_NOT_VERIFIED = "shell-trust-chip-not-verified";
         CHIP_KEYS_CHANGED = "shell-trust-chip-keys-changed";
         VERDICT_VERIFIED = "shell-trust-verdict-verified";
         VERDICT_NOT_VERIFIED = "shell-trust-verdict-not-verified";
-        KEYS_CHANGED_TITLE(Named) = "shell-trust-keys-changed-title";
-        KEYS_CHANGED_VERIFIED_TEXT(Named) = "shell-trust-keys-changed-verified-text";
-        KEYS_CHANGED_NOT_VERIFIED_TEXT(Named) = "shell-trust-keys-changed-not-verified-text";
-        HOLD_BAR_TEXT(Named) = "shell-trust-hold-bar-text";
-        COMPARE_ROW_VERIFY(Named) = "shell-trust-compare-row-verify";
+        KEYS_CHANGED_TITLE = "shell-trust-keys-changed-title";
+        KEYS_CHANGED_VERIFIED_TEXT = "shell-trust-keys-changed-verified-text";
+        KEYS_CHANGED_NOT_VERIFIED_TEXT = "shell-trust-keys-changed-not-verified-text";
+        HOLD_BAR_TEXT = "shell-trust-hold-bar-text";
+        COMPARE_ROW_VERIFY = "shell-trust-compare-row-verify";
         COMPARE_ROW_VERIFY_LINE = "shell-trust-compare-row-verify-line";
         COMPARE_ROW_SAFETY_NUMBER = "shell-trust-compare-row-safety-number";
         COMPARE_ROW_COMPARED_LINE = "shell-trust-compare-row-compared-line";
         COMPARE_ROW_AGAIN = "shell-trust-compare-row-again";
         KEYS_DEVICES = "shell-trust-keys-devices";
-        BLOCK(Named) = "shell-trust-block";
+        BLOCK = "shell-trust-block";
         BLOCK_LINE = "shell-trust-block-line";
-        DELETE(Named) = "shell-trust-delete";
         DELETE_LINE = "shell-trust-delete-line";
-        COMPARE_TITLE(Named) = "shell-trust-compare-title";
-        COMPARE_INTRO(Named) = "shell-trust-compare-intro";
+        COMPARE_TITLE = "shell-trust-compare-title";
+        COMPARE_INTRO = "shell-trust-compare-intro";
         YOUR_SCREEN = "shell-trust-your-screen";
         WHERE_TITLE = "shell-trust-where-title";
-        WHERE_TEXT(Named) = "shell-trust-where-text";
+        WHERE_TEXT = "shell-trust-where-text";
+        WHERE_SEEN_AS = "shell-trust-where-seen-as";
         NUMBER_FIELD = "shell-trust-number-field";
         NUMBER_HELP = "shell-trust-number-help";
         COMPARE = "shell-trust-compare";
         NOT_NOW = "shell-trust-not-now";
         NUMBER_LOADING = "shell-trust-number-loading";
-        VERIFIED_DONE(Named) = "shell-trust-verified-done";
-        MISMATCH_TITLE(Named) = "shell-trust-mismatch-title";
-        MISMATCH_TEXT(Named) = "shell-trust-mismatch-text";
-        NOT_A_CONTACT_TITLE(Named) = "shell-trust-not-a-contact-title";
-        NOT_A_CONTACT_TEXT(Named) = "shell-trust-not-a-contact-text";
+        VERIFIED_DONE = "shell-trust-verified-done";
+        MISMATCH_TITLE = "shell-trust-mismatch-title";
+        MISMATCH_TEXT = "shell-trust-mismatch-text";
+        NOT_A_CONTACT_TITLE = "shell-trust-not-a-contact-title";
+        NOT_A_CONTACT_TEXT = "shell-trust-not-a-contact-text";
         RETRY_TITLE = "shell-trust-retry-title";
         RETRY_TEXT = "shell-trust-retry-text";
         NOT_CHANGED_TITLE = "shell-trust-not-changed-title";
-        NOT_CHANGED_TEXT(Named) = "shell-trust-not-changed-text";
+        NOT_CHANGED_TEXT = "shell-trust-not-changed-text";
         NUMBER_UNCLASSIFIED_TITLE = "shell-trust-number-unclassified-title";
     }
 }
@@ -316,10 +323,8 @@ pub mod delete {
     use crate::text::key::group;
 
     group! {
-        TITLE(Named) = "shell-delete-title";
-        BODY(Named) = "shell-delete-body";
-        NOTE_TITLE(Named) = "shell-delete-note-title";
-        NOTE_TEXT(Named) = "shell-delete-note-text";
+        TITLE = "shell-delete-title";
+        BODY = "shell-delete-body";
         CANCEL = "shell-delete-cancel";
         CONFIRM = "shell-delete-confirm";
         FAILED_TITLE = "shell-delete-failed-title";
@@ -336,11 +341,10 @@ pub mod alias {
         SET = "shell-alias-set";
         SET_LINE = "shell-alias-set-line";
         REMOVE = "shell-alias-remove";
-        REMOVE_LINE(Named) = "shell-alias-remove-line";
-        TITLE(Named) = "shell-alias-title";
+        REMOVE_LINE = "shell-alias-remove-line";
         FIELD = "shell-alias-field";
-        HELP(Named) = "shell-alias-help";
-        CHOSEN_LINE(Named) = "shell-alias-chosen-line";
+        HELP = "shell-alias-help";
+        CHOSEN_LINE = "shell-alias-chosen-line";
         CANCEL = "shell-alias-cancel";
         SAVE = "shell-alias-save";
         SAVING = "shell-alias-saving";
@@ -494,6 +498,7 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     not_built::ALL,
     add::ALL,
     chat::ALL,
+    name::ALL,
     trust::ALL,
     delete::ALL,
     alias::ALL,

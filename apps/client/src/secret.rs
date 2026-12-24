@@ -2,9 +2,10 @@
 //! The text of a secret the person typed, and the checks that read it.
 //!
 //! A secret here is a password, the seed group the person retypes or the whole
-//! recovery seed of a restore. Its text comes out of the submit event of its
-//! form once, goes into a [`SecretText`] at once and from there to the account
-//! backend. Nothing else holds it: no model type, no signal, no prop.
+//! recovery seed of a restore or of the check of the paper copy. Its text comes
+//! out of the submit event of its form once, goes into a [`SecretText`] at once
+//! and from there to the account backend. Nothing else holds it: no model type,
+//! no signal, no prop.
 //!
 //! [`SecretText`] implements no `Debug`, `Display`, `Clone`, `PartialEq` and no
 //! `Default`, on purpose: a type that has it as a field cannot derive them, so
@@ -67,7 +68,8 @@ impl SecretText {
     }
 }
 
-/// The two password fields of the protect step, as submitted.
+/// The two fields of a new password, as submitted: those of the protect step and
+/// of the change of the password.
 pub struct PasswordEntry {
     /// The password.
     password: SecretText,
@@ -80,6 +82,23 @@ impl PasswordEntry {
     #[must_use]
     pub const fn new(password: SecretText, repeat: SecretText) -> Self {
         Self { password, repeat }
+    }
+}
+
+/// The two passwords of a change of the password, on their way to the backend.
+/// The repeated copy of the new one was compared and dropped before.
+pub struct ChangeEntry {
+    /// The password that opens the account now.
+    pub(crate) current: SecretText,
+    /// The password that is to open it.
+    pub(crate) new: SecretText,
+}
+
+impl ChangeEntry {
+    /// The change from the password `current` to `new`.
+    #[must_use]
+    pub fn new(current: SecretText, new: SecretText) -> Self {
+        Self { current, new }
     }
 }
 

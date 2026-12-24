@@ -5,27 +5,29 @@
 //! - The notice says that nothing was sent and the text is still in the box,
 //!   and gives the two ways out as buttons: delete the history of a chat, or
 //!   choose how many messages to keep.
-//! - Nothing is deleted before "Delete history", and the confirmation names
-//!   the chat. The backdrop and the cross cancel.
+//! - Nothing is deleted before "Delete history", and the confirmation says whose
+//!   chat it is in a box of its own, with the account number. The backdrop and
+//!   the cross cancel.
 //! - A failed deletion stays on the confirmation with its reason, and the same
-//!   button tries again.
+//!   button tries again. While it runs, the confirmation says so in words.
 
 use dioxus::prelude::*;
 
 use super::handlers::{ShellControl, erase_chat_form};
-use super::parts::LockWhile;
+use super::parts::{ContactWho, LockWhile, NameLines, WHO_ID, beside_number};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog, Opener};
+use crate::components::doing::{Doing, Work};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
-use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
+use crate::model::shell::strings::NAMES_NOTE;
 use crate::model::shell::strings::history::{clear_fault, full_notice};
-use crate::model::shell::{Erase, Full};
-use crate::port::chat::ContactLine;
+use crate::model::shell::{Erase, Full, Subject};
+use crate::port::chat::{ContactLine, Trust};
 use crate::port::space::ClearFault;
 use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
@@ -83,9 +85,9 @@ pub fn EraseModal(erase: Erase, rows: Vec<ContactLine>) -> Element {
         Erase::Asking { with, fault } => (with, fault, false),
         Erase::Deleting { with, .. } => (with, None, true),
     };
-    let row = rows.into_iter().find(|row| row.account == with);
+    let row = rows.into_iter().find(|row| row.account == with.account);
     rsx! {
-        Ask { row, fault, busy }
+        Ask { with, trust: row.map(|row| row.trust), fault, busy }
     }
 }
 
@@ -125,7 +127,7 @@ fn Choose(rows: Vec<ContactLine>) -> Element {
                             desk.press(ShellControl::EraseChat(row.account));
                         },
                         button { r#type: "submit", class: "found-row",
-                            Who { row: row.clone(), size: AvatarSize::Px40 }
+                            ChatName { row: row.clone() }
                             Icon { name: IconName::Chevron, size: IconSize::Px17 }
                         }
                     }
@@ -136,28 +138,25 @@ fn Choose(rows: Vec<ContactLine>) -> Element {
     }
 }
 
-/// The avatar and the name of a chat.
+/// The avatar, the name and the account number of a chat of the list.
 #[component]
-fn Who(row: ContactLine, size: AvatarSize) -> Element {
+fn ChatName(row: ContactLine) -> Element {
     let name = UserText::new(row.name.text().to_owned());
     rsx! {
         Avatar {
             initial: initial_of(&name),
-            size,
+            size: AvatarSize::Px40,
             colour: UserColour::of(row.account.bytes()),
         }
-        span { class: "found-words",
-            span { class: "found-name",
-                Untrusted { text: name }
-            }
-        }
+        NameLines { name: beside_number(&row.name), number: row.number }
     }
 }
 
-/// "Delete the history of this chat?", naming the chat; `fault` says why the
-/// last try failed.
+/// "Delete the history of this chat?", about the chat `with`, as it was shown
+/// when the question opened; `trust` is the trust in its keys now, and `fault`
+/// says why the last try failed.
 #[component]
-fn Ask(row: Option<ContactLine>, fault: Option<ClearFault>, busy: bool) -> Element {
+fn Ask(with: Subject, trust: Option<Trust>, fault: Option<ClearFault>, busy: bool) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     rsx! {
@@ -167,6 +166,7 @@ fn Ask(row: Option<ContactLine>, fault: Option<ClearFault>, busy: bool) -> Eleme
             dismiss: cancel_form(),
             on_escape: move |()| desk.press(ShellControl::EraseCancel),
             step: u8::from(busy),
+            about: WHO_ID,
             actions: rsx! {
                 LockWhile { waiting: busy }
                 ActionButton {
@@ -183,15 +183,13 @@ fn Ask(row: Option<ContactLine>, fault: Option<ClearFault>, busy: bool) -> Eleme
                 }
             },
             p { "{words.plain(erase::BODY)}" }
-            if let Some(row) = row {
-                div { class: "erase-who",
-                    Who { row, size: AvatarSize::Px40 }
-                }
-            }
             p { class: "erase-note", "{words.plain(erase::NOTE)}" }
+            ContactWho { subject: with, trust }
+            NoticeBox { notice: NAMES_NOTE }
             if let Some(fault) = fault {
                 NoticeBox { notice: clear_fault(fault) }
             }
+            Doing { now: busy.then_some(Work::DeletingHistory) }
         }
         Fixed { control: ShellControl::EraseCancel }
         Fixed { control: ShellControl::EraseConfirm }

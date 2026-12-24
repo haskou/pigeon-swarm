@@ -6,10 +6,10 @@
 //! This port is apart from the one that copies a public value
 //! ([`super::public_copy`]): who holds one cannot reach the other.
 //!
-//! The restore of an account calls this port, right after its seed is accepted
-//! and before any node is asked, on a system where it is there at all.
-//! [`PastedCopy`] is the one value that says so, for the call and for the words
-//! of the screen.
+//! Two callers use this port, on a system where it is there at all: the restore
+//! of an account, right after its seed is accepted and before any node is asked,
+//! and the check of the paper copy, after a match. [`PastedCopy`] is the one
+//! value that says so, for the call and for the words of the screen.
 
 use crate::secret::SecretText;
 

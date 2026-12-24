@@ -11,7 +11,7 @@ use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 use super::variants::{
     DELIVERY_STATES, HISTORY_FAULTS, NOT_DELIVERED_REASONS, SEND_FAULTS, TRUSTS,
 };
-use super::{Run, drawn, open_with, said_clock, said_day, say, sheet};
+use super::{Run, open_with, said_clock, said_day, say, sheet};
 use crate::components::icon::IconName;
 use crate::model::shell::strings::chat as chat_strings;
 use crate::model::shell::strings::trust as trust_strings;
@@ -35,7 +35,7 @@ use crate::screens::shell::conversation::{offset_after, shown_of};
 use crate::screens::shell::handlers::{FieldForm, ShellControl, retry_form, retry_pending_form};
 use crate::test_probes::{
     DIRECTION_CONTROLS, OTHER_LIVE_PARTS, assert_name_shows_text, assert_only_user_colours,
-    assert_slot_shows_text, assert_takes_nothing_from_outside, classes_of, has_rule_for,
+    assert_slot_shows_text, assert_takes_nothing_from_outside, classes_of, escaped, has_rule_for,
     marked_parts, rule_body,
 };
 use crate::text::Language;
@@ -401,9 +401,9 @@ fn chat_details_opens_the_details_of_the_contact_and_reads_only_its_profile() {
 }
 
 #[test]
-fn the_head_shows_a_chip_only_for_a_verdict_the_library_stores() {
+fn the_head_shows_the_chip_of_the_trust_that_the_library_stores() {
     let html = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
-    assert!(!html.contains("class=\"chip"), "{html}");
+    assert!(html.contains("</svg>Not verified</span>"), "{html}");
     let html = Run::at(chatting(ada(Trust::Verified), read(Vec::new()))).html();
     assert!(
         html.contains("<span class=\"chip ok\">Verified</span>"),
@@ -425,7 +425,7 @@ fn the_head_shows_a_chip_only_for_a_verdict_the_library_stores() {
 fn an_empty_conversation_says_who_can_read_it() {
     let html = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
     assert!(
-        html.contains("Only you and <bdi>Ada</bdi> can read what happens here."),
+        html.contains("Only you and whoever holds this account can read what happens here."),
         "{html}"
     );
     let loading = Run::at(chatting(ada(Trust::NotVerified), Conversation::new(key(1)))).html();
@@ -496,7 +496,7 @@ fn each_name_over_a_message_and_each_avatar_take_the_colour_of_the_account() {
     );
     // The name in the head keeps the colour of the style sheet, as drawn.
     assert!(
-        html.contains("<h2 class=\"chat-name\"><bdi>Ada</bdi></h2>"),
+        html.contains("<h2 id=\"chat-name\" class=\"chat-name\"><bdi>Ada</bdi></h2>"),
         "{html}"
     );
 }
@@ -560,7 +560,7 @@ fn the_delivery_line_shows_waiting_not_delivered_and_sent_with_its_marker() {
     let html = run.html();
     assert!(html.contains(&say(chat::WAITING)), "{html}");
     assert!(
-        html.contains("Not delivered. <bdi>Ada</bdi> may not have it."),
+        html.contains("Not delivered. This person may not have it."),
         "{html}"
     );
     assert!(run.page.shows_id(&retry_form(at(1))), "{html}");
@@ -688,13 +688,13 @@ fn a_message_partly_lost_warns_and_offers_no_button() {
     let more = chat_strings::delivery_words(lost, true)
         .more
         .expect("a warning");
-    assert!(html.contains(&drawn(more, "Ada")), "{html}");
+    assert!(html.contains(&escaped(&say(more))), "{html}");
     assert!(html.contains("class=\"delivery warn\""), "{html}");
     assert!(rule(".delivery.warn").contains("var(--orange)"));
     assert!(!run.page.shows_id(&retry_form(at(0))), "{html}");
     // The warning stays while sending is paused: this device may send later.
     let paused = Run::at(own_messages(ada(Trust::KeysChangedVerified), &[lost])).html();
-    assert!(paused.contains(&drawn(more, "Ada")), "{paused}");
+    assert!(paused.contains(&escaped(&say(more))), "{paused}");
     // The control: a message no device is known to have offers it.
     let none = Delivery::NotDelivered(None);
     let run = Run::at(own_messages(ada(Trust::NotVerified), &[none]));
@@ -749,10 +749,7 @@ fn try_again_is_offered_while_a_send_runs_and_not_when_sending_is_shut() {
 fn the_composer_hands_the_typed_text_to_the_port_and_takes_the_next() {
     let mut run = Run::at(talking());
     let html = run.html();
-    assert!(
-        html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
-        "{html}"
-    );
+    assert!(html.contains("placeholder=\"Write a message\""), "{html}");
     assert!(html.contains("autocomplete=\"off\""), "{html}");
     assert!(type_and_send(&mut run, "hola"));
     assert_eq!(
@@ -843,7 +840,7 @@ fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
     let mut run = Run::at(shell);
     let html = run.html();
     let notice = trust_strings::keys_changed(Trust::KeysChangedVerified).expect("a notice");
-    assert!(html.contains(&drawn(notice.title, "Ada")), "{html}");
+    assert!(html.contains(&escaped(&say(notice.title))), "{html}");
     assert!(html.contains(&say(chat::COMPARE_NUMBER)), "{html}");
     assert!(
         !run.page.shows_id(FieldForm::Message(key(1)).form()),
@@ -871,21 +868,18 @@ fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
         run.page.shows_id(FieldForm::Message(key(1)).form()),
         "{html}"
     );
-    assert!(
-        html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
-        "{html}"
-    );
+    assert!(html.contains("placeholder=\"Write a message\""), "{html}");
     assert!(
         !html.contains(&say(chat::COMPOSER_OFF)),
         "the composer is the open one: {html}"
     );
     assert!(
-        html.contains("<bdi>Ada</bdi> has not written back yet"),
+        html.contains("This person has not written back yet"),
         "{html}"
     );
     assert!(
         html.contains(
-            "Your messages go to <bdi>Ada</bdi> as a request. They can accept or ignore it. You are not told if they ignore it."
+            "Your messages go to this person as a request. They can accept or ignore it. You are not told if they ignore it."
         ),
         "{html}"
     );
@@ -897,22 +891,64 @@ fn a_contact_held_by_username_has_the_composer_and_the_note_of_the_request() {
 }
 
 #[test]
+fn nothing_says_who_can_read_a_chat_whose_keys_are_marked_as_changed() {
+    let sent_to_changed_keys = || {
+        let mut chat = read(Vec::new());
+        chat.warned = true;
+        chat
+    };
+    let held = |trust| ContactLine {
+        trust,
+        ..held_only(1, "Ada")
+    };
+    for (row, chat) in [
+        (ada(Trust::KeysChangedVerified), read(Vec::new())),
+        (ada(Trust::KeysChangedNotVerified), read(Vec::new())),
+        (held(Trust::KeysChangedNotVerified), read(Vec::new())),
+        (ada(Trust::NotVerified), sent_to_changed_keys()),
+    ] {
+        let html = Run::at(chatting(row, chat)).html();
+        assert!(html.contains("class=\"intro-name\""), "{html}");
+        assert!(!html.contains("can read what happens here"), "{html}");
+    }
+    // The control: keys that are not marked have the line, held or not.
+    for row in [ada(Trust::NotVerified), held(Trust::NotVerified)] {
+        let html = Run::at(chatting(row, read(Vec::new()))).html();
+        assert!(html.contains("can read what happens here"), "{html}");
+    }
+}
+
+#[test]
+fn the_field_of_a_message_is_described_by_the_name_in_the_head() {
+    let html = Run::at(talking()).html();
+    let field = tag_with_class(&html, "composer-input");
+    assert!(field.contains("aria-describedby=\"chat-name\""), "{field}");
+    assert!(!field.contains("Ada"), "{field}");
+    assert_eq!(html.matches("id=\"chat-name\"").count(), 1, "{html}");
+}
+
+#[test]
 fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() {
     let html = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
     assert!(html.contains(&say(chat::HELD_PRIVATE)), "{html}");
-    assert!(!html.contains("Only you and <bdi>Ada</bdi>"), "{html}");
+    assert!(
+        !html.contains("Only you and whoever holds this account"),
+        "{html}"
+    );
     let empty = html
         .find("class=\"intro-empty\"")
         .expect("the request line");
     let line = &html[empty..];
-    assert!(line.contains("Say hello. "), "{html}");
     assert!(
-        line.contains("<bdi>Ada</bdi> gets your first message as a request."),
+        line.contains("Say hello. Your first message goes as a request."),
         "{html}"
     );
     // A contact with its card keeps the usual line and no request line.
     let usual = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
-    assert!(usual.contains("Only you and <bdi>Ada</bdi>"), "{usual}");
+    assert!(
+        usual.contains("Only you and whoever holds this account"),
+        "{usual}"
+    );
     assert!(!usual.contains(&say(chat::HELD_PRIVATE)), "{usual}");
     assert!(!usual.contains("intro-empty"), "{usual}");
     assert!(!usual.contains("as a request"), "{usual}");
@@ -923,8 +959,9 @@ fn the_head_of_a_contact_held_by_username_says_not_verified() {
     let html = Run::at(chatting(held_only(1, "Ada"), read(Vec::new()))).html();
     assert!(html.contains("class=\"chip warn\""), "{html}");
     assert!(html.contains("Not verified"), "{html}");
+    // A contact added by card says the same.
     let usual = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
-    assert!(!usual.contains("Not verified"), "{usual}");
+    assert!(usual.contains("Not verified"), "{usual}");
 }
 
 #[test]
@@ -955,17 +992,14 @@ fn the_note_of_a_held_contact_stays_beside_a_sent_line_and_goes_with_its_first_m
     let html = Run::at(unsaved).html();
     assert!(!html.contains("has not written back yet"), "{html}");
     // The composer is the same one.
-    assert!(
-        html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
-        "{html}"
-    );
+    assert!(html.contains("placeholder=\"Write a message\""), "{html}");
 }
 
 #[test]
 fn a_request_nobody_answered_says_so_and_never_that_it_was_sent() {
     let html = Run::at(own_messages(held_only(1, "Ada"), &[Delivery::NoAnswer])).html();
     let words = chat_strings::delivery_words(Delivery::NoAnswer, true).line;
-    assert!(html.contains(&drawn(words, "Ada")), "{html}");
+    assert!(html.contains(&escaped(&say(words))), "{html}");
     assert!(!html.contains(">Sent<"), "{html}");
     assert!(html.contains("has not written back yet"), "{html}");
 }
@@ -1027,7 +1061,7 @@ fn keys_that_changed_on_a_contact_not_verified_warn_over_the_composer() {
     ));
     let notice = trust_strings::keys_changed(Trust::KeysChangedNotVerified).expect("a notice");
     assert!(
-        run.html().contains(&drawn(notice.title, "Ada")),
+        run.html().contains(&escaped(&say(notice.title))),
         "{}",
         run.html()
     );
@@ -1203,7 +1237,7 @@ fn a_message_not_saved_shows_a_payload_as_text() {
 }
 
 #[test]
-fn the_name_in_the_head_the_placeholder_and_the_empty_line_shows_a_payload_as_text() {
+fn the_name_in_the_head_and_the_first_card_shows_a_payload_as_text() {
     assert_name_shows_text(|text| {
         Run::at(named(text, Trust::NotVerified, read(Vec::new()))).html()
     });
@@ -1215,10 +1249,6 @@ fn a_direction_control_in_the_name_of_a_contact_never_reaches_the_conversation()
     for control in DIRECTION_CONTROLS {
         let name = format!("{control}Ada{control}");
         let html = Run::at(named(&name, Trust::NotVerified, read(Vec::new()))).html();
-        assert!(
-            html.contains("placeholder=\"Message \u{2068}Ada\u{2069}\""),
-            "{control:?}: {html}"
-        );
         assert!(html.contains("<bdi>Ada</bdi>"), "{control:?}: {html}");
         // The page holds exactly the controls it writes itself, as it does
         // for a plain name.
@@ -1231,7 +1261,7 @@ fn a_direction_control_in_the_name_of_a_contact_never_reaches_the_conversation()
 }
 
 #[test]
-fn the_name_in_a_failed_delivery_shows_a_payload_as_text() {
+fn the_name_beside_a_failed_delivery_shows_a_payload_as_text() {
     assert_name_shows_text(|text| {
         let mut shell = three_sends();
         shell.contacts.rows = vec![ContactLine {
@@ -1243,14 +1273,14 @@ fn the_name_in_a_failed_delivery_shows_a_payload_as_text() {
 }
 
 #[test]
-fn the_name_in_the_hold_bar_shows_a_payload_as_text() {
+fn the_name_beside_the_hold_bar_shows_a_payload_as_text() {
     assert_name_shows_text(|text| {
         Run::at(named(text, Trust::KeysChangedVerified, read(Vec::new()))).html()
     });
 }
 
 #[test]
-fn the_name_in_the_note_of_a_contact_held_by_username_shows_a_payload_as_text() {
+fn the_name_beside_the_note_of_a_contact_held_by_username_shows_a_payload_as_text() {
     assert_name_shows_text(|text| {
         let row = ContactLine {
             name: ContactName::chosen(text.to_owned()),
@@ -1380,14 +1410,14 @@ fn the_hold_bar_says_the_words_of_the_design_in_one_row() {
     assert!(
         html.contains(&format!(
             "<p class=\"hold-text\">{}</p>",
-            drawn(trust_strings::HOLD_BAR.text, "Ada")
+            escaped(&say(trust_strings::HOLD_BAR.text))
         )),
         "{html}"
     );
     assert!(!html.contains("Then compare the number again."), "{html}");
     assert!(
         html.contains(
-            "<p class=\"hold-title\"><bdi>Ada</bdi>’s key may have been stolen or broken</p>"
+            "<p class=\"hold-title\">This person’s key may have been stolen or broken</p>"
         ),
         "{html}"
     );

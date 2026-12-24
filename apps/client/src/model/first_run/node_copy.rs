@@ -80,6 +80,9 @@ const fn retry_form(state: &Finishing) -> Option<&NodeForm> {
         | Finishing::OpeningSent
         | Finishing::Unsendable { .. }
         | Finishing::NeverSigned
+        | Finishing::AskingToRemove { .. }
+        | Finishing::Removing
+        | Finishing::NotAllRemoved(_)
         | Finishing::OpenFailed(_) => None,
     }
 }

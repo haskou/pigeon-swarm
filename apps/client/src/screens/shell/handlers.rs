@@ -5,8 +5,10 @@
 //! so a press carries nothing and the handler reads no form data. The forms
 //! with a field ([`FieldForm`]) are read once, by name, through `values()`. A
 //! control of a part that is not built yet does nothing: its marker says that
-//! it is not built. The contact a row stands for is held here, in the control,
-//! never in the page.
+//! it is not built. The two forms with a secret field are read with
+//! [`take_seed`] and [`take_change`], as the first run reads its own, and their
+//! texts go on beside the effect ([`Asked`]). The contact a row stands for is held here, in the
+//! control, never in the page.
 
 use dioxus::prelude::FormData;
 
@@ -15,8 +17,8 @@ use super::profile::BIO;
 use crate::components::checkbox::TICKED;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
-    Choice, EndPlace, MessageKey, Outcome, Page, SendTicket, Shell, ShellEffect, ShellEvent,
-    UserEvent, Way, WayOn,
+    Choice, EndPlace, MessageKey, Outcome, Page, PasswordField, SendTicket, Shell, ShellEffect,
+    ShellEvent, UserEvent, Way, WayOn,
 };
 use crate::port::chat::{
     AccountKey, Findable, HistoryPosition, LocalNameText, MessageText, PastedCard, RowKey,
@@ -27,7 +29,11 @@ use crate::port::language::LanguageStore;
 use crate::port::profile::{BioText, ProfileEntry};
 use crate::port::username::TypedName;
 pub use crate::screens::first_run::forms::FINDABLE;
-use crate::screens::first_run::forms::{DISPLAY_NAME, USERNAME};
+use crate::screens::first_run::forms::{
+    CURRENT_PASSWORD, DISPLAY_NAME, RECOVERY_SEED, USERNAME, take_change, take_seed,
+};
+use crate::secret::{self, ChangeEntry};
+use crate::shell_secret::{Asked, ShellCarried};
 use crate::text::Language;
 
 /// A control of the shell.
@@ -144,6 +150,8 @@ pub enum ShellControl {
     PageAccount,
     /// "Devices" in the menu of the settings.
     PageDevices,
+    /// "Security and recovery" in the menu of the settings.
+    PageSecurity,
     /// "Privacy" in the menu of the settings.
     PagePrivacy,
     /// "Language" in the menu of the settings.
@@ -172,6 +180,29 @@ pub enum ShellControl {
     LinkDevice,
     /// "Remove" on the row of a device that is not this one.
     RemoveDevice,
+    /// "Manage devices" on the Security and recovery page.
+    SecurityDevices,
+    /// "Check my paper copy" on the Security and recovery page.
+    PaperOpen,
+    /// "Back" on the form of the paper copy, and "Done" after a match.
+    PaperBack,
+    /// Show or Hide on the field of the paper copy. Heard through `toggle`, not
+    /// a form.
+    PaperReveal,
+    /// "Change password" on the Security and recovery page.
+    PasswordOpen,
+    /// "Back" on the form that changes the password, and while the change runs.
+    PasswordBack,
+    /// "Done" after a change of the password, and on the notice of one that is
+    /// not confirmed.
+    PasswordDone,
+    /// Show or Hide on this field of the form that changes the password. Heard
+    /// through `toggle`, not a form.
+    PasswordReveal(PasswordField),
+    /// "I think my account was compromised", in a form that sends nothing.
+    CompromisedOpen,
+    /// "Back" on the page for an account that may be compromised.
+    CompromisedBack,
     /// "Edit profile" on the Account page.
     ProfileEdit,
     /// "Cancel" on the form that edits the profile.
@@ -212,7 +243,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 80] = [
+    pub const FIXED: [Self; 89] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -259,6 +290,7 @@ impl ShellControl {
         Self::KeepCancel,
         Self::PageAccount,
         Self::PageDevices,
+        Self::PageSecurity,
         Self::PagePrivacy,
         Self::PageLanguage,
         Self::PageNodes,
@@ -276,6 +308,14 @@ impl ShellControl {
         Self::DevicesRetry,
         Self::LinkDevice,
         Self::RemoveDevice,
+        Self::SecurityDevices,
+        Self::PaperOpen,
+        Self::PaperBack,
+        Self::PasswordOpen,
+        Self::PasswordBack,
+        Self::PasswordDone,
+        Self::CompromisedOpen,
+        Self::CompromisedBack,
         Self::ProfileEdit,
         Self::ProfileCancel,
         Self::ProfileRetry,
@@ -296,7 +336,8 @@ impl ShellControl {
     ];
 
     /// The id of the form of the control; a row has a form of its own,
-    /// numbered by its place in its list, and the copy has no form.
+    /// numbered by its place in its list, and the copy and the Show of a secret
+    /// field have no form.
     #[must_use]
     pub const fn form(self) -> Option<&'static str> {
         match self {
@@ -346,6 +387,7 @@ impl ShellControl {
             Self::KeepCancel => Some("shell-keep-cancel"),
             Self::PageAccount => Some("shell-page-account"),
             Self::PageDevices => Some("shell-page-devices"),
+            Self::PageSecurity => Some("shell-page-security"),
             Self::PagePrivacy => Some("shell-page-privacy"),
             Self::PageLanguage => Some("shell-page-language"),
             Self::PageNodes => Some("shell-page-nodes"),
@@ -355,14 +397,18 @@ impl ShellControl {
             Self::NodeUse => Some("shell-node-use"),
             Self::NodeNew => Some("shell-node-new"),
             Self::NodeKeep => Some("shell-node-keep"),
-            Self::NodeIdCopy(NodeBox::Reached) => Some("shell-node-copy-reached"),
-            Self::NodeIdCopy(NodeBox::Saved) => Some("shell-node-copy-saved"),
-            Self::NodeIdCopy(NodeBox::Answered) => Some("shell-node-copy-answered"),
-            Self::NodeIdCopy(NodeBox::QuestionSaved) => Some("shell-node-copy-question-saved"),
-            Self::NodeIdCopy(NodeBox::QuestionNew) => Some("shell-node-copy-question-new"),
+            Self::NodeIdCopy(node_box) => Some(node_copy_form(node_box)),
             Self::DevicesRetry => Some("shell-devices-retry"),
             Self::LinkDevice => Some("shell-devices-link"),
             Self::RemoveDevice => Some("shell-devices-remove"),
+            Self::SecurityDevices => Some("shell-security-devices"),
+            Self::PaperOpen => Some("shell-paper-open"),
+            Self::PaperBack => Some("shell-paper-back"),
+            Self::PasswordOpen => Some("shell-password-open"),
+            Self::PasswordBack => Some("shell-password-back"),
+            Self::PasswordDone => Some("shell-password-done"),
+            Self::CompromisedOpen => Some("shell-compromised-open"),
+            Self::CompromisedBack => Some("shell-compromised-back"),
             Self::ProfileEdit => Some("shell-profile-edit"),
             Self::ProfileCancel => Some("shell-profile-cancel"),
             Self::ProfileRetry => Some("shell-profile-retry"),
@@ -384,11 +430,24 @@ impl ShellControl {
             | Self::OpenRequest(_)
             | Self::Pick(_)
             | Self::CardCopied
+            | Self::PaperReveal
+            | Self::PasswordReveal(_)
             | Self::MoreText(_)
             | Self::Retry(_)
             | Self::RetryPending(_)
             | Self::EraseChat(_) => None,
         }
+    }
+}
+
+/// The id of the form that copies the node ID of `node_box`.
+const fn node_copy_form(node_box: NodeBox) -> &'static str {
+    match node_box {
+        NodeBox::Reached => "shell-node-copy-reached",
+        NodeBox::Saved => "shell-node-copy-saved",
+        NodeBox::Answered => "shell-node-copy-answered",
+        NodeBox::QuestionSaved => "shell-node-copy-question-saved",
+        NodeBox::QuestionNew => "shell-node-copy-question-new",
     }
 }
 
@@ -418,6 +477,10 @@ pub enum FieldForm {
     Profile,
     /// The own username: the name and who can find the person by it.
     Username,
+    /// The seed from the paper copy.
+    PaperCopy,
+    /// The change of the password: the current one, and the new one twice.
+    Password,
 }
 
 /// The value a submit of the username form carries for the choice `findable`.
@@ -466,10 +529,12 @@ impl FieldForm {
             Self::UseNew => "shell-node-confirm",
             Self::Profile => "shell-profile",
             Self::Username => "shell-username",
+            Self::PaperCopy => "shell-paper",
+            Self::Password => "shell-password",
         }
     }
 
-    /// The name of its field.
+    /// The name of its field, or of its first one.
     #[must_use]
     pub const fn field(self) -> &'static str {
         match self {
@@ -483,6 +548,8 @@ impl FieldForm {
             Self::UseNew => "ticked",
             Self::Profile => DISPLAY_NAME,
             Self::Username => USERNAME,
+            Self::PaperCopy => RECOVERY_SEED,
+            Self::Password => CURRENT_PASSWORD,
         }
     }
 }
@@ -593,7 +660,11 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::KeepConfirm => UserEvent::KeepConfirmed,
         ShellControl::KeepCancel => UserEvent::KeepCancelled,
         ShellControl::PageAccount => UserEvent::SettingsPagePressed(Page::Account),
-        ShellControl::PageDevices => UserEvent::SettingsPagePressed(Page::Devices),
+        // "Manage devices" is the way of the menu, so the devices are read.
+        ShellControl::PageDevices | ShellControl::SecurityDevices => {
+            UserEvent::SettingsPagePressed(Page::Devices)
+        }
+        ShellControl::PageSecurity => UserEvent::SettingsPagePressed(Page::Security),
         ShellControl::PagePrivacy => UserEvent::SettingsPagePressed(Page::Privacy),
         ShellControl::PageLanguage => UserEvent::SettingsPagePressed(Page::Language),
         ShellControl::PageNodes => UserEvent::SettingsPagePressed(Page::Nodes),
@@ -605,6 +676,15 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::NodeKeep => UserEvent::NodeKeepPressed,
         ShellControl::NodeIdCopy(place) => UserEvent::NodeCopyPressed(place),
         ShellControl::DevicesRetry => UserEvent::DevicesRetryPressed,
+        ShellControl::PaperOpen => UserEvent::PaperOpenPressed,
+        ShellControl::PaperBack => UserEvent::PaperLeft,
+        ShellControl::PaperReveal => UserEvent::PaperRevealToggled,
+        ShellControl::PasswordOpen => UserEvent::PasswordOpenPressed,
+        ShellControl::PasswordBack => UserEvent::PasswordLeft,
+        ShellControl::PasswordDone => UserEvent::PasswordEndRead,
+        ShellControl::PasswordReveal(field) => UserEvent::PasswordRevealToggled(field),
+        ShellControl::CompromisedOpen => UserEvent::CompromisedPressed,
+        ShellControl::CompromisedBack => UserEvent::CompromisedLeft,
         ShellControl::ProfileEdit => UserEvent::ProfileEditPressed,
         ShellControl::ProfileCancel => UserEvent::ProfileCancelled,
         ShellControl::ProfileRetry => UserEvent::ProfileRetryPressed,
@@ -675,36 +755,69 @@ pub fn handle(control: ShellControl, shell: &mut Shell) -> ShellEffect {
 }
 
 /// What the submit of the form `form`, which carried `data`, does to
-/// `shell`, and the effect the driver performs after it.
-pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> ShellEffect {
-    let text = forms::take(data, form.field());
+/// `shell`, and what the driver performs after it.
+pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> Asked {
+    let text = || forms::take(data, form.field());
     let event = match form {
-        FieldForm::Search => UserEvent::SearchSubmitted(SearchText::new(text)),
-        FieldForm::Paste => UserEvent::CardSubmitted(PastedCard::new(text)),
-        FieldForm::Number => UserEvent::NumberSubmitted(TypedNumber::new(text)),
-        FieldForm::Alias => UserEvent::AliasSubmitted(LocalNameText::new(text)),
+        FieldForm::Search => UserEvent::SearchSubmitted(SearchText::new(text())),
+        FieldForm::Paste => UserEvent::CardSubmitted(PastedCard::new(text())),
+        FieldForm::Number => UserEvent::NumberSubmitted(TypedNumber::new(text())),
+        FieldForm::Alias => UserEvent::AliasSubmitted(LocalNameText::new(text())),
         FieldForm::Message(to) => UserEvent::SendSubmitted {
             to,
-            text: MessageText::new(text),
+            text: MessageText::new(text()),
         },
         FieldForm::Keep => UserEvent::KeepSubmitted {
             choice: choice_of(&forms::take(data, KEEP_CHOICE)),
-            typed: text,
+            typed: text(),
         },
-        FieldForm::Node => UserEvent::NodeSubmitted(NodeEntry::typed(text)),
+        FieldForm::Node => UserEvent::NodeSubmitted(NodeEntry::typed(text())),
         FieldForm::UseNew => UserEvent::NodeNewConfirmed {
-            ticked: text == TICKED,
+            ticked: text() == TICKED,
         },
         FieldForm::Profile => UserEvent::ProfileSubmitted(ProfileEntry {
-            name: DisplayName::typed(text),
+            name: DisplayName::typed(text()),
             bio: BioText::typed(forms::take(data, BIO)),
         }),
         FieldForm::Username => UserEvent::UsernameSubmitted {
-            typed: TypedName::new(text),
+            typed: TypedName::new(text()),
             findable: findable_of(&forms::take(data, FINDABLE)),
         },
+        FieldForm::PaperCopy => return submit_paper(data, shell),
+        FieldForm::Password => return submit_password(data, shell),
     };
-    apply(shell, event)
+    apply(shell, event).into()
+}
+
+/// The submit of the form of the paper copy: the typed seed goes on only beside
+/// the effect that takes it. When the model refuses the submit, it is dropped
+/// here.
+fn submit_paper(data: &FormData, shell: &mut Shell) -> Asked {
+    let typed = take_seed(data);
+    match apply(shell, UserEvent::PaperSent) {
+        effect @ ShellEffect::CheckPaperCopy { .. } => Asked {
+            effect,
+            carried: ShellCarried::Seed(typed),
+        },
+        other => other.into(),
+    }
+}
+
+/// The submit of the form that changes the password. The two new ones are
+/// compared here and one of them is dropped: the model learns how they look.
+/// The current and the new one go on only beside the effect that takes them;
+/// after any other answer of the model they are dropped here.
+fn submit_password(data: &FormData, shell: &mut Shell) -> Asked {
+    let (current, new) = take_change(data);
+    let verdict = secret::judge(&new);
+    let new = secret::accept(new);
+    match apply(shell, UserEvent::PasswordSent(verdict)) {
+        effect @ ShellEffect::ChangePassword { .. } => Asked {
+            effect,
+            carried: ShellCarried::Passwords(ChangeEntry::new(current, new)),
+        },
+        other => other.into(),
+    }
 }
 
 /// The choice a retention form sent: only the radio card of the newest

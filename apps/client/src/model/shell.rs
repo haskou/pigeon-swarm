@@ -6,10 +6,11 @@
 //! requests, the main pane, the add flow over it, the own contact card, the
 //! messages from senders this device cannot name yet, the two ways to free space
 //! when the history is full: deleting the history of a chat, and the settings
-//! page that says how many messages each chat keeps, and the deletion of a
-//! contact. [`Shell::apply`] is the one way it changes. An event is a press of
-//! the person, an answer of the chat port, or an event of the chat runtime; what
-//! it asks the driver to do next is a [`ShellEffect`].
+//! page that says how many messages each chat keeps, the deletion of a contact,
+//! and the check of the paper copy of the recovery seed. [`Shell::apply`] is the
+//! one way it changes. An event is a press of the person, an answer of the chat
+//! port, or an event of the chat runtime; what it asks the driver to do next is
+//! a [`ShellEffect`].
 //!
 //! A refused event changes nothing. A control the client does not build yet
 //! never reaches the model: the screen draws its marker and the control does
@@ -24,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::first_run::PasswordDoubt;
 use super::node_copy::{NodeBox, NodeCopy};
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddFault, Added, AliasFault, CardFault, CardFound, CardText,
@@ -37,10 +39,13 @@ use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{
     AccountNumber, NodeEntry, NodeId, NodeRefusal, ReachedNode, SavedNode,
 };
+use crate::port::paper::{PaperCopy, PaperFault};
+use crate::port::password::{ChangeFault, PasswordChanged};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::public_copy::NotCopied;
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::port::username::{OwnName, TypedName, UsernameFault, UsernameWrite, Written};
+use crate::secret::PasswordVerdict;
 use crate::text::Language;
 
 pub mod account;
@@ -65,13 +70,16 @@ pub mod node_copy;
 pub mod nodes;
 pub mod op;
 pub mod own_node;
+pub mod password;
 pub mod pending;
 pub mod profile;
 pub mod qr;
 pub mod removal;
 pub mod requests;
+pub mod security;
 pub mod stored;
 pub mod strings;
+pub mod subject;
 pub mod time;
 pub mod username;
 pub mod verify;
@@ -99,12 +107,15 @@ pub use lock::Dropped;
 pub use nodes::{Check as NodeCheck, Entry as NodeEntryState, NodesPage, UseNew};
 pub use op::Op;
 pub use own_node::OwnNode;
+pub use password::{ChangeState, NotDone, PasswordField, PasswordPage, Revealed};
 pub use pending::{Composer, ComposerPhase, Origin, Pending, SendTicket};
 pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
 pub use requests::{Chosen, RequestAsk, Requests, RequestsPane, Said};
+pub use security::{NotRight, Opener, SecurityPage};
 pub use stored::{Kept, Stored};
+pub use subject::Subject;
 pub use username::{NameEdit, NameRead, UsernamePage, WayOn};
 pub use verify::Check;
 
@@ -188,6 +199,11 @@ pub struct Shell {
     pub node_copy: Option<NodeCopy>,
     /// The Devices page of the settings: what it shows while it is open.
     pub devices: DevicesPage,
+    /// The Security and recovery page of the settings: where the check of the
+    /// paper copy is.
+    pub security: SecurityPage,
+    /// The change of the password: it goes on while its page is not open.
+    pub password: PasswordPage,
     /// Whether another node answers at the address of the own saved node: the
     /// banner of every screen.
     pub own_node: OwnNode,
@@ -389,6 +405,31 @@ pub enum UserEvent {
     NodeCopyPressed(NodeBox),
     /// "Try again" on the Devices page, after the devices could not be read.
     DevicesRetryPressed,
+    /// "Check my paper copy" on the Security and recovery page: the form opens.
+    PaperOpenPressed,
+    /// "Back" on the form of the paper copy, and "Done" after a match.
+    PaperLeft,
+    /// Show or Hide on the field of the paper copy.
+    PaperRevealToggled,
+    /// "Check" on the form of the paper copy. What was typed travels beside the
+    /// effect, never in an event.
+    PaperSent,
+    /// "Change password" on the Security and recovery page: the form opens, or
+    /// what came of the last change.
+    PasswordOpenPressed,
+    /// "Back" on the page of the password. A change that runs goes on.
+    PasswordLeft,
+    /// Show or Hide on this field of the form.
+    PasswordRevealToggled(PasswordField),
+    /// "Change password" on the form, with how the two new passwords look. What
+    /// was typed travels beside the effect, never in an event.
+    PasswordSent(PasswordVerdict),
+    /// "Done" after a change, or on the notice of one that is not confirmed.
+    PasswordEndRead,
+    /// "I think my account was compromised": its page opens.
+    CompromisedPressed,
+    /// "Back" on that page: the page that opened it.
+    CompromisedLeft,
     /// "Edit profile" on the Account page: the form opens.
     ProfileEditPressed,
     /// "Cancel" on the form that edits the profile.
@@ -626,6 +667,20 @@ pub enum PortAnswer {
         op: Op,
         /// The devices of the account, or why not.
         answer: Result<Vec<DeviceRow>, DevicesFault>,
+    },
+    /// The answer of `check_paper_copy` of the operation `op`.
+    PaperChecked {
+        /// The operation that asked.
+        op: Op,
+        /// What the check came to, or why it did not run.
+        answer: Result<PaperCopy, PaperFault>,
+    },
+    /// The answer of `change_password` of the operation `op`.
+    PasswordAnswered {
+        /// The operation that asked.
+        op: Op,
+        /// How the change ended, or why it was not made.
+        answer: Result<PasswordChanged, ChangeFault>,
     },
     /// The answer of `own_profile` of the operation `op`.
     ProfileLoaded {
@@ -918,6 +973,19 @@ pub enum ShellEffect {
         /// The operation.
         op: Op,
     },
+    /// Check the paper copy: the port call `check_paper_copy`, with the typed
+    /// seed that travels beside this effect. The answer comes back with `op`.
+    CheckPaperCopy {
+        /// The operation.
+        op: Op,
+    },
+    /// Change the password: the port call `change_password`, with the two
+    /// passwords that travel beside this effect. The answer comes back with
+    /// `op`.
+    ChangePassword {
+        /// The operation.
+        op: Op,
+    },
     /// Read the own profile: the port call `own_profile`. The answer comes
     /// back with `op`.
     LoadProfile {
@@ -967,6 +1035,8 @@ pub enum ShellEffect {
         send_unanswered: bool,
         /// This device was removed from the account.
         removed: bool,
+        /// Which password opens the account now.
+        password: PasswordDoubt,
     },
 }
 
@@ -1033,6 +1103,8 @@ impl Shell {
             nodes: NodesPage::closed(),
             node_copy: None,
             devices: DevicesPage::Closed,
+            security: SecurityPage::Overview,
+            password: PasswordPage::new(),
             own_node: OwnNode::new(),
             active_devices: ActiveDevices::new(),
             profile: ProfilePage::closed(),
@@ -1182,6 +1254,17 @@ impl Shell {
             UserEvent::NodeNewConfirmed { ticked } => nodes::confirm_new(self, ticked),
             UserEvent::NodeCopyPressed(place) => node_copy::press(self, place),
             UserEvent::DevicesRetryPressed => devices::retry(self),
+            UserEvent::PaperOpenPressed => security::open(self),
+            UserEvent::PaperLeft => security::leave(self),
+            UserEvent::PaperRevealToggled => security::reveal(self),
+            UserEvent::PaperSent => security::submit(self),
+            UserEvent::PasswordOpenPressed => password::open(self),
+            UserEvent::PasswordLeft => password::leave(self),
+            UserEvent::PasswordRevealToggled(field) => password::reveal(self, field),
+            UserEvent::PasswordSent(verdict) => password::submit(self, verdict),
+            UserEvent::PasswordEndRead => password::end_read(self),
+            UserEvent::CompromisedPressed => security::open_compromised(self),
+            UserEvent::CompromisedLeft => security::leave_compromised(self),
             UserEvent::ProfileEditPressed => profile::edit(self),
             UserEvent::ProfileCancelled => profile::cancel(self),
             UserEvent::ProfileSubmitted(entry) => profile::submit(self, &entry),
@@ -1257,6 +1340,8 @@ impl Shell {
             PortAnswer::NodeProbed { op, answer } => nodes::probed(self, op, answer),
             PortAnswer::NodeReached { op, answer } => nodes::reached(self, op, answer),
             PortAnswer::DevicesLoaded { op, answer } => devices::loaded(self, op, answer),
+            PortAnswer::PaperChecked { op, answer } => security::checked(self, op, answer),
+            PortAnswer::PasswordAnswered { op, answer } => password::answered(self, op, answer),
             PortAnswer::ProfileLoaded { op, answer } => profile::loaded(self, op, answer),
             PortAnswer::ProfilePublished { op, answer } => profile::published(self, op, answer),
             PortAnswer::UsernameLoaded { op, answer } => username::loaded(self, op, answer),

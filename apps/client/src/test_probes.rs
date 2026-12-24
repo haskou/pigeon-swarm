@@ -332,14 +332,26 @@ impl Page {
     /// Hands the element `id` a real event of `kind` and draws again. Returns
     /// `true` when a handler stopped the default action of the webview.
     fn dispatch(&mut self, kind: &str, id: ElementId, data: impl Any) -> bool {
+        let stopped = self.hand(kind, id, data);
+        self.settle();
+        stopped
+    }
+
+    /// Hands the element `id` a real event of `kind` and does no more: nothing
+    /// is drawn and no task runs. Returns as [`Page::dispatch`].
+    fn hand(&self, kind: &str, id: ElementId, data: impl Any) -> bool {
         set_event_converter(Box::new(SerializedHtmlEventConverter));
         let data: Rc<dyn Any> = Rc::new(PlatformEventData::new(Box::new(data)));
         let event = Event::new(data, true);
         self.dom.runtime().handle_event(kind, event.clone(), id);
+        !event.default_action_enabled()
+    }
+
+    /// Runs every task that is ready, and draws again.
+    fn settle(&mut self) {
         let edits = self.dom.render_immediate_to_vec().edits;
         self.remember(&edits);
         self.last = edits;
-        !event.default_action_enabled()
     }
 
     /// `true` when the page shows an element with the id `id`.
@@ -374,16 +386,17 @@ impl Page {
     /// values of the form. Draws again, and runs every task that is ready.
     /// Returns `true` when the handler stopped the navigation of the webview.
     pub(crate) fn submit(&mut self, form: &str, fields: &[(&str, &str)]) -> bool {
-        let id = self.element(form);
-        let values = fields
-            .iter()
-            .map(|(key, text)| SerializedFormObject {
-                key: (*key).to_owned(),
-                text: Some((*text).to_owned()),
-                file: None,
-            })
-            .collect();
-        self.dispatch("submit", id, SerializedFormData::new(String::new(), values))
+        self.dispatch("submit", self.element(form), form_data(fields))
+    }
+
+    /// Submits `forms`, each an id with its fields, one right after the other:
+    /// nothing is drawn, and no task that a handler started runs, before the
+    /// last one was handed over.
+    pub(crate) fn submit_in_a_row(&mut self, forms: &[(&str, &[(&str, &str)])]) {
+        for (form, fields) in forms {
+            self.hand("submit", self.element(form), form_data(fields));
+        }
+        self.settle();
     }
 
     /// Hands the element with the id `element` a real event of `kind`, as the
@@ -410,6 +423,19 @@ impl Page {
             .unwrap_or_else(|| panic!("the page made no Show control named {name}"));
         self.dispatch("toggle", id, SerializedToggleData {});
     }
+}
+
+/// What a submit of a form with the named values `fields` carries.
+fn form_data(fields: &[(&str, &str)]) -> SerializedFormData {
+    let values = fields
+        .iter()
+        .map(|(key, text)| SerializedFormObject {
+            key: (*key).to_owned(),
+            text: Some((*text).to_owned()),
+            file: None,
+        })
+        .collect();
+    SerializedFormData::new(String::new(), values)
 }
 
 /// Draws a piece of UI once and returns its markup.

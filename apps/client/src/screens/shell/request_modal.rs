@@ -6,25 +6,30 @@
 //!   "Cancel" comes first and has the focus; Escape, the backdrop and the cross
 //!   cancel too, and none of them stops a call that runs. The app can be
 //!   locked from the dialog then.
-//! - No dialog holds the name the sender chose: it is on the page behind.
+//! - The name the sender chose is in no title, button or sentence. A question
+//!   about one request shows it in a box of its own, with the account number and
+//!   how far it was compared; "Delete all" names nobody.
 //! - A refusal stays on the confirmation with its reason. The button is off
 //!   when trying again cannot help.
 
 use dioxus::prelude::*;
 
 use super::handlers::ShellControl;
-use super::parts::LockWhile;
+use super::parts::{LockWhile, WHO_ID};
+use super::requests::SenderWho;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::{Backdrop, Dialog};
+use crate::components::doing::{Doing, Work};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::RequestAsk;
 use crate::model::shell::requests::ask::may_delete;
 use crate::model::shell::requests::may_accept;
+use crate::model::shell::strings::NAMES_NOTE;
 use crate::model::shell::strings::requests::{accept_body, accept_fault, counted, delete_fault};
-use crate::port::chat::RequestTrust;
+use crate::port::chat::RequestLine;
 use crate::screens::first_run::NoticeBox;
 use crate::text::Message;
 use crate::text::requests::{accept, delete, list, request};
@@ -35,16 +40,17 @@ use crate::text::shell::nodes;
 #[component]
 pub fn RequestModal(ask: RequestAsk, count: usize) -> Element {
     match ask {
-        RequestAsk::Accept { line, fault } => accept_box(
-            line.trust,
-            fault.map(accept_fault),
-            Press::offered(may_accept(line.trust, fault)),
-        ),
-        RequestAsk::Accepting { line, .. } => accept_box(line.trust, None, Press::Runs),
-        RequestAsk::Delete { fault, .. } => {
-            delete_box(fault.map(delete_fault), Press::offered(may_delete(fault)))
+        RequestAsk::Accept { line, fault } => {
+            let press = Press::offered(may_accept(line.trust, fault));
+            accept_box(line, fault.map(accept_fault), press)
         }
-        RequestAsk::Deleting { .. } => delete_box(None, Press::Runs),
+        RequestAsk::Accepting { line, .. } => accept_box(line, None, Press::Runs),
+        RequestAsk::Delete { line, fault } => delete_box(
+            line,
+            fault.map(delete_fault),
+            Press::offered(may_delete(fault)),
+        ),
+        RequestAsk::Deleting { line, .. } => delete_box(line, None, Press::Runs),
         RequestAsk::DeleteAll { fault } => delete_all_box(
             count,
             fault.map(delete_fault),
@@ -76,14 +82,16 @@ impl Press {
 /// "Accept this request?". Each question is drawn at one place, before and
 /// while its call runs, so the dialog stays the same and its title takes the
 /// focus from the button that goes off.
-fn accept_box(trust: RequestTrust, notice: Option<Notice>, press: Press) -> Element {
+fn accept_box(line: RequestLine, notice: Option<Notice>, press: Press) -> Element {
     let words = texts();
     rsx! {
         Ask {
             title: words.plain(accept::TITLE),
-            body: words.plain(accept_body(trust)),
+            body: words.plain(accept_body(line.trust)),
+            who: line,
             confirm: words.plain(accept::CONFIRM),
             kind: ButtonKind::Primary,
+            work: Work::AcceptingRequest,
             notice,
             press,
         }
@@ -91,12 +99,13 @@ fn accept_box(trust: RequestTrust, notice: Option<Notice>, press: Press) -> Elem
 }
 
 /// "Delete this request?".
-fn delete_box(notice: Option<Notice>, press: Press) -> Element {
+fn delete_box(line: RequestLine, notice: Option<Notice>, press: Press) -> Element {
     let words = texts();
     rsx! {
         Ask {
             title: words.plain(delete::TITLE),
             body: words.plain(delete::BODY),
+            who: line,
             confirm: words.plain(request::DELETE),
             kind: ButtonKind::Danger,
             notice,
@@ -121,13 +130,17 @@ fn delete_all_box(count: usize, notice: Option<Notice>, press: Press) -> Element
 }
 
 /// A question with "Cancel" and the button `confirm`, which is off while the
-/// call runs and when another try cannot help.
+/// call runs and when another try cannot help. `who` is the request it is about,
+/// when it is about one. With a `work` it has the status region of the page,
+/// which says that work while the call runs.
 #[component]
 fn Ask(
     title: Message,
     body: Message,
+    who: Option<RequestLine>,
     confirm: Message,
     kind: ButtonKind,
+    #[props(default)] work: Option<Work>,
     notice: Option<Notice>,
     press: Press,
 ) -> Element {
@@ -140,6 +153,7 @@ fn Ask(
             dismiss: cancel,
             on_escape: move |()| desk.press(ShellControl::RequestCancel),
             step: press as u8,
+            about: who.as_ref().map(|_| WHO_ID),
             actions: rsx! {
                 LockWhile { waiting: press == Press::Runs }
                 ActionButton {
@@ -156,8 +170,15 @@ fn Ask(
                 }
             },
             p { "{body}" }
+            if let Some(line) = who {
+                SenderWho { line }
+                NoticeBox { notice: NAMES_NOTE }
+            }
             if let Some(notice) = notice {
                 NoticeBox { notice }
+            }
+            if let Some(work) = work {
+                Doing { now: (press == Press::Runs).then_some(work) }
             }
         }
         Fixed { control: ShellControl::RequestCancel }

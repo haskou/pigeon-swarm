@@ -1031,6 +1031,29 @@ input {
   outline: none;
 }
 
+/* In a low window the logo and the spacing of the unlock gate give way, so its
+   button is in view without a scroll. A note in the status region takes the
+   place of the logo. */
+@media (max-height: 780px) {
+  .window:has(> .gate > .unlock-status) {
+    padding-block: var(--space-3);
+  }
+
+  .gate:has(> .unlock-status) {
+    gap: var(--space-3);
+    padding-block: var(--space-6);
+  }
+
+  .gate:has(> .unlock-status) .logo {
+    width: 48px;
+    height: 48px;
+  }
+
+  .gate:has(> .unlock-status > .note) > .hero {
+    display: none;
+  }
+}
+
 /* The heading of a state of the unlock gate that waits for the backend. */
 .gate-heading {
   font: var(--type-title);
@@ -1595,6 +1618,11 @@ input {
   padding: 16px 20px 0;
 }
 
+/* Over the text of a page it is as wide as that text. */
+.paper-check > .shell-notice {
+  width: 100%;
+}
+
 .shell-notice {
   display: flex;
   flex-direction: column;
@@ -1821,11 +1849,19 @@ input {
   white-space: nowrap;
 }
 
-.found-fingerprint,
-.fingerprint-digits {
-  font: var(--type-code-small);
-  font-variant-numeric: slashed-zero;
-  color: var(--text-3);
+/* The number inside words that are only read aloud: a name after it cannot turn
+   its characters around. */
+.account-said {
+  unicode-bidi: isolate;
+}
+
+/* The account number under a name: on a line of its own, so no name can stand in
+   its place. */
+.account-line {
+  display: block;
+  overflow: hidden;
+  font: var(--type-support);
+  color: var(--text-2);
 }
 
 /* The own card: text to select and copy with the keys of the system. */
@@ -1878,7 +1914,6 @@ input {
   gap: 12px;
 }
 
-.who-head,
 .details-head {
   display: flex;
   flex-wrap: wrap;
@@ -1886,18 +1921,77 @@ input {
   gap: 12px;
 }
 
+/* Who a dialog is about: the avatar, and beside it the name, the account number
+   and the chip, each on a line of its own. */
+.who-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-field);
+  color: var(--text-1);
+}
+
+.who-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.who-words .chip {
+  margin-top: 4px;
+}
+
+.who-label {
+  margin: 0;
+  font: var(--type-label);
+  color: var(--text-3);
+}
+
+/* What a name draws over or under its line is cut with its box, so it covers
+   neither the account number nor the chip. */
 .who-name,
 .details-name {
   margin: 0;
   min-width: 0;
+  overflow: hidden;
   font: var(--type-heading);
   color: var(--text-1);
   overflow-wrap: anywhere;
 }
 
-.who-username {
+.who-name.two-lines {
+  display: -webkit-box;
+  font: var(--type-body-strong);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.who-name .no-name {
+  font: var(--type-body);
+  color: var(--text-3);
+}
+
+.who-username,
+.labelled-name {
   margin: 0;
+  min-width: 0;
+  overflow: hidden;
   font: var(--type-support);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+/* A name after a label of the app. */
+.labelled-name {
+  color: var(--text-1);
+}
+
+.labelled-name-label {
+  margin-inline-end: 4px;
   color: var(--text-3);
 }
 
@@ -1920,18 +2014,6 @@ input {
   margin: 0;
   font: var(--type-support-strong);
   color: var(--text-2);
-}
-
-.fingerprint {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-}
-
-.fingerprint-label {
-  font: var(--type-label);
-  color: var(--text-3);
 }
 
 /* The safety number: 12 groups of 5 digits on a grid of 4 columns. */
@@ -2059,9 +2141,11 @@ input {
   flex: 1;
   min-width: 0;
   margin: 0;
+  overflow: hidden;
   font: var(--type-name);
   color: var(--text-1);
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The scroll box starts at its end: its one child is laid out from there, so
@@ -2239,6 +2323,7 @@ input {
 
 .intro-name {
   margin: 0;
+  overflow: hidden;
   font: var(--type-heading);
   color: var(--text-1);
   overflow-wrap: anywhere;
@@ -2251,6 +2336,7 @@ input {
   margin: 0;
   font: var(--type-support);
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .intro-private .icon {
@@ -2263,6 +2349,7 @@ input {
   margin: 0;
   font: var(--type-support);
   color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 
 /* The line over the first message of a day: divider, label, divider. */
@@ -2313,8 +2400,11 @@ input {
 
 /* Own and other messages are told apart by the name and its colour only. */
 .message-name {
+  min-width: 0;
+  overflow: hidden;
   font: var(--type-body-strong);
   color: var(--text-contact);
+  overflow-wrap: anywhere;
 }
 
 .message-time {
@@ -2473,17 +2563,6 @@ input {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
-}
-
-/* The chat named in the confirmation of a deletion. */
-.erase-who {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-field);
-  color: var(--text-1);
 }
 
 .erase-note {
@@ -2672,6 +2751,24 @@ input {
 .meter::-webkit-progress-value {
   border-radius: var(--radius-pill);
   background: var(--brand);
+}
+
+/* A bar with no value says that something runs, not how far it is: a short
+   segment that moves along it. With reduced motion the segment stands still. */
+.meter:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(var(--brand), var(--brand)) 0 0 / 35% 100% no-repeat var(--bg-raised);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .meter:indeterminate::-webkit-progress-bar {
+    animation: meter-runs 1.6s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes meter-runs {
+  to {
+    background-position: 100% 0;
+  }
 }
 
 /* Nearly full: orange, and the words beside it say the same. */
@@ -3216,9 +3313,14 @@ input {
   color: var(--text-3);
 }
 
-.request-account {
-  font: var(--type-support);
-  color: var(--text-3);
+/* The number stands first in the page, for a screen reader, and is drawn under
+   the name; the time comes last. */
+.request-who .account-line {
+  order: 1;
+}
+
+.request-who .request-time:last-child {
+  order: 2;
 }
 
 .request-number {
@@ -3491,4 +3593,55 @@ input {
 .button.waiting.ghost {
   box-shadow: none;
   color: var(--text-brand);
+}
+
+/* The number of the account at the start of its row and the way to the check at
+   the end; the check goes under it when they do not fit. */
+.security-number {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.security-number .device-fingerprint {
+  margin-inline-start: 10px;
+}
+
+/* This sentence breaks into lines beside the button. */
+.security-no-number {
+  flex: 1 1 240px;
+}
+
+/* What the last check said, over the form of the next one. */
+.paper-said {
+  display: grid;
+}
+
+/* One step of the check of the paper copy, as wide as a card of the settings. */
+.paper-check {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 680px;
+  max-width: 100%;
+}
+
+/* What stands under a form or a text, and is no part of it. */
+.below-form {
+  padding-top: 16px;
+  border-top: 1px solid var(--border-soft);
+}
+
+/* What became of a change, in the card of the page that asked for it. */
+.settings-card-strong {
+  margin: 0;
+  font: var(--type-support-strong);
+  color: var(--text-1);
+}
+
+/* A text that takes the focus so that it is read is no control: no ring. */
+.settings-title:focus {
+  outline: none;
 }

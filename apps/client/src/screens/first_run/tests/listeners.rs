@@ -6,12 +6,13 @@
 use std::collections::BTreeSet;
 
 use super::{Run, check, every_state, protect, restore_form, with_node};
-use crate::model::first_run::{Restore, Session, Stage, Welcome};
+use crate::model::first_run::{Session, Stage, Welcome};
 use crate::port::doubles::{Call, Script, account_number, group};
 use crate::port::first_run::{
-    AfterPublish, CreateFault, FindFault, Findability, GroupCheck, Lookup, LowerTierChoice,
-    NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SeedProblem,
-    SessionFault, Tier,
+    AfterPublish, CreateFault, FindFault, Findability, GroupCheck, LeftBehind, Lookup,
+    LowerTierChoice, NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
+    RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SessionFault,
+    Tier,
 };
 use crate::screens::first_run::handlers::Control;
 
@@ -144,13 +145,44 @@ fn the_walk_of_the_restore_listens_only_for_the_closed_list() {
     press(&mut run, Control::RestoreAnotherNode);
     press(&mut run, Control::NodeConnect);
     press(&mut run, Control::NodeUse);
-    press(&mut run, Control::RestoreConfirm);
     press(&mut run, Control::RestoreBack);
-    assert!(
-        matches!(run.stage(), Stage::Restore(Restore::Form(_))),
-        "{:?}",
-        run.stage()
-    );
+    press(&mut run, Control::RestoreContinue);
+    // A restore that is kept leads to its node, and the next one is removed.
+    run.backend.rewrite(|script| {
+        script.restore = Err(RestoreFailure {
+            fault: RestoreFault::ListNotTaken,
+            left: LeftBehind::Kept,
+        });
+    });
+    press(&mut run, Control::RestoreConfirm);
+    press(&mut run, Control::RestoreFinish);
+    press(&mut run, Control::NodeConnect);
+    press(&mut run, Control::NodeUse);
+    press(&mut run, Control::RestoreContinue);
+    run.backend.rewrite(|script| {
+        script.restore = Ok(RestoreEnd::Removed(RemovedBecause::NothingWasSent));
+    });
+    press(&mut run, Control::RestoreConfirm);
+    press(&mut run, Control::RestoreContinue);
+    // One that left nothing asks for the seed again, and the last one ends.
+    run.backend.rewrite(|script| {
+        script.restore = Err(RestoreFailure {
+            fault: RestoreFault::Memory,
+            left: LeftBehind::Nothing,
+        });
+    });
+    press(&mut run, Control::RestoreConfirm);
+    press(&mut run, Control::RestoreTypeAgain);
+    press(&mut run, Control::RestoreContinue);
+    run.backend.rewrite(|script| {
+        script.restore = Ok(RestoreEnd::Restored(Tier::PasswordOnly));
+        script.open = Err(SessionFault::Unclassified);
+    });
+    press(&mut run, Control::RestoreConfirm);
+    run.backend
+        .rewrite(|script| script.open = Ok(account_number("1111 2222 3333 4444")));
+    press(&mut run, Control::RestoreTryAgain);
+    assert!(matches!(run.stage(), Stage::Ready(_)), "{:?}", run.stage());
 }
 
 /// Presses `control` with the fields of the walk and checks the listeners.
@@ -305,10 +337,12 @@ fn the_walk_through_every_fault_listens_only_for_the_closed_list() {
             | Call::DiscardSeed
             | Call::Publish(_)
             | Call::SendAgain(_)
+            | Call::RemoveUnfinished
             | Call::OpenSession
             | Call::PublishDisplayName(_)
             | Call::PublishUsername(..)
             | Call::CloseSession
+            | Call::Restore
             | Call::OpenApp
             | Call::Cancel
             | Call::Unlock(..)

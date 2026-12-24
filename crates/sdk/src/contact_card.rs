@@ -26,7 +26,7 @@ pub use text::{CARD_TEXT_PREFIX, MAX_CARD_TEXT_BYTES, MAX_CARD_TEXT_INPUT_BYTES}
 
 use crate::{
     error::SdkError,
-    linking_code::{MAX_ADDRESS_BYTES, MIN_ADDRESS_BYTES, canonical_address},
+    linking_code::{CheckCode, MAX_ADDRESS_BYTES, MIN_ADDRESS_BYTES, canonical_address},
 };
 
 /// The version byte of this layout.
@@ -204,6 +204,14 @@ impl ContactCard {
     #[must_use]
     pub const fn account_bytes(&self) -> &[u8; ACCOUNT_ID_LEN] {
         &self.account_id
+    }
+
+    /// The account number of the account the card names. It is a claim, as
+    /// [`ContactCard::account_bytes`] is: it says which account the card is of, and is no
+    /// proof of who the person is.
+    #[must_use]
+    pub fn account_number(&self) -> CheckCode {
+        CheckCode::of_hash_bytes(&self.account_id)
     }
 
     /// The node addresses, in card order, as the transport dials them.

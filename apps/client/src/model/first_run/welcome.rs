@@ -120,13 +120,13 @@ fn on(state: Welcome, session: &Session, event: WelcomeEvent) -> Step {
     }
 }
 
-/// The welcome after an unlock found the leftover of an unfinished creation. A
-/// creation starts only once its seed was shown and checked, so there are notes
-/// of a seed that opens nothing, and the next gate says so.
+/// The welcome after an unlock found the leftover of an unfinished setup. A new
+/// account left it, and then the notes of its seed open nothing; or a restore
+/// did, and then they open an account that exists. The next gate says both.
 pub(super) fn interrupted(session: &Session) -> Next {
     Next::to(
         Stage::Welcome(Welcome::Interrupted),
-        &session.with_seed_history(SeedHistory::Interrupted),
+        &session.with_seed_history(SeedHistory::LeftAtUnlock),
     )
 }
 

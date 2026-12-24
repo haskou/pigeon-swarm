@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The fields of the first-run forms, and the one read of a submitted form.
+//! The fields of the first-run forms, and the one read of a submitted form. The
+//! shell reads its forms with a secret field with the same functions
+//! ([`take_seed`], [`take_change`]).
 //!
 //! Every function here reads the values of the event once. That read gives a
 //! copy of every value: the event of the UI runtime keeps its own. The copy of
@@ -23,10 +25,12 @@ use crate::secret::{PasswordEntry, SecretText};
 
 /// The name of the node address field.
 pub const NODE_ADDRESS: &str = "node-address";
-/// The name of the password field.
+/// The name of the password field, and of a new password.
 pub const PASSWORD: &str = "password";
 /// The name of the field that takes the password again.
 pub const PASSWORD_REPEAT: &str = "password-repeat";
+/// The name of the field that takes the password that opens the account now.
+pub const CURRENT_PASSWORD: &str = "password-current";
 /// The name of the tick "I have written down all 16 groups".
 pub const WRITTEN_DOWN: &str = "written-down";
 /// The name of the field that takes the seed group back.
@@ -64,43 +68,45 @@ fn no_secret() -> SecretText {
     SecretText::from_field(String::new())
 }
 
-/// The two password fields of a submit of the protect form.
-#[must_use]
-pub fn take_passwords(form: &FormData) -> PasswordEntry {
-    let mut password = None;
-    let mut repeat = None;
+/// The secrets in the fields `fields` of a submit, in that order.
+fn take_secrets<const N: usize>(form: &FormData, fields: [&str; N]) -> [SecretText; N] {
+    let mut secrets = [const { None::<SecretText> }; N];
     for (name, value) in form.values() {
         let FormValue::Text(text) = value else {
             continue;
         };
         // Every text of this form is wiped, also one of a field nobody named.
         let text = SecretText::from_field(text);
-        if name == PASSWORD {
-            password = Some(text);
-        } else if name == PASSWORD_REPEAT {
-            repeat = Some(text);
+        for (field, secret) in fields.iter().zip(&mut secrets) {
+            if name == *field {
+                *secret = Some(text);
+                break;
+            }
         }
     }
-    PasswordEntry::new(
-        password.unwrap_or_else(no_secret),
-        repeat.unwrap_or_else(no_secret),
-    )
+    secrets.map(|secret| secret.unwrap_or_else(no_secret))
+}
+
+/// The two password fields of a submit of the protect form.
+#[must_use]
+pub fn take_passwords(form: &FormData) -> PasswordEntry {
+    let [password, repeat] = take_secrets(form, [PASSWORD, PASSWORD_REPEAT]);
+    PasswordEntry::new(password, repeat)
+}
+
+/// The current password, and the two fields of the new one, of a submit of the
+/// form that changes the password.
+#[must_use]
+pub fn take_change(form: &FormData) -> (SecretText, PasswordEntry) {
+    let fields = [CURRENT_PASSWORD, PASSWORD, PASSWORD_REPEAT];
+    let [current, password, repeat] = take_secrets(form, fields);
+    (current, PasswordEntry::new(password, repeat))
 }
 
 /// The one secret field `field` of a submit.
 fn take_one(form: &FormData, field: &str) -> SecretText {
-    let mut secret = None;
-    for (name, value) in form.values() {
-        let FormValue::Text(text) = value else {
-            continue;
-        };
-        // Every text of this form is wiped, also one of a field nobody named.
-        let text = SecretText::from_field(text);
-        if name == field {
-            secret = Some(text);
-        }
-    }
-    secret.unwrap_or_else(no_secret)
+    let [secret] = take_secrets(form, [field]);
+    secret
 }
 
 /// The password field of a submit of the unlock form.
@@ -109,7 +115,8 @@ pub fn take_password(form: &FormData) -> SecretText {
     take_one(form, PASSWORD)
 }
 
-/// The typed recovery seed of a submit of the restore form.
+/// The typed recovery seed of a submit of the restore form, or of the check of
+/// the paper copy in the settings.
 #[must_use]
 pub fn take_seed(form: &FormData) -> SecretText {
     take_one(form, RECOVERY_SEED)

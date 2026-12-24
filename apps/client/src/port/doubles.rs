@@ -17,11 +17,11 @@ use std::time::Duration;
 use crate::port::devices::DeviceFingerprintText;
 use crate::port::first_run::{
     AccountNode, AccountNumber, CharacterPlace, CreateFault, DifferentNode, DisplayName, FindFault,
-    Findability, FirstRunBackend, GroupAsked, GroupCheck, HeldAccount, IdOrigin, Lookup,
+    Findability, FirstRunBackend, GroupAsked, GroupCheck, HeldAccount, IdOrigin, Leftover, Lookup,
     LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry, NodeId, NodeRefusal,
-    OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, SavedNode,
-    SeedFault, SeedProblem, SeedSheet, SendAgainFault, SessionFault, Tier, UnlockAnswer,
-    UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure, ReachedNode,
+    RestoreEnd, RestoreFailure, SavedNode, SeedFault, SeedProblem, SeedSheet, SendAgainFault,
+    SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use crate::port::notices::{
     AnswerFault, ChangePart, NoticesBackend, OwnAnswer, OwnChange, OwnChangeId, OwnChangeKind,
@@ -216,6 +216,8 @@ pub(crate) struct Script {
     pub(crate) publish: Result<(), PublishFailure>,
     /// The answer of `send_again`.
     pub(crate) send_again: Result<Tier, SendAgainFault>,
+    /// The answer of `remove_unfinished`.
+    pub(crate) remove_unfinished: Result<(), Leftover>,
     /// The answer of `open_session`.
     pub(crate) open: Result<AccountNumber, SessionFault>,
     /// The answer of `publish_display_name`.
@@ -249,6 +251,8 @@ pub(crate) struct Script {
     pub(crate) read_seed: Result<AccountNumber, SeedProblem>,
     /// The answer of `find_account`.
     pub(crate) find: Result<Lookup, FindFault>,
+    /// The answer of `restore`.
+    pub(crate) restore: Result<RestoreEnd, RestoreFailure>,
 }
 
 impl Script {
@@ -266,6 +270,7 @@ impl Script {
             create: Ok(Tier::PasswordOnly),
             publish: Ok(()),
             send_again: Ok(Tier::PasswordOnly),
+            remove_unfinished: Ok(()),
             open: Ok(account_number("0000 0000 0000 0000")),
             display_name: Ok(()),
             username: Ok(()),
@@ -282,6 +287,7 @@ impl Script {
             pasted_copy: PastedCopy::Tried,
             read_seed: Ok(account_number("0000 0000 0000 0000")),
             find: Ok(Lookup::Found),
+            restore: Ok(RestoreEnd::Restored(Tier::PasswordOnly)),
         }
     }
 }
@@ -315,6 +321,8 @@ pub(crate) enum Call {
     Publish(String),
     /// `send_again` with the node address.
     SendAgain(String),
+    /// `remove_unfinished`.
+    RemoveUnfinished,
     /// `open_session`.
     OpenSession,
     /// `publish_display_name` with the name.
@@ -345,6 +353,8 @@ pub(crate) enum Call {
     ReadSeed(String),
     /// `find_account` with the node address and the choice.
     FindAccount(String, LowerTierChoice),
+    /// `restore`.
+    Restore,
     /// `discard_restore_seed`.
     DiscardRestoreSeed,
 }
@@ -547,6 +557,11 @@ impl FirstRunBackend for ScriptedBackend {
         self.answer(|script| script.send_again)
     }
 
+    fn remove_unfinished(&self) -> PortFuture<Result<(), Leftover>> {
+        self.record(Call::RemoveUnfinished);
+        self.answer(|script| script.remove_unfinished)
+    }
+
     fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>> {
         self.record(Call::OpenSession);
         self.answer(|script| script.open.clone())
@@ -643,6 +658,11 @@ impl FirstRunBackend for ScriptedBackend {
     ) -> PortFuture<Result<Lookup, FindFault>> {
         self.record(Call::FindAccount(node.text().to_owned(), choice));
         self.answer(|script| script.find)
+    }
+
+    fn restore(&self) -> PortFuture<Result<RestoreEnd, RestoreFailure>> {
+        self.record(Call::Restore);
+        self.answer(|script| script.restore.clone())
     }
 
     fn discard_restore_seed(&self) -> PortFuture<()> {

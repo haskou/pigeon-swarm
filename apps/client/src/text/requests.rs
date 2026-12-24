@@ -82,6 +82,7 @@ pub mod accept {
         TITLE = "requests-accept-title";
         BODY = "requests-accept-body";
         CONFIRM = "requests-accept-confirm";
+        ACCEPTING = "requests-accepting";
         ACCEPTED_NO_TEXT = "requests-accepted-no-text";
         ACCEPTED_NO_REPLY = "requests-accepted-no-reply";
         ACCEPTED_REMOVED(Counted) = "requests-accepted-removed";

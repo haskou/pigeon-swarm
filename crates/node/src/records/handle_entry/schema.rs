@@ -10,7 +10,8 @@
 //! Two things are kept true by triggers, inside the statement that changes a row.
 //! The place that an account holds in `admitted_identities` is freed when the
 //! account's last handle record is deleted and it has no `IdentityDoc` (the
-//! delete of an `IdentityDoc` does the same, see `identity_doc::admitted`).
+//! delete of an `IdentityDoc` does the same, see `identity_doc::admitted`); the
+//! put of a record takes it again when its own purge freed it (`publication`).
 //! `handle_network_bytes` holds, for each network, the encoded bytes of every row
 //! of the table, expired rows not yet purged included: the share check
 //! (spec 3.6.4) reads it by its key before any signature, never a scan of the

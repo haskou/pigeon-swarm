@@ -15,9 +15,10 @@ use dioxus::prelude::*;
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::note::{Note, NoteKind};
 use crate::components::texts::texts;
-use crate::text::first_run::restore;
+use crate::text::first_run::{names, restore};
+use crate::text::history::erase;
 use crate::text::notices::{answer, unreadable};
-use crate::text::requests::request;
+use crate::text::requests::{accept, request};
 use crate::text::shell::{add, alias};
 use crate::text::username::ends;
 use crate::text::{Key, NoArgs};
@@ -40,6 +41,12 @@ pub enum Work {
     ReadingNotices,
     /// The node is asked for the account of a recovery seed.
     LookingForAccount,
+    /// The names of a new account are being saved.
+    SavingNames,
+    /// A message request is being accepted.
+    AcceptingRequest,
+    /// The history of a chat is being deleted.
+    DeletingHistory,
 }
 
 /// The region: the words of `now`, or nothing.
@@ -69,6 +76,15 @@ pub fn Doing(now: Option<Work>) -> Element {
                 Some(Work::ReadingNotices) => with_a_clock(unreadable::READING),
                 Some(Work::LookingForAccount) => rsx! {
                     p { "{words.plain(restore::LOOKING_BODY)}" }
+                },
+                Some(Work::SavingNames) => rsx! {
+                    p { "{words.plain(names::SAVING)}" }
+                },
+                Some(Work::AcceptingRequest) => rsx! {
+                    p { "{words.plain(accept::ACCEPTING)}" }
+                },
+                Some(Work::DeletingHistory) => rsx! {
+                    p { "{words.plain(erase::DELETING)}" }
                 },
                 None => rsx! {},
             }

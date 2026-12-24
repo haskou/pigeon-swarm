@@ -5,7 +5,7 @@
 //! - The name of a sender is text the sender chose: cut to a fixed length,
 //!   isolated, on a line of its own, and never in a title or a sentence. It is
 //!   in no button but the row of the list, where it is an isolated element of
-//!   its own. The account number is always beside it.
+//!   its own. The account number is always beside it, and is said before it.
 //! - A request says "Not confirmed" until its number was compared, and never
 //!   that the sender is verified.
 //! - A request that arrives changes the count and the list. It moves no page,
@@ -15,6 +15,7 @@ use dioxus::prelude::*;
 
 use super::conversation::offset_at;
 use super::handlers::{ShellControl, request_form};
+use super::parts::{AccountLine, SpokenAccount, Who};
 use super::request_panel::Panel;
 use super::{Desk, Fixed, OffsetHandle};
 use crate::components::action::ActionButton;
@@ -73,14 +74,18 @@ pub fn Entry(requests: Requests, open: bool) -> Element {
 
 /// The page: the list, and beside it the panel of the chosen request.
 /// `covered` when the add flow lies over it: then the panel draws no
-/// comparison, so no form of one is on the page twice. `today` is the local day
-/// of now, as the side column takes it.
+/// comparison, so no form of one is on the page twice. `speaks` says that the
+/// status region of the page is here and not in a dialog. `today` is the local
+/// day of now, as the side column takes it; `own` the own name as a sender sees
+/// it.
 #[component]
 pub fn RequestsView(
     pane: RequestsPane,
     requests: Requests,
     covered: bool,
+    speaks: bool,
     today: Option<u64>,
+    own: Option<UserText>,
 ) -> Element {
     let words = texts();
     let rows = requests.rows().to_vec();
@@ -151,7 +156,7 @@ pub fn RequestsView(
                 }
             }
             if let Some(chosen) = pane.chosen {
-                Panel { chosen, covered, today }
+                Panel { chosen, covered, speaks, today, own }
             }
         }
     }
@@ -200,9 +205,9 @@ fn SaidLine(said: Said) -> Element {
     }
 }
 
-/// An action that worked.
+/// An action that worked, here and in the other pages of the shell.
 #[component]
-fn DoneLine(line: Message) -> Element {
+pub(super) fn DoneLine(line: Message) -> Element {
     rsx! {
         p { class: "chat-done", role: "note",
             Icon { name: IconName::Check, size: IconSize::Px17 }
@@ -284,6 +289,33 @@ pub(super) fn SenderName(name: Option<ContactName>) -> Element {
     }
 }
 
+/// The sender of the request `line` a question is about: the name as the list
+/// writes it, or "No name", the account number and the chip.
+#[component]
+pub(super) fn SenderWho(line: RequestLine) -> Element {
+    let words = texts();
+    let label = line.name.is_some().then(|| words.plain(request::NAME_NOTE));
+    let name = match &line.name {
+        Some(name) => rsx! {
+            Untrusted { text: UserText::new(cut_name(name.text())) }
+        },
+        None => rsx! {
+            span { class: "no-name", "{words.plain(request::NO_NAME)}" }
+        },
+    };
+    rsx! {
+        Who {
+            mark: rsx! {
+                Mark { line: line.clone(), size: AvatarSize::Px40 }
+            },
+            label,
+            name,
+            number: line.number,
+            RequestChip { trust: line.trust }
+        }
+    }
+}
+
 /// The chip of a request: "Not confirmed", or "Number compared".
 #[component]
 pub(super) fn RequestChip(trust: RequestTrust) -> Element {
@@ -335,11 +367,9 @@ fn Row(place: usize, line: RequestLine, open: bool, today: Option<u64>) -> Eleme
                 button { r#type: "submit", class: "request-row{state}",
                     Mark { line: line.clone(), size: AvatarSize::Px40 }
                     span { class: "request-words",
+                        SpokenAccount { number: line.number.clone() }
                         SenderName { name: line.name.clone() }
-                        span { class: "request-account",
-                            "{texts().plain(request::ACCOUNT_LABEL)} "
-                            span { class: "request-number", "{line.number.text()}" }
-                        }
+                        AccountLine { number: line.number }
                     }
                     span { class: "request-meta",
                         RequestChip { trust: line.trust }

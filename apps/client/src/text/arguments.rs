@@ -261,25 +261,21 @@ impl Places for Named {
     type Names = [UserText; 1];
 }
 
-/// A message that counts and holds the place of one name.
+/// A message with the place of a list of group numbers: `$groups`. The list is
+/// written by the client ([`super::Texts::listing`]); it is no count, so it
+/// selects no plural form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CountedNamed {
-    /// How many.
-    pub count: u64,
-}
+pub struct Groups;
 
-impl Arguments for CountedNamed {
-    const DECLARED: &'static [Declared] = &[
-        Declared::new("count", Kind::Count),
-        Declared::new("name", Kind::Slot),
-    ];
+impl Arguments for Groups {
+    const DECLARED: &'static [Declared] = &[Declared::new("groups", Kind::Slot)];
 
     fn values(&self) -> Vec<Value> {
-        vec![Value::Count(self.count), Value::Slot(Slot::FIRST)]
+        vec![Value::Slot(Slot::FIRST)]
     }
 }
 
-impl Places for CountedNamed {
+impl Places for Groups {
     type Names = [UserText; 1];
 }
 

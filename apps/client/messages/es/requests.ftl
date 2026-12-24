@@ -54,7 +54,7 @@ requests-gone-text = La lista ha cambiado mientras la tenías abierta.
 ## La comparación del número
 
 requests-compare-title = Compara el número con quien escribe
-requests-compare-intro = Quien escribe ve un número en su pantalla. Pídele que te lo lea o que te lo enseñe en una llamada de confianza, no en un mensaje. Escríbelo aquí.
+requests-compare-intro = Pide a quien escribe el número de seguridad que ve en su aplicación. Puede leértelo o enseñártelo en una llamada de confianza, no en un mensaje. Escríbelo aquí.
 requests-compare-number = Tu número de seguridad con quien escribe
 requests-compare-mismatch-title = Ese no es el número de seguridad entre tú y quien escribe.
 requests-compare-mismatch-text = Revisa cada grupo con esa persona y escríbelo de nuevo. Si sigue sin coincidir, no aceptes esta solicitud.
@@ -67,6 +67,7 @@ requests-compare-nothing-text = La clave de esta cuenta no está marcada como ca
 requests-accept-title = ¿Aceptar esta solicitud?
 requests-accept-body = No se ha confirmado quién escribe. Si aceptas, esa persona podrá escribirte y se añade a tus contactos. No se puede deshacer.
 requests-accept-confirm = Aceptar y añadir
+requests-accepting = Aceptando la solicitud…
 requests-accepted-no-text = Se ha añadido a tus contactos.
 requests-accepted-no-reply = No se ha enviado la respuesta automática a esta persona. Puede ir con el próximo mensaje que le escribas.
 requests-accepted-removed =

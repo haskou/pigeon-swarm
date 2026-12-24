@@ -53,7 +53,7 @@ requests-gone-text = The list changed while you had it open.
 ## The comparison of the number
 
 requests-compare-title = Compare the number with the sender
-requests-compare-intro = The sender sees a number on their screen. Ask them to read it to you or show it on a call you trust, not in a message. Type it here.
+requests-compare-intro = Ask the sender for the safety number in their app. They can read it to you or show it on a call you trust, not in a message. Type it here.
 requests-compare-number = Your safety number with the sender
 requests-compare-mismatch-title = That is not the number for you and the sender.
 requests-compare-mismatch-text = Check each group with them and type it again. If it still does not match, do not accept this request.
@@ -66,6 +66,7 @@ requests-compare-nothing-text = The key of this account is not marked as changed
 requests-accept-title = Accept this request?
 requests-accept-body = The sender is not confirmed. If you accept, this person can write to you and is added to your contacts. You cannot undo this.
 requests-accept-confirm = Accept and add
+requests-accepting = Accepting the request…
 requests-accepted-no-text = Added to your contacts.
 requests-accepted-no-reply = The automatic reply to them was not sent. It can go with the next message you write to them.
 requests-accepted-removed =

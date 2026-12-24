@@ -12,22 +12,25 @@
 //!   lists every variant. No text is built from the message of an error.
 //! - A text names a class of cause and an action. It holds no path, no code
 //!   and no lower error text.
-//! - Exactly eight texts take a value. One takes the place of the step, two take
+//! - Exactly ten texts take a value. One takes the place of the step, two take
 //!   the number of the seed group to type back ([`check::numbered`]): the
 //!   number says where to look and is not secret. One takes the place of the
-//!   character of a new password that cannot be used
-//!   ([`protect::character`]): it says where to look, and the character is
-//!   never named. Two do the same for a typed recovery seed: the place of the
-//!   character that cannot be in a seed, and how many groups have a check letter
-//!   that does not fit ([`restore::problem`]). The last two take two amounts of
-//!   memory the account library counted ([`unlock::memory`], for the unlock and for the creation). Every
-//!   other text is constant.
+//!   character of a new password that cannot be used ([`protect::character`]):
+//!   it says where to look, and the character is never named. Two do the same
+//!   for a typed recovery seed: the place of the character that cannot be in a
+//!   seed, and how many groups have a check letter that does not fit
+//!   ([`restore::problem`]). Two are about a restore that began with another
+//!   node: one takes the address of that node, as a text of its own
+//!   ([`crate::text::UserText`]), and one the hours until any other node can
+//!   finish it ([`restore::Cause::OtherNode`]). The last two take two amounts
+//!   of memory the account library counted ([`unlock::memory`], for the unlock
+//!   and for the creation). Every other text is constant.
 //! - "Nothing was changed" is written only where that is true.
 
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, FindFault, Findability, GroupAsked, IdOrigin, NamesFault,
-    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SeedProblem, SessionFault,
-    Tier, Unsendable,
+    CharacterPlace, CreateFault, FindFault, Findability, GroupAsked, IdOrigin, Leftover,
+    NamesFault, NodeAddress, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault,
+    RemovedBecause, RestoreFault, SeedFault, SeedProblem, SessionFault, Tier, Unsendable,
 };
 use crate::port::pasted_seed::PastedCopy;
 use crate::text::arguments::{Amount, Counted, Figured, Memory, Numbered, Position};
@@ -109,7 +112,13 @@ pub const FULL_SEED_GUIDE: NotBuilt = NotBuilt {
     what: crate::text::notices::not_built::FULL_GUIDE,
 };
 
-/// "Restore with your recovery seed".
+/// The way to give up a restore that cannot be finished.
+pub const STOP_RESTORE: NotBuilt = NotBuilt {
+    what: keys::not_built::STOP_RESTORE,
+};
+
+/// "Restore from seed" of the unlock gate: a restore beside the account that is
+/// in the folder.
 pub const RESTORE_FROM_SEED: NotBuilt = NotBuilt {
     what: keys::not_built::RESTORE_FROM_SEED,
 };
@@ -118,11 +127,6 @@ pub const RESTORE_FROM_SEED: NotBuilt = NotBuilt {
 /// network, offered under the address field. Nothing builds it yet.
 pub const NODE_DISCOVERY: NotBuilt = NotBuilt {
     what: keys::not_built::NODE_DISCOVERY,
-};
-
-/// The message for not enough memory, with its second try.
-pub const MEMORY_MESSAGE: NotBuilt = NotBuilt {
-    what: keys::not_built::MEMORY_MESSAGE,
 };
 
 /// The line that shows the full username.
@@ -518,6 +522,10 @@ pub mod seed {
                 keys::seed::INTERRUPTED_TITLE,
                 keys::seed::INTERRUPTED_TEXT,
             )),
+            SeedHistory::LeftAtUnlock => Some(Notice::warn(
+                keys::seed::INTERRUPTED_TITLE,
+                keys::seed::LEFT_AT_UNLOCK_TEXT,
+            )),
         }
     }
 
@@ -575,9 +583,9 @@ pub mod check {
 /// it shares with other screens, the other texts of this stage are not in it.
 pub mod finishing {
     use super::{
-        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, NO_KEY_STORE_NOW, NodeRefusal, NotBuilt, Notice,
-        OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault, TARGET_REFUSED,
-        Unsendable, keys, node,
+        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, Leftover, NO_KEY_STORE_NOW, NodeRefusal,
+        NotBuilt, Notice, OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault,
+        TARGET_REFUSED, Unsendable, keys, node,
     };
 
     /// What every failed creation says beside its cause: the confirmed seed
@@ -734,6 +742,38 @@ pub mod finishing {
         keys::not_publishable::SEED_TEXT,
     );
 
+    /// What the folder still holds after an account that was never signed was
+    /// asked to be removed.
+    #[must_use]
+    pub const fn leftover(left: Leftover) -> Notice {
+        match left {
+            Leftover::Account => Notice::warn(
+                keys::not_finished::KEPT_TITLE,
+                keys::not_finished::KEPT_TEXT,
+            ),
+            Leftover::KeyFile => Notice::danger(
+                keys::not_finished::PARTLY_TITLE,
+                keys::not_finished::PARTLY_TEXT,
+            ),
+            Leftover::KeyStoreEntry => Notice::info(
+                keys::not_finished::LEFT_TITLE,
+                keys::not_finished::LEFT_ENTRY,
+            ),
+            Leftover::KeyStoreNote => Notice::info(
+                keys::not_finished::LEFT_TITLE,
+                keys::not_finished::LEFT_FILE,
+            ),
+            Leftover::DamagedKeyStoreNote => Notice::warn(
+                keys::not_finished::LEFT_TITLE,
+                keys::not_finished::LEFT_DAMAGED,
+            ),
+            Leftover::NotRead => Notice::danger(
+                keys::not_finished::UNREAD_TITLE,
+                keys::not_finished::UNREAD_TEXT,
+            ),
+        }
+    }
+
     /// Why the account was not opened.
     #[must_use]
     pub const fn session_fault(fault: SessionFault) -> Notice {
@@ -816,6 +856,7 @@ pub mod names {
 /// The account is ready.
 pub mod ready {
     use super::{Key, NoArgs, Notice, OpenAppFault, Tier, keys};
+    use crate::model::first_run::ReadyFor;
 
     /// The value of the fact "This device is protected by". The last value
     /// is not in the design.
@@ -830,13 +871,18 @@ pub mod ready {
     }
 
     /// Why the account did not go over to the app. Not in the design (copy
-    /// review): neither fault is mended by a new press, so both name the
-    /// way out.
+    /// review): neither fault is mended by a new press, so both name the way
+    /// out. For a restored account that is the same profile folder: a new one
+    /// would leave the account behind.
     #[must_use]
-    pub const fn open_fault(fault: OpenAppFault) -> Notice {
+    pub const fn open_fault(fault: OpenAppFault, account: ReadyFor) -> Notice {
+        let text = match account {
+            ReadyFor::NewAccount => keys::ready::OPEN_FAULT_TEXT,
+            ReadyFor::RestoredAccount => keys::restore::OPEN_FAULT_TEXT,
+        };
         match fault {
             OpenAppFault::NotOpen | OpenAppFault::Unclassified => {
-                Notice::danger(keys::ready::OPEN_FAULT_TITLE, keys::ready::OPEN_FAULT_TEXT)
+                Notice::danger(keys::ready::OPEN_FAULT_TITLE, text)
             }
         }
     }
@@ -847,7 +893,8 @@ pub mod ready {
 /// part are not in it.
 pub mod restore {
     use super::{
-        Counted, Figured, FindFault, Key, NoArgs, Notice, PastedCopy, SeedProblem, keys, protect,
+        Counted, Figured, FindFault, Key, NoArgs, NodeAddress, Notice, PastedCopy, RemovedBecause,
+        RestoreFault, SeedProblem, SessionFault, finishing, keys, protect,
     };
 
     /// The sentence under the field for a seed that was not taken.
@@ -934,5 +981,98 @@ pub mod restore {
             | FindFault::RecordsRefused => true,
             FindFault::Unreachable | FindFault::Refused | FindFault::Unclassified => false,
         }
+    }
+
+    /// Above the seed field after a restore that had stopped was removed.
+    #[must_use]
+    pub const fn removed(because: RemovedBecause) -> Notice {
+        match because {
+            RemovedBecause::NothingWasSent => {
+                Notice::info(keys::restore::REMOVED_TITLE, keys::restore::REMOVED_TEXT)
+            }
+            RemovedBecause::KeyRevoked => {
+                Notice::warn(keys::restore::REVOKED_TITLE, keys::restore::REVOKED_TEXT)
+            }
+        }
+    }
+
+    /// Why the restored account was not opened. The password can be dropped by
+    /// then, so without a known cause only a new start opens the account.
+    #[must_use]
+    pub const fn session_fault(fault: SessionFault) -> Notice {
+        match fault {
+            SessionFault::KeyStoreTemporary => finishing::session_fault(fault),
+            SessionFault::Unclassified => Notice::danger(
+                keys::finishing::SESSION_UNCLASSIFIED_TITLE,
+                keys::restore::OPEN_FAULT_TEXT,
+            ),
+        }
+    }
+
+    /// What the screen says of the cause of a restore that did not end.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Cause {
+        /// A notice of constant words.
+        Notice(Notice),
+        /// The restore began with another node.
+        OtherNode {
+            /// The address of that node, as text only.
+            node: NodeAddress,
+            /// The hours until another node can finish it.
+            hours: Counted,
+        },
+    }
+
+    /// Why the restore did not end. No text says what is left on this computer:
+    /// the line after it does.
+    #[must_use]
+    pub fn cause(cause: &RestoreFault) -> Cause {
+        Cause::Notice(match cause {
+            RestoreFault::OtherNode { node, hours } => {
+                return Cause::OtherNode {
+                    node: node.clone(),
+                    hours: Counted { count: *hours },
+                };
+            }
+            RestoreFault::DevicesChanged => Notice::warn(
+                keys::restore::DEVICES_CHANGED_TITLE,
+                keys::restore::DEVICES_CHANGED_TEXT,
+            ),
+            RestoreFault::ListNotTaken => Notice::warn(
+                keys::restore::LIST_NOT_TAKEN_TITLE,
+                keys::restore::LIST_NOT_TAKEN_TEXT,
+            ),
+            RestoreFault::DeviceNotListed => Notice::warn(
+                keys::restore::NOT_LISTED_TITLE,
+                keys::restore::NOT_LISTED_TEXT,
+            ),
+            RestoreFault::ProfileExists => Notice::warn(
+                keys::notice::FOLDER_TAKEN_TITLE,
+                keys::restore::FOLDER_TAKEN_TEXT,
+            ),
+            RestoreFault::OpenElsewhere => super::OPEN_ELSEWHERE,
+            RestoreFault::OtherAccount => Notice::warn(
+                keys::restore::OTHER_ACCOUNT_TITLE,
+                keys::restore::OTHER_ACCOUNT_TEXT,
+            ),
+            RestoreFault::Stuck => {
+                Notice::danger(keys::restore::STUCK_TITLE, keys::restore::STUCK_TEXT)
+            }
+            RestoreFault::Memory => {
+                Notice::warn(keys::unlock::ALLOC_FAILED_TITLE, keys::restore::MEMORY_TEXT)
+            }
+            RestoreFault::KeyStoreTemporary => {
+                finishing::session_fault(SessionFault::KeyStoreTemporary)
+            }
+            RestoreFault::KeyStoreUnusable => Notice::danger(
+                keys::notice::KEY_STORE_LOST_TITLE,
+                keys::restore::KEY_STORE_TEXT,
+            ),
+            RestoreFault::Node(node) => fault(*node),
+            RestoreFault::NoProfile | RestoreFault::Unclassified => Notice::warn(
+                keys::restore::UNCLASSIFIED_TITLE,
+                keys::restore::FAILED_TEXT,
+            ),
+        })
     }
 }

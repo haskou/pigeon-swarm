@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The change of the password of this device.
+//!
+//! The typed passwords are never here: the model learns how the two new ones
+//! look, and the texts travel beside the effect ([`crate::shell_secret`]).
+//! Every submit empties the three fields, also one that sent nothing.
+//!
+//! The change does not belong to its page. It goes on when the person leaves,
+//! and its end waits until it was read. Beside it stands the doubt: while it is
+//! not known which password opens the account, the unlock screen says which one
+//! to try first. Only a confirmed change ends the doubt; "Done" does not, and a
+//! refused try puts back what was known before it.
+
+use super::security::{Opener, require_page};
+use super::{Op, Refusal, SecurityPage, Shell, ShellEffect, Step};
+use crate::model::first_run::PasswordDoubt;
+use crate::port::first_run::{ProtectRefusal, UnlockFault};
+use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::secret::PasswordVerdict;
+
+/// The change of the password, and what is known of the password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordPage {
+    /// Where the change is.
+    pub state: ChangeState,
+    /// Which password opens the account.
+    pub doubt: PasswordDoubt,
+    /// The page said that a new password has a space at an end. The next one
+    /// that has it is taken as typed.
+    pub space_told: bool,
+}
+
+/// Where a change of the password is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeState {
+    /// The form.
+    Form {
+        /// The fields whose text is shown.
+        revealed: Revealed,
+        /// The submit that ended last and why nothing was changed; `None`
+        /// before the first.
+        last: Option<(Op, NotDone)>,
+    },
+    /// The change runs, for the operation `op`.
+    Working {
+        /// The operation.
+        op: Op,
+        /// What was known of the password before it.
+        before: PasswordDoubt,
+    },
+    /// The password was changed, and the person did not read it yet.
+    Done,
+    /// The change is not confirmed, and the person did not read it yet.
+    Unsure {
+        /// The account is closed, so there is no way on but a new start.
+        closed: bool,
+    },
+}
+
+/// A field of the form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordField {
+    /// The password that opens the account now.
+    Current,
+    /// The new password.
+    New,
+    /// The new password again.
+    Repeat,
+}
+
+/// The fields whose text is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Revealed {
+    /// The current password.
+    pub current: bool,
+    /// The new password.
+    pub new: bool,
+    /// The new password again.
+    pub repeat: bool,
+}
+
+/// Why a submit changed nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotDone {
+    /// The two new passwords are different. Nothing was sent.
+    Mismatch,
+    /// The new password has a space at an end. Nothing was sent.
+    EdgeSpace,
+    /// The current password did not open the key file, or nothing could.
+    Current(UnlockFault),
+    /// The new password breaks a rule.
+    New(ProtectRefusal),
+    /// A cause with no words of its own.
+    Other,
+}
+
+impl ChangeState {
+    /// The form with empty, masked fields, after the submit `last`.
+    const fn form(last: Option<(Op, NotDone)>) -> Self {
+        Self::Form {
+            revealed: Revealed {
+                current: false,
+                new: false,
+                repeat: false,
+            },
+            last,
+        }
+    }
+
+    /// What tells one drawing of the form from the next: every submit gives a
+    /// new form, so what was typed stays in none of them. Show and Hide keep
+    /// it. `None` where there is no form.
+    #[must_use]
+    pub fn form_key(&self) -> Option<String> {
+        match self {
+            Self::Form { last: None, .. } => Some("first".to_owned()),
+            Self::Form {
+                last: Some((op, _)),
+                ..
+            } => Some(format!("after-{op:?}")),
+            Self::Working { .. } | Self::Done | Self::Unsure { .. } => None,
+        }
+    }
+}
+
+impl PasswordPage {
+    /// No change was asked for, and the password is known.
+    pub(super) const fn new() -> Self {
+        Self {
+            state: ChangeState::form(None),
+            doubt: PasswordDoubt::Settled,
+            space_told: false,
+        }
+    }
+
+    /// What a lock keeps: which password opens the account.
+    pub(super) const fn after_lock(&self) -> Self {
+        Self {
+            doubt: self.doubt,
+            ..Self::new()
+        }
+    }
+
+    /// The page that `open` drew is left. A form ends with it, and with the form
+    /// what it said; a change that runs, and an end nobody read, stay. A refusal
+    /// that came while another page was open was not read there.
+    pub(super) const fn left(&mut self, open: &SecurityPage) {
+        let form = matches!(self.state, ChangeState::Form { .. });
+        if form
+            && matches!(
+                open,
+                SecurityPage::Password | SecurityPage::Compromised(Opener::Password)
+            )
+        {
+            self.state = ChangeState::form(None);
+            self.space_told = false;
+        }
+    }
+
+    /// The form shows no text any more: another page covers it, and its fields
+    /// are gone.
+    pub(super) const fn cover(&mut self) {
+        if let ChangeState::Form { revealed, .. } = &mut self.state {
+            *revealed = Revealed {
+                current: false,
+                new: false,
+                repeat: false,
+            };
+        }
+    }
+}
+
+impl Shell {
+    /// Whether a change of the password ended not confirmed and its page is not
+    /// open, so the person has to be told over another one.
+    #[must_use]
+    pub fn unsure_unseen(&self) -> bool {
+        matches!(self.password.state, ChangeState::Unsure { .. })
+            && self.security != SecurityPage::Password
+    }
+}
+
+/// `shell` with the change at `state`.
+fn at(shell: &Shell, state: ChangeState) -> Shell {
+    let mut next = shell.clone();
+    next.password.state = state;
+    next
+}
+
+/// Whether the page of the password is open.
+fn require_open(shell: &Shell) -> Result<(), Refusal> {
+    require_page(shell)?;
+    if shell.security == SecurityPage::Password {
+        Ok(())
+    } else {
+        Err(Refusal::Unexpected)
+    }
+}
+
+/// "Change password" on the Security and recovery page.
+pub(super) fn open(shell: &Shell) -> Step {
+    require_page(shell)?;
+    if shell.security != SecurityPage::Overview {
+        return Err(Refusal::Unexpected);
+    }
+    let mut next = shell.clone();
+    next.security = SecurityPage::Password;
+    Ok((next, ShellEffect::None))
+}
+
+/// "Back" on the form and while the change runs.
+pub(super) fn leave(shell: &Shell) -> Step {
+    require_open(shell)?;
+    let mut next = shell.clone();
+    next.leave_security();
+    Ok((next, ShellEffect::None))
+}
+
+/// Show or Hide on `field`.
+pub(super) fn reveal(shell: &Shell, field: PasswordField) -> Step {
+    require_open(shell)?;
+    let ChangeState::Form { mut revealed, last } = shell.password.state.clone() else {
+        return Err(Refusal::Unexpected);
+    };
+    let shown = match field {
+        PasswordField::Current => &mut revealed.current,
+        PasswordField::New => &mut revealed.new,
+        PasswordField::Repeat => &mut revealed.repeat,
+    };
+    *shown = !*shown;
+    Ok((
+        at(shell, ChangeState::Form { revealed, last }),
+        ShellEffect::None,
+    ))
+}
+
+/// "Change password" on the form. Two different new passwords, and the first
+/// one with a space at an end, are told and not sent. Otherwise the passwords
+/// are on their way beside the effect, and from now on nobody knows which one
+/// opens the account.
+pub(super) fn submit(shell: &Shell, verdict: PasswordVerdict) -> Step {
+    require_open(shell)?;
+    match shell.password.state {
+        ChangeState::Form { .. } => {}
+        ChangeState::Working { .. } => return Err(Refusal::Busy),
+        ChangeState::Done | ChangeState::Unsure { .. } => return Err(Refusal::Unexpected),
+    }
+    let mut next = shell.clone();
+    let op = next.take_op();
+    let not_sent = match verdict {
+        PasswordVerdict::Mismatch => Some(NotDone::Mismatch),
+        PasswordVerdict::EdgeSpace if !shell.password.space_told => Some(NotDone::EdgeSpace),
+        PasswordVerdict::EdgeSpace | PasswordVerdict::Ready => None,
+    };
+    if let Some(why) = not_sent {
+        next.password.space_told |= why == NotDone::EdgeSpace;
+        next.password.state = ChangeState::form(Some((op, why)));
+        return Ok((next, ShellEffect::None));
+    }
+    next.password.state = ChangeState::Working {
+        op,
+        before: shell.password.doubt,
+    };
+    next.password.doubt = PasswordDoubt::MayHaveChanged;
+    Ok((next, ShellEffect::ChangePassword { op }))
+}
+
+/// The answer of `change_password` of the operation `op`, whatever page is
+/// open.
+pub(super) fn answered(
+    shell: &Shell,
+    op: Op,
+    answer: Result<PasswordChanged, ChangeFault>,
+) -> Step {
+    let before = match shell.password.state {
+        ChangeState::Working { op: runs, before } if runs == op => before,
+        ChangeState::Working { .. }
+        | ChangeState::Form { .. }
+        | ChangeState::Done
+        | ChangeState::Unsure { .. } => return Err(Refusal::Unexpected),
+    };
+    let refused = |why| (ChangeState::form(Some((op, why))), before);
+    let unsure = |closed| {
+        (
+            ChangeState::Unsure { closed },
+            PasswordDoubt::MayHaveChanged,
+        )
+    };
+    let (state, doubt) = match answer {
+        Ok(PasswordChanged::Confirmed) => (ChangeState::Done, PasswordDoubt::Settled),
+        Ok(PasswordChanged::NotConfirmed) => unsure(false),
+        Err(ChangeFault::Closed) => unsure(true),
+        Err(ChangeFault::Current(fault)) => refused(NotDone::Current(fault)),
+        Err(ChangeFault::New(refusal)) => refused(NotDone::New(refusal)),
+        Err(ChangeFault::NotChanged) => refused(NotDone::Other),
+    };
+    let mut next = at(shell, state);
+    next.password.doubt = doubt;
+    Ok((next, ShellEffect::None))
+}
+
+/// "Done": the end was read, on its page or on the notice over another one. The
+/// doubt stays. The end of a closed account has no "Done".
+pub(super) fn end_read(shell: &Shell) -> Step {
+    match shell.password.state {
+        ChangeState::Done => require_open(shell)?,
+        ChangeState::Unsure { closed: false } => {}
+        ChangeState::Unsure { closed: true }
+        | ChangeState::Form { .. }
+        | ChangeState::Working { .. } => return Err(Refusal::Unexpected),
+    }
+    let mut next = at(shell, ChangeState::form(None));
+    next.password.space_told = false;
+    if next.security == SecurityPage::Password {
+        next.security = SecurityPage::Overview;
+    }
+    Ok((next, ShellEffect::None))
+}

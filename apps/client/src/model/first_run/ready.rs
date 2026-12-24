@@ -8,14 +8,25 @@ use crate::port::first_run::{AccountNumber, NodeAddress, OpenAppFault, Tier};
 /// The last screen of the flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
-    /// The node the account was published on.
+    /// The node the account, or this device, was published on.
     pub node: NodeAddress,
     /// How the key of this device is protected.
     pub tier: Tier,
     /// The account number, as the backend gave it.
     pub account_number: AccountNumber,
+    /// Which account it is: the words of the screen say so.
+    pub account: ReadyFor,
     /// Where the hand-over to the app stands.
     pub phase: ReadyPhase,
+}
+
+/// The account the last screen is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadyFor {
+    /// The one the first run made.
+    NewAccount,
+    /// The one that was restored from its recovery seed.
+    RestoredAccount,
 }
 
 /// Where the hand-over of the open account to the app stands.

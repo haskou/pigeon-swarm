@@ -7,8 +7,8 @@ use super::variants::{CLEAR_FAULTS, FULLS, KEEP_FAULTS};
 use super::{Run, held, open_with_two, say};
 use crate::model::shell::strings::history as strings;
 use crate::model::shell::{
-    Choice, Composer, ComposerPhase, Erase, Form, Full, KeepPage, LanguageNote, Op, Page, Read,
-    Save, Shell,
+    Choice, Composer, ComposerPhase, Erase, Form, Full, KeepPage, LanguageNote, Main, Op, Page,
+    Read, Save, Shell, Subject,
 };
 use crate::port::chat::{MessageText, Trust};
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, key};
@@ -80,7 +80,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
         ));
     }
     let asking = |fault| Erase::Asking {
-        with: key(1),
+        with: Subject::of(&contact(1, "Ada")),
         fault,
     };
     let mut erases = vec![
@@ -89,7 +89,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
         (
             "deleting".to_owned(),
             Erase::Deleting {
-                with: key(1),
+                with: Subject::of(&contact(1, "Ada")),
                 op: Op::new(0),
             },
         ),
@@ -105,6 +105,11 @@ pub(super) fn states() -> Vec<(String, Shell)> {
     let mut emptied = chatting(ada(Trust::NotVerified), read(Vec::new()));
     emptied.deleted = Some(key(1));
     states.push(("emptied".to_owned(), emptied));
+    let mut gone = super::alias::on_ada();
+    if let Main::Contact(details) = &mut gone.main {
+        details.erased = true;
+    }
+    states.push(("details, history deleted".to_owned(), gone));
     states.extend(settings_states());
     states
 }
@@ -191,6 +196,8 @@ fn settings_states() -> Vec<(String, Shell)> {
     states.extend(super::nodes::states());
     states.extend(super::account::states());
     states.extend(super::devices::states());
+    states.extend(super::security::states());
+    states.extend(super::password::states());
     states.extend(super::profile::states());
     states.extend(super::username::states());
     for &fault in KEEP_FAULTS {
@@ -283,7 +290,7 @@ fn the_notice_of_a_full_chat_deletes_nothing_by_itself() {
     assert_eq!(
         run.model().erase,
         Some(Erase::Asking {
-            with: key(1),
+            with: Subject::of(&contact(1, "Ada")),
             fault: None
         })
     );
@@ -448,7 +455,7 @@ fn the_user_settings_row_opens_the_page_and_reads_the_space() {
 }
 
 #[test]
-fn the_pages_of_the_menu_that_are_not_built_have_one_marker() {
+fn the_page_of_the_menu_that_is_not_built_has_the_one_marker() {
     let html = Run::at(settings_page(loaded(space(40, None)))).html();
     assert_eq!(marked_parts(&html).len(), 1, "{html}");
     for key in [

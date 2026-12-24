@@ -12,14 +12,12 @@ use dioxus::prelude::*;
 use super::Desk;
 use super::conversation::PendingMark;
 use super::handlers::{ShellControl, retry_form, retry_pending_form};
-use super::parts::LineView;
 use crate::components::button::{Button, ButtonKind};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::model::shell::strings::chat::{DELIVERED, Loudness, delivery_words, send_fault};
 use crate::port::chat::{Delivery, HistoryPosition, Rest, RowKey};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
-use crate::text::UserText;
 use crate::text::common::words as common;
 use crate::text::shell::chat as text;
 
@@ -42,7 +40,6 @@ pub(super) const fn icon_of(state: Delivery, loudness: Loudness) -> IconName {
 pub fn DeliveryLine(
     state: Delivery,
     app_retries: bool,
-    name: UserText,
     retry: Option<(HistoryPosition, RowKey)>,
     sends: bool,
 ) -> Element {
@@ -61,13 +58,9 @@ pub fn DeliveryLine(
         div { class,
             Icon { name: icon, size: if words.loudness == Loudness::Quiet { IconSize::Px13 } else { IconSize::Px14 } }
             div { class: "delivery-words",
-                p { class: "delivery-line",
-                    LineView { line: words.line, name: name.clone() }
-                }
+                p { class: "delivery-line", "{texts().plain(words.line)}" }
                 if let Some(line) = more {
-                    p { class: "delivery-why",
-                        LineView { line, name }
-                    }
+                    p { class: "delivery-why", "{texts().plain(line)}" }
                 }
             }
             if state == Delivery::Sent {

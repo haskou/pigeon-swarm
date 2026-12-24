@@ -158,7 +158,7 @@ fn a_chat_row_opens_the_conversation_of_its_contact_and_reads_its_newest_page() 
     );
     let html = run.html();
     assert!(
-        html.contains("<h2 class=\"chat-name\"><bdi>Bruno</bdi></h2>"),
+        html.contains("<h2 id=\"chat-name\" class=\"chat-name\"><bdi>Bruno</bdi></h2>"),
         "{html}"
     );
     assert!(html.contains("class=\"chat-row open\""), "{html}");

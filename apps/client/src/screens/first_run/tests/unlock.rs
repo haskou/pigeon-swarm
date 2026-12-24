@@ -6,15 +6,17 @@ use std::collections::BTreeSet;
 
 use dioxus::html::input_data::keyboard_types::Key;
 
+use super::render::sheet;
 use super::{Run, say};
 use crate::components::icon::IconName;
 use crate::model::first_run::strings::{self, node, unlock as text};
 use crate::model::first_run::unlock::offers_restore;
 use crate::model::first_run::{
-    Finishing, LockNote, NodeFor, NodeForm, NodePhase, NodeStep, Problem, Session, Stage, Unlock,
-    UnlockState,
+    Finishing, LockNote, NodeFor, NodeForm, NodePhase, NodeStep, PasswordDoubt, Problem, Session,
+    Stage, Unlock, UnlockState,
 };
 use crate::model::shell::strings::nodes::UNREADABLE;
+use crate::model::shell::strings::password::UNSURE;
 use crate::port::doubles::{Call, Script, account_number, saved_node};
 use crate::port::first_run::{
     AccountNode, IdOrigin, MemorySize, NodeEntry, NodeRefusal, OpenAppFault, Tier, Unfinished,
@@ -24,7 +26,9 @@ use crate::port::notices::Unread;
 use crate::screens::first_run::forms;
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::unlock::{STATUS_ID, UNLOCKING_BODY_ID};
-use crate::test_probes::{asking_in_dialog, catalogue, english, escaped, key_press};
+use crate::test_probes::{
+    asking_in_dialog, catalogue, declarations, english, escaped, key_press, rule_body,
+};
 use crate::text::first_run as keys;
 use crate::text::{Language, Texts};
 
@@ -465,6 +469,92 @@ fn draw_after_a_lock(state: UnlockState, note: LockNote) -> String {
 }
 
 #[test]
+fn the_button_of_the_gate_stands_over_everything_that_may_need_a_scroll() {
+    let after_a_lock = Session::new().locked_set(LockNote {
+        draft_dropped: true,
+        send_unanswered: true,
+        ..LockNote::default()
+    });
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let words = Texts::new(catalogue().0, language);
+        let [unlock, forgot, restore, gone] = [
+            keys::unlock::UNLOCK,
+            keys::unlock::FORGOT,
+            keys::unlock::RESTORE,
+            keys::unlock::ANOTHER_STORE_GONE_ACTION,
+        ]
+        .map(|key| format!(">{}<", escaped(&words.plain(key).to_string())));
+        for tier in [Tier::PasswordOnly, Tier::SystemLogin] {
+            let page = |state, session: &Session| {
+                let stage = gate(Some(tier), state);
+                let script = Script::all_good();
+                Run::in_language(stage, session.clone(), script, catalogue().0, language).html()
+            };
+            // Each part of the card once, from the top to the bottom.
+            let in_order = |html: &str, parts: &[&str]| {
+                let places: Vec<usize> = parts
+                    .iter()
+                    .map(|part| {
+                        assert_eq!(html.matches(part).count(), 1, "{part}: {html}");
+                        html.find(part).expect("counted")
+                    })
+                    .collect();
+                assert!(places.is_sorted(), "{parts:?} at {places:?}: {html}");
+            };
+            let form = UnlockState::Form { problem: None };
+            for (session, note) in [(&Session::new(), false), (&after_a_lock, true)] {
+                let html = page(form, session);
+                let parts = [
+                    "class=\"logo\"",
+                    "id=\"unlock-status\"",
+                    "type=\"password\"",
+                    &unlock,
+                    &forgot,
+                    &restore,
+                ];
+                in_order(&html, &parts);
+                assert_eq!(takes_the_place_of_the_logo(&html), note, "{html}");
+            }
+            let html = page(ANOTHER_STORE, &Session::new());
+            in_order(&html, &["class=\"logo\"", "id=\"unlock-status\"", &gone]);
+            assert!(takes_the_place_of_the_logo(&html), "{html}");
+        }
+    }
+}
+
+/// Whether the status region starts with a note, which hides the logo in a low
+/// window.
+fn takes_the_place_of_the_logo(html: &str) -> bool {
+    let (_, content) = status(html).split_once('>').expect("the region");
+    content.starts_with("<div class=\"note ")
+}
+
+#[test]
+fn in_a_low_window_the_logo_and_the_spacing_of_the_gate_give_way() {
+    let sheet = sheet();
+    let (_, low) = sheet
+        .split_once("@media (max-height: 780px) {")
+        .expect("the rules of a low window");
+    for (selector, wanted) in [
+        (
+            ".gate:has(> .unlock-status)",
+            &["gap: var(--space-3)", "padding-block: var(--space-6)"][..],
+        ),
+        (
+            ".gate:has(> .unlock-status) .logo",
+            &["width: 48px", "height: 48px"],
+        ),
+        (
+            ".gate:has(> .unlock-status > .note) > .hero",
+            &["display: none"],
+        ),
+    ] {
+        let body = rule_body(low, selector).unwrap_or_else(|| panic!("no rule of {selector}"));
+        assert_eq!(declarations(&body), wanted, "{selector}");
+    }
+}
+
+#[test]
 fn the_gate_after_a_lock_says_so_over_the_password_form() {
     let html = draw_after_a_lock(UnlockState::Form { problem: None }, LockNote::default());
     let region = above_the_form(&html);
@@ -496,6 +586,7 @@ fn the_note_of_a_lock_says_what_became_of_a_draft_and_of_a_send_without_an_answe
                 removed: row & 4 != 0,
                 draft_dropped: row & 2 != 0,
                 send_unanswered: row & 1 != 0,
+                password: PasswordDoubt::Settled,
             };
             let gate = gate(None, UnlockState::Form { problem: None });
             let session = Session::new().locked_set(note);
@@ -520,6 +611,72 @@ fn the_note_of_a_lock_says_what_became_of_a_draft_and_of_a_send_without_an_answe
                     last = at;
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn in_doubt_about_the_password_every_form_says_which_one_to_try_first() {
+    let forms = [
+        UnlockState::Form { problem: None },
+        UnlockState::Form {
+            problem: Some(Problem::WrongPassword),
+        },
+        UnlockState::FormTryAnyway {
+            needed: NEEDED,
+            available: AVAILABLE,
+        },
+        UnlockState::OpenElsewhere,
+        UnlockState::Unclassified,
+    ];
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let words = Texts::new(catalogue().0, language);
+        let says = |html: &str, key| html.contains(&escaped(words.plain(key).as_str()));
+        for state in forms {
+            for (password, removed) in [
+                (PasswordDoubt::MayHaveChanged, false),
+                (PasswordDoubt::MayHaveChanged, true),
+                (PasswordDoubt::Settled, false),
+            ] {
+                let note = LockNote {
+                    removed,
+                    password,
+                    ..LockNote::default()
+                };
+                let session = Session::new().locked_set(note);
+                let script = Script::all_good();
+                let run =
+                    Run::in_language(gate(None, state), session, script, catalogue().0, language);
+                let html = run.html();
+                let doubt = password == PasswordDoubt::MayHaveChanged;
+                assert_eq!(says(&html, UNSURE.title), doubt, "{state:?}: {html}");
+                assert_eq!(says(&html, UNSURE.text), doubt, "{state:?}: {html}");
+                if matches!(state, UnlockState::Form { .. }) {
+                    // The note of a plain lock gives its place to this one, the
+                    // note of a removal does not.
+                    let plain = says(&html, keys::unlock::LOCKED_TITLE);
+                    assert_eq!(plain, !doubt, "{html}");
+                    let gone = says(&html, keys::unlock::REMOVED_TITLE);
+                    assert_eq!(gone, removed, "{html}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_notice_of_a_short_memory_speaks_of_the_check_and_not_of_the_unlock() {
+    for (language, check, unlock) in [
+        (Language::ENGLISH, "check", "unlock"),
+        (Language::SPANISH, "comprobar", "desbloque"),
+    ] {
+        let words = Texts::new(catalogue().0, language);
+        let title = words.plain(keys::unlock::MEMORY_TITLE);
+        let text = words.words(keys::unlock::MEMORY_SHORT, &text::memory(NEEDED, AVAILABLE));
+        for said in [title.as_str(), text.as_str()] {
+            let said = said.to_lowercase();
+            assert!(said.contains(check), "{said}");
+            assert!(!said.contains(unlock), "{said}");
         }
     }
 }
@@ -572,7 +729,7 @@ fn a_short_memory_names_both_amounts_and_offers_retry_and_the_markers() {
     );
     let region = status(&html);
     assert!(
-        region.contains("Not enough free memory to unlock"),
+        region.contains("Not enough free memory to check your password"),
         "{region}"
     );
     assert!(
@@ -770,7 +927,7 @@ fn memory_amounts_are_rounded_for_reading() {
             keys::unlock::MEMORY_SHORT,
             &text::memory(MemorySize::bytes(bytes), MemorySize::bytes(0)),
         );
-        let start = format!("Unlocking needs about {shown} of free memory and about ");
+        let start = format!("Checking your password needs about {shown} of free memory and about ");
         assert!(said.starts_with(&start), "{said}");
     }
 }
@@ -914,7 +1071,7 @@ fn a_cause_that_is_not_told_apart_keeps_the_form_and_names_the_missing_part() {
     for words in [
         "Could not unlock. Check your password and try again.",
         &say(text::TEMPORARY.title),
-        "Not enough free memory to unlock",
+        "Not enough free memory to check your password",
         "The device key is unavailable",
     ] {
         assert!(!html.contains(&escaped(words)), "{words}: {html}");
@@ -1018,22 +1175,56 @@ fn unlock_sends_the_typed_password_once_and_asks_for_the_node_of_the_account() {
     assert!(!format!("{:?}", run.model()).contains(PLANTED));
 }
 
-#[test]
-fn a_new_setup_after_an_unfinished_one_says_that_the_seed_on_paper_is_worthless() {
-    let mut run = on_the_form(answering(Err(UnlockFault::IncompleteCreation)));
-    assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+/// Goes on from the welcome to the gate of a new account.
+fn on_to_the_seed_gate(run: &mut Run) {
     assert!(run.press(Control::WelcomeCreate));
     run.take_node(NODE);
     assert!(run.submit(
         Control::ProtectContinue,
         &[("password", PLANTED), ("password-repeat", PLANTED)]
     ));
+}
 
-    let html = run.html();
-    let notice = strings::seed::history(crate::model::first_run::SeedHistory::Interrupted)
-        .expect("words for the notes");
-    assert!(html.contains(&say(notice.title)), "{html}");
-    assert!(html.contains(&say(notice.text)), "{html}");
+#[test]
+fn a_new_setup_after_an_unfinished_one_tells_nobody_to_throw_a_seed_away() {
+    // What the unlock found can be the leftover of a restore, and then the seed
+    // on paper is the one of an account that exists.
+    let words = [
+        (Language::DEFAULT, "throw", "keep its recovery seed"),
+        (
+            Language::SPANISH,
+            "tira",
+            "guarda su semilla de recuperación",
+        ),
+    ];
+    for (language, throw_away, keep) in words {
+        let mut run = Run::in_language(
+            gate(None, UnlockState::Form { problem: None }),
+            Session::new(),
+            answering(Err(UnlockFault::IncompleteCreation)),
+            crate::test_probes::catalogue().0,
+            language,
+        );
+        assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+        on_to_the_seed_gate(&mut run);
+        let html = run.html();
+        assert!(html.contains(keep), "{html}");
+        assert!(!html.to_lowercase().contains(throw_away), "{html}");
+
+        // A stop at the gate changes nothing of it: no seed was shown.
+        assert!(run.press(Control::SeedGateCancel));
+        assert!(run.press(Control::SeedGateStop));
+        on_to_the_seed_gate(&mut run);
+        let html = run.html();
+        assert!(html.contains(keep), "{html}");
+        assert!(!html.to_lowercase().contains(throw_away), "{html}");
+
+        // Nor is the seed that follows said to replace one that is worthless.
+        assert!(run.press(Control::SeedShow));
+        let html = run.html();
+        assert!(matches!(run.stage(), Stage::SeedShown(_)), "{html}");
+        assert!(!html.to_lowercase().contains(throw_away), "{html}");
+    }
 }
 
 #[test]
@@ -1636,6 +1827,7 @@ fn after_a_lock_its_note_comes_first_and_another_key_store_has_the_next_screen_a
         removed: true,
         draft_dropped: true,
         send_unanswered: true,
+        password: PasswordDoubt::Settled,
     };
     let of_the_lock = [
         keys::unlock::REMOVED_TITLE,

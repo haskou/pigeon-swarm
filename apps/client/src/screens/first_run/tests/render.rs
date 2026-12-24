@@ -6,18 +6,18 @@
 use std::collections::BTreeSet;
 
 use super::{
-    CHARACTER_SEVEN, CREATE_FAULTS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, SEED_FAULTS,
-    SEED_HISTORIES, SESSION_FAULTS, START_REFUSALS, TIERS, UNSENDABLE, check, create_failed,
-    created, entry, every_state, gate, names, node_fault, node_form, node_reached, node_step,
-    not_confirmed, opened, other_address, protect, protect_notices, protect_without_key_store,
-    ready, ready_at, say, unfinished_states, unsendable, with_node,
+    CHARACTER_SEVEN, CREATE_FAULTS, LEFTOVERS, NAMES_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run,
+    SEED_FAULTS, SEED_HISTORIES, SESSION_FAULTS, START_REFUSALS, TIERS, UNSENDABLE, check,
+    create_failed, created, entry, every_state, gate, names, node_fault, node_form, node_reached,
+    node_step, not_all_removed, not_confirmed, opened, other_address, protect, protect_notices,
+    protect_without_key_store, ready, ready_at, say, unfinished_states, unsendable, with_node,
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
-use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
+use crate::model::first_run::finishing::{WayOn, can_start_again, offers_lower_tier, way_on};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
     CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NamesProgress, NodeFor, NodePhase,
-    NodeStep, Protect, ProtectForm, ProtectNotice, ReadyPhase, Restore, Reveal, SeedGate,
+    NodeStep, Protect, ProtectForm, ProtectNotice, ReadyFor, ReadyPhase, Restore, Reveal, SeedGate,
     SeedHistory, SeedShown, Session, Setup, Stage, Welcome,
 };
 use crate::port::doubles::{
@@ -25,16 +25,17 @@ use crate::port::doubles::{
     reached_node,
 };
 use crate::port::first_run::{
-    CreateFault, Findability, IdOrigin, MemorySize, NamesFault, NodeId, NodeRefusal, OpenAppFault,
-    ProtectRefusal, PublishFault, ReachedNode, Tier, Unsendable,
+    CreateFault, Findability, IdOrigin, LeftBehind, Leftover, MemorySize, NamesFault, NodeId,
+    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, ReachedNode, RestoreFault, Tier,
+    Unsendable,
 };
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{
-    assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for,
-    marked_parts, rule_body, without_comments,
+    Region, assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for,
+    marked_parts, regions_of, rule_body, without_comments,
 };
-use crate::text::Language;
 use crate::text::first_run as keys;
+use crate::text::{Language, Texts};
 
 /// The markup of the flow at `stage` with `session`.
 fn draw(stage: Stage, session: Session) -> String {
@@ -172,7 +173,7 @@ fn forms_of(controls: &[Control]) -> BTreeSet<&'static str> {
 }
 
 /// The style sheet of the page, without its comments.
-fn sheet() -> String {
+pub(super) fn sheet() -> String {
     let asset = ASSETS
         .iter()
         .find(|asset| asset.path == STYLESHEET_PATH)
@@ -1076,6 +1077,7 @@ fn the_gate_says_what_happened_to_an_earlier_seed() {
     assert!(strings::seed::history(SeedHistory::First).is_none());
     assert!(strings::seed::history(SeedHistory::Discarded).is_some());
     assert!(strings::seed::history(SeedHistory::Interrupted).is_some());
+    assert!(strings::seed::history(SeedHistory::LeftAtUnlock).is_some());
 }
 
 #[test]
@@ -1536,25 +1538,22 @@ fn a_failed_creation_says_why_and_offers_only_what_can_help() {
             expected.insert(Control::FinishingLowerAsk.form());
         }
         assert_eq!(forms(&html), expected, "{fault:?}");
-        let parts_expected = if fault == CreateFault::Unclassified {
-            parts_of(&[strings::MEMORY_MESSAGE])
-        } else {
-            BTreeSet::new()
-        };
-        assert_eq!(marked_parts(&html), parts_expected, "{fault:?}");
+        // A creation with too little memory is told on the password step, so
+        // no fault here leaves a part to be built.
+        assert_eq!(marked_parts(&html), BTreeSet::new(), "{fault:?}");
         // No second try with the same seed, and no step back to the check.
         assert!(!html.contains(">Try again<"), "{fault:?}: {html}");
         assert!(!html.contains(">Back<"), "{fault:?}: {html}");
         assert!(!html.contains("role=\"dialog\""), "{fault:?}: {html}");
     }
-    let html = draw(create_failed(CreateFault::Unclassified, false), with_node());
-    assert!(
-        html.contains(&format!(
-            "<span class=\"todo-panel-detail\">{}</span>",
-            say(strings::MEMORY_MESSAGE.what)
-        )),
-        "{html}"
-    );
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let html = draw_in(
+            language,
+            create_failed(CreateFault::Unclassified, false),
+            with_node(),
+        );
+        assert!(!html.contains("todo-"), "{html}");
+    }
 }
 
 #[test]
@@ -1896,7 +1895,7 @@ fn an_account_that_cannot_be_sent_again_offers_no_send_and_says_why() {
 }
 
 #[test]
-fn an_account_that_was_never_signed_says_so_and_offers_nothing_to_send() {
+fn an_account_that_was_never_signed_says_so_and_offers_a_new_account_in_its_place() {
     let html = draw(
         Stage::Finishing(Finishing::NeverSigned),
         created(Tier::SystemLogin),
@@ -1909,21 +1908,143 @@ fn an_account_that_was_never_signed_says_so_and_offers_nothing_to_send() {
         keys::not_finished::TEXT,
         keys::not_finished::SEED_TEXT,
         keys::not_finished::BACKUP_TEXT,
-        keys::not_finished::FOLDER_TEXT,
     ] {
         assert!(html.contains(&body(&say(text))), "{html}");
     }
-    assert_only_the_close(&html);
+    assert_offers_no_way_to_send(&html);
+    assert!(html.contains(&close_button("ghost")), "{html}");
+    assert_marker(&html, strings::finishing::CLOSE_APP);
+    assert!(
+        html.contains(&action(
+            "primary",
+            Control::FinishingNewAccount,
+            "Make a new account"
+        )),
+        "{html}"
+    );
+    assert_eq!(
+        forms(&html),
+        forms_of(&[Control::FinishingClose, Control::FinishingNewAccount])
+    );
+    assert!(!html.contains("role=\"dialog\""), "{html}");
+    // The way on stands before the control that does nothing yet.
+    let place = |control: Control| html.find(&format!("form=\"{}\"", control.form()));
+    let new_account = place(Control::FinishingNewAccount);
+    assert!(new_account.is_some(), "{html}");
+    assert!(new_account < place(Control::FinishingClose), "{html}");
+}
+
+#[test]
+fn the_screen_of_a_never_signed_account_sends_nobody_to_another_folder() {
+    for state in [
+        Finishing::NeverSigned,
+        Finishing::AskingToRemove { waiting: false },
+    ] {
+        for (language, said) in [
+            (Language::ENGLISH, "another profile folder"),
+            (Language::SPANISH, "otra carpeta"),
+        ] {
+            let html = draw_in(
+                language,
+                Stage::Finishing(state.clone()),
+                created(Tier::SystemLogin),
+            );
+            assert!(!html.contains(said), "{state:?}: {html}");
+        }
+    }
+}
+
+#[test]
+fn the_removal_asks_first_with_the_answer_that_keeps_in_focus() {
+    // The wait of the answer that removes is over at once here.
+    let html = draw(
+        Stage::Finishing(Finishing::AskingToRemove { waiting: false }),
+        created(Tier::SystemLogin),
+    );
+    for text in [
+        "Remove this unfinished account from this computer?",
+        "Pigeon Swarm removes what this folder holds of it. Then you can make a new account here. You cannot undo this.",
+        "Keep its recovery seed. If this folder was put back from a backup, the account may already exist, and its seed is what you need to get it back.",
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    let keep = "<button type=\"submit\" class=\"button neutral\" form=\"finishing-keep\" autofocus=true>Keep it</button>";
+    let remove = action(
+        "danger",
+        Control::FinishingRemove,
+        "Remove it and make a new account",
+    );
+    let (Some(first), Some(second)) = (html.find(keep), html.find(&remove)) else {
+        panic!("an answer is missing: {html}")
+    };
+    assert!(first < second, "the answer that keeps comes first: {html}");
+    assert_eq!(html.matches("autofocus").count(), 1, "{html}");
+    // The close button and the backdrop keep too, and one control removes.
+    assert_eq!(html.matches("form=\"finishing-keep\"").count(), 3, "{html}");
+    assert_eq!(
+        html.matches("form=\"finishing-remove\"").count(),
+        1,
+        "{html}"
+    );
+}
+
+#[test]
+fn a_removal_that_left_something_says_what_and_offers_what_can_follow() {
+    for left in LEFTOVERS {
+        let html = draw(not_all_removed(left), created(Tier::SystemLogin));
+        assert_notice(&html, strings::finishing::leftover(left));
+        for text in [
+            keys::not_finished::SEED_TEXT,
+            keys::not_finished::BACKUP_TEXT,
+        ] {
+            assert!(html.contains(&body(&say(text))), "{left:?}: {html}");
+        }
+        assert_offers_no_way_to_send(&html);
+        if way_on(left) == WayOn::Nowhere {
+            assert_only_the_close(&html);
+        } else {
+            assert_eq!(
+                forms(&html),
+                forms_of(&[Control::FinishingContinue]),
+                "{left:?}"
+            );
+            assert!(
+                html.contains(&action("primary", Control::FinishingContinue, "Continue")),
+                "{left:?}: {html}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_screen_of_a_running_removal_has_no_control() {
+    let html = draw(
+        Stage::Finishing(Finishing::Removing),
+        created(Tier::SystemLogin),
+    );
+    assert!(
+        html.contains(
+            "<h1 class=\"gate-title\" tabindex=\"-1\" autofocus=true>Removing the unfinished account</h1>"
+        ),
+        "{html}"
+    );
+    assert_eq!(forms(&html), BTreeSet::new());
+}
+
+/// Checks that the page offers no way to send the account.
+#[track_caller]
+fn assert_offers_no_way_to_send(html: &str) {
+    for way in PUBLISH_ACTIONS {
+        assert!(!html.contains(way), "{way}: {html}");
+    }
+    assert!(!html.contains("<input"), "{html}");
 }
 
 /// Checks that the page offers no way to send the account, and one control:
 /// the close, which is not built yet.
 #[track_caller]
 fn assert_only_the_close(html: &str) {
-    for way in PUBLISH_ACTIONS {
-        assert!(!html.contains(way), "{way}: {html}");
-    }
-    assert!(!html.contains("<input"), "{html}");
+    assert_offers_no_way_to_send(html);
     assert!(html.contains(&close_button("neutral")), "{html}");
     assert_eq!(forms(html), forms_of(&[Control::FinishingClose]));
     assert_marker(html, strings::finishing::CLOSE_APP);
@@ -1990,7 +2111,12 @@ fn no_text_of_these_states_makes_a_forbidden_claim() {
     let mut read = 0;
     for (name, stage, session) in unfinished_states() {
         let never = match &stage {
-            Stage::Finishing(Finishing::NeverSigned) => NEVER_SIGNED_NEVER_SAYS,
+            Stage::Finishing(
+                Finishing::NeverSigned
+                | Finishing::AskingToRemove { .. }
+                | Finishing::Removing
+                | Finishing::NotAllRemoved(_),
+            ) => NEVER_SIGNED_NEVER_SAYS,
             Stage::Finishing(_) => NOT_CONFIRMED_NEVER_SAYS,
             other => panic!("not a state of an unfinished account: {other:?}"),
         };
@@ -2250,6 +2376,44 @@ fn names_is_off_while_the_backend_publishes() {
     }
 }
 
+#[test]
+fn the_names_say_once_that_they_are_being_saved_and_the_region_is_there_before() {
+    let typed = || entry("Ada", "ada", Findability::ByName);
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let saving = Texts::new(crate::test_probes::catalogue().0, language)
+            .plain(keys::names::SAVING)
+            .to_string();
+        let page = |phase| {
+            let stage = Stage::Names(Names {
+                phase,
+                published_name: None,
+            });
+            draw_in(language, stage, opened(Tier::SystemLogin))
+        };
+        let region = |html: &str| match regions_of(html).others[..] {
+            [(Region::Doing, region)] => region.to_owned(),
+            ref others => panic!("{others:?} in {html}"),
+        };
+        let editing = |fault| NamesPhase::Editing {
+            fault,
+            last: Some(typed()),
+        };
+        assert_eq!(region(&page(editing(None))), "");
+        // Both calls of the one press have the same words, so they are read once.
+        for progress in [NamesProgress::DisplayName, NamesProgress::Username] {
+            let entry = typed();
+            let html = page(NamesPhase::Publishing { progress, entry });
+            assert_eq!(region(&html), format!("<p>{saving}</p>"));
+            assert_eq!(html.matches(&saving).count(), 1, "{html}");
+        }
+        for fault in NAMES_FAULTS {
+            let html = page(editing(Some(fault)));
+            assert_eq!(region(&html), "", "{fault:?}");
+            assert!(!html.contains(&saving), "{fault:?}: {html}");
+        }
+    }
+}
+
 // ---- account ready ---------------------------------------------------------------
 
 #[test]
@@ -2307,9 +2471,11 @@ fn ready_is_busy_while_the_account_goes_over_to_the_app() {
         "{html}"
     );
     assert!(
-        !html.contains(&say(
-            strings::ready::open_fault(OpenAppFault::Unclassified).title
-        )),
+        !html.contains(&say(strings::ready::open_fault(
+            OpenAppFault::Unclassified,
+            ReadyFor::NewAccount
+        )
+        .title)),
         "{html}"
     );
 }
@@ -2321,7 +2487,10 @@ fn a_hand_over_that_failed_says_why_and_the_button_can_be_pressed_again() {
             ready_at(Tier::PasswordOnly, ReadyPhase::Failed(fault)),
             opened(Tier::PasswordOnly),
         );
-        assert_notice(&html, strings::ready::open_fault(fault));
+        assert_notice(
+            &html,
+            strings::ready::open_fault(fault, ReadyFor::NewAccount),
+        );
         assert!(
             html.contains(
                 "<button type=\"submit\" class=\"button primary\" form=\"ready-open\">Open Pigeon Swarm</button>"
@@ -2342,7 +2511,10 @@ fn the_notice_of_the_system_login_is_on_the_ready_screen_at_that_level_only() {
     for (name, stage, session) in every_state() {
         let html = draw(stage.clone(), session.clone());
         let expected = match &stage {
-            Stage::Ready(_) => session.tier() == Some(Tier::SystemLogin),
+            // The screen of a restored account shows no level.
+            Stage::Ready(ready) => {
+                ready.account == ReadyFor::NewAccount && session.tier() == Some(Tier::SystemLogin)
+            }
             // The gate names the level its key file names, under its title.
             Stage::Unlock(unlock) => unlock.tier == Some(Tier::SystemLogin),
             Stage::Welcome(_)
@@ -2719,7 +2891,10 @@ fn every_marker_of_a_state_names_its_part() {
         let expected: BTreeSet<String> = match &stage {
             Stage::Unlock(unlock) => super::unlock::parts_of(unlock.state),
             Stage::ExistingAccount => parts_of(&[strings::LINK_DEVICE]),
-            Stage::Restore(Restore::Found { .. }) => parts_of(&[strings::RESTORE_FROM_SEED]),
+            Stage::Restore(Restore::Failed {
+                fault: RestoreFault::Stuck,
+                ..
+            }) => parts_of(&[strings::STOP_RESTORE]),
             // The node that answered is shown, not asked for: no part of the
             // search for nodes is on that screen.
             Stage::Node(step)
@@ -2737,14 +2912,14 @@ fn every_marker_of_a_state_names_its_part() {
             {
                 BTreeSet::new()
             }
-            Stage::Finishing(Finishing::CreateFailed {
-                fault: CreateFault::Unclassified,
-                ..
-            }) => parts_of(&[strings::MEMORY_MESSAGE]),
             Stage::Finishing(
                 Finishing::NotConfirmed { form: None, .. }
                 | Finishing::Unsendable { .. }
-                | Finishing::NeverSigned,
+                | Finishing::NeverSigned
+                | Finishing::AskingToRemove { .. }
+                | Finishing::NotAllRemoved(
+                    Leftover::KeyFile | Leftover::DamagedKeyStoreNote | Leftover::NotRead,
+                ),
             ) => parts_of(&[strings::finishing::CLOSE_APP]),
             Stage::Names(Names {
                 phase:
@@ -2791,7 +2966,10 @@ fn the_step_line_counts_the_five_steps_and_no_other_screen_has_one() {
                 | Finishing::SendingAgain { .. }
                 | Finishing::OpeningSent
                 | Finishing::Unsendable { .. }
-                | Finishing::NeverSigned,
+                | Finishing::NeverSigned
+                | Finishing::AskingToRemove { .. }
+                | Finishing::Removing
+                | Finishing::NotAllRemoved(_),
             )
             | Stage::Node(_)
             | Stage::Welcome(_)
@@ -2824,6 +3002,10 @@ fn no_screen_of_a_new_account_from_the_seed_on_has_a_way_back() {
             | Stage::Restore(Restore::Form(_) | Restore::Reading | Restore::NodeProblem { .. }) => {
                 true
             }
+            // With something kept the one way on is to finish it.
+            Stage::Restore(Restore::Failed { fault, left }) => {
+                left == LeftBehind::Nothing && fault != RestoreFault::ProfileExists
+            }
             Stage::Welcome(_)
             | Stage::SeedGate(_)
             | Stage::SeedShown(_)
@@ -2832,7 +3014,13 @@ fn no_screen_of_a_new_account_from_the_seed_on_has_a_way_back() {
             | Stage::Finishing(_)
             | Stage::Names(_)
             | Stage::Restore(
-                Restore::Looking { .. } | Restore::Found { .. } | Restore::NoAccount { .. },
+                Restore::Looking { .. }
+                | Restore::Found { .. }
+                | Restore::NoAccount { .. }
+                | Restore::Stopped { .. }
+                | Restore::Restoring
+                | Restore::OpeningSession
+                | Restore::SessionFailed(_),
             )
             | Stage::Ready(_) => false,
             // The form after "Try anyway" is the one unlock screen with a way back.

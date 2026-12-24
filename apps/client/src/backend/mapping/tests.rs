@@ -11,6 +11,7 @@
 
 use std::io;
 use std::num::NonZeroUsize;
+use std::time::{Duration, SystemTime};
 
 use pigeon_crypto::{error::PasswordError, mothers::doubles::FixedMemory};
 use pigeon_platform::target_gate::TargetRefused;
@@ -22,21 +23,24 @@ use pigeon_sdk::{
     new_device_draft::ProfileEnvironment,
     node_address::{ConnectFailure, NodeAddressError, NodeEndpoint, ReachError},
     profile::{
-        FirstRunChoice, MemoryShortfall, ProtectionLevel, SetUpRefusal, StoredRecord, TierOffer,
-        UnlockRefusal, username::UsernameError,
+        FirstRunChoice, MemoryShortfall, ProfileRemoved, ProtectionLevel, SetUpRefusal,
+        StoredProfile, StoredRecord, TierOffer, UnlockRefusal, username::UsernameError,
     },
+    recovery::Removal,
 };
 
 use super::{
-    OpenKind, classify, confirm_fault, create_fault, endpoint_refusal, first_run_choice,
-    long_address_refusal, lookup_failure, names_fault, offered_tier, profile_start,
-    protect_refusal, publication_state, publish_fault, reach_refusal, reveal_fault, seed_problem,
-    send_again_fault, session_fault, tier, unlock_fault,
+    OpenKind, after_removal, classify, confirm_fault, create_fault, endpoint_refusal,
+    first_run_choice, hours_until, long_address_refusal, lookup_failure, names_fault, offered_tier,
+    profile_start, protect_refusal, publication_state, publish_fault, reach_refusal,
+    removed_because, restore_fault, reveal_fault, seed_problem, send_again_fault, session_fault,
+    tier, unlock_fault,
 };
 use crate::port::first_run::{
-    CharacterPlace, CreateFault, FindFault, Findability, GroupPlaces, Lookup, LowerTierChoice,
-    MemorySize, NamesFault, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault, SeedFault,
-    SeedProblem, SeedSheet, SendAgainFault, SessionFault, Tier, UnlockFault, Unsendable,
+    CharacterPlace, CreateFault, FindFault, Findability, GroupPlaces, Leftover, Lookup,
+    LowerTierChoice, MemorySize, NamesFault, NodeRefusal, ProfileStart, ProtectRefusal,
+    PublishFault, RemovedBecause, RestoreFault, SeedFault, SeedProblem, SeedSheet, SendAgainFault,
+    SessionFault, Tier, UnlockFault, Unsendable,
 };
 
 /// A cause for a transport error.
@@ -664,6 +668,60 @@ fn a_device_that_holds_no_records_is_never_signed_whatever_the_error() {
 }
 
 #[test]
+fn what_a_removal_left_comes_from_the_folder_and_never_from_the_error() {
+    let refused = || Err(ProfileError::NotNeverSigned);
+    let could_not_read = || Err(ProfileError::RecordMissing);
+    // What the folder holds decides, whatever came of the removal.
+    for removed in [
+        None,
+        Some(Ok(ProfileRemoved::Complete)),
+        Some(Ok(ProfileRemoved::T1ItemKept)),
+        Some(refused()),
+        Some(Err(ProfileError::AlreadyOpen)),
+        Some(could_not_read()),
+    ] {
+        for (stored, left) in [
+            (Ok(StoredProfile::Profile), Leftover::Account),
+            (Ok(StoredProfile::KeyFileWithoutDatabase), Leftover::KeyFile),
+            (Ok(StoredProfile::UnusableKeyFile), Leftover::NotRead),
+            (Err(ProfileError::RecordMissing), Leftover::NotRead),
+        ] {
+            assert_eq!(
+                after_removal(&stored, removed.as_ref()),
+                Err(left),
+                "{stored:?} {removed:?}"
+            );
+        }
+    }
+    // Over an empty folder a removal that ended says what it left beside the
+    // files. One that did not end may have left the entry, whatever stopped it.
+    for (removed, expected) in [
+        (None, Ok(())),
+        (Some(refused()), Err(Leftover::KeyStoreEntry)),
+        (Some(could_not_read()), Err(Leftover::KeyStoreEntry)),
+        (Some(Ok(ProfileRemoved::Complete)), Ok(())),
+        (
+            Some(Ok(ProfileRemoved::T1ItemKept)),
+            Err(Leftover::KeyStoreEntry),
+        ),
+        (
+            Some(Ok(ProfileRemoved::LocatorKept)),
+            Err(Leftover::KeyStoreNote),
+        ),
+        (
+            Some(Ok(ProfileRemoved::UnusableT1LocatorKept)),
+            Err(Leftover::DamagedKeyStoreNote),
+        ),
+    ] {
+        assert_eq!(
+            after_removal(&Ok(StoredProfile::Nothing), removed.as_ref()),
+            expected,
+            "{removed:?}"
+        );
+    }
+}
+
+#[test]
 fn any_other_error_of_the_publication_is_the_generic_state() {
     assert_eq!(
         publish_fault(&SdkError::NoNodeAddress),
@@ -982,5 +1040,132 @@ fn each_failure_of_the_lookup_is_told_apart() {
         ),
     ] {
         assert_eq!(lookup_failure(&error), Err(fault), "{error:?}");
+    }
+}
+
+/// The time of the tests of a restore.
+fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000)
+}
+
+#[test]
+fn each_failure_of_a_restore_is_told_apart() {
+    let transport = |error| RecoveryError::Sdk(SdkError::Transport(error));
+    let profile = RecoveryError::Profile;
+    for (error, fault) in [
+        (RecoveryError::DeviceIdTaken, RestoreFault::DevicesChanged),
+        (
+            RecoveryError::DeviceListConflict,
+            RestoreFault::ListNotTaken,
+        ),
+        (
+            RecoveryError::VersionFloorNotReached,
+            RestoreFault::ListNotTaken,
+        ),
+        (RecoveryError::StaleNotConfirmed, RestoreFault::ListNotTaken),
+        (
+            RecoveryError::ListingNotConfirmed,
+            RestoreFault::DeviceNotListed,
+        ),
+        (
+            profile(ProfileError::AlreadyExists),
+            RestoreFault::ProfileExists,
+        ),
+        (
+            profile(ProfileError::AlreadyOpen),
+            RestoreFault::OpenElsewhere,
+        ),
+        (
+            profile(ProfileError::IncompleteCreation),
+            RestoreFault::NoProfile,
+        ),
+        (
+            profile(ProfileError::AccountMismatch),
+            RestoreFault::OtherAccount,
+        ),
+        (profile(short_memory_error()), RestoreFault::Memory),
+        (
+            profile(store_cannot_answer()),
+            RestoreFault::KeyStoreTemporary,
+        ),
+        (
+            RecoveryError::DeviceListMissing,
+            RestoreFault::Node(FindFault::DeviceListMissing),
+        ),
+        (
+            transport(TransportError::TimedOut),
+            RestoreFault::Node(FindFault::Unreachable),
+        ),
+        (
+            transport(TransportError::InvalidAddress),
+            RestoreFault::Node(FindFault::AddressRefused),
+        ),
+        (
+            transport(TransportError::TimestampRefused { node_time_ms: 1 }),
+            RestoreFault::Node(FindFault::Refused),
+        ),
+    ] {
+        assert_eq!(restore_fault(&error, now()), fault, "{error:?}");
+    }
+}
+
+#[test]
+fn a_failure_with_no_words_of_its_own_is_not_given_the_words_of_another() {
+    for error in [
+        RecoveryError::NoIdentity,
+        RecoveryError::GateRefused,
+        RecoveryError::NotARecoveryLeftover,
+        RecoveryError::LeftoverIsListed,
+        RecoveryError::ListingAlreadyConfirmed,
+        RecoveryError::PublicationNotStuck,
+        RecoveryError::RevocationNotServed,
+        RecoveryError::Sdk(SdkError::NotServedBack),
+        RecoveryError::Sdk(SdkError::Transport(TransportError::UnexpectedResponse)),
+        RecoveryError::Profile(ProfileError::ListingUnconfirmed),
+    ] {
+        assert_eq!(
+            restore_fault(&error, now()),
+            RestoreFault::Unclassified,
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_restore_of_another_node_names_that_node_and_the_hours_that_are_left() {
+    let address = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+    let at = |node_address: &str| RecoveryError::PublicationForAnotherNode {
+        node_address: node_address.to_owned(),
+        node_peer_id: Vec::new(),
+        may_move_after: 1_000_000 + 2 * 3600 + 1,
+    };
+    let RestoreFault::OtherNode { node, hours } = restore_fault(&at(address), now()) else {
+        panic!("the node is not named");
+    };
+    assert_eq!(node.text(), address);
+    assert_eq!(hours, 3);
+}
+
+#[test]
+fn the_wait_is_whole_hours_and_never_none() {
+    for (then, hours) in [
+        (1_000_000 + 24 * 3600, 24),
+        (1_000_000 + 3601, 2),
+        (1_000_000 + 3600, 1),
+        (1_000_000 + 1, 1),
+        (1_000_000, 1),
+        (0, 1),
+    ] {
+        assert_eq!(hours_until(then, now()), hours, "{then}");
+    }
+}
+
+#[test]
+fn each_reason_for_a_removed_restore_is_kept() {
+    for (removal, because) in [
+        (Removal::NothingWasSent, RemovedBecause::NothingWasSent),
+        (Removal::KeyRevoked, RemovedBecause::KeyRevoked),
+    ] {
+        assert_eq!(removed_because(removal), because);
     }
 }

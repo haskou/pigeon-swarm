@@ -332,6 +332,7 @@ pub fn NodeView(state: NodeStep, #[props(default)] copy: Option<NodeCopy>) -> El
         NodeFor::NewAccount => key::BODY,
         NodeFor::OpenedAccount { .. } => key::OPENED_BODY,
         NodeFor::Restore | NodeFor::RestoreElsewhere { .. } => restore::NODE_BODY,
+        NodeFor::StoppedRestore => restore::STOPPED_NODE,
     };
     let reached = shows_a_node(&state.form);
     rsx! {

@@ -5,18 +5,23 @@
 //! **The refusal order** is the one of the spec, cheap before expensive. The
 //! entry is checked without any signature (`PendingHandleEntry::check`: steps 1
 //! to 8 that need no store). Against what the node holds, still with no
-//! signature: a byte-equal record is accepted as held, an older version or an
-//! older `published_at` is refused, and a record under a key where the account
-//! holds nothing yet must fit under the slots of the key, the per-account bound
-//! and, for an account the node does not know, the identity limit
-//! ([`HandlePublishOutcome`]). Only then do both signatures run, behind the node's one
-//! verification gate, and only the `VerifiedHandleEntry` they give reaches the
-//! write path ([`write`], the one function that changes the table).
+//! signature: a byte-equal record is accepted as held; under a name that is
+//! reserved now, only a withdrawal over a held entry goes on; an older version or
+//! an older `published_at` is refused; and a record under a key where the account
+//! holds nothing yet must be in a served network, of an account that the node
+//! admits or that holds a place here, and fit under the slots of the key, the
+//! per-account bound, the share and, for an account the node does not know, the
+//! identity limit ([`HandlePublishOutcome`]). Only then do both signatures run,
+//! behind the node's one verification gate, and only the `VerifiedHandleEntry`
+//! they give reaches the write path ([`write`], the one function that changes the
+//! table).
 //!
 //! **Accounts that hold records count as identities.** An account with no
 //! `IdentityDoc` and no place yet takes one under `max_identities` when its
 //! first record is stored, so fake accounts cannot fill the handle share for
-//! free; the place is freed when its last record is deleted.
+//! free; the place is freed when its last record is deleted. An account that holds
+//! a place is not new: a node closed to new identities still takes its records in
+//! the networks it serves.
 //!
 //! A bridge never copies a handle record, and replication and the seal check
 //! are not part of this store: a client is the only writer.

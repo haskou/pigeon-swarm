@@ -80,7 +80,7 @@ fn listed_nodes(profile_dir: &Path) -> Vec<KnownNode> {
 /// The first node the settings file of `profile_dir` lists. `None` when it
 /// lists none, cannot be used, or lists first a text that is not in the stored
 /// form: no later node of the list takes its place.
-fn first_listed(profile_dir: &Path) -> Option<SavedNode> {
+pub(in crate::backend) fn first_listed(profile_dir: &Path) -> Option<SavedNode> {
     let loaded = settings::load(profile_dir).ok()?;
     let first = loaded.node_addresses().first()?;
     KnownNode::parse(first).ok().map(|known| saved_of(&known))

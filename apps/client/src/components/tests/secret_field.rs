@@ -335,3 +335,34 @@ fn a_note_of_the_screen_describes_the_input_after_the_help_line() {
         }
     }
 }
+
+#[test]
+fn a_secret_field_asks_for_the_focus_only_where_the_screen_says_so() {
+    let unsaid = render(|| {
+        rsx! {
+            SecretField {
+                name: "recovery-seed",
+                label: msg("Recovery seed"),
+                shape: SecretShape::WholeSeed,
+                revealed: false,
+                reveal_name: msg("Show the recovery seed"),
+                ontoggle: |()| {},
+            }
+        }
+    });
+    assert!(!unsaid.contains("autofocus"), "{unsaid}");
+    let said = render(|| {
+        rsx! {
+            SecretField {
+                name: "recovery-seed",
+                label: msg("Recovery seed"),
+                shape: SecretShape::WholeSeed,
+                revealed: false,
+                reveal_name: msg("Show the recovery seed"),
+                ontoggle: |()| {},
+                autofocus: true,
+            }
+        }
+    });
+    assert_eq!(said.matches("autofocus=true").count(), 1, "{said}");
+}

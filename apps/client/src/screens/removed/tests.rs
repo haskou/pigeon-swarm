@@ -160,29 +160,29 @@ fn long_form() -> String {
 const DELIVERY_LINES: [(Delivery, &str, &str); 8] = [
     (
         Delivery::Waiting,
-        "Not delivered. <bdi>Alice Martin</bdi> may not have it.",
-        "No entregado. Puede que <bdi>Alice Martin</bdi> no lo tenga.",
+        "Not delivered. This person may not have it.",
+        "No entregado. Puede que esta persona no lo tenga.",
     ),
     (
         Delivery::Partly(Rest::Waiting),
-        "It may not have arrived in every place where <bdi>Alice Martin</bdi> uses Pigeon Swarm.",
-        "Puede que no haya llegado a todos los sitios donde <bdi>Alice Martin</bdi> usa Pigeon Swarm.",
+        "It may not have arrived in every place where this person uses Pigeon Swarm.",
+        "Puede que no haya llegado a todos los sitios donde esta persona usa Pigeon Swarm.",
     ),
     (Delivery::Sent, "Sent", "Enviado"),
     (
         Delivery::Partly(Rest::NoAnswer),
-        "No confirmation so far that it arrived in every place where <bdi>Alice Martin</bdi> uses Pigeon Swarm.",
-        "Por ahora no hay confirmación de que haya llegado a todos los sitios donde <bdi>Alice Martin</bdi> usa Pigeon Swarm.",
+        "No confirmation so far that it arrived in every place where this person uses Pigeon Swarm.",
+        "Por ahora no hay confirmación de que haya llegado a todos los sitios donde esta persona usa Pigeon Swarm.",
     ),
     (
         Delivery::Partly(Rest::Lost),
-        "It may not have arrived in every place where <bdi>Alice Martin</bdi> uses Pigeon Swarm.",
-        "Puede que no haya llegado a todos los sitios donde <bdi>Alice Martin</bdi> usa Pigeon Swarm.",
+        "It may not have arrived in every place where this person uses Pigeon Swarm.",
+        "Puede que no haya llegado a todos los sitios donde esta persona usa Pigeon Swarm.",
     ),
     (
         Delivery::NoAnswer,
-        "No confirmation so far. <bdi>Alice Martin</bdi> may have it.",
-        "Sin confirmación por ahora. Puede que <bdi>Alice Martin</bdi> lo tenga.",
+        "No confirmation so far. This person may have it.",
+        "Sin confirmación por ahora. Puede que esta persona lo tenga.",
     ),
     (
         Delivery::NotKnown,
@@ -191,8 +191,8 @@ const DELIVERY_LINES: [(Delivery, &str, &str); 8] = [
     ),
     (
         Delivery::NotDelivered(None),
-        "Not delivered. <bdi>Alice Martin</bdi> may not have it.",
-        "No entregado. Puede que <bdi>Alice Martin</bdi> no lo tenga.",
+        "Not delivered. This person may not have it.",
+        "No entregado. Puede que esta persona no lo tenga.",
     ),
 ];
 

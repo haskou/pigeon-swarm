@@ -10,14 +10,21 @@ use crate::directory::NodeGate;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey};
+use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
+use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::identity_records::device_list::DeviceSet;
+use pigeon_crypto::identity_records::handle_entry::HandleEntryDraft;
 use pigeon_crypto::mothers;
+use pigeon_proto::handle_entry::HandleKind;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, NetworkId, Profile, Signed};
 use rusqlite::Connection;
 
 use super::RecordStoreError;
 use super::device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore};
+use super::handle_entry::{
+    HandlePublish, HandlePublishOutcome, HandleStore as _, HandleStoreSetup, SqliteHandleStore,
+};
 use super::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
 use super::profile::SqliteProfileStore;
 
@@ -56,6 +63,17 @@ pub(super) fn open_admission(max_identities: u64, served: &[&str]) -> IdentityAd
         .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap());
     IdentityAdmission::Open {
         max_identities: std::num::NonZeroU64::new(max_identities).unwrap(),
+        served_networks: ServedNetworks::new(networks).unwrap(),
+    }
+}
+
+/// An admission policy that takes no new identity and serves the `served` networks to the accounts
+/// that hold a place.
+pub(super) fn closed_serving(served: &[&str]) -> IdentityAdmission {
+    let networks = served
+        .iter()
+        .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap());
+    IdentityAdmission::ClosedServing {
         served_networks: ServedNetworks::new(networks).unwrap(),
     }
 }
@@ -173,6 +191,41 @@ impl Directory {
             gate,
             _files: directory,
         }
+    }
+
+    /// Gives `account` a place by a username record in the network `public`, as this node stored it
+    /// while it took new identities. The account gets no document.
+    pub(super) fn hold_place_by_username(&self, account: &mothers::Account) {
+        let network_id = NetworkId::new(b"public".to_vec()).unwrap();
+        let name = HandleName::from_canonical(b"alice").unwrap();
+        let record = account
+            .signer()
+            .handle_entry(&HandleEntryDraft {
+                kind: HandleKind::Entry,
+                index: IndexKind::Name,
+                name: &name,
+                network_id: &network_id,
+                version: 1,
+                clock_now: 1_800_000_000,
+                supersedes: None,
+            })
+            .unwrap();
+        let handles = SqliteHandleStore::open(
+            &self.path,
+            open_admission(10, &["public"]),
+            HandleStoreSetup::for_tests(),
+            self.gate.clone(),
+        )
+        .unwrap();
+        let outcome = handles
+            .publish(&HandlePublish {
+                index_kind: IndexKind::Name,
+                network_id: &network_id,
+                index_key: *HandleIndexKey::name(&name).as_bytes(),
+                record: &record,
+            })
+            .unwrap();
+        assert_eq!(outcome, HandlePublishOutcome::Stored { version: 1 });
     }
 
     /// Another handle on the same file with a cold key cache (the node

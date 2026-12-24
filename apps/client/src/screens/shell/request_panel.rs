@@ -6,13 +6,15 @@
 //!   "Compare number" is then the main action.
 //! - "Accept" is off once an accept found that the messages of the request
 //!   cannot be read here: the deletion is what is left.
-//! - The comparison names nobody: the sender chose the name. That the numbers
-//!   match is read aloud once, by the status region of the panel.
+//! - The comparison never shows the name of the sender, who chose it, and says
+//!   where they find the number. That the numbers match is read aloud once, by
+//!   the status region of the panel.
 //! - The messages of a request are not built: the marker is in their place, and
 //!   no text says that a request has none.
 
 use dioxus::prelude::*;
 
+use super::compare::WhereNote;
 use super::handlers::{FieldForm, ShellControl};
 use super::parts::SafetyBlock;
 use super::requests::{Mark, ReceivedLine, RequestChip, SenderName};
@@ -30,15 +32,24 @@ use crate::model::shell::{Check, Chosen, Number};
 use crate::port::chat::{NumberFault, RequestLine, RequestTrust};
 use crate::screens::first_run::ready::spoken;
 use crate::screens::first_run::{NoticeBox, Unbuilt};
+use crate::text::UserText;
 use crate::text::requests::{compare, delete, request};
 use crate::text::shell::{chat, trust};
 use crate::text::spoken::SpokenWords;
 
 /// The panel of the chosen request: who wrote, how far the number was
-/// compared, the place of the messages, and the two choices. `today` is the
-/// local day of now.
+/// compared, the place of the messages, and the two choices. `covered` when the
+/// add flow lies over it; `speaks` when no dialog has the status region of the
+/// page; `today` is the local day of now; `own` is the own name as the sender
+/// sees it.
 #[component]
-pub fn Panel(chosen: Chosen, covered: bool, today: Option<u64>) -> Element {
+pub fn Panel(
+    chosen: Chosen,
+    covered: bool,
+    speaks: bool,
+    today: Option<u64>,
+    own: Option<UserText>,
+) -> Element {
     let words = texts();
     let line = chosen.line.clone();
     let changed = line.trust == RequestTrust::KeysChanged;
@@ -55,8 +66,8 @@ pub fn Panel(chosen: Chosen, covered: bool, today: Option<u64>) -> Element {
             Who { line: line.clone(), today }
             div { class: "request-state",
                 RequestChip { trust: line.trust }
-                // The status region of the page: a dialog of the add flow has it.
-                if !covered {
+                // The status region of the page, unless a dialog has it.
+                if speaks {
                     Doing { now: matched.then_some(Work::NumbersMatched) }
                 }
             }
@@ -72,7 +83,7 @@ pub fn Panel(chosen: Chosen, covered: bool, today: Option<u64>) -> Element {
                 NoticeBox { notice: number_fault(NumberFault::NotChanged) }
             }
             if comparing && !covered {
-                CompareNumber { number: chosen.number.clone(), check: chosen.check }
+                CompareNumber { number: chosen.number.clone(), check: chosen.check, own }
             } else {
                 Choices { chosen: chosen.clone(), changed }
             }
@@ -80,7 +91,9 @@ pub fn Panel(chosen: Chosen, covered: bool, today: Option<u64>) -> Element {
     }
 }
 
-/// Who wrote: the name the sender chose, the account number and the time.
+/// Who wrote: the name the sender chose, the account number and the time. The
+/// number comes first in the page, for a screen reader, and is drawn under the
+/// name.
 #[component]
 fn Who(line: RequestLine, today: Option<u64>) -> Element {
     let words = texts();
@@ -91,11 +104,7 @@ fn Who(line: RequestLine, today: Option<u64>) -> Element {
         header { class: "request-who",
             Mark { line: line.clone(), size: AvatarSize::Px52 }
             div { class: "request-words",
-                SenderName { name: line.name.clone() }
-                if line.name.is_some() {
-                    span { class: "request-time", "{words.plain(request::NAME_NOTE)}" }
-                }
-                span { class: "request-account",
+                span { class: "account-line",
                     span { "aria-hidden": "true", "{label} " }
                     // One tab stop: the number is read group by group.
                     span {
@@ -105,6 +114,10 @@ fn Who(line: RequestLine, today: Option<u64>) -> Element {
                         "aria-label": "{label}: {said}",
                         span { "aria-hidden": "true", "{line.number.text()}" }
                     }
+                }
+                SenderName { name: line.name.clone() }
+                if line.name.is_some() {
+                    span { class: "request-time", "{words.plain(request::NAME_NOTE)}" }
                 }
                 ReceivedLine { first_seen_ms: line.first_seen_ms, today }
             }
@@ -165,7 +178,7 @@ fn Choices(chosen: Chosen, changed: bool) -> Element {
 /// The comparison of the number with the sender, in words that name nobody.
 /// The account library compares; this view only hands the text over.
 #[component]
-fn CompareNumber(number: Number, check: Check) -> Element {
+fn CompareNumber(number: Number, check: Check, own: Option<UserText>) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let busy = matches!(check, Check::Checking(_));
@@ -195,6 +208,7 @@ fn CompareNumber(number: Number, check: Check) -> Element {
                     SafetyBlock { number }
                 },
             }
+            WhereNote { own }
             form {
                 id: FieldForm::Number.form(),
                 class: "compare-form",

@@ -17,16 +17,34 @@ pub enum SeedHistory {
     Discarded,
     /// A seed was shown and the setup was stopped.
     Interrupted,
+    /// The unlock found what an unfinished setup left. That was a new account or
+    /// a restore, and the folder does not say which: the notes can be of the seed
+    /// of an account that exists.
+    LeftAtUnlock,
 }
 
-/// What the steps of this run of the flow lead to. The node step and the
-/// protect step serve both.
+/// What the steps of this run of the flow lead to. The node step serves all of
+/// them, the protect step the first two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Setup {
     /// A new account.
     NewAccount,
     /// The account of a recovery seed the person has.
     Restore,
+    /// The rest of a restore that stopped half way in this folder. The profile
+    /// is made and its password is known, so no step asks for a new one.
+    StoppedRestore,
+}
+
+/// Which password opens the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PasswordDoubt {
+    /// The one the person knows as theirs.
+    #[default]
+    Settled,
+    /// A change of the password may have been made: the new one is tried first,
+    /// then the old one.
+    MayHaveChanged,
 }
 
 /// What the unlock screen says about the lock that led to it.
@@ -39,6 +57,8 @@ pub struct LockNote {
     pub send_unanswered: bool,
     /// This device was removed from the account.
     pub removed: bool,
+    /// Which password opens the account.
+    pub password: PasswordDoubt,
 }
 
 /// The facts of one run of the flow that outlive a step.

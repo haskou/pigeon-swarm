@@ -22,6 +22,9 @@ pub struct Details {
     pub check: Check,
     /// The profile of the contact.
     pub profile: ContactProfile,
+    /// The history of this chat was deleted from this page, and the person
+    /// pressed nothing since.
+    pub erased: bool,
 }
 
 /// The profile of the contact of the details. It is shown only as the account
@@ -62,6 +65,7 @@ impl Details {
             number: Number::Hidden,
             check: Check::Idle,
             profile: ContactProfile::NotAsked,
+            erased: false,
         }
     }
 }

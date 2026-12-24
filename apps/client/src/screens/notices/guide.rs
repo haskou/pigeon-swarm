@@ -15,6 +15,7 @@ use crate::components::note::{Note, NoteKind, NoteLine};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::FULL_SEED_GUIDE;
 use crate::screens::first_run::Unbuilt;
+use crate::text::Message;
 use crate::text::common::words as common;
 use crate::text::notices::{guide as key, not_built};
 
@@ -32,6 +33,18 @@ pub fn SeedGuide(answered: bool) -> Element {
     rsx! {
         EscapeScope { active: true, on_escape: leave,
             GuideCard { answered }
+        }
+    }
+}
+
+/// A part of the guide. The page for an account that may be compromised has the
+/// same parts.
+#[component]
+pub(crate) fn GuidePart(title: Message, text: Message) -> Element {
+    rsx! {
+        section { class: "guide-part",
+            h2 { class: "notice-part-title", "{title}" }
+            GateText { text }
         }
     }
 }
@@ -61,14 +74,8 @@ fn GuideCard(answered: bool) -> Element {
                 title: words.plain(key::NEW_TITLE),
                 text: words.plain(key::NEW_TEXT),
             }
-            section { class: "guide-part",
-                h2 { class: "notice-part-title", "{words.plain(key::HOW_TITLE)}" }
-                GateText { text: words.plain(key::HOW_TEXT) }
-            }
-            section { class: "guide-part",
-                h2 { class: "notice-part-title", "{words.plain(key::OLD_TITLE)}" }
-                GateText { text: words.plain(key::OLD_TEXT) }
-            }
+            GuidePart { title: words.plain(key::HOW_TITLE), text: words.plain(key::HOW_TEXT) }
+            GuidePart { title: words.plain(key::OLD_TITLE), text: words.plain(key::OLD_TEXT) }
             // Not built yet: the full guide for a seed that may be exposed.
             div { class: "guide-more",
                 p { class: "notice-later", "{words.plain(not_built::FULL_GUIDE)}" }

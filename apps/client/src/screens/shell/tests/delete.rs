@@ -5,9 +5,9 @@
 use super::details::details;
 use super::{Run, held, say};
 use crate::model::shell::strings::delete::delete_fault;
-use crate::model::shell::{Check, Main, Number, Op, Removal, Shell};
+use crate::model::shell::{Check, Main, Number, Op, Removal, Shell, Subject};
 use crate::port::chat::{DeleteFault, Trust};
-use crate::port::doubles::chat::{ChatCall, ChatScript, key};
+use crate::port::doubles::chat::{ChatCall, ChatScript, contact, key};
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::ShellControl;
 use crate::test_probes::{escaped, marked_parts};
@@ -21,6 +21,9 @@ const FAULTS: [DeleteFault; 4] = [
     DeleteFault::Unclassified,
 ];
 
+/// The name of Ada in the box that says who the dialog is about.
+const ADA_IN_THE_BOX: &str = "<p class=\"who-name two-lines\"><bdi>Ada</bdi></p>";
+
 /// The details of Ada, not verified.
 fn on_ada() -> Shell {
     details(Trust::NotVerified, Number::Hidden, Check::Idle)
@@ -28,14 +31,17 @@ fn on_ada() -> Shell {
 
 /// The states of the dialog, by name, over the details of Ada.
 pub(super) fn states() -> Vec<(String, Shell)> {
-    let with = key(1);
-    let asking = |fault| Removal::Asking { with, fault };
+    let with = Subject::of(&contact(1, "Ada"));
+    let asking = |fault| Removal::Asking {
+        with: with.clone(),
+        fault,
+    };
     let mut dialogs = vec![
         ("delete asking".to_owned(), asking(None)),
         (
             "delete deleting".to_owned(),
             Removal::Deleting {
-                with,
+                with: with.clone(),
                 op: Op::new(0),
             },
         ),
@@ -79,7 +85,10 @@ fn deleted_a_contact(run: &Run) -> bool {
 fn the_delete_row_is_a_control_and_no_marker() {
     let run = Run::at(on_ada());
     let html = run.html();
-    assert!(html.contains("Delete <bdi>Ada</bdi>"), "{html}");
+    assert!(
+        html.contains("<span class=\"details-row-title\">Delete contact</span>"),
+        "{html}"
+    );
     assert!(html.contains(&escaped(&say(trust::DELETE_LINE))), "{html}");
     assert!(!html.contains("shell-delete-marker"), "{html}");
     assert!(
@@ -94,25 +103,18 @@ fn the_delete_row_is_a_control_and_no_marker() {
 }
 
 #[test]
-fn delete_opens_the_confirmation_that_names_the_contact_and_deletes_nothing() {
+fn delete_opens_the_confirmation_with_the_contact_in_its_box_and_deletes_nothing() {
     let mut run = Run::at(on_ada());
     assert!(!run.html().contains("role=\"dialog\""));
     assert!(run.press(ShellControl::Delete));
     let html = run.html();
     assert!(html.contains("role=\"dialog\""), "{html}");
-    assert!(html.contains("Delete \u{2068}Ada\u{2069}?"), "{html}");
+    assert!(html.contains(">Delete this contact?</h2>"), "{html}");
     assert!(
-        html.contains("This removes <bdi>Ada</bdi> from your contacts on this device"),
+        html.contains("This removes the contact from this device, with your chat. This person can still write to you."),
         "{html}"
     );
-    assert!(
-        html.contains("<bdi>Ada</bdi> can still write to you"),
-        "{html}"
-    );
-    assert!(
-        html.contains("Deleting does not stop <bdi>Ada</bdi> from writing to you."),
-        "{html}"
-    );
+    assert!(html.contains(ADA_IN_THE_BOX), "{html}");
     assert!(
         !deleted_a_contact(&run),
         "nothing is deleted before the confirmation"
@@ -192,7 +194,7 @@ fn a_failed_deletion_stays_on_the_confirmation_with_its_reason_and_both_buttons(
         assert_eq!(
             run.model().removal,
             Some(Removal::Asking {
-                with: key(1),
+                with: Subject::of(&contact(1, "Ada")),
                 fault: Some(fault)
             })
         );
@@ -203,11 +205,11 @@ fn a_failed_deletion_stays_on_the_confirmation_with_its_reason_and_both_buttons(
 fn while_it_deletes_the_button_is_off_and_the_contact_is_still_named() {
     let mut shell = on_ada();
     shell.removal = Some(Removal::Deleting {
-        with: key(1),
+        with: Subject::of(&contact(1, "Ada")),
         op: Op::new(0),
     });
     let html = Run::at(shell).html();
-    assert!(html.contains("Delete \u{2068}Ada\u{2069}?"), "{html}");
+    assert!(html.contains(ADA_IN_THE_BOX), "{html}");
     assert!(
         button_of(&html, ShellControl::DeleteConfirm).contains("disabled"),
         "{html}"
@@ -218,7 +220,7 @@ fn while_it_deletes_the_button_is_off_and_the_contact_is_still_named() {
 fn a_question_about_a_contact_the_list_does_not_hold_draws_no_dialog() {
     let mut shell = on_ada();
     shell.removal = Some(Removal::Asking {
-        with: key(9),
+        with: Subject::of(&contact(9, "Zoe")),
         fault: None,
     });
     let html = Run::at(shell).html();

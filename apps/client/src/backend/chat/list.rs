@@ -267,6 +267,7 @@ async fn line_of(
         account: key,
         name,
         hex: AccountHex::new(hex),
+        number: number_of(&account),
         trust: shown,
         route: route_of(shared, key),
         chosen,

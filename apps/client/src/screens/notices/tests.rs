@@ -3,14 +3,16 @@
 //! what each one says, what its controls do and when, what stays behind it,
 //! and the bars. A press is a real submit of the form.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation};
 use dioxus::prelude::*;
 
-use super::{NOTICES_ROOT, NoticeControl, NoticesHost};
+use super::{NOTICES_ROOT, NoticeControl, NoticesHost, PasswordNews};
 use crate::app::{ASSETS, STYLESHEET_PATH};
+use crate::components::dialog::{Backdrop, Dialog};
 use crate::model::first_run::notices::ANSWER_WAIT;
 use crate::model::first_run::{Event, FirstRun, NoticesEvent, Session, Stage, Unlock, UnlockState};
 use crate::port::doubles::{
@@ -26,11 +28,13 @@ use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::OffsetHandle;
 use crate::test_probes::{
     Page, Region, Regions, assert_only_texts, assert_takes_nothing_from_outside, catalogue,
-    classes_of, english, escaped, has_rule_for, key_press, regions_of, texts_in, without_comments,
+    classes_of, english, escaped, has_rule_for, key_press, msg, regions_of, texts_in,
+    without_comments,
 };
 use crate::text::notices::{
     answer, bar, change as change_text, guide, kind, not_built, seed, unreadable,
 };
+use crate::text::password::end;
 use crate::text::removed::state;
 use crate::text::shell::notice;
 use crate::text::{Key, Language, NoArgs};
@@ -39,6 +43,21 @@ use crate::text::{Key, Language, NoArgs};
 struct Run {
     page: Page,
     backend: Rc<ScriptedBackend>,
+    news: HeldNews,
+}
+
+/// The way of the page to the region of the window, to use it from a test.
+#[derive(Clone, Default)]
+struct HeldNews(Rc<Cell<Option<PasswordNews>>>);
+
+/// The page in the window: one line.
+#[component]
+fn Behind() -> Element {
+    let news = use_context::<PasswordNews>();
+    use_context::<HeldNews>().0.set(Some(news));
+    rsx! {
+        p { "the page behind" }
+    }
 }
 
 impl Run {
@@ -49,21 +68,28 @@ impl Run {
 
     fn in_language(start: &FirstRun, script: Script, language: Language) -> Self {
         let backend = Rc::new(ScriptedBackend::new(script));
+        let news = HeldNews::default();
         let page = Page::open_in(catalogue().0, language, {
             let (start, backend) = (start.clone(), Rc::clone(&backend));
+            let news = news.clone();
             move || {
                 let handle: Rc<dyn FirstRunBackend> = backend.clone();
                 use_context_provider(|| BackendHandle(handle));
                 use_context_provider(OffsetHandle::utc);
+                use_context_provider(|| news.clone());
                 let model = use_signal(|| start.clone());
                 rsx! {
                     NoticesHost { model,
-                        p { "the page behind" }
+                        Behind {}
                     }
                 }
             }
         });
-        let mut run = Self { page, backend };
+        let mut run = Self {
+            page,
+            backend,
+            news,
+        };
         run.page.redraw();
         run
     }
@@ -85,6 +111,13 @@ impl Run {
     fn press(&mut self, control: NoticeControl) {
         assert!(self.page.submit(control.form(), &[]), "{control:?}");
         self.page.redraw();
+    }
+
+    /// The page says that the password may have changed.
+    fn in_doubt(mut self) -> Self {
+        let news = self.news.0.get().expect("the page was drawn");
+        self.page.change(move || news.tell(true));
+        self
     }
 
     /// The backend changes, and the page draws what follows. Returns what the
@@ -644,6 +677,18 @@ fn looks() -> Vec<(&'static str, Run)> {
             reported(vec![state_not_read(vec![added(1)])]),
         ),
         ("read again after an answer", reading),
+        (
+            "a password in doubt",
+            Run::over(&open(), Script::all_good()).in_doubt(),
+        ),
+        (
+            "a password in doubt under a notice",
+            Run::showing(vec![added(1)]).in_doubt(),
+        ),
+        (
+            "a change, a fault and a password in doubt",
+            reported(vec![state_not_read(vec![added(1)])]).in_doubt(),
+        ),
     ]
 }
 
@@ -651,7 +696,13 @@ fn looks() -> Vec<(&'static str, Run)> {
 /// of a change, the one text of its region.
 fn said_in(name: &str) -> (&'static [Key<NoArgs>], Option<&'static [Key<NoArgs>]>) {
     match name {
-        "one part" | "parts" | "waiting" | "failed" => (&[], Some(&[])),
+        "one part" | "parts" | "waiting" | "failed" | "a password in doubt under a notice" => {
+            (&[], Some(&[]))
+        }
+        "a password in doubt" => (&[end::UNSURE_TITLE], None),
+        "a change, a fault and a password in doubt" => {
+            (&[bar::SPOKEN, state::TITLE, end::UNSURE_TITLE], None)
+        }
         "saving" => (&[], Some(&[answer::SAVING])),
         "read again after an answer" => (&[], Some(&[unreadable::READING])),
         "bar" | "guide of the link" | "guide of an answer" => (&[], None),
@@ -706,7 +757,9 @@ fn the_bars_hold_their_number_and_their_button() {
             "two changes came" => &[(two, view)],
             "not read" => &[(&list, retry)],
             "state not read" => &[(&state, retry)],
-            "a change and a fault" => &[(one, view), (&state, retry)],
+            "a change and a fault" | "a change, a fault and a password in doubt" => {
+                &[(one, view), (&state, retry)]
+            }
             _ => &[],
         };
         let html = run.html();
@@ -901,5 +954,58 @@ fn the_line_at_the_top_says_which_of_the_two_reads_failed() {
         assert!(html.contains(&say(title)), "{html}");
         assert!(!html.contains(&say(other)), "{html}");
         assert!(html.contains("form=\"notices-retry\""), "{html}");
+    }
+}
+
+/// The title of the dialog asks for the focus.
+const DIALOG_TITLE_ASKS: &str =
+    "<h2 class=\"dialog-title\" id=\"dialog-title\" tabindex=\"-1\" autofocus=true>";
+
+#[test]
+fn a_dialog_under_a_notice_takes_the_focus_each_time_the_notice_leaves() {
+    let start = open_on(vec![added(1)]);
+    let mut page = Page::open(move || {
+        use_context_provider(|| {
+            let handle: Rc<dyn FirstRunBackend> = Rc::new(ScriptedBackend::all_good());
+            BackendHandle(handle)
+        });
+        use_context_provider(OffsetHandle::utc);
+        let start = start.clone();
+        let model = use_signal(move || start);
+        rsx! {
+            NoticesHost { model,
+                Dialog {
+                    title: msg("Question"),
+                    backdrop: Backdrop::SeeThrough,
+                    dismiss: "close",
+                    on_escape: |()| {},
+                    actions: rsx! {},
+                    p { "body" }
+                }
+            }
+        }
+    });
+    page.redraw();
+    for _ in 0..2 {
+        assert!(page.shows_id(NOTICES_ROOT), "{}", page.html());
+        assert!(page.submit(NoticeControl::Later.form(), &[]));
+        assert!(!page.shows_id(NOTICES_ROOT), "{}", page.html());
+        // The page script looks once at each batch: the title is new in the
+        // batch that makes the page usable again.
+        assert_eq!(focused_by(page.last_changes()).len(), 1);
+        assert!(page.last_changes().iter().any(|edit| matches!(
+            edit,
+            Mutation::SetAttribute {
+                name: "inert",
+                value: AttributeValue::None,
+                ..
+            }
+        )));
+        assert!(page.html().contains(DIALOG_TITLE_ASKS), "{}", page.html());
+        // "View now" puts the notice over it again, and the heading of the
+        // notice is the one new element that asks.
+        assert!(page.submit(NoticeControl::View.form(), &[]));
+        assert_eq!(focused_by(page.last_changes()).len(), 1);
+        page.redraw();
     }
 }

@@ -7,13 +7,14 @@ use super::{
 };
 use crate::model::first_run::strings;
 use crate::model::first_run::{
-    Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, NodeForm, NodeFormEvent,
-    NodePhase, NodeSite, Protect, ProtectForm, Refusal, Reveal, SeedGate, SeedHistory, Stage,
-    Unlock, UnlockState, Welcome, finishing::can_start_again,
+    Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, NodeFor, NodeForm, NodeFormEvent,
+    NodePhase, NodeSite, NodeStep, Outcome, Protect, ProtectForm, Refusal, Reveal, SeedGate,
+    SeedHistory, Stage, Unlock, UnlockState, Welcome,
+    finishing::{WayOn, can_start_again, way_on},
 };
 use crate::port::doubles::{PLANTED_NODE_ID, account_number, node_address, reached_node};
 use crate::port::first_run::{
-    AfterPublish, CreateFault, LowerTierChoice, NodeEntry, NodeRefusal, PublishFailure,
+    AfterPublish, CreateFault, Leftover, LowerTierChoice, NodeEntry, NodeRefusal, PublishFailure,
     PublishFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault, Unsendable,
 };
 
@@ -98,6 +99,11 @@ fn person_events() -> Vec<FinishingEvent> {
         FinishingEvent::SendAgainPressed,
         FinishingEvent::OtherAddressPressed,
         FinishingEvent::AddressBackPressed,
+        FinishingEvent::NewAccountPressed,
+        FinishingEvent::KeepPressed,
+        FinishingEvent::RemovePressed,
+        FinishingEvent::QuestionStood,
+        FinishingEvent::ContinuePressed,
         FinishingEvent::Node(NodeFormEvent::Submitted(NodeEntry::typed(
             OTHER_NODE.to_owned(),
         ))),
@@ -116,6 +122,8 @@ fn answers() -> Vec<FinishingEvent> {
         })),
         FinishingEvent::SentAgain(Ok(Tier::PasswordOnly)),
         FinishingEvent::SentAgain(Err(SendAgainFault::NeverSigned)),
+        FinishingEvent::Removed(Ok(())),
+        FinishingEvent::Removed(Err(Leftover::Account)),
         FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),
         FinishingEvent::SessionOpened(Err(SessionFault::Unclassified)),
         FinishingEvent::Node(NodeFormEvent::Reached(Ok(reached_node(OTHER_NODE)))),
@@ -134,6 +142,7 @@ const fn waits_for(state: &Finishing, event: &FinishingEvent) -> bool {
                 FinishingEvent::SessionOpened(_)
             )
             | (Finishing::SendingAgain { .. }, FinishingEvent::SentAgain(_))
+            | (Finishing::Removing, FinishingEvent::Removed(_))
     )
 }
 
@@ -474,7 +483,134 @@ fn a_never_signed_account_offers_no_send() {
         Effect::None
     );
     assert_eq!(flow.stage(), &at(Finishing::NeverSigned));
-    assert_offers_no_send(&at(Finishing::NeverSigned));
+    // Its one press asks a question, and removes nothing.
+    for event in person_events().into_iter().chain(answers()) {
+        let mut flow = flow_with(at(Finishing::NeverSigned), with_node());
+        let expected = if event == FinishingEvent::NewAccountPressed {
+            Outcome::Moved(Effect::None)
+        } else if event == FinishingEvent::ClosePressed {
+            Outcome::Refused(Refusal::NotBuilt(strings::finishing::CLOSE_APP))
+        } else {
+            Outcome::Refused(Refusal::Unexpected)
+        };
+        assert_eq!(
+            flow.apply(Event::Finishing(event.clone())),
+            expected,
+            "{event:?}"
+        );
+    }
+}
+
+/// Everything a removal can leave.
+const LEFTOVERS: [Leftover; 6] = [
+    Leftover::Account,
+    Leftover::KeyFile,
+    Leftover::KeyStoreEntry,
+    Leftover::KeyStoreNote,
+    Leftover::DamagedKeyStoreNote,
+    Leftover::NotRead,
+];
+
+#[test]
+fn only_the_confirmed_answer_removes_the_account_that_was_never_signed() {
+    let mut flow = flow_with(at(Finishing::NeverSigned), with_node());
+    let ask = || Event::Finishing(FinishingEvent::NewAccountPressed);
+    assert_eq!(moved(&mut flow, ask()), Effect::None);
+    assert_eq!(flow.stage(), &asking(true));
+    // "Keep it" shows the account again, as it was.
+    assert_eq!(
+        moved(&mut flow, Event::Finishing(FinishingEvent::KeepPressed)),
+        Effect::None
+    );
+    assert_eq!(flow.stage(), &at(Finishing::NeverSigned));
+    // The answer that removes does nothing until the question stood: the
+    // second press of a double click on the offer can land on it.
+    for waiting in [true, false] {
+        for event in person_events().into_iter().chain(answers()) {
+            let mut asked = flow_with(asking(waiting), with_node());
+            let (expected, stage) = if event == FinishingEvent::KeepPressed {
+                (Outcome::Moved(Effect::None), at(Finishing::NeverSigned))
+            } else if waiting && event == FinishingEvent::QuestionStood {
+                (Outcome::Moved(Effect::None), asking(false))
+            } else if !waiting && event == FinishingEvent::RemovePressed {
+                (
+                    Outcome::Moved(Effect::RemoveUnfinished),
+                    at(Finishing::Removing),
+                )
+            } else {
+                (Outcome::Refused(Refusal::Unexpected), asking(waiting))
+            };
+            let outcome = asked.apply(Event::Finishing(event.clone()));
+            assert_eq!(outcome, expected, "{waiting} {event:?}");
+            assert_eq!(asked.stage(), &stage, "{waiting} {event:?}");
+        }
+    }
+}
+
+/// The question about the removal, just drawn or not.
+fn asking(waiting: bool) -> Stage {
+    at(Finishing::AskingToRemove { waiting })
+}
+
+#[test]
+fn after_the_removal_a_new_account_starts_at_the_node_step_with_nothing_of_the_attempt() {
+    let attempt = with_node()
+        .tier_set(Tier::SystemLogin)
+        .lower_tier_set(LowerTierChoice::PasswordOnlyIfStoreCannotAnswer)
+        .seed_history_set(SeedHistory::Discarded);
+    let mut flow = flow_with(at(Finishing::Removing), attempt);
+    let effect = moved(&mut flow, Event::Finishing(FinishingEvent::Removed(Ok(()))));
+    assert_eq!(effect, Effect::None);
+    // The address stays in the field. No word is said about earlier notes.
+    assert_eq!(flow.stage(), &first_step());
+    assert_eq!(flow.session(), &with_node());
+}
+
+/// The first step of a new account, with the node of the session in its field.
+fn first_step() -> Stage {
+    Stage::Node(NodeStep {
+        form: node_form(NODE, None),
+        purpose: NodeFor::NewAccount,
+    })
+}
+
+#[test]
+fn what_the_folder_still_holds_decides_the_way_on() {
+    for left in LEFTOVERS {
+        let mut flow = flow_with(
+            at(Finishing::Removing),
+            with_node().tier_set(Tier::SystemLogin),
+        );
+        let effect = moved(
+            &mut flow,
+            Event::Finishing(FinishingEvent::Removed(Err(left))),
+        );
+        assert_eq!(effect, Effect::None, "{left:?}");
+        assert_eq!(flow.stage(), &at(Finishing::NotAllRemoved(left)));
+        let go_on = Event::Finishing(FinishingEvent::ContinuePressed);
+        let close = Event::Finishing(FinishingEvent::ClosePressed);
+        // An account that is still there is opened with its password; one that
+        // is gone makes room for a new one, unless what is left is in the way.
+        let expected = match left {
+            Leftover::Account => Some(unlock_gate(UnlockState::Form { problem: None })),
+            Leftover::KeyStoreEntry | Leftover::KeyStoreNote => Some(first_step()),
+            Leftover::KeyFile | Leftover::DamagedKeyStoreNote | Leftover::NotRead => None,
+        };
+        assert_eq!(way_on(left) == WayOn::Nowhere, expected.is_none());
+        if let Some(stage) = expected {
+            assert_eq!(refused(&mut flow, close), Refusal::Unexpected, "{left:?}");
+            assert_eq!(moved(&mut flow, go_on), Effect::None, "{left:?}");
+            assert_eq!(flow.stage(), &stage, "{left:?}");
+            assert_eq!(flow.session().seed_history(), SeedHistory::First);
+        } else {
+            assert_eq!(refused(&mut flow, go_on), Refusal::Unexpected, "{left:?}");
+            assert_eq!(
+                refused(&mut flow, close),
+                Refusal::NotBuilt(strings::finishing::CLOSE_APP),
+                "{left:?}"
+            );
+        }
+    }
 }
 
 #[test]

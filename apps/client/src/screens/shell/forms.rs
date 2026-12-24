@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The one read of a submitted form of the shell. No form of the shell has a
-//! secret field: a search, a pasted card and a typed safety number are no
-//! secret, so they are plain text.
+//! The one read of a submitted form of the shell with no secret field. A search,
+//! a pasted card and a typed safety number are no secret, so they are plain
+//! text. A form with a secret field is read by the readers of the first run
+//! ([`crate::screens::first_run::forms`]) alone, which wipe every text of it.
 
 use dioxus::prelude::{FormData, FormValue};
 

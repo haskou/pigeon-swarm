@@ -27,6 +27,8 @@ mod mapping;
 mod naming;
 mod open;
 mod own_node;
+mod paper;
+mod password;
 mod profile;
 mod removal;
 mod reopen;
@@ -62,9 +64,13 @@ use crate::port::chat::{
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
+use crate::port::paper::{PaperCopy, PaperFault};
+use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::pasted_seed::{PastedCopy, PastedSeed};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
+use crate::secret::{ChangeEntry, SecretText};
 use thread::{ChatCommand, OwnCommand, RequestsCommand};
 
 pub(super) use commands::Commands;
@@ -157,6 +163,8 @@ pub struct SdkChatBackend {
     quit: QuitOnDrop,
     /// The runtime thread. Dropping it waits until the thread has ended.
     thread: Joined,
+    /// What the runtime does with a pasted copy of a seed that matched.
+    pasted_copy: PastedCopy,
 }
 
 /// Tells the runtime to stop when it drops. The first-run worker holds a
@@ -171,13 +179,15 @@ impl Drop for QuitOnDrop {
 }
 
 /// Starts the runtime thread, which uses the page size of the history and the
-/// re-check bounds of `library`. It holds no account until the first run hands
-/// one over through the [`ChatInbox`].
+/// re-check bounds of `library`, and hands a paper copy that matched to
+/// `pasted_seed`. It holds no account until the first run hands one over
+/// through the [`ChatInbox`].
 ///
 /// # Errors
 /// [`BackendStartError`] when the runtime or the thread cannot start.
 pub(super) fn start(
     library: LibrarySettings,
+    pasted_seed: Option<Box<dyn PastedSeed>>,
 ) -> Result<(SdkChatBackend, ChatInbox), BackendStartError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -187,15 +197,17 @@ pub(super) fn start(
     let (events_out, events_in) = mpsc::unbounded_channel();
     let running = Commands::default();
     let counted = running.clone();
+    let pasted_copy = PastedCopy::of(pasted_seed.as_deref());
     let thread = std::thread::Builder::new()
         .name(THREAD_NAME.to_owned())
-        .spawn(move || thread::run(&runtime, queue, events_out, library, counted))
+        .spawn(move || thread::run(&runtime, queue, events_out, library, counted, pasted_seed))
         .map_err(BackendStartError::ChatThread)?;
     let backend = SdkChatBackend {
         commands: commands.clone(),
         events: Rc::new(RefCell::new(events_in)),
         quit: QuitOnDrop(commands.clone()),
         thread: Joined(Some(thread)),
+        pasted_copy,
     };
     Ok((backend, ChatInbox { commands, running }))
 }
@@ -210,6 +222,7 @@ impl SdkChatBackend {
             events,
             quit,
             thread,
+            pasted_copy: _,
         } = self;
         drop(commands);
         drop(events);
@@ -301,6 +314,27 @@ impl SessionPort for SdkChatBackend {
         self.ask(
             |reply| ChatCommand::Own(OwnCommand::WriteUsername(write, reply)),
             Written::CLOSED,
+        )
+    }
+
+    fn pasted_copy(&self) -> PastedCopy {
+        self.pasted_copy
+    }
+
+    fn check_paper_copy(&self, typed: SecretText) -> PortFuture<Result<PaperCopy, PaperFault>> {
+        self.ask(
+            |reply| ChatCommand::Own(OwnCommand::CheckPaper(typed, reply)),
+            Err(PaperFault::Closed),
+        )
+    }
+
+    fn change_password(
+        &self,
+        entry: ChangeEntry,
+    ) -> PortFuture<Result<PasswordChanged, ChangeFault>> {
+        self.ask(
+            |reply| ChatCommand::Own(OwnCommand::ChangePassword(entry, reply)),
+            Err(ChangeFault::Closed),
         )
     }
 

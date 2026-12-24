@@ -19,6 +19,7 @@ use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::{UsernameConfig, UsernameError, UsernameNode, verify_served};
 use crate::error::TransportError;
+use crate::linking_code::CheckCode;
 use crate::profile::{Profile, wall_clock::unix_seconds};
 
 /// Pages a search reads at most: the name key holds at most
@@ -60,6 +61,13 @@ impl AccountHandle {
             version: entry.version(),
             published_at: entry.published_at(),
         }
+    }
+
+    /// The account number of the account that the directory answered for the name. It says
+    /// which account holds the name there, and is no proof of who the person is.
+    #[must_use]
+    pub fn account_number(&self) -> CheckCode {
+        CheckCode::of_hash_bytes(&self.account_id)
     }
 }
 

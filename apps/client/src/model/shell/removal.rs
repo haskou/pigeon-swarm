@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Deleting a contact: the confirmation, the call, and what shows after it.
 //!
-//! Nothing is deleted before the confirmation, and the confirmation names the
-//! contact. The deletion removes the contact, its keys and the history of the
+//! Nothing is deleted before the confirmation, and the confirmation keeps
+//! the name and the account number it opened with ([`Subject`]). The deletion removes the contact, its keys and the history of the
 //! chat from this device (ADR 0011 section 2.6.7); the contact is told
 //! nothing and can still write. After it the home shows, and the list of
 //! contacts is read again.
 
 use super::conversation::Forget;
-use super::{Main, Op, Refusal, Shell, ShellEffect, Step};
+use super::{Main, Op, Refusal, Shell, ShellEffect, Step, Subject};
 use crate::port::chat::{AccountKey, DeleteFault};
 
 /// The dialog of the deletion of a contact, over the shell.
@@ -19,14 +19,14 @@ pub enum Removal {
     /// button tries again.
     Asking {
         /// The contact that goes.
-        with: AccountKey,
+        with: Subject,
         /// Why the last deletion failed.
         fault: Option<DeleteFault>,
     },
     /// The deletion of `with` runs, for the operation `op`.
     Deleting {
         /// The contact that goes.
-        with: AccountKey,
+        with: Subject,
         /// The operation that asked.
         op: Op,
     },
@@ -40,13 +40,11 @@ pub(super) fn ask(shell: &Shell) -> Step {
     let Main::Contact(details) = &shell.main else {
         return Err(Refusal::Unexpected);
     };
-    if !shell.holds(details.account) {
-        return Err(Refusal::Unexpected);
-    }
+    let row = shell.row(details.account).ok_or(Refusal::Unexpected)?;
     Ok((
         Shell {
             removal: Some(Removal::Asking {
-                with: details.account,
+                with: Subject::of(row),
                 fault: None,
             }),
             ..shell.clone()
@@ -73,7 +71,7 @@ pub(super) fn cancel(shell: &Shell) -> Step {
 
 /// "Delete contact": the one press that deletes.
 pub(super) fn confirm(shell: &Shell) -> Step {
-    let Some(Removal::Asking { with, .. }) = shell.removal else {
+    let Some(Removal::Asking { with, .. }) = &shell.removal else {
         return Err(if matches!(shell.removal, Some(Removal::Deleting { .. })) {
             Refusal::Busy
         } else {
@@ -82,7 +80,11 @@ pub(super) fn confirm(shell: &Shell) -> Step {
     };
     let mut next = shell.clone();
     let op = next.take_op();
-    next.removal = Some(Removal::Deleting { with, op });
+    next.removal = Some(Removal::Deleting {
+        with: with.clone(),
+        op,
+    });
+    let with = with.account;
     Ok((next, ShellEffect::DeleteContact { op, with }))
 }
 
@@ -95,9 +97,15 @@ pub(super) fn deleted(
     with: AccountKey,
     answer: Result<(), DeleteFault>,
 ) -> Step {
-    if shell.removal != Some(Removal::Deleting { with, op }) {
-        return Err(Refusal::Unexpected);
-    }
+    let subject = match &shell.removal {
+        Some(Removal::Deleting {
+            with: held,
+            op: runs,
+        }) if (held.account, *runs) == (with, op) => held.clone(),
+        Some(Removal::Asking { .. } | Removal::Deleting { .. }) | None => {
+            return Err(Refusal::Unexpected);
+        }
+    };
     let fault = match answer {
         Ok(()) => return Ok(gone(shell, with)),
         Err(fault) => fault,
@@ -105,7 +113,7 @@ pub(super) fn deleted(
     Ok((
         Shell {
             removal: Some(Removal::Asking {
-                with,
+                with: subject,
                 fault: Some(fault),
             }),
             ..shell.clone()

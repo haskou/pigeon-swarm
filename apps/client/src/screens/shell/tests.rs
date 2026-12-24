@@ -24,15 +24,18 @@ mod names;
 mod node_copy;
 mod nodes;
 mod own_node;
+mod password;
 mod payloads;
 mod profile;
 mod quit;
 mod render;
 mod requests;
+mod security;
 mod stream;
 mod username;
 mod variants;
 mod waits;
+mod who;
 mod wiring;
 
 use std::cell::{Cell, RefCell};

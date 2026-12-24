@@ -187,13 +187,16 @@ fn a_running_node_has_core_dumps_disabled() {
     node.listen_addr("/tcp/");
     let pid = node.pid();
 
-    // RLIMIT_CORE: soft and hard limit zero. The node inherits this test's
-    // limits, so the zero means something only when ours is not already zero.
+    // RLIMIT_CORE: soft and hard limit 1, at which the kernel starts no dump
+    // program; a hard limit that is already 0 stays 0. The node inherits this
+    // test's limits, so the value means something only when ours differs.
     let test_limits = core_limits(std::process::id());
-    if test_limits.1 == "0" {
-        eprintln!("note: hard RLIMIT_CORE is already 0 here; limit control skipped");
+    let limit = if test_limits.1 == "0" { "0" } else { "1" };
+    let expected = (limit.to_owned(), limit.to_owned());
+    if test_limits == expected {
+        eprintln!("note: RLIMIT_CORE is already {limit} here; limit control skipped");
     }
-    assert_eq!(core_limits(pid), ("0".to_owned(), "0".to_owned()));
+    assert_eq!(core_limits(pid), expected);
 
     // PR_SET_DUMPABLE = 0: the kernel reports the files under a non-dumpable
     // process's `/proc/<pid>` as owned by root and refuses other processes of

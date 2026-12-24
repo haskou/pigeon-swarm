@@ -48,7 +48,7 @@ pub const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mail
 /// The flags of a node that takes the records of new identities, up to 10, of
 /// the network `public` (`7075626c6963` is `public` in the hexadecimal the
 /// `--served-network` flag takes).
-const IDENTITY_FLAGS: [&str; 5] = [
+pub const IDENTITY_FLAGS: [&str; 5] = [
     "--allow-new-identities",
     "--max-identities",
     "10",
@@ -338,6 +338,14 @@ impl NodeProcess {
         self.child = started.child;
         self.stdout = started.stdout;
         self.stderr_lines = started.stderr_lines;
+    }
+
+    /// Stops the process and starts it again with the flags `extra` instead of the ones it had, on
+    /// the same data directory and the same address.
+    pub fn restart_with(&mut self, extra: &[&str]) {
+        self.stop();
+        self.flags = extra.iter().map(|flag| (*flag).to_owned()).collect();
+        self.restart();
     }
 
     /// Runs `admission-token issue` of the stopped node and returns the token

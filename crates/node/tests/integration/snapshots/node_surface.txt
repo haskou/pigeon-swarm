@@ -84,7 +84,7 @@ Options:
       --max-identities <MAX_IDENTITIES>
           Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
       --served-network <SERVED_NETWORKS>
-          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
+          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them, and a username only in one of them. Needed with `--allow-new-identities`; without it, the accounts that already entered through this node can still publish a new username in these networks [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
           One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>
@@ -271,7 +271,7 @@ Options:
       --max-identities <MAX_IDENTITIES>
           Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
       --served-network <SERVED_NETWORKS>
-          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
+          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them, and a username only in one of them. Needed with `--allow-new-identities`; without it, the accounts that already entered through this node can still publish a new username in these networks [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
           One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>
@@ -474,7 +474,7 @@ Options:
       --max-identities <MAX_IDENTITIES>
           Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
       --served-network <SERVED_NETWORKS>
-          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them. Needed with `--allow-new-identities`, meaningless without it [env: PIGEON_SERVED_NETWORKS=]
+          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them, and a username only in one of them. Needed with `--allow-new-identities`; without it, the accounts that already entered through this node can still publish a new username in these networks [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
           One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>

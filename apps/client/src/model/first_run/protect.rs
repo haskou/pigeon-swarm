@@ -356,7 +356,9 @@ fn on_checking(session: &Session, event: ProtectEvent) -> Step {
         ProtectEvent::PasswordSet(Ok(())) => {
             let next = match session.setup() {
                 Setup::NewAccount => Stage::SeedGate(SeedGate::idle()),
-                Setup::Restore => Stage::Restore(Restore::Form(SeedForm::empty())),
+                Setup::Restore | Setup::StoppedRestore => {
+                    Stage::Restore(Restore::Form(SeedForm::empty()))
+                }
             };
             Ok(Next::to(next, session))
         }

@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The words of the flow: every typed state has its text, in English as the
-//! screens show it, and no text is built from a value but the eight that take
+//! screens show it, and no text is built from a value but the ten that take
 //! one.
 
 use super::{
     CHARACTER_SEVEN, CREATE_FAULTS, NAMES_FAULTS, PROTECT_REFUSALS, PUBLISH_FAULTS, SEED_FAULTS,
     SESSION_FAULTS,
 };
+use crate::model::first_run::finishing::{WayOn, way_on};
 use crate::model::first_run::strings::{
     self, NotBuilt, Notice, SetupStep, Tone, check, finishing, names, node, protect, ready,
     restore, seed, step_line, tier_notice, unlock, welcome,
 };
-use crate::model::first_run::{ProtectNotice, SeedHistory, StartRefusal};
-use crate::port::doubles::{different_node, group};
+use crate::model::first_run::{ProtectNotice, ReadyFor, SeedHistory, StartRefusal};
+use crate::port::doubles::{different_node, group, node_address};
 use crate::port::first_run::{
-    CreateFault, FindFault, Findability, GroupPlaces, IdOrigin, MemorySize, NamesFault,
-    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, SeedFault, SeedProblem, SessionFault,
-    Tier, Unsendable,
+    CreateFault, FindFault, Findability, GroupPlaces, IdOrigin, Leftover, MemorySize, NamesFault,
+    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause, RestoreFault,
+    SeedFault, SeedProblem, SessionFault, Tier, Unsendable,
 };
 use crate::port::pasted_seed::PastedCopy;
 use crate::test_probes::english;
@@ -59,7 +60,7 @@ fn assert_says_something(notice: Notice) {
 }
 
 /// Every part that is not built.
-const NOT_BUILT: [NotBuilt; 10] = [
+const NOT_BUILT: [NotBuilt; 9] = [
     strings::unlock::CLOSE_APP,
     strings::unlock::WHY_NOT_OPENED,
     strings::unlock::WHY_NOT_HANDED,
@@ -67,7 +68,6 @@ const NOT_BUILT: [NotBuilt; 10] = [
     strings::LINK_DEVICE,
     strings::RESTORE_FROM_SEED,
     strings::NODE_DISCOVERY,
-    strings::MEMORY_MESSAGE,
     strings::FULL_USERNAME,
     strings::USERNAME_REFUSALS,
 ];
@@ -85,7 +85,7 @@ fn only_the_step_line_the_group_and_the_memory_take_a_value() {
                 crate::port::first_run::MemorySize::bytes(250_000_000)
             )
         ),
-        "Unlocking needs about 1.5 GB of free memory and about 250 MB is free now. Close some apps and retry."
+        "Checking your password needs about 1.5 GB of free memory and about 250 MB is free now. Close some apps and retry."
     );
     assert_eq!(
         texts.words(keys::check::BODY, &check::numbered(group(7))),
@@ -376,6 +376,16 @@ fn the_gate_says_nothing_about_a_first_seed_and_warns_about_a_later_one() {
 }
 
 #[test]
+fn what_an_unlock_found_is_not_called_a_seed_to_throw_away() {
+    let Some(notice) = seed::history(SeedHistory::LeftAtUnlock) else {
+        panic!("an unfinished setup has its notice");
+    };
+    assert_says_something(notice);
+    assert_eq!(notice.tone, Tone::Warn);
+    assert!(said(notice).text.contains("keep its recovery seed"));
+}
+
+#[test]
 fn every_fault_of_the_seed_step_has_its_notice() {
     for fault in SEED_FAULTS {
         assert_says_something(seed::fault(fault));
@@ -399,16 +409,62 @@ fn every_fault_of_the_finishing_has_its_notice() {
 
 #[test]
 fn every_fault_of_the_open_has_its_notice_and_names_the_way_out() {
-    for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
-        let notice = ready::open_fault(fault);
+    // A restored account is on this device: nobody is sent to a new folder.
+    for (account, text) in [
+        (
+            ReadyFor::NewAccount,
+            "Close Pigeon Swarm and start it again with a new profile folder.",
+        ),
+        (
+            ReadyFor::RestoredAccount,
+            "Close Pigeon Swarm and start it again with the same profile folder. Your account is on this device.",
+        ),
+    ] {
+        for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
+            let notice = ready::open_fault(fault, account);
+            assert_says_something(notice);
+            let words = said(notice);
+            assert_eq!(words.title, "Pigeon Swarm could not open your account");
+            assert_eq!(words.text, text);
+            assert_eq!(words.tone, Tone::Danger);
+        }
+    }
+}
+
+#[test]
+fn every_cause_of_a_failed_restore_has_its_words() {
+    for fault in [
+        RestoreFault::DevicesChanged,
+        RestoreFault::ListNotTaken,
+        RestoreFault::DeviceNotListed,
+        RestoreFault::ProfileExists,
+        RestoreFault::OpenElsewhere,
+        RestoreFault::OtherAccount,
+        RestoreFault::Stuck,
+        RestoreFault::Memory,
+        RestoreFault::KeyStoreTemporary,
+        RestoreFault::KeyStoreUnusable,
+        RestoreFault::NoProfile,
+        RestoreFault::Node(FindFault::Unreachable),
+        RestoreFault::Unclassified,
+    ] {
+        let restore::Cause::Notice(notice) = restore::cause(&fault) else {
+            panic!("{fault:?} names a node");
+        };
         assert_says_something(notice);
-        let words = said(notice);
-        assert_eq!(words.title, "Pigeon Swarm could not open your account");
-        assert_eq!(
-            words.text,
-            "Close Pigeon Swarm and start it again with a new profile folder."
-        );
-        assert_eq!(words.tone, Tone::Danger);
+    }
+    let node = node_address("/dns4/other.test/tcp/4001/p2p/id");
+    let other = RestoreFault::OtherNode { node, hours: 5 };
+    assert!(matches!(
+        restore::cause(&other),
+        restore::Cause::OtherNode { .. }
+    ));
+}
+
+#[test]
+fn every_reason_for_a_removed_restore_has_its_notice() {
+    for because in [RemovedBecause::NothingWasSent, RemovedBecause::KeyRevoked] {
+        assert_says_something(restore::removed(because));
     }
 }
 
@@ -558,6 +614,39 @@ fn the_reasons_an_account_can_never_be_sent_again_are_told_apart() {
         let notice = said(finishing::unsendable(why));
         assert!(!notice.text.contains("damaged"), "{why:?}");
     }
+}
+
+#[test]
+fn what_a_removal_left_is_told_apart_and_nothing_removed_is_said_of_one_only() {
+    let all = [
+        Leftover::Account,
+        Leftover::KeyFile,
+        Leftover::KeyStoreEntry,
+        Leftover::KeyStoreNote,
+        Leftover::DamagedKeyStoreNote,
+        Leftover::NotRead,
+    ];
+    let mut texts = std::collections::BTreeSet::new();
+    for left in all {
+        let notice = strings::finishing::leftover(left);
+        assert_says_something(notice);
+        let words = said(notice);
+        assert_eq!(
+            words.title == "Nothing was removed",
+            left == Leftover::Account,
+            "{left:?}"
+        );
+        // A new account in this folder is promised only where one can be made.
+        assert_eq!(
+            words
+                .text
+                .contains("You can make a new account in this folder."),
+            way_on(left) == WayOn::NewAccount,
+            "{left:?}"
+        );
+        texts.insert(words.text);
+    }
+    assert_eq!(texts.len(), all.len());
 }
 
 #[test]

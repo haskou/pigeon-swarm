@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the admission of new identities: off by default, a quota and a
-//! network with the switch and not without it, and ids that are bytes.
+//! The flags of the admission of new identities: off by default, a quota with the switch and not
+//! without it, a network with or without it, and ids that are bytes.
 
 use std::num::NonZeroU64;
 
@@ -105,14 +105,26 @@ fn the_switch_without_a_served_network_is_refused() {
 }
 
 #[test]
-fn a_quota_or_a_network_without_the_switch_is_refused_instead_of_ignored() {
+fn a_quota_without_the_switch_is_refused_instead_of_ignored() {
+    for extra in [
+        &["--max-identities", "5"][..],
+        &["--max-identities", "5", "--served-network", "01"],
+    ] {
+        assert_eq!(error_of(extra), IdentityAdmissionError::QuotaWithoutSwitch);
+    }
+}
+
+#[test]
+fn networks_without_the_switch_are_served_by_a_node_closed_to_new_identities() {
+    let config = parse(&["--served-network", "01,02"]);
+    let networks = [[1], [2]].map(|bytes| NetworkId::new(bytes.to_vec()).unwrap());
+
+    assert_eq!(config.validate(), Ok(()));
     assert_eq!(
-        error_of(&["--max-identities", "5"]),
-        IdentityAdmissionError::QuotaWithoutSwitch
-    );
-    assert_eq!(
-        error_of(&["--served-network", "01"]),
-        IdentityAdmissionError::NetworkWithoutSwitch
+        config.identity_admission.policy(),
+        Ok(IdentityAdmission::ClosedServing {
+            served_networks: ServedNetworks::new(networks).unwrap(),
+        })
     );
 }
 
@@ -129,6 +141,11 @@ fn a_network_id_that_is_not_hexadecimal_is_refused() {
             ]),
             IdentityAdmissionError::BadNetworkId,
             "{bad:?}"
+        );
+        assert_eq!(
+            error_of(&["--served-network", bad]),
+            IdentityAdmissionError::BadNetworkId,
+            "{bad:?} without the switch"
         );
     }
 }

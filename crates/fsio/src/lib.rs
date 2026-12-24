@@ -9,7 +9,8 @@
 //! - one opened lock sidecar locks at most once;
 //! - a key file of the node is opened for reading without following a link or
 //!   blocking, and judged on its descriptor;
-//! - the mode of a data directory changes only on the one this call created.
+//! - the mode of a data directory changes only on the one this call created;
+//! - the dump filter of the process can only be emptied (Linux and Android).
 //!
 //! No public item takes a raw flag or mode but `owner_only::set_mode_for_a_test`
 //! and `test_files::rustix_open` (feature `test-support`); `barrier::move_onto` and `barrier::remove_durably`
@@ -19,6 +20,8 @@
 
 pub mod barrier;
 pub mod clock;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub mod core_filter;
 #[cfg(unix)]
 pub mod data_dir;
 pub mod key_file;

@@ -12,17 +12,18 @@ use crate::model::first_run::{
     CheckEvent, CheckNotes, Event, ExistingEvent, Finishing, FinishingEvent, FirstRun,
     MismatchEvent, MismatchStep, Names, NamesEvent, NamesPhase, NamesProgress, NodeCopyEvent,
     NodeEvent, NodeFor, NodeForm, NodeFormEvent, NodePhase, NodeStep, Outcome, Problem, Protect,
-    ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyPhase, Refusal, Restore,
-    RestoreEvent, RevealField, SeedForm, SeedGate, SeedGateEvent, SeedShown, SeedShownEvent, Stage,
-    StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent,
+    ProtectEvent, ProtectForm, ProtectNotice, Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal,
+    Restore, RestoreEvent, RevealField, SeedForm, SeedGate, SeedGateEvent, SeedShown,
+    SeedShownEvent, Stage, StartRefusal, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent,
 };
 use crate::model::shell::Op;
 use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
     AccountNode, AfterPublish, CreateFault, FindFault, Findability, GroupCheck, HeldAccount,
-    Lookup, LowerTierChoice, MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
-    ProfileStart, ProtectRefusal, PublishFailure, PublishFault, SeedFault, SeedProblem,
-    SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault, Unlocked, Unsendable,
+    LeftBehind, Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeEntry, NodeRefusal,
+    OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SendAgainFault, SessionFault,
+    Tier, Unfinished, UnlockFault, Unlocked, Unsendable,
 };
 use crate::port::notices::Unread;
 use crate::secret::{AnswerShape, PasswordVerdict};
@@ -184,6 +185,11 @@ fn late_stages() -> Vec<Stage> {
             node: node_address(NODE),
         }),
         Stage::Finishing(Finishing::NeverSigned),
+        Stage::Finishing(Finishing::AskingToRemove { waiting: true }),
+        Stage::Finishing(Finishing::AskingToRemove { waiting: false }),
+        Stage::Finishing(Finishing::Removing),
+        Stage::Finishing(Finishing::NotAllRemoved(Leftover::KeyFile)),
+        Stage::Finishing(Finishing::NotAllRemoved(Leftover::KeyStoreEntry)),
         Stage::Finishing(Finishing::OpenFailed(SessionFault::Unclassified)),
         Stage::Names(Names {
             phase: NamesPhase::Editing {
@@ -217,6 +223,7 @@ fn ready(phase: ReadyPhase) -> Stage {
         node: node_address(NODE),
         tier: Tier::PasswordOnly,
         account_number: account_number(NUMBER),
+        account: ReadyFor::NewAccount,
         phase,
     })
 }
@@ -352,6 +359,7 @@ pub(super) fn unlock_events() -> Vec<Event> {
             Tier::PasswordOnly,
         ),
         UnlockEvent::FoundUnfinished(Unfinished::NeverSigned, Tier::PasswordOnly),
+        UnlockEvent::FoundStoppedRestore(None),
         UnlockEvent::AppOpened(Ok(())),
         UnlockEvent::AppOpened(Err(OpenAppFault::NotOpen)),
         UnlockEvent::AppOpened(Err(OpenAppFault::Unclassified)),
@@ -366,6 +374,7 @@ fn restore_stages() -> Vec<Stage> {
     let form = |problem| {
         Stage::Restore(Restore::Form(SeedForm {
             problem,
+            removed: None,
             revealed: false,
         }))
     };
@@ -388,6 +397,26 @@ fn restore_stages() -> Vec<Stage> {
             form: node_form("", None),
             purpose: NodeFor::RestoreElsewhere { number: number() },
         }),
+        Stage::Node(NodeStep {
+            form: node_form("", None),
+            purpose: NodeFor::StoppedRestore,
+        }),
+        Stage::Restore(Restore::Stopped { listed: None }),
+        Stage::Restore(Restore::Restoring),
+        Stage::Restore(Restore::Failed {
+            fault: RestoreFault::Unclassified,
+            left: LeftBehind::Kept,
+        }),
+        Stage::Restore(Restore::Failed {
+            fault: RestoreFault::Unclassified,
+            left: LeftBehind::Nothing,
+        }),
+        Stage::Restore(Restore::Failed {
+            fault: RestoreFault::ProfileExists,
+            left: LeftBehind::Nothing,
+        }),
+        Stage::Restore(Restore::OpeningSession),
+        Stage::Restore(Restore::SessionFailed(SessionFault::Unclassified)),
     ]
 }
 
@@ -405,6 +434,14 @@ fn restore_events() -> Vec<Event> {
         RestoreEvent::ConfirmPressed,
         RestoreEvent::TryAgainPressed,
         RestoreEvent::AnotherNodePressed,
+        RestoreEvent::Ended(Ok(RestoreEnd::Restored(Tier::PasswordOnly))),
+        RestoreEvent::Ended(Ok(RestoreEnd::Removed(RemovedBecause::KeyRevoked))),
+        RestoreEvent::Ended(Err(RestoreFailure::UNKNOWN)),
+        RestoreEvent::SessionOpened(Ok(account_number(NUMBER))),
+        RestoreEvent::SessionOpened(Err(SessionFault::Unclassified)),
+        RestoreEvent::FinishPressed,
+        RestoreEvent::TypeAgainPressed,
+        RestoreEvent::BackToStartPressed,
     ]
     .map(Event::Restore)
     .into()
@@ -524,6 +561,8 @@ fn late_events() -> Vec<Event> {
         })),
         FinishingEvent::SentAgain(Ok(Tier::PasswordOnly)),
         FinishingEvent::SentAgain(Err(SendAgainFault::NeverSigned)),
+        FinishingEvent::Removed(Ok(())),
+        FinishingEvent::Removed(Err(Leftover::Account)),
         FinishingEvent::SessionOpened(Ok(account_number(NUMBER))),
         FinishingEvent::SessionOpened(Err(SessionFault::Unclassified)),
         FinishingEvent::NewSeedPressed,
@@ -535,6 +574,11 @@ fn late_events() -> Vec<Event> {
         FinishingEvent::SendAgainPressed,
         FinishingEvent::OtherAddressPressed,
         FinishingEvent::AddressBackPressed,
+        FinishingEvent::NewAccountPressed,
+        FinishingEvent::KeepPressed,
+        FinishingEvent::RemovePressed,
+        FinishingEvent::QuestionStood,
+        FinishingEvent::ContinuePressed,
         FinishingEvent::Node(NodeFormEvent::Submitted(NodeEntry::typed(
             OTHER_NODE.to_owned(),
         ))),
@@ -700,6 +744,22 @@ fn the_kept_records_are_sent_only_by_a_press_or_a_node_the_person_used() {
                 trial.event,
                 Event::Finishing(FinishingEvent::SendAgainPressed)
             );
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+}
+
+#[test]
+fn an_account_is_removed_only_by_the_answer_to_the_question() {
+    let mut seen = 0;
+    for trial in trials() {
+        if trial.outcome == Outcome::Moved(crate::model::first_run::Effect::RemoveUnfinished) {
+            assert_eq!(
+                trial.before.stage(),
+                &Stage::Finishing(Finishing::AskingToRemove { waiting: false })
+            );
+            assert_eq!(trial.event, Event::Finishing(FinishingEvent::RemovePressed));
             seen += 1;
         }
     }

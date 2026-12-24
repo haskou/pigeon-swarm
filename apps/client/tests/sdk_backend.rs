@@ -41,10 +41,11 @@ use pigeon_client::port::chat::{
 };
 use pigeon_client::port::first_run::{
     AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, FindFault, Findability,
-    FirstRunBackend, GroupAsked, GroupCheck, LowerTierChoice, MemorySize, NamesFault, NodeAddress,
-    NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure,
-    PublishFault, SeedFault, SeedProblem, SendAgainFault, SessionFault, Tier, Unfinished,
-    UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    FirstRunBackend, GroupAsked, GroupCheck, LeftBehind, Leftover, Lookup, LowerTierChoice,
+    MemorySize, NamesFault, NodeAddress, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart,
+    ProtectRefusal, PublishFailure, PublishFault, RestoreEnd, RestoreFailure, RestoreFault,
+    SeedFault, SeedProblem, SendAgainFault, SessionFault, Tier, Unfinished, UnlockAnswer,
+    UnlockFault, UnlockPolicy, Unlocked, UsernameText,
 };
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::port::username::UsernameFault;
@@ -458,7 +459,11 @@ fn a_check_without_a_seed_is_refused() {
 
 /// A seed of the library as a person writes it down.
 fn a_written_seed(backend: &SdkFirstRunBackend) -> String {
-    let shown = reveal(backend);
+    written(&reveal(backend))
+}
+
+/// The seed `shown` as a person writes it down.
+fn written(shown: &Shown) -> String {
     shown
         .groups
         .iter()
@@ -1241,6 +1246,7 @@ fn unlock_with(
         Ok(other @ (UnlockAnswer::Removed { .. } | UnlockAnswer::NotRead(_, _))) => {
             panic!("the device does not belong to the account: {other:?}")
         }
+        Ok(UnlockAnswer::RestoreStopped { .. }) => panic!("the account is a stopped restore"),
         Err(fault) => Err(fault),
     }
 }
@@ -1295,6 +1301,501 @@ fn a_never_signed_account_starts_no_session_after_a_restart() {
         Vec::<String>::new(),
         "no file was removed or written"
     );
+}
+
+#[test]
+fn a_new_account_in_the_folder_of_a_never_signed_one_opens() {
+    let dir = folder();
+    make_account(dir.path());
+    let directories = MemoryDirectories::new(Answers::All);
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    unlock_never_signed(&backend);
+    assert_eq!(block_on(backend.remove_unfinished()), Ok(()));
+    assert!(
+        !dir.path().join(PROFILE_DATABASE_FILE).exists(),
+        "{:?}",
+        entries(dir.path())
+    );
+    // The same backend goes on, as the app does: no restart, no other folder.
+    assert_eq!(block_on(backend.profile_start()), ProfileStart::Fresh);
+    create_with(&backend);
+    assert_eq!(block_on(backend.publish(&node_of())), Ok(()));
+    assert_a_session_opens(&backend);
+    backend.shut_down();
+
+    let later = start(dir.path());
+    assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
+    later.shut_down();
+}
+
+#[test]
+fn a_creation_that_signed_nothing_in_this_run_makes_room_for_a_new_account() {
+    let dir = folder();
+    let directories = MemoryDirectories::new(Answers::All);
+    let backend = start_over(dir.path(), &directories, Arc::new(BeforeTheEpoch));
+    create_with(&backend);
+    assert!(block_on(backend.publish(&node_of())).is_err());
+    assert_eq!(block_on(backend.remove_unfinished()), Ok(()));
+    create_with(&backend);
+    backend.shut_down();
+    assert_eq!(
+        unfinished_state(dir.path()),
+        Some(UnfinishedState::NotSigned)
+    );
+}
+
+#[test]
+fn an_account_that_was_signed_is_never_removed_and_its_password_opens_it_again() {
+    let dir = folder();
+    let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+    make_account_that(dir.path(), choice, Reached::NotConfirmed { answered: 0 });
+    let before = snapshot(dir.path());
+    let backend = start_with_no_raise(dir.path());
+    unlock_not_confirmed(&backend);
+    // The screen of this account has no such button. The account library
+    // refuses a call that comes all the same.
+    assert_eq!(
+        block_on(backend.remove_unfinished()),
+        Err(Leftover::Account)
+    );
+    unlock_not_confirmed(&backend);
+    backend.shut_down();
+    assert_eq!(changed_since(&before, dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_removal_with_no_unfinished_account_held_removes_nothing() {
+    let dir = folder();
+    make_confirmed_account(dir.path());
+    let before = snapshot(dir.path());
+    let backend = start_with_no_raise(dir.path());
+    // Before the password, and with the open account of a normal unlock.
+    assert_eq!(
+        block_on(backend.remove_unfinished()),
+        Err(Leftover::Account)
+    );
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    assert_eq!(
+        block_on(backend.remove_unfinished()),
+        Err(Leftover::Account)
+    );
+    block_on(backend.close_unlocked());
+    for (name, _) in &before {
+        assert!(entries(dir.path()).contains(name), "{name}");
+    }
+    assert!(unlock_with(&backend, PASSWORD, UnlockPolicy::Checked).is_ok());
+    backend.shut_down();
+}
+
+#[test]
+fn a_file_that_cannot_go_is_told_as_what_the_folder_still_holds() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start(dir.path());
+    unlock_never_signed(&backend);
+    let before = entries(dir.path());
+    // No file goes from a folder that cannot be changed.
+    let whole = permissions(dir.path());
+    let mut fixed = whole.clone();
+    fixed.set_readonly(true);
+    set(dir.path(), fixed);
+    let answer = block_on(backend.remove_unfinished());
+    set(dir.path(), whole);
+    assert_eq!(answer, Err(Leftover::Account));
+    assert_eq!(entries(dir.path()), before);
+    // The account is as it was: its password opens it, and it can go now.
+    unlock_never_signed(&backend);
+    assert_eq!(block_on(backend.remove_unfinished()), Ok(()));
+    backend.shut_down();
+}
+
+#[test]
+fn an_account_whose_records_cannot_be_read_is_kept() {
+    let dir = folder();
+    make_account(dir.path());
+    let backend = start(dir.path());
+    unlock_never_signed(&backend);
+    let in_the_way = dir.path().join(format!("{PROFILE_DATABASE_FILE}-journal"));
+    if let Err(error) = pigeon_test_support::files::create_dir(&in_the_way) {
+        panic!("no folder can be put in the way: {error}");
+    }
+    write(&in_the_way.join("a-file"), b"");
+    let before = entries(dir.path());
+    assert_eq!(
+        block_on(backend.remove_unfinished()),
+        Err(Leftover::Account)
+    );
+    assert_eq!(entries(dir.path()), before);
+    backend.shut_down();
+}
+
+// ---- the restore ---------------------------------------------------------------
+
+/// The requests of a restore that are answered when the list of devices is
+/// taken and read back, and nothing after it.
+const UNTIL_THE_DEVICE_IS_LISTED: usize = 2;
+
+/// Makes an account whose records `directories` holds, in a folder that is
+/// gone after it. Its seed as a person writes it down, and its number.
+fn an_account_on(directories: &MemoryDirectories) -> (String, String) {
+    let dir = folder();
+    let backend = start_over(dir.path(), directories, Arc::new(SystemClock));
+    let choice = protect(&backend);
+    let shown = reveal(&backend);
+    assert_eq!(
+        backend.confirm_group(shown.right_answer()),
+        Ok(GroupCheck::Matched)
+    );
+    assert!(block_on(backend.create_profile(choice)).is_ok());
+    assert!(block_on(backend.publish(&node_of())).is_ok());
+    let number = match block_on(backend.open_session()) {
+        Ok(number) => number.text().to_owned(),
+        Err(fault) => panic!("the account does not open: {fault:?}"),
+    };
+    block_on(backend.close_session());
+    backend.shut_down();
+    (written(&shown), number)
+}
+
+/// Types `seed` and finds its account at the node of [`NODE`].
+fn finds(backend: &SdkFirstRunBackend, seed: &str) {
+    let read = block_on(backend.read_seed(SecretText::from_field(seed.to_owned())));
+    assert!(read.is_ok(), "{read:?}");
+    assert_eq!(
+        block_on(
+            backend.find_account(&node_of(), LowerTierChoice::PasswordOnlyIfStoreCannotAnswer)
+        ),
+        Ok(Lookup::Found)
+    );
+}
+
+/// Restores the account that `backend` found.
+#[track_caller]
+fn assert_restores(backend: &SdkFirstRunBackend) {
+    let answer = block_on(backend.restore());
+    assert!(matches!(answer, Ok(RestoreEnd::Restored(_))), "{answer:?}");
+}
+
+/// The answer of a restore that failed with `fault` and left `left`.
+const fn failed(fault: RestoreFault, left: LeftBehind) -> Result<RestoreEnd, RestoreFailure> {
+    Err(RestoreFailure { fault, left })
+}
+
+/// A node that does not answer, as the fault of a restore.
+const UNREACHABLE: RestoreFault = RestoreFault::Node(FindFault::Unreachable);
+
+/// A backend for `dir` whose restore stopped after the node listed the device,
+/// with the directories it goes on with and the number of its account.
+fn a_kept_restore(dir: &Path) -> (SdkFirstRunBackend, MemoryDirectories, String, String) {
+    let directories = MemoryDirectories::new(Answers::All);
+    let (seed, number) = an_account_on(&directories);
+    let backend = start_over(dir, &directories, Arc::new(SystemClock));
+    protect(&backend);
+    finds(&backend, &seed);
+    directories.now(Answers::SilentAfter(UNTIL_THE_DEVICE_IS_LISTED));
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(UNREACHABLE, LeftBehind::Kept)
+    );
+    directories.now(Answers::All);
+    (backend, directories, seed, number)
+}
+
+/// Unlocks the account of `backend`, which must be found as a stopped restore.
+fn unlock_stopped(backend: &SdkFirstRunBackend) {
+    let password = SecretText::from_field(PASSWORD.to_owned());
+    let answer = block_on(backend.unlock(password, UnlockPolicy::Checked));
+    assert!(
+        matches!(answer, Ok(UnlockAnswer::RestoreStopped { .. })),
+        "{answer:?}"
+    );
+}
+
+#[test]
+fn an_account_is_restored_from_its_seed_with_its_own_number() {
+    let directories = MemoryDirectories::new(Answers::All);
+    let (seed, number) = an_account_on(&directories);
+    let dir = folder();
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    protect(&backend);
+    finds(&backend, &seed);
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+    assert_restores(&backend);
+    let opened = block_on(backend.open_session());
+    assert_eq!(opened.map(|own| own.text().to_owned()), Ok(number));
+    // The account that was found is used up.
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(RestoreFault::Unclassified, LeftBehind::Kept)
+    );
+    backend.shut_down();
+    // The next start opens it as a normal account.
+    let later = start(dir.path());
+    assert!(unlock_with(&later, PASSWORD, UnlockPolicy::Checked).is_ok());
+    later.shut_down();
+}
+
+#[test]
+fn a_failed_restore_asks_the_disk_and_not_the_error_what_is_left() {
+    // One error, before and after the list of devices left this computer.
+    let directories = MemoryDirectories::new(Answers::All);
+    let (seed, _) = an_account_on(&directories);
+    let dir = folder();
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    protect(&backend);
+    finds(&backend, &seed);
+    directories.now(Answers::NoConnection);
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(UNREACHABLE, LeftBehind::Nothing)
+    );
+    // The lock file holds nothing, and the next profile uses it.
+    assert_eq!(
+        entries(dir.path()),
+        [format!("{PROFILE_DATABASE_FILE}.lock")]
+    );
+    // The password is held: the seed is all that is typed again.
+    directories.now(Answers::All);
+    finds(&backend, &seed);
+    directories.now(Answers::SilentAfter(0));
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(UNREACHABLE, LeftBehind::Kept)
+    );
+    assert_ne!(entries(dir.path()), Vec::<String>::new());
+    backend.shut_down();
+}
+
+#[test]
+fn a_disk_that_cannot_be_read_counts_as_a_kept_profile() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let directories = MemoryDirectories::new(Answers::All);
+    let (seed, _) = an_account_on(&directories);
+    let dir = folder();
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    protect(&backend);
+    finds(&backend, &seed);
+    let before = permissions(dir.path());
+    set(dir.path(), std::fs::Permissions::from_mode(0o000));
+    let answer = block_on(backend.restore());
+    set(dir.path(), before);
+    assert!(
+        matches!(
+            answer,
+            Err(RestoreFailure {
+                left: LeftBehind::Kept,
+                ..
+            })
+        ),
+        "{answer:?}"
+    );
+    backend.shut_down();
+}
+
+#[test]
+fn a_kept_restore_is_finished_in_the_same_run_without_the_password() {
+    for stopped in [0, UNTIL_THE_DEVICE_IS_LISTED] {
+        let directories = MemoryDirectories::new(Answers::All);
+        let (seed, number) = an_account_on(&directories);
+        let dir = folder();
+        let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+        protect(&backend);
+        finds(&backend, &seed);
+        directories.now(Answers::SilentAfter(stopped));
+        assert_eq!(
+            block_on(backend.restore()),
+            failed(UNREACHABLE, LeftBehind::Kept),
+            "{stopped}"
+        );
+        directories.now(Answers::All);
+        finds(&backend, &seed);
+        assert_restores(&backend);
+        let opened = block_on(backend.open_session());
+        assert_eq!(opened.map(|own| own.text().to_owned()), Ok(number));
+        backend.shut_down();
+    }
+}
+
+#[test]
+fn a_kept_restore_is_named_at_the_next_unlock_and_finished_there() {
+    let dir = folder();
+    let (backend, directories, seed, number) = a_kept_restore(dir.path());
+    backend.shut_down();
+    let later = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    unlock_stopped(&later);
+    // It opens no account.
+    assert_eq!(
+        block_on(later.open_session()),
+        Err(SessionFault::Unclassified)
+    );
+    finds(&later, &seed);
+    assert_restores(&later);
+    let opened = block_on(later.open_session());
+    assert_eq!(opened.map(|own| own.text().to_owned()), Ok(number));
+    later.shut_down();
+}
+
+#[test]
+fn the_seed_of_another_account_finishes_no_restore() {
+    let dir = folder();
+    let (backend, directories, _, _) = a_kept_restore(dir.path());
+    backend.shut_down();
+    let other = MemoryDirectories::new(Answers::All);
+    let (seed, _) = an_account_on(&other);
+    drop(directories);
+    let later = start_over(dir.path(), &other, Arc::new(SystemClock));
+    unlock_stopped(&later);
+    finds(&later, &seed);
+    assert_eq!(
+        block_on(later.restore()),
+        failed(RestoreFault::OtherAccount, LeftBehind::Kept)
+    );
+    later.shut_down();
+}
+
+#[test]
+fn a_restore_that_was_finished_by_another_run_is_found_restored() {
+    let dir = folder();
+    let (backend, directories, seed, number) = a_kept_restore(dir.path());
+    backend.shut_down();
+    let first = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    unlock_stopped(&first);
+    let second = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    unlock_stopped(&second);
+    finds(&second, &seed);
+    assert_restores(&second);
+    second.shut_down();
+    // The call of the first one is refused, and the folder says that the
+    // account is whole.
+    finds(&first, &seed);
+    assert_restores(&first);
+    let opened = block_on(first.open_session());
+    assert_eq!(opened.map(|own| own.text().to_owned()), Ok(number));
+    first.shut_down();
+}
+
+#[test]
+fn a_whole_account_of_another_seed_is_not_told_as_restored() {
+    let dir = folder();
+    let (backend, directories, seed, _) = a_kept_restore(dir.path());
+    backend.shut_down();
+    let later = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    unlock_stopped(&later);
+    // Another account under the same password takes the place of the restore.
+    for name in entries(dir.path()) {
+        if let Err(error) = pigeon_test_support::files::remove_file(dir.path().join(&name)) {
+            panic!("{name} does not go: {error}");
+        }
+    }
+    make_confirmed_account(dir.path());
+    finds(&later, &seed);
+    assert_eq!(
+        block_on(later.restore()),
+        failed(RestoreFault::OtherAccount, LeftBehind::Kept)
+    );
+    later.shut_down();
+}
+
+#[test]
+fn the_password_is_kept_for_an_unfinished_restore_and_for_no_other_fault() {
+    let dir = folder();
+    let (backend, directories, seed, _) = a_kept_restore(dir.path());
+    backend.shut_down();
+    let later = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    // A wrong password keeps nothing: there is no restore to end.
+    assert_eq!(
+        unlock_with(&later, "four other words typed here", UnlockPolicy::Checked),
+        Err(UnlockFault::WrongPasswordOrFactor)
+    );
+    finds(&later, &seed);
+    assert_eq!(
+        block_on(later.restore()),
+        failed(RestoreFault::Unclassified, LeftBehind::Kept)
+    );
+    // The way back to the unlock drops the kept one.
+    unlock_stopped(&later);
+    block_on(later.cancel());
+    finds(&later, &seed);
+    assert_eq!(
+        block_on(later.restore()),
+        failed(RestoreFault::Unclassified, LeftBehind::Kept)
+    );
+    // So does the next unlock, also one that is refused.
+    unlock_stopped(&later);
+    assert_eq!(
+        unlock_with(&later, "four other words typed here", UnlockPolicy::Checked),
+        Err(UnlockFault::WrongPasswordOrFactor)
+    );
+    finds(&later, &seed);
+    assert_eq!(
+        block_on(later.restore()),
+        failed(RestoreFault::Unclassified, LeftBehind::Kept)
+    );
+    // With it the restore ends.
+    unlock_stopped(&later);
+    finds(&later, &seed);
+    assert_restores(&later);
+    later.shut_down();
+}
+
+#[test]
+fn a_restore_with_no_account_found_or_no_password_writes_nothing() {
+    let directories = MemoryDirectories::new(Answers::All);
+    let (seed, _) = an_account_on(&directories);
+    let dir = folder();
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    let nothing = || failed(RestoreFault::Unclassified, LeftBehind::Nothing);
+    protect(&backend);
+    assert_eq!(block_on(backend.restore()), nothing());
+    let read = block_on(backend.read_seed(SecretText::from_field(seed.clone())));
+    assert!(read.is_ok(), "{read:?}");
+    assert_eq!(block_on(backend.restore()), nothing());
+    // "No, go back" drops the account that was found.
+    finds(&backend, &seed);
+    block_on(backend.discard_restore_seed());
+    assert_eq!(block_on(backend.restore()), nothing());
+    block_on(backend.cancel());
+    finds(&backend, &seed);
+    assert_eq!(block_on(backend.restore()), nothing());
+    backend.shut_down();
+    assert_eq!(entries(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn an_account_that_came_into_the_folder_is_not_opened_by_a_restore() {
+    let directories = MemoryDirectories::new(Answers::All);
+    let (seed, _) = an_account_on(&directories);
+    let dir = folder();
+    let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
+    protect(&backend);
+    finds(&backend, &seed);
+    make_confirmed_account(dir.path());
+    let before = snapshot(dir.path());
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(RestoreFault::ProfileExists, LeftBehind::Nothing)
+    );
+    assert_eq!(
+        block_on(backend.open_session()),
+        Err(SessionFault::Unclassified)
+    );
+    backend.shut_down();
+    assert_eq!(changed_since(&before, dir.path()), Vec::<String>::new());
+}
+
+/// The permissions of the folder `dir`.
+fn permissions(dir: &Path) -> std::fs::Permissions {
+    match dir.metadata() {
+        Ok(metadata) => metadata.permissions(),
+        Err(error) => panic!("the folder has no permissions to read: {error}"),
+    }
+}
+
+/// Gives the folder `dir` the permissions `wanted`.
+fn set(dir: &Path, wanted: std::fs::Permissions) {
+    if let Err(error) = pigeon_test_support::files::set_permissions(dir, wanted) {
+        panic!("the permissions of the folder do not change: {error}");
+    }
 }
 
 #[test]

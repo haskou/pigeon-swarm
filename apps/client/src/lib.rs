@@ -32,6 +32,7 @@ pub mod removed_driver;
 pub mod screens;
 pub mod secret;
 pub mod shell_driver;
+pub mod shell_secret;
 pub mod start_folder;
 pub mod start_refusal;
 pub mod startup;

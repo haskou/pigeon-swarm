@@ -6,7 +6,8 @@ use super::routing::{unlock_events, unlock_states};
 use super::unlock::{after_a_start_and_after_a_lock, gate, state_of, unlocked_with};
 use super::{NODE, NUMBER, flow, moved, refused};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, LockNote, Outcome, Refusal, UnlockEvent, UnlockState, WelcomeEvent,
+    Effect, Event, FirstRun, LockNote, Outcome, PasswordDoubt, Refusal, UnlockEvent, UnlockState,
+    WelcomeEvent,
 };
 use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
@@ -158,6 +159,7 @@ fn lock_closes_the_account_whose_state_cannot_be_read_and_asks_for_the_password(
 fn a_lock_where_the_state_cannot_be_read_keeps_the_removal_that_led_to_the_gate() {
     for removed in [false, true] {
         let mut flow = FirstRun::after_lock(LockNote {
+            password: PasswordDoubt::Settled,
             draft_dropped: true,
             send_unanswered: true,
             removed,

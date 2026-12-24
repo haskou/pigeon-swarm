@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The restore of an account from its recovery seed.
+//!
+//! One command ends every restore. In a folder with no account it makes the
+//! profile, adds this device to the account and publishes its keys. In a folder
+//! where a restore stopped, it makes the call the last open of the profile
+//! named ([`NextCall`]). The account that was found is used up by each of them.
+//!
+//! After an error the folder is read, and the error is not asked what is left:
+//!
+//! | The folder | What the answer says |
+//! |---|---|
+//! | got an account of somebody else in the meantime | nothing is left of this restore; that account is not opened |
+//! | holds no profile | nothing is left |
+//! | holds a profile that opens as a confirmed account, the one of the seed | the restore is complete |
+//! | holds a profile whose restore stopped | it is kept, and the open says which call is next |
+//! | cannot be read, or holds anything else | it is kept |
+//!
+//! The kept password stays through every other failure, so the restore can go
+//! on without it being typed again.
+
+use pigeon_sdk::{
+    MAX_ONE_TIME_PREKEYS_PER_PUBLISH, Profile, RecoveryCandidate, RecoveryError,
+    port::DirectoryConnector,
+    profile::StoredProfile,
+    recovery::{Finish, GateResult, Removal},
+};
+
+use super::super::mapping;
+use super::super::opening::{self, Found, NextCall, NotOpened};
+use super::{RestoreHeld, Worker, base_environment};
+use crate::port::chat::AccountKey;
+use crate::port::first_run::{LeftBehind, RestoreEnd, RestoreFailure, RestoreFault, Tier};
+
+impl<D: DirectoryConnector> Worker<D> {
+    /// Restores the account that was found. Without one, or without a password,
+    /// nothing is asked and nothing is written.
+    pub(super) fn restore(&mut self) -> Result<RestoreEnd, RestoreFailure> {
+        let held = std::mem::take(&mut self.custody.restore);
+        let RestoreHeld::Found(candidate) = held else {
+            return Err(self.failure(RestoreFault::Unclassified));
+        };
+        let node = candidate.node_address().to_owned();
+        let own = AccountKey::new(*candidate.account_id().as_bytes());
+        self.reach.connector.type_node(&node);
+        match self.call_the_library(*candidate) {
+            Some(Ok(Finish::Recovered(recovered))) => {
+                let tier = mapping::tier(recovered.identity.key_protection().level());
+                self.custody.identity = Some(recovered.identity);
+                Ok(self.restored(node, tier))
+            }
+            Some(Ok(Finish::Removed(removal))) => self.removed(removal),
+            Some(Err(error)) => self.after_an_error(&error, node, own),
+            None => Err(self.failure(RestoreFault::Unclassified)),
+        }
+    }
+
+    /// The call that ends the restore in this folder; `None` without a
+    /// password. The gate of `finish` is the password the person typed in this
+    /// run: the profile was opened or made with it.
+    fn call_the_library(
+        &self,
+        candidate: RecoveryCandidate,
+    ) -> Option<Result<Finish, RecoveryError>> {
+        let password = self.custody.password.as_ref()?.as_bytes();
+        let (directories, database) = (&self.reach.directories, &self.database);
+        let clock = self.reach.clock.as_ref();
+        let prekeys = MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
+        let next = self.custody.stopped;
+        Some(self.runtime.block_on(async move {
+            let recovered = match next {
+                None => {
+                    candidate
+                        .activate(directories, database, password, prekeys, clock)
+                        .await?
+                }
+                Some(NextCall::Resume) => {
+                    candidate
+                        .resume(directories, database, password, prekeys, clock)
+                        .await?
+                }
+                Some(NextCall::Finish) => {
+                    let gate = GateResult::PasswordVerified;
+                    return candidate
+                        .finish(directories, database, password, gate, prekeys, clock)
+                        .await;
+                }
+            };
+            Ok(Finish::Recovered(Box::new(recovered)))
+        }))
+    }
+
+    /// The account is on this device, listed and published on `node`.
+    fn restored(&mut self, node: String, tier: Tier) -> RestoreEnd {
+        self.custody.stopped = None;
+        self.custody.node = Some(node);
+        RestoreEnd::Restored(tier)
+    }
+
+    /// The library removed the restore that had stopped. A folder that still
+    /// holds something of it is not called empty.
+    fn removed(&mut self, removal: Removal) -> Result<RestoreEnd, RestoreFailure> {
+        let failure = self.failure(RestoreFault::Unclassified);
+        match failure.left {
+            LeftBehind::Nothing => {
+                self.custody.stopped = None;
+                Ok(RestoreEnd::Removed(mapping::removed_because(removal)))
+            }
+            LeftBehind::Kept => Err(failure),
+        }
+    }
+
+    /// Reads the folder after `error` of a restore of the account `own` at
+    /// `node`.
+    fn after_an_error(
+        &mut self,
+        error: &RecoveryError,
+        node: String,
+        own: AccountKey,
+    ) -> Result<RestoreEnd, RestoreFailure> {
+        let fault = mapping::restore_fault(error, self.reach.clock.now());
+        if fault == RestoreFault::ProfileExists {
+            // The creation is exclusive: that profile is not of this restore.
+            // The password goes, so no later call opens it.
+            self.custody.password = None;
+            return Err(RestoreFailure {
+                fault,
+                left: LeftBehind::Nothing,
+            });
+        }
+        let failure = self.failure(fault);
+        if failure.left == LeftBehind::Nothing {
+            self.custody.stopped = None;
+            return Err(failure);
+        }
+        match self.open_again() {
+            Some(Ok(Found::Confirmed(profile))) if opening::key_of(&profile) == Some(own) => {
+                let tier = mapping::tier(profile.protection().level());
+                self.custody.confirmed_late = Some(profile);
+                Ok(self.restored(node, tier))
+            }
+            Some(Err(NotOpened::RestoreStopped(next))) => {
+                self.custody.stopped = Some(next);
+                Err(failure)
+            }
+            Some(
+                Ok(Found::Confirmed(_) | Found::Unfinished { .. })
+                | Err(NotOpened::Refused(_) | NotOpened::NodeNotReadable),
+            )
+            | None => {
+                // The next try says it if the other call is the right one.
+                self.custody.stopped.get_or_insert(NextCall::Finish);
+                Err(failure)
+            }
+        }
+    }
+
+    /// Opens the profile in the folder with the kept password; `None` without
+    /// one.
+    fn open_again(&self) -> Option<Result<Found, NotOpened>> {
+        let password = self.custody.password.as_ref()?;
+        let environment = base_environment(self.environment_maker, self.unlock_budget);
+        Some(opening::open(&self.database, password, &environment, None))
+    }
+
+    /// The failure for `fault`, with what the folder holds now.
+    fn failure(&self, fault: RestoreFault) -> RestoreFailure {
+        let environment = base_environment(self.environment_maker, self.unlock_budget);
+        let left = match Profile::stored_in(&self.database, &environment) {
+            Ok(StoredProfile::Nothing) => LeftBehind::Nothing,
+            Ok(
+                StoredProfile::Profile
+                | StoredProfile::KeyFileWithoutDatabase
+                | StoredProfile::UnusableKeyFile,
+            )
+            | Err(_) => LeftBehind::Kept,
+        };
+        RestoreFailure { fault, left }
+    }
+
+    /// Forgets a restore that stopped, and the password kept for it.
+    pub(super) fn forget_the_stopped_restore(&mut self) {
+        if self.custody.stopped.take().is_some() {
+            self.custody.password = None;
+        }
+    }
+}

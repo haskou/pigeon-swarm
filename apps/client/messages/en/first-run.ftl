@@ -26,8 +26,8 @@ first-run-notice-seed-step-starts-again-text = That seed is discarded. You get a
 
 first-run-not-built-link-device = Linking with another device
 first-run-not-built-restore-from-seed = Restoring with your recovery seed
+first-run-not-built-stop-restore = Stopping an unfinished restore
 first-run-not-built-node-discovery = Finding nodes on your network
-first-run-not-built-memory-message = Saying when there is not enough memory, and trying anyway
 first-run-not-built-full-username = Showing your full username
 first-run-not-built-username-refusals = Saying why the username was not published
 first-run-not-built-unlock-close-app = Closing Pigeon Swarm from this screen
@@ -69,7 +69,7 @@ first-run-unlock-improving-body = This happens once and takes a few seconds long
 first-run-unlock-wrong-password = Could not unlock. Check your password and try again.
 first-run-unlock-retry = Retry
 first-run-unlock-try-anyway-label = Try anyway
-first-run-unlock-memory-title = Not enough free memory to unlock
+first-run-unlock-memory-title = Not enough free memory to check your password
 first-run-unlock-retry-line = Retry asks for your password again. It is cleared as soon as you send it.
 first-run-unlock-try-anyway-line = Trying anyway may slow your computer down or close other apps. Nothing is changed if it fails.
 first-run-unlock-alloc-failed-title = Your computer could not give Pigeon Swarm enough memory
@@ -104,7 +104,7 @@ first-run-unlock-locked-send = A message you just sent may not have been sent. C
 first-run-unlock-removed-title = This device was removed from your account.
 first-run-unlock-removed-text = Unlock to see the notice.
 first-run-unlock-memory-short =
-    Unlocking needs about { $needed_unit ->
+    Checking your password needs about { $needed_unit ->
         [gigabytes] { $needed_whole }.{ $needed_tenth } GB
        *[megabytes] { $needed_whole } MB
     } of free memory and about { $available_unit ->
@@ -219,6 +219,7 @@ first-run-seed-discarded-title = This will be a new seed
 first-run-seed-discarded-text = The last seed was discarded. Throw away the notes you made for it, because they will not work.
 first-run-seed-interrupted-title = Setup was interrupted
 first-run-seed-interrupted-text = The last seed was discarded, so this is a new seed. Throw away any notes you made for the last one.
+first-run-seed-left-at-unlock-text = The last setup on this computer did not finish. If it made a new seed, your notes of that seed open nothing. If you were restoring an account, keep its recovery seed: it still opens that account.
 first-run-seed-could-not-make-title = A seed could not be made
 first-run-seed-could-not-make-text = Try again.
 first-run-seed-shown-body = Write all 16 groups on paper, in order, exactly as shown. Letters are lowercase.
@@ -315,7 +316,23 @@ first-run-not-finished-title = This account was not finished
 first-run-not-finished-text = As far as this computer knows, it was never sent to a node.
 first-run-not-finished-seed-text = Keep the recovery seed of that attempt, at least until your new account works.
 first-run-not-finished-backup-text = If this folder was put back from a backup, the account may already exist. Its seed is then what you need to get it back, so keep that seed.
-first-run-not-finished-folder-text = To make an account now, close Pigeon Swarm and start it with another profile folder.
+first-run-not-finished-new-account = Make a new account
+first-run-not-finished-remove-title = Remove this unfinished account from this computer?
+first-run-not-finished-remove-text = Pigeon Swarm removes what this folder holds of it. Then you can make a new account here. You cannot undo this.
+first-run-not-finished-remove-note = Keep its recovery seed. If this folder was put back from a backup, the account may already exist, and its seed is what you need to get it back.
+first-run-not-finished-keep = Keep it
+first-run-not-finished-remove-confirm = Remove it and make a new account
+first-run-not-finished-removing = Removing the unfinished account
+first-run-not-finished-kept-title = Nothing was removed
+first-run-not-finished-kept-text = The unfinished account is still in this folder. To try again, type its password on the next screen. If this keeps happening, make the new account in another profile folder.
+first-run-not-finished-partly-title = Only part of it was removed
+first-run-not-finished-partly-text = The main data file of the unfinished account is gone, but its key file is still in this folder. No password can open the account from this folder any more. To make a new account, use another profile folder.
+first-run-not-finished-left-title = The account was removed, but something is left
+first-run-not-finished-left-entry = An entry of it may still be in the key store of this computer. It opens nothing without the removed files. You can make a new account in this folder.
+first-run-not-finished-left-file = A small file in this folder says which key store the account used. It opens nothing without the removed files. You can make a new account in this folder.
+first-run-not-finished-left-damaged = The file in this folder that says which key store the account used is damaged, and Pigeon Swarm cannot read it. An entry of the account may still be in the key store of this computer. To make a new account, use another profile folder.
+first-run-not-finished-unread-title = This folder could not be checked
+first-run-not-finished-unread-text = Pigeon Swarm cannot tell what is left of the unfinished account. Check that you can read and change the files in the profile folder, then start Pigeon Swarm again. If this keeps happening, make the new account in another profile folder.
 
 ## Names
 
@@ -328,6 +345,7 @@ first-run-names-username-help = Lowercase letters, numbers, dot and underscore.
 first-run-names-find-title = Who can find you in the Public network
 first-run-names-find-text = You choose this for each network. A network you join later starts as not published.
 first-run-names-done = Done
+first-run-names-saving = Saving your names…
 first-run-names-radio-not-published-title = Do not publish a username here
 first-run-names-radio-full-username-title = Only with my full username
 first-run-names-radio-by-name-title = People can find me by name
@@ -390,6 +408,7 @@ first-run-restore-none-title = This node has no account for this seed
 first-run-restore-none-text = A typo in the seed gives another valid number, so compare the number and the seed with your notes. If both are right, your account may be on another node.
 first-run-restore-check-seed = Check the seed
 first-run-restore-nothing-changed = Nothing was changed on this computer.
+first-run-restore-nothing-left = No account was left on this computer.
 first-run-restore-node-refused-title = The node refused the request
 first-run-restore-node-refused-text = Check that the date and time on this computer are right, then try again. If that does not help, ask the owner of the node or choose another one.
 first-run-restore-list-missing-title = This node has only part of your account
@@ -398,6 +417,47 @@ first-run-restore-records-title = The answer of this node cannot be trusted
 first-run-restore-records-text = It gave records that do not check out for this account. Choose a node you trust.
 first-run-restore-unclassified-title = Something went wrong
 first-run-restore-unclassified-text = Try again, or choose another node.
+first-run-restore-busy-title = Recovering your account
+first-run-restore-busy-text = Adding this device to your account. This can take a few minutes. Keep Pigeon Swarm open until it is done.
+first-run-restore-failed-title = The restore did not finish
+first-run-restore-kept-title = Your restore is not finished
+first-run-restore-kept-text = This computer keeps what it has so far, so do not delete the profile folder. Finish it now with your seed, or later: Pigeon Swarm asks again after you unlock it. You need both your seed and the password of this device.
+first-run-restore-type-again = Type the seed again
+first-run-restore-finish = Finish the restore
+first-run-restore-done-title = Your account is restored
+first-run-restore-done-text = Your account is now on this device.
+first-run-restore-done-history = Messages from before are not on this device.
+first-run-restore-done-devices = Your other devices stay in your account, also one you lost, until you remove them.
+first-run-restore-open-fault-text = Close Pigeon Swarm and start it again with the same profile folder. Your account is on this device.
+first-run-restore-removed-title = The unfinished restore was removed
+first-run-restore-removed-text = It had not sent anything to a node. Type your seed to start the restore again.
+first-run-restore-revoked-title = This device was removed from your account
+first-run-restore-revoked-text = That happened before the restore finished. Type your seed to start the restore again.
+first-run-restore-stopped-title = Your restore is not finished
+first-run-restore-stopped-text = This computer has part of your account, and you cannot use it yet. You need your recovery seed to finish.
+first-run-restore-stopped-node = Use the node the restore started with. For a day, the restore may not be able to finish with another one.
+first-run-restore-stopped-note = This finishes the restore that stopped on this computer.
+first-run-restore-devices-changed-title = The devices of your account changed
+first-run-restore-devices-changed-text = That happened while this device was being added, so it has to be done again.
+first-run-restore-list-not-taken-title = The node did not add this device
+first-run-restore-list-not-taken-text = It did not take the new list of your devices. Try again in a moment.
+first-run-restore-not-listed-title = This node does not show this device in your account
+first-run-restore-not-listed-text = Check that it is the node the restore started with, and try again. If you removed this device from another device, this restore cannot be finished. Your seed still works: you can restore your account in another profile folder.
+first-run-restore-folder-taken-text = An account was made in this folder in the meantime, and it was not touched. To restore, choose another profile folder.
+first-run-restore-other-account-title = That seed is for a different account
+first-run-restore-other-account-text = It does not belong to the account that this computer started to restore. Check the seed against your notes.
+first-run-restore-stuck-title = The node does not take the last step
+first-run-restore-stuck-text = Pigeon Swarm cannot finish this restore. Your seed still works: you can restore your account in another profile folder.
+first-run-restore-other-node-title = This restore started with another node
+first-run-restore-other-node-text = Choose this node to finish it: { $name }
+first-run-restore-other-node-wait =
+    { $count ->
+        [one] You can use a different node in about { $count } hour.
+       *[other] You can use a different node in about { $count } hours.
+    }
+first-run-restore-memory-text = Close some apps, then try again.
+first-run-restore-key-store-text = The restore cannot go on on this device right now.
+first-run-restore-failed-text = The cause is not known. Try again.
 
 ## Spoken characters and group labels
 

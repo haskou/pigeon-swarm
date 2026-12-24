@@ -8,7 +8,9 @@ use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_crypto::work_count;
 use pigeon_proto::handle_entry::{HANDLE_ENTRY_LIFETIME_SECONDS, HandleKind};
 
-use super::fixtures::{NOW, Node, alice, bob, entry, network};
+use super::fixtures::{
+    Entry, NETWORK, NOW, Node, alice, bob, config_reserving, default_config, entry, network,
+};
 use super::rows;
 use super::{
     DEFAULT_RECORDS_PER_ACCOUNT, DEFAULT_SHARE_PERCENT, HandleConfig, HandlePublishOutcome,
@@ -493,4 +495,201 @@ fn a_read_says_how_many_accounts_the_node_holds_under_the_key() {
         .search(&network(), &record.name_key, None)
         .unwrap();
     assert_eq!(by_name.key_capacity, 3, "a name key");
+}
+
+const RESERVED: HandlePublishOutcome = HandlePublishOutcome::Refused(HandleRefusedStep::Name);
+
+/// A kind, a version and a time: one record of Alice under the name `alice`.
+type Alices = (HandleKind, u64, u64);
+
+fn of_alice((kind, version, at): Alices) -> Entry {
+    entry(&alice(), kind, "alice", version, at)
+}
+
+/// `node` after its owner reserved the name `alice`.
+fn reserving_alice(node: Node) -> Node {
+    node.restarted(open_admission(10, &["net"]), config_reserving(&["alice"]))
+}
+
+/// A node that took `held` for the index `kind` and reserved the name after it.
+fn reserved_over(kind: IndexKind, held: Alices) -> (Node, Entry) {
+    let node = Node::open(10);
+    let record = of_alice(held);
+    assert_eq!(node.publish(kind, &record), accepted(held.1));
+    (reserving_alice(node), record)
+}
+
+/// Publishes `record` and returns the answer with the classical and the post-quantum signature
+/// checks it cost.
+fn answer_and_work(
+    node: &Node,
+    kind: IndexKind,
+    record: &Entry,
+) -> (HandlePublishOutcome, u32, u32) {
+    work_count::reset();
+    let outcome = node.publish(kind, record);
+    let work = work_count::take();
+    (
+        outcome,
+        work.classical_signature_checks,
+        work.post_quantum_signature_checks,
+    )
+}
+
+/// What a read of the key of `kind` of `record` serves.
+fn served(node: &Node, kind: IndexKind, record: &Entry) -> Vec<Vec<u8>> {
+    let page = match kind {
+        FULL => node.store.lookup(&network(), &record.full_handle_key),
+        NAME => node.store.search(&network(), &record.name_key, None),
+    };
+    page.unwrap().records
+}
+
+/// The records of the whole table, expired ones included.
+fn table(node: &Node) -> Vec<Vec<u8>> {
+    let connection = node.raw();
+    let mut statement = connection
+        .prepare("SELECT record FROM handle_records ORDER BY index_kind, index_key, account_id")
+        .unwrap();
+    let records = statement.query_map([], |row| row.get(0)).unwrap();
+    records.map(Result::unwrap).collect()
+}
+
+/// The rows of the table, the live accounts under the key and the bytes of the network.
+fn sizes(node: &Node, kind: IndexKind, record: &Entry) -> (i64, usize, u64) {
+    let connection = node.raw();
+    let key = record.key(kind);
+    let slot = rows::SlotKey {
+        network_id: NETWORK,
+        kind,
+        index_key: &key,
+    };
+    (
+        rows_in(node, "handle_records"),
+        rows::live_under_key(&connection, &slot, rows::cutoff(NOW)).unwrap(),
+        rows::network_bytes(&connection, NETWORK).unwrap(),
+    )
+}
+
+#[test]
+fn a_withdrawal_takes_back_an_entry_whose_name_was_reserved_later_in_the_same_row() {
+    for kind in [FULL, NAME] {
+        let (node, held) = reserved_over(kind, (HandleKind::Entry, 1, NOW));
+        let before = sizes(&node, kind, &held);
+        assert_eq!((before.0, before.1), (1, 1));
+        let withdrawal = of_alice((HandleKind::Withdrawal, 2, NOW + 1));
+
+        let first = answer_and_work(&node, kind, &withdrawal);
+        let again = answer_and_work(&node, kind, &withdrawal);
+
+        assert_eq!(first, (accepted(2), 1, 1), "{kind:?}");
+        assert_eq!(
+            again,
+            (HandlePublishOutcome::AlreadyHeld { version: 2 }, 0, 0),
+            "{kind:?}"
+        );
+        assert_eq!(sizes(&node, kind, &held), before, "{kind:?}");
+        assert_eq!(served(&node, kind, &held), [withdrawal.bytes(kind)]);
+    }
+}
+
+/// Under a reserved name nothing starts a new row, and nothing but a held entry is replaced.
+#[test]
+fn a_reserved_name_refuses_every_record_that_takes_no_held_entry_back() {
+    use HandleKind::{Entry as E, Withdrawal as W};
+    let lapsed = NOW + LIFETIME + 1;
+    let cases: [(&str, Option<Alices>, Alices); 6] = [
+        ("an entry, nothing held", None, (E, 1, NOW)),
+        (
+            "an entry, an entry held",
+            Some((E, 1, NOW)),
+            (E, 2, NOW + 1),
+        ),
+        ("a withdrawal, nothing held", None, (W, 1, NOW)),
+        ("over an expired entry", Some((E, 1, NOW)), (W, 2, lapsed)),
+        ("over a withdrawal", Some((W, 2, NOW)), (W, 3, NOW + 1)),
+        ("older than a withdrawal", Some((W, 2, NOW)), (W, 1, NOW)),
+    ];
+    for kind in [FULL, NAME] {
+        for (what, held, sent) in cases {
+            let node = held.map_or_else(
+                || reserving_alice(Node::open(10)),
+                |held| reserved_over(kind, held).0,
+            );
+            node.advance(Duration::from_secs(sent.2 - NOW));
+            let before = table(&node);
+
+            let answer = answer_and_work(&node, kind, &of_alice(sent));
+
+            assert_eq!(answer, (RESERVED, 0, 0), "{what}, {kind:?}");
+            assert_eq!(table(&node), before, "{what}, {kind:?}");
+        }
+    }
+}
+
+#[test]
+fn an_entry_that_the_node_holds_is_refused_again_once_its_name_is_reserved() {
+    for kind in [FULL, NAME] {
+        let (node, held) = reserved_over(kind, (HandleKind::Entry, 1, NOW));
+        assert_eq!(answer_and_work(&node, kind, &held), (RESERVED, 0, 0));
+        assert_eq!(served(&node, kind, &held), [held.bytes(kind)]);
+    }
+}
+
+#[test]
+fn a_withdrawal_under_a_reserved_name_that_is_not_newer_is_stale() {
+    let stale = HandlePublishOutcome::Stale { current: 5 };
+    for kind in [FULL, NAME] {
+        for (version, at) in [(4, NOW + 1), (5, NOW + 1), (6, NOW - 10)] {
+            let (node, held) = reserved_over(kind, (HandleKind::Entry, 5, NOW));
+
+            let withdrawal = of_alice((HandleKind::Withdrawal, version, at));
+
+            assert_eq!(
+                answer_and_work(&node, kind, &withdrawal),
+                (stale, 0, 0),
+                "version {version} at {at}, {kind:?}"
+            );
+            assert_eq!(table(&node), [held.bytes(kind)]);
+        }
+    }
+}
+
+#[test]
+fn a_withdrawal_with_the_right_time_takes_back_an_entry_dated_by_a_wrong_clock() {
+    let years = 3 * 365 * 24 * 60 * 60;
+    for kind in [FULL, NAME] {
+        let node = Node::open(10);
+        node.advance(Duration::from_secs(years));
+        let held = of_alice((HandleKind::Entry, 1, NOW + years));
+        assert_eq!(node.publish(kind, &held), accepted(1));
+        // The clock of the node was wrong and is right again.
+        node.clock.set_back(Duration::from_secs(years));
+        let node = reserving_alice(node);
+        let withdrawal = of_alice((HandleKind::Withdrawal, 2, NOW));
+
+        assert_eq!(
+            answer_and_work(&node, kind, &withdrawal),
+            (accepted(2), 1, 1),
+            "{kind:?}"
+        );
+        assert_eq!(table(&node), [withdrawal.bytes(kind)]);
+    }
+}
+
+#[test]
+fn an_old_entry_does_not_come_back_when_its_name_leaves_the_reserved_list() {
+    for kind in [FULL, NAME] {
+        let (node, old) = reserved_over(kind, (HandleKind::Entry, 1, NOW));
+        let withdrawal = of_alice((HandleKind::Withdrawal, 2, NOW + 1));
+        assert_eq!(node.publish(kind, &withdrawal), accepted(2), "{kind:?}");
+        let node = node.restarted(open_admission(10, &["net"]), default_config());
+
+        assert_eq!(
+            node.publish(kind, &old),
+            HandlePublishOutcome::Stale { current: 2 },
+            "{kind:?}"
+        );
+        assert_eq!(served(&node, kind, &old), [withdrawal.bytes(kind)]);
+    }
 }

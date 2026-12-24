@@ -4,26 +4,30 @@
 //! the window does, and reads what the model and the backend saw. Every press
 //! is stopped before the webview navigates.
 
+use dioxus::html::input_data::keyboard_types::Key;
+
 use super::{
     CREATE_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, UNSENDABLE, check, create_failed, created,
-    entry, gate, names, node_fault, node_form, node_reached, node_step, not_confirmed, opened,
-    other_address, protect, protect_without_key_store, publish_failure, ready, ready_at, say,
-    unsendable, with_node,
+    entry, gate, names, node_fault, node_form, node_reached, node_step, not_all_removed,
+    not_confirmed, opened, other_address, protect, protect_without_key_store, publish_failure,
+    ready, ready_at, say, unsendable, with_node,
 };
 use crate::model::first_run::finishing::can_start_again;
+use crate::model::first_run::notices::ANSWER_WAIT;
 use crate::model::first_run::strings;
 use crate::model::first_run::{
     CheckNotes, Finishing, MismatchStep, Names, NamesPhase, NodePhase, Protect, ProtectForm,
-    ProtectNotice, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage,
+    ProtectNotice, ReadyFor, ReadyPhase, Reveal, SeedGate, SeedHistory, SeedShown, Session, Stage,
     StartRefusal, Unlock, Welcome,
 };
 use crate::port::doubles::{Call, PLANTED_NODE_ID, Script, account_number, group, node_address};
 use crate::port::first_run::{
-    AfterPublish, CreateFault, DisplayName, Findability, LowerTierChoice, NamesFault, NodeRefusal,
-    OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SendAgainFault, SessionFault, Tier,
-    Unfinished,
+    AfterPublish, CreateFault, DisplayName, Findability, Leftover, LowerTierChoice, NamesFault,
+    NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal, PublishFault, SendAgainFault,
+    SessionFault, Tier, Unfinished,
 };
 use crate::screens::first_run::handlers::Control;
+use crate::test_probes::key_press;
 
 /// The account number the scripted backend answers with.
 const SCRIPTED_NUMBER: &str = "0000 0000 0000 0000";
@@ -780,6 +784,86 @@ fn close_on_an_account_that_is_not_finished_does_nothing() {
 }
 
 #[test]
+fn a_new_account_in_the_place_of_a_never_signed_one_removes_it_only_after_the_answer() {
+    let mut run = Run::at(
+        Stage::Finishing(Finishing::NeverSigned),
+        created(Tier::SystemLogin),
+    );
+    assert!(run.press(Control::FinishingNewAccount));
+    assert!(matches!(
+        run.stage(),
+        Stage::Finishing(Finishing::AskingToRemove { .. })
+    ));
+    assert!(run.press(Control::FinishingKeep));
+    assert_eq!(run.stage(), Stage::Finishing(Finishing::NeverSigned));
+    assert_eq!(run.backend.calls(), []);
+    assert!(run.press(Control::FinishingNewAccount));
+    run.page.redraw();
+    assert!(run.press(Control::FinishingRemove));
+    assert_eq!(run.backend.calls(), [Call::RemoveUnfinished]);
+    assert_eq!(run.stage(), node_step(NODE, None));
+    assert_eq!(run.session(), with_node());
+}
+
+#[test]
+fn escape_in_the_question_about_the_removal_keeps_the_account() {
+    let mut run = Run::at(
+        Stage::Finishing(Finishing::AskingToRemove { waiting: false }),
+        created(Tier::SystemLogin),
+    );
+    run.page.send_last("keydown", key_press(Key::Escape));
+    assert_eq!(run.stage(), Stage::Finishing(Finishing::NeverSigned));
+    assert_eq!(run.backend.calls(), []);
+}
+
+#[test]
+fn the_second_press_of_a_double_click_on_the_offer_removes_nothing() {
+    let mut run = Run::with(
+        Stage::Finishing(Finishing::NeverSigned),
+        created(Tier::SystemLogin),
+        script(|script| script.pause_ends = false),
+    );
+    assert!(run.press(Control::FinishingNewAccount));
+    run.page.redraw();
+    assert_eq!(run.backend.pauses(), [ANSWER_WAIT]);
+    // The button is in its place, belongs to no form and is said to be off.
+    let html = run.html();
+    assert_eq!(
+        html.matches("form=\"finishing-remove\"").count(),
+        0,
+        "{html}"
+    );
+    assert!(
+        html.contains("aria-disabled=\"true\">Remove it and make a new account</button>"),
+        "{html}"
+    );
+    // A press that reaches the form all the same is refused by the model.
+    assert!(run.press(Control::FinishingRemove));
+    assert_eq!(run.backend.calls(), []);
+    // The wait ends, and the question that was read can be answered.
+    run.backend.rewrite(|script| script.pause_ends = true);
+    run.page.redraw();
+    run.page.redraw();
+    assert!(run.press(Control::FinishingRemove));
+    assert_eq!(run.backend.calls(), [Call::RemoveUnfinished]);
+}
+
+#[test]
+fn an_account_that_was_not_removed_is_opened_with_its_password_again() {
+    let mut run = Run::with(
+        Stage::Finishing(Finishing::AskingToRemove { waiting: false }),
+        created(Tier::SystemLogin),
+        script(|script| script.remove_unfinished = Err(Leftover::Account)),
+    );
+    assert!(run.press(Control::FinishingRemove));
+    assert_eq!(run.stage(), not_all_removed(Leftover::Account));
+    assert!(run.press(Control::FinishingContinue));
+    assert!(matches!(run.stage(), Stage::Unlock(_)));
+    // Nothing is asked again before the person types.
+    assert_eq!(run.backend.calls(), [Call::RemoveUnfinished]);
+}
+
+#[test]
 fn try_this_node_again_sends_to_the_node_of_the_screen_and_opens_the_account() {
     let mut run = Run::at(not_confirmed(None), Session::new());
     assert!(run.press(Control::FinishingSendAgain));
@@ -982,7 +1066,7 @@ fn open_pigeon_swarm_that_failed_shows_why_and_a_second_press_tries_again() {
     );
     assert!(!run.model().is_finished());
     assert!(run.html().contains(&say(
-        strings::ready::open_fault(OpenAppFault::NotOpen).title
+        strings::ready::open_fault(OpenAppFault::NotOpen, ReadyFor::NewAccount).title
     )));
     run.backend.rewrite(|script| script.open_app = Ok(()));
     assert!(run.press(Control::ReadyOpen));

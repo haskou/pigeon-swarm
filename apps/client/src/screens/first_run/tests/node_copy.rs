@@ -133,10 +133,11 @@ fn a_window_without_a_pasteboard_says_that_nothing_was_copied() {
 }
 
 #[test]
-fn only_the_unlock_the_restore_and_the_box_of_a_node_have_a_status_region() {
-    let (mut gates, mut cards, mut boxes) = (0, 0, 0);
+fn only_the_unlock_the_restore_the_names_and_the_box_of_a_node_have_a_status_region() {
+    let (mut gates, mut restores, mut names, mut boxes) = (0, 0, 0, 0);
     for (name, stage, session) in every_state() {
         let restore = matches!(stage, Stage::Restore(_));
+        let on_the_names = matches!(stage, Stage::Names(_));
         let html = Run::at(stage, session).html();
         let regions = regions_of(&html);
         assert!(regions.window.is_empty(), "{name}: {html}");
@@ -146,7 +147,11 @@ fn only_the_unlock_the_restore_and_the_box_of_a_node_have_a_status_region() {
             assert_eq!(kinds, [Region::Unlock], "{name}: {html}");
             assert!(regions.copy_lines.is_empty(), "{name}: {html}");
         } else if restore {
-            cards += 1;
+            restores += 1;
+            assert_eq!(kinds, [Region::Doing], "{name}: {html}");
+            assert!(regions.copy_lines.is_empty(), "{name}: {html}");
+        } else if on_the_names {
+            names += 1;
             assert_eq!(kinds, [Region::Doing], "{name}: {html}");
             assert!(regions.copy_lines.is_empty(), "{name}: {html}");
         } else {
@@ -158,7 +163,7 @@ fn only_the_unlock_the_restore_and_the_box_of_a_node_have_a_status_region() {
         }
     }
     assert!(
-        gates > 0 && cards > 0 && boxes > 0,
-        "{gates} {cards} {boxes}"
+        gates > 0 && restores > 0 && names > 0 && boxes > 0,
+        "{gates} {restores} {names} {boxes}"
     );
 }

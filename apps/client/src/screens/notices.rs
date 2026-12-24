@@ -20,7 +20,7 @@ use dioxus::prelude::*;
 use super::first_run::{self, BackendHandle, Job};
 use crate::components::action::{ActionButton, ActionForm};
 use crate::components::button::ButtonKind;
-use crate::components::dialog::inert;
+use crate::components::dialog::{Covered, inert};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::model::first_run::notices::{ANSWER_WAIT, GuideFrom, View};
@@ -29,6 +29,7 @@ use crate::port::notices::{OwnAnswer, Unread};
 use crate::text::arguments::Counted;
 use crate::text::common::words as common;
 use crate::text::notices::{bar, unreadable};
+use crate::text::password::end;
 use crate::text::removed::state;
 use crate::text::{Key, Message, NoArgs};
 
@@ -120,6 +121,23 @@ impl NoticesDoor {
     }
 }
 
+/// Whether the region of the window says that the password may have changed. The
+/// shell tells it: a yes or a no, so no text gets there from it.
+#[derive(Clone, Copy)]
+pub(crate) struct PasswordNews(Signal<bool>);
+
+impl PasswordNews {
+    /// Takes `unseen`. The same answer again draws nothing, so nothing is read
+    /// twice. A window that is closing takes none.
+    pub(crate) fn tell(mut self, unseen: bool) {
+        if self.0.try_peek().is_ok_and(|told| *told != unseen)
+            && let Ok(mut told) = self.0.try_write()
+        {
+            *told = unseen;
+        }
+    }
+}
+
 /// The empty form of `control`, for the answers drawn as `round`. Its button
 /// names this form.
 #[component]
@@ -140,6 +158,8 @@ pub fn NoticesHost(model: Signal<FirstRun>, children: Element) -> Element {
         first_run::start(model, &backend, job);
     });
     use_context_provider(|| NoticesDoor(door));
+    let password = use_signal(|| false);
+    use_context_provider(|| PasswordNews(password));
 
     let (notices, held, tier) = {
         let state = model.read();
@@ -151,9 +171,20 @@ pub fn NoticesHost(model: Signal<FirstRun>, children: Element) -> Element {
         )
     };
     let covers = notices.covers();
+    // Told while the page is drawn, so an open dialog asks for the focus in the
+    // same batch of changes that takes `inert` from the page.
+    let mut covered = use_signal(|| covers);
+    use_context_provider(|| Covered(covered.into()));
+    if *covered.peek() != covers {
+        covered.set(covers);
+    }
     rsx! {
         div { class: "app",
-            WindowNews { change: notices.says_change(), unread: notices.says_unread() }
+            WindowNews {
+                change: notices.says_change(),
+                unread: notices.says_unread(),
+                password: !covers && password(),
+            }
             div { class: "notice-bars",
                 if !covers {
                     {bars(&notices)}
@@ -214,11 +245,11 @@ fn opened(notices: &Notices) -> Element {
 
 /// The status region of the window (point 11 of section 3 of the security rules
 /// of the desktop client): that a change waits, that something cannot be read,
-/// both, or nothing. It is in the page before its words, so they are read aloud
-/// when they come. It takes the two answers of the model and no text, so no
-/// caller can put a number, a name or a control in it.
+/// that the password may have changed, or nothing. It is in the page before its
+/// words, so they are read aloud when they come. It takes no text, so no caller
+/// can put a number, a name or a control in it.
 #[component]
-fn WindowNews(change: bool, unread: Option<Unread>) -> Element {
+fn WindowNews(change: bool, unread: Option<Unread>, password: bool) -> Element {
     let words = texts();
     rsx! {
         div { class: "window-news for-assistive", role: "status",
@@ -227,6 +258,9 @@ fn WindowNews(change: bool, unread: Option<Unread>) -> Element {
             }
             if let Some(unread) = unread {
                 p { "{words.plain(title_of(unread))}" }
+            }
+            if password {
+                p { "{words.plain(end::UNSURE_TITLE)}" }
             }
         }
     }

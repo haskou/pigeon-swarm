@@ -2,14 +2,15 @@
 //! The restore: a node, a password, a typed seed, one question to one node.
 
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, moved, node_form, refused, take_node};
-use crate::model::first_run::strings;
 use crate::model::first_run::{
-    Effect, Event, ExistingEvent, FirstRun, NodeEvent, NodeFor, NodeStep, Protect, ProtectEvent,
-    Refusal, Restore, RestoreEvent, SeedForm, Session, Setup, Stage,
+    Effect, Event, ExistingEvent, FirstRun, LockNote, NodeEvent, NodeFor, NodeStep, Protect,
+    ProtectEvent, Ready, ReadyEvent, ReadyFor, ReadyPhase, Refusal, Restore, RestoreEvent,
+    SeedForm, SeedHistory, Session, Setup, Stage, Unlock, UnlockEvent, UnlockState, Welcome,
 };
-use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address};
+use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address, saved_node};
 use crate::port::first_run::{
-    AccountNumber, FindFault, GroupPlaces, Lookup, LowerTierChoice, SeedProblem, Tier,
+    AccountNumber, FindFault, GroupPlaces, LeftBehind, Lookup, LowerTierChoice, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, SeedProblem, SessionFault, Tier,
 };
 use crate::secret::PasswordVerdict;
 
@@ -55,6 +56,7 @@ fn at(restore: Restore) -> FirstRun {
 const fn typing(problem: Option<SeedProblem>) -> Restore {
     Restore::Form(SeedForm {
         problem,
+        removed: None,
         revealed: false,
     })
 }
@@ -157,6 +159,7 @@ fn show_flips_the_flag_and_keeps_the_problem_and_the_form() {
         flow.stage(),
         &Stage::Restore(Restore::Form(SeedForm {
             problem: problem.clone(),
+            removed: None,
             revealed: true,
         }))
     );
@@ -201,7 +204,7 @@ fn the_choice_for_a_key_store_that_cannot_answer_goes_with_the_question() {
 }
 
 #[test]
-fn a_found_account_waits_for_the_person() {
+fn the_restore_starts_only_from_a_found_account() {
     let mut flow = at(Restore::Looking { number: number() });
     let effect = moved(&mut flow, event(RestoreEvent::Looked(Ok(Lookup::Found))));
     assert_eq!(effect, Effect::None);
@@ -210,9 +213,18 @@ fn a_found_account_waits_for_the_person() {
         &Stage::Restore(Restore::Found { number: number() })
     );
     assert_eq!(
-        refused(&mut flow, event(RestoreEvent::ConfirmPressed)),
-        Refusal::NotBuilt(strings::RESTORE_FROM_SEED)
+        moved(&mut flow, event(RestoreEvent::ConfirmPressed)),
+        Effect::Restore
     );
+    assert_eq!(flow.stage(), &Stage::Restore(Restore::Restoring));
+    // No other state takes the press.
+    for state in every_restore() {
+        if matches!(state, Restore::Found { .. }) {
+            continue;
+        }
+        let mut flow = at(state);
+        refused(&mut flow, event(RestoreEvent::ConfirmPressed));
+    }
 }
 
 #[test]
@@ -332,4 +344,340 @@ fn a_second_press_while_the_node_is_asked_is_refused() {
         refused(&mut flow, event(RestoreEvent::Looked(Ok(Lookup::Found)))),
         Refusal::Unexpected
     );
+}
+
+// ---- the restore itself --------------------------------------------------------
+
+/// Every fault of a restore, but [`RestoreFault::NoProfile`], which leaves this
+/// step.
+fn faults() -> Vec<RestoreFault> {
+    let mut all = vec![
+        RestoreFault::DevicesChanged,
+        RestoreFault::ListNotTaken,
+        RestoreFault::DeviceNotListed,
+        RestoreFault::ProfileExists,
+        RestoreFault::OpenElsewhere,
+        RestoreFault::OtherAccount,
+        RestoreFault::Stuck,
+        RestoreFault::OtherNode {
+            node: node_address(OTHER_NODE),
+            hours: 5,
+        },
+        RestoreFault::Memory,
+        RestoreFault::KeyStoreTemporary,
+        RestoreFault::KeyStoreUnusable,
+        RestoreFault::Unclassified,
+    ];
+    all.extend(FIND_FAULTS.map(RestoreFault::Node));
+    all
+}
+
+/// The state after a restore that failed with `fault` and left `left`.
+const fn failed(fault: RestoreFault, left: LeftBehind) -> Restore {
+    Restore::Failed { fault, left }
+}
+
+/// Every state of the step.
+fn every_restore() -> Vec<Restore> {
+    let mut all = answered();
+    all.extend([
+        typing(None),
+        Restore::Reading,
+        Restore::Looking { number: number() },
+        Restore::Stopped { listed: None },
+        Restore::Restoring,
+        Restore::OpeningSession,
+        Restore::SessionFailed(SessionFault::Unclassified),
+    ]);
+    for left in [LeftBehind::Nothing, LeftBehind::Kept] {
+        all.extend(faults().into_iter().map(|fault| failed(fault, left)));
+    }
+    all
+}
+
+/// The end `end` of a restore.
+const fn ended(end: Result<RestoreEnd, RestoreFailure>) -> Event {
+    event(RestoreEvent::Ended(end))
+}
+
+/// The end of a restore that failed with `fault` and left `left`.
+const fn ended_with(fault: RestoreFault, left: LeftBehind) -> Event {
+    ended(Err(RestoreFailure { fault, left }))
+}
+
+/// The node step of a restore that stopped, with `text` in its field.
+fn stopped_node(text: &str) -> Stage {
+    Stage::Node(NodeStep {
+        form: node_form(text, None),
+        purpose: NodeFor::StoppedRestore,
+    })
+}
+
+#[test]
+fn restored_is_reached_only_from_the_answer_of_the_library() {
+    let restored = ended(Ok(RestoreEnd::Restored(Tier::SystemLogin)));
+    let mut flow = at(Restore::Restoring);
+    assert_eq!(moved(&mut flow, restored.clone()), Effect::OpenRestored);
+    assert_eq!(flow.stage(), &Stage::Restore(Restore::OpeningSession));
+    assert_eq!(flow.session().tier(), Some(Tier::SystemLogin));
+    // The last screen needs the account open too.
+    let opened = event(RestoreEvent::SessionOpened(Ok(number())));
+    assert_eq!(moved(&mut flow, opened.clone()), Effect::None);
+    assert_eq!(
+        flow.stage(),
+        &Stage::Ready(Ready {
+            node: node_address(NODE),
+            tier: Tier::SystemLogin,
+            account_number: number(),
+            account: ReadyFor::RestoredAccount,
+            phase: ReadyPhase::Shown,
+        })
+    );
+    assert_eq!(flow.session().account_number(), Some(&number()));
+    // No other state takes the two answers.
+    for state in every_restore() {
+        if state != Restore::Restoring {
+            refused(&mut at(state.clone()), restored.clone());
+        }
+        if state != Restore::OpeningSession {
+            refused(&mut at(state), opened.clone());
+        }
+    }
+}
+
+#[test]
+fn a_failure_with_nothing_left_asks_for_the_seed_again() {
+    for fault in faults() {
+        if fault == RestoreFault::ProfileExists {
+            continue;
+        }
+        let state = failed(fault.clone(), LeftBehind::Nothing);
+        let mut flow = at(Restore::Restoring);
+        assert_eq!(
+            moved(&mut flow, ended_with(fault, LeftBehind::Nothing)),
+            Effect::None
+        );
+        assert_eq!(flow.stage(), &Stage::Restore(state.clone()));
+        assert_eq!(flow.session().setup(), Setup::Restore);
+        refused(&mut flow, event(RestoreEvent::FinishPressed));
+        refused(&mut flow, event(RestoreEvent::BackToStartPressed));
+        // The password is held, so the seed is all that is typed again.
+        assert_eq!(
+            moved(&mut flow, event(RestoreEvent::TypeAgainPressed)),
+            Effect::None
+        );
+        assert_eq!(flow.stage(), &Stage::Restore(typing(None)));
+        // "Back" leads to the password and drops the held one.
+        let mut flow = at(state);
+        assert_eq!(
+            moved(&mut flow, event(RestoreEvent::BackPressed)),
+            Effect::CancelSetup
+        );
+        assert_eq!(flow.stage(), &Stage::Protect(Protect::Editing(form(None))));
+    }
+}
+
+#[test]
+fn a_folder_that_got_an_account_leads_back_to_the_start() {
+    let mut flow = at(Restore::Restoring);
+    moved(
+        &mut flow,
+        ended_with(RestoreFault::ProfileExists, LeftBehind::Nothing),
+    );
+    for press in [
+        RestoreEvent::TypeAgainPressed,
+        RestoreEvent::FinishPressed,
+        RestoreEvent::BackPressed,
+    ] {
+        assert_eq!(refused(&mut flow, event(press)), Refusal::Unexpected);
+    }
+    assert_eq!(
+        moved(&mut flow, event(RestoreEvent::BackToStartPressed)),
+        Effect::CancelSetup
+    );
+    assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Idle));
+    assert_eq!(flow.session().setup(), Setup::NewAccount);
+}
+
+#[test]
+fn a_failure_that_kept_the_profile_offers_only_to_finish_it() {
+    for fault in faults() {
+        // The node the restore began with is the one to go on with.
+        let node = if matches!(fault, RestoreFault::OtherNode { .. }) {
+            OTHER_NODE
+        } else {
+            NODE
+        };
+        let mut flow = at(Restore::Restoring);
+        moved(&mut flow, ended_with(fault, LeftBehind::Kept));
+        for press in [
+            RestoreEvent::TypeAgainPressed,
+            RestoreEvent::BackPressed,
+            RestoreEvent::BackToStartPressed,
+            RestoreEvent::TryAgainPressed,
+        ] {
+            assert_eq!(refused(&mut flow, event(press)), Refusal::Unexpected);
+        }
+        assert_eq!(
+            moved(&mut flow, event(RestoreEvent::FinishPressed)),
+            Effect::None
+        );
+        assert_eq!(flow.stage(), &stopped_node(node));
+        assert_eq!(flow.session().setup(), Setup::StoppedRestore);
+        // The seed comes next, and no step asks for the password again.
+        assert_eq!(take_node(&mut flow, NODE), Effect::None);
+        assert_eq!(flow.stage(), &Stage::Restore(typing(None)));
+    }
+}
+
+#[test]
+fn an_unfinished_restore_at_the_unlock_leads_to_its_node_and_the_seed() {
+    for (listed, field) in [
+        (Some(saved_node("node.test:4001")), "node.test:4001"),
+        (None, ""),
+    ] {
+        let note = LockNote::default();
+        let mut flow = flow_with(
+            Stage::Unlock(Unlock {
+                tier: Some(Tier::PasswordOnly),
+                state: UnlockState::Unlocking,
+                revealed: false,
+            }),
+            Session::new().locked_set(note),
+        );
+        let found = Event::Unlock(UnlockEvent::FoundStoppedRestore(listed.clone()));
+        assert_eq!(moved(&mut flow, found), Effect::None);
+        assert_eq!(flow.stage(), &Stage::Restore(Restore::Stopped { listed }));
+        assert_eq!(flow.session().setup(), Setup::StoppedRestore);
+        assert_eq!(flow.session().tier(), Some(Tier::PasswordOnly));
+        assert_eq!(flow.session().lock_note(), None);
+        moved(&mut flow, event(RestoreEvent::FinishPressed));
+        assert_eq!(flow.stage(), &stopped_node(field));
+        assert_eq!(take_node(&mut flow, NODE), Effect::None);
+        assert_eq!(flow.stage(), &Stage::Restore(typing(None)));
+        // One step back is the node, and from there the gate, with no password
+        // held.
+        moved(&mut flow, event(RestoreEvent::BackPressed));
+        assert_eq!(flow.stage(), &stopped_node(NODE));
+        assert_eq!(
+            moved(&mut flow, Event::Node(NodeEvent::BackPressed)),
+            Effect::CancelSetup
+        );
+        assert_eq!(
+            flow.stage(),
+            &Stage::Unlock(Unlock::fresh(Some(Tier::PasswordOnly)))
+        );
+        assert_eq!(flow.session(), &Session::new());
+    }
+}
+
+#[test]
+fn an_unfinished_restore_nobody_waits_for_is_refused() {
+    let mut flow = flow_with(Stage::Unlock(Unlock::fresh(None)), Session::new());
+    let found = Event::Unlock(UnlockEvent::FoundStoppedRestore(None));
+    assert_eq!(refused(&mut flow, found), Refusal::Unexpected);
+}
+
+#[test]
+fn each_removed_restore_says_why_and_starts_again() {
+    for because in [RemovedBecause::NothingWasSent, RemovedBecause::KeyRevoked] {
+        let session = restoring()
+            .setup_set(Setup::StoppedRestore)
+            .tier_set(Tier::PasswordOnly);
+        let mut flow = flow_with(Stage::Restore(Restore::Restoring), session);
+        assert_eq!(
+            moved(&mut flow, ended(Ok(RestoreEnd::Removed(because)))),
+            Effect::None
+        );
+        assert_eq!(
+            flow.stage(),
+            &Stage::Restore(Restore::Form(SeedForm {
+                problem: None,
+                removed: Some(because),
+                revealed: false,
+            }))
+        );
+        // The next one makes a new profile, whose level nobody knows yet.
+        assert_eq!(flow.session().setup(), Setup::Restore);
+        assert_eq!(flow.session().tier(), None);
+        // The reason is there until a seed is sent.
+        moved(&mut flow, event(RestoreEvent::RevealToggled));
+        let Stage::Restore(Restore::Form(form)) = flow.stage() else {
+            panic!("{:?}", flow.stage());
+        };
+        assert_eq!(form.removed, Some(because));
+        moved(&mut flow, event(RestoreEvent::Submitted));
+        let refused = RestoreEvent::SeedRead(Err(SeedProblem::TooShort));
+        moved(&mut flow, event(refused));
+        assert_eq!(
+            flow.stage(),
+            &Stage::Restore(typing(Some(SeedProblem::TooShort)))
+        );
+    }
+}
+
+#[test]
+fn the_leftover_of_a_profile_leads_to_the_welcome_as_at_the_unlock() {
+    for left in [LeftBehind::Nothing, LeftBehind::Kept] {
+        let mut flow = at(Restore::Restoring);
+        assert_eq!(
+            moved(&mut flow, ended_with(RestoreFault::NoProfile, left)),
+            Effect::CancelSetup
+        );
+        assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Interrupted));
+        // No seed of this flow was made, so nobody is told to throw notes away.
+        assert_eq!(flow.session().seed_history(), SeedHistory::First);
+        assert_eq!(flow.session().setup(), Setup::NewAccount);
+    }
+}
+
+#[test]
+fn a_session_that_does_not_open_is_not_a_failed_restore() {
+    for fault in [SessionFault::KeyStoreTemporary, SessionFault::Unclassified] {
+        let mut flow = at(Restore::OpeningSession);
+        let answer = event(RestoreEvent::SessionOpened(Err(fault)));
+        assert_eq!(moved(&mut flow, answer), Effect::None);
+        assert_eq!(flow.stage(), &Stage::Restore(Restore::SessionFailed(fault)));
+        for press in [RestoreEvent::FinishPressed, RestoreEvent::TypeAgainPressed] {
+            assert_eq!(refused(&mut flow, event(press)), Refusal::Unexpected);
+        }
+        assert_eq!(
+            moved(&mut flow, event(RestoreEvent::TryAgainPressed)),
+            Effect::OpenRestored
+        );
+        assert_eq!(flow.stage(), &Stage::Restore(Restore::OpeningSession));
+    }
+}
+
+#[test]
+fn the_restored_account_opens_the_app() {
+    let mut flow = at(Restore::OpeningSession);
+    moved(&mut flow, event(RestoreEvent::SessionOpened(Ok(number()))));
+    assert!(!flow.is_finished());
+    assert_eq!(
+        moved(&mut flow, Event::Ready(ReadyEvent::OpenPressed)),
+        Effect::OpenApp
+    );
+    moved(&mut flow, Event::Ready(ReadyEvent::AppOpened(Ok(()))));
+    assert!(flow.is_finished());
+}
+
+#[test]
+fn nothing_is_pressed_while_the_restore_runs_or_the_account_opens() {
+    for state in [Restore::Restoring, Restore::OpeningSession] {
+        for press in [
+            RestoreEvent::Submitted,
+            RestoreEvent::RevealToggled,
+            RestoreEvent::BackPressed,
+            RestoreEvent::ConfirmPressed,
+            RestoreEvent::TryAgainPressed,
+            RestoreEvent::AnotherNodePressed,
+            RestoreEvent::FinishPressed,
+            RestoreEvent::TypeAgainPressed,
+            RestoreEvent::BackToStartPressed,
+        ] {
+            let mut flow = at(state.clone());
+            assert_eq!(refused(&mut flow, event(press)), Refusal::Busy);
+        }
+    }
 }

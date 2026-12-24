@@ -129,6 +129,7 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::CreateProfile(_)
         | Effect::Publish(_)
         | Effect::SendAgain(_)
+        | Effect::RemoveUnfinished
         | Effect::OpenSession
         | Effect::PublishDisplayName(_)
         | Effect::PublishUsername(..)
@@ -140,6 +141,8 @@ fn perform_sync(backend: &dyn FirstRunBackend, effect: Effect, mut carried: Carr
         | Effect::CloseUnlocked
         | Effect::ReadSeed
         | Effect::FindAccount(..)
+        | Effect::Restore
+        | Effect::OpenRestored
         | Effect::DiscardRestoreSeed
         | Effect::CopyNodeId { .. }
         | Effect::ReadChanges
@@ -216,11 +219,120 @@ async fn read_seed(backend: &dyn FirstRunBackend, carried: Carried) -> Rest {
     }
 }
 
-/// Performs `effect` when it is one that takes time.
+/// Performs `effect` when it is one of the restore from a recovery seed.
+async fn perform_on_restore(
+    backend: &dyn FirstRunBackend,
+    effect: Effect,
+    mut carried: Carried,
+) -> Rest {
+    match effect {
+        Effect::ReadSeed => read_seed(backend, carried.take()).await,
+        Effect::FindAccount(node, choice) => Rest::Event(Event::Restore(RestoreEvent::Looked(
+            backend.find_account(&node, choice).await,
+        ))),
+        Effect::Restore => {
+            Rest::Event(Event::Restore(RestoreEvent::Ended(backend.restore().await)))
+        }
+        Effect::OpenRestored => Rest::Event(Event::Restore(RestoreEvent::SessionOpened(
+            backend.open_session().await,
+        ))),
+        Effect::DiscardRestoreSeed => {
+            backend.discard_restore_seed().await;
+            Rest::Done
+        }
+        Effect::CheckStart
+        | Effect::CheckNode(..)
+        | Effect::SaveNode(..)
+        | Effect::ReadOffer
+        | Effect::SetPassword(_)
+        | Effect::RevealSeed
+        | Effect::CancelSetup
+        | Effect::ConfirmGroup
+        | Effect::DiscardSeed
+        | Effect::CreateProfile(_)
+        | Effect::Publish(_)
+        | Effect::SendAgain(_)
+        | Effect::RemoveUnfinished
+        | Effect::OpenSession
+        | Effect::PublishDisplayName(_)
+        | Effect::PublishUsername(..)
+        | Effect::OpenApp
+        | Effect::Unlock(_)
+        | Effect::OpenUnlocked(_)
+        | Effect::ReadStateAgain
+        | Effect::OpenToRead
+        | Effect::CloseUnlocked
+        | Effect::ReadChanges
+        | Effect::AnswerChange(..)
+        | Effect::CopyNodeId { .. }
+        | Effect::None => Rest::NotMine(effect, carried),
+    }
+}
+
+/// Performs `effect` when it is one on the finished account of the folder: its
+/// unlock, its open, its notices and its close.
 ///
 /// An unlock is the one effect that says something on the way: when the
 /// backend begins to improve the protection of the key, `apply` gets that
 /// notice before the answer comes, so the screen can say so.
+async fn perform_on_account(
+    backend: &dyn FirstRunBackend,
+    effect: Effect,
+    mut carried: Carried,
+    apply: &mut dyn FnMut(Event) -> Outcome,
+) -> Rest {
+    match effect {
+        Effect::OpenApp => Rest::Event(Event::Ready(ReadyEvent::AppOpened(
+            backend.open_app().await,
+        ))),
+        Effect::Unlock(policy) => unlock(backend, carried.take(), policy, apply).await,
+        Effect::OpenUnlocked(node) => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
+            backend.open_unlocked(&node).await,
+        ))),
+        Effect::ReadStateAgain => Rest::Event(Event::Unlock(unlock_event(
+            backend.read_state_again().await,
+        ))),
+        Effect::OpenToRead => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
+            backend.open_to_read().await,
+        ))),
+        Effect::CloseUnlocked => {
+            backend.close_unlocked().await;
+            Rest::Done
+        }
+        Effect::ReadChanges => Rest::Event(Event::Notices(NoticesEvent::Listed(
+            backend.own_changes().await,
+        ))),
+        Effect::AnswerChange(change, answer) => {
+            let result = backend.answer_change(change, answer).await;
+            Rest::Event(Event::Notices(NoticesEvent::Answered { change, result }))
+        }
+        Effect::CheckStart
+        | Effect::CheckNode(..)
+        | Effect::SaveNode(..)
+        | Effect::ReadOffer
+        | Effect::SetPassword(_)
+        | Effect::RevealSeed
+        | Effect::CancelSetup
+        | Effect::ConfirmGroup
+        | Effect::DiscardSeed
+        | Effect::CreateProfile(_)
+        | Effect::Publish(_)
+        | Effect::SendAgain(_)
+        | Effect::RemoveUnfinished
+        | Effect::OpenSession
+        | Effect::PublishDisplayName(_)
+        | Effect::PublishUsername(..)
+        | Effect::ReadSeed
+        | Effect::FindAccount(..)
+        | Effect::Restore
+        | Effect::OpenRestored
+        | Effect::DiscardRestoreSeed
+        | Effect::CopyNodeId { .. }
+        | Effect::None => Rest::NotMine(effect, carried),
+    }
+}
+
+/// Performs `effect` when it is one that takes time.
 async fn perform(
     backend: &dyn FirstRunBackend,
     effect: Effect,
@@ -256,6 +368,9 @@ async fn perform(
         Effect::SendAgain(node) => Rest::Event(Event::Finishing(FinishingEvent::SentAgain(
             backend.send_again(&node).await,
         ))),
+        Effect::RemoveUnfinished => Rest::Event(Event::Finishing(FinishingEvent::Removed(
+            backend.remove_unfinished().await,
+        ))),
         Effect::OpenSession => Rest::Event(Event::Finishing(FinishingEvent::SessionOpened(
             backend.open_session().await,
         ))),
@@ -265,38 +380,19 @@ async fn perform(
         Effect::PublishUsername(name, findable) => Rest::Event(Event::Names(
             NamesEvent::UsernamePublished(backend.publish_username(&name, findable).await),
         )),
-        Effect::OpenApp => Rest::Event(Event::Ready(ReadyEvent::AppOpened(
-            backend.open_app().await,
-        ))),
-        Effect::Unlock(policy) => unlock(backend, carried.take(), policy, apply).await,
-        Effect::OpenUnlocked(node) => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
-            backend.open_unlocked(&node).await,
-        ))),
-        Effect::ReadStateAgain => Rest::Event(Event::Unlock(unlock_event(
-            backend.read_state_again().await,
-        ))),
-        Effect::OpenToRead => Rest::Event(Event::Unlock(UnlockEvent::AppOpened(
-            backend.open_to_read().await,
-        ))),
-        Effect::CloseUnlocked => {
-            backend.close_unlocked().await;
-            Rest::Done
-        }
-        Effect::ReadChanges => Rest::Event(Event::Notices(NoticesEvent::Listed(
-            backend.own_changes().await,
-        ))),
-        Effect::AnswerChange(change, answer) => {
-            let result = backend.answer_change(change, answer).await;
-            Rest::Event(Event::Notices(NoticesEvent::Answered { change, result }))
-        }
-        Effect::ReadSeed => read_seed(backend, carried.take()).await,
-        Effect::FindAccount(node, choice) => Rest::Event(Event::Restore(RestoreEvent::Looked(
-            backend.find_account(&node, choice).await,
-        ))),
-        Effect::DiscardRestoreSeed => {
-            backend.discard_restore_seed().await;
-            Rest::Done
-        }
+        Effect::OpenApp
+        | Effect::Unlock(_)
+        | Effect::OpenUnlocked(_)
+        | Effect::ReadStateAgain
+        | Effect::OpenToRead
+        | Effect::CloseUnlocked
+        | Effect::ReadChanges
+        | Effect::AnswerChange(..) => perform_on_account(backend, effect, carried, apply).await,
+        Effect::ReadSeed
+        | Effect::FindAccount(..)
+        | Effect::Restore
+        | Effect::OpenRestored
+        | Effect::DiscardRestoreSeed => perform_on_restore(backend, effect, carried).await,
         // A seed is revealed only by `reveal`, from the handler that holds
         // the place its node goes to, and an ID is copied only by
         // `copy_node_id`, from the press of its button.
@@ -306,8 +402,9 @@ async fn perform(
 }
 
 /// The event of the answer of an unlock: an account that is not finished, one
-/// whose device was removed and one with something that cannot be read have
-/// events of their own, so nothing takes them for an open one.
+/// whose device was removed, one with something that cannot be read and a
+/// restore that stopped have events of their own, so nothing takes them for an
+/// open one.
 fn unlock_event(answer: Result<UnlockAnswer, UnlockFault>) -> UnlockEvent {
     match answer {
         Ok(UnlockAnswer::Opened(unlocked)) => UnlockEvent::Answered(Ok(unlocked)),
@@ -316,6 +413,7 @@ fn unlock_event(answer: Result<UnlockAnswer, UnlockFault>) -> UnlockEvent {
         }
         Ok(UnlockAnswer::NotRead(found, unread)) => UnlockEvent::NotRead(found, unread),
         Ok(UnlockAnswer::Unfinished { found, tier }) => UnlockEvent::FoundUnfinished(found, tier),
+        Ok(UnlockAnswer::RestoreStopped { listed }) => UnlockEvent::FoundStoppedRestore(listed),
         Err(fault) => UnlockEvent::Answered(Err(fault)),
     }
 }

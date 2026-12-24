@@ -334,7 +334,13 @@ impl Shell {
             && let Some(row) = requests.row(line.account)
             && row.same_request(line)
         {
-            *line = row.clone();
+            // The question keeps the name and the number it opened with; the rest,
+            // the trust among it, is what the list says now.
+            *line = RequestLine {
+                name: line.name.clone(),
+                number: line.number.clone(),
+                ..row.clone()
+            };
         }
         let none_left = requests.rows().is_empty();
         if none_left && matches!(self.request_ask, Some(RequestAsk::DeleteAll { .. })) {

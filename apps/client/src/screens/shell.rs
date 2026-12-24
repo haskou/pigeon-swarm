@@ -11,8 +11,9 @@
 //! Every control is the submit button of a form; the forms of
 //! `handlers::FieldForm` carry fields. The page listens for `submit`,
 //! for `copy` on the own card, which carries no data, and for `keydown` in an
-//! open dialog, where the page script lets only the Escape key through, and for
-//! `visible` on the end mark of a chat, which carries no text. A view
+//! open dialog, where the page script lets only the Escape key through, for
+//! `visible` on the end mark of a chat, which carries no text, and on the secret
+//! fields for the events that carry no text either. A view
 //! draws the state it is handed and says which control was pressed or which
 //! form was sent; the handler runs in the root.
 
@@ -44,6 +45,7 @@ use crate::screens::first_run::BackendHandle;
 use crate::screens::locking::LockingPage;
 use crate::screens::node_copy::pasteboard;
 use crate::shell_driver;
+use crate::shell_secret::Asked;
 use crate::text::UserText;
 use crate::text::shell::bar;
 
@@ -64,10 +66,12 @@ pub mod home;
 pub mod nodes;
 pub mod notices;
 pub mod parts;
+pub mod password;
 pub mod profile;
 pub mod request_modal;
 pub mod request_panel;
 pub mod requests;
+pub mod security;
 pub mod settings;
 pub mod side;
 pub mod stream;
@@ -194,12 +198,14 @@ fn applier(mut shell: Signal<Shell>, locks: Locks) -> impl FnMut(ShellEvent) -> 
             draft_dropped,
             send_unanswered,
             removed,
+            password,
         }) = outcome
         {
             locks.ended.call(LockNote {
                 draft_dropped,
                 send_unanswered,
                 removed,
+                password,
             });
         }
         outcome
@@ -217,30 +223,33 @@ fn nodes_of(handle: Option<BackendHandle>) -> Rc<dyn NodeBackend> {
     )
 }
 
-/// Runs `effect`, and what follows it, as a task of the scope that calls
-/// this: the root of the shell.
+/// Runs what `asked` says, and what follows it, as a task of the scope that
+/// calls this: the root of the shell. A task that finds the app locking drops
+/// the secret it was to hand to the port.
 fn perform(
     shell: Signal<Shell>,
     locks: Locks,
     backend: &Rc<dyn ChatBackend>,
     nodes: &Rc<dyn NodeBackend>,
-    effect: ShellEffect,
+    asked: impl Into<Asked>,
 ) {
-    if effect == ShellEffect::None {
+    let asked: Asked = asked.into();
+    if asked.effect == ShellEffect::None {
         return;
     }
-    spawn(shell_driver::run(
-        applier(shell, locks),
-        Rc::clone(backend),
-        Rc::clone(nodes),
-        effect,
-    ));
+    let (backend, nodes) = (Rc::clone(backend), Rc::clone(nodes));
+    spawn(async move {
+        if asked.carries() && shell.peek().locking {
+            return;
+        }
+        shell_driver::run(applier(shell, locks), backend, nodes, asked).await;
+    });
 }
 
 /// The shell from its start, over the chat backend of the root context.
 /// `tier` is the protection of this device, for the banner of a device
-/// protected by its password alone and for the Devices page. `number` is the
-/// account number the first run gave, for the Account page; `typed_username` is
+/// protected by its password alone and for two pages of the settings. `number`
+/// is the account number the first run gave, for the same; `typed_username` is
 /// the username typed there, for the page that publishes it. `removed` says
 /// that this device was removed from the account: the shell locks. `on_lock`
 /// runs with the first step of a lock, and `on_locked` once the account is
@@ -293,6 +302,7 @@ pub fn ShellView(
         ended: on_locked,
     };
     let backend = use_context::<ChatHandle>().0;
+    let pasted_copy = backend.pasted_copy();
     let offsets = use_context::<OffsetHandle>().0;
     let nodes = nodes_of(try_use_context::<BackendHandle>());
     let pasteboard = pasteboard();
@@ -369,8 +379,8 @@ pub fn ShellView(
         let nodes = Rc::clone(&nodes);
         move |(form, data): (FieldForm, Rc<FormData>)| {
             focus.pressed(Some(form.form()));
-            let effect = handlers::submit(form, &data, &mut shell.write());
-            perform(shell, locks, &backend, &nodes, effect);
+            let asked = handlers::submit(form, &data, &mut shell.write());
+            perform(shell, locks, &backend, &nodes, asked);
         }
     });
     let end = use_callback({
@@ -384,6 +394,7 @@ pub fn ShellView(
     use_context_provider(|| Desk { press, submit, end });
 
     let state = shell.read().clone();
+    password::use_password_news(state.unsure_unseen());
     if state.locking {
         // A removal found while the account closes is told to the model too: the
         // unlock screen says it, and this page does not.
@@ -415,8 +426,8 @@ pub fn ShellView(
         })
         .map(UserText::new);
     let behind_dialog = state.dialog_open();
-    // These two dialogs say what they do: the status region of the page is theirs.
-    let speaks = state.add.is_none() && state.alias.is_none();
+    // A dialog that says what it does has the status region of the page.
+    let speaks = !state.dialog_speaks();
     let on_nodes = state
         .settings
         .as_ref()
@@ -454,11 +465,14 @@ pub fn ShellView(
                         nodes: state.nodes.clone(),
                         node_copy: state.node_copy.clone(),
                         devices: state.devices.clone(),
+                        security: state.security.clone(),
+                        password: state.password.clone(),
                         number: state.account_number.clone(),
                         username: own_username(state.me.as_ref()),
                         profile: state.profile.clone(),
                         username_page: state.username.clone(),
                         tier,
+                        pasted_copy,
                     } }
                 } else {
                 // Everything behind a dialog is inert: no focus, no press.
@@ -486,6 +500,7 @@ pub fn ShellView(
                 // the main pane.
                 main { class: if flush { "shell-main flush" } else { "shell-main" },
                     notices::OpenNotice { link: state.link }
+                    password::UnsureNotice { change: state.password.state.clone() }
                     notices::UnnamedNotice { messages: state.unnamed.clone(), cuts: state.cuts.clone() }
                     match (state.main.clone(), details_row) {
                         (Main::Contact(details), Some(row)) => rsx! {
@@ -519,7 +534,14 @@ pub fn ShellView(
                             }
                         },
                         (Main::Requests(pane), _) => rsx! {
-                            requests::RequestsView { pane, requests: state.requests.clone(), covered, today }
+                            requests::RequestsView {
+                                pane,
+                                requests: state.requests.clone(),
+                                covered,
+                                speaks,
+                                today,
+                                own: own_for_contacts.clone(),
+                            }
                         },
                         (Main::Home | Main::Contact(_) | Main::Conversation(_), _) => rsx! {
                             home::Home { me: state.me.clone(), empty }

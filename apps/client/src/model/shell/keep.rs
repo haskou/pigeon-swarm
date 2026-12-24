@@ -215,6 +215,7 @@ pub(super) fn close(shell: &Shell) -> Step {
         next.profile.edit = EditState::Closed;
     }
     next.username.leave();
+    next.leave_security();
     Ok((next, ShellEffect::None))
 }
 

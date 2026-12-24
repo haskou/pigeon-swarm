@@ -16,12 +16,13 @@ use crate::model::shell::Op;
 use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{
     Call, RecordingBackend, Script, ScriptedBackend, account_number, block_on, group, node_address,
-    reached_node,
+    reached_node, saved_node,
 };
 use crate::port::first_run::{
     AfterPublish, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupCheck,
-    Lookup, LowerTierChoice, NodeEntry, NodeId, NodeRefusal, OpenAppFault, ProtectRefusal,
-    PublishFailure, PublishFault, SeedFault, SendAgainFault, Tier, Unfinished, UnlockAnswer,
+    LeftBehind, Leftover, Lookup, LowerTierChoice, NodeEntry, NodeId, NodeRefusal, OpenAppFault,
+    ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreEnd, RestoreFailure,
+    RestoreFault, SeedFault, SendAgainFault, SessionFault, Tier, Unfinished, UnlockAnswer,
     UnlockPolicy, Unlocked, Unsendable, UsernameText,
 };
 use crate::port::public_copy::PublicCopy;
@@ -311,6 +312,66 @@ fn find_account_asks_the_port_with_the_node_and_the_choice() {
 }
 
 #[test]
+fn restore_asks_the_port_once_and_tells_the_model_how_it_ended() {
+    for answer in [
+        Ok(RestoreEnd::Restored(Tier::SystemLogin)),
+        Ok(RestoreEnd::Removed(RemovedBecause::KeyRevoked)),
+        Err(RestoreFailure {
+            fault: RestoreFault::ListNotTaken,
+            left: LeftBehind::Kept,
+        }),
+    ] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            restore: answer.clone(),
+            ..Script::all_good()
+        }));
+        let events = events_of(&backend, Effect::Restore, Carried::Nothing);
+        assert_eq!(backend.calls(), [Call::Restore]);
+        assert_eq!(events, [Event::Restore(RestoreEvent::Ended(answer))]);
+    }
+}
+
+#[test]
+fn a_restored_account_is_opened_by_the_call_of_a_new_one() {
+    for answer in [
+        Ok(account_number("0000 0000 0000 0000")),
+        Err(SessionFault::Unclassified),
+    ] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            open: answer.clone(),
+            ..Script::all_good()
+        }));
+        let events = events_of(&backend, Effect::OpenRestored, Carried::Nothing);
+        assert_eq!(backend.calls(), [Call::OpenSession]);
+        assert_eq!(
+            events,
+            [Event::Restore(RestoreEvent::SessionOpened(answer))]
+        );
+    }
+}
+
+#[test]
+fn an_unlock_that_finds_a_stopped_restore_is_no_fault() {
+    for listed in [None, Some(saved_node("node.test:4001"))] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            unlock: Ok(UnlockAnswer::RestoreStopped {
+                listed: listed.clone(),
+            }),
+            ..Script::all_good()
+        }));
+        let events = events_of(
+            &backend,
+            Effect::Unlock(UnlockPolicy::Checked),
+            Carried::Password(secret("a password")),
+        );
+        assert_eq!(
+            events,
+            [Event::Unlock(UnlockEvent::FoundStoppedRestore(listed))]
+        );
+    }
+}
+
+#[test]
 fn discard_restore_seed_tells_the_port_and_has_no_event() {
     let backend = Rc::new(ScriptedBackend::all_good());
     let events = events_of(&backend, Effect::DiscardRestoreSeed, Carried::Nothing);
@@ -397,6 +458,19 @@ fn a_second_send_asks_the_port_with_the_address_and_tells_the_model_its_answer()
             events,
             [Event::Finishing(FinishingEvent::SentAgain(answer))]
         );
+    }
+}
+
+#[test]
+fn a_removal_asks_the_port_once_and_tells_the_model_what_is_left() {
+    for answer in [Ok(()), Err(Leftover::Account), Err(Leftover::NotRead)] {
+        let backend = Rc::new(ScriptedBackend::new(Script {
+            remove_unfinished: answer,
+            ..Script::all_good()
+        }));
+        let events = events_of(&backend, Effect::RemoveUnfinished, Carried::Nothing);
+        assert_eq!(backend.calls(), [Call::RemoveUnfinished]);
+        assert_eq!(events, [Event::Finishing(FinishingEvent::Removed(answer))]);
     }
 }
 

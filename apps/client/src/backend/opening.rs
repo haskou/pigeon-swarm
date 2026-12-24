@@ -54,10 +54,20 @@ pub(super) enum NotOpened {
     Refused(ProfileError),
     /// The kept records name a node address this client cannot show.
     NodeNotReadable,
-    /// An account restored from its seed whose keys are not known to be
-    /// published. Not built yet: the screen that takes the restore up again.
-    /// Until then it is an account this client cannot open.
-    RestoreKeysNotPublished,
+    /// The restore of an account that stopped half way, and the call that goes
+    /// on with it.
+    RestoreStopped(NextCall),
+}
+
+/// The call of the account library that goes on with a restore that stopped, as
+/// the open of its profile told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NextCall {
+    /// No node is known to list this device: `finish`.
+    Finish,
+    /// The device is listed, and its keys are not known to be published:
+    /// `resume`.
+    Resume,
 }
 
 impl NotOpened {
@@ -65,7 +75,7 @@ impl NotOpened {
     pub(super) const fn unlock_fault(&self) -> UnlockFault {
         match self {
             Self::Refused(error) => mapping::unlock_fault(error),
-            Self::NodeNotReadable | Self::RestoreKeysNotPublished => UnlockFault::Unclassified,
+            Self::NodeNotReadable | Self::RestoreStopped(_) => UnlockFault::Unclassified,
         }
     }
 
@@ -73,7 +83,7 @@ impl NotOpened {
     pub(super) const fn session_fault(&self) -> SessionFault {
         match self {
             Self::Refused(error) => mapping::session_fault(error),
-            Self::NodeNotReadable | Self::RestoreKeysNotPublished => SessionFault::Unclassified,
+            Self::NodeNotReadable | Self::RestoreStopped(_) => SessionFault::Unclassified,
         }
     }
 
@@ -82,7 +92,7 @@ impl NotOpened {
     pub(super) fn try_anyway(self) -> Option<TryAnyway> {
         match self {
             Self::Refused(error) => error.try_anyway(),
-            Self::NodeNotReadable | Self::RestoreKeysNotPublished => None,
+            Self::NodeNotReadable | Self::RestoreStopped(_) => None,
         }
     }
 }
@@ -96,7 +106,10 @@ pub(super) fn open(
     try_anyway: Option<TryAnyway>,
 ) -> Result<Found, NotOpened> {
     let opened = OpenedAccount::open_in(database, password.as_bytes(), environment, try_anyway)
-        .map_err(NotOpened::Refused)?;
+        .map_err(|error| match error {
+            ProfileError::ListingUnconfirmed => NotOpened::RestoreStopped(NextCall::Finish),
+            other => NotOpened::Refused(other),
+        })?;
     match opened {
         OpenedAccount::Confirmed(profile) => Ok(Found::Confirmed(profile)),
         OpenedAccount::Unfinished(profile) => {
@@ -108,7 +121,7 @@ pub(super) fn open(
                 tier,
             })
         }
-        OpenedAccount::RestoreKeysNotPublished => Err(NotOpened::RestoreKeysNotPublished),
+        OpenedAccount::RestoreKeysNotPublished => Err(NotOpened::RestoreStopped(NextCall::Resume)),
     }
 }
 
@@ -221,6 +234,12 @@ fn account_read(profile: &ConfirmedProfile) -> Option<(AccountNumber, AccountKey
     ))
 }
 
+/// The key of the account of `profile`, or `None` when the profile cannot give
+/// its account.
+pub(super) fn key_of(profile: &ConfirmedProfile) -> Option<AccountKey> {
+    account_read(profile).map(|(_, own)| own)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,7 +248,8 @@ mod tests {
     fn an_account_this_client_cannot_show_opens_nothing_and_offers_no_other_try() {
         for refused in [
             NotOpened::NodeNotReadable,
-            NotOpened::RestoreKeysNotPublished,
+            NotOpened::RestoreStopped(NextCall::Finish),
+            NotOpened::RestoreStopped(NextCall::Resume),
         ] {
             assert_eq!(refused.unlock_fault(), UnlockFault::Unclassified);
             assert_eq!(refused.session_fault(), SessionFault::Unclassified);

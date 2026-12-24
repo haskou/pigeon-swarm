@@ -4,14 +4,16 @@
 //! `max_identities`, and the document lists a network the node serves. Each
 //! refusal stores nothing and removes nothing.
 
-use super::{AdmissionRefusal, IdentityDocStore as _};
+use super::{AdmissionRefusal, IdentityAdmission, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
 use crate::records::delete_guard;
 use crate::records::fixtures::{
-    Directory, SEED_CAROL, Signature, doc_with_bad_signature, open_admission,
+    Directory, SEED_CAROL, Signature, account_id_of, closed_serving, doc_claiming,
+    doc_with_bad_signature, open_admission,
 };
 use crate::records::verification_gate::keys_of;
 use pigeon_crypto::mothers::Account;
+use pigeon_crypto::work_count;
 
 const SERVED: &str = "public";
 
@@ -531,4 +533,96 @@ fn the_quota_is_read_from_the_counter_row_and_not_counted_from_the_table() {
 
 fn carol_stored(node: &Directory, carol: &Account) -> Option<Vec<u8>> {
     node.docs.fetch(&carol.account_id_bytes()).unwrap()
+}
+
+/// A node with `admission` where Alice holds a place by a username record and has no document.
+fn with_a_place_for_alice(admission: IdentityAdmission) -> Directory {
+    let node = Directory::with_admission(admission);
+    node.hold_place_by_username(&node.alice);
+    assert_eq!((admitted_count(&node), counter_row(&node)), (1, 1));
+    node
+}
+
+fn stored_documents(node: &Directory) -> i64 {
+    node.raw()
+        .query_row("SELECT count(*) FROM identity_docs", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn a_closed_node_takes_the_first_document_of_an_account_that_holds_a_place() {
+    let node = with_a_place_for_alice(closed_serving(&[SERVED]));
+    let doc = node.alice.doc(1, &["other", SERVED]);
+
+    let outcome = node.docs.publish_from_client(&doc).unwrap();
+
+    assert_eq!(outcome, RecordPublishOutcome::Accepted { version: 1 });
+    assert_eq!(
+        node.docs.fetch(&node.alice.account_id_bytes()).unwrap(),
+        Some(doc)
+    );
+    assert_eq!((admitted_count(&node), counter_row(&node)), (1, 1));
+}
+
+#[test]
+fn a_closed_node_refuses_a_document_of_a_place_holder_that_lists_no_served_network() {
+    let node = with_a_place_for_alice(closed_serving(&[SERVED]));
+    for listed in [&["elsewhere"][..], &[]] {
+        let doc = node.alice.doc(1, listed);
+        assert_eq!(
+            node.docs.publish_from_client(&doc).unwrap(),
+            refused(AdmissionRefusal::NetworkNotListed),
+            "{listed:?}"
+        );
+    }
+    assert_eq!(stored_documents(&node), 0);
+}
+
+#[test]
+fn a_closed_node_refuses_a_first_document_without_a_place_whatever_it_lists() {
+    let node = with_a_place_for_alice(closed_serving(&[SERVED]));
+    for listed in [&[SERVED][..], &["elsewhere"], &[]] {
+        let doc = node.bob.doc(1, listed);
+        assert_eq!(
+            node.docs.publish_from_client(&doc).unwrap(),
+            refused(AdmissionRefusal::RegistrationClosed),
+            "{listed:?}"
+        );
+    }
+    assert_eq!((stored_documents(&node), admitted_count(&node)), (0, 1));
+}
+
+#[test]
+fn a_closed_node_that_serves_no_network_refuses_a_first_document_with_or_without_a_place() {
+    let node = with_a_place_for_alice(IdentityAdmission::Closed);
+    for doc in [node.alice.doc(1, &[SERVED]), node.bob.doc(1, &[SERVED])] {
+        assert_eq!(
+            node.docs.publish_from_client(&doc).unwrap(),
+            refused(AdmissionRefusal::RegistrationClosed)
+        );
+    }
+    assert_eq!(stored_documents(&node), 0);
+}
+
+#[test]
+fn a_document_that_claims_the_account_of_a_place_holder_with_other_keys_is_invalid() {
+    let node = with_a_place_for_alice(closed_serving(&[SERVED]));
+    let claiming = doc_claiming(&node.bob.doc(1, &[SERVED]), &account_id_of(&node.alice));
+
+    work_count::reset();
+    let outcome = node.docs.publish_from_client(&claiming).unwrap();
+    let work = work_count::take();
+
+    assert!(
+        matches!(outcome, RecordPublishOutcome::Invalid(_)),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        (
+            work.classical_signature_checks,
+            work.post_quantum_signature_checks
+        ),
+        (0, 0)
+    );
+    assert_eq!((stored_documents(&node), admitted_count(&node)), (0, 1));
 }

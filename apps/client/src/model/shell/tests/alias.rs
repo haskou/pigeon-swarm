@@ -6,8 +6,8 @@
 use super::conversation::{chatting, listed};
 use super::{moved, op, refused, reload, user};
 use crate::model::shell::{
-    Alias, Main, Op, PortAnswer, Refusal, Removal, Shell, ShellEffect, ShellEvent, Unalias,
-    UserEvent,
+    Alias, Main, Op, PortAnswer, Refusal, Removal, Shell, ShellEffect, ShellEvent, Subject,
+    Unalias, UserEvent,
 };
 use crate::port::chat::{
     AliasFault, ChatEvent, ContactName, ContactPage, LinkState, LocalNameText,
@@ -65,7 +65,7 @@ fn alias_in_the_details_asks_first_for_that_contact_and_saves_nothing() {
     assert_eq!(
         shell.alias,
         Some(Alias::Asking {
-            with: key(1),
+            with: Subject::of(&contact(1, "Ada")),
             fault: None
         })
     );
@@ -162,7 +162,7 @@ fn only_the_save_aliases_and_it_names_its_contact_and_the_alias_without_its_spac
     assert_eq!(
         shell.alias,
         Some(Alias::Saving {
-            with: key(1),
+            with: Subject::of(&contact(1, "Ada")),
             op: op(1)
         })
     );
@@ -177,7 +177,7 @@ fn a_text_with_nothing_in_it_makes_no_call_and_says_so() {
         assert_eq!(
             shell.alias,
             Some(Alias::Asking {
-                with: key(1),
+                with: Subject::of(&contact(1, "Ada")),
                 fault: Some(AliasFault::Empty)
             }),
             "{blank:?}"
@@ -261,7 +261,7 @@ fn a_save_that_failed_keeps_the_dialog_with_its_reason_and_the_same_button_tries
         assert_eq!(
             shell.alias,
             Some(Alias::Asking {
-                with: key(1),
+                with: Subject::of(&contact(1, "Ada")),
                 fault: Some(fault)
             }),
             "{fault:?}"

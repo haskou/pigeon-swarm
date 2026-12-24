@@ -7,8 +7,9 @@
 //! - A message is text the client did not write: drawn by
 //!   [`MessageBody`], one isolated paragraph per line, and a link in it is
 //!   text that goes nowhere.
-//! - A name goes into a sentence only through [`LineView`], isolated; into
-//!   the placeholder of the composer only through `Texts::attribute`.
+//! - No sentence holds a name. The head, the first card and the line over a
+//!   message show it as an element of its own, isolated; the field of the
+//!   composer is described by the one in the head.
 //! - The composer form is drawn anew only when the model bumps its
 //!   generation or the contact changes, so a message that arrives never wipes
 //!   half-typed text and text typed for one contact is never in the field of
@@ -34,7 +35,8 @@ use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 use super::delivery::{DeliveryLine, NotKnownAbove, PendingLine};
 use super::handlers::{FieldForm, ShellControl, more_form};
 use super::history::FullNotice;
-use super::parts::{LineView, PersonNote, TrustChip};
+use super::parts::TrustChip;
+use super::requests::DoneLine;
 use super::stream::ChatStream;
 use super::{Desk, Fixed};
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
@@ -45,7 +47,6 @@ use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::texts::texts;
 use crate::components::untrusted::{MessageBody, Untrusted, classes};
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::Line;
 use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, send_fault};
 use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
 use crate::model::shell::time::{clock, day_line, day_number};
@@ -57,10 +58,13 @@ use crate::port::chat::{
     AccountKey, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault, Trust,
 };
 use crate::screens::first_run::NoticeBox;
+use crate::text::UserText;
 use crate::text::history::erase;
 use crate::text::shell::chat as text;
 use crate::text::shell::time as time_keys;
-use crate::text::{Named, UserText};
+
+/// The id of the name in the head of a chat.
+const CHAT_NAME_ID: &str = "chat-name";
 
 /// One message as the view draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,12 +174,12 @@ pub fn ConversationView(
                     NoticeBox { notice: history_fault(fault) }
                 }
                 if empty {
-                    IntroCard { name: name.clone(), colour, held, awaiting }
+                    IntroCard { name: name.clone(), colour, held, awaiting, private: !chat.keys_marked(row.trust) }
                     if emptied {
                         p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
                     }
                 }
-                Messages { shown, me, own, name: name.clone(), colour, retry, app_retries, onmore }
+                Messages { shown, me, own, name, colour, retry, app_retries, onmore }
                 for place in chat.end_place() {
                     EndOfChat { key: "{place.at.value()}-{place.press}-{place.release}", place }
                 }
@@ -183,7 +187,7 @@ pub fn ConversationView(
             if several_devices {
                 p { class: "chat-empty", role: "note", "{words.plain(text::OTHER_DEVICES)}" }
             }
-            ComposerArea { chat, composer, row, gate, name, awaiting, emptied: emptied && empty }
+            ComposerArea { chat, composer, row, gate, awaiting, emptied: emptied && empty }
         }
     }
 }
@@ -199,26 +203,19 @@ fn EndOfChat(place: EndPlace) -> Element {
     }
 }
 
-/// The head of a conversation: the contact of `row`, the mark of its trust when
-/// it says something, and `children`, the controls of the screen.
+/// The head of a conversation: the contact of `row`, the trust in its keys, which
+/// "Not verified" says too, and `children`, the controls of the screen.
 #[component]
 pub fn ChatHead(row: ContactLine, children: Element) -> Element {
     let name = UserText::new(row.name.text().to_owned());
     let colour = UserColour::of(row.account.bytes());
-    let chip = row.is_held()
-        || matches!(
-            row.trust,
-            Trust::Verified | Trust::KeysChangedVerified | Trust::KeysChangedNotVerified
-        );
     rsx! {
         header { class: "chat-head",
             Avatar { initial: initial_of(&name), size: AvatarSize::Px40, colour }
-            h2 { class: "chat-name",
+            h2 { id: CHAT_NAME_ID, class: "chat-name",
                 Untrusted { text: name }
             }
-            if chip {
-                TrustChip { trust: row.trust }
-            }
+            TrustChip { trust: row.trust }
             {children}
         }
     }
@@ -255,7 +252,6 @@ pub fn Messages(
                     .map(|time_ms| words.words(time_keys::DAY, &day_line(time_ms, one.offset))),
                 writer: if one.direction == Direction::Sent { me.clone() } else { name.clone() },
                 colour: if one.direction == Direction::Sent { own } else { Some(colour) },
-                name: name.clone(),
                 one,
                 place,
                 retry,
@@ -307,10 +303,22 @@ fn message_key(key: MessageKey) -> String {
 /// The card over an empty conversation: who it is with, and who can read it.
 /// A contact held by username was not verified, so the card does not say that
 /// only the two of them can read; while it has not written, a line under the
-/// card says the first message goes as a request.
+/// card says the first message goes as a request. Nothing says who can read it
+/// when it is not `private`, while the keys are marked as changed.
 #[component]
-fn IntroCard(name: UserText, colour: UserColour, held: bool, awaiting: bool) -> Element {
+fn IntroCard(
+    name: UserText,
+    colour: UserColour,
+    held: bool,
+    awaiting: bool,
+    private: bool,
+) -> Element {
     let words = texts();
+    let readers = if held {
+        text::HELD_PRIVATE
+    } else {
+        text::PRIVATE
+    };
     rsx! {
         div { class: "chat-start",
             div { class: "intro-card",
@@ -319,22 +327,16 @@ fn IntroCard(name: UserText, colour: UserColour, held: bool, awaiting: bool) -> 
                 }
                 div { class: "intro-words",
                     h3 { class: "intro-name",
-                        Untrusted { text: name.clone() }
+                        Untrusted { text: name }
                     }
-                    p { class: "intro-private",
-                        Icon { name: IconName::Lock, size: IconSize::Px14 }
-                        if held {
-                            span { "{words.plain(text::HELD_PRIVATE)}" }
-                        } else {
-                            span {
-                                LineView { line: Line::Named(text::PRIVATE), name: name.clone() }
-                            }
+                    if private {
+                        p { class: "intro-private",
+                            Icon { name: IconName::Lock, size: IconSize::Px14 }
+                            span { "{words.plain(readers)}" }
                         }
                     }
                     if awaiting {
-                        p { class: "intro-empty",
-                            LineView { line: Line::Named(text::HELD_EMPTY), name }
-                        }
+                        p { class: "intro-empty", "{words.plain(text::HELD_EMPTY)}" }
                     }
                 }
             }
@@ -447,7 +449,6 @@ fn Message(
     day: Option<crate::text::Message>,
     writer: UserText,
     colour: Option<UserColour>,
-    name: UserText,
     retry: bool,
     app_retries: bool,
     sends: bool,
@@ -493,7 +494,7 @@ fn Message(
                     p { class: "message-note", "{texts().plain(text::NOT_SAVED)}" }
                 }
                 if let Some(Mark::Under(state)) = one.mark {
-                    DeliveryLine { state, app_retries, name, retry: again, sends }
+                    DeliveryLine { state, app_retries, retry: again, sends }
                 }
                 if let Some(mark) = one.pending {
                     PendingLine { mark, retry }
@@ -534,7 +535,6 @@ fn ComposerArea(
     composer: Composer,
     row: ContactLine,
     gate: Gate,
-    name: UserText,
     awaiting: bool,
     emptied: bool,
 ) -> Element {
@@ -544,12 +544,8 @@ fn ComposerArea(
                 div { class: "hold-bar", role: "note",
                     Icon { name: IconName::Alert, size: IconSize::Px22 }
                     div { class: "hold-words",
-                        p { class: "hold-title",
-                            LineView { line: HOLD_BAR.title, name: name.clone() }
-                        }
-                        p { class: "hold-text",
-                            LineView { line: HOLD_BAR.text, name }
-                        }
+                        p { class: "hold-title", "{texts().plain(HOLD_BAR.title)}" }
+                        p { class: "hold-text", "{texts().plain(HOLD_BAR.text)}" }
                     }
                     Button {
                         kind: ButtonKind::Primary,
@@ -569,11 +565,11 @@ fn ComposerArea(
         Gate::Open => rsx! {
             div { class: "composer-area",
                 if awaiting {
-                    PersonNote { notice: HELD_NOTE, name: name.clone() }
+                    NoticeBox { notice: HELD_NOTE }
                 }
-                if row.trust == Trust::KeysChangedNotVerified || chat.warned {
+                if chat.keys_marked(row.trust) {
                     if let Some(notice) = keys_changed(Trust::KeysChangedNotVerified) {
-                        PersonNote { notice, name: name.clone() }
+                        NoticeBox { notice }
                     }
                 }
                 match composer.phase {
@@ -586,12 +582,9 @@ fn ComposerArea(
                     ComposerPhase::Ready => rsx! {},
                 }
                 if emptied {
-                    p { class: "chat-done", role: "note",
-                        Icon { name: IconName::Check, size: IconSize::Px17 }
-                        span { "{texts().plain(erase::DELETED)}" }
-                    }
+                    DoneLine { line: texts().plain(erase::DELETED) }
                 }
-                ComposerForm { with: chat.with, composer, name }
+                ComposerForm { with: chat.with, composer }
             }
         },
     }
@@ -630,12 +623,13 @@ fn form_key(with: AccountKey, generation: u32) -> String {
 /// round button with the send icon. The form is keyed on the contact and its
 /// generation, so a new one replaces it only when the contact changes or the
 /// model says so, and its submit names the contact it was drawn for. It takes
-/// the next message while a send runs.
+/// the next message while a send runs. Its field is described by the name in the
+/// head of the chat.
 #[component]
-fn ComposerForm(with: AccountKey, composer: Composer, name: UserText) -> Element {
+fn ComposerForm(with: AccountKey, composer: Composer) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let placeholder = words.attribute(text::PLACEHOLDER, &Named, &[name]);
+    let placeholder = words.plain(text::PLACEHOLDER);
     let form = FieldForm::Message(with);
     rsx! {
         for key in std::iter::once(form_key(with, composer.form)) {
@@ -650,6 +644,7 @@ fn ComposerForm(with: AccountKey, composer: Composer, name: UserText) -> Element
                     name: form.field(),
                     placeholder: placeholder.clone(),
                     "aria-label": placeholder.clone(),
+                    "aria-describedby": CHAT_NAME_ID,
                     initial_value: composer.refill.as_ref().map(MessageText::as_text),
                     autocomplete: "off",
                     required: true,

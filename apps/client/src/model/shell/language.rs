@@ -20,6 +20,9 @@ pub enum Page {
     Account,
     /// The devices of the account.
     Devices,
+    /// The security and recovery page: the protection of this device and the
+    /// paper copy of the recovery seed.
+    Security,
     /// The privacy page, with the message history.
     Privacy,
     /// The language page.
@@ -45,6 +48,7 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
     let mut next = shell.clone();
     let username_open = shell.username.open;
     next.username.leave();
+    next.leave_security();
     if let Some(open) = next.settings.as_mut() {
         open.page = page;
         // What a Cancel or a refused number left is dropped with the page; a

@@ -13,7 +13,8 @@
 //!
 //! **Admission of a first document** is [`IdentityDocStore::publish_from_client`]: the node's
 //! [`IdentityAdmission`] and `max_identities` apply inside the write transaction, so two first
-//! documents cannot both take the last place. `publish` takes records admitted elsewhere.
+//! documents cannot both take the last place, and a closed node takes none of an account whose
+//! place is gone. `publish` takes records admitted elsewhere.
 
 pub(super) mod admission;
 pub(super) mod admitted;
@@ -59,9 +60,10 @@ pub trait IdentityDocStore: Send + Sync {
     fn publish(&self, record: &[u8]) -> Result<RecordPublishOutcome, RecordStoreError>;
 
     /// As [`publish`](Self::publish), for a document that **a client submitted
-    /// to this node**: a first document of an unknown account is also subject to
-    /// the node's [`IdentityAdmission`] (`REGISTRATION_CLOSED`,
-    /// `QUOTA_EXCEEDED`, the network this node serves; ADR 0014 section 2.4).
+    /// to this node**: a first document is also subject to the node's
+    /// [`IdentityAdmission`] (`REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the
+    /// networks this node serves; ADR 0014 section 2.4). An account that holds a
+    /// place by a username record needs the served network only.
     /// An update of a known account is taken whatever networks it lists, so that
     /// a leave is learned. The policy is the store's own, never an argument: no
     /// request can choose the intake that skips it.

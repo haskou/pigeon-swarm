@@ -14,7 +14,7 @@ use super::{
 };
 use crate::components::logo::LOGO_PATH;
 use crate::components::texts::StartLanguage;
-use crate::model::first_run::{FirstRun, Ready, ReadyPhase, Session, Stage};
+use crate::model::first_run::{FirstRun, Ready, ReadyFor, ReadyPhase, Session, Stage};
 use crate::port::chat::{ChatBackend, ChatEvent, LinkState};
 use crate::port::doubles::chat::{ChatCall, ChatDouble, Waits};
 use crate::port::doubles::{
@@ -389,6 +389,7 @@ fn ready(phase: ReadyPhase) -> Stage {
         node: node_address("/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test"),
         tier: Tier::PasswordOnly,
         account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
+        account: ReadyFor::NewAccount,
         phase,
     })
 }

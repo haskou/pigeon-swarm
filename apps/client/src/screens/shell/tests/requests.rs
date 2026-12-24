@@ -26,6 +26,7 @@ use crate::test_probes::{
     assert_only_user_colours, assert_stranger_name_shows_text, assert_takes_nothing_from_outside,
     classes_of, declarations, english, escaped, has_rule_for, marked_parts, rule_body,
 };
+use crate::text::Language;
 use crate::text::arguments::Counted;
 use crate::text::requests::{accept, compare, delete, entry, list, request as one};
 
@@ -196,6 +197,25 @@ pub(super) fn matched_states() -> Vec<(String, Shell)> {
             over(AddStep::Adding(Op::new(0))),
         ),
     ]
+}
+
+/// The question about the accept of a request of `name`: before its call, while
+/// it runs as the operation 0, and after it was refused.
+pub(super) fn accept_stages(name: &str) -> [Shell; 3] {
+    let line = request(11, Some(name), SEEN_MS);
+    let shell = pressed(page(vec![line.clone()]), UserEvent::RequestPressed(key(11)));
+    let accept = |fault| RequestAsk::Accept {
+        line: line.clone(),
+        fault,
+    };
+    let runs = RequestAsk::Accepting {
+        line: line.clone(),
+        op: Op::new(0),
+    };
+    [accept(None), runs, accept(Some(AcceptFault::Refused))].map(|ask| Shell {
+        request_ask: Some(ask),
+        ..shell.clone()
+    })
 }
 
 /// Every state of the page, the panel and the questions.
@@ -665,6 +685,49 @@ fn a_number_that_matches_turns_the_accept_on_and_is_said_once() {
     assert!(!html.contains(&say(one::MATCHED_TITLE)), "{html}");
 }
 
+#[test]
+fn the_comparison_says_where_the_sender_finds_the_number_and_never_their_name() {
+    let english = [
+        "Ask the sender for the safety number in their app.",
+        "Where do they find it?",
+        "In their chat with you: Chat details, then the row about the number.",
+        "That chat is there once they have added you or accepted your request.",
+        "They may see you as</span> <bdi>Sam Rivera</bdi>",
+        "<form",
+    ];
+    let spanish = [
+        "Pide a quien escribe el número de seguridad que ve en su aplicación.",
+        "¿Dónde lo encuentra la otra persona?",
+        "En su chat contigo: Detalles del chat y después la fila del número.",
+        "Ese chat aparece cuando te ha añadido o ha aceptado tu solicitud.",
+        "Puede que te vea como</span> <bdi>Sam Rivera</bdi>",
+        "<form",
+    ];
+    for number in [Number::Loading(Op::new(4)), Number::Shown(number())] {
+        for check in [
+            Check::Typing,
+            Check::Checking(Op::new(4)),
+            Check::Refused(NumberFault::Mismatch),
+        ] {
+            let shell = comparing(number.clone(), check);
+            for (language, wanted) in [(Language::ENGLISH, english), (Language::SPANISH, spanish)] {
+                let html = Run::speaking(shell.clone(), language).html();
+                let (_, compared) = html.split_once("class=\"compare\"").expect("the form");
+                let places = wanted.map(|text| compared.find(text));
+                assert!(places.iter().all(Option::is_some), "{places:?} {html}");
+                assert!(places.is_sorted(), "{places:?} {html}");
+                assert!(!compared.contains(NAME), "{html}");
+            }
+        }
+    }
+    // While the own name is not known only the line with it is missing.
+    let mut nameless = comparing(Number::Shown(number()), Check::Typing);
+    nameless.me = None;
+    let html = Run::at(nameless).html();
+    assert!(html.contains(english[2]), "{html}");
+    assert!(!html.contains("They may see you as"), "{html}");
+}
+
 /// The panel says that the number was compared, and offers the accept.
 #[track_caller]
 fn assert_shows_the_match(html: &str) {
@@ -961,11 +1024,18 @@ fn the_name_of_a_sender_shows_a_payload_as_text_in_the_row_and_the_panel() {
 
 #[test]
 fn a_name_is_never_in_a_button_a_title_or_a_sentence() {
-    let slot = "<span class=\"request-name\"><bdi>";
+    // The row and the panel, and the box of a question.
+    let slots = [
+        "<span class=\"request-name\"><bdi>",
+        "<p class=\"who-name two-lines\"><bdi>",
+    ];
     for (name, shell) in every_state() {
         let html = Run::at(shell).html();
         for (place, _) in html.match_indices(NAME) {
-            assert!(html[..place].ends_with(slot), "{name}: {html}");
+            assert!(
+                slots.iter().any(|slot| html[..place].ends_with(slot)),
+                "{name}: {html}"
+            );
         }
     }
 }

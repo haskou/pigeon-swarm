@@ -66,11 +66,11 @@ fn an_amount_of_memory_is_read_in_megabytes_below_a_gigabyte_and_in_gigabytes_ab
     };
     assert_eq!(
         said(1_500_000_000, 250_000_000),
-        "Unlocking needs about 1.5 GB of free memory and about 250 MB is free now. Close some apps and retry."
+        "Checking your password needs about 1.5 GB of free memory and about 250 MB is free now. Close some apps and retry."
     );
     assert_eq!(
         said(900_000_000, 2_000_000_000),
-        "Unlocking needs about 900 MB of free memory and about 2.0 GB is free now. Close some apps and retry."
+        "Checking your password needs about 900 MB of free memory and about 2.0 GB is free now. Close some apps and retry."
     );
 }
 

@@ -1102,3 +1102,52 @@ fn a_renewal_answered_stale_over_a_withdrawal_of_another_device_is_never_sent_ag
     );
     assert_eq!(node.sent.len(), asked);
 }
+
+/// The configuration of a client that reserves `alice` besides the default names.
+fn reserving_alice() -> UsernameConfig {
+    let names = DEFAULT_RESERVED_HANDLE_NAMES.into_iter().chain(["alice"]);
+    UsernameConfig::new(names, 300).unwrap()
+}
+
+#[test]
+fn a_withdrawal_under_a_name_the_client_reserves_is_shown_and_an_entry_is_dropped() {
+    let mut scene = Scene::new();
+    scene.config = reserving_alice();
+    let served = |kind| {
+        let record = |index| vec![scene.signed_for(kind, index, 1, NOW)];
+        serving(
+            &scene,
+            record(IndexKind::FullHandle),
+            record(IndexKind::Name),
+        )
+    };
+
+    let mut entry = served(HandleKind::Entry);
+    assert_eq!(lookup(&scene, &mut entry), HandleLookup::NotFound);
+    assert_eq!(search(&scene, &mut entry), []);
+
+    let mut withdrawal = served(HandleKind::Withdrawal);
+    assert_eq!(search(&scene, &mut withdrawal), []);
+    let found = lookup(&scene, &mut withdrawal);
+    assert!(
+        matches!(&found, HandleLookup::Accounts(accounts)
+            if matches!(accounts.as_slice(), [LookedUp::Withdrawn(_)])),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_person_withdraws_a_name_that_the_client_reserved_later() {
+    let (mut scene, mut node) = published(STATE_3);
+    scene.config = reserving_alice();
+    scene.move_clock(1);
+
+    let withdrawn = block_on(scene.publish(&mut node, &wanted("alice", STATE_1)));
+
+    assert!(
+        matches!(&withdrawn, Ok(UsernameOutcome::Published { results }) if results.len() == 2),
+        "{withdrawn:?}"
+    );
+    assert_eq!((scene.held(), scene.found()), (IndexKeys::NONE, STATE_1));
+    assert!(scene.own().unwrap().pending().is_none());
+}

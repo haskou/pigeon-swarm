@@ -248,13 +248,13 @@ impl Shell {
                 None => self.main = Main::Home,
             }
         }
-        if let Some(Removal::Asking { with, .. }) = self.removal
-            && !self.holds(with)
+        if let Some(Removal::Asking { with, .. }) = &self.removal
+            && !self.holds(with.account)
         {
             self.removal = None;
         }
-        if let Some(Alias::Asking { with, .. }) = self.alias
-            && !self.holds(with)
+        if let Some(Alias::Asking { with, .. }) = &self.alias
+            && !self.holds(with.account)
         {
             self.alias = None;
         }

@@ -12,6 +12,7 @@ use dioxus::prelude::*;
 use super::handlers::Control;
 use super::{Flow, NoticeBox, Unbuilt, forms};
 use crate::components::button::{Button, ButtonKind};
+use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::radio::RadioCard;
@@ -124,6 +125,8 @@ pub fn NamesView(state: Names) -> Element {
                         }
                     }
                 }
+                // In the page before the press, so the words are read once.
+                Doing { now: busy.then_some(Work::SavingNames) }
                 Footer {
                     end: rsx! {
                         Button { kind: ButtonKind::Primary, label: words.plain(key::DONE), busy }

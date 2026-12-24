@@ -7,20 +7,24 @@
 //! without a signature when the publication is built; against what the node
 //! holds, a byte-equal record, an older version and an older `published_at` (unless
 //! the held one is later than the clock plus the skew) are settled with no
-//! signature; a record under a key where the account holds
-//! nothing must fit (the network, the slots of the key, the per-account bound,
-//! the identity limit of an unknown account); only a record that passed all of
-//! it is verified. [`Publication::guard`] decides the same rules again inside the
-//! write transaction, so a count that other writers moved cannot be overrun.
+//! signature. Under a name that is reserved now only a withdrawal over a held entry
+//! goes on, so nothing under it is new or renewed. A record under a key where the
+//! account holds nothing must be admitted (the network, and on a closed node a place
+//! that the account holds) and fit (the slots of the key, the per-account bound, the
+//! share, the identity limit of an unknown account). [`Publication::guard`] decides
+//! the same rules again inside the write transaction, so a count that other writers
+//! moved cannot be overrun and a place that was lost admits nothing.
 
 use std::cell::Cell;
 use std::slice;
 
 use pigeon_crypto::handle::index_key::HandleIndexKey;
+use pigeon_crypto::handle::name::HandleNameError;
 use pigeon_crypto::identity_records::handle_entry::{
     HandleEntryContext, HandleEntryError, PendingHandleEntry, VerifiedHandleEntry,
 };
 use pigeon_crypto::signature_gate::Slot;
+use pigeon_proto::handle_entry::HandleKind;
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, Transaction};
 
@@ -33,6 +37,20 @@ use crate::records::identity_doc::admission::is_full;
 use crate::records::identity_doc::admitted;
 use crate::records::verification_gate::refused_or_busy;
 use crate::records::write_path::{Decided, Publication};
+
+/// What the node knows of the account that sent a record.
+#[derive(Debug, PartialEq, Eq)]
+enum AccountStanding {
+    /// It entered through this node, by a first `IdentityDoc` or by a handle record.
+    HoldsPlace,
+    /// It has an `IdentityDoc` that came another way than from a client, and no place.
+    DocumentOnly,
+    /// The node does not know it: its first record takes a place.
+    Unknown {
+        /// The number of identities that entered through this node.
+        admitted: u64,
+    },
+}
 
 /// What the store holds that a decision depends on, read together so that the
 /// write path can tell whether it changed between the decision and the lock.
@@ -47,9 +65,7 @@ pub(super) struct Standing {
     /// Encoded bytes of the handle records of the network, expired rows that are
     /// not purged yet included.
     network_bytes: u64,
-    /// The number of identities that entered through this node, read only for
-    /// an account the node does not know yet: such an account takes a place.
-    admitted: Option<u64>,
+    account: AccountStanding,
 }
 
 /// One published record whose steps 1 to 8 without a store passed.
@@ -60,6 +76,7 @@ pub(super) struct HandlePublication<'received> {
     account_id: [u8; ACCOUNT_ID_BYTES],
     version: u64,
     published_at: u64,
+    is_name_reserved: bool,
     /// The checked entry, taken by the first decision that reaches the
     /// signatures. A decision made again under the write lock checks the bytes
     /// again.
@@ -84,6 +101,7 @@ impl<'received> HandlePublication<'received> {
             account_id: *pending.account_id().as_bytes(),
             version: pending.version(),
             published_at: pending.published_at(),
+            is_name_reserved: pending.is_name_reserved(),
             pending: Cell::new(Some(pending)),
         })
     }
@@ -117,14 +135,20 @@ impl<'received> HandlePublication<'received> {
     /// place these rules live: [`Publication::decide`] and
     /// [`Publication::guard`] both call it.
     fn settle_without_signature(&self, standing: &Standing) -> Option<HandlePublishOutcome> {
-        let Some(held) = &standing.held else {
-            return self.refusal_for_a_new_slot(standing);
-        };
-        if held.record == self.request.record {
+        let held = standing.held.as_ref();
+        if let Some(held) = held.filter(|held| held.record == self.request.record) {
             return Some(HandlePublishOutcome::AlreadyHeld {
                 version: held.version,
             });
         }
+        // A withdrawal over a held withdrawal would renew a row under a name that nobody may
+        // hold, and one over nothing would start such a row.
+        if self.is_name_reserved && held.is_none_or(|held| held.kind != HandleKind::Entry) {
+            return Some(refused(HandleEntryError::Name(HandleNameError::Reserved)));
+        }
+        let Some(held) = held else {
+            return self.refusal_for_a_new_slot(standing);
+        };
         if self.version <= held.version {
             return Some(HandlePublishOutcome::Stale {
                 current: held.version,
@@ -145,14 +169,14 @@ impl<'received> HandlePublication<'received> {
     }
 
     /// A record under a key where the account holds nothing yet: the node must
-    /// take the network and the account, and have room.
+    /// serve the network, take the account or have given it a place, and have
+    /// room.
     fn refusal_for_a_new_slot(&self, standing: &Standing) -> Option<HandlePublishOutcome> {
-        let max_identities = match self
-            .store
-            .admission
-            .judge_document(slice::from_ref(self.request.network_id))
-        {
-            Ok(max_identities) => max_identities,
+        let quota = match self.store.admission.judge_document(
+            standing.account == AccountStanding::HoldsPlace,
+            slice::from_ref(self.request.network_id),
+        ) {
+            Ok(quota) => quota,
             Err(refusal) => return Some(not_admitted(refusal)),
         };
         if standing.live_under_key >= self.slots_of_the_key() {
@@ -169,13 +193,33 @@ impl<'received> HandlePublication<'received> {
         {
             return Some(HandlePublishOutcome::ShareFull);
         }
-        match standing.admitted {
-            Some(admitted) if is_full(admitted, max_identities) => {
+        match standing.account {
+            AccountStanding::Unknown { admitted }
+                if quota.is_some_and(|quota| is_full(admitted, quota)) =>
+            {
                 Some(HandlePublishOutcome::IdentityLimitReached)
             }
-            Some(_) | None => None,
+            AccountStanding::Unknown { .. }
+            | AccountStanding::HoldsPlace
+            | AccountStanding::DocumentOnly => None,
         }
     }
+}
+
+/// What the node knows of `account_id`; the count is read for an unknown account only.
+fn account_standing(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<AccountStanding, RecordStoreError> {
+    if admitted::is_counted(connection, account_id)? {
+        return Ok(AccountStanding::HoldsPlace);
+    }
+    if admitted::has_document(connection, account_id)? {
+        return Ok(AccountStanding::DocumentOnly);
+    }
+    Ok(AccountStanding::Unknown {
+        admitted: admitted::count(connection)?,
+    })
 }
 
 /// Steps 1 to 8 of the refusal order that need no store and no signature.
@@ -201,8 +245,6 @@ impl Publication for HandlePublication<'_> {
     fn read(&self, connection: &Connection) -> Result<Standing, RecordStoreError> {
         let cutoff = rows::cutoff(self.now);
         let slot = self.slot();
-        let known = admitted::is_counted(connection, &self.account_id)?
-            || admitted::has_document(connection, &self.account_id)?;
         Ok(Standing {
             held: rows::held(connection, &slot, &self.account_id, cutoff)?,
             live_under_key: rows::live_under_key(connection, &slot, cutoff)?,
@@ -213,11 +255,7 @@ impl Publication for HandlePublication<'_> {
                 cutoff,
             )?,
             network_bytes: rows::network_bytes(connection, slot.network_id)?,
-            admitted: if known {
-                None
-            } else {
-                Some(admitted::count(connection)?)
-            },
+            account: account_standing(connection, &self.account_id)?,
         })
     }
 
@@ -259,8 +297,13 @@ impl Publication for HandlePublication<'_> {
                 cutoff: rows::cutoff(self.now),
             },
         )?;
-        if row.admitted.is_some() {
-            admitted::record(transaction, &self.account_id)?;
+        match row.account {
+            // The put purges first, and that can delete the last record of this very account and
+            // free its place: recording it again keeps the place, and counts nothing twice.
+            AccountStanding::HoldsPlace | AccountStanding::Unknown { .. } => {
+                admitted::record(transaction, &self.account_id)?;
+            }
+            AccountStanding::DocumentOnly => {}
         }
         Ok(HandlePublishOutcome::Stored {
             version: verified.version(),

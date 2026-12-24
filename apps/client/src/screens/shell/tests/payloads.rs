@@ -4,7 +4,7 @@
 
 use super::{Run, open, open_with};
 use crate::model::shell::{
-    AddFlow, AddPhase, AddStep, Check, Details, LocalLine, Main, Number, Op, Removal, Way,
+    AddFlow, AddPhase, AddStep, Check, Details, LocalLine, Main, Number, Op, Removal, Subject, Way,
 };
 use crate::port::chat::{
     ContactLine, ContactName, DeleteFault, Found, MessageText, NumberFault, SearchText, Trust,
@@ -76,14 +76,18 @@ fn named(name: &str) -> Found {
 }
 
 #[test]
-fn the_name_searched_shows_a_payload_as_text() {
-    assert_name_shows_text(|text| {
-        let phase = AddPhase::Results {
-            typed: SearchText::new(text.to_owned()),
+fn the_text_searched_is_drawn_nowhere() {
+    let typed = || SearchText::new("zorro".to_owned());
+    for phase in [
+        AddPhase::Results {
+            typed: typed(),
             found: vec![found(5, "ana")],
-        };
-        Run::at(in_flow(phase)).html()
-    });
+        },
+        AddPhase::NotFound(typed()),
+    ] {
+        let html = Run::at(in_flow(phase)).html();
+        assert!(!html.contains("zorro"), "{html}");
+    }
 }
 
 #[test]
@@ -156,28 +160,27 @@ fn the_name_in_the_details_shows_a_payload_as_text() {
 
 #[test]
 fn the_name_in_the_confirmation_of_a_deletion_shows_a_payload_as_text() {
-    for removal in [
-        Removal::Asking {
-            with: key(1),
-            fault: None,
-        },
-        Removal::Asking {
-            with: key(1),
+    let states: [fn(Subject) -> Removal; 3] = [
+        |with| Removal::Asking { with, fault: None },
+        |with| Removal::Asking {
+            with,
             fault: Some(DeleteFault::Store),
         },
-        Removal::Deleting {
-            with: key(1),
+        |with| Removal::Deleting {
+            with,
             op: Op::new(0),
         },
-    ] {
+    ];
+    for removal in states {
         assert_name_shows_text(|text| {
             let row = ContactLine {
                 name: ContactName::chosen(text.to_owned()),
                 ..contact(1, "x")
             };
+            let asked = removal(Subject::of(&row));
             let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
             shell.main = Main::Contact(Details::of(key(1)));
-            shell.removal = Some(removal.clone());
+            shell.removal = Some(asked);
             Run::at(shell).html()
         });
     }
@@ -203,7 +206,7 @@ fn a_direction_control_in_a_name_never_reaches_the_lists_and_the_add_dialog() {
         };
         let html = Run::at(in_flow(phase)).html();
         assert!(
-            html.contains(">Add \u{2068}ana\u{2069}</button>"),
+            html.contains("<h3 class=\"who-name\"><bdi>ana</bdi></h3>"),
             "{control:?}: {html}"
         );
         assert_eq!(

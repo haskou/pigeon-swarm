@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings pages: the privacy page with its message history card, the
 //! language page, the Nodes page (`nodes`), the Account page (`account`) with
-//! the page of the own username over it (`username`), and the Devices page
-//! (`devices`).
+//! the page of the own username over it (`username`), the Devices page
+//! (`devices`), and the Security and recovery page (`security`), which draws its
+//! own title.
 //!
-//! Five pages exist; the other pages of the menu are one not-built marker. The
+//! Six pages exist; the other page of the menu is a not-built marker. The
 //! privacy card shows how full the history is, and one form with the choice
 //! (keep every message, or the newest ones of each chat) and the number. The
 //! form is read when Save is pressed, so a number out of range is refused on
@@ -21,6 +22,7 @@ use super::devices::DevicesView;
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
 use super::nodes::{NodesView, UseNewDialog, form_open};
 use super::profile::form_open as profile_form_open;
+use super::security::SecurityView;
 use super::username::{UsernameDialog, UsernameView};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -36,10 +38,11 @@ use crate::model::shell::strings::SETTINGS_PAGES;
 use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
 use crate::model::shell::{
-    Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, ProfilePage, Read, Save,
-    UsernamePage,
+    Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, PasswordPage, ProfilePage, Read,
+    Save, SecurityPage, UsernamePage,
 };
 use crate::port::first_run::{AccountNumber, Tier};
+use crate::port::pasted_seed::PastedCopy;
 use crate::port::space::{KEEP_MAX, KEEP_MIN};
 use crate::screens::first_run::{NoticeBox, Unbuilt};
 use crate::text::Language;
@@ -56,7 +59,7 @@ use crate::text::username::page as username_key;
 /// colour and in words that the history is nearly full.
 const NEARLY_FULL_FROM: u8 = 90;
 
-/// The id of the marker of the pages of the menu that are not built.
+/// The id of the marker of the page of the menu that is not built.
 const PAGES_MARKER: &str = "shell-settings-pages-marker";
 
 /// The limits of the number of messages to keep, as the texts take them.
@@ -75,7 +78,12 @@ pub struct Pages {
     pub node_copy: Option<NodeCopy>,
     /// The Devices page.
     pub devices: DevicesPage,
-    /// The account number, for the Account page.
+    /// The Security and recovery page.
+    pub security: SecurityPage,
+    /// The change of the password, for the same page.
+    pub password: PasswordPage,
+    /// The account number, for the Account page and the Security and recovery
+    /// page.
     pub number: Option<AccountNumber>,
     /// The own username, for the Account page.
     pub username: OwnUsername,
@@ -83,8 +91,11 @@ pub struct Pages {
     pub profile: ProfilePage,
     /// The page of the own username, over the Account page.
     pub username_page: UsernamePage,
-    /// The protection of this device, for the Devices page.
+    /// The protection of this device, for the Devices page and the Security and
+    /// recovery page.
     pub tier: Option<Tier>,
+    /// What happens to a pasted seed, for the check of the paper copy.
+    pub pasted_copy: PastedCopy,
 }
 
 /// The settings page over the whole shell, with the state `settings` of its
@@ -95,11 +106,14 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         nodes,
         node_copy,
         devices,
+        security,
+        password,
         number,
         username,
         profile,
         username_page,
         tier,
+        pasted_copy,
     } = pages;
     let words = texts();
     let confirming = match settings.save {
@@ -110,14 +124,15 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
     let page = settings.page;
     let question = nodes.dialog.clone();
     let title = match settings.page {
-        Page::Account if username_page.open => words.plain(username_key::TITLE),
-        Page::Account if profile_form_open(&profile) => words.plain(profile_key::EDIT_TITLE),
-        Page::Account => words.plain(page::MENU_ACCOUNT),
-        Page::Devices => words.plain(page::MENU_DEVICES),
-        Page::Privacy => words.plain(page::MENU_PRIVACY),
-        Page::Language => words.plain(choice::PAGE_TITLE),
-        Page::Nodes if form_open(&nodes) => words.plain(node_key::USE_ANOTHER),
-        Page::Nodes => words.plain(node_key::TITLE),
+        Page::Account if username_page.open => Some(username_key::TITLE),
+        Page::Account if profile_form_open(&profile) => Some(profile_key::EDIT_TITLE),
+        Page::Account => Some(page::MENU_ACCOUNT),
+        Page::Devices => Some(page::MENU_DEVICES),
+        Page::Security => None,
+        Page::Privacy => Some(page::MENU_PRIVACY),
+        Page::Language => Some(choice::PAGE_TITLE),
+        Page::Nodes if form_open(&nodes) => Some(node_key::USE_ANOTHER),
+        Page::Nodes => Some(node_key::TITLE),
     };
     rsx! {
         div { class: "settings",
@@ -139,7 +154,9 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                 Fixed { control: ShellControl::SettingsBack }
             }
             main { class: "settings-main", "inert": inert(behind_dialog),
-                h1 { class: "settings-title", "{title}" }
+                if let Some(title) = title {
+                    h1 { class: "settings-title", "{words.plain(title)}" }
+                }
                 match settings.page {
                     Page::Account if username_page.open => rsx! {
                         UsernameView { page: username_page.clone() }
@@ -149,6 +166,9 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                     },
                     Page::Devices => rsx! {
                         DevicesView { devices, tier }
+                    },
+                    Page::Security => rsx! {
+                        SecurityView { page: security, password, tier, number, copy: pasted_copy }
                     },
                     Page::Privacy => rsx! {
                         Card { settings }
@@ -178,16 +198,14 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
     }
 }
 
-/// The menu: the pages that exist are links, the others are not built yet.
+/// The menu: the pages that exist are links, the networks are not built yet.
 #[component]
 fn Menu(current: Page) -> Element {
     let words = texts();
-    let others = [page::MENU_SECURITY];
-    let last = [page::MENU_NETWORKS];
     rsx! {
         nav { class: "settings-items",
             p { class: "settings-heading", "{words.plain(choice::MENU_HEADING)}" }
-            // Not built yet: the other pages of the settings.
+            // Not built yet: the networks.
             Unbuilt { part: SETTINGS_PAGES, anchor: PAGES_MARKER }
             PageItem {
                 label: words.plain(page::MENU_ACCOUNT),
@@ -199,14 +217,10 @@ fn Menu(current: Page) -> Element {
                 control: ShellControl::PageDevices,
                 on: current == Page::Devices,
             }
-            for item in others {
-                button {
-                    r#type: "button",
-                    class: "settings-item",
-                    "aria-disabled": "true",
-                    "aria-describedby": PAGES_MARKER,
-                    "{words.plain(item)}"
-                }
+            PageItem {
+                label: words.plain(page::MENU_SECURITY),
+                control: ShellControl::PageSecurity,
+                on: current == Page::Security,
             }
             PageItem {
                 label: words.plain(page::MENU_PRIVACY),
@@ -218,14 +232,12 @@ fn Menu(current: Page) -> Element {
                 control: ShellControl::PageLanguage,
                 on: current == Page::Language,
             }
-            for item in last {
-                button {
-                    r#type: "button",
-                    class: "settings-item",
-                    "aria-disabled": "true",
-                    "aria-describedby": PAGES_MARKER,
-                    "{words.plain(item)}"
-                }
+            button {
+                r#type: "button",
+                class: "settings-item",
+                "aria-disabled": "true",
+                "aria-describedby": PAGES_MARKER,
+                "{words.plain(page::MENU_NETWORKS)}"
             }
             PageItem {
                 label: words.plain(page::MENU_NODE),
@@ -235,6 +247,7 @@ fn Menu(current: Page) -> Element {
         }
         Fixed { control: ShellControl::PageAccount }
         Fixed { control: ShellControl::PageDevices }
+        Fixed { control: ShellControl::PageSecurity }
         Fixed { control: ShellControl::PagePrivacy }
         Fixed { control: ShellControl::PageLanguage }
         Fixed { control: ShellControl::PageNodes }

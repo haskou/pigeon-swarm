@@ -38,7 +38,8 @@ use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::{self, ready, unlock as notices};
 use crate::model::first_run::unlock::offers_restore;
-use crate::model::first_run::{LockNote, Problem, Unlock, UnlockState};
+use crate::model::first_run::{LockNote, PasswordDoubt, Problem, Unlock, UnlockState};
+use crate::model::shell::strings::password::UNSURE;
 use crate::port::first_run::Tier;
 use crate::text::common::words as common;
 use crate::text::first_run::{finishing as finishing_key, protect as protect_key, unlock as key};
@@ -164,8 +165,34 @@ pub(super) fn level(words: &Texts, tier: Tier) -> (ChipKind, Message, Option<Ico
 /// What the gate says after a lock: that the account is closed on this device,
 /// or that this device was removed from it; then that a message that was being
 /// typed was not kept, and that a message without an answer may not have been
-/// sent.
+/// sent. In doubt about the password the note of a plain lock gives its place to
+/// the one that says which password to try.
 fn locked_note(note: LockNote) -> Element {
+    let plain = LockNote {
+        password: PasswordDoubt::Settled,
+        ..note
+    } == LockNote::default();
+    rsx! {
+        if !plain || note.password == PasswordDoubt::Settled {
+            {lock_words(note)}
+        }
+        {doubt_note(Some(note))}
+    }
+}
+
+/// Which password to try first, over every form that takes one, until an unlock
+/// opened the account.
+fn doubt_note(locked: Option<LockNote>) -> Element {
+    match locked.map(|note| note.password) {
+        Some(PasswordDoubt::MayHaveChanged) => rsx! {
+            NoticeBox { notice: UNSURE }
+        },
+        Some(PasswordDoubt::Settled) | None => rsx! {},
+    }
+}
+
+/// The words about the lock itself.
+fn lock_words(note: LockNote) -> Element {
     let words = texts();
     let (kind, icon, title, text) = if note.removed {
         (
@@ -200,7 +227,8 @@ fn locked_note(note: LockNote) -> Element {
 /// its note stands over the password form, so it is read before a password is
 /// typed. A fault that replaces the form has the region alone, because its
 /// notice is about the attempt just made and says what to do now; the note is
-/// kept, and "Retry" shows it again with the form.
+/// kept, and "Retry" shows it again with the form. Which password to try first
+/// stands over every form.
 fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
     let words = texts();
     match state {
@@ -224,6 +252,7 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
                 title: words.plain(key::ANYWAY_TITLE),
                 text: words.plain(key::ANYWAY_TEXT),
             }
+            {doubt_note(locked)}
         },
         UnlockState::Improving | UnlockState::ImprovingAnyway => rsx! {
             p { class: "gate-heading centered", "{words.plain(key::IMPROVING)}" }
@@ -267,9 +296,11 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
         UnlockState::OpenElsewhere => rsx! {
             GateText { text: words.plain(key::LEAD), align: Align::Centre }
             NoticeBox { notice: notices::OPEN_ELSEWHERE_NOTICE }
+            {doubt_note(locked)}
         },
         UnlockState::Unclassified => rsx! {
             GateText { text: words.plain(key::LEAD), align: Align::Centre }
+            {doubt_note(locked)}
         },
         // What cannot be read has a card of its own.
         UnlockState::TargetRefused

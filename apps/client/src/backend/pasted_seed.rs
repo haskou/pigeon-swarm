@@ -5,17 +5,18 @@
 //!
 //! The platform call reads the pasteboard, and the program that owns the
 //! pasteboard can keep it waiting without a bound. It runs on a thread of its
-//! own that nothing joins, and at most one runs: a second seed is wiped where
-//! it arrives and does nothing.
+//! own that nothing joins, and at most one runs for each adapter: a second seed
+//! is wiped where it arrives and does nothing.
 //!
 //! The one [`SecretText`] is moved from the caller to the thread and wiped when
-//! the call returns, before another seed is taken, so this module never holds
+//! the call returns, before another seed is taken, so an adapter never holds
 //! two. Nothing is logged, answered or kept. The wipe does not run when the
 //! process ends first.
 //!
 //! The account worker hands a seed over right after it was accepted
-//! (`backend/worker.rs`). [`for_this_system`] is the one place that decides
-//! whether the app does so at all.
+//! (`backend/worker.rs`), the chat runtime after the paper copy matched
+//! (`backend/chat/paper.rs`), each with turns of its own. [`for_this_system`] is
+//! the one place that decides whether the app does so at all.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -56,8 +57,9 @@ impl Shared {
     }
 }
 
-/// The pasteboard the restore hands an accepted seed to on this system, or `None`
-/// where the app leaves a pasted copy alone. The call and the words of the seed
+/// The pasteboard that the restore and the check of the paper copy hand an
+/// accepted seed to on this system, or `None` where the app leaves a pasted copy
+/// alone. The call and the words of the seed
 /// field both come from this one value
 /// ([`PastedCopy::of`](crate::port::pasted_seed::PastedCopy::of)).
 #[must_use]

@@ -74,7 +74,9 @@ pub(super) async fn delete_history(
             std::rc::Rc::clone(&session.loop_gate),
         )
     };
-    one_send(&lock, &gate, handle.delete_conversation(&account))
+    // The library queues the deletion at the call, so the call waits for the turn.
+    let step = async { handle.delete_conversation(&account).await };
+    one_send(&lock, &gate, step)
         .await
         .map_err(|error| clear_fault(&error))?;
     if let Some(session) = shared.borrow_mut().session.as_mut() {

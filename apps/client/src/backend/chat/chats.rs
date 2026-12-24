@@ -24,7 +24,7 @@ use super::calls::{base, name_of, names_of};
 use super::delivery::newest_state;
 use super::list::{Pages, known_username, read_trust, walk, walk_from_start};
 use super::mapping::list_fault;
-use super::session::{SharedState, key_of, route_of};
+use super::session::{SharedState, key_of, number_of, route_of};
 use super::talk::follow_newest;
 use crate::port::chat::{
     AccountHex, ChatPage, ChatRowLine, ContactLine, ContactsCursor, Direction, LastMessage,
@@ -155,6 +155,7 @@ async fn contact_of(
         account: key,
         name,
         hex: AccountHex::new(hex),
+        number: number_of(&account),
         trust,
         route: route_of(shared, key),
         chosen,

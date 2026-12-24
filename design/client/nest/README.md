@@ -501,7 +501,7 @@ decide how a frame is drawn:
   A verified contact has sending paused; an unverified one gets a warning and
   can still be written to.
 - **A search by name shows who is who.** Results are never preselected, each one
-  says Not verified and shows its fingerprint, and no result has a badge or a
+  says Not verified and shows its account number, and no result has a badge or a
   mark next to its name. The search names the network it looks in.
 - **Publishing a username is a choice per network.** Nothing is published by
   default, and a network joined later starts as not published. The page of the

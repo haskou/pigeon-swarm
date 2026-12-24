@@ -6,13 +6,19 @@
 //! The model decides and does no I/O; the port works and decides nothing; the
 //! driver is the only code between them. It is plain Rust: the window runs it
 //! as tasks of the shell root, and a test runs it on a double.
+//!
+//! A typed secret comes beside its effect, in [`Asked`], and only with the first
+//! one: an effect that follows an answer carries none.
 
 use std::rc::Rc;
 
 use crate::model::shell::{Kept, Op, Outcome, PortAnswer, ShellEffect, ShellEvent};
 use crate::port::chat::ChatBackend;
 use crate::port::first_run::{NodeBackend, NodeEntry, NodeId, NodeRefusal, ReachedNode};
+use crate::port::paper::PaperFault;
+use crate::port::password::PasswordChanged;
 use crate::port::public_copy::{self, PublicPasteboard};
+use crate::shell_secret::{Asked, ShellCarried};
 
 /// Performs [`ShellEffect::CopyNodeId`] with [`public_copy::copy_node_id`],
 /// hands the answer to `apply` with the number `op`, and performs what follows
@@ -42,50 +48,93 @@ where
 
 /// Performs `first` and every effect that follows it, until the model has
 /// nothing more to do or refuses an answer.
+///
+/// The effect and its secret are taken as a pair. A check without its seed asks
+/// no port and is told as one that did not run, so the page never waits for it,
+/// and a change of the password without its passwords as one that is not
+/// confirmed. A secret beside any other effect is dropped, and nothing is
+/// performed.
 pub async fn run(
     mut apply: impl FnMut(ShellEvent) -> Outcome,
     backend: Rc<dyn ChatBackend>,
     nodes: Rc<dyn NodeBackend>,
-    first: ShellEffect,
+    first: impl Into<Asked>,
 ) {
-    let mut effect = first;
+    let mut asked: Asked = first.into();
     loop {
-        let answer = match effect {
-            // An ID is copied only by `copy_node_id`, from the press of its
-            // button.
-            ShellEffect::None
-            | ShellEffect::ReturnToUnlock { .. }
-            | ShellEffect::CopyNodeId { .. } => return,
-            ShellEffect::ReadNode { op } => PortAnswer::NodeRead {
-                op,
-                answer: backend.kept_node().await,
-            },
-            ShellEffect::ProbeNode { op, node } => PortAnswer::NodeProbed {
-                op,
-                answer: nodes
-                    .reach_node(&NodeEntry::from(node.address()), Some(&node))
-                    .await,
-            },
-            ShellEffect::ReachNode { op, entry, kept } => PortAnswer::NodeReached {
-                op,
-                answer: nodes.reach_node(&entry, kept.as_ref()).await,
-            },
-            ShellEffect::SaveNode { op, node } => PortAnswer::NodeSaved {
-                op,
-                answer: save_node(&*backend, &*nodes, &node).await,
-            },
-            other => {
-                let Some(answer) = chat_answer(&*backend, other).await else {
+        let answer = match (asked.effect, asked.carried) {
+            (ShellEffect::CheckPaperCopy { op }, ShellCarried::Seed(seed)) => {
+                PortAnswer::PaperChecked {
+                    op,
+                    answer: backend.check_paper_copy(seed).await,
+                }
+            }
+            (ShellEffect::CheckPaperCopy { op }, ShellCarried::Nothing) => {
+                PortAnswer::PaperChecked {
+                    op,
+                    answer: Err(PaperFault::NotChecked),
+                }
+            }
+            (ShellEffect::ChangePassword { op }, ShellCarried::Passwords(entry)) => {
+                PortAnswer::PasswordAnswered {
+                    op,
+                    answer: backend.change_password(entry).await,
+                }
+            }
+            (ShellEffect::ChangePassword { op }, ShellCarried::Nothing) => {
+                PortAnswer::PasswordAnswered {
+                    op,
+                    answer: Ok(PasswordChanged::NotConfirmed),
+                }
+            }
+            (_, ShellCarried::Seed(_) | ShellCarried::Passwords(_)) => return,
+            (effect, ShellCarried::Nothing) => {
+                let Some(answer) = plain_answer(&*backend, &*nodes, effect).await else {
                     return;
                 };
                 answer
             }
         };
         match apply(ShellEvent::Port(answer)) {
-            Outcome::Moved(next) => effect = next,
+            Outcome::Moved(next) => asked = next.into(),
             Outcome::Refused(_) => return,
         }
     }
+}
+
+/// The answer to `effect`, which needs no secret, or `None` for one that the
+/// driver does not perform here.
+async fn plain_answer(
+    backend: &dyn ChatBackend,
+    nodes: &dyn NodeBackend,
+    effect: ShellEffect,
+) -> Option<PortAnswer> {
+    let answer = match effect {
+        // An ID is copied only by `copy_node_id`, from the press of its button.
+        ShellEffect::None | ShellEffect::ReturnToUnlock { .. } | ShellEffect::CopyNodeId { .. } => {
+            return None;
+        }
+        ShellEffect::ReadNode { op } => PortAnswer::NodeRead {
+            op,
+            answer: backend.kept_node().await,
+        },
+        ShellEffect::ProbeNode { op, node } => PortAnswer::NodeProbed {
+            op,
+            answer: nodes
+                .reach_node(&NodeEntry::from(node.address()), Some(&node))
+                .await,
+        },
+        ShellEffect::ReachNode { op, entry, kept } => PortAnswer::NodeReached {
+            op,
+            answer: nodes.reach_node(&entry, kept.as_ref()).await,
+        },
+        ShellEffect::SaveNode { op, node } => PortAnswer::NodeSaved {
+            op,
+            answer: save_node(backend, nodes, &node).await,
+        },
+        other => return chat_answer(backend, other).await,
+    };
+    Some(answer)
 }
 
 /// Saves `node` in the settings file, then as the node of the open account. It
@@ -347,6 +396,8 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::ProbeNode { .. }
         | ShellEffect::ReachNode { .. }
         | ShellEffect::SaveNode { .. }
+        | ShellEffect::CheckPaperCopy { .. }
+        | ShellEffect::ChangePassword { .. }
         | ShellEffect::CopyNodeId { .. } => return None,
     };
     Some(answer)

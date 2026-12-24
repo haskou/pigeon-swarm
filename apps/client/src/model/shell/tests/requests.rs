@@ -468,6 +468,26 @@ fn an_open_question_keeps_its_request_when_the_list_drops_it() {
 }
 
 #[test]
+fn an_open_question_about_a_request_keeps_its_name_and_takes_the_trust_of_the_list() {
+    for (name, mut shell) in each_question().into_iter().take(2) {
+        let renamed = RequestLine {
+            trust: RequestTrust::KeysChanged,
+            ..request(11, Some("Ada"), 1000)
+        };
+        moved(&mut shell, changed());
+        answered(&mut shell, Ok(request_list(vec![renamed.clone()])));
+        let Some(RequestAsk::Accept { line, .. } | RequestAsk::Delete { line, .. }) =
+            &shell.request_ask
+        else {
+            panic!("{name}: {:?}", shell.request_ask);
+        };
+        assert_eq!(*line, trusted(marta(), RequestTrust::KeysChanged), "{name}");
+        // The row and the panel show the new name.
+        assert_eq!(chosen(&shell).line, renamed, "{name}");
+    }
+}
+
+#[test]
 fn an_open_question_closes_when_a_newer_request_of_the_account_took_its_place() {
     let newer = || request(11, Some("Marta"), 2000);
     for (name, shell) in each_question().into_iter().take(2) {

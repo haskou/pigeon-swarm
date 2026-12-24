@@ -12,6 +12,8 @@ pub fn pigeon_fsio::barrier::remove_durably(&std::path::Path) -> core::io::error
 pub fn pigeon_fsio::barrier::replace(pigeon_fsio::barrier::SyncedTemporary, &std::path::Path) -> core::io::error::Result<()>
 pub mod pigeon_fsio::clock
 pub fn pigeon_fsio::clock::system_time() -> std::time::SystemTime
+pub mod pigeon_fsio::core_filter
+pub fn pigeon_fsio::core_filter::exclude_own_memory() -> core::io::error::Result<()>
 pub mod pigeon_fsio::data_dir
 pub struct pigeon_fsio::data_dir::CreatedDir
 impl core::fmt::Debug for pigeon_fsio::data_dir::CreatedDir
@@ -43,6 +45,8 @@ pub fn pigeon_fsio::key_file::OpenedKeyFile::read_exact_into(&mut self, &mut [u8
 pub fn pigeon_fsio::key_file::OpenedKeyFile::read_one_more(&mut self) -> core::io::error::Result<bool>
 impl core::fmt::Debug for pigeon_fsio::key_file::OpenedKeyFile
 pub fn pigeon_fsio::key_file::OpenedKeyFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl std::os::fd::owned::AsFd for pigeon_fsio::key_file::OpenedKeyFile
+pub fn pigeon_fsio::key_file::OpenedKeyFile::as_fd(&self) -> std::os::fd::owned::BorrowedFd<'_>
 pub fn pigeon_fsio::key_file::open_no_follow(&std::path::Path) -> core::io::error::Result<pigeon_fsio::key_file::OpenedKeyFile>
 pub mod pigeon_fsio::lock
 pub enum pigeon_fsio::lock::TryLockError

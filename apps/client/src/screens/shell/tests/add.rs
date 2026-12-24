@@ -43,6 +43,13 @@ fn warn_chip(label: &str) -> String {
     )
 }
 
+/// The line that draws the account number `number`.
+fn number_line(number: &str) -> String {
+    format!(
+        "<span class=\"account-line\" aria-hidden=\"true\">Account <span class=\"request-number\">{number}</span></span>"
+    )
+}
+
 /// The open shell with the add flow at `phase` on `way`, and the card shown.
 pub(super) fn flow(way: Way, phase: AddPhase) -> Shell {
     Shell {
@@ -169,7 +176,7 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
     let html = run.html();
     assert!(
         html.contains(
-            "<p class=\"add-count\">1 person named “<bdi>ana</bdi>” in the Public network."
+            "<p class=\"add-count\">1 account found with this username in the Public network."
         ),
         "{html}"
     );
@@ -177,10 +184,7 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
         html.contains("<span class=\"found-name\"><bdi>ana</bdi></span>"),
         "{html}"
     );
-    assert!(
-        html.contains(&text_strings::fingerprint(&"05".repeat(32))),
-        "{html}"
-    );
+    assert!(html.contains(&number_line("0505 0505 0505 0505")), "{html}");
     assert!(html.contains(&say(text::NOT_UNIQUE_TITLE)), "{html}");
     assert!(run.page.submit(&found_form(0), &[]));
     assert_eq!(run.chat.calls().len(), 3, "choosing stores nothing");
@@ -189,14 +193,14 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
         html.contains("<h3 class=\"who-name\"><bdi>ana</bdi></h3>"),
         "{html}"
     );
-    assert!(html.contains(">Add \u{2068}ana\u{2069}</button>"), "{html}");
+    assert!(html.contains(">Add this contact</button>"), "{html}");
     assert!(run.press(ShellControl::AddConfirm));
     let calls = run.chat.calls();
     assert_eq!(calls[3], ChatCall::AddFound(key(5)));
     assert!(matches!(calls[4], ChatCall::Contacts(None, _)), "{calls:?}");
     let html = run.html();
     assert!(
-        html.contains("Your safety number with <bdi>Ana</bdi>"),
+        html.contains("Your safety number with this person"),
         "{html}"
     );
     for group in number().groups() {
@@ -206,10 +210,7 @@ fn the_username_way_searches_shows_who_it_is_and_adds_only_on_add() {
         );
     }
     assert!(html.contains(&warn_chip("Not verified")), "{html}");
-    assert!(
-        html.contains(">Type \u{2068}Ana\u{2069}’s number</button>"),
-        "{html}"
-    );
+    assert!(html.contains(">Compare number</button>"), "{html}");
     assert!(
         run.page
             .shows_id(ShellControl::SendMessage.form().unwrap_or_default()),
@@ -236,12 +237,11 @@ fn the_search_field_takes_a_full_username_as_typed_and_adds_its_holder_as_any_re
     );
     let html = run.html();
     assert!(
-        html.contains("1 person named “<bdi>ana#K7Q2-M9XD-3F6T-HW48</bdi>” in the Public network."),
+        html.contains("1 account found with this username in the Public network."),
         "{html}"
     );
-    // The username alone is what anyone can take, not the full username.
     assert!(
-        html.contains("Anyone can call themselves <bdi>ana</bdi>."),
+        html.contains("Anyone can use this name. Ask the person, on a call you trust,"),
         "{html}"
     );
     assert!(run.page.submit(&found_form(0), &[]));
@@ -347,10 +347,7 @@ fn the_card_way_reads_the_card_shows_its_account_and_adds_only_on_add() {
     );
     let html = run.html();
     assert!(html.contains(&say(text::CARD_FOR)), "{html}");
-    assert!(
-        html.contains(&text_strings::fingerprint(&"07".repeat(32))),
-        "{html}"
-    );
+    assert!(html.contains(&number_line("0707 0707 0707 0707")), "{html}");
     assert!(html.contains(">Add this contact</button>"), "{html}");
     let before = run.chat.calls().len();
     assert!(run.press(ShellControl::AddConfirm));
@@ -549,7 +546,7 @@ fn a_running_call_shows_busy_buttons() {
     };
     let html = Run::at(flow(Way::Username, phase)).html();
     assert!(
-        html.contains("disabled=true>Add \u{2068}ana\u{2069}</button>"),
+        html.contains("disabled=true>Add this contact</button>"),
         "{html}"
     );
 }
@@ -653,7 +650,7 @@ fn the_number_typed_on_the_added_card_is_compared_by_the_library() {
     assert!(run.press(ShellControl::Compare));
     let html = run.html();
     assert!(
-        html.contains("Check that this is really <bdi>Ana</bdi>"),
+        html.contains("Compare the number with this person"),
         "{html}"
     );
     assert!(send(&mut run, FieldForm::Number, " 00000 11111 "));
@@ -666,7 +663,7 @@ fn the_number_typed_on_the_added_card_is_compared_by_the_library() {
         html.contains("<span class=\"chip ok\">Verified</span>"),
         "{html}"
     );
-    assert!(html.contains("You verified <bdi>Ana</bdi>."), "{html}");
+    assert!(html.contains("You verified this person."), "{html}");
 }
 
 #[test]
@@ -686,14 +683,14 @@ fn a_comparison_the_library_did_not_record_shows_no_verified() {
 }
 
 #[test]
-fn a_number_that_does_not_match_says_so_with_the_name_isolated() {
+fn a_number_that_does_not_match_says_so() {
     let phase = AddPhase::Added {
         added: added(5, "Ana"),
         check: Check::Refused(crate::port::chat::NumberFault::Mismatch),
     };
     let html = Run::at(flow(Way::Username, phase)).html();
     assert!(
-        html.contains("That is not the number for you and <bdi>Ana</bdi>."),
+        html.contains("That is not the number for you and this person."),
         "{html}"
     );
     assert!(html.contains("class=\"field error\""), "{html}");
@@ -724,7 +721,7 @@ fn every_account_the_flow_shows_has_the_colour_of_that_account() {
     };
     let html = Run::at(flow(Way::Username, chosen)).html();
     assert!(
-        html.contains("<div class=\"who-head\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#0c7d87;\">A</span>"),
+        html.contains("<div class=\"who-box\" id=\"dialog-who\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#0c7d87;\">A</span>"),
         "{html}"
     );
     // A card names an account and no name: its colour, under `#`.
@@ -734,7 +731,7 @@ fn every_account_the_flow_shows_has_the_colour_of_that_account() {
     };
     let html = Run::at(flow(Way::Card, card)).html();
     assert!(
-        html.contains("<div class=\"who-head\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#7d3851;\">#</span>"),
+        html.contains("<div class=\"who-box\" id=\"dialog-who\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#7d3851;\">#</span>"),
         "{html}"
     );
     let done = AddPhase::Added {
@@ -743,7 +740,7 @@ fn every_account_the_flow_shows_has_the_colour_of_that_account() {
     };
     let html = Run::at(flow(Way::Username, done)).html();
     assert!(
-        html.contains("<div class=\"who-head\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#0c7d87;\">A</span>"),
+        html.contains("<div class=\"who-box\" id=\"dialog-who\"><span class=\"avatar avatar-40\" aria-hidden=\"true\" style=\"background-color:#0c7d87;\">A</span>"),
         "{html}"
     );
 }

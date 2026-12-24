@@ -24,6 +24,7 @@ history-erase-title = ¿Eliminar el historial de este chat?
 history-erase-body = Se borran todos los mensajes de este chat solo de este dispositivo. No se puede deshacer.
 history-erase-note = La otra persona conserva su propia copia y no recibe ningún aviso. Sigue en tus contactos.
 history-erase-confirm = Eliminar historial
+history-erase-deleting = Eliminando el historial…
 history-erase-failed-title = No se ha eliminado el historial
 history-erase-failed-text = No se ha borrado nada. Inténtalo de nuevo.
 history-erase-damaged-text = Este dispositivo no puede leer el historial de este chat, así que no se ha borrado nada.

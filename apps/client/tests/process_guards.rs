@@ -56,13 +56,17 @@ fn secure_process_disables_core_dumps() {
         eprintln!("note: /proc checks need Linux; run this test through ./dev");
         return;
     }
+    // Soft and hard limit 1, at which the kernel starts no dump program. A hard
+    // limit that is already 0 cannot be raised and stays 0.
     let before = own_core_limits();
-    if before.1 == "0" {
-        eprintln!("note: hard RLIMIT_CORE is already 0 here; limit control skipped");
+    let limit = if before.1 == "0" { "0" } else { "1" };
+    let expected = (limit.to_owned(), limit.to_owned());
+    if before == expected {
+        eprintln!("note: RLIMIT_CORE is already {limit} here; limit control skipped");
     }
     let hardening = secure_start().expect("start-up guards must pass without a key log");
     assert_eq!(hardening, Hardening::CoreDumpsDisabled);
-    assert_eq!(own_core_limits(), ("0".to_owned(), "0".to_owned()));
+    assert_eq!(own_core_limits(), expected);
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! and what the backend gave. Each payload must come out as text.
 
 use super::{NODE, NUMBER, Run, entry, names, node_fault, node_reached, node_step, opened};
-use crate::model::first_run::{Ready, ReadyPhase, Session, Stage};
+use crate::model::first_run::{Ready, ReadyFor, ReadyPhase, Session, Stage};
 use crate::port::doubles::{Script, account_number, node_address};
 use crate::port::first_run::{Findability, NamesFault, NodeRefusal, PublishFault, Tier};
 use crate::screens::first_run::handlers::Control;
@@ -74,6 +74,7 @@ fn the_node_of_the_last_screen_is_shown_as_text() {
                 node: node_address(text),
                 tier: Tier::SystemLogin,
                 account_number: account_number(NUMBER),
+                account: ReadyFor::NewAccount,
                 phase: ReadyPhase::Shown,
             }),
             opened(Tier::SystemLogin),
@@ -91,6 +92,7 @@ fn the_account_number_is_shown_as_text() {
                 node: node_address(NODE),
                 tier: Tier::SystemLogin,
                 account_number: account_number(text),
+                account: ReadyFor::NewAccount,
                 phase: ReadyPhase::Shown,
             }),
             opened(Tier::SystemLogin),

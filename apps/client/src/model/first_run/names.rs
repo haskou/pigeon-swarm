@@ -5,7 +5,7 @@
 //! the chosen state. A fault of either brings the form back with what the
 //! person typed. The account stays open: the last screen hands it to the app.
 
-use super::{Effect, Next, Ready, ReadyPhase, Refusal, Session, Stage, Step};
+use super::{Effect, Next, Ready, ReadyFor, ReadyPhase, Refusal, Session, Stage, Step};
 use crate::port::first_run::{DisplayName, Findability, NamesFault, Tier, UsernameText};
 use crate::port::username::TypedName;
 
@@ -194,10 +194,11 @@ fn failed(
     Next::to(Stage::Names(names), session)
 }
 
-/// To the last screen. It shows the node and the account number of the
-/// session; a session without them cannot be reached through the flow, and no
-/// value is made up for one. The session keeps the username `typed`, also one
-/// that nobody can find: the page that publishes it offers it.
+/// To the last screen of a new account. It shows the node and the account
+/// number of the session; a session without them cannot be reached through the
+/// flow, and no value is made up for one. The session keeps the username
+/// `typed`, also one that nobody can find: the page that publishes it offers
+/// it.
 fn ready(session: &Session, typed: &UsernameText) -> Step {
     let (Some(node), Some(account_number)) = (session.node(), session.account_number()) else {
         return Err(Refusal::Unexpected);
@@ -206,6 +207,7 @@ fn ready(session: &Session, typed: &UsernameText) -> Step {
         node: node.clone(),
         tier: session.tier().unwrap_or(Tier::Unrecognised),
         account_number: account_number.clone(),
+        account: ReadyFor::NewAccount,
         phase: ReadyPhase::Shown,
     };
     let session = session.with_typed_username(TypedName::new(typed.text().to_owned()));

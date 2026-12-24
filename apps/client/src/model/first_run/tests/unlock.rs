@@ -4,8 +4,8 @@
 use super::routing::{unlock_events, unlock_states};
 use super::{NODE, NUMBER, flow, flow_with, moved, node_form, refused, take_node};
 use crate::model::first_run::{
-    Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Outcome, Problem, Refusal, SeedHistory,
-    Session, Stage, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
+    Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Outcome, PasswordDoubt, Problem, Refusal,
+    SeedHistory, Session, Stage, Unlock, UnlockEvent, UnlockState, Welcome, WelcomeEvent, strings,
 };
 use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
@@ -163,6 +163,7 @@ fn a_good_password_on_an_account_with_no_node_anywhere_asks_for_one_in_an_empty_
 pub(super) fn after_a_lock(draft_dropped: bool) -> FirstRun {
     let mut flow = FirstRun::after_lock(LockNote {
         draft_dropped,
+        password: PasswordDoubt::MayHaveChanged,
         ..LockNote::default()
     });
     assert_eq!(
@@ -181,6 +182,7 @@ fn the_gate_after_a_lock_keeps_the_note_until_the_account_opens() {
         assert_eq!(state_of(&flow), UnlockState::Form { problem: None });
         let note = Some(LockNote {
             draft_dropped,
+            password: PasswordDoubt::MayHaveChanged,
             ..LockNote::default()
         });
         assert_eq!(flow.session().lock_note(), note);
@@ -373,7 +375,7 @@ fn the_leftover_of_an_unfinished_setup_sends_the_person_back_to_the_welcome() {
     assert_eq!(flow.stage(), &Stage::Welcome(Welcome::Interrupted));
     assert_eq!(
         flow.session(),
-        &Session::new().seed_history_set(SeedHistory::Interrupted)
+        &Session::new().seed_history_set(SeedHistory::LeftAtUnlock)
     );
 }
 

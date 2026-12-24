@@ -33,12 +33,14 @@ mod language;
 pub(crate) mod leftovers;
 pub mod names;
 pub mod notices;
+pub mod password;
 pub mod pieces;
 #[cfg(test)]
 pub(crate) mod probe;
 pub mod profile;
 pub mod removed;
 pub mod requests;
+pub mod security;
 pub mod shell;
 pub mod shown;
 pub mod spoken;
@@ -50,7 +52,7 @@ mod check;
 #[cfg(test)]
 mod tests;
 
-pub use arguments::{Arguments, Named, NoArgs, Places, Plain, Slot};
+pub use arguments::{Arguments, Groups, Named, NoArgs, Places, Plain, Slot};
 pub use catalogue::{Catalogue, StartError};
 pub use key::{Key, KeyInfo};
 pub use language::Language;
@@ -70,6 +72,8 @@ pub fn all_keys() -> impl Iterator<Item = &'static KeyInfo> {
         .chain(notices::GROUPS)
         .chain(removed::GROUPS)
         .chain(requests::GROUPS)
+        .chain(security::GROUPS)
+        .chain(password::GROUPS)
         .flat_map(|group| group.iter())
 }
 
@@ -161,20 +165,31 @@ impl Texts {
         attribute::attr_sentence(&self.sentence(key, args, names))
     }
 
+    /// A message with the place of a list of numbers, such as the groups of a
+    /// seed: "3, 7, 12" in every language. It takes numbers and no text.
+    #[must_use]
+    pub fn listing(&self, key: Key<Groups>, numbers: &[u8]) -> Message {
+        let numbers: Vec<String> = numbers.iter().map(u8::to_string).collect();
+        let list = [UserText::new(numbers.join(", "))];
+        joined(&self.sentence(key, &Groups, &list))
+    }
+
     /// A message with one place, filled with the words of another message of
     /// the client, such as the name of a part that is not built. The filler is
     /// a key, never a text, so a name of another person cannot go there.
     #[must_use]
     pub fn filled(&self, key: Key<Named>, filler: Key<NoArgs>) -> Message {
         let own = [UserText::from(self.plain(filler))];
-        let joined: String = self
-            .sentence(key, &Named, &own)
-            .iter()
-            .map(|part| match part {
-                Part::Words(text) => text.as_str(),
-                Part::Name(text) => text.as_str(),
-            })
-            .collect();
-        Message::new(joined)
+        joined(&self.sentence(key, &Named, &own))
     }
+}
+
+/// The parts of a sentence whose places hold no text from another person, as
+/// one message.
+fn joined(parts: &[Part]) -> Message {
+    let text = parts.iter().map(|part| match part {
+        Part::Words(text) => text.as_str(),
+        Part::Name(text) => text.as_str(),
+    });
+    Message::new(text.collect())
 }

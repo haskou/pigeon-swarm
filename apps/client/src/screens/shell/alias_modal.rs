@@ -4,10 +4,10 @@
 //!
 //! - Nothing is saved before "Save"; "Cancel", the backdrop and the cross
 //!   close the dialog, and the field has the focus.
-//! - The field starts with the name the contact is shown by now, when it has
-//!   one. The title and the help name the contact by the name it chose, never
-//!   by the alias; the help says that the contact keeps that name.
-//! - The names are untrusted: each is isolated where the messages put it.
+//! - The field starts with the name the contact was shown by when the dialog
+//!   opened, when it has one.
+//! - The name is untrusted: it stands in a box of its own, with the account
+//!   number, and in no title, button or sentence.
 //! - A refused save stays on the dialog with its reason, in the help of the
 //!   field when the text is what is wrong and in a note when the alias could
 //!   not be stored, and the same button tries again.
@@ -15,7 +15,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, ShellControl};
-use super::parts::LockWhile;
+use super::parts::{ContactWho, LockWhile, WHO_ID};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
@@ -23,38 +23,33 @@ use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::texts::texts;
-use crate::model::shell::Alias;
 use crate::model::shell::strings::alias::{AliasPlaced, alias_fault};
-use crate::port::chat::{AliasFault, ContactLine};
+use crate::model::shell::{Alias, Subject};
+use crate::port::chat::{AliasFault, ContactLine, Trust};
 use crate::screens::first_run::NoticeBox;
+use crate::text::UserText;
 use crate::text::shell::alias as key;
-use crate::text::{Named, UserText};
 
 /// The dialog of the alias in its state `alias`. `rows` are the contacts of
-/// the list: the dialog names the one it asks about, and a contact the list no
-/// longer holds has no dialog.
+/// the list: a contact the list no longer holds has no dialog.
 #[component]
 pub fn AliasModal(alias: Alias, rows: Vec<ContactLine>) -> Element {
     let (with, fault, busy) = match alias {
         Alias::Asking { with, fault } => (with, fault, false),
         Alias::Saving { with, .. } => (with, None, true),
     };
-    let Some(row) = rows.into_iter().find(|row| row.account == with) else {
+    let Some(row) = rows.into_iter().find(|row| row.account == with.account) else {
         return rsx! {};
     };
-    let name = UserText::new(row.name.text().to_owned());
-    let start = row.name.is_named().then_some(name);
-    let chose = UserText::new(row.chosen.as_ref().unwrap_or(&row.name).text().to_owned());
     rsx! {
-        Ask { chose, start, fault, busy }
+        Ask { with, trust: row.trust, fault, busy }
     }
 }
 
-/// "Alias for {name}"; `chose` is the name the contact chose, which the title
-/// and the help name, `start` is what the field holds when the dialog opens,
-/// and `fault` says why the last save failed.
+/// "Set alias", for the contact `with`; `trust` is the trust in its keys now, and
+/// `fault` says why the last save failed.
 #[component]
-fn Ask(chose: UserText, start: Option<UserText>, fault: Option<AliasFault>, busy: bool) -> Element {
+fn Ask(with: Subject, trust: Trust, fault: Option<AliasFault>, busy: bool) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let cancel = ShellControl::AliasCancel.form().unwrap_or_default();
@@ -63,10 +58,11 @@ fn Ask(chose: UserText, start: Option<UserText>, fault: Option<AliasFault>, busy
         Some(AliasPlaced::Note(notice)) => (None, Some(notice)),
         None => (None, None),
     };
-    let help = wrong.map_or_else(
-        || words.attribute(key::HELP, &Named, &[chose.clone()]),
-        |help| words.plain(help),
-    );
+    let help = words.plain(wrong.unwrap_or(key::HELP));
+    let start = with
+        .name
+        .is_named()
+        .then(|| UserText::new(with.name.text().to_owned()));
     let state = if wrong.is_some() {
         FieldState::Error
     } else {
@@ -74,11 +70,12 @@ fn Ask(chose: UserText, start: Option<UserText>, fault: Option<AliasFault>, busy
     };
     rsx! {
         Dialog {
-            title: words.attribute(key::TITLE, &Named, &[chose]),
+            title: words.plain(key::SET),
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel,
             on_escape: move |()| desk.press(ShellControl::AliasCancel),
             step: u8::from(busy),
+            about: WHO_ID,
             actions: rsx! {
                 LockWhile { waiting: busy }
                 ActionButton {
@@ -93,6 +90,7 @@ fn Ask(chose: UserText, start: Option<UserText>, fault: Option<AliasFault>, busy
                     busy,
                 }
             },
+            ContactWho { subject: with, trust }
             form {
                 id: FieldForm::Alias.form(),
                 class: "add-form",

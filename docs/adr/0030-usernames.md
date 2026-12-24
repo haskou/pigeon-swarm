@@ -54,7 +54,8 @@ credential: contacts stay pinned by `AccountId` and the safety number stays the 
   configuration of the node (`--reserved-handle-name`) and of the client (`UsernameConfig`); both default to the same seven
   names, `pigeon`, `admin`, `administrator`, `support`, `system`, `security` and `root`, which live once in
   `pigeon_proto::directory::handle_limits`. A list with a name that is not canonical, or one listed twice, is refused at
-  start-up.
+  start-up. The list refuses entries. A withdrawal under a reserved name passes this check, because it only takes a name
+  back; the node then takes it only over an entry it holds (2.1).
 - **The record** is the `HandleEntry` of the design: kind (entry or withdrawal, and for which of the two indexes: one byte
   with four values, `0x03` to `0x06`), name, account id, both identity public keys, network id, version and
   `published_at`, with the XEdDSA and the ML-DSA-87 signature over the same bytes. Its size cap is the exact maximum of its encoding, 7 646 bytes, derived in code.
@@ -86,14 +87,16 @@ credential: contacts stay pinned by `AccountId` and the safety number stays the 
 A published record passes these checks in order and stops at the first failure; nothing is stored before the last.
 
 1. The checks of the record that need no store and no signature: size cap, decode and canonical form, exact lengths, field
-   rules (the name is canonical and not reserved, the network is this one, `published_at` is no later than the clock plus
-   the skew and no older than 90 days), the canonical key, the post-quantum key hash, the account id recomputed from the
+   rules (the name is canonical and, for an entry, not reserved, the network is this one, `published_at` is no later than
+   the clock plus the skew and no older than 90 days), the canonical key, the post-quantum key hash, the account id recomputed from the
    carried keys, and the storage key, computed from the index kind that the record names (`PendingHandleEntry::check`).
-2. The checks against what the node holds, still with no signature: a record byte-equal to the held one is `AlreadyHeld`;
-   a version at or below the held one, or a `published_at` below the held one, is `Stale` with the held version (a replay
+2. The checks against what the node holds, still with no signature: a record byte-equal to the held one is `AlreadyHeld`.
+   Under a name that is reserved now, the only record that goes on is a withdrawal over an entry that the account holds
+   under that key; a withdrawal where the account holds nothing, or holds a withdrawal already, is refused at the name
+   step. Then: a version at or below the held one, or a `published_at` below the held one, is `Stale` with the held version (a replay
    with other bytes at an equal version is `Stale` too); a held `published_at` later than the node's clock plus its skew
    refuses no lower time, since the node would refuse that record at the time step now (`HandleEntryRules::usable_published_at`); a record under a key where the account holds nothing must be on a
-   network the node serves, the node must take new identities, and the key, the account, the share and the identity limit
+   network the node serves, the node must take new identities or the account must already hold a place (2.3), and the key, the account, the share and the identity limit
    must have room (`KeyFull`, `AccountCapReached`, `ShareFull`, `IdentityLimitReached`; 2.2, 2.3, 2.4).
 3. Both signatures, XEdDSA then ML-DSA-87, behind the node's one verification gate. Only the `VerifiedHandleEntry` that
    they give reaches the store; the store has no other way in.
@@ -124,6 +127,13 @@ stored record costs one XEdDSA and one ML-DSA-87 check.
 - **Expiry:** a record is live while `published_at` is at or after the clock minus 90 days. Counts and reads see live rows
   only, so an expired record frees its slot at once. A put deletes at most 64 expired rows, oldest first; a node that is
   about to answer `IdentityLimitReached` or `ShareFull` deletes such rows, a batch at a time, and decides again.
+- **A name reserved after it was published.** The node goes on serving the entry until it expires, 90 days after its
+  `published_at`, and takes no renewal of it. That time was at most the clock skew ahead of the node's clock when the
+  entry was taken; if the node's clock was wrong then, the end moves by the same error. The node does not hide the entry:
+  a client reads "no entry served" as "the withdrawal is settled", so a hidden entry could come back when the list
+  changes. The account can withdraw the name at any time. The withdrawal takes the row of the entry and stays until 90
+  days after its own `published_at`, so the old entry cannot be replayed if the name leaves the list, except an entry dated ahead by a wrong clock, which can outlive the withdrawal (threat model section 2.12, "Pre-dated replay of a handle entry"); it cannot be
+  renewed, so the records under a reserved name only become fewer. A client drops entries under the names of its own list.
 - **One write function.** Every change of the table is a `HandleChange` given to one function, which takes a
   `VerifiedHandleEntry` for a put; the one guard of the write path decides the same rules again inside the write
   transaction, so a count that another writer moved cannot be overrun. `apply` and `HandleChange` are `pub(super)` in
@@ -137,10 +147,19 @@ stored record costs one XEdDSA and one ML-DSA-87 check.
 ### 2.3 Identities
 
 An account that holds a handle record counts against `max_identities` and the quota of the node like an account that
-published an `IdentityDoc`: a node at its limit answers `IdentityLimitReached` to a record of a new account; a node that takes no new identity or
-not this network answers `Refused(NotAdmitted)`; both before any signature. The place is taken when the first record is stored and is
-freed when the last record is deleted, if the account has no `IdentityDoc`; the first `IdentityDoc` of an account that
-holds records takes no second place. Removing an account deletes its handle records in the same transaction.
+published an `IdentityDoc`: a node at its limit answers `IdentityLimitReached` to a record of a new account; a node that
+does not serve the network answers `Refused(NotAdmitted)` to a new key of every account, and a node that takes no new
+identities answers it to an account that holds no place; all before any signature. An account that holds a place, by its
+first `IdentityDoc` or by a handle record, is not new: it can publish under a new key on a node that takes no new
+identities, in the networks of `--served-network`, within the same limits. A node with no served network takes no record
+under a new key. An account whose document came another way than from a client holds no place, so a closed node treats it
+as new. Whoever knows the account id can learn that the account holds a place on this node; for such an account the
+answers on room (the key, the account bound, the share) are those of an open node.
+
+The place is taken when the first record is stored and is freed when the last record is deleted, if the account has no
+`IdentityDoc`; expired records are deleted by later writes, so an account without an `IdentityDoc` whose records all
+expired can lose its place at any time, and a closed node then treats it as new. A record that such an account stores
+before that keeps the place. The first `IdentityDoc` of an account that holds records takes no second place. Removing an account deletes its handle records in the same transaction.
 
 ### 2.4 The wire
 
@@ -278,8 +297,8 @@ decoder refuses any other shape.
   share of `--max-total-bytes` and a place of `--max-identities`. A stored record costs one XEdDSA and one ML-DSA-87 check,
   the most expensive work a node does; every refusal at step 1 or 2 of 2.1 costs none, and a refusal at step 3 costs at most the two
   checks, XEdDSA first. A full key or share is never made room for by
-  eviction: a record frees its slot only by expiring, or when the node's owner removes the account (2.3), and a withdrawal holds its slot
-  like an entry until then. Expired rows
+  eviction: a record frees its slot only by expiring, or when the node's owner removes the account (2.3) (the store has the
+  call; no command of the node uses it yet), and a withdrawal holds its slot like an entry until then. Expired rows
   count against the share until they are purged.
 - **A client** must keep what it signs before it sends it and send the same bytes again, because both signatures are randomized and
   a version is never signed twice for one key. It alone enforces the rename limit, since no node sees the old and the new name together, and a

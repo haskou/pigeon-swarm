@@ -330,8 +330,11 @@ pub struct ContactLine {
     pub account: AccountKey,
     /// The name to show.
     pub name: ContactName,
-    /// The account id in hex.
+    /// The account id in hex: what the details show of a contact with no name.
     pub hex: AccountHex,
+    /// The account number: what stands beside the name wherever the person
+    /// decides about the contact.
+    pub number: AccountNumber,
     /// The trust in the keys.
     pub trust: Trust,
     /// How it came to be held.
@@ -786,8 +789,8 @@ pub struct Found {
     pub account: AccountKey,
     /// The username it published. Untrusted: names are not unique.
     pub username: ContactName,
-    /// The account id in hex: what tells two people of one name apart.
-    pub hex: AccountHex,
+    /// The account number: what tells two people of one name apart.
+    pub number: AccountNumber,
 }
 
 /// The account a pasted contact card names, read by the account library and
@@ -796,8 +799,8 @@ pub struct Found {
 pub struct CardFound {
     /// The account the card names.
     pub account: AccountKey,
-    /// The account id in hex.
-    pub hex: AccountHex,
+    /// Its account number.
+    pub number: AccountNumber,
 }
 
 /// A contact that was added: the row it has now, the username it was found

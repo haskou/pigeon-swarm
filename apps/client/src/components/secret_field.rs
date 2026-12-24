@@ -77,6 +77,7 @@ impl SecretShape {
 ///   no Show control.
 /// - `notes`: the id of an element of the screen that says more about the
 ///   field, read after the help.
+/// - `autofocus`: the field takes the focus when it appears. Only for a field that is new and empty.
 #[component]
 pub fn SecretField(
     name: &'static str,
@@ -89,6 +90,7 @@ pub fn SecretField(
     #[props(default)] help: Option<Message>,
     #[props(default)] state: FieldState,
     #[props(default)] notes: Option<&'static str>,
+    #[props(default)] autofocus: bool,
 ) -> Element {
     let help_id = format!("help-{name}");
     let described_by = match (&help, notes) {
@@ -117,6 +119,7 @@ pub fn SecretField(
                     minlength: shape.shortest(),
                     pattern: shape.pattern(),
                     disabled: state.is_disabled(),
+                    autofocus: autofocus,
                     autocomplete: "off",
                     "autocapitalize": "none",
                     autocorrect: "off",

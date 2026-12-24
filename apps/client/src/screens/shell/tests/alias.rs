@@ -6,7 +6,7 @@
 use super::details::details;
 use super::{Run, held, open_with, say};
 use crate::model::shell::strings::alias::{AliasPlaced, alias_fault, remove_fault};
-use crate::model::shell::{Alias, Check, Details, Main, Number, Op, Shell, Unalias};
+use crate::model::shell::{Alias, Check, Details, Main, Number, Op, Shell, Subject, Unalias};
 use crate::port::chat::{AliasFault, ContactLine, ContactName, ContactPage, LocalNameText, Trust};
 use crate::port::doubles::chat::{ChatCall, ChatScript, account_number, contact, key, me};
 use crate::port::first_run::Tier;
@@ -25,21 +25,30 @@ const FAULTS: [AliasFault; 7] = [
     AliasFault::Unclassified,
 ];
 
+/// The name of Ada in the box that says who the dialog is about.
+const ADA_IN_THE_BOX: &str = "<p class=\"who-name two-lines\"><bdi>Ada</bdi></p>";
+
+/// The name Ada chose, under an alias.
+const ADA_WITHOUT_THE_ALIAS: &str = "<p class=\"labelled-name\"><span class=\"labelled-name-label\">Name without your alias</span> <bdi>Ada</bdi></p>";
+
 /// The details of Ada, not verified.
-fn on_ada() -> Shell {
+pub(super) fn on_ada() -> Shell {
     details(Trust::NotVerified, Number::Hidden, Check::Idle)
 }
 
 /// The states of the dialog, by name.
 pub(super) fn states() -> Vec<(String, Shell)> {
-    let with = key(1);
-    let asking = |fault| Alias::Asking { with, fault };
+    let with = Subject::of(&contact(1, "Ada"));
+    let asking = |fault| Alias::Asking {
+        with: with.clone(),
+        fault,
+    };
     let mut dialogs = vec![
         ("alias asking".to_owned(), asking(None)),
         (
             "alias saving".to_owned(),
             Alias::Saving {
-                with,
+                with: with.clone(),
                 op: Op::new(0),
             },
         ),
@@ -110,18 +119,17 @@ fn the_alias_row_is_a_control_and_no_marker() {
 }
 
 #[test]
-fn alias_opens_the_dialog_that_names_the_contact_and_saves_nothing() {
+fn alias_opens_the_dialog_with_the_contact_in_its_box_and_saves_nothing() {
     let mut run = Run::at(on_ada());
     assert!(!run.html().contains("role=\"dialog\""));
     assert!(run.press(ShellControl::SetAlias));
     let html = run.html();
     assert!(html.contains("role=\"dialog\""), "{html}");
-    assert!(html.contains("Alias for \u{2068}Ada\u{2069}"), "{html}");
+    assert!(html.contains(">Set alias</h2>"), "{html}");
+    assert!(html.contains(ADA_IN_THE_BOX), "{html}");
     assert!(html.contains(&say(text::FIELD)), "{html}");
     assert!(
-        html.contains(&escaped(
-            "Only you see this. \u{2068}Ada\u{2069}’s own name stays the same for everyone else."
-        )),
+        html.contains("Only you see this. It changes nothing for anyone else."),
         "{html}"
     );
     assert!(html.contains(&say(text::CANCEL)), "{html}");
@@ -229,10 +237,7 @@ fn save_aliases_that_contact_with_the_alias_without_its_spaces_and_shows_it() {
         html.contains("<h2 class=\"details-name\"><bdi>Mum</bdi></h2>"),
         "{html}"
     );
-    assert!(
-        html.contains("<p class=\"details-done\">Their own name: <bdi>Ada</bdi></p>"),
-        "{html}"
-    );
+    assert!(html.contains(ADA_WITHOUT_THE_ALIAS), "{html}");
 }
 
 #[test]
@@ -242,7 +247,7 @@ fn a_contact_with_no_name_of_the_user_shows_no_second_name() {
         html.contains("<h2 class=\"details-name\"><bdi>Ada</bdi></h2>"),
         "{html}"
     );
-    assert!(!html.contains("details-done"), "{html}");
+    assert!(!html.contains("labelled-name"), "{html}");
 }
 
 #[test]
@@ -291,7 +296,7 @@ fn a_failed_save_stays_on_the_dialog_with_its_own_reason_and_both_buttons() {
         assert_eq!(
             run.model().alias,
             Some(Alias::Asking {
-                with: key(1),
+                with: Subject::of(&contact(1, "Ada")),
                 fault: Some(fault)
             })
         );
@@ -319,11 +324,11 @@ fn the_reasons_say_different_things() {
 fn while_it_saves_the_button_is_off_and_the_contact_is_still_named() {
     let mut shell = on_ada();
     shell.alias = Some(Alias::Saving {
-        with: key(1),
+        with: Subject::of(&contact(1, "Ada")),
         op: Op::new(0),
     });
     let html = Run::at(shell).html();
-    assert!(html.contains("Alias for \u{2068}Ada\u{2069}"), "{html}");
+    assert!(html.contains(ADA_IN_THE_BOX), "{html}");
     assert!(
         button_of(&html, FieldForm::Alias.form()).contains("disabled"),
         "{html}"
@@ -334,7 +339,7 @@ fn while_it_saves_the_button_is_off_and_the_contact_is_still_named() {
 fn a_question_about_a_contact_the_list_does_not_hold_draws_no_dialog() {
     let mut shell = on_ada();
     shell.alias = Some(Alias::Asking {
-        with: key(9),
+        with: Subject::of(&contact(9, "Zoe")),
         fault: None,
     });
     let html = Run::at(shell).html();
@@ -352,28 +357,27 @@ fn drawn(row: ContactLine, alias: Option<Alias>) -> String {
 
 #[test]
 fn the_name_the_user_gave_shows_a_payload_as_text_in_the_details_and_the_dialog() {
-    for alias in [
+    type Open = fn(Subject) -> Alias;
+    let states: [Option<Open>; 4] = [
         None,
-        Some(Alias::Asking {
-            with: key(1),
-            fault: None,
-        }),
-        Some(Alias::Asking {
-            with: key(1),
+        Some(|with| Alias::Asking { with, fault: None }),
+        Some(|with| Alias::Asking {
+            with,
             fault: Some(AliasFault::Store),
         }),
-        Some(Alias::Saving {
-            with: key(1),
+        Some(|with| Alias::Saving {
+            with,
             op: Op::new(0),
         }),
-    ] {
+    ];
+    for alias in states {
         assert_name_shows_text(|payload| {
             let row = ContactLine {
                 name: ContactName::chosen(payload.to_owned()),
                 chosen: Some(ContactName::chosen("Ada".to_owned())),
                 ..contact(1, "x")
             };
-            drawn(row, alias.clone())
+            drawn(row.clone(), alias.map(|alias| alias(Subject::of(&row))))
         });
     }
 }
@@ -390,28 +394,24 @@ fn the_name_the_contact_chose_shows_a_payload_as_text_beside_the_name_of_the_use
 }
 
 #[test]
-fn the_title_and_the_help_name_the_contact_by_the_name_it_chose_never_by_the_alias() {
+fn the_box_of_the_dialog_shows_the_name_the_contact_is_shown_by() {
     let row = ContactLine {
-        name: ContactName::chosen("Mum".to_owned()),
         chosen: Some(ContactName::chosen("Ada".to_owned())),
-        ..contact(1, "x")
+        ..contact(1, "Mum")
     };
-    let html = drawn(
-        row,
-        Some(Alias::Asking {
-            with: key(1),
-            fault: None,
-        }),
-    );
-    assert!(html.contains("Alias for \u{2068}Ada\u{2069}"), "{html}");
-    assert!(!html.contains("Alias for \u{2068}Mum"), "{html}");
+    let asking = Alias::Asking {
+        with: Subject::of(&row),
+        fault: None,
+    };
+    let html = drawn(row, Some(asking));
+    let dialog = &html[html.find("role=\"dialog\"").expect("a dialog")..];
     assert!(
-        html.contains(&escaped(
-            "Only you see this. \u{2068}Ada\u{2069}’s own name stays the same for everyone else."
-        )),
-        "{html}"
+        dialog.contains(
+            "<p class=\"who-label\">Shown as</p><p class=\"who-name two-lines\"><bdi>Mum</bdi></p>"
+        ),
+        "{dialog}"
     );
-    assert!(!html.contains("Mum’s own name"), "{html}");
+    assert!(!dialog.contains("<bdi>Ada</bdi>"), "{dialog}");
 }
 
 /// The details of Ada under the name "Mum", with the name Ada chose beside it.
@@ -427,14 +427,17 @@ fn named_ada() -> Shell {
 }
 
 #[test]
-fn remove_name_is_a_row_only_while_a_name_of_the_user_is_set_and_names_what_it_shows_again() {
+fn remove_name_is_a_row_only_while_a_name_of_the_user_is_set_and_holds_no_name() {
     let html = Run::at(named_ada()).html();
     assert!(
         html.contains("<button type=\"submit\" class=\"details-row\" form=\"shell-remove-alias\">"),
         "{html}"
     );
     assert!(html.contains(&say(text::REMOVE)), "{html}");
-    assert!(html.contains("Shows <bdi>Ada</bdi> again"), "{html}");
+    assert!(
+        html.contains("Shows the contact without your alias"),
+        "{html}"
+    );
     let plain = Run::at(on_ada()).html();
     assert!(!plain.contains("shell-remove-alias"), "{plain}");
     assert!(!plain.contains(&say(text::REMOVE)), "{plain}");
@@ -463,7 +466,7 @@ fn remove_name_acts_at_once_and_the_name_the_contact_chose_shows_again() {
         html.contains("<h2 class=\"details-name\"><bdi>Ada</bdi></h2>"),
         "{html}"
     );
-    assert!(!html.contains("Their own name"), "{html}");
+    assert!(!html.contains("Name without your alias"), "{html}");
     assert!(!html.contains("shell-remove-alias"), "{html}");
 }
 
@@ -487,7 +490,10 @@ fn a_failed_removal_keeps_the_name_and_says_why_in_words_of_its_own() {
             html.contains(&escaped(&say(notice.text))),
             "{fault:?}: {html}"
         );
-        assert!(html.contains("Their own name"), "{fault:?}: {html}");
+        assert!(
+            html.contains("Name without your alias"),
+            "{fault:?}: {html}"
+        );
         assert!(html.contains(&say(text::REMOVE)), "{fault:?}: {html}");
         assert!(matches!(run.model().unalias, Unalias::Refused { .. }));
     }
@@ -503,14 +509,14 @@ fn a_long_name_stays_inside_the_dialog() {
     let html = run.html();
     assert!(
         html.contains(&format!(
-            "class=\"dialog-title\" id=\"dialog-title\">Alias for \u{2068}{long}\u{2069}<"
+            "<p class=\"who-name two-lines\"><bdi>{long}</bdi></p>"
         )),
         "{html}"
     );
     // The name has no space: only this rule breaks it at the edge of its box.
     // What is inside a dialog or the details inherits it.
     let sheet = include_str!("../../../../assets/app.css");
-    for place in [".dialog-title", ".field-help", ".dialog-body", ".details"] {
+    for place in [".dialog-body", ".details"] {
         let rule = rule_body(sheet, place).unwrap_or_default();
         assert!(
             declarations(&rule).contains(&"overflow-wrap: anywhere".to_owned()),

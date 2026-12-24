@@ -131,6 +131,16 @@ pub enum Control {
     FinishingOtherAddress,
     /// The form for another address of the node: "Back".
     FinishingAddressBack,
+    /// Account that was never signed: "Make a new account".
+    FinishingNewAccount,
+    /// Account that was never signed, the question: "Keep it", the close
+    /// button, the backdrop.
+    FinishingKeep,
+    /// Account that was never signed, the question: "Remove it and make a new
+    /// account".
+    FinishingRemove,
+    /// After a removal that left something: "Continue".
+    FinishingContinue,
     /// How people see you: "Done", with the names form.
     NamesDone,
     /// Account ready: "Open Pigeon Swarm".
@@ -165,15 +175,22 @@ pub enum Control {
     RestoreBack,
     /// Restore, account found: "Yes, this is my account".
     RestoreConfirm,
-    /// Restore, no answer from the node: "Try again".
+    /// Restore, no answer from the node, or a restored account that did not
+    /// open: "Try again".
     RestoreTryAgain,
     /// Restore, no account or no answer: "Choose another node".
     RestoreAnotherNode,
+    /// Restore: "Finish the restore", of one that stopped or failed.
+    RestoreFinish,
+    /// Restore: "Type the seed again", after one that left nothing.
+    RestoreTypeAgain,
+    /// Restore: "Back to the start", in a folder that takes no restore.
+    RestoreToStart,
 }
 
 impl Control {
     /// Every control, for a test that walks them.
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 68] = [
         Self::WelcomeCreate,
         Self::WelcomeExisting,
         Self::ExistingBack,
@@ -217,6 +234,10 @@ impl Control {
         Self::FinishingSendAgain,
         Self::FinishingOtherAddress,
         Self::FinishingAddressBack,
+        Self::FinishingNewAccount,
+        Self::FinishingKeep,
+        Self::FinishingRemove,
+        Self::FinishingContinue,
         Self::NamesDone,
         Self::ReadyOpen,
         Self::UnlockSubmit,
@@ -235,6 +256,9 @@ impl Control {
         Self::RestoreConfirm,
         Self::RestoreTryAgain,
         Self::RestoreAnotherNode,
+        Self::RestoreFinish,
+        Self::RestoreTypeAgain,
+        Self::RestoreToStart,
     ];
 
     /// The id of the form whose submit is this control.
@@ -284,6 +308,10 @@ impl Control {
             Self::FinishingSendAgain => "finishing-send-again",
             Self::FinishingOtherAddress => "finishing-other-address",
             Self::FinishingAddressBack => "finishing-address-back",
+            Self::FinishingNewAccount => "finishing-new-account",
+            Self::FinishingKeep => "finishing-keep",
+            Self::FinishingRemove => "finishing-remove",
+            Self::FinishingContinue => "finishing-continue",
             Self::NamesDone => "names-done",
             Self::ReadyOpen => "ready-open",
             Self::UnlockSubmit => "unlock-submit",
@@ -302,6 +330,9 @@ impl Control {
             Self::RestoreConfirm => "restore-confirm",
             Self::RestoreTryAgain => "restore-try-again",
             Self::RestoreAnotherNode => "restore-another-node",
+            Self::RestoreFinish => "restore-finish",
+            Self::RestoreTypeAgain => "restore-type-again",
+            Self::RestoreToStart => "restore-to-start",
         }
     }
 }
@@ -444,6 +475,10 @@ fn dispatch(
         | Control::FinishingSendAgain
         | Control::FinishingOtherAddress
         | Control::FinishingAddressBack
+        | Control::FinishingNewAccount
+        | Control::FinishingKeep
+        | Control::FinishingRemove
+        | Control::FinishingContinue
         | Control::ReadyOpen
         | Control::UnlockRetry
         | Control::UnlockLock
@@ -458,7 +493,10 @@ fn dispatch(
         | Control::RestoreBack
         | Control::RestoreConfirm
         | Control::RestoreTryAgain
-        | Control::RestoreAnotherNode => press_of(control, model),
+        | Control::RestoreAnotherNode
+        | Control::RestoreFinish
+        | Control::RestoreTypeAgain
+        | Control::RestoreToStart => press_of(control, model),
     }
 }
 
@@ -518,6 +556,10 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::FinishingSendAgain => Event::Finishing(FinishingEvent::SendAgainPressed),
         Control::FinishingOtherAddress => Event::Finishing(FinishingEvent::OtherAddressPressed),
         Control::FinishingAddressBack => Event::Finishing(FinishingEvent::AddressBackPressed),
+        Control::FinishingNewAccount => Event::Finishing(FinishingEvent::NewAccountPressed),
+        Control::FinishingKeep => Event::Finishing(FinishingEvent::KeepPressed),
+        Control::FinishingRemove => Event::Finishing(FinishingEvent::RemovePressed),
+        Control::FinishingContinue => Event::Finishing(FinishingEvent::ContinuePressed),
         Control::ReadyOpen => Event::Ready(ReadyEvent::OpenPressed),
         Control::UnlockRetry => Event::Unlock(UnlockEvent::RetryPressed),
         Control::UnlockLock => Event::Unlock(UnlockEvent::LockPressed),
@@ -533,10 +575,12 @@ const fn pressed(control: Control) -> Option<Event> {
         Control::UnlockOldStoreCancel => Event::Unlock(UnlockEvent::OldStoreGoneCancelled),
         Control::UnlockOldStoreConfirm => Event::Unlock(UnlockEvent::OldStoreGoneConfirmed),
         Control::RestoreBack => Event::Restore(RestoreEvent::BackPressed),
-        // Not built yet: make the profile of the account that was found.
         Control::RestoreConfirm => Event::Restore(RestoreEvent::ConfirmPressed),
         Control::RestoreTryAgain => Event::Restore(RestoreEvent::TryAgainPressed),
         Control::RestoreAnotherNode => Event::Restore(RestoreEvent::AnotherNodePressed),
+        Control::RestoreFinish => Event::Restore(RestoreEvent::FinishPressed),
+        Control::RestoreTypeAgain => Event::Restore(RestoreEvent::TypeAgainPressed),
+        Control::RestoreToStart => Event::Restore(RestoreEvent::BackToStartPressed),
         Control::NodeConnect
         | Control::ProtectContinue
         | Control::SeedShow

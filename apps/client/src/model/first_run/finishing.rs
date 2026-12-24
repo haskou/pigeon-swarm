@@ -26,10 +26,17 @@
 //! are signed for. Its screen sends them again on a press and never alone, to
 //! the address it shows or to another address of the same node. A node that
 //! proves another id is refused on the form, before anything is saved; the
-//! account library refuses it again. An account that was never signed offers
-//! nothing to send.
+//! account library refuses it again.
+//!
+//! An account that was never signed offers nothing to send. It offers to make
+//! a new account, which first removes this one from the folder: the person is
+//! asked, and only the confirmed answer removes. What the folder holds
+//! afterwards decides the way on, and no kind of error does. An account that
+//! exists can read as never signed (an older copy of the folder), so no state
+//! here says that the seed is worth nothing, and the flow goes on without the
+//! words about worthless notes.
 
-use super::node::{FormWork, NodeForm, NodeFormEvent, NodePhase, NodeSite};
+use super::node::{FormWork, NodeForm, NodeFormEvent, NodePhase, NodeSite, NodeStep};
 use super::strings;
 use super::unlock::after_fault;
 use super::{
@@ -37,9 +44,9 @@ use super::{
     protect, seed,
 };
 use crate::port::first_run::{
-    AccountNumber, AfterPublish, CreateFault, LowerTierChoice, NodeAddress, NodeEntry, NodeRefusal,
-    ProtectRefusal, PublishFailure, PublishFault, SendAgainFault, SessionFault, Tier, Unfinished,
-    Unsendable,
+    AccountNumber, AfterPublish, CreateFault, Leftover, LowerTierChoice, NodeAddress, NodeEntry,
+    NodeRefusal, ProtectRefusal, PublishFailure, PublishFault, SendAgainFault, SessionFault, Tier,
+    Unfinished, Unsendable,
 };
 
 /// The finishing stage.
@@ -95,6 +102,19 @@ pub enum Finishing {
     /// Nothing was signed for this account, as far as this device knows, and
     /// nothing can be any more.
     NeverSigned,
+    /// The question over [`Finishing::NeverSigned`]: remove this account from
+    /// the folder?
+    AskingToRemove {
+        /// The question was just drawn, and "Remove it and make a new account"
+        /// does nothing yet. That button can lie where the one that opened the
+        /// question was: without a wait the second press of a double click
+        /// would remove an account nobody was asked about.
+        waiting: bool,
+    },
+    /// The backend removes the account that was never signed.
+    Removing,
+    /// The removal ended, and this is still there.
+    NotAllRemoved(Leftover),
     /// The account was published and could not be opened.
     OpenFailed(SessionFault),
 }
@@ -108,6 +128,9 @@ pub enum FinishingEvent {
     Published(Result<(), PublishFailure>),
     /// The node confirmed the records that were sent again, or did not.
     SentAgain(Result<Tier, SendAgainFault>),
+    /// The backend removed the account that was never signed; `Err` is what
+    /// the folder still holds.
+    Removed(Result<(), Leftover>),
     /// The backend opened the account, or could not.
     SessionOpened(Result<AccountNumber, SessionFault>),
     /// "Show a new seed", after a creation that failed.
@@ -131,6 +154,17 @@ pub enum FinishingEvent {
     OtherAddressPressed,
     /// "Back", on the form for another address of the node.
     AddressBackPressed,
+    /// "Make a new account", for an account that was never signed.
+    NewAccountPressed,
+    /// "Keep it", the close button, the backdrop or the Escape key of the
+    /// question.
+    KeepPressed,
+    /// "Remove it and make a new account", in the question.
+    RemovePressed,
+    /// The question stood for the wait of its answer.
+    QuestionStood,
+    /// "Continue", after a removal that left something.
+    ContinuePressed,
     /// An event of the node form: after a failed publication, or for another
     /// address of the node.
     Node(NodeFormEvent),
@@ -232,7 +266,16 @@ fn on(state: &Finishing, session: &Session, event: FinishingEvent) -> Step {
             Some(form) => on_other_address(*fault, node, form, session, event),
             None => on_not_confirmed(*fault, node, session, &event),
         },
-        Finishing::Unsendable { .. } | Finishing::NeverSigned => Err(nothing_to_send(&event)),
+        Finishing::Unsendable { .. } => Err(closes_only(&event)),
+        Finishing::NeverSigned => on_never_signed(session, &event),
+        Finishing::AskingToRemove { waiting } => on_asking_to_remove(*waiting, session, &event),
+        Finishing::Removing => {
+            let FinishingEvent::Removed(result) = event else {
+                return Err(while_working(&event));
+            };
+            Ok(on_removed(result, session))
+        }
+        Finishing::NotAllRemoved(left) => on_not_all_removed(*left, session, &event),
         Finishing::OpenFailed(_) => on_open_failed(session, &event),
     }
 }
@@ -250,12 +293,18 @@ const fn while_working(event: &FinishingEvent) -> Refusal {
         | FinishingEvent::ClosePressed
         | FinishingEvent::SendAgainPressed
         | FinishingEvent::OtherAddressPressed
-        | FinishingEvent::AddressBackPressed => Refusal::Busy,
+        | FinishingEvent::AddressBackPressed
+        | FinishingEvent::NewAccountPressed
+        | FinishingEvent::KeepPressed
+        | FinishingEvent::RemovePressed
+        | FinishingEvent::QuestionStood
+        | FinishingEvent::ContinuePressed => Refusal::Busy,
         FinishingEvent::Node(node) if node.is_a_press() => Refusal::Busy,
         FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
         | FinishingEvent::SentAgain(_)
+        | FinishingEvent::Removed(_)
         | FinishingEvent::SessionOpened(_) => Refusal::Unexpected,
     }
 }
@@ -447,10 +496,16 @@ fn on_not_confirmed(
         | FinishingEvent::LowerTierCancelled
         | FinishingEvent::BackToStartPressed
         | FinishingEvent::AddressBackPressed
+        | FinishingEvent::NewAccountPressed
+        | FinishingEvent::KeepPressed
+        | FinishingEvent::RemovePressed
+        | FinishingEvent::QuestionStood
+        | FinishingEvent::ContinuePressed
         | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
         | FinishingEvent::SentAgain(_)
+        | FinishingEvent::Removed(_)
         | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
     }
 }
@@ -557,11 +612,17 @@ fn on_create_failed(
         | FinishingEvent::SendAgainPressed
         | FinishingEvent::OtherAddressPressed
         | FinishingEvent::AddressBackPressed
+        | FinishingEvent::NewAccountPressed
+        | FinishingEvent::KeepPressed
+        | FinishingEvent::RemovePressed
+        | FinishingEvent::QuestionStood
+        | FinishingEvent::ContinuePressed
         | FinishingEvent::RetryPressed
         | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
         | FinishingEvent::SentAgain(_)
+        | FinishingEvent::Removed(_)
         | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
     }
 }
@@ -590,9 +651,84 @@ fn on_node_fault(
     })
 }
 
-/// Why a screen with nothing to send refuses `event`. "Close Pigeon Swarm" is
-/// its one control, and it is not built yet.
-const fn nothing_to_send(event: &FinishingEvent) -> Refusal {
+/// The account that was never signed: the question comes before any removal.
+fn on_never_signed(session: &Session, event: &FinishingEvent) -> Step {
+    if *event == FinishingEvent::NewAccountPressed {
+        Ok(finishing(
+            Finishing::AskingToRemove { waiting: true },
+            session,
+        ))
+    } else {
+        Err(closes_only(event))
+    }
+}
+
+/// The question: only its confirmed answer removes, every other one keeps.
+fn on_asking_to_remove(waiting: bool, session: &Session, event: &FinishingEvent) -> Step {
+    if *event == FinishingEvent::KeepPressed {
+        Ok(finishing(Finishing::NeverSigned, session))
+    } else if *event == FinishingEvent::QuestionStood && waiting {
+        Ok(finishing(
+            Finishing::AskingToRemove { waiting: false },
+            session,
+        ))
+    } else if *event == FinishingEvent::RemovePressed && !waiting {
+        Ok(finishing(Finishing::Removing, session).then(Effect::RemoveUnfinished))
+    } else {
+        Err(Refusal::Unexpected)
+    }
+}
+
+fn on_removed(result: Result<(), Leftover>, session: &Session) -> Next {
+    match result {
+        Ok(()) => to_a_new_account(session),
+        Err(left) => finishing(Finishing::NotAllRemoved(left), session),
+    }
+}
+
+/// To the first step of a new account in the same folder. The node of the
+/// attempt stays in its field. Nothing is said about earlier notes: the seed of
+/// the attempt can belong to an account that exists.
+fn to_a_new_account(session: &Session) -> Next {
+    let session = session.after_stop(SeedHistory::First);
+    Next::to(Stage::Node(NodeStep::for_session(&session)), &session)
+}
+
+/// Where "Continue" leads after a removal that left something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WayOn {
+    /// To the password: the account is still there.
+    Unlock,
+    /// To a new account in the same folder.
+    NewAccount,
+    /// Nowhere: nothing can be done in this folder now.
+    Nowhere,
+}
+
+/// Where "Continue" leads after a removal that left `left`.
+#[must_use]
+pub const fn way_on(left: Leftover) -> WayOn {
+    match left {
+        Leftover::Account => WayOn::Unlock,
+        Leftover::KeyStoreEntry | Leftover::KeyStoreNote => WayOn::NewAccount,
+        Leftover::KeyFile | Leftover::DamagedKeyStoreNote | Leftover::NotRead => WayOn::Nowhere,
+    }
+}
+
+fn on_not_all_removed(left: Leftover, session: &Session, event: &FinishingEvent) -> Step {
+    match way_on(left) {
+        WayOn::Nowhere => Err(closes_only(event)),
+        WayOn::Unlock | WayOn::NewAccount if *event != FinishingEvent::ContinuePressed => {
+            Err(Refusal::Unexpected)
+        }
+        WayOn::Unlock => Ok(to_the_gate(UnlockState::Form { problem: None }, session)),
+        WayOn::NewAccount => Ok(to_a_new_account(session)),
+    }
+}
+
+/// Why a screen refuses `event` whose one control, or the only other one, is
+/// "Close Pigeon Swarm", which is not built yet.
+const fn closes_only(event: &FinishingEvent) -> Refusal {
     match event {
         // Not built yet: close the app from this screen.
         FinishingEvent::ClosePressed => Refusal::NotBuilt(strings::finishing::CLOSE_APP),
@@ -605,10 +741,16 @@ const fn nothing_to_send(event: &FinishingEvent) -> Refusal {
         | FinishingEvent::SendAgainPressed
         | FinishingEvent::OtherAddressPressed
         | FinishingEvent::AddressBackPressed
+        | FinishingEvent::NewAccountPressed
+        | FinishingEvent::KeepPressed
+        | FinishingEvent::RemovePressed
+        | FinishingEvent::QuestionStood
+        | FinishingEvent::ContinuePressed
         | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
         | FinishingEvent::SentAgain(_)
+        | FinishingEvent::Removed(_)
         | FinishingEvent::SessionOpened(_) => Refusal::Unexpected,
     }
 }
@@ -627,10 +769,16 @@ fn on_open_failed(session: &Session, event: &FinishingEvent) -> Step {
         | FinishingEvent::SendAgainPressed
         | FinishingEvent::OtherAddressPressed
         | FinishingEvent::AddressBackPressed
+        | FinishingEvent::NewAccountPressed
+        | FinishingEvent::KeepPressed
+        | FinishingEvent::RemovePressed
+        | FinishingEvent::QuestionStood
+        | FinishingEvent::ContinuePressed
         | FinishingEvent::Node(_)
         | FinishingEvent::ProfileCreated(_)
         | FinishingEvent::Published(_)
         | FinishingEvent::SentAgain(_)
+        | FinishingEvent::Removed(_)
         | FinishingEvent::SessionOpened(_) => Err(Refusal::Unexpected),
     }
 }

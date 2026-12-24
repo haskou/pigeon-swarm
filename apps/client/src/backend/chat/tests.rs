@@ -30,7 +30,7 @@ fn the_backend_cannot_be_printed_or_copied() {
 
 #[test]
 fn a_start_with_no_account_handed_over_is_not_open() {
-    let (backend, _inbox) = super::start(library()).expect("the runtime starts");
+    let (backend, _inbox) = super::start(library(), None).expect("the runtime starts");
     assert_eq!(block_on(backend.start()), Err(StartFault::NotOpen));
     assert_eq!(
         block_on(backend.contacts(None, 0)),
@@ -41,7 +41,7 @@ fn a_start_with_no_account_handed_over_is_not_open() {
 
 #[test]
 fn the_events_end_when_the_runtime_has_ended() {
-    let (backend, inbox) = super::start(library()).expect("the runtime starts");
+    let (backend, inbox) = super::start(library(), None).expect("the runtime starts");
     let events = std::rc::Rc::clone(&backend.events);
     backend.shut_down();
     drop(inbox);
@@ -58,7 +58,7 @@ fn dropping_the_backend_returns_while_the_inbox_door_is_still_held() {
     // not `Send`, so the thread makes and drops it, and the door outlives the drop.
     let (done, finished) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
-        let (backend, inbox) = super::start(library()).expect("the runtime starts");
+        let (backend, inbox) = super::start(library(), None).expect("the runtime starts");
         drop(backend);
         let _ = done.send(());
         drop(inbox);
@@ -72,7 +72,7 @@ fn dropping_the_backend_returns_while_the_inbox_door_is_still_held() {
 
 #[test]
 fn a_lock_with_no_account_answers_and_the_runtime_keeps_serving() {
-    let (backend, _inbox) = super::start(library()).expect("the runtime starts");
+    let (backend, _inbox) = super::start(library(), None).expect("the runtime starts");
     block_on(backend.lock());
     block_on(backend.lock());
     assert_eq!(block_on(backend.start()), Err(StartFault::NotOpen));

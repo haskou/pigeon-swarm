@@ -551,3 +551,166 @@ fn a_replacement_of_another_account_s_record_is_refused() {
         Err(HandleEntryError::WrongAccount)
     );
 }
+
+/// A name on the list of [`rules`].
+const RESERVED: &str = "admin";
+
+/// What steps 1 to 8 say of `bytes` in network `net` under `key` at [`NOW`].
+fn check_under(bytes: &[u8], key: &HandleIndexKey) -> Result<PendingHandleEntry, HandleEntryError> {
+    let network_id = network(b"net");
+    let context = HandleEntryContext {
+        network_id: &network_id,
+        received_under: key,
+        now: NOW,
+    };
+    PendingHandleEntry::check(bytes, &rules(), &context)
+}
+
+/// Whether the checked record says its name is reserved, or the step that refused it.
+fn reserved_verdict(bytes: &[u8], key: &HandleIndexKey) -> Result<bool, HandleEntryError> {
+    check_under(bytes, key).map(|pending| pending.is_name_reserved())
+}
+
+/// The refusal of a withdrawal of account A under [`RESERVED`], after `change` of its fields.
+fn refusal_of_a_reserved_withdrawal(
+    change: impl FnOnce(&mut HandleEntry),
+) -> Option<HandleEntryError> {
+    let account = account_a();
+    let bytes = tampered(
+        &signed(&account, HandleKind::Withdrawal, RESERVED, NOW),
+        change,
+    );
+    check_under(&bytes, &full_key(&account, RESERVED)).err()
+}
+
+#[test]
+fn a_withdrawal_under_a_reserved_name_is_taken_and_says_that_the_name_is_reserved() {
+    let account = account_a();
+    for index in [FULL, NAME] {
+        let bytes = signed_for(&account, HandleKind::Withdrawal, index, RESERVED, NOW);
+        let key = right_key(&account, RESERVED, index);
+        assert_eq!(reserved_verdict(&bytes, &key), Ok(true), "{index:?}");
+        let verified = verify_under(&bytes, &key).expect("both signatures verify");
+        assert_eq!(
+            (verified.kind(), verified.name()),
+            (HandleKind::Withdrawal, &name(RESERVED))
+        );
+    }
+}
+
+#[test]
+fn a_record_under_a_free_name_says_that_the_name_is_not_reserved() {
+    let account = account_a();
+    for (kind, index) in SIGNED_KINDS {
+        let bytes = signed_for(&account, kind, index, "alice", NOW);
+        let key = right_key(&account, "alice", index);
+        assert_eq!(
+            reserved_verdict(&bytes, &key),
+            Ok(false),
+            "{kind:?} {index:?}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_under_a_reserved_name_is_refused_by_its_name_in_both_indexes() {
+    let account = account_a();
+    for index in [FULL, NAME] {
+        let bytes = signed_for(&account, HandleKind::Entry, index, RESERVED, NOW);
+        assert_eq!(
+            reserved_verdict(&bytes, &right_key(&account, RESERVED, index)),
+            Err(HandleEntryError::Name(HandleNameError::Reserved)),
+            "{index:?}"
+        );
+    }
+}
+
+#[test]
+fn a_withdrawal_with_a_name_that_is_not_canonical_is_refused_by_its_name() {
+    let refusal = refusal_of_a_reserved_withdrawal(|fields| {
+        fields.name = HandleNameField::new(b"Admin".to_vec()).expect("short");
+    });
+    assert_eq!(
+        refusal,
+        Some(HandleEntryError::Name(HandleNameError::InvalidCharacter))
+    );
+}
+
+#[test]
+fn a_withdrawal_under_a_reserved_name_of_another_network_is_refused() {
+    let refusal = refusal_of_a_reserved_withdrawal(|fields| fields.network_id = network(b"other"));
+    assert_eq!(refusal, Some(HandleEntryError::WrongNetwork));
+}
+
+#[test]
+fn a_withdrawal_under_a_reserved_name_is_refused_outside_the_time_window_only() {
+    let account = account_a();
+    let key = full_key(&account, RESERVED);
+    let oldest = NOW - HANDLE_ENTRY_LIFETIME_SECONDS;
+    for (at, verdict) in [
+        (NOW + SKEW, Ok(true)),
+        (NOW + SKEW + 1, Err(HandleEntryError::PublishedInFuture)),
+        (oldest, Ok(true)),
+        (oldest - 1, Err(HandleEntryError::Expired)),
+    ] {
+        let bytes = signed(&account, HandleKind::Withdrawal, RESERVED, at);
+        assert_eq!(reserved_verdict(&bytes, &key), verdict, "{at}");
+    }
+}
+
+#[test]
+fn a_withdrawal_under_a_reserved_name_with_a_key_that_is_not_valid_is_refused() {
+    let refusal = refusal_of_a_reserved_withdrawal(|fields| fields.identity_public_key[0] ^= 0xff);
+    assert_eq!(refusal, Some(HandleEntryError::InvalidKey));
+}
+
+#[test]
+fn a_withdrawal_under_a_reserved_name_of_another_account_is_refused() {
+    let other = account_b();
+    let claimed = refusal_of_a_reserved_withdrawal(|fields| {
+        fields.account_id = other.account_id_bytes();
+    });
+    let other_pq_key = refusal_of_a_reserved_withdrawal(|fields| {
+        *fields.identity_pq_public_key = *other.keys().identity_pq_public_key().as_bytes();
+    });
+    assert_eq!(
+        [claimed, other_pq_key],
+        [Some(HandleEntryError::WrongAccount); 2]
+    );
+}
+
+#[test]
+fn a_withdrawal_under_a_reserved_name_is_refused_under_every_other_key() {
+    let account = account_a();
+    for index in [FULL, NAME] {
+        let bytes = signed_for(&account, HandleKind::Withdrawal, index, RESERVED, NOW);
+        for key in [
+            right_key(&account, RESERVED, other(index)),
+            right_key(&account, "alice", index),
+        ] {
+            assert_eq!(
+                reserved_verdict(&bytes, &key),
+                Err(HandleEntryError::WrongIndexKey),
+                "{index:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_withdrawal_under_a_reserved_name_with_one_false_signature_does_not_verify() {
+    let account = account_a();
+    let key = full_key(&account, RESERVED);
+    for half in [SignatureHalf::Classical, SignatureHalf::PostQuantum] {
+        let bytes = signed(&account, HandleKind::Withdrawal, RESERVED, NOW);
+        let record = SignedHandleEntry::decode(&bytes).expect("decodes");
+        let damaged = SignedHandleEntry {
+            signature: mothers::flipped_signature(&record.signature, half),
+            fields: record.fields,
+        };
+        assert_eq!(
+            verify_under(&damaged.encode(), &key).err(),
+            Some(HandleEntryError::InvalidSignature)
+        );
+    }
+}

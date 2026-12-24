@@ -16,7 +16,7 @@ const DATA_CLASSES: [&str; 9] = [
     "avatar",
     "seed-chars",
     "seed-check",
-    "found-fingerprint",
+    "account-said",
     "card-text",
     "message-body",
     "code-value",

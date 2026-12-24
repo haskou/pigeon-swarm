@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The words of the add flow and of the own contact card, as keys.
-//!
-//! A name typed or found is untrusted: the screen draws it isolated, at the
-//! place the message gives it.
+//! The words of the add flow and of the own contact card, as keys. None has the
+//! place of a name.
 
 use super::{CLOSED, TRANSPORT};
 use crate::model::first_run::strings::Notice;
@@ -10,21 +8,8 @@ use crate::port::chat::{AddFault, CardFault, FindFault, PasteFault};
 use crate::text::shell::{add, notice};
 use crate::text::{Key, NoArgs};
 
-/// The first 16 digits of an account id in hex, in 4 groups, as the design
-/// writes a fingerprint.
-#[must_use]
-pub fn fingerprint(hex: &str) -> String {
-    let digits: Vec<char> = hex
-        .chars()
-        .take(16)
-        .map(|c| c.to_ascii_uppercase())
-        .collect();
-    digits
-        .chunks(4)
-        .map(|group| group.iter().collect::<String>())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+/// The note under the results of a search: anyone can take a username.
+pub const NOT_UNIQUE: Notice = Notice::warn(add::NOT_UNIQUE_TITLE, add::NOT_UNIQUE);
 
 /// Where the words of a refused search go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

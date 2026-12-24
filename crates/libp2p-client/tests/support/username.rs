@@ -16,6 +16,7 @@ use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_sdk::{
     AccountId, ContactCard, Handle, HandleError, HandleLimits, NodeRoles, OutgoingText, Profile,
     PublishRequest, ReceiverId,
+    error::SdkError,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, SendReport},
     profile::username::{AccountHandle, HandleLookup, LookedUp, UsernameOutcome, WithdrawnHandle},
 };
@@ -74,13 +75,21 @@ pub struct Account {
 impl Account {
     /// A new account whose identity records the node at `address` holds, in the network `public`.
     pub async fn published_at(address: &str) -> Self {
+        let (account, answer) = Self::offered_to(address).await;
+        answer.unwrap();
+        account
+    }
+
+    /// A new account, and whether the node at `address` took its identity records, in the network
+    /// `public`.
+    pub async fn offered_to(address: &str) -> (Self, Result<(), SdkError>) {
         let (confirmed, _) = confirm_new_identity();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let mut identity = confirmed
             .open_profile_in(&path, PASSWORD, &test_cost_environment())
             .unwrap();
-        identity
+        let answer = identity
             .publish(
                 &super::connector(),
                 &PublishRequest {
@@ -91,7 +100,7 @@ impl Account {
                 &SystemClock,
             )
             .await
-            .unwrap();
+            .map(drop);
         drop(identity);
         let id = Profile::open_existing_in(&path, PASSWORD, &test_cost_environment())
             .unwrap()
@@ -99,11 +108,12 @@ impl Account {
             .unwrap()
             .account_id()
             .unwrap();
-        Self {
+        let account = Self {
             _directory: directory,
             path,
             id,
-        }
+        };
+        (account, answer)
     }
 
     /// The owned handle of this account on the clock of this machine.

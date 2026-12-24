@@ -4,54 +4,59 @@
 //! number").
 //!
 //! Before the add nothing is stored and every account is "Not verified".
-//! After it the chip is the trust the account library stores, never a guess.
+//! After it the chip is the trust the account library stores, never a guess. The
+//! name, the account number and the chip stand in one box.
 
 use dioxus::prelude::*;
 
 use super::compare::Compare;
-use super::parts::{Fingerprint, LineView, SafetyBlock, TrustChip};
+use super::parts::{LabelledName, SafetyBlock, TrustChip, Who, beside_number};
 use super::requests::BesideLine;
 use crate::components::avatar::{Avatar, AvatarSize, initial_of};
-use crate::components::chip::{Chip, ChipKind};
-use crate::components::icon::IconName;
 use crate::components::texts::texts;
 use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::Line;
+use crate::model::shell::strings::NAMES_NOTE;
 use crate::model::shell::strings::add::add_fault;
 use crate::model::shell::strings::requests::counted;
 use crate::model::shell::{AddStep, Check};
 use crate::port::chat::{Added, Trust};
+use crate::port::first_run::AccountNumber;
 use crate::screens::first_run::NoticeBox;
 use crate::text::UserText;
 use crate::text::requests::accept;
-use crate::text::shell::add::NODES_CHANGED;
-use crate::text::shell::trust as key;
+use crate::text::shell::{add, alias, trust as key};
 
-/// An account before the add: its name when a search found it, its
-/// fingerprint, and the refusal of an add that failed. `colour` is the colour
-/// of the account, which fills the avatar.
+/// An account before the add: its username when a search found it, its account
+/// `number`, and the refusal of an add that failed. `colour` is the colour of the
+/// account, which fills the avatar.
 #[component]
-pub fn Preview(name: Option<UserText>, hex: String, colour: UserColour, step: AddStep) -> Element {
+pub fn Preview(
+    name: Option<UserText>,
+    number: AccountNumber,
+    colour: UserColour,
+    step: AddStep,
+) -> Element {
     let initial = name
         .as_ref()
         .map_or_else(|| UserText::new("#".to_owned()), initial_of);
     rsx! {
         div { class: "who",
-            div { class: "who-head",
-                Avatar { initial, size: AvatarSize::Px40, colour }
-                if let Some(name) = name {
-                    h3 { class: "who-name",
-                        Untrusted { text: name }
-                    }
-                }
-                Chip {
-                    kind: ChipKind::Warn,
-                    label: texts().plain(key::CHIP_NOT_VERIFIED),
-                    icon: IconName::Alert,
-                }
+            Who {
+                mark: rsx! {
+                    Avatar { initial, size: AvatarSize::Px40, colour }
+                },
+                label: name.is_some().then(|| texts().plain(add::WAY_USERNAME)),
+                name: name.clone().map(|name| rsx! {
+                    Untrusted { text: name }
+                }),
+                number,
+                whole: true,
+                TrustChip { trust: Trust::NotVerified }
             }
-            Fingerprint { hex }
+            if name.is_some() {
+                NoticeBox { notice: NAMES_NOTE }
+            }
             if let AddStep::Refused(fault) = step {
                 NoticeBox { notice: add_fault(fault) }
             }
@@ -69,49 +74,49 @@ pub fn AddedView(added: Added, check: Check, own: Option<UserText>) -> Element {
     let trust = added.contact.trust;
     rsx! {
         div { class: "who",
-            div { class: "who-head",
-                Avatar {
-                    initial: initial_of(&name),
-                    size: AvatarSize::Px40,
-                    colour: UserColour::of(added.contact.account.bytes()),
-                }
-                h3 { class: "who-name",
-                    Untrusted { text: name.clone() }
-                }
+            Who {
+                mark: rsx! {
+                    Avatar {
+                        initial: initial_of(&name),
+                        size: AvatarSize::Px40,
+                        colour: UserColour::of(added.contact.account.bytes()),
+                    }
+                },
+                name: beside_number(&added.contact.name).map(|name| rsx! {
+                    Untrusted { text: name }
+                }),
+                number: added.contact.number,
+                whole: true,
                 if let Some(username) = added.username {
                     p { class: "who-username",
                         Untrusted { text: UserText::new(username.text().to_owned()) }
                     }
                 }
+                if let Some(chosen) = added.contact.chosen.as_ref().and_then(beside_number) {
+                    LabelledName { label: texts().plain(alias::CHOSEN_LINE), name: chosen }
+                }
                 TrustChip { trust }
             }
-            Fingerprint { hex: added.contact.hex.digits().to_owned() }
             if added.removed > 0 {
                 BesideLine {
                     line: texts().words(accept::ACCEPTED_REMOVED, &counted(added.removed)),
                 }
             }
             if added.nodes_changed {
-                BesideLine { line: texts().plain(NODES_CHANGED) }
+                BesideLine { line: texts().plain(add::NODES_CHANGED) }
             }
-            p { class: "who-number-title",
-                LineView { line: Line::Named(key::NUMBER_WITH), name: name.clone() }
-            }
+            p { class: "who-number-title", "{texts().plain(key::NUMBER_WITH)}" }
             SafetyBlock { number: added.number }
-            p { class: "who-note",
-                LineView { line: Line::Named(key::SAME_NUMBER), name: name.clone() }
-            }
+            p { class: "who-note", "{texts().plain(key::SAME_NUMBER)}" }
             match check {
                 Check::Idle => rsx! {},
                 Check::Done => rsx! {
                     if trust == Trust::Verified {
-                        p { class: "who-done",
-                            LineView { line: Line::Named(key::VERIFIED_DONE), name }
-                        }
+                        p { class: "who-done", "{texts().plain(key::VERIFIED_DONE)}" }
                     }
                 },
                 Check::Typing | Check::Checking(_) | Check::Refused(_) => rsx! {
-                    Compare { name, own, number: None, check }
+                    Compare { own, number: None, check }
                 },
             }
         }

@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 
 use super::card_column::CardColumn;
 use super::handlers::{FieldForm, ShellControl, found_form};
-use super::parts::{LineView, LockWhile};
+use super::parts::{LockWhile, NameLines, WHO_ID};
 use super::who_is_this::{AddedView, Preview, offers_compare};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -21,19 +21,17 @@ use crate::components::chip::{Chip, ChipKind};
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
-use crate::components::icon::{Icon, IconName, IconSize};
+use crate::components::icon::IconName;
 use crate::components::texts::texts;
-use crate::components::untrusted::{Sentence, Untrusted};
 use crate::components::user_colour::UserColour;
-use crate::model::shell::strings::Line;
-use crate::model::shell::strings::add::{FindPlaced, find_fault, fingerprint, paste_fault};
+use crate::model::shell::strings::add::{FindPlaced, NOT_UNIQUE, find_fault, paste_fault};
 use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, OwnCard, Way};
-use crate::port::chat::{Found, SearchText};
+use crate::port::chat::Found;
 use crate::screens::first_run::NoticeBox;
-use crate::text::arguments::CountedNamed;
+use crate::text::arguments::Counted;
 use crate::text::common::words as common;
-use crate::text::shell::{add as text, trust};
-use crate::text::{Message, Named, UserText};
+use crate::text::shell::{add as text, chat, trust};
+use crate::text::{Message, UserText};
 
 /// The add flow `flow`, with the own card `card` beside it. `own` is the own
 /// name as a contact sees it.
@@ -53,6 +51,7 @@ pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element 
             on_escape: move |()| desk.press(ShellControl::CloseAdd),
             focus_close: true,
             step,
+            about: says_who(&flow.phase).then_some(WHO_ID),
             actions,
             div { class: "add-columns",
                 div { class: "add-main",
@@ -60,7 +59,7 @@ pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element 
                         AddPhase::Chosen { chosen, step, .. } => rsx! {
                             Preview {
                                 name: UserText::new(chosen.username.text().to_owned()),
-                                hex: chosen.hex.digits().to_owned(),
+                                number: chosen.number,
                                 colour: UserColour::of(chosen.account.bytes()),
                                 step,
                             }
@@ -68,7 +67,7 @@ pub fn AddModal(flow: AddFlow, card: OwnCard, own: Option<UserText>) -> Element 
                         AddPhase::CardRead { card, step } => rsx! {
                             p { class: "add-card-for", "{words.plain(text::CARD_FOR)}" }
                             Preview {
-                                hex: card.hex.digits().to_owned(),
+                                number: card.number,
                                 colour: UserColour::of(card.account.bytes()),
                                 step,
                             }
@@ -122,28 +121,38 @@ const fn step_of(phase: &AddPhase) -> u8 {
     }
 }
 
+/// `true` when `phase` draws the box that says who the dialog is about.
+const fn says_who(phase: &AddPhase) -> bool {
+    match phase {
+        AddPhase::Chosen { .. } | AddPhase::CardRead { .. } | AddPhase::Added { .. } => true,
+        AddPhase::Idle
+        | AddPhase::Searching(..)
+        | AddPhase::Results { .. }
+        | AddPhase::NotFound(_)
+        | AddPhase::FindRefused { .. }
+        | AddPhase::Reading(_)
+        | AddPhase::PasteRefused(_) => false,
+    }
+}
+
 /// The foot of the dialog in `phase`: Back and Add before an add, Back, the
-/// comparison and "Send a message" after it, nothing on a form.
+/// comparison and "Send a message" after it, nothing on a form. No button holds
+/// a name.
 fn actions(phase: &AddPhase) -> Element {
     let words = texts();
     match phase {
-        AddPhase::Chosen { chosen, .. } => {
-            let name = UserText::new(chosen.username.text().to_owned());
-            let label = words.attribute(text::ADD_NAMED, &Named, &[name]);
-            add_actions(label, phase.is_adding())
+        AddPhase::Chosen { .. } | AddPhase::CardRead { .. } => {
+            add_actions(words.plain(text::ADD_CARD), phase.is_adding())
         }
-        AddPhase::CardRead { .. } => add_actions(words.plain(text::ADD_CARD), phase.is_adding()),
         AddPhase::Added { added, check } => {
-            let name = UserText::new(added.contact.name.text().to_owned());
-            let compare = offers_compare(*check, added.contact.trust)
-                .then(|| words.attribute(trust::TYPE_NUMBER, &Named, &[name]));
+            let compare = offers_compare(*check, added.contact.trust);
             rsx! {
                 ActionButton { form: back(), kind: ButtonKind::Ghost, label: words.plain(common::BACK) }
-                if let Some(label) = compare {
+                if compare {
                     ActionButton {
                         form: ShellControl::Compare.form().unwrap_or_default(),
                         kind: ButtonKind::Neutral,
-                        label,
+                        label: words.plain(chat::COMPARE_NUMBER),
                     }
                 }
                 ActionButton {
@@ -252,31 +261,20 @@ fn SearchPart(phase: AddPhase) -> Element {
         if let Some(notice) = note {
             NoticeBox { notice }
         }
-        if let AddPhase::Results { typed, found } = phase {
-            Results { typed, found }
+        if let AddPhase::Results { found, .. } = phase {
+            Results { found }
         }
     }
 }
 
-/// The accounts a search for `typed` found, none preselected.
+/// The accounts a search found, none preselected.
 #[component]
-fn Results(typed: SearchText, found: Vec<Found>) -> Element {
+fn Results(found: Vec<Found>) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
-    let names = [UserText::new(typed.as_text().trim().to_owned())];
-    // Anyone can take the username alone; the part after the # of a full
-    // username comes from the account.
-    let shared = found.first().map_or_else(
-        || names[0].clone(),
-        |one| UserText::new(one.username.text().to_owned()),
-    );
     let count = u64::try_from(found.len()).unwrap_or(u64::MAX);
     rsx! {
-        p { class: "add-count",
-            Sentence {
-                parts: words.sentence(text::RESULT_LINE, &CountedNamed { count }, &names),
-            }
-        }
+        p { class: "add-count", {words.words(text::RESULT_LINE, &Counted { count }).to_string()} }
         div { class: "found-list",
             for (place, one) in found.into_iter().enumerate() {
                 form {
@@ -293,11 +291,9 @@ fn Results(typed: SearchText, found: Vec<Found>) -> Element {
                             size: AvatarSize::Px40,
                             colour: UserColour::of(one.account.bytes()),
                         }
-                        span { class: "found-words",
-                            span { class: "found-name",
-                                Untrusted { text: UserText::new(one.username.text().to_owned()) }
-                            }
-                            span { class: "found-fingerprint", "{fingerprint(one.hex.digits())}" }
+                        NameLines {
+                            name: UserText::new(one.username.text().to_owned()),
+                            number: one.number.clone(),
                         }
                         Chip {
                             kind: ChipKind::Warn,
@@ -308,15 +304,7 @@ fn Results(typed: SearchText, found: Vec<Found>) -> Element {
                 }
             }
         }
-        div { class: "note warn", role: "note",
-            Icon { name: IconName::Alert, size: IconSize::Px17 }
-            div { class: "note-words",
-                p { class: "note-title", "{words.plain(text::NOT_UNIQUE_TITLE)}" }
-                p { class: "note-text",
-                    LineView { line: Line::Named(text::NOT_UNIQUE), name: shared }
-                }
-            }
-        }
+        NoticeBox { notice: NOT_UNIQUE }
     }
 }
 

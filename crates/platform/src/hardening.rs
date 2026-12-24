@@ -9,12 +9,13 @@
 //!
 //! | Platform | Behaviour |
 //! |---|---|
-//! | Linux, Android | Two steps. (1) `setrlimit(RLIMIT_CORE, 0, 0)`: soft **and hard** limit zero, so the process cannot raise it again and children inherit it. (2) `prctl(PR_SET_DUMPABLE, 0)`: the kernel refuses to produce a core dump for a non-dumpable process, whatever `RLIMIT_CORE` and `core_pattern` say. Result: [`Hardening::CoreDumpsDisabled`]. |
-//! | macOS, iOS, the BSDs | `setrlimit(RLIMIT_CORE, 0, 0)` as above. There is no `prctl`; the limit is honoured because these systems write core files directly. Result: [`Hardening::CoreDumpsDisabled`]. |
+//! | Linux, Android | Three steps. (1) `setrlimit(RLIMIT_CORE, 1, 1)`: soft **and hard** limit 1, so the process cannot raise it again and children inherit it. At 1 the kernel starts no dump program (measured on Linux 7.3.8) and writes no core file (read in the kernel source, not measured). A hard limit that is already 0 stays 0. (2) Write 0 to `/proc/self/coredump_filter`: a dump of a program that the process starts holds no process memory. A failure of this step is ignored and not reported. (3) `prctl(PR_SET_DUMPABLE, 0)`: the kernel refuses to produce a core dump for a non-dumpable process, whatever `RLIMIT_CORE` and `core_pattern` say. Result: [`Hardening::CoreDumpsDisabled`]. |
+//! | macOS, iOS, the BSDs | `setrlimit(RLIMIT_CORE, 0, 0)`, soft and hard limit zero. There is no `prctl`; the limit is honoured because these systems write core files directly. Result: [`Hardening::CoreDumpsDisabled`]. |
 //! | Windows | **No-op**, [`Hardening::Unsupported`]. Windows has no `RLIMIT_CORE`; crash dumps come from Windows Error Reporting, controlled by machine or user registry policy (`LocalDumps`), not by the process. Closing that needs a Win32 call (`SetErrorMode`, `unsafe`) through a safe wrapper crate. |
 //! | `wasm32` (web client) | **No-op**, [`Hardening::Unsupported`]. The browser sandbox owns the address space; there is no core dump of the page's memory that the code could control. |
 //!
-//! Why `RLIMIT_CORE = 0` is not enough on Linux, and its limits: ADR 0001 section 2.12.
+//! Why the limit is 1 on Linux and not 0, why the filter comes before
+//! `PR_SET_DUMPABLE`, what was measured and what is left: ADR 0001 section 2.12.
 //!
 //! On Linux and Android the process also raises its soft `RLIMIT_MEMLOCK` to
 //! the hard limit, so the locked buffers of the secret types (ADR 0001 section
@@ -58,9 +59,10 @@ pub enum HardenError {
 /// `main`, before any secret exists and before any thread is started.
 ///
 /// It is idempotent. Lowering a limit and clearing `dumpable` never need
-/// privileges, so a failure is unexpected and the caller should treat it as
-/// fatal for a process that holds secrets. A refused raise of the memory-lock
-/// limit is ignored, never an error.
+/// privileges, and a hard core limit that is already 0 is kept, so a failure is
+/// unexpected and the caller should treat it as fatal for a process that holds
+/// secrets. A refused raise of the memory-lock limit and a dump filter that
+/// cannot be written are ignored, never an error.
 ///
 /// # Errors
 ///
@@ -103,21 +105,58 @@ fn raise_memory_lock_limit() {
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn raise_memory_lock_limit() {}
 
+/// The core limit of a hardened process: a program it starts is dumpable again,
+/// and 1 is the one value at which the kernel starts no dump program (ADR 0001
+/// section 2.12).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const CORE_LIMIT: u64 = 1;
+/// The core limit of a hardened process: these systems write core files directly.
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const CORE_LIMIT: u64 = 0;
+
+/// Sets the core limit to [`CORE_LIMIT`]. `EPERM` means that the hard limit is
+/// already 0 and may not be raised; it stays 0.
 #[cfg(unix)]
-fn disable_core_dumps() -> Result<Hardening, HardenError> {
+fn limit_core_dumps() -> rustix::io::Result<()> {
+    match set_core_limit(CORE_LIMIT) {
+        Err(rustix::io::Errno::PERM) => set_core_limit(0),
+        answer => answer,
+    }
+}
+
+/// Sets the soft and the hard `RLIMIT_CORE` to `value`.
+#[cfg(unix)]
+fn set_core_limit(value: u64) -> rustix::io::Result<()> {
     use rustix::process::{Resource, Rlimit, setrlimit};
 
     setrlimit(
         Resource::Core,
         Rlimit {
-            current: Some(0),
-            maximum: Some(0),
+            current: Some(value),
+            maximum: Some(value),
         },
     )
-    .map_err(|errno| HardenError::SystemCall {
+}
+
+/// Empties the dump filter, which a program this process starts inherits: its
+/// dump then holds no process memory, whatever the core pattern and the limit
+/// are. A failure is ignored: the process itself is held by `PR_SET_DUMPABLE`
+/// and a program it starts by the core limit (ADR 0001 section 2.12).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn empty_dump_filter() {
+    let _ignored = pigeon_fsio::core_filter::exclude_own_memory();
+}
+
+#[cfg(unix)]
+fn disable_core_dumps() -> Result<Hardening, HardenError> {
+    limit_core_dumps().map_err(|errno| HardenError::SystemCall {
         step: "setrlimit(RLIMIT_CORE)",
         source: errno.into(),
     })?;
+
+    // Before `PR_SET_DUMPABLE`: after it the kernel refuses the write.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    empty_dump_filter();
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
@@ -147,6 +186,10 @@ mod memlock_tests;
 #[cfg(test)]
 mod target_tests;
 
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod core_limit_tests;
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -161,46 +204,49 @@ mod tests {
         SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn core_limit() -> (Option<u64>, Option<u64>) {
+    /// The soft and the hard `RLIMIT_CORE` of this process.
+    pub(super) fn core_limit() -> (Option<u64>, Option<u64>) {
         let limit = getrlimit(Resource::Core);
         (limit.current, limit.maximum)
     }
 
+    /// The limit `harden_process` leaves, and another value for the control.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const EXPECTED_AND_OTHER: (u64, u64) = (1, 0);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    const EXPECTED_AND_OTHER: (u64, u64) = (0, 1);
+
     #[test]
-    fn harden_process_sets_the_core_limit_to_zero() {
+    fn harden_process_sets_the_core_limit_and_nothing_raises_it_again() {
         let _turn = serial();
-        // Negative control: put the limit at 1 byte first (lowering from
-        // "unlimited" needs no privileges), then read it back. This proves
-        // that `getrlimit` reflects real changes, so the final `(0, 0)` below
-        // cannot come from a reader that always answers zero. If the hard
-        // limit is already zero the baseline cannot be raised and the final
-        // assertion holds trivially for the environment; say so loudly.
+        let (expected, other) = EXPECTED_AND_OTHER;
         let (_, hard) = core_limit();
         if hard == Some(0) {
-            eprintln!("note: hard RLIMIT_CORE is already 0 here; control skipped");
-        } else {
-            setrlimit(
-                Resource::Core,
-                Rlimit {
-                    current: Some(1),
-                    maximum: hard,
-                },
-            )
-            .expect("lower the soft limit to 1");
-            assert_eq!(core_limit().0, Some(1));
+            eprintln!("note: skipped, the hard RLIMIT_CORE is already 0 here");
+            return;
         }
+        // Control: the soft limit starts at another value and reads back as
+        // that value, so the limit below is the work of `harden_process`.
+        setrlimit(
+            Resource::Core,
+            Rlimit {
+                current: Some(other),
+                maximum: hard,
+            },
+        )
+        .expect("the soft limit moves below the hard one");
+        assert_eq!(core_limit().0, Some(other));
 
         let outcome = harden_process().expect("harden_process");
         assert_eq!(outcome, Hardening::CoreDumpsDisabled);
-        assert_eq!(core_limit(), (Some(0), Some(0)));
+        assert_eq!(core_limit(), (Some(expected), Some(expected)));
 
-        // The hard limit is zero too, so the process cannot raise it again.
         assert!(
             setrlimit(
                 Resource::Core,
                 Rlimit {
-                    current: Some(1),
-                    maximum: Some(1),
+                    current: Some(expected + 1),
+                    maximum: Some(expected + 1),
                 },
             )
             .is_err(),
@@ -212,7 +258,7 @@ mod tests {
             harden_process().expect("second call"),
             Hardening::CoreDumpsDisabled
         );
-        assert_eq!(core_limit(), (Some(0), Some(0)));
+        assert_eq!(core_limit(), (Some(expected), Some(expected)));
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]

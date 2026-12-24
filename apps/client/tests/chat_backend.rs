@@ -4,20 +4,21 @@
 //! Without a node: the runtime starts with no account, refuses a start it has
 //! no account for, and its drop returns once its thread has ended.
 //!
-//! With a node (`#[ignore]`, run with `--ignored`): one account is made by
-//! the real first-run backend and its first send is lost; after a restart it
-//! opens as not finished, is sent again, handed to the chat runtime by
-//! "Open Pigeon Swarm", and opened there; the shell reads its own name back.
-//! Two and three accounts add each other by card, by name and by full username,
-//! and compare their safety numbers through the account library. An account that
-//! wrote a message is closed, opened again by its password, given its node after
-//! the unlock, and reads the message back. Then a second device of that account,
+//! With a node (`#[ignore]`, run with `--ignored`): one account is made by the
+//! real first-run backend and its first send is lost; after a restart it opens
+//! as not finished, is sent again, handed to the chat runtime by "Open Pigeon
+//! Swarm", and opened there; the shell reads its own name back. Two and three
+//! accounts add each other by card, by name and by full username, and compare
+//! their safety numbers through the account library. An account that wrote a
+//! message is closed, opened again by its password, given its node after the
+//! unlock, and reads the message back. Then a second device of that account,
 //! restored from its seed, removes it: the next unlock opens it for reading
-//! only, with no node, and it still reads the message. A message written with
-//! no node goes out after the next start, and one that arrived long ago is not
-//! told as lost.
-//! The address of the node comes from the file named by
-//! `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the client).
+//! only, with no node, and it still reads the message. An account is restored
+//! in a new folder by the first run itself, and receives a message there. A
+//! message written with no node goes out after the next start, and one that
+//! arrived long ago is not told as lost. The address of the node comes from the
+//! file named by `PIGEON_CLIENT_NODE_FILE` (a test input, not a setting of the
+//! client).
 //!
 //! The log tests at the end send real messages through the node and read what
 //! the client logged: the log of the client holds no message text, no name, no
@@ -54,16 +55,19 @@ use pigeon_client::port::chat::{
 };
 use pigeon_client::port::devices::DeviceState;
 use pigeon_client::port::first_run::{
-    AccountNode, AfterPublish, DisplayName, FirstRunBackend, IdOrigin, LowerTierChoice,
-    NodeAddress, NodeBackend, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, PublishFailure,
-    PublishFault, ReachedNode, SendAgainFault, Unfinished, UnlockAnswer, UnlockPolicy, Unlocked,
+    AccountNode, AfterPublish, DisplayName, FirstRunBackend, IdOrigin, Lookup, LowerTierChoice,
+    NodeAddress, NodeBackend, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart, ProtectRefusal,
+    PublishFailure, PublishFault, ReachedNode, RestoreEnd, SendAgainFault, Unfinished,
+    UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
 };
+use pigeon_client::port::paper::PaperCopy;
+use pigeon_client::port::password::{ChangeFault, PasswordChanged};
 use pigeon_client::port::profile::{BioText, PictureState, ProfileEntry, ProfileFault};
 use pigeon_client::port::username::{
     FullNameText, HeldNow, NodeFault, OwnName, Standing, TypedName as TypedUsername, UsernameFault,
     UsernameWrite,
 };
-use pigeon_client::secret::SecretText;
+use pigeon_client::secret::{ChangeEntry, SecretText};
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_platform::key_files::{read_settings_file, update_settings_file};
@@ -394,7 +398,12 @@ fn add_by_full_username(
 /// Unlocks the account in the folder of `backends` with its password, and hands
 /// it to the app on the node it keeps, which must be `node`.
 fn unlocked_on(backends: &Backends, node: &str) {
-    let password = SecretText::from_field(PASSWORD.to_owned());
+    unlocked_with(backends, node, PASSWORD);
+}
+
+/// As [`unlocked_on`], with the password `password`.
+fn unlocked_with(backends: &Backends, node: &str, password: &str) {
+    let password = SecretText::from_field(password.to_owned());
     let kept = match block_on(backends.first_run.unlock(password, UnlockPolicy::Checked)) {
         Ok(UnlockAnswer::Opened(Unlocked {
             node: AccountNode::Kept(kept),
@@ -532,8 +541,15 @@ fn a_person_found_by_name_or_by_full_username_is_added_and_every_refusal_is_type
     assert_eq!(added.number.groups().len(), 12);
     assert_eq!(listed_trust(&cy, one.account), Some(Trust::NotVerified));
 
-    // Ada adds Cy by the full username, and computes the same number.
+    // The account number of the result and of the contact is the end of the
+    // full username, which Ada reads in her own app.
     let ada_full = full_username(one.account, &ada_name);
+    let symbols = |text: &str| text.replace(['-', ' '], "");
+    let (_, end) = ada_full.split_once('#').expect("a full username");
+    assert_eq!(symbols(one.number.text()), symbols(end));
+    assert_eq!(added.contact.number, one.number);
+
+    // Ada adds Cy by the full username, and computes the same number.
     let cy_key = own_account(&cy);
     let cy_at_ada = cy_is_added_by_full_username(
         &ada,
@@ -1133,6 +1149,7 @@ fn reads_with_no_session(backends: &Backends, with: AccountKey, planted: &str) {
 fn an_account_opened_again_by_its_password_opens_on_the_node_it_keeps_and_reads_its_history() {
     let node = node_address();
     let (dir_a, ada, _, seed) = opened_with_seed(&node, "Ada Lovelace");
+    the_paper_copy_of_the_seed_is_checked(&ada, &seed);
     let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
     let bruno_card = card_of(&bruno);
     let _ada_at_bruno = add_by_card(&bruno, &card_of(&ada));
@@ -1226,6 +1243,43 @@ fn an_account_opened_again_by_its_password_opens_on_the_node_it_keeps_and_reads_
     drop(runtime);
     learns_of_the_removal(dir_a.path(), &node);
     a_removed_device_still_reads(dir_a.path(), &own_node, bruno_key, planted, sent.row);
+}
+
+/// `backends` checks typed copies of `seed`, the 16 groups of its account with
+/// their check letters: the right ones match however they are written, a slip
+/// with the letters names its group, one without them is another seed, and a
+/// text with a group too few is no seed. No assertion prints what was typed.
+fn the_paper_copy_of_the_seed_is_checked(backends: &Backends, seed: &SecretText) {
+    let check = |typed: String| {
+        let typed = SecretText::from_field(typed);
+        block_on(backends.chat.check_paper_copy(typed))
+    };
+    let other = |character: char| if character == 'a' { 'b' } else { 'a' };
+    let whole: Vec<char> = seed.as_str().chars().collect();
+    let groups: Vec<&[char]> = whole.chunks(5).collect();
+    assert_eq!(groups.len(), 16);
+    let bare: String = groups.iter().flat_map(|group| &group[..4]).collect();
+
+    assert_eq!(check(seed.as_str().to_owned()), Ok(PaperCopy::Match));
+    assert_eq!(check(bare.clone()), Ok(PaperCopy::Match));
+    let written: Vec<String> = groups
+        .iter()
+        .map(|group| group[..4].iter().collect::<String>().to_uppercase())
+        .collect();
+    assert_eq!(check(written.join(" - ")), Ok(PaperCopy::Match));
+
+    // The first character of group 7, with the letters and without them.
+    let mut slip = whole.clone();
+    slip[30] = other(slip[30]);
+    let named = Ok(PaperCopy::Groups(vec![7]));
+    assert_eq!(check(slip.iter().collect()), named);
+    let mut slip: Vec<char> = bare.chars().collect();
+    slip[24] = other(slip[24]);
+    assert_eq!(check(slip.iter().collect()), Ok(PaperCopy::NoMatch));
+
+    let short: String = whole[..75].iter().collect();
+    assert_eq!(check(short), Ok(PaperCopy::NotASeed));
+    assert_eq!(check("a".repeat(100_000)), Ok(PaperCopy::NotASeed));
 }
 
 /// Restores the account of `seed` as a second device, in the profile
@@ -1328,6 +1382,54 @@ fn a_removed_device_still_reads(
     assert!(refused.is_err(), "{refused:?}");
     drop(device);
     assert_lock_free(dir);
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn an_account_is_restored_from_its_seed_in_a_new_folder_and_receives_a_message() {
+    let node = node_address();
+    let (dir_a, first, _, seed) = opened_with_seed(&node, "Ada Lovelace");
+    let own = own_account(&first);
+    drop(first);
+    let number = own_number(dir_a.path());
+
+    // Another computer: a new folder, the node, a password and the seed.
+    let dir = folder();
+    let ada = start(dir.path());
+    assert_eq!(block_on(ada.first_run.profile_start()), ProfileStart::Fresh);
+    let kept = use_node(&ada.first_run, &node);
+    let password = SecretText::from_field(PASSWORD.to_owned());
+    let choice = LowerTierChoice::PasswordOnlyIfStoreCannotAnswer;
+    let set = block_on(ada.first_run.set_password(password, choice));
+    assert!(set.is_ok(), "{set:?}");
+    let read = block_on(ada.first_run.read_seed(seed));
+    assert!(read.is_ok(), "{read:?}");
+    assert_eq!(
+        block_on(ada.first_run.find_account(&kept, choice)),
+        Ok(Lookup::Found)
+    );
+    let restored = block_on(ada.first_run.restore());
+    assert!(
+        matches!(restored, Ok(RestoreEnd::Restored(_))),
+        "{restored:?}"
+    );
+
+    // It is the same account, in the folder and in the app.
+    let opened_as = block_on(ada.first_run.open_session());
+    assert_eq!(opened_as.map(|own| own.text().to_owned()), Ok(number));
+    assert_eq!(block_on(ada.first_run.open_app()), Ok(()));
+    let started = block_on(ada.chat.start());
+    assert!(started.is_ok(), "{started:?}");
+    assert_eq!(own_account(&ada), own);
+
+    // A person writes to it, and it answers.
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let (ada_key, bruno_key) = acquainted(&ada, &bruno);
+    assert_eq!(ada_key, own);
+    assert_eq!(
+        history(&ada, bruno_key).last(),
+        Some(&(Direction::Received, "hello, Ada".to_owned()))
+    );
 }
 
 /// The backends on the account of the folder `dir`, opened again by its
@@ -1655,6 +1757,7 @@ fn a_locked_account_opens_again_and_receives_and_moves_to_a_saved_node_only_with
     // The new session confirms its held contacts, so the message comes named:
     // the inbox loop of the new session read it from the node and knows Bruno.
     wait_for_message(&ada, bruno_key, Duration::from_secs(90));
+    the_password_is_changed_and_changed_back(&ada, &node);
 
     // The Nodes page: the person types another address of the node. A save that
     // reaches the settings file and not the account is no save, and the next
@@ -1691,6 +1794,50 @@ fn a_locked_account_opens_again_and_receives_and_moves_to_a_saved_node_only_with
         new.carried() > after_a_lock,
         "the saved node was not dialled"
     );
+}
+
+/// Changes the password of the open account of `backends`: a wrong current one
+/// changes nothing, after a change only the new one opens the account, and the
+/// change back gives the first one to what comes next.
+fn the_password_is_changed_and_changed_back(backends: &Backends, node: &str) {
+    let secret = |text: &str| SecretText::from_field(text.to_owned());
+    let change = |current: &str, new: &str| {
+        let entry = ChangeEntry::new(secret(current), secret(new));
+        block_on(backends.chat.change_password(entry))
+    };
+    let locked = || {
+        block_on(backends.chat.lock());
+        let _ = block_on(backends.first_run.profile_start());
+    };
+    let refused = |password: &str| {
+        let answer = block_on(
+            backends
+                .first_run
+                .unlock(secret(password), UnlockPolicy::Checked),
+        );
+        assert_eq!(answer.err(), Some(UnlockFault::WrongPasswordOrFactor));
+    };
+    let new = "five other random words here";
+    let wrong = ChangeFault::Current(UnlockFault::WrongPasswordOrFactor);
+    assert_eq!(change(new, new), Err(wrong));
+    let short = ChangeFault::New(ProtectRefusal::PasswordTooShort);
+    assert_eq!(change(PASSWORD, "short"), Err(short));
+    locked();
+    refused(new);
+    unlocked_with(backends, node, PASSWORD);
+    assert!(block_on(backends.chat.start()).is_ok());
+
+    assert_eq!(change(PASSWORD, new), Ok(PasswordChanged::Confirmed));
+    locked();
+    refused(PASSWORD);
+    unlocked_with(backends, node, new);
+    assert!(block_on(backends.chat.start()).is_ok());
+    assert_eq!(change(new, PASSWORD), Ok(PasswordChanged::Confirmed));
+
+    // With no open account nothing is sent, and nothing says it was changed.
+    locked();
+    assert_ne!(change(PASSWORD, new), Ok(PasswordChanged::Confirmed));
+    opened_on(backends, node);
 }
 
 /// How many connections the relay of a saved node carries: more than a session

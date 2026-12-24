@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! First run: the screens that create an account, or find the one of a
+//! First run: the screens that create an account, or restore the one of a
 //! recovery seed.
 //!
 //! The flow is one component in one page, with no route and no history entry,
@@ -39,8 +39,8 @@ use crate::components::texts::texts;
 use crate::driver::{self, Carried};
 use crate::model::first_run::strings::{self, NotBuilt, Notice, Tone};
 use crate::model::first_run::{
-    Effect, Event, Finishing, FirstRun, MismatchStep, NodeFor, NodeStep, Outcome, Protect,
-    SeedGate, SeedShown, Session, Stage, WelcomeEvent,
+    Effect, Event, Finishing, FinishingEvent, FirstRun, MismatchStep, NodeFor, NodeStep, Outcome,
+    Protect, SeedGate, SeedShown, Session, Stage, WelcomeEvent,
 };
 use crate::port::first_run::{FirstRunBackend, Tier};
 use crate::screens::node_copy::pasteboard;
@@ -126,6 +126,8 @@ pub(crate) struct Flow {
     submit: Callback<(Control, Rc<FormData>)>,
     /// Show or Hide of a secret field was pressed.
     toggle: Callback<Toggle>,
+    /// The question about a removal stood for the wait of its answer.
+    stood: Callback<()>,
 }
 
 impl Flow {
@@ -146,6 +148,11 @@ impl Flow {
     /// Show or Hide of the secret field `which`. The event carries no data.
     pub(crate) fn toggle(self, which: Toggle) {
         self.toggle.call(which);
+    }
+
+    /// Lets the answer that removes be pressed.
+    pub(crate) fn question_stood(self) {
+        self.stood.call(());
     }
 }
 
@@ -233,7 +240,8 @@ const fn dialog_open(stage: &Stage) -> bool {
     match stage {
         Stage::SeedGate(SeedGate::CancelAsked { .. })
         | Stage::SeedShown(SeedShown::CancelAsked { .. })
-        | Stage::Mismatch(MismatchStep::CancelAsked) => true,
+        | Stage::Mismatch(MismatchStep::CancelAsked)
+        | Stage::Finishing(Finishing::AskingToRemove { .. }) => true,
         Stage::CheckNotes(notes) => notes.asked,
         Stage::Unlock(unlock) => unlock.asks_about_the_old_store(),
         Stage::Protect(Protect::Editing(form)) => form.dialog,
@@ -252,6 +260,8 @@ const fn dialog_open(stage: &Stage) -> bool {
             | Finishing::OpeningSent
             | Finishing::Unsendable { .. }
             | Finishing::NeverSigned
+            | Finishing::Removing
+            | Finishing::NotAllRemoved(_)
             | Finishing::OpenFailed(_),
         )
         | Stage::Welcome(_)
@@ -364,7 +374,16 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
         }
     });
     let toggle = use_callback(move |which: Toggle| handlers::toggle(which, &mut model.write()));
-    let flow = Flow { submit, toggle };
+    let stood = use_callback(move |()| {
+        model
+            .write()
+            .apply(Event::Finishing(FinishingEvent::QuestionStood));
+    });
+    let flow = Flow {
+        submit,
+        toggle,
+        stood,
+    };
     use_context_provider(|| flow);
 
     let pasted_copy = backend.pasted_copy();
@@ -417,7 +436,12 @@ pub fn FirstRunFlow(model: Signal<FirstRun>) -> Element {
                             unlock::UnlockView { unlock, generation, locked: session.lock_note() }
                         },
                         Stage::Restore(state) => rsx! {
-                            restore::RestoreView { state, generation, copy: pasted_copy }
+                            restore::RestoreView {
+                                state,
+                                generation,
+                                copy: pasted_copy,
+                                setup: session.setup(),
+                            }
                         },
                     }
                 }

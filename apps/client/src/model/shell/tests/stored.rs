@@ -6,7 +6,7 @@ use super::link::started;
 use super::{moved, port, refused, reload, report, user};
 use crate::model::shell::{
     Kept, Link, Main, PortAnswer, Refusal, Removal, Shell, ShellEffect, ShellEvent, Stored,
-    UserEvent,
+    Subject, UserEvent,
 };
 use crate::port::chat::{
     AccountKey, ChatEvent, ChatPage, ContactPage, Direction, LinkState, ListFault, Me, RequestLine,
@@ -309,7 +309,10 @@ fn a_late_report_brings_no_deleted_contact_and_no_old_alias_back() {
     // While the account opens, Ada is deleted and Bruno gets an alias.
     let ada = contact(1, "Ada").account;
     let op = super::op(7);
-    shell.removal = Some(Removal::Deleting { with: ada, op });
+    shell.removal = Some(Removal::Deleting {
+        with: Subject::of(&contact(1, "Ada")),
+        op,
+    });
     let gone = port(PortAnswer::ContactDeleted {
         op,
         with: ada,

@@ -36,13 +36,14 @@ use super::list::{is_contact, stored_username};
 use super::mapping::{
     add_card_fault, add_fault, card_fault, find_fault, nodes_changed, paste_fault, trust_read,
 };
-use super::session::{ChatSession, SharedState, key_of, route_of};
+use super::session::{ChatSession, SharedState, key_of, number_of, route_of};
 use super::thread::Answer;
 use crate::port::chat::{
     AccountHex, AccountKey, AddFault, Added, CardFault, CardFound, CardText, ChatEvent,
     ContactLine, ContactName, FindFault, Found, PasteFault, PastedCard, Route, SafetyNumber,
     SearchText,
 };
+use crate::port::first_run::AccountNumber;
 
 /// The port call `own_card`.
 pub(super) async fn own_card(shared: &SharedState) -> Result<CardText, CardFault> {
@@ -118,7 +119,7 @@ fn found_of(entry: &AccountHandle) -> Found {
     Found {
         account: AccountKey::new(entry.account_id),
         username: ContactName::chosen(entry.name.as_str().to_owned()),
-        hex: AccountHex::new(lowercase_hex(&entry.account_id)),
+        number: AccountNumber::new(entry.account_number().to_display_text()),
     }
 }
 
@@ -137,12 +138,13 @@ pub(super) fn read_card(
 ) -> Result<CardFound, PasteFault> {
     let card = card_of_text(pasted.as_text())?;
     let account = *card.account_bytes();
+    let number = AccountNumber::new(card.account_number().to_display_text());
     let mut state = shared.borrow_mut();
     let session = state.session.as_mut().ok_or(PasteFault::Closed)?;
     session.last_card = Some(card);
     Ok(CardFound {
         account: AccountKey::new(account),
-        hex: AccountHex::new(lowercase_hex(&account)),
+        number,
     })
 }
 
@@ -380,6 +382,7 @@ async fn finish(
             account: key,
             name,
             hex: AccountHex::new(hex),
+            number: number_of(&account),
             trust,
             route,
             chosen,

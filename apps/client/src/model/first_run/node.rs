@@ -14,8 +14,10 @@
 //! file lists is a start value of the field and no more. What follows an
 //! accepted node and "Back" differ (see [`NodeFor`]).
 //!
-//! The restore of an account asks here for the node that has it: once before the
-//! seed is typed, and again when the person wants to look on another node.
+//! The restore of an account asks here for the node that has it: once before
+//! the seed is typed, and again when the person wants to look on another node.
+//! A restore that stopped half way starts here too, with the node it began with
+//! in the field: that one node can always finish it.
 
 use super::{
     Effect, Next, Protect, Refusal, Session, Setup, Stage, Step, Unlock, UnlockState, Welcome,
@@ -229,6 +231,9 @@ pub enum NodeFor {
         /// Its account number.
         number: AccountNumber,
     },
+    /// The account whose restore stopped half way in this folder. Its password
+    /// is known, so the seed comes next.
+    StoppedRestore,
 }
 
 impl NodeStep {
@@ -242,6 +247,7 @@ impl NodeStep {
             purpose: match session.setup() {
                 Setup::NewAccount => NodeFor::NewAccount,
                 Setup::Restore => NodeFor::Restore,
+                Setup::StoppedRestore => NodeFor::StoppedRestore,
             },
         }
     }
@@ -255,14 +261,22 @@ impl NodeStep {
         }
     }
 
+    /// The step for a restore that stopped, with `entry`, the node it began
+    /// with, in its field.
+    pub(super) const fn for_the_stopped_restore(entry: NodeEntry) -> Self {
+        Self {
+            form: NodeForm::typing(entry),
+            purpose: NodeFor::StoppedRestore,
+        }
+    }
+
     /// The step for an account that keeps no node, with `listed`, the first
     /// node of the settings file, in its field. The field gets the name and
     /// port only: the file is no proof of an id, so the node that answers is
     /// shown with its whole id.
     pub(super) fn for_account_with_no_node(listed: Option<&SavedNode>) -> Self {
-        let entry = listed.map_or_else(String::new, |node| node.name_and_port().to_owned());
         Self {
-            form: NodeForm::typing(NodeEntry::typed(entry)),
+            form: NodeForm::typing(listed_entry(listed)),
             purpose: NodeFor::OpenedAccount { unreadable: false },
         }
     }
@@ -276,11 +290,18 @@ impl NodeStep {
     }
 }
 
+/// The name and port of `listed`, the first node of the settings file, as the
+/// text of the field; nothing when the file lists none.
+pub(super) fn listed_entry(listed: Option<&SavedNode>) -> NodeEntry {
+    NodeEntry::typed(listed.map_or_else(String::new, |node| node.name_and_port().to_owned()))
+}
+
 /// What can happen on the node step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeEvent {
-    /// "Back". For an opened account it closes the account, and for a seed that
-    /// is held it drops the seed.
+    /// "Back". For an opened account it closes the account, for a seed that is
+    /// held it drops the seed, and for a restore that stopped it drops the
+    /// password.
     BackPressed,
     /// An event of the form.
     Form(NodeFormEvent),
@@ -339,6 +360,11 @@ fn back(state: &NodeStep, session: &Session) -> Next {
             &session.leading_to(Setup::NewAccount),
         ),
         NodeFor::RestoreElsewhere { .. } => restore::back_to_the_field(session),
+        // The gate asks for the password again, and the folder is as it was.
+        NodeFor::StoppedRestore => {
+            let gate = Unlock::fresh(session.tier());
+            Next::to(Stage::Unlock(gate), &Session::new()).then(Effect::CancelSetup)
+        }
     }
 }
 
@@ -354,6 +380,7 @@ fn accepted(purpose: &NodeFor, session: &Session, node: &ReachedNode) -> Next {
                 .then(Effect::ReadOffer)
         }
         NodeFor::RestoreElsewhere { number } => restore::looking(number.clone(), &session),
+        NodeFor::StoppedRestore => restore::to_the_field(&session),
         NodeFor::OpenedAccount { .. } => {
             let gate = Unlock::fresh(session.tier()).at(UnlockState::Opening);
             Next::to(Stage::Unlock(gate), &session).then(Effect::OpenUnlocked(address))

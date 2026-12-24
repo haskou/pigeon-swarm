@@ -4,14 +4,16 @@
 //!
 //! A first `IdentityDoc` of an unknown account, submitted by a client, needs the
 //! owner's "allow new identities", a free place under `max_identities`, and a
-//! document that lists a network this node serves. **That gates only identities
-//! that enter through this node**: a record that arrives by replication or by a
-//! bridge goes through [`IdentityDocStore::publish`](super::IdentityDocStore::publish),
-//! which applies none of this (ADR 0014 O6).
+//! document that lists a network this node serves. An account that already holds
+//! a place, by a username record, is not new: it needs the served network only.
+//! A username record under a new key asks the same question (ADR 0030 section 2.3).
+//! **That gates only identities that enter through this node**: a record that
+//! arrives by replication or by a bridge goes through
+//! [`IdentityDocStore::publish`](super::IdentityDocStore::publish), which applies
+//! none of this (ADR 0014 O6).
 //!
-//! The policy is a value, built from the validated node configuration. It
-//! decides nothing about the store: the store asks it (`judge_document`) and
-//! counts under its own write lock.
+//! The policy is a value, built from the validated node configuration. The store
+//! asks it (`judge_document`) and counts under its own write lock.
 
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
@@ -23,7 +25,8 @@ use pigeon_proto::identity_records::NetworkId;
 /// and nothing is removed to make room (spec §4.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdmissionRefusal {
-    /// `REGISTRATION_CLOSED`: the owner does not allow new identities.
+    /// `REGISTRATION_CLOSED`: the owner does not allow new identities, and the
+    /// account holds no place or the node serves no network.
     RegistrationClosed,
     /// `NETWORK_NOT_LISTED`: the document lists none of the networks this node
     /// serves (ADR 0014 section 2.4).
@@ -33,14 +36,14 @@ pub enum AdmissionRefusal {
     QuotaExceeded,
 }
 
-/// The networks this node serves: at least one, so that a node which allows new
-/// identities always has a network to admit them to.
+/// The networks this node serves: at least one, so that "no network" is never
+/// read as "every network".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServedNetworks(BTreeSet<NetworkId>);
 
-/// The served networks of an open node cannot be empty.
+/// The set of served networks cannot be empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a node that allows new identities must serve at least one network")]
+#[error("the list of served networks is empty")]
 pub struct NoServedNetwork;
 
 impl ServedNetworks {
@@ -69,9 +72,16 @@ impl ServedNetworks {
 /// in takes nobody (spec §4.5, ADR 0014 section 2.7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum IdentityAdmission {
-    /// No new identities (`allow_new_identities` is off).
+    /// No new identities (`allow_new_identities` is off) and no served network:
+    /// closed for everybody, an account that holds a place included.
     #[default]
     Closed,
+    /// No new identities; an account that holds a place can still store a first
+    /// document or a username record under a new key, in these networks.
+    ClosedServing {
+        /// The networks this node serves.
+        served_networks: ServedNetworks,
+    },
     /// New identities are taken until the node holds `max_identities` that
     /// entered through it, if they list a served network.
     Open {
@@ -83,32 +93,34 @@ pub enum IdentityAdmission {
 }
 
 impl IdentityAdmission {
-    /// The cheap checks on a first document, before any signature work: the
-    /// switch, then the networks the document lists. Returns the quota when the
-    /// document may go on; the count is then checked against it by the caller,
-    /// which reads it (before the lock) and again inside its write transaction.
+    /// The cheap checks on a first document or on a username record under a new
+    /// key, before any signature work: the switch, which an account that
+    /// `holds_a_place` passes on a node with served networks, then the `listed`
+    /// networks. Returns the quota that the caller checks its count against, or
+    /// `None` when the record takes no new place.
     ///
     /// # Errors
     /// [`AdmissionRefusal::RegistrationClosed`] or
     /// [`AdmissionRefusal::NetworkNotListed`].
     pub(in crate::records) fn judge_document(
         &self,
+        holds_a_place: bool,
         listed: &[NetworkId],
-    ) -> Result<NonZeroU64, AdmissionRefusal> {
-        match self {
-            Self::Closed => Err(AdmissionRefusal::RegistrationClosed),
+    ) -> Result<Option<NonZeroU64>, AdmissionRefusal> {
+        let (served_networks, quota) = match self {
             Self::Open {
-                served_networks, ..
-            } if !served_networks.is_listed_in(listed) => Err(AdmissionRefusal::NetworkNotListed),
-            Self::Open { max_identities, .. } => Ok(*max_identities),
-        }
-    }
-
-    /// The quota of an open node; `None` when closed.
-    pub(super) const fn max_identities(&self) -> Option<NonZeroU64> {
-        match self {
-            Self::Closed => None,
-            Self::Open { max_identities, .. } => Some(*max_identities),
+                served_networks,
+                max_identities,
+            } => (served_networks, (!holds_a_place).then_some(*max_identities)),
+            Self::ClosedServing { served_networks } if holds_a_place => (served_networks, None),
+            Self::ClosedServing { .. } | Self::Closed => {
+                return Err(AdmissionRefusal::RegistrationClosed);
+            }
+        };
+        if served_networks.is_listed_in(listed) {
+            Ok(quota)
+        } else {
+            Err(AdmissionRefusal::NetworkNotListed)
         }
     }
 }

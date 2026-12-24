@@ -5,16 +5,16 @@
 use crate::model::first_run::strings::{Notice, Tone};
 use crate::model::shell::Link;
 use crate::model::shell::link::can_retry;
-use crate::model::shell::strings::{self, Line, NOT_BUILT, PersonNotice};
+use crate::model::shell::strings::{self, NOT_BUILT};
 use crate::port::chat::{LinkState, StartFault};
-use crate::test_probes::{english, user};
+use crate::test_probes::english;
 use crate::text::first_run::names;
 use crate::text::history::settings;
 use crate::text::shell::{
     add as add_keys, chat as chat_keys, home, not_built as not_built_keys, notice as notice_keys,
     side, trust as trust_keys,
 };
-use crate::text::{Key, KeyInfo, Language, Named, NoArgs, Part};
+use crate::text::{Key, KeyInfo, Language, Named, NoArgs};
 
 /// The sources of every word of the shell, the first run included.
 const ALL_SOURCES: [(&str, &str); 4] = [
@@ -41,35 +41,15 @@ fn say(key: Key<NoArgs>) -> String {
     english().plain(key).to_string()
 }
 
-/// The English of a line, with `NAME` where a name goes.
-fn said(line: Line) -> String {
-    match line {
-        Line::Plain(key) => say(key),
-        Line::Named(key) => english()
-            .sentence(key, &crate::text::Named, &[user("NAME")])
-            .iter()
-            .map(|part| match part {
-                Part::Words(words) => words.as_str(),
-                Part::Name(name) => name.as_str(),
-            })
-            .collect(),
-    }
-}
-
-/// The English of a notice with no name.
+/// The English of a notice.
 fn notice_said(notice: Notice) -> (String, String) {
     (say(notice.title), say(notice.text))
-}
-
-/// The English of a notice that may name a person.
-fn person_said(notice: PersonNotice) -> (String, String) {
-    (said(notice.title), said(notice.text))
 }
 
 #[test]
 fn no_text_gives_a_person_a_gender() {
     // The design drew one sample contact; a real contact can be anyone, so a
-    // text names the person or says "them".
+    // text says "this person" or "them".
     for (file, source) in ALL_SOURCES {
         for line in source
             .lines()
@@ -266,33 +246,9 @@ fn every_refusal_of_the_add_flow_has_its_own_words() {
 }
 
 /// The values of the messages of the add flow (SEC-30 of the design notes):
-/// each message that takes one, with the names of its values. A `name` is a
-/// username or a name that the person typed or another person chose, and it is
-/// drawn isolated; a `count` is a number. No refusal takes a value.
-const ADD_FLOW_VALUES: [(&str, &[&str]); 22] = [
-    (add_keys::ADD_NAMED.id(), &["name"]),
-    (add_keys::NOT_UNIQUE.id(), &["name"]),
-    (add_keys::RESULT_LINE.id(), &["count", "name"]),
-    (trust_keys::NUMBER_WITH.id(), &["name"]),
-    (trust_keys::SAME_NUMBER.id(), &["name"]),
-    (trust_keys::TYPE_NUMBER.id(), &["name"]),
-    (trust_keys::KEYS_CHANGED_TITLE.id(), &["name"]),
-    (trust_keys::KEYS_CHANGED_VERIFIED_TEXT.id(), &["name"]),
-    (trust_keys::KEYS_CHANGED_NOT_VERIFIED_TEXT.id(), &["name"]),
-    (trust_keys::HOLD_BAR_TEXT.id(), &["name"]),
-    (trust_keys::COMPARE_ROW_VERIFY.id(), &["name"]),
-    (trust_keys::BLOCK.id(), &["name"]),
-    (trust_keys::DELETE.id(), &["name"]),
-    (trust_keys::COMPARE_TITLE.id(), &["name"]),
-    (trust_keys::COMPARE_INTRO.id(), &["name"]),
-    (trust_keys::WHERE_TEXT.id(), &["name"]),
-    (trust_keys::VERIFIED_DONE.id(), &["name"]),
-    (trust_keys::MISMATCH_TITLE.id(), &["name"]),
-    (trust_keys::MISMATCH_TEXT.id(), &["name"]),
-    (trust_keys::NOT_A_CONTACT_TITLE.id(), &["name"]),
-    (trust_keys::NOT_A_CONTACT_TEXT.id(), &["name"]),
-    (trust_keys::NOT_CHANGED_TEXT.id(), &["name"]),
-];
+/// each message that takes one, with the names of its values. A `count` is a
+/// number. None takes a name, and no refusal takes a value.
+const ADD_FLOW_VALUES: [(&str, &[&str]); 1] = [(add_keys::RESULT_LINE.id(), &["count"])];
 
 /// The messages the add flow draws from: its own, those of the trust in the
 /// contact it adds, the shared notices and the names of the parts not built.
@@ -345,7 +301,7 @@ fn a_message_of_the_add_flow_that_is_missing_on_the_list_is_found() {
     more.push(KeyInfo::of::<Named>("planted"));
     assert_eq!(off_the_list(&more, &ADD_FLOW_VALUES), ["planted"]);
     let mut list = ADD_FLOW_VALUES.to_vec();
-    list[2].1 = &["count"];
+    list[0].1 = &[];
     assert_eq!(off_the_list(&messages, &list), [add_keys::RESULT_LINE.id()]);
     list = ADD_FLOW_VALUES.to_vec();
     list.push(("stray", &["name"]));
@@ -405,20 +361,20 @@ fn every_refusal_of_a_comparison_has_its_own_words() {
         NumberFault::Closed,
         NumberFault::Unclassified,
     ] {
-        let (title, _) = person_said(trust::number_fault(fault));
+        let (title, _) = notice_said(trust::number_fault(fault));
         assert!(seen.insert(title), "{fault:?} shares its title");
     }
     // `Contacts / refusals, compare numbers`, word for word.
-    let not_changed = person_said(trust::number_fault(NumberFault::NotChanged));
+    let not_changed = notice_said(trust::number_fault(NumberFault::NotChanged));
     assert_eq!(not_changed.0, "There is nothing to confirm.");
     assert_eq!(
         not_changed.1,
-        "NAME’s key has not changed since you last checked."
+        "This person’s key has not changed since you last checked."
     );
     let mismatch = trust::number_fault(NumberFault::Mismatch);
     assert_eq!(
-        person_said(mismatch).0,
-        "That is not the number for you and NAME."
+        notice_said(mismatch).0,
+        "That is not the number for you and this person."
     );
     assert_eq!(mismatch.tone, Tone::Danger);
 }
@@ -452,33 +408,18 @@ fn a_trust_chip_says_verified_only_for_a_verified_contact() {
 }
 
 #[test]
-fn a_fingerprint_is_sixteen_digits_in_four_groups() {
-    use crate::model::shell::strings::add;
-    use crate::text::arguments::CountedNamed;
-    assert_eq!(
-        add::fingerprint(&"05a17c3e9b24f6d0".repeat(4)),
-        "05A1 7C3E 9B24 F6D0"
-    );
-    // The line over the results says the count in the plural form of the
-    // language and puts the typed text in its place.
-    let line = |count: u64| -> String {
+fn the_line_over_the_results_counts_the_accounts_in_the_plural_form_of_the_language() {
+    use crate::text::arguments::Counted;
+    let line = |count: u64| {
         english()
-            .sentence(
-                add_keys::RESULT_LINE,
-                &CountedNamed { count },
-                &[user("ada")],
-            )
-            .iter()
-            .map(|part| match part {
-                Part::Words(words) => words.as_str(),
-                Part::Name(name) => name.as_str(),
-            })
-            .collect()
+            .words(add_keys::RESULT_LINE, &Counted { count })
+            .to_string()
     };
-    let after = " in the Public network. This search looks only in that network.";
-    assert_eq!(line(1), format!("1 person named “ada”{after}"));
-    assert_eq!(line(2), format!("2 people named “ada”{after}"));
-    assert_eq!(line(0), format!("0 people named “ada”{after}"));
+    let after =
+        " with this username in the Public network. This search looks only in that network.";
+    assert_eq!(line(1), format!("1 account found{after}"));
+    assert_eq!(line(2), format!("2 accounts found{after}"));
+    assert_eq!(line(0), format!("0 accounts found{after}"));
 }
 
 #[test]
@@ -541,7 +482,7 @@ fn every_reason_a_message_was_not_delivered_has_its_words() {
         NotDeliveredWhy::HistoryGone,
     ] {
         let line = more(Some(why)).unwrap_or_else(|| panic!("{why:?} has no words"));
-        assert!(seen.insert(said(line)), "{why:?} shares its words");
+        assert!(seen.insert(say(line)), "{why:?} shares its words");
     }
 }
 
@@ -606,34 +547,31 @@ fn the_texts_of_the_chat_design_are_kept_word_for_word() {
     );
     assert_eq!(say(chat_keys::SENT), "Sent");
     assert_eq!(
-        said(Line::Named(chat_keys::NOT_DELIVERED)),
-        "Not delivered. NAME may not have it."
+        say(chat_keys::NOT_DELIVERED),
+        "Not delivered. This person may not have it."
     );
     assert_eq!(say(crate::text::common::words::TRY_AGAIN), "Try again");
     assert_eq!(say(chat_keys::COMPARE_NUMBER), "Compare number");
     assert_eq!(say(chat_keys::LOADING_OLDER), "Loading older messages…");
-    assert_eq!(said(Line::Named(chat_keys::PLACEHOLDER)), "Message NAME");
+    assert_eq!(say(chat_keys::PLACEHOLDER), "Write a message");
 }
 
 #[test]
 fn the_texts_of_a_contact_held_by_username_are_the_words_of_the_design() {
     use crate::model::shell::strings::chat::HELD_NOTE;
     assert_eq!(HELD_NOTE.tone, Tone::Info);
-    let (title, text) = person_said(HELD_NOTE);
-    assert_eq!(title, "NAME has not written back yet");
+    let (title, text) = notice_said(HELD_NOTE);
+    assert_eq!(title, "This person has not written back yet");
     assert_eq!(
         text,
-        "Your messages go to NAME as a request. They can accept or ignore it. You are not told if they ignore it."
+        "Your messages go to this person as a request. They can accept or ignore it. You are not told if they ignore it."
     );
     assert_eq!(
         say(chat_keys::HELD_PRIVATE),
         "Only you and the owner of this username can read what happens here."
     );
-    let empty = said(Line::Named(chat_keys::HELD_EMPTY));
-    assert_eq!(
-        empty,
-        "Say hello. NAME gets your first message as a request."
-    );
+    let empty = say(chat_keys::HELD_EMPTY);
+    assert_eq!(empty, "Say hello. Your first message goes as a request.");
     // No line of a held contact says it accepted, or that a message arrived.
     for words in [title, text, empty] {
         assert!(

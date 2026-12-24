@@ -32,6 +32,7 @@ use crate::port::chat::{
     AccountKey, ChatEvent, ContactName, ContactsCursor, Route, SendFault, StartFault,
 };
 use crate::port::first_run::AccountNumber;
+use crate::port::pasted_seed::PastedSeed;
 
 /// The state of the runtime, shared by its tasks on its one thread.
 ///
@@ -54,6 +55,9 @@ pub(super) struct Shared<H: Account = Handle> {
     pub(super) tasks: Vec<JoinHandle<()>>,
     /// The commands of the person that run now.
     pub(super) commands: Commands,
+    /// The pasteboard for the text of a paper copy that matched; `None` where
+    /// the app leaves a pasted copy alone.
+    pub(super) pasted_seed: Option<Box<dyn PastedSeed>>,
     /// When the inbox is read next, after a command ended a read of it: no read
     /// that the runtime makes by itself starts before.
     pub(super) next_read: Option<Instant>,
@@ -75,6 +79,7 @@ impl<H: Account> Shared<H> {
             library,
             tasks: Vec::new(),
             commands: Commands::default(),
+            pasted_seed: None,
             next_read: None,
             told_count: 0,
         }))

@@ -57,19 +57,29 @@ pub fn plain_path(path: &Path) -> String {
         .collect()
 }
 
-/// The most characters the name of a stranger is drawn with.
+/// The most characters that a reader sees of the name of a stranger, spaces
+/// among them.
 pub const STRANGER_NAME_CHARACTERS: usize = 32;
 
 /// `text` as the name of a stranger is drawn: [`plain_name`], and at most
 /// [`STRANGER_NAME_CHARACTERS`] characters. A longer one ends in "…", with no
-/// space and no punctuation before it.
+/// space and no punctuation before it. A character that draws nothing and takes
+/// no part as a space is not counted, so none can push the name out.
 #[must_use]
 pub fn cut_name(text: &str) -> String {
     let plain = plain_name(text);
-    if plain.chars().count() <= STRANGER_NAME_CHARACTERS {
+    let counts = |character: &char| !draws_nothing(*character) || character.is_whitespace();
+    if plain.chars().filter(counts).count() <= STRANGER_NAME_CHARACTERS {
         return plain;
     }
-    let kept: String = plain.chars().take(STRANGER_NAME_CHARACTERS - 1).collect();
+    let mut counted = 0;
+    let kept: String = plain
+        .chars()
+        .take_while(|character| {
+            counted += usize::from(counts(character));
+            counted < STRANGER_NAME_CHARACTERS
+        })
+        .collect();
     let end = kept.trim_end_matches([' ', '.', ',', ';', ':', '!', '?', '…']);
     format!("{end}…")
 }

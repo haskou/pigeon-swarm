@@ -11,6 +11,10 @@
 //! model knows only the drafts it holds itself: a text put back after a full
 //! history, and one that was refused.
 //!
+//! One thing outlives the press: whether it is known which password opens the
+//! account. A lock can stop a change of the password before it started or wait
+//! for its end, and is told neither.
+//!
 //! The app also locks by itself when this device was removed from the account,
 //! whatever it is doing: over a dialog, a settings page and a call that runs.
 //! The notice waits for the next unlock, so only the password reaches it. A
@@ -47,6 +51,7 @@ pub(super) fn press(shell: &Shell) -> (Shell, ShellEffect) {
                 draft: shell.holds_a_draft(),
                 unanswered: shell.waits_for_a_send(),
             },
+            password: shell.password.after_lock(),
             ..Shell::new()
         },
         ShellEffect::Lock,
@@ -102,6 +107,7 @@ pub(super) fn closing(shell: &Shell, event: &ShellEvent) -> Step {
                 draft_dropped: shell.dropped.draft,
                 send_unanswered: shell.dropped.unanswered,
                 removed: shell.removed,
+                password: shell.password.doubt,
             },
         )),
         ShellEvent::Runtime(

@@ -7,8 +7,12 @@ use crate::port::chat::{
 };
 use crate::port::devices::{DeviceRow, DevicesFault};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
+use crate::port::paper::{PaperCopy, PaperFault};
+use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::pasted_seed::PastedCopy;
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
+use crate::secret::{ChangeEntry, SecretText};
 
 impl SessionPort for ChatDouble {
     fn start(&self) -> PortFuture<Result<StartReport, StartFault>> {
@@ -79,6 +83,33 @@ impl SessionPort for ChatDouble {
         self.record(ChatCall::WriteUsername(write.clone()));
         let answer = self.script.borrow().written.clone();
         Box::pin(std::future::ready(answer))
+    }
+
+    fn pasted_copy(&self) -> PastedCopy {
+        self.script.borrow().pasted_copy
+    }
+
+    fn check_paper_copy(&self, typed: SecretText) -> PortFuture<Result<PaperCopy, PaperFault>> {
+        self.record(ChatCall::CheckPaperCopy);
+        self.typed.borrow_mut().push(typed);
+        let script = self.script.borrow();
+        if script.waits == Waits::Paper {
+            return self.checked.answer();
+        }
+        Box::pin(std::future::ready(script.paper.clone()))
+    }
+
+    fn change_password(
+        &self,
+        entry: ChangeEntry,
+    ) -> PortFuture<Result<PasswordChanged, ChangeFault>> {
+        self.record(ChatCall::ChangePassword);
+        self.entries.borrow_mut().push(entry);
+        let script = self.script.borrow();
+        if script.waits == Waits::Change {
+            return self.changed.answer();
+        }
+        Box::pin(std::future::ready(script.change))
     }
 
     fn lock(&self) -> PortFuture<()> {

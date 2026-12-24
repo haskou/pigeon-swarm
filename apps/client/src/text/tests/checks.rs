@@ -5,6 +5,7 @@
 use super::planted::{ENGLISH, keys};
 use crate::model::first_run::strings::{self, Notice};
 use crate::port::first_run::{PublishFault, Unsendable};
+use crate::text::arguments::{Arguments, Groups, Kind, Named};
 use crate::text::check::{Problem, check};
 use crate::text::key::KeyInfo;
 use crate::text::{Language, all_keys, first_run, history, shell};
@@ -44,6 +45,92 @@ fn the_spanish_history_file_has_the_text_of_every_history_key_and_no_other() {
     let spanish = include_str!("../../../messages/es/history.ftl");
     assert!(keys.len() > 50, "{}", keys.len());
     assert_eq!(check(&[spanish], &keys), []);
+}
+
+/// Every message with a place for a text that is no word of the client: the
+/// username of the user, the name and port of a node, a path or a part that
+/// is not built. None is the name of another person.
+const WITH_A_NAME: [&str; 22] = [
+    "common-not-built-label",
+    "first-run-restore-other-node-text",
+    "shell-nodes-banner-title",
+    "shell-nodes-use-new-confirm",
+    "start-refusal-in-use",
+    "start-refusal-leftover",
+    "start-refusal-link-or-file",
+    "start-refusal-lock-broken",
+    "start-refusal-no-access",
+    "start-refusal-not-private",
+    "start-refusal-second-name",
+    "start-refusal-settings",
+    "username-key-full-text",
+    "username-name-kept-text",
+    "username-published-by-name-text",
+    "username-rename-stopped-text",
+    "username-rename-text",
+    "username-rename-title",
+    "username-renamed-title",
+    "username-take-back",
+    "username-withdraw-kept-text",
+    "username-withdraw-title",
+];
+
+/// The keys of `keys` with a place that the client does not write itself, and
+/// that are not in [`WITH_A_NAME`]. The list of group numbers is written by the
+/// client.
+fn keys_off_the_list(keys: &[KeyInfo]) -> Vec<&'static str> {
+    let written_here = Groups::DECLARED;
+    keys.iter()
+        .filter(|key| {
+            key.declared
+                .iter()
+                .any(|value| value.kind == Kind::Slot && !written_here.contains(value))
+        })
+        .map(|key| key.id)
+        .filter(|id| !WITH_A_NAME.contains(id))
+        .collect()
+}
+
+/// The messages of the file `file` that use `$name` and are not in
+/// [`WITH_A_NAME`]. A message starts at the start of a line.
+fn texts_off_the_list(file: &'static str) -> Vec<&'static str> {
+    let mut id = "";
+    let mut found = Vec::new();
+    for line in file.lines() {
+        if line.starts_with(|first: char| first.is_ascii_alphabetic()) {
+            id = line.split(' ').next().unwrap_or_default();
+        }
+        if line.contains("$name") && !line.starts_with('#') && !WITH_A_NAME.contains(&id) {
+            found.push(id);
+        }
+    }
+    found
+}
+
+#[test]
+fn no_message_of_any_language_has_a_place_for_the_name_of_another_person() {
+    let keys: Vec<KeyInfo> = all_keys().copied().collect();
+    assert_eq!(keys_off_the_list(&keys), Vec::<&str>::new());
+    for id in WITH_A_NAME {
+        assert!(keys.iter().any(|key| key.id == id), "no message {id}");
+    }
+    for language in Language::ALL {
+        let found: Vec<&str> = language
+            .files()
+            .iter()
+            .flat_map(|file| texts_off_the_list(file))
+            .collect();
+        assert_eq!(found, Vec::<&str>::new(), "{language:?}");
+    }
+}
+
+#[test]
+fn a_message_with_a_place_for_a_name_that_is_not_on_the_list_is_found() {
+    // The control of the test above: a planted key and a planted message.
+    let planted = [KeyInfo::of::<Named>("planted-delete-named")];
+    assert_eq!(keys_off_the_list(&planted), ["planted-delete-named"]);
+    let file = "planted-plain = Delete contact\nplanted-delete-named =\n    Delete { $name }?\n";
+    assert_eq!(texts_off_the_list(file), ["planted-delete-named"]);
 }
 
 /// The ids of the two keys of `notice`.
@@ -89,6 +176,7 @@ fn not_published_ids() -> Vec<&'static str> {
     ] {
         ids.extend(ids_of(strings::finishing::unsendable(why)));
     }
+    ids.push(crate::text::common::words::CONTINUE.id());
     ids
 }
 

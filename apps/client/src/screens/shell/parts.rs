@@ -1,28 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Small pieces the views of the contacts share: a line with a name in it, a
-//! notice with a name in it, the chip of a trust, a fingerprint, and the
-//! safety number.
+//! Small pieces the views of the contacts share: a line and a notice with a
+//! username of the user or a node address in it, the account number, the box that says who a
+//! question is about, the chip of a trust, and the safety number.
 //!
-//! A name is always text the client did not write: it is drawn isolated in a
-//! `bdi`, never in an attribute, at the place its message gives it. The words
-//! around it come from the messages the model names by key.
+//! - A name is always text the client did not write: it is drawn isolated in a
+//!   `bdi`, never in an attribute. The words around it come from the messages the
+//!   model names by key.
+//! - Where the person decides about an account, its number stands with the name:
+//!   whole, on a line of its own under it ([`AccountLine`]), and said before it
+//!   ([`SpokenAccount`]), so no name can stand in its place. The number is not a
+//!   verification: it changes no chip.
 
 use dioxus::prelude::*;
 
 use super::handlers::ShellControl;
 use crate::components::action::ActionButton;
+use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::ButtonKind;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::note::NoteKind;
 use crate::components::texts::texts;
-use crate::components::untrusted::Sentence;
+use crate::components::untrusted::{Sentence, Untrusted};
+use crate::components::user_colour::UserColour;
 use crate::model::first_run::strings::Tone;
+use crate::model::shell::Subject;
 use crate::model::shell::strings::trust::{ChipTone, chip};
-use crate::model::shell::strings::{Line, PersonNotice, add::fingerprint};
-use crate::port::chat::{SafetyNumber, Trust};
-use crate::text::shell::{add, side};
-use crate::text::{Named, UserText};
+use crate::model::shell::strings::{Line, PersonNotice};
+use crate::port::chat::{ContactName, SafetyNumber, Trust};
+use crate::port::first_run::AccountNumber;
+use crate::screens::first_run::ready::spoken;
+use crate::text::requests::request;
+use crate::text::shell::{name as name_text, side};
+use crate::text::spoken::SpokenWords;
+use crate::text::{Message, Named, UserText};
 
 /// The words of `line`, with `name` isolated where the message puts it.
 #[component]
@@ -114,13 +125,135 @@ pub fn TrustChip(trust: Trust) -> Element {
     }
 }
 
-/// The fingerprint of an account: the first digits of its id.
+/// An account number as it is drawn: whole, on a line of its own under the name.
+/// It is not read aloud: [`SpokenAccount`] says it.
 #[component]
-pub fn Fingerprint(hex: String) -> Element {
+pub fn AccountLine(number: AccountNumber) -> Element {
     rsx! {
-        p { class: "fingerprint",
-            span { class: "fingerprint-label", "{texts().plain(add::FINGERPRINT)}" }
-            span { class: "fingerprint-digits", "{fingerprint(&hex)}" }
+        span { class: "account-line", "aria-hidden": "true",
+            "{texts().plain(request::ACCOUNT_LABEL)} "
+            span { class: "request-number", "{number.text()}" }
+        }
+    }
+}
+
+/// An account number as a screen reader says it, one character at a time. It
+/// stands before the name, so the words of the app come first.
+#[component]
+pub fn SpokenAccount(number: AccountNumber) -> Element {
+    let words = texts();
+    let spoken_words = SpokenWords::of(&words);
+    let said = spoken(number.text(), &spoken_words);
+    rsx! {
+        span { class: "for-assistive",
+            "{words.plain(request::ACCOUNT_LABEL)} "
+            span { class: "account-said", lang: spoken_words.language().tag(), "{said}" }
+            ", "
+        }
+    }
+}
+
+/// The name to draw beside an account number: none for a contact that nobody
+/// named. Its `name` is the account number itself, which is drawn once, on the
+/// line of the app.
+#[must_use]
+pub fn beside_number(name: &ContactName) -> Option<UserText> {
+    name.is_named()
+        .then(|| UserText::new(name.text().to_owned()))
+}
+
+/// A name with its account number, in a row of a list. `name` is `None` for a
+/// contact that nobody named ([`beside_number`]).
+#[component]
+pub fn NameLines(name: Option<UserText>, number: AccountNumber) -> Element {
+    rsx! {
+        span { class: "found-words",
+            SpokenAccount { number: number.clone() }
+            if let Some(name) = name {
+                span { class: "found-name",
+                    Untrusted { text: name }
+                }
+            }
+            AccountLine { number }
+        }
+    }
+}
+
+/// A name after a label of the app, each an element of its own.
+#[component]
+pub fn LabelledName(label: Message, name: UserText) -> Element {
+    rsx! {
+        p { class: "labelled-name",
+            span { class: "labelled-name-label", "{label}" }
+            " "
+            Untrusted { text: name }
+        }
+    }
+}
+
+/// The id of the box that says who a dialog is about: the dialog is described by
+/// it. One dialog is open at a time.
+pub const WHO_ID: &str = "dialog-who";
+
+/// Who a dialog is about: `mark`, `label` over the `name`, the account number,
+/// and `children`, the chip of the trust among them. `name` is `None` for an
+/// account whose name is not known. A `whole` name is a heading with every line
+/// it needs; any other has two lines at most.
+#[component]
+pub fn Who(
+    mark: Element,
+    #[props(default)] label: Option<Message>,
+    name: Option<Element>,
+    number: AccountNumber,
+    #[props(default)] whole: bool,
+    children: Element,
+) -> Element {
+    rsx! {
+        div { class: "who-box", id: WHO_ID,
+            {mark}
+            div { class: "who-words",
+                SpokenAccount { number: number.clone() }
+                if let Some(label) = label {
+                    p { class: "who-label", "{label}" }
+                }
+                if let Some(name) = name {
+                    if whole {
+                        h3 { class: "who-name", {name} }
+                    } else {
+                        p { class: "who-name two-lines", {name} }
+                    }
+                }
+                AccountLine { number }
+                {children}
+            }
+        }
+    }
+}
+
+/// The contact `subject` a question is about, as it was shown when the question
+/// opened. `trust` is the trust in its keys now, when the contact is still
+/// listed.
+#[component]
+pub fn ContactWho(subject: Subject, trust: Option<Trust>) -> Element {
+    let name = UserText::new(subject.name.text().to_owned());
+    let beside = beside_number(&subject.name);
+    rsx! {
+        Who {
+            mark: rsx! {
+                Avatar {
+                    initial: initial_of(&name),
+                    size: AvatarSize::Px40,
+                    colour: UserColour::of(subject.account.bytes()),
+                }
+            },
+            label: beside.is_some().then(|| texts().plain(name_text::SHOWN_AS)),
+            name: beside.map(|name| rsx! {
+                Untrusted { text: name }
+            }),
+            number: subject.number,
+            if let Some(trust) = trust {
+                TrustChip { trust }
+            }
         }
     }
 }

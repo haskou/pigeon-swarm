@@ -166,13 +166,15 @@ const fn after_stop_at_the_gate(history: SeedHistory) -> SeedHistory {
     match history {
         SeedHistory::First => SeedHistory::First,
         SeedHistory::Discarded | SeedHistory::Interrupted => SeedHistory::Interrupted,
+        SeedHistory::LeftAtUnlock => SeedHistory::LeftAtUnlock,
     }
 }
 
-/// `true` when a seed of this flow was on screen before.
+/// `true` when a seed of this flow was on screen before, so that its notes are
+/// worthless. What an unlock found does not say that.
 const fn shown_before(history: SeedHistory) -> bool {
     match history {
-        SeedHistory::First => false,
+        SeedHistory::First | SeedHistory::LeftAtUnlock => false,
         SeedHistory::Discarded | SeedHistory::Interrupted => true,
     }
 }

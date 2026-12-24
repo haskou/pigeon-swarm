@@ -3,6 +3,7 @@
 //! shell that is left when it is closed.
 
 use super::{moved, refused, report, user};
+use crate::model::first_run::PasswordDoubt;
 use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Composer, EndPlace, Kept, Op, Origin, OwnCard, Page, Pending,
     PortAnswer, Refusal, RequestAsk, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent, Way,
@@ -154,6 +155,7 @@ fn the_answer_of_the_lock_leaves_the_shell_of_a_first_draw_and_goes_back_to_unlo
             draft_dropped: false,
             send_unanswered: false,
             removed: false,
+            password: PasswordDoubt::Settled,
         }
     );
     assert_eq!(shell, Shell::new());
@@ -223,6 +225,7 @@ fn a_text_put_back_in_a_composer_is_a_draft_that_the_lock_drops() {
             draft_dropped: true,
             send_unanswered: false,
             removed: false,
+            password: PasswordDoubt::Settled,
         }
     );
 }
@@ -235,6 +238,7 @@ fn a_message_that_was_refused_before_the_press_is_a_draft_that_the_lock_drops() 
             draft_dropped: true,
             send_unanswered: false,
             removed: false,
+            password: PasswordDoubt::Settled,
         }
     );
 }
@@ -247,6 +251,7 @@ fn a_send_without_an_answer_at_the_press_is_no_draft_whatever_comes_later() {
             draft_dropped: false,
             send_unanswered: true,
             removed: false,
+            password: PasswordDoubt::Settled,
         }
     );
 }
@@ -260,6 +265,7 @@ fn an_answer_that_does_not_say_whether_the_message_went_out_is_no_draft() {
                 draft_dropped: false,
                 send_unanswered: true,
                 removed: false,
+                password: PasswordDoubt::Settled,
             },
             "{fault:?}"
         );
@@ -277,6 +283,7 @@ fn a_refused_try_again_of_a_stored_message_drops_nothing() {
             draft_dropped: false,
             send_unanswered: false,
             removed: false,
+            password: PasswordDoubt::Settled,
         }
     );
 }
@@ -289,6 +296,7 @@ fn a_refused_message_and_a_send_without_an_answer_are_both_told() {
             draft_dropped: true,
             send_unanswered: true,
             removed: false,
+            password: PasswordDoubt::Settled,
         }
     );
 }
@@ -391,6 +399,7 @@ fn a_removal_while_open_locks_at_once_over_a_dialog_and_a_running_send() {
             draft_dropped: false,
             send_unanswered: true,
             removed: true,
+            password: PasswordDoubt::Settled,
         }
     );
     assert_eq!(shell, Shell::new());
@@ -427,6 +436,7 @@ fn a_removal_locks_whatever_the_open_of_the_account_came_to() {
                 draft_dropped: false,
                 send_unanswered: false,
                 removed: true,
+                password: PasswordDoubt::Settled,
             }
         );
     }
@@ -457,6 +467,7 @@ fn a_removal_during_a_lock_the_person_asked_for_locks_once_and_is_said() {
                 draft_dropped: true,
                 send_unanswered: false,
                 removed: true,
+                password: PasswordDoubt::Settled,
             }
         );
         assert_eq!(shell, Shell::new());

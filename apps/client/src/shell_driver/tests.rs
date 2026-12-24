@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::{copy_node_id, pump, run};
+use crate::model::first_run::PasswordDoubt;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
     Op, Outcome, Page, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
@@ -23,7 +24,11 @@ use crate::port::doubles::{
     Call, PLANTED_NODE_ID, ScriptedBackend, block_on, different_node, reached_node, saved_node,
 };
 use crate::port::first_run::{NodeBackend, NodeEntry, NodeId, NodeRefusal};
+use crate::port::paper::PaperFault;
+use crate::port::password::PasswordChanged;
 use crate::port::public_copy::{NotCopied, PublicCopy};
+use crate::secret::{ChangeEntry, SecretText};
+use crate::shell_secret::{Asked, ShellCarried};
 
 /// An `apply` that answers each event with the next outcome of `answers`
 /// (nothing to do once they are used up) and keeps what it saw.
@@ -202,6 +207,113 @@ fn nothing_to_do_calls_nothing() {
     ));
     assert_eq!(double.calls(), []);
     assert_eq!(seen.into_inner(), []);
+}
+
+/// A planted text, as the secret of a seed.
+fn seed() -> ShellCarried {
+    ShellCarried::Seed(SecretText::from_field("Zq7J Vx9K".to_owned()))
+}
+
+/// Performs `effect` with `carried` beside it: what the port was handed, the
+/// calls it saw, and what the model was told.
+fn carry(
+    effect: ShellEffect,
+    carried: ShellCarried,
+) -> (Vec<String>, Vec<ChatCall>, Vec<ShellEvent>) {
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    let asked = Asked { effect, carried };
+    block_on(run(scripted(&seen, vec![]), port(&double), nodes(), asked));
+    (double.typed_seeds(), double.calls(), seen.into_inner())
+}
+
+#[test]
+fn a_typed_seed_goes_to_the_check_once_and_the_answer_comes_back_with_its_operation() {
+    let op = Op::new(3);
+    let (typed, calls, told) = carry(ShellEffect::CheckPaperCopy { op }, seed());
+    assert_eq!(typed, ["Zq7J Vx9K"]);
+    assert_eq!(calls, [ChatCall::CheckPaperCopy]);
+    let answer = ChatScript::opened().paper;
+    let answer = PortAnswer::PaperChecked { op, answer };
+    assert_eq!(told, [ShellEvent::Port(answer)]);
+}
+
+/// Two planted texts, as the passwords of a change.
+fn passwords() -> ShellCarried {
+    let planted = |text: &str| SecretText::from_field(text.to_owned());
+    ShellCarried::Passwords(ChangeEntry {
+        current: planted("the old one of a test"),
+        new: planted("the new one of a test"),
+    })
+}
+
+/// Performs `effect` with `carried` beside it: what the change of the password
+/// was handed, the calls the port saw, and what the model was told.
+fn carry_passwords(
+    effect: ShellEffect,
+    carried: ShellCarried,
+) -> (Vec<[String; 2]>, Vec<ChatCall>, Vec<ShellEvent>) {
+    let double = Rc::new(ChatDouble::opened());
+    let seen = RefCell::new(Vec::new());
+    let asked = Asked { effect, carried };
+    block_on(run(scripted(&seen, vec![]), port(&double), nodes(), asked));
+    (double.typed_passwords(), double.calls(), seen.into_inner())
+}
+
+#[test]
+fn the_two_passwords_go_to_the_change_once_and_in_their_order() {
+    let op = Op::new(3);
+    let (typed, calls, told) = carry_passwords(ShellEffect::ChangePassword { op }, passwords());
+    assert_eq!(typed, [["the old one of a test", "the new one of a test"]]);
+    assert_eq!(calls, [ChatCall::ChangePassword]);
+    let answer = ChatScript::opened().change;
+    let answer = PortAnswer::PasswordAnswered { op, answer };
+    assert_eq!(told, [ShellEvent::Port(answer)]);
+}
+
+#[test]
+fn passwords_beside_another_effect_reach_no_port_and_a_change_without_them_is_not_confirmed() {
+    let op = Op::new(3);
+    for effect in [
+        ShellEffect::CheckPaperCopy { op },
+        ShellEffect::LoadDevices { op },
+        ShellEffect::Lock,
+    ] {
+        let (typed, calls, told) = carry_passwords(effect.clone(), passwords());
+        assert_eq!(typed, Vec::<[String; 2]>::new(), "{effect:?}");
+        assert_eq!((calls, told), (vec![], vec![]), "{effect:?}");
+    }
+    let change = ShellEffect::ChangePassword { op };
+    let (typed, calls, told) = carry_passwords(change.clone(), seed());
+    assert_eq!(typed, Vec::<[String; 2]>::new());
+    assert_eq!((calls, told), (vec![], vec![]));
+    let (_, calls, told) = carry_passwords(change, ShellCarried::Nothing);
+    assert_eq!(calls, []);
+    let answer = Ok(PasswordChanged::NotConfirmed);
+    let answer = PortAnswer::PasswordAnswered { op, answer };
+    assert_eq!(told, [ShellEvent::Port(answer)]);
+}
+
+#[test]
+fn a_secret_of_another_kind_reaches_no_port() {
+    // A seed beside effects that take none: nothing is performed.
+    for effect in [
+        ShellEffect::LoadDevices { op: Op::new(3) },
+        ShellEffect::Lock,
+        ShellEffect::None,
+    ] {
+        let (typed, calls, told) = carry(effect.clone(), seed());
+        assert_eq!(typed, Vec::<String>::new(), "{effect:?}");
+        assert_eq!(calls, [], "{effect:?}");
+        assert_eq!(told, [], "{effect:?}");
+    }
+    // A check with no seed asks no port, and is told as one that did not run.
+    let op = Op::new(3);
+    let (_, calls, told) = carry(ShellEffect::CheckPaperCopy { op }, ShellCarried::Nothing);
+    assert_eq!(calls, []);
+    let answer = Err(PaperFault::NotChecked);
+    let answer = PortAnswer::PaperChecked { op, answer };
+    assert_eq!(told, [ShellEvent::Port(answer)]);
 }
 
 #[test]
@@ -500,6 +612,7 @@ fn a_lock_calls_the_port_once_hands_the_answer_to_the_model_and_ends_with_the_re
                 draft_dropped: false,
                 send_unanswered: false,
                 removed: false,
+                password: PasswordDoubt::Settled,
             })],
         ),
         port(&double),

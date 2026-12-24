@@ -26,8 +26,8 @@ first-run-notice-seed-step-starts-again-text = Esa semilla se descarta. Recibir�
 
 first-run-not-built-link-device = Vincular con otro dispositivo
 first-run-not-built-restore-from-seed = Restaurar con tu semilla de recuperación
+first-run-not-built-stop-restore = Detener una restauración sin terminar
 first-run-not-built-node-discovery = Buscar nodos en tu red
-first-run-not-built-memory-message = Avisar cuando no hay memoria suficiente, e intentarlo igualmente
 first-run-not-built-full-username = Mostrar tu nombre de usuario completo
 first-run-not-built-username-refusals = Explicar por qué no se publicó el nombre de usuario
 first-run-not-built-unlock-close-app = Cerrar Pigeon Swarm desde esta pantalla
@@ -69,7 +69,7 @@ first-run-unlock-improving-body = Esto ocurre una sola vez y tarda unos segundos
 first-run-unlock-wrong-password = No se ha podido desbloquear. Comprueba tu contraseña y vuelve a intentarlo.
 first-run-unlock-retry = Reintentar
 first-run-unlock-try-anyway-label = Intentarlo igualmente
-first-run-unlock-memory-title = No hay memoria libre suficiente para desbloquear
+first-run-unlock-memory-title = No hay memoria libre suficiente para comprobar tu contraseña
 first-run-unlock-retry-line = Reintentar te pide la contraseña otra vez. Se borra en cuanto la envías.
 first-run-unlock-try-anyway-line = Intentarlo igualmente puede ralentizar tu ordenador o cerrar otras aplicaciones. Si falla, no se cambia nada.
 first-run-unlock-alloc-failed-title = Tu ordenador no pudo dar a Pigeon Swarm la memoria suficiente
@@ -104,7 +104,7 @@ first-run-unlock-locked-send = Puede que un mensaje que acabas de enviar no se h
 first-run-unlock-removed-title = Este dispositivo se quitó de tu cuenta.
 first-run-unlock-removed-text = Desbloquea para ver el aviso.
 first-run-unlock-memory-short =
-    Desbloquear necesita unos { $needed_unit ->
+    Comprobar tu contraseña necesita unos { $needed_unit ->
         [gigabytes] { $needed_whole },{ $needed_tenth } GB
        *[megabytes] { $needed_whole } MB
     } de memoria libre y ahora hay libres unos { $available_unit ->
@@ -219,6 +219,7 @@ first-run-seed-discarded-title = Esta será una semilla nueva
 first-run-seed-discarded-text = La última semilla se descartó. Tira las notas que hiciste para ella, porque no servirán.
 first-run-seed-interrupted-title = La configuración se interrumpió
 first-run-seed-interrupted-text = La última semilla se descartó, así que esta es una semilla nueva. Tira las notas que hayas hecho para la anterior.
+first-run-seed-left-at-unlock-text = La última configuración en este ordenador no terminó. Si creó una semilla nueva, tus notas de esa semilla no abren nada. Si estabas restaurando una cuenta, guarda su semilla de recuperación: sigue abriendo esa cuenta.
 first-run-seed-could-not-make-title = No se pudo crear una semilla
 first-run-seed-could-not-make-text = Inténtalo de nuevo.
 first-run-seed-shown-body = Apunta en papel los 16 grupos, en orden y tal como se muestran. Las letras son minúsculas.
@@ -312,7 +313,23 @@ first-run-not-finished-title = Esta cuenta no se terminó
 first-run-not-finished-text = Hasta donde sabe este ordenador, nunca se envió a un nodo.
 first-run-not-finished-seed-text = Conserva la semilla de recuperación de ese intento, al menos hasta que tu cuenta nueva funcione.
 first-run-not-finished-backup-text = Si esta carpeta se recuperó de una copia de seguridad, puede que la cuenta ya exista. En ese caso su semilla es lo que necesitas para recuperarla, así que consérvala.
-first-run-not-finished-folder-text = Para crear una cuenta ahora, cierra Pigeon Swarm y ábrelo con otra carpeta de perfil.
+first-run-not-finished-new-account = Crear una cuenta nueva
+first-run-not-finished-remove-title = ¿Quitar esta cuenta sin terminar de este ordenador?
+first-run-not-finished-remove-text = Pigeon Swarm quita lo que esta carpeta guarda de ella. Después puedes crear una cuenta nueva aquí. No se puede deshacer.
+first-run-not-finished-remove-note = Conserva su semilla de recuperación. Si esta carpeta se recuperó de una copia de seguridad, puede que la cuenta ya exista, y su semilla es lo que necesitas para recuperarla.
+first-run-not-finished-keep = Conservarla
+first-run-not-finished-remove-confirm = Quitarla y crear una cuenta nueva
+first-run-not-finished-removing = Quitando la cuenta sin terminar
+first-run-not-finished-kept-title = No se ha quitado nada
+first-run-not-finished-kept-text = La cuenta sin terminar sigue en esta carpeta. Para intentarlo de nuevo, escribe su contraseña en la pantalla siguiente. Si sigue pasando, crea la cuenta nueva en otra carpeta de perfil.
+first-run-not-finished-partly-title = Solo se ha quitado una parte
+first-run-not-finished-partly-text = El archivo principal de datos de la cuenta sin terminar ya no está, pero su archivo de claves sigue en esta carpeta. Ninguna contraseña puede abrir ya la cuenta desde esta carpeta. Para crear una cuenta nueva, usa otra carpeta de perfil.
+first-run-not-finished-left-title = La cuenta se ha quitado, pero queda algo
+first-run-not-finished-left-entry = Puede que quede una entrada suya en el almacén de claves de este ordenador. No abre nada sin los archivos quitados. Puedes crear una cuenta nueva en esta carpeta.
+first-run-not-finished-left-file = Un archivo pequeño de esta carpeta dice qué almacén de claves usaba la cuenta. No abre nada sin los archivos quitados. Puedes crear una cuenta nueva en esta carpeta.
+first-run-not-finished-left-damaged = El archivo de esta carpeta que dice qué almacén de claves usaba la cuenta está dañado, y Pigeon Swarm no puede leerlo. Puede que quede una entrada de la cuenta en el almacén de claves de este ordenador. Para crear una cuenta nueva, usa otra carpeta de perfil.
+first-run-not-finished-unread-title = No se ha podido comprobar esta carpeta
+first-run-not-finished-unread-text = Pigeon Swarm no puede saber qué queda de la cuenta sin terminar. Comprueba que puedes leer y cambiar los archivos de la carpeta de perfil y vuelve a abrir Pigeon Swarm. Si sigue pasando, crea la cuenta nueva en otra carpeta de perfil.
 
 ## Nombres
 
@@ -325,6 +342,7 @@ first-run-names-username-help = Letras minúsculas, números, punto y guion bajo
 first-run-names-find-title = Quién puede encontrarte en la red Pública
 first-run-names-find-text = Lo eliges para cada red. Una red a la que te unas más adelante empieza como no publicada.
 first-run-names-done = Hecho
+first-run-names-saving = Guardando tus nombres…
 first-run-names-radio-not-published-title = No publicar un nombre de usuario aquí
 first-run-names-radio-full-username-title = Solo con mi nombre de usuario completo
 first-run-names-radio-by-name-title = La gente puede encontrarme por el nombre
@@ -387,6 +405,7 @@ first-run-restore-none-title = Este nodo no tiene ninguna cuenta para esta semil
 first-run-restore-none-text = Un error al escribir la semilla da otro número válido, así que compara el número y la semilla con tus notas. Si los dos son correctos, tu cuenta puede estar en otro nodo.
 first-run-restore-check-seed = Revisar la semilla
 first-run-restore-nothing-changed = No se ha cambiado nada en este ordenador.
+first-run-restore-nothing-left = No ha quedado ninguna cuenta en este ordenador.
 first-run-restore-node-refused-title = El nodo rechazó la petición
 first-run-restore-node-refused-text = Comprueba que la fecha y la hora de este ordenador son correctas y vuelve a intentarlo. Si no sirve, pregunta al propietario del nodo o elige otro.
 first-run-restore-list-missing-title = Este nodo solo tiene una parte de tu cuenta
@@ -395,6 +414,47 @@ first-run-restore-records-title = No se puede confiar en la respuesta de este no
 first-run-restore-records-text = Dio registros que no superan la comprobación para esta cuenta. Elige un nodo en el que confíes.
 first-run-restore-unclassified-title = Algo salió mal
 first-run-restore-unclassified-text = Inténtalo de nuevo o elige otro nodo.
+first-run-restore-busy-title = Recuperando tu cuenta
+first-run-restore-busy-text = Añadiendo este dispositivo a tu cuenta. Puede tardar unos minutos. No cierres Pigeon Swarm hasta que termine.
+first-run-restore-failed-title = La restauración no terminó
+first-run-restore-kept-title = Tu restauración no ha terminado
+first-run-restore-kept-text = Este ordenador conserva lo que tiene hasta ahora, así que no borres la carpeta de perfil. Termínala ahora con tu semilla, o más tarde: Pigeon Swarm te lo pide otra vez después de desbloquearlo. Necesitas la semilla y la contraseña de este dispositivo.
+first-run-restore-type-again = Escribir la semilla de nuevo
+first-run-restore-finish = Terminar la restauración
+first-run-restore-done-title = Tu cuenta está restaurada
+first-run-restore-done-text = Tu cuenta ya está en este dispositivo.
+first-run-restore-done-history = Los mensajes de antes no están en este dispositivo.
+first-run-restore-done-devices = Tus otros dispositivos siguen en tu cuenta, también uno que hayas perdido, hasta que los quites.
+first-run-restore-open-fault-text = Cierra Pigeon Swarm y ábrelo de nuevo con la misma carpeta de perfil. Tu cuenta está en este dispositivo.
+first-run-restore-removed-title = La restauración sin terminar se quitó
+first-run-restore-removed-text = No había enviado nada a ningún nodo. Escribe tu semilla para empezar la restauración de nuevo.
+first-run-restore-revoked-title = Este dispositivo se quitó de tu cuenta
+first-run-restore-revoked-text = Ocurrió antes de que terminara la restauración. Escribe tu semilla para empezar la restauración de nuevo.
+first-run-restore-stopped-title = Tu restauración no ha terminado
+first-run-restore-stopped-text = Este ordenador tiene una parte de tu cuenta, y todavía no puedes usarla. Necesitas tu semilla de recuperación para terminar.
+first-run-restore-stopped-node = Usa el nodo con el que empezó la restauración. Durante un día, puede que no se pueda terminar con otro.
+first-run-restore-stopped-note = Esto termina la restauración que se detuvo en este ordenador.
+first-run-restore-devices-changed-title = Los dispositivos de tu cuenta cambiaron
+first-run-restore-devices-changed-text = Ocurrió mientras se añadía este dispositivo, así que hay que hacerlo otra vez.
+first-run-restore-list-not-taken-title = El nodo no añadió este dispositivo
+first-run-restore-list-not-taken-text = No aceptó la lista nueva de tus dispositivos. Inténtalo de nuevo en un momento.
+first-run-restore-not-listed-title = Este nodo no muestra este dispositivo en tu cuenta
+first-run-restore-not-listed-text = Comprueba que es el nodo con el que empezó la restauración e inténtalo de nuevo. Si quitaste este dispositivo desde otro, esta restauración no se puede terminar. Tu semilla sigue sirviendo: puedes restaurar tu cuenta en otra carpeta de perfil.
+first-run-restore-folder-taken-text = Mientras tanto se creó una cuenta en esta carpeta, y no se ha tocado. Para restaurar, elige otra carpeta de perfil.
+first-run-restore-other-account-title = Esa semilla es de otra cuenta
+first-run-restore-other-account-text = No es la de la cuenta que este ordenador empezó a restaurar. Comprueba la semilla con tus notas.
+first-run-restore-stuck-title = El nodo no acepta el último paso
+first-run-restore-stuck-text = Pigeon Swarm no puede terminar esta restauración. Tu semilla sigue sirviendo: puedes restaurar tu cuenta en otra carpeta de perfil.
+first-run-restore-other-node-title = Esta restauración empezó con otro nodo
+first-run-restore-other-node-text = Elige este nodo para terminarla: { $name }
+first-run-restore-other-node-wait =
+    { $count ->
+        [one] Podrás usar otro nodo dentro de { $count } hora, más o menos.
+       *[other] Podrás usar otro nodo dentro de unas { $count } horas.
+    }
+first-run-restore-memory-text = Cierra algunas aplicaciones y vuelve a intentarlo.
+first-run-restore-key-store-text = La restauración no puede continuar en este dispositivo ahora mismo.
+first-run-restore-failed-text = No se sabe la causa. Inténtalo de nuevo.
 
 ## Caracteres hablados y etiquetas de grupo
 

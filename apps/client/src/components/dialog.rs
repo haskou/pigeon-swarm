@@ -54,6 +54,12 @@ impl Backdrop {
     }
 }
 
+/// Whether something lies over the whole page that holds the dialog: the notice
+/// of a change on the devices of the account. The page is inert meanwhile, so
+/// the dialog has no focus when it is uncovered.
+#[derive(Clone, Copy)]
+pub struct Covered(pub ReadSignal<bool>);
+
 /// The id of the title of the open dialog. One dialog is open at a time.
 const TITLE_ID: &str = "dialog-title";
 
@@ -69,7 +75,10 @@ const TITLE_ID: &str = "dialog-title";
 ///   that goes off, or away, when it is pressed gives another number after
 ///   that press: the engine takes the focus from such a control, and a key
 ///   press outside the dialog reaches no listener. The title takes the focus
-///   at each change of the number, except from a field in use.
+///   at each change of the number, except from a field in use, and when what
+///   covered the page leaves ([`Covered`]).
+/// - `about`: the id of the box in the body that says who the dialog is about.
+///   The dialog is described by it: a title never holds a name.
 /// - `children`: the body, as paragraphs.
 /// - `actions`: the buttons of the foot.
 #[component]
@@ -80,15 +89,19 @@ pub fn Dialog(
     on_escape: Callback<()>,
     #[props(default)] focus_close: bool,
     #[props(default)] step: u8,
+    #[props(default)] about: Option<&'static str>,
     actions: Element,
     children: Element,
 ) -> Element {
     let close = texts().plain(controls::CLOSE);
-    let mut drawn = use_hook(|| CopyValue::new((step, 0_u32)));
-    let (last, mut changes) = *drawn.peek();
-    if last != step {
+    let covered = try_consume_context::<Covered>().is_some_and(|page| *page.0.read());
+    let mut drawn = use_hook(|| CopyValue::new((step, covered, 0_u32)));
+    let (last, was_covered, mut changes) = *drawn.peek();
+    if last != step || (was_covered && !covered) {
         changes += 1;
-        drawn.set((step, changes));
+    }
+    if (last, was_covered) != (step, covered) {
+        drawn.set((step, covered, changes));
     }
     rsx! {
         div {
@@ -114,6 +127,7 @@ pub fn Dialog(
                 role: "dialog",
                 "aria-modal": "true",
                 "aria-labelledby": TITLE_ID,
+                "aria-describedby": about,
                 header { class: "dialog-head",
                     // A new element at each step, so the page script gives it
                     // the focus.

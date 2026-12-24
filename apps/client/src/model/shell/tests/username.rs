@@ -245,6 +245,7 @@ fn each_form_makes_its_change_with_the_text_as_typed() {
         typed: typed(text),
         findable,
     };
+    let by_name = Some(Findable::ByName);
     for (held, text, choice, change, write) in [
         (
             None,
@@ -262,28 +263,28 @@ fn each_form_makes_its_change_with_the_text_as_typed() {
             publish("sam", Findable::FullUsernameOnly),
         ),
         (
-            Some(Findable::ByName),
+            by_name,
             "SAM",
             Findable::FullUsernameOnly,
             Change::Publish,
             publish("SAM", Findable::FullUsernameOnly),
         ),
         (
-            Some(Findable::ByName),
+            by_name,
             "Ana",
             Findable::ByName,
             Change::Rename,
             publish("Ana", Findable::ByName),
         ),
         (
-            Some(Findable::ByName),
+            by_name,
             "ana",
             Findable::FullUsernameOnly,
             Change::Rename,
             publish("ana", Findable::FullUsernameOnly),
         ),
         (
-            Some(Findable::ByName),
+            by_name,
             "",
             Findable::NotPublished,
             Change::Withdraw,

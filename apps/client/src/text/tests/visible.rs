@@ -57,3 +57,14 @@ fn direction_controls_leave_the_name_of_a_stranger_before_it_is_counted() {
     let hidden = "\u{202e}".repeat(200);
     assert_eq!(cut_name(&format!("{hidden}Marta{hidden}")), "Marta");
 }
+
+#[test]
+fn characters_that_draw_nothing_do_not_push_the_name_of_a_stranger_out() {
+    for hidden in ["\u{200b}", "\u{2060}", "\u{00ad}"] {
+        let name = format!("{}Ada", hidden.repeat(STRANGER_NAME_CHARACTERS - 1));
+        assert_eq!(cut_name(&name), name, "{hidden:?}");
+    }
+    // A space takes room, so it counts.
+    let spaced = format!("{}Ada", "\u{3000}".repeat(STRANGER_NAME_CHARACTERS));
+    assert!(!cut_name(&spaced).contains("Ada"));
+}

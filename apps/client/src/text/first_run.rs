@@ -34,8 +34,8 @@ pub mod not_built {
     group! {
         LINK_DEVICE = "first-run-not-built-link-device";
         RESTORE_FROM_SEED = "first-run-not-built-restore-from-seed";
+        STOP_RESTORE = "first-run-not-built-stop-restore";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
-        MEMORY_MESSAGE = "first-run-not-built-memory-message";
         FULL_USERNAME = "first-run-not-built-full-username";
         USERNAME_REFUSALS = "first-run-not-built-username-refusals";
         UNLOCK_CLOSE_APP = "first-run-not-built-unlock-close-app";
@@ -243,6 +243,7 @@ pub mod seed {
         DISCARDED_TEXT = "first-run-seed-discarded-text";
         INTERRUPTED_TITLE = "first-run-seed-interrupted-title";
         INTERRUPTED_TEXT = "first-run-seed-interrupted-text";
+        LEFT_AT_UNLOCK_TEXT = "first-run-seed-left-at-unlock-text";
         COULD_NOT_MAKE_TITLE = "first-run-seed-could-not-make-title";
         COULD_NOT_MAKE_TEXT = "first-run-seed-could-not-make-text";
         SHOWN_BODY = "first-run-seed-shown-body";
@@ -359,7 +360,23 @@ pub mod not_finished {
         TEXT = "first-run-not-finished-text";
         SEED_TEXT = "first-run-not-finished-seed-text";
         BACKUP_TEXT = "first-run-not-finished-backup-text";
-        FOLDER_TEXT = "first-run-not-finished-folder-text";
+        NEW_ACCOUNT = "first-run-not-finished-new-account";
+        REMOVE_TITLE = "first-run-not-finished-remove-title";
+        REMOVE_TEXT = "first-run-not-finished-remove-text";
+        REMOVE_NOTE = "first-run-not-finished-remove-note";
+        KEEP = "first-run-not-finished-keep";
+        REMOVE_CONFIRM = "first-run-not-finished-remove-confirm";
+        REMOVING = "first-run-not-finished-removing";
+        KEPT_TITLE = "first-run-not-finished-kept-title";
+        KEPT_TEXT = "first-run-not-finished-kept-text";
+        PARTLY_TITLE = "first-run-not-finished-partly-title";
+        PARTLY_TEXT = "first-run-not-finished-partly-text";
+        LEFT_TITLE = "first-run-not-finished-left-title";
+        LEFT_ENTRY = "first-run-not-finished-left-entry";
+        LEFT_FILE = "first-run-not-finished-left-file";
+        LEFT_DAMAGED = "first-run-not-finished-left-damaged";
+        UNREAD_TITLE = "first-run-not-finished-unread-title";
+        UNREAD_TEXT = "first-run-not-finished-unread-text";
     }
 }
 
@@ -377,6 +394,7 @@ pub mod names {
         FIND_TITLE = "first-run-names-find-title";
         FIND_TEXT = "first-run-names-find-text";
         DONE = "first-run-names-done";
+        SAVING = "first-run-names-saving";
         RADIO_NOT_PUBLISHED_TITLE = "first-run-names-radio-not-published-title";
         RADIO_FULL_USERNAME_TITLE = "first-run-names-radio-full-username-title";
         RADIO_BY_NAME_TITLE = "first-run-names-radio-by-name-title";
@@ -445,6 +463,7 @@ pub mod restore {
         NONE_TEXT = "first-run-restore-none-text";
         CHECK_SEED = "first-run-restore-check-seed";
         NOTHING_CHANGED = "first-run-restore-nothing-changed";
+        NOTHING_LEFT = "first-run-restore-nothing-left";
         NODE_REFUSED_TITLE = "first-run-restore-node-refused-title";
         NODE_REFUSED_TEXT = "first-run-restore-node-refused-text";
         LIST_MISSING_TITLE = "first-run-restore-list-missing-title";
@@ -453,6 +472,43 @@ pub mod restore {
         RECORDS_TEXT = "first-run-restore-records-text";
         UNCLASSIFIED_TITLE = "first-run-restore-unclassified-title";
         UNCLASSIFIED_TEXT = "first-run-restore-unclassified-text";
+        BUSY_TITLE = "first-run-restore-busy-title";
+        BUSY_TEXT = "first-run-restore-busy-text";
+        FAILED_TITLE = "first-run-restore-failed-title";
+        KEPT_TITLE = "first-run-restore-kept-title";
+        KEPT_TEXT = "first-run-restore-kept-text";
+        TYPE_AGAIN = "first-run-restore-type-again";
+        FINISH = "first-run-restore-finish";
+        DONE_TITLE = "first-run-restore-done-title";
+        DONE_TEXT = "first-run-restore-done-text";
+        DONE_HISTORY = "first-run-restore-done-history";
+        DONE_DEVICES = "first-run-restore-done-devices";
+        OPEN_FAULT_TEXT = "first-run-restore-open-fault-text";
+        REMOVED_TITLE = "first-run-restore-removed-title";
+        REMOVED_TEXT = "first-run-restore-removed-text";
+        REVOKED_TITLE = "first-run-restore-revoked-title";
+        REVOKED_TEXT = "first-run-restore-revoked-text";
+        STOPPED_TITLE = "first-run-restore-stopped-title";
+        STOPPED_TEXT = "first-run-restore-stopped-text";
+        STOPPED_NODE = "first-run-restore-stopped-node";
+        STOPPED_NOTE = "first-run-restore-stopped-note";
+        DEVICES_CHANGED_TITLE = "first-run-restore-devices-changed-title";
+        DEVICES_CHANGED_TEXT = "first-run-restore-devices-changed-text";
+        LIST_NOT_TAKEN_TITLE = "first-run-restore-list-not-taken-title";
+        LIST_NOT_TAKEN_TEXT = "first-run-restore-list-not-taken-text";
+        NOT_LISTED_TITLE = "first-run-restore-not-listed-title";
+        NOT_LISTED_TEXT = "first-run-restore-not-listed-text";
+        FOLDER_TAKEN_TEXT = "first-run-restore-folder-taken-text";
+        OTHER_ACCOUNT_TITLE = "first-run-restore-other-account-title";
+        OTHER_ACCOUNT_TEXT = "first-run-restore-other-account-text";
+        STUCK_TITLE = "first-run-restore-stuck-title";
+        STUCK_TEXT = "first-run-restore-stuck-text";
+        OTHER_NODE_TITLE = "first-run-restore-other-node-title";
+        OTHER_NODE_TEXT(Named) = "first-run-restore-other-node-text";
+        OTHER_NODE_WAIT(Counted) = "first-run-restore-other-node-wait";
+        MEMORY_TEXT = "first-run-restore-memory-text";
+        KEY_STORE_TEXT = "first-run-restore-key-store-text";
+        FAILED_TEXT = "first-run-restore-failed-text";
     }
 }
 

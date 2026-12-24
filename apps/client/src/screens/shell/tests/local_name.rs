@@ -70,7 +70,7 @@ fn the_chat_header_the_sender_line_and_the_intro_name_the_contact_the_same_way()
     for named in [true, false] {
         let (shown, other) = names(named);
         let html = Run::at(talking(named)).html();
-        let header = format!("<h2 class=\"chat-name\"><bdi>{shown}</bdi></h2>");
+        let header = format!("<h2 id=\"chat-name\" class=\"chat-name\"><bdi>{shown}</bdi></h2>");
         assert!(html.contains(&header), "{named}: {html}");
         let sender = "<span class=\"message-name\" style=\"color:";
         let at = html.find(sender).expect("a sender line");
@@ -126,8 +126,12 @@ fn the_card_of_a_contact_just_added_names_it_the_same_way() {
             html.contains(&format!("<h3 class=\"who-name\"><bdi>{shown}</bdi></h3>")),
             "{named}: {html}"
         );
-        assert!(
-            !html.contains(&format!("<bdi>{other}</bdi>")),
+        // Under an alias the name the contact chose has a label of its own.
+        let chosen = format!("Name without your alias</span> <bdi>{other}</bdi>");
+        assert_eq!(html.contains(&chosen), named, "{named}: {html}");
+        assert_eq!(
+            html.matches(&format!("<bdi>{other}</bdi>")).count(),
+            usize::from(named),
             "{named}: {html}"
         );
     }
@@ -154,7 +158,7 @@ fn removing_the_name_of_the_user_brings_the_name_the_contact_chose_back_everywhe
     let html = run.html();
     for place in [
         "<span class=\"chat-row-name\"><bdi>Ada</bdi></span>",
-        "<h2 class=\"chat-name\"><bdi>Ada</bdi></h2>",
+        "<h2 id=\"chat-name\" class=\"chat-name\"><bdi>Ada</bdi></h2>",
     ] {
         assert!(html.contains(place), "{place}: {html}");
     }

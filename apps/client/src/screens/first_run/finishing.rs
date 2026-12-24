@@ -12,29 +12,38 @@
 //! An account that its node did not confirm has a screen of its own, the same
 //! after a failed publication and after an unlock: it names the node, says
 //! what happened when that is known, and sends the kept records again on a
-//! press. Where no second send can succeed it offers none. An account that was
-//! never signed says so and offers nothing to send.
+//! press. Where no second send can succeed it offers none.
+//!
+//! An account that was never signed offers a new account in its place. A
+//! question comes first, with "Keep it" in focus, because the removal cannot be
+//! undone. The button that removes does nothing at first: it can lie where the
+//! button that asked was, and the second press of a double click would answer a
+//! question nobody read. A removal that did not end whole says what the folder
+//! still holds. No text here says that the seed of the attempt is worth
+//! nothing.
 
 use dioxus::prelude::*;
 
 use super::handlers::Control;
 use super::node::{NodeFormBody, OTHER_ADDRESS_CONTROLS, RETRY_CONTROLS, shows_a_node};
 use super::protect::LowerTierDialog;
-use super::{Act, NoticeBox, Unbuilt};
+use super::{Act, BackendHandle, Flow, NoticeBox, Unbuilt};
 use crate::components::action::ActionButton;
-use crate::components::button::ButtonKind;
-use crate::components::dialog::Opener;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::dialog::{Backdrop, Dialog, Opener};
 use crate::components::facts::{Fact, Facts};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
-use crate::components::marker::MarkerKind;
-use crate::components::note::{Note, NoteKind};
+use crate::components::note::{Note, NoteKind, NoteLine};
 use crate::components::seed_line::SeedLine;
 use crate::components::texts::texts;
-use crate::model::first_run::finishing::{can_start_again, offers_lower_tier};
+use crate::model::first_run::finishing::{WayOn, can_start_again, offers_lower_tier, way_on};
+use crate::model::first_run::notices::ANSWER_WAIT;
 use crate::model::first_run::strings::{self, SetupStep, finishing as notices};
 use crate::model::first_run::{Finishing, NodeForm};
 use crate::model::node_copy::NodeCopy;
-use crate::port::first_run::{CreateFault, NodeAddress, PublishFault, SessionFault, Unsendable};
+use crate::port::first_run::{
+    CreateFault, Leftover, NodeAddress, PublishFault, SessionFault, Unsendable,
+};
 use crate::screens::notices::NoticeControl;
 use crate::text::UserText;
 use crate::text::common::words as common;
@@ -83,11 +92,6 @@ fn CreateFailed(fault: CreateFault, dialog: bool) -> Element {
             GateTitle { text: words.plain(key::TITLE) }
             NoticeBox { notice: notices::create_fault(fault) }
             NoticeBox { notice: notices::SEED_USED_UP }
-            if fault == CreateFault::Unclassified {
-                // Not built yet: say when there is not enough memory, and offer
-                // the second try with less of it.
-                Unbuilt { part: strings::MEMORY_MESSAGE, kind: MarkerKind::Panel }
-            }
             Footer {
                 start: lower.then(|| rsx! {
                     Opener {
@@ -279,23 +283,136 @@ fn CannotBeSent(why: Unsendable, node: NodeAddress) -> Element {
     }
 }
 
-/// An account that was never signed, as far as this device knows: what to keep
-/// and what to do now. Nothing here can be sent.
+/// An account that was never signed, as far as this device knows: what to
+/// keep, and a new account, which asks first. Nothing here can be sent.
 #[component]
-fn NeverSigned() -> Element {
+fn NeverSigned(asking: bool, waiting: bool) -> Element {
     let words = texts();
     rsx! {
-        GateCard { width: GateWidth::Regular,
+        GateCard { width: GateWidth::Regular, inert: asking,
             GateTitle { text: words.plain(not_finished::TITLE) }
             GateText { text: words.plain(not_finished::TEXT) }
             GateText { text: words.plain(not_finished::SEED_TEXT) }
             GateText { text: words.plain(not_finished::BACKUP_TEXT) }
-            GateText { text: words.plain(not_finished::FOLDER_TEXT) }
             Footer {
-                end: rsx! {
-                    CloseApp { kind: ButtonKind::Neutral }
+                // The way on comes first, also for the Tab key: the other
+                // control does nothing yet.
+                start: rsx! {
+                    Opener {
+                        form: Control::FinishingNewAccount.form(),
+                        kind: ButtonKind::Primary,
+                        label: words.plain(not_finished::NEW_ACCOUNT),
+                    }
                 },
             }
+            // A row of its own: its mark stands beside it, and not under the
+            // way on.
+            Footer {
+                start: rsx! {
+                    CloseApp { kind: ButtonKind::Ghost }
+                },
+            }
+        }
+        Act { control: Control::FinishingNewAccount }
+        if asking {
+            RemoveDialog { waiting }
+        }
+    }
+}
+
+/// The question before the account that was never signed is removed. "Keep it"
+/// has the focus, and the close button, the backdrop and the Escape key give
+/// it too. Only the other answer removes.
+#[component]
+fn RemoveDialog(waiting: bool) -> Element {
+    let flow = use_context::<Flow>();
+    let words = texts();
+    let keep = Control::FinishingKeep;
+    rsx! {
+        Dialog {
+            title: words.plain(not_finished::REMOVE_TITLE),
+            backdrop: Backdrop::SeeThrough,
+            dismiss: keep.form(),
+            on_escape: move |()| flow.press(keep),
+            actions: rsx! {
+                ActionButton {
+                    form: keep.form(),
+                    kind: ButtonKind::Neutral,
+                    label: words.plain(not_finished::KEEP),
+                    autofocus: true,
+                }
+                Button {
+                    form: Control::FinishingRemove.form(),
+                    kind: ButtonKind::Danger,
+                    label: words.plain(not_finished::REMOVE_CONFIRM),
+                    waiting,
+                }
+            },
+            p { "{words.plain(not_finished::REMOVE_TEXT)}" }
+            NoteLine { kind: NoteKind::Warn, text: words.plain(not_finished::REMOVE_NOTE) }
+        }
+        if waiting {
+            QuestionWait {}
+        }
+        Act { control: keep }
+        Act { control: Control::FinishingRemove }
+    }
+}
+
+/// Ends the wait of the answer that removes. It is gone with its question, so
+/// a question that is asked again waits as long again.
+#[component]
+fn QuestionWait() -> Element {
+    let backend = use_context::<BackendHandle>().0;
+    let flow = use_context::<Flow>();
+    use_hook(move || {
+        spawn(async move {
+            backend.pause(ANSWER_WAIT).await;
+            flow.question_stood();
+        })
+    });
+    rsx! {}
+}
+
+/// The screen while the account that was never signed is removed: no control.
+#[component]
+fn Removing() -> Element {
+    let words = texts();
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            GateTitle { text: words.plain(not_finished::REMOVING), focus: true }
+        }
+    }
+}
+
+/// The removal left something in the folder: what, and the way on where there
+/// is one.
+#[component]
+fn NotAllRemoved(left: Leftover) -> Element {
+    let words = texts();
+    let goes_on = way_on(left) != WayOn::Nowhere;
+    rsx! {
+        GateCard { width: GateWidth::Regular,
+            GateTitle { text: words.plain(not_finished::TITLE), focus: true }
+            NoticeBox { notice: notices::leftover(left) }
+            GateText { text: words.plain(not_finished::SEED_TEXT) }
+            GateText { text: words.plain(not_finished::BACKUP_TEXT) }
+            Footer {
+                end: rsx! {
+                    if goes_on {
+                        ActionButton {
+                            form: Control::FinishingContinue.form(),
+                            kind: ButtonKind::Primary,
+                            label: words.plain(common::CONTINUE),
+                        }
+                    } else {
+                        CloseApp { kind: ButtonKind::Neutral }
+                    }
+                },
+            }
+        }
+        if goes_on {
+            Act { control: Control::FinishingContinue }
         }
     }
 }
@@ -346,7 +463,10 @@ pub fn FinishingView(state: Finishing, #[props(default)] copy: Option<NodeCopy>)
         Finishing::SendingAgain { .. } => rsx! { SendingAgain { sentence: key::PUBLISHING } },
         Finishing::OpeningSent => rsx! { SendingAgain { sentence: key::OPENING } },
         Finishing::Unsendable { why, node } => rsx! { CannotBeSent { why, node } },
-        Finishing::NeverSigned => rsx! { NeverSigned {} },
+        Finishing::NeverSigned => rsx! { NeverSigned { asking: false, waiting: false } },
+        Finishing::AskingToRemove { waiting } => rsx! { NeverSigned { asking: true, waiting } },
+        Finishing::Removing => rsx! { Removing {} },
+        Finishing::NotAllRemoved(left) => rsx! { NotAllRemoved { left } },
         Finishing::OpenFailed(fault) => rsx! { OpenFailed { fault } },
     }
 }

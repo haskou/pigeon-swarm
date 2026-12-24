@@ -33,7 +33,14 @@
 //! parser of the library. A refused text is wiped at once. The text of an
 //! accepted seed is moved once to the pasteboard port, where there is one, and
 //! wiped there; the parsed seed waits in [`Custody`]. The lookup at the node is
-//! a later command, so it never starts before that hand-over.
+//! a later command, so it never starts before that hand-over. The account that
+//! was found takes the place of the seed, and the restore uses it up
+//! ([`restore`]).
+//!
+//! A restore that stopped half way opens as no account. The unlock keeps its
+//! password for that one answer, because finishing the restore needs it, with
+//! the call of the library that goes on. Both go with the next unlock, the next
+//! start of the flow and a cancel.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,7 +49,7 @@ use std::sync::mpsc::Receiver;
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
     ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile, ProfileEdit,
-    RecoverySeed, UnfinishedProfile, UnlockBudget, linking_code::CheckCode,
+    RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget, linking_code::CheckCode,
     new_device_draft::ProfileEnvironment, port::DirectoryConnector, profile::TryAnyway,
 };
 use tokio::runtime::Runtime;
@@ -52,21 +59,23 @@ use tokio::sync::oneshot::Sender;
 use super::chat::ChatInbox;
 use super::connector::Connector;
 use super::notices::OwnNotices;
-use super::opening::{self, Found, NotStarted, Sent, Started};
+use super::opening::{self, Found, NextCall, NotOpened, NotStarted, Sent, Started};
 use super::sdk_first_run::{PROFILE_DATABASE_FILE, node};
 use super::standing::{self, Standing};
 use super::{connector, mapping};
 use crate::port::chat::AccountKey;
 use crate::port::first_run;
 use crate::port::first_run::{
-    AccountNumber, AfterPublish, CreateFault, FindFault, Findability, HeldAccount, Lookup,
-    LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart,
-    ProtectRefusal, PublishFailure, ReachedNode, SavedNode, SeedProblem, SendAgainFault,
-    SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
+    AccountNumber, AfterPublish, CreateFault, FindFault, Findability, HeldAccount, Leftover,
+    Lookup, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, ProfileStart,
+    ProtectRefusal, PublishFailure, ReachedNode, RestoreEnd, RestoreFailure, SavedNode,
+    SeedProblem, SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy,
 };
 use crate::port::notices::{NotRead, OwnChange, OwnChanges, ThisDevice, Unread};
 use crate::port::pasted_seed::PastedSeed;
 use crate::secret::SecretText;
+
+mod restore;
 
 /// One request of the UI half of the backend.
 pub(super) enum Command {
@@ -125,6 +134,8 @@ pub(super) enum Command {
         /// Where the answer goes.
         reply: Sender<Result<Tier, SendAgainFault>>,
     },
+    /// Remove the held account that was never signed.
+    RemoveUnfinished(Sender<Result<(), Leftover>>),
     /// Open the account. The answer is its account number.
     OpenSession(Sender<Result<AccountNumber, SessionFault>>),
     /// Publish the display name.
@@ -194,15 +205,33 @@ pub(super) enum Command {
         /// Where the answer goes.
         reply: Sender<Result<Lookup, FindFault>>,
     },
-    /// Drop the held seed.
+    /// Restore the account that was found, or go on with the restore in the
+    /// folder.
+    Restore(Sender<Result<RestoreEnd, RestoreFailure>>),
+    /// Drop the held seed, and the account that was found with it.
     DiscardRestoreSeed(Sender<()>),
+}
+
+/// The recovery seed the person typed, or the account it found. One of the two
+/// is held and never both, because the account holds the seed.
+#[derive(Default)]
+enum RestoreHeld {
+    /// Neither.
+    #[default]
+    Nothing,
+    /// The seed, parsed, until its account is found or the person goes back.
+    Seed(Box<RecoverySeed>),
+    /// The account a node has for the seed, until the restore uses it up or the
+    /// person goes back.
+    Found(Box<RecoveryCandidate>),
 }
 
 /// What the worker holds between two calls.
 #[derive(Default)]
 struct Custody {
     /// The password, from the protect step until the account is open, or until
-    /// the disk says that it is not finished.
+    /// the disk says that it is not finished. An unlock leaves it here only
+    /// beside `stopped`.
     password: Option<SecretText>,
     /// The seed the person confirmed, until the creation takes it.
     confirmed: Option<Box<ConfirmedIdentity>>,
@@ -225,11 +254,11 @@ struct Custody {
     /// the next attempt takes it or drops it. It opens once and is kept
     /// nowhere else.
     try_anyway: Option<TryAnyway>,
-    /// The recovery seed the person typed, parsed, until its account is found
-    /// or the person goes back.
-    // Not built yet: the restore, which will take the account that was found.
-    // Until then nothing of the seed is kept once it is.
-    restore_seed: Option<Box<RecoverySeed>>,
+    /// The typed recovery seed, or the account it found.
+    restore: RestoreHeld,
+    /// The folder holds a restore that stopped half way, and this call goes on
+    /// with it; `None` for a folder a restore starts in.
+    stopped: Option<NextCall>,
 }
 
 /// An account the unlock opened, until the app takes it.
@@ -445,6 +474,7 @@ impl<D: DirectoryConnector> Worker<D> {
             Command::SaveNode { node, reply } => answer(reply, self.save_node(&node)),
             Command::Publish { node, reply } => answer(reply, self.publish(node)),
             Command::SendAgain { node, reply } => answer(reply, self.send_again(node)),
+            Command::RemoveUnfinished(reply) => answer(reply, self.remove_unfinished()),
             Command::OpenSession(reply) => answer(reply, self.open_session()),
             Command::PublishDisplayName { name, reply } => {
                 answer(reply, self.publish_display_name(name));
@@ -484,8 +514,9 @@ impl<D: DirectoryConnector> Worker<D> {
                 choice,
                 reply,
             } => answer(reply, self.find_account(&node, choice)),
+            Command::Restore(reply) => answer(reply, self.restore()),
             Command::DiscardRestoreSeed(reply) => {
-                self.custody.restore_seed = None;
+                self.custody.restore = RestoreHeld::Nothing;
                 answer(reply, ());
             }
         }
@@ -518,9 +549,10 @@ impl<D: DirectoryConnector> Worker<D> {
     /// notices still hold has no owner left: its app closed it, or ended
     /// without that. It is closed here, and the lock of the profile is free.
     /// The flow begins again too, so a recovery seed of the flow before it is
-    /// dropped.
+    /// dropped, and so is the password of a restore that stopped.
     fn profile_start(&mut self) -> ProfileStart {
-        self.custody.restore_seed = None;
+        self.custody.restore = RestoreHeld::Nothing;
+        self.forget_the_stopped_restore();
         if !self.holds_an_account() {
             self.close_what_is_left();
         }
@@ -684,6 +716,23 @@ impl<D: DirectoryConnector> Worker<D> {
         }
     }
 
+    /// Removes the held account that was never signed, and says what the
+    /// folder holds afterwards. The account library asks again whether it was
+    /// signed, under the lock the account holds since its open, and removes no
+    /// other. Without a held account nothing is removed.
+    fn remove_unfinished(&mut self) -> Result<(), Leftover> {
+        let removed = self
+            .custody
+            .unfinished
+            .take()
+            .map(UnfinishedProfile::remove_never_signed);
+        let stored = Profile::stored_in(
+            &self.database,
+            &base_environment(self.environment_maker, self.unlock_budget),
+        );
+        mapping::after_removal(&stored, removed.as_ref())
+    }
+
     /// Starts the session of the account that was published: the one a late
     /// confirmation left open, or the one in the folder, opened with the kept
     /// password. The password is dropped once the session runs. A device that
@@ -834,7 +883,8 @@ impl<D: DirectoryConnector> Worker<D> {
     }
 
     /// Opens the account in the folder. The password is wiped when the open
-    /// ends, whatever came of it. A confirmed account starts its session; one
+    /// ends, whatever came of it, but for a restore that stopped half way: that
+    /// one is finished with it. A confirmed account starts its session; one
     /// that is not finished is held for its screen. A second unlock while an
     /// account is held is refused, and the held account stays as it is.
     fn unlock(
@@ -850,6 +900,7 @@ impl<D: DirectoryConnector> Worker<D> {
             drop(password);
             return Err(UnlockFault::Busy);
         }
+        self.forget_the_stopped_restore();
         let anyway = match policy {
             UnlockPolicy::Checked => None,
             UnlockPolicy::TryAnyway => {
@@ -869,6 +920,13 @@ impl<D: DirectoryConnector> Worker<D> {
                 let _ = raise.send(());
             });
         let opened = opening::open(&self.database, &password, &environment, anyway);
+        if let Err(NotOpened::RestoreStopped(next)) = opened {
+            self.custody.password = Some(password);
+            self.custody.stopped = Some(next);
+            return Ok(UnlockAnswer::RestoreStopped {
+                listed: node::first_listed(&self.profile_dir),
+            });
+        }
         drop(password);
         let profile = match opened {
             Ok(Found::Confirmed(profile)) => profile,
@@ -959,7 +1017,7 @@ impl<D: DirectoryConnector> Worker<D> {
     /// Reads a typed recovery seed: no node is asked and no file is touched. An
     /// earlier seed is dropped first.
     fn read_seed(&mut self, typed: SecretText) -> Result<AccountNumber, SeedProblem> {
-        self.custody.restore_seed = None;
+        self.custody.restore = RestoreHeld::Nothing;
         let seed = RecoverySeed::parse(typed.as_str())
             .map_err(|refused| mapping::seed_problem(&refused))?;
         // Moved, not copied: the port wipes it. Without a port it is wiped
@@ -968,29 +1026,33 @@ impl<D: DirectoryConnector> Worker<D> {
             pasteboard.clear_if_still_held(typed);
         }
         let number = CheckCode::of(&seed.account_id()).to_display_text();
-        self.custody.restore_seed = Some(Box::new(seed));
+        self.custody.restore = RestoreHeld::Seed(Box::new(seed));
         Ok(AccountNumber::new(number))
     }
 
     /// Asks `node` for the account of the held seed. The library takes the seed
-    /// and gives it back with every refusal, so it can be asked for again.
+    /// and gives it back with every refusal, so it can be asked for again. A
+    /// found account holds the seed from then on.
     fn find_account(&mut self, node: &str, choice: LowerTierChoice) -> Result<Lookup, FindFault> {
-        let seed = self
-            .custody
-            .restore_seed
-            .take()
-            .ok_or(FindFault::Unclassified)?;
+        let RestoreHeld::Seed(seed) = std::mem::take(&mut self.custody.restore) else {
+            return Err(FindFault::Unclassified);
+        };
         self.reach.connector.type_node(node);
         let environment = environment(self.environment_maker, self.unlock_budget, choice);
         let found = self
             .runtime
             .block_on(seed.find(&self.reach.directories, node, environment));
-        let Err(refused) = found else {
-            return Ok(Lookup::Found);
-        };
-        let answer = mapping::lookup_failure(&refused.error);
-        self.custody.restore_seed = Some(Box::new(refused.seed));
-        answer
+        match found {
+            Ok(candidate) => {
+                self.custody.restore = RestoreHeld::Found(Box::new(candidate));
+                Ok(Lookup::Found)
+            }
+            Err(refused) => {
+                let answer = mapping::lookup_failure(&refused.error);
+                self.custody.restore = RestoreHeld::Seed(Box::new(refused.seed));
+                answer
+            }
+        }
     }
 
     /// Closes the open account and waits until its owner thread ended: the

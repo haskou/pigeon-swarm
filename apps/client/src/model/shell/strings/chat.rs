@@ -2,11 +2,10 @@
 //! The words of a conversation, as keys: the delivery line, the composer, its
 //! refusals, and the notes over the messages.
 //!
-//! A name goes into a sentence only at the place of a [`Line::Named`]
-//! message, never by formatting a string.
+//! No text here holds a name: a name can read as a sentence of the app, and the
+//! head of the chat says who the contact is.
 
-use super::{Line, PersonNotice};
-use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
+use crate::model::first_run::strings::{NotBuilt, Notice};
 use crate::port::chat::{Delivery, HistoryFault, NotDeliveredWhy, Rest, SendFault};
 use crate::text::history::full;
 use crate::text::shell::{chat, not_built, notice};
@@ -33,16 +32,16 @@ pub enum Loudness {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeliveryWords {
     /// The state.
-    pub line: Line,
+    pub line: Key<NoArgs>,
     /// What more there is to say, on a second line.
-    pub more: Option<Line>,
+    pub more: Option<Key<NoArgs>>,
     /// How loud both are.
     pub loudness: Loudness,
 }
 
 impl DeliveryWords {
     /// `line` alone, quiet.
-    const fn quiet(line: Line) -> Self {
+    const fn quiet(line: Key<NoArgs>) -> Self {
         Self {
             line,
             more: None,
@@ -57,27 +56,23 @@ impl DeliveryWords {
 #[must_use]
 pub const fn delivery_words(state: Delivery, app_retries: bool) -> DeliveryWords {
     match state {
-        Delivery::Waiting if app_retries => DeliveryWords::quiet(Line::Plain(chat::WAITING)),
-        Delivery::Waiting => DeliveryWords::quiet(Line::Plain(chat::WAITING_SHORT)),
-        Delivery::Sent => DeliveryWords::quiet(Line::Plain(chat::SENT)),
+        Delivery::Waiting if app_retries => DeliveryWords::quiet(chat::WAITING),
+        Delivery::Waiting => DeliveryWords::quiet(chat::WAITING_SHORT),
+        Delivery::Sent => DeliveryWords::quiet(chat::SENT),
         Delivery::Partly(Rest::Waiting) if app_retries => {
-            DeliveryWords::quiet(Line::Named(chat::PARTLY_WAITING))
+            DeliveryWords::quiet(chat::PARTLY_WAITING)
         }
-        Delivery::Partly(Rest::Waiting) => {
-            DeliveryWords::quiet(Line::Plain(chat::PARTLY_WAITING_SHORT))
-        }
-        Delivery::Partly(Rest::NoAnswer) => {
-            DeliveryWords::quiet(Line::Named(chat::PARTLY_NO_ANSWER))
-        }
+        Delivery::Partly(Rest::Waiting) => DeliveryWords::quiet(chat::PARTLY_WAITING_SHORT),
+        Delivery::Partly(Rest::NoAnswer) => DeliveryWords::quiet(chat::PARTLY_NO_ANSWER),
         Delivery::Partly(Rest::Lost) => DeliveryWords {
-            line: Line::Named(chat::PARTLY_LOST),
-            more: Some(Line::Named(chat::PARTLY_LOST_MORE)),
+            line: chat::PARTLY_LOST,
+            more: Some(chat::PARTLY_LOST_MORE),
             loudness: Loudness::Warn,
         },
-        Delivery::NoAnswer => DeliveryWords::quiet(Line::Named(chat::NO_ANSWER)),
-        Delivery::NotKnown => DeliveryWords::quiet(Line::Plain(chat::NOT_KNOWN)),
+        Delivery::NoAnswer => DeliveryWords::quiet(chat::NO_ANSWER),
+        Delivery::NotKnown => DeliveryWords::quiet(chat::NOT_KNOWN),
         Delivery::NotDelivered(why) => DeliveryWords {
-            line: Line::Named(chat::NOT_DELIVERED),
+            line: chat::NOT_DELIVERED,
             more: match why {
                 Some(why) => Some(not_delivered_why(why)),
                 None => None,
@@ -104,13 +99,13 @@ pub const fn short_words(state: Delivery) -> (Key<NoArgs>, Loudness) {
 }
 
 /// Why a message will not go out.
-const fn not_delivered_why(why: NotDeliveredWhy) -> Line {
+const fn not_delivered_why(why: NotDeliveredWhy) -> Key<NoArgs> {
     match why {
-        NotDeliveredWhy::Expired => Line::Plain(chat::WHY_EXPIRED),
-        NotDeliveredWhy::ContactGone => Line::Named(chat::WHY_CONTACT_GONE),
-        NotDeliveredWhy::AccountSealed => Line::Named(chat::WHY_ACCOUNT_SEALED),
-        NotDeliveredWhy::Unacknowledged => Line::Named(chat::WHY_UNACKNOWLEDGED),
-        NotDeliveredWhy::HistoryGone => Line::Plain(chat::WHY_HISTORY_GONE),
+        NotDeliveredWhy::Expired => chat::WHY_EXPIRED,
+        NotDeliveredWhy::ContactGone => chat::WHY_CONTACT_GONE,
+        NotDeliveredWhy::AccountSealed => chat::WHY_ACCOUNT_SEALED,
+        NotDeliveredWhy::Unacknowledged => chat::WHY_UNACKNOWLEDGED,
+        NotDeliveredWhy::HistoryGone => chat::WHY_HISTORY_GONE,
     }
 }
 
@@ -133,11 +128,7 @@ pub const fn history_fault(fault: HistoryFault) -> Notice {
 
 /// The note over the composer of a contact held by username, until the
 /// contact has written: the messages go as a request.
-pub const HELD_NOTE: PersonNotice = PersonNotice::new(
-    Tone::Info,
-    Line::Named(chat::HELD_NOTE_TITLE),
-    Line::Named(chat::HELD_NOTE_TEXT),
-);
+pub const HELD_NOTE: Notice = Notice::info(chat::HELD_NOTE_TITLE, chat::HELD_NOTE_TEXT);
 
 /// Why a send did not go: each refusal with its own words, and the send whose
 /// answer never came. Not in the design, which draws no send refusal.

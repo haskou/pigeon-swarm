@@ -124,12 +124,17 @@ fn a_running_cli_has_core_dumps_disabled() {
         eprintln!("note: /proc checks need Linux; run this test through ./dev");
         return;
     }
+    // Soft and hard limit 1, at which the kernel starts no dump program. A hard
+    // limit that is already 0 cannot be raised and stays 0.
+    let own = core_limits(std::process::id()).expect("the limits of this test");
+    let limit = if own.1 == "0" { "0" } else { "1" };
+    let expected = Some((limit.to_owned(), limit.to_owned()));
     let (mut child, _profile_directory) = blocked_on_stdin();
     let pid = child.id();
     let deadline = Instant::now() + WAIT;
     let limits = loop {
         let limits = core_limits(pid);
-        if limits == Some(("0".to_owned(), "0".to_owned())) || Instant::now() >= deadline {
+        if limits == expected || Instant::now() >= deadline {
             break limits;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -137,12 +142,12 @@ fn a_running_cli_has_core_dumps_disabled() {
     child.kill().expect("cannot kill pigeon-cli");
     child.wait().expect("cannot reap pigeon-cli");
 
-    // The CLI inherits this test's limits, so zero means something only when
-    // ours is not already zero.
-    if core_limits(std::process::id()).is_some_and(|(_, hard)| hard == "0") {
-        eprintln!("note: hard RLIMIT_CORE is already 0 here; limit control skipped");
+    // The CLI inherits this test's limits, so the value means something only
+    // when ours differs from it.
+    if own == (limit.to_owned(), limit.to_owned()) {
+        eprintln!("note: RLIMIT_CORE is already {limit} here; limit control skipped");
     }
-    assert_eq!(limits, Some(("0".to_owned(), "0".to_owned())));
+    assert_eq!(limits, expected);
 }
 
 #[test]

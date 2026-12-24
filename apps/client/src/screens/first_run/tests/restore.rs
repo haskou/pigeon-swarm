@@ -4,14 +4,23 @@
 //!
 //! The planted text is no seed. The scripted backend answers for it.
 
+use dioxus::core::{AttributeValue, Mutation};
+
 use super::{
-    CHARACTER_SEVEN, FIND_FAULTS, NODE, NUMBER, Run, looked_states, node_for, protect,
-    restore_form, restore_states, restoring, say, seed_problems,
+    CHARACTER_SEVEN, FIND_FAULTS, NODE, NUMBER, Run, attempt_states, finishing_a_restore,
+    looked_states, node_for, protect, removed_form, restore_faults, restore_form, restore_states,
+    restored_at, restoring, say, seed_problems,
 };
 use crate::model::first_run::strings::{self, restore as notices};
-use crate::model::first_run::{NodeFor, Restore, SeedForm, Session, Stage};
-use crate::port::doubles::{Call, Script, account_number};
-use crate::port::first_run::{FindFault, GroupPlaces, Lookup, LowerTierChoice, SeedProblem};
+use crate::model::first_run::{
+    NodeFor, ReadyPhase, Restore, SeedForm, Session, Setup, Stage, Unlock, Welcome,
+};
+use crate::port::doubles::{Call, Script, account_number, saved_node};
+use crate::port::first_run::{
+    FindFault, GroupPlaces, LeftBehind, Lookup, LowerTierChoice, OpenAppFault, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, SeedProblem, SessionFault, UnlockAnswer,
+    UnlockPolicy,
+};
 use crate::port::pasted_seed::PastedCopy;
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{escaped, marked_parts};
@@ -94,6 +103,7 @@ fn the_seed_field_is_masked_and_carries_the_attributes_of_a_secret_field_before_
     for (revealed, kind) in [(false, "password"), (true, "text")] {
         let html = draw(at(Restore::Form(SeedForm {
             problem: None,
+            removed: None,
             revealed,
         })));
         let from = html.find("<input ").expect("the seed field");
@@ -207,7 +217,12 @@ fn only_the_question_to_the_node_is_read_aloud() {
             | Restore::Reading
             | Restore::Found { .. }
             | Restore::NoAccount { .. }
-            | Restore::NodeProblem { .. } => "",
+            | Restore::NodeProblem { .. }
+            | Restore::Stopped { .. }
+            | Restore::Restoring
+            | Restore::Failed { .. }
+            | Restore::OpeningSession
+            | Restore::SessionFailed(_) => "",
         };
         assert_eq!(region(&draw(stage.clone())), expected, "{name}");
     }
@@ -255,11 +270,7 @@ fn found_shows_the_number_and_asks() {
         assert_says(&html, &say(text));
     }
     assert_eq!(run.shown(), [Control::RestoreBack, Control::RestoreConfirm]);
-    assert!(
-        html.contains(&say(strings::RESTORE_FROM_SEED.what)),
-        "{html}"
-    );
-    assert_eq!(marked_parts(&html).len(), 1);
+    assert_eq!(marked_parts(&html).len(), 0);
 }
 
 #[test]
@@ -499,13 +510,18 @@ fn back_after_the_seed_was_read_drops_it_and_empties_the_field() {
 }
 
 #[test]
-fn yes_this_is_my_account_does_nothing() {
+fn yes_this_is_my_account_restores_it_and_opens_it() {
     let mut run = Run::at(at(Restore::Found { number: number() }), restoring());
-    let before = run.html();
     assert!(run.press(Control::RestoreConfirm));
-    assert_eq!(run.html(), before);
-    assert_eq!(run.stage(), at(Restore::Found { number: number() }));
-    assert_eq!(run.backend.calls(), []);
+    assert_eq!(run.backend.calls(), [Call::Restore, Call::OpenSession]);
+    let html = run.html();
+    assert!(
+        html.contains(&title_that_asks("Your account is restored")),
+        "{html}"
+    );
+    assert!(run.press(Control::ReadyOpen));
+    assert_eq!(run.backend.calls().last(), Some(&Call::OpenApp));
+    assert!(run.model().is_finished());
 }
 
 #[test]
@@ -560,6 +576,7 @@ fn show_of_the_seed_field_flips_its_flag_and_nothing_else() {
         run.stage(),
         at(Restore::Form(SeedForm {
             problem: None,
+            removed: None,
             revealed: true
         }))
     );
@@ -609,4 +626,511 @@ fn a_debug_print_of_a_refusal_names_no_place_of_the_seed() {
     assert!(!groups.contains('7') && !groups.contains("16"), "{groups}");
     let place = format!("{:?}", SeedProblem::Character(CHARACTER_SEVEN));
     assert!(!place.contains('7'), "{place}");
+}
+
+/// The elements of the last batch of changes that are new and ask for the
+/// focus.
+fn asking(run: &Run) -> usize {
+    run.page
+        .last_changes()
+        .iter()
+        .filter(|edit| {
+            matches!(
+                edit,
+                Mutation::SetAttribute {
+                    name: "autofocus",
+                    value: AttributeValue::Bool(true),
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+/// The title of the card with the words `text`, asking for the focus.
+fn title_that_asks(text: &str) -> String {
+    format!("<h1 class=\"gate-title\" tabindex=\"-1\" autofocus=true>{text}</h1>")
+}
+
+#[test]
+fn each_step_of_the_restore_gives_the_focus_to_its_title() {
+    let looking = Restore::Looking { number: number() };
+    let problem = Restore::NodeProblem {
+        number: number(),
+        fault: FindFault::Unreachable,
+    };
+    for (state, text) in [
+        (Restore::Form(SeedForm::empty()), key::TITLE),
+        (Restore::Reading, key::TITLE),
+        (looking, key::LOOKING_TITLE),
+        (problem, key::LOOKING_TITLE),
+        (Restore::Found { number: number() }, key::FOUND_TITLE),
+    ] {
+        let html = draw(Stage::Restore(state));
+        assert_eq!(html.matches("autofocus").count(), 1, "{html}");
+        assert!(html.contains(&title_that_asks(&say(text))), "{html}");
+    }
+    // Where no account was found the safe button asks, and nothing else.
+    let html = draw(Stage::Restore(Restore::NoAccount { number: number() }));
+    assert_eq!(html.matches("autofocus").count(), 1, "{html}");
+    assert!(
+        html.contains("autofocus=true>Check the seed</button>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn a_new_step_of_the_restore_has_a_new_title_and_show_of_the_seed_has_none() {
+    // Two steps with the same words: an element that stayed would not take the
+    // focus again.
+    let mut run = run_with(form(), Err(SeedProblem::TooShort), Ok(Lookup::Found));
+    submit(&mut run);
+    assert!(matches!(run.stage(), Stage::Restore(Restore::Form(_))));
+    assert!(asking(&run) > 0, "{:?}", run.page.last_changes());
+    // The field that is in use keeps the focus.
+    let mut run = Run::at(form(), restoring());
+    run.page.toggle("Show the recovery seed");
+    assert_eq!(asking(&run), 0, "{:?}", run.page.last_changes());
+}
+
+// ---- the restore itself ------------------------------------------------------------
+
+/// The restore that failed with `fault` and left `left`, as the page draws it.
+fn failed(fault: RestoreFault, left: LeftBehind) -> Run {
+    let session = match left {
+        LeftBehind::Nothing => restoring(),
+        LeftBehind::Kept => finishing_a_restore(),
+    };
+    Run::at(at(Restore::Failed { fault, left }), session)
+}
+
+#[test]
+fn a_restore_that_runs_shows_a_bar_and_no_way_out() {
+    for state in [Restore::Restoring, Restore::OpeningSession] {
+        let run = Run::at(at(state), restoring());
+        let html = run.html();
+        assert_says(&html, &say(key::BUSY_TITLE));
+        assert_says(&html, &say(key::BUSY_TEXT));
+        assert!(
+            html.contains("<progress class=\"meter\" aria-label=\"Recovering your account\">"),
+            "{html}"
+        );
+        assert_eq!(run.shown(), []);
+    }
+}
+
+#[test]
+fn a_failure_with_nothing_left_says_so_and_asks_for_the_seed_again() {
+    for fault in restore_faults() {
+        if fault == RestoreFault::ProfileExists {
+            continue;
+        }
+        let run = failed(fault, LeftBehind::Nothing);
+        let html = run.html();
+        for text in [key::FAILED_TITLE, key::NOTHING_LEFT, key::TYPE_AGAIN] {
+            assert_says(&html, &say(text));
+        }
+        assert!(!html.contains(&say(key::KEPT_TEXT)), "{html}");
+        assert_eq!(
+            run.shown(),
+            [Control::RestoreBack, Control::RestoreTypeAgain]
+        );
+    }
+}
+
+#[test]
+fn a_failure_that_kept_something_says_what_to_keep_and_offers_to_finish_it() {
+    for fault in restore_faults() {
+        let endless = matches!(fault, RestoreFault::Stuck | RestoreFault::DeviceNotListed);
+        let run = failed(fault, LeftBehind::Kept);
+        let html = run.html();
+        for text in [key::KEPT_TITLE, key::FINISH] {
+            assert_says(&html, &say(text));
+        }
+        // A restore that may never end is not said to be finished later.
+        assert_eq!(
+            html.contains(&escaped(&say(key::KEPT_TEXT))),
+            !endless,
+            "{html}"
+        );
+        assert_eq!(run.shown(), [Control::RestoreFinish]);
+    }
+}
+
+#[test]
+fn no_account_was_left_is_said_only_when_none_is() {
+    let claims = [
+        (
+            "no account was left on this computer",
+            "nothing was changed",
+        ),
+        (
+            "no ha quedado ninguna cuenta en este ordenador",
+            "no se ha cambiado nada",
+        ),
+    ];
+    for (language, (claim, too_much)) in LANGUAGES.into_iter().zip(claims) {
+        for (name, stage, _) in attempt_states() {
+            // A folder that got another account did change, and its words say
+            // so.
+            let empty = matches!(
+                &stage,
+                Stage::Restore(Restore::Failed {
+                    left: LeftBehind::Nothing,
+                    fault,
+                }) if *fault != RestoreFault::ProfileExists
+            );
+            let html = draw_with(stage, PastedCopy::Tried, language).to_lowercase();
+            assert_eq!(html.contains(claim), empty, "{name}: {html}");
+            // The attempt can leave a lock file or an entry of the key store.
+            assert!(!html.contains(too_much), "{name}: {html}");
+        }
+    }
+}
+
+#[test]
+fn each_cause_shows_its_words() {
+    for (fault, title) in [
+        (
+            RestoreFault::DevicesChanged,
+            "The devices of your account changed",
+        ),
+        (
+            RestoreFault::ListNotTaken,
+            "The node did not add this device",
+        ),
+        (
+            RestoreFault::DeviceNotListed,
+            "This node does not show this device in your account",
+        ),
+        (
+            RestoreFault::ProfileExists,
+            "This folder already has an account",
+        ),
+        (
+            RestoreFault::OpenElsewhere,
+            "This account is open in another window",
+        ),
+        (
+            RestoreFault::OtherAccount,
+            "That seed is for a different account",
+        ),
+        (RestoreFault::Stuck, "The node does not take the last step"),
+        (
+            RestoreFault::Memory,
+            "Your computer could not give Pigeon Swarm enough memory",
+        ),
+        (
+            RestoreFault::KeyStoreTemporary,
+            "The key store is not available right now",
+        ),
+        (
+            RestoreFault::KeyStoreUnusable,
+            "The key store cannot be used",
+        ),
+        (
+            RestoreFault::Node(FindFault::Unreachable),
+            "Cannot reach this node",
+        ),
+        (RestoreFault::NoProfile, "Something went wrong"),
+        (RestoreFault::Unclassified, "Something went wrong"),
+    ] {
+        let html = failed(fault, LeftBehind::Kept).html();
+        assert!(
+            html.contains(&format!("<p class=\"note-title\">{}</p>", escaped(title))),
+            "{title} not in {html}"
+        );
+    }
+}
+
+#[test]
+fn a_device_the_node_does_not_show_names_both_causes_and_the_way_out() {
+    let words = [
+        [
+            "This node does not show this device in your account",
+            "Check that it is the node the restore started with, and try again.",
+            "If you removed this device from another device, this restore cannot be finished.",
+            "you can restore your account in another profile folder.",
+        ],
+        [
+            "Este nodo no muestra este dispositivo en tu cuenta",
+            "Comprueba que es el nodo con el que empezó la restauración e inténtalo de nuevo.",
+            "Si quitaste este dispositivo desde otro, esta restauración no se puede terminar.",
+            "puedes restaurar tu cuenta en otra carpeta de perfil.",
+        ],
+    ];
+    let kept = ["do not delete the profile folder", "no borres la carpeta"];
+    for ((language, words), kept) in LANGUAGES.into_iter().zip(words).zip(kept) {
+        let stage = at(Restore::Failed {
+            fault: RestoreFault::DeviceNotListed,
+            left: LeftBehind::Kept,
+        });
+        let html = draw_with(stage, PastedCopy::Tried, language);
+        for said in words {
+            assert_says(&html, said);
+        }
+        assert!(!html.contains(kept), "{html}");
+        assert!(html.contains(Control::RestoreFinish.form()), "{html}");
+    }
+}
+
+#[test]
+fn the_node_of_a_stopped_restore_is_asked_for_and_not_claimed() {
+    let words = [
+        ["Use the node the restore started with.", "This is the node"],
+        ["Usa el nodo con el que empezó", "Este es el nodo"],
+    ];
+    for (language, [asks, claims]) in LANGUAGES.into_iter().zip(words) {
+        let html = draw_with(
+            node_for(NodeFor::StoppedRestore),
+            PastedCopy::Tried,
+            language,
+        );
+        assert_says(&html, asks);
+        assert!(!html.contains(claims), "{html}");
+    }
+}
+
+#[test]
+fn the_other_node_is_named_as_text_with_the_hours_that_are_left() {
+    for (hours, wait) in [
+        (1, "You can use a different node in about 1 hour."),
+        (5, "You can use a different node in about 5 hours."),
+    ] {
+        let node = crate::port::doubles::node_address("<b>/dns4/x</b>");
+        let html = failed(RestoreFault::OtherNode { node, hours }, LeftBehind::Kept).html();
+        assert_says(&html, "This restore started with another node");
+        assert_says(&html, wait);
+        assert!(!html.contains("<b>"), "{html}");
+        assert!(html.contains("/dns4/x"), "{html}");
+    }
+}
+
+#[test]
+fn a_node_that_refuses_for_good_marks_the_way_that_is_not_built() {
+    let html = failed(RestoreFault::Stuck, LeftBehind::Kept).html();
+    assert_eq!(
+        marked_parts(&html),
+        [say(strings::STOP_RESTORE.what)].into()
+    );
+    let html = failed(RestoreFault::Unclassified, LeftBehind::Kept).html();
+    assert_eq!(marked_parts(&html).len(), 0);
+}
+
+#[test]
+fn a_folder_that_got_an_account_offers_the_start_and_no_seed() {
+    let mut run = failed(RestoreFault::ProfileExists, LeftBehind::Nothing);
+    assert_says(&run.html(), &say(key::FOLDER_TAKEN_TEXT));
+    assert_eq!(run.shown(), [Control::RestoreToStart]);
+    assert!(run.press(Control::RestoreToStart));
+    assert_eq!(run.stage(), Stage::Welcome(Welcome::Idle));
+    assert_eq!(run.backend.calls(), [Call::Cancel]);
+}
+
+#[test]
+fn a_restored_account_that_did_not_open_is_still_restored() {
+    let cases = [
+        // The password is still held, so the same press can help.
+        (
+            SessionFault::KeyStoreTemporary,
+            "The key store is not available right now",
+            "Unlock it and try again.",
+        ),
+        // It can be dropped, and then only a new start opens the account.
+        (
+            SessionFault::Unclassified,
+            "Your account could not be opened",
+            "Close Pigeon Swarm and start it again with the same profile folder. Your account is on this device.",
+        ),
+    ];
+    for (fault, title, text) in cases {
+        let mut run = Run::at(at(Restore::SessionFailed(fault)), restoring());
+        let html = run.html();
+        assert_says(&html, &say(key::DONE_TITLE));
+        assert_says(&html, title);
+        assert_says(&html, text);
+        assert_eq!(run.shown(), [Control::RestoreTryAgain]);
+        assert!(run.press(Control::RestoreTryAgain));
+        assert_eq!(run.backend.calls(), [Call::OpenSession]);
+        assert!(matches!(run.stage(), Stage::Ready(_)));
+    }
+}
+
+#[test]
+fn restored_says_what_is_not_on_this_device_and_what_stays() {
+    for phase in [ReadyPhase::Shown, ReadyPhase::Opening] {
+        let html = Run::at(restored_at(phase), restoring()).html();
+        for text in [
+            key::DONE_TITLE,
+            key::DONE_TEXT,
+            key::DONE_HISTORY,
+            key::DONE_DEVICES,
+        ] {
+            assert_says(&html, &say(text));
+        }
+        // Nothing of the screen of a new account.
+        assert!(!html.contains("Keep your recovery seed"), "{html}");
+        assert!(!html.contains(NUMBER), "{html}");
+        assert_eq!(html.matches("autofocus").count(), 1, "{html}");
+        assert!(
+            html.contains(&title_that_asks(&say(key::DONE_TITLE))),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn each_state_of_the_restore_itself_gives_the_focus_to_its_title() {
+    for (name, stage, _) in attempt_states() {
+        if !matches!(stage, Stage::Restore(_)) {
+            continue;
+        }
+        let html = draw(stage);
+        assert_eq!(html.matches("autofocus").count(), 1, "{name}: {html}");
+        assert!(
+            html.contains("<h1 class=\"gate-title\" tabindex=\"-1\" autofocus=true>"),
+            "{name}: {html}"
+        );
+    }
+}
+
+#[test]
+fn a_restored_account_the_app_did_not_take_stays_in_its_folder() {
+    let failed = ReadyPhase::Failed(OpenAppFault::Unclassified);
+    let html = Run::at(restored_at(failed), restoring()).html();
+    assert_says(&html, &say(key::OPEN_FAULT_TEXT));
+    assert!(!html.contains("new profile folder"), "{html}");
+}
+
+#[test]
+fn the_old_profile_is_not_named_in_a_fresh_folder() {
+    let forbidden = [
+        ["old profile", "old data", "remove the old"],
+        ["perfil antiguo", "datos antiguos", "perfil anterior"],
+    ];
+    for (language, forbidden) in LANGUAGES.into_iter().zip(forbidden) {
+        for (name, stage, _) in attempt_states() {
+            let html = draw_with(stage, PastedCopy::Tried, language).to_lowercase();
+            for word in forbidden {
+                assert!(!html.contains(word), "{word} in {name}: {html}");
+            }
+        }
+    }
+}
+
+#[test]
+fn restored_is_said_only_of_an_account_that_is() {
+    let done = ["your account is restored", "tu cuenta está restaurada"];
+    for (language, words) in LANGUAGES.into_iter().zip(done) {
+        for (name, stage, _) in restore_states() {
+            let restored = matches!(
+                stage,
+                Stage::Ready(_) | Stage::Restore(Restore::SessionFailed(_))
+            );
+            let html = draw_with(stage, PastedCopy::Tried, language).to_lowercase();
+            assert_eq!(html.contains(words), restored, "{name}: {html}");
+        }
+    }
+}
+
+// ---- a restore that stopped half way -------------------------------------------------
+
+#[test]
+fn an_unlock_that_finds_a_stopped_restore_leads_to_its_end() {
+    let mut script = Script::all_good();
+    script.unlock = Ok(UnlockAnswer::RestoreStopped {
+        listed: Some(saved_node("node.test:4001")),
+    });
+    let mut run = Run::with(Stage::Unlock(Unlock::fresh(None)), Session::new(), script);
+    assert!(run.submit(
+        Control::UnlockSubmit,
+        &[("password", "the words of a test")]
+    ));
+    let html = run.html();
+    assert!(
+        html.contains(&title_that_asks("Your restore is not finished")),
+        "{html}"
+    );
+    assert_says(&html, &say(key::STOPPED_TEXT));
+    assert_eq!(run.shown(), [Control::RestoreFinish]);
+    assert!(run.press(Control::RestoreFinish));
+    let html = run.html();
+    assert_says(&html, &say(key::STOPPED_NODE));
+    assert!(html.contains("value=\"node.test:4001\""), "{html}");
+    run.take_node(NODE);
+    let html = run.html();
+    assert_says(&html, &say(key::STOPPED_NOTE));
+    assert!(!html.contains(&say(key::NEW_PROFILE_NOTE)), "{html}");
+    submit(&mut run);
+    assert!(run.press(Control::RestoreConfirm));
+    assert!(matches!(run.stage(), Stage::Ready(_)));
+    // The password is typed once, at the unlock.
+    assert_eq!(
+        run.backend.calls(),
+        [
+            Call::Unlock("the words of a test".to_owned(), UnlockPolicy::Checked),
+            Call::ReachNode(NODE.to_owned()),
+            Call::SaveNode(NODE.to_owned()),
+            Call::ReadSeed(PLANTED.to_owned()),
+            Call::FindAccount(NODE.to_owned(), LowerTierChoice::FollowSelection),
+            Call::Restore,
+            Call::OpenSession,
+        ]
+    );
+}
+
+#[test]
+fn back_from_the_node_of_a_stopped_restore_drops_the_password() {
+    let mut run = Run::at(node_for(NodeFor::StoppedRestore), finishing_a_restore());
+    assert!(run.press(Control::NodeBack));
+    assert_eq!(run.stage(), Stage::Unlock(Unlock::fresh(None)));
+    assert_eq!(run.backend.calls(), [Call::Cancel]);
+}
+
+#[test]
+fn a_removed_restore_says_why_over_the_seed_field() {
+    for (because, title, text) in [
+        (
+            RemovedBecause::NothingWasSent,
+            key::REMOVED_TITLE,
+            key::REMOVED_TEXT,
+        ),
+        (
+            RemovedBecause::KeyRevoked,
+            key::REVOKED_TITLE,
+            key::REVOKED_TEXT,
+        ),
+    ] {
+        let mut script = Script::all_good();
+        script.restore = Ok(RestoreEnd::Removed(because));
+        let mut run = Run::with(
+            at(Restore::Found { number: number() }),
+            finishing_a_restore(),
+            script,
+        );
+        assert!(run.press(Control::RestoreConfirm));
+        assert_eq!(run.stage(), at(removed_form(because)));
+        assert_eq!(run.session().setup(), Setup::Restore);
+        let html = run.html();
+        assert_says(&html, &say(title));
+        assert_says(&html, &say(text));
+        // The next one makes a new profile.
+        assert_says(&html, &say(key::NEW_PROFILE_NOTE));
+        assert_eq!(html.matches("<input ").count(), 1);
+    }
+}
+
+#[test]
+fn finish_and_type_again_each_do_one_thing() {
+    let mut script = Script::all_good();
+    script.restore = Err(RestoreFailure::UNKNOWN);
+    let mut run = Run::with(at(Restore::Found { number: number() }), restoring(), script);
+    assert!(run.press(Control::RestoreConfirm));
+    assert!(run.press(Control::RestoreFinish));
+    assert!(matches!(run.stage(), Stage::Node(_)), "{:?}", run.stage());
+    assert_eq!(run.backend.calls(), [Call::Restore]);
+    let mut run = failed(RestoreFault::Memory, LeftBehind::Nothing);
+    assert!(run.press(Control::RestoreTypeAgain));
+    assert_eq!(run.stage(), form());
+    assert_eq!(run.backend.calls(), []);
 }

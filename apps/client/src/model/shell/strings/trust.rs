@@ -3,11 +3,11 @@
 //! added ("Who is this, with the number"), the details of a contact, and the
 //! comparison of the safety number.
 //!
-//! A contact can be anyone, so these texts name the contact or say "them"; none
-//! uses a gendered pronoun.
+//! A contact can be anyone, so these texts say "this person" and use no gendered
+//! pronoun. No text here holds a name: a name can read as a sentence of the app.
 
-use super::{CLOSED, Line, PersonNotice};
-use crate::model::first_run::strings::Tone;
+use super::CLOSED;
+use crate::model::first_run::strings::Notice;
 use crate::port::chat::{NumberFault, Trust};
 use crate::text::shell::notice;
 use crate::text::shell::trust as keys;
@@ -53,19 +53,13 @@ pub const fn verdict(trust: Trust) -> (ChipTone, Key<NoArgs>) {
 /// verified one, a warning for one that was not verified. `None` for keys
 /// that did not change. Not in the design: no pronoun.
 #[must_use]
-pub const fn keys_changed(trust: Trust) -> Option<PersonNotice> {
-    let title = Line::Named(keys::KEYS_CHANGED_TITLE);
+pub const fn keys_changed(trust: Trust) -> Option<Notice> {
+    let title = keys::KEYS_CHANGED_TITLE;
     match trust {
-        Trust::KeysChangedVerified => Some(PersonNotice::new(
-            Tone::Danger,
-            title,
-            Line::Named(keys::KEYS_CHANGED_VERIFIED_TEXT),
-        )),
-        Trust::KeysChangedNotVerified => Some(PersonNotice::new(
-            Tone::Warn,
-            title,
-            Line::Named(keys::KEYS_CHANGED_NOT_VERIFIED_TEXT),
-        )),
+        Trust::KeysChangedVerified => Some(Notice::danger(title, keys::KEYS_CHANGED_VERIFIED_TEXT)),
+        Trust::KeysChangedNotVerified => {
+            Some(Notice::warn(title, keys::KEYS_CHANGED_NOT_VERIFIED_TEXT))
+        }
         Trust::Verified | Trust::NotVerified => None,
     }
 }
@@ -73,60 +67,39 @@ pub const fn keys_changed(trust: Trust) -> Option<PersonNotice> {
 /// The hold bar of a paused conversation (`Chat / keys changed`): the
 /// sentence of the design, without the step the details add. Not in the
 /// design: no pronoun.
-pub const HOLD_BAR: PersonNotice = PersonNotice::new(
-    Tone::Danger,
-    Line::Named(keys::KEYS_CHANGED_TITLE),
-    Line::Named(keys::HOLD_BAR_TEXT),
-);
+pub const HOLD_BAR: Notice = Notice::danger(keys::KEYS_CHANGED_TITLE, keys::HOLD_BAR_TEXT);
 
 /// The row of the details that compares the number: its title and the line
 /// under it. The design dates a verified contact; no date is kept.
 #[must_use]
-pub const fn compare_row(trust: Trust) -> (Line, Option<Key<NoArgs>>) {
+pub const fn compare_row(trust: Trust) -> (Key<NoArgs>, Option<Key<NoArgs>>) {
     match trust {
         Trust::NotVerified | Trust::KeysChangedNotVerified => (
-            Line::Named(keys::COMPARE_ROW_VERIFY),
+            keys::COMPARE_ROW_VERIFY,
             Some(keys::COMPARE_ROW_VERIFY_LINE),
         ),
         Trust::Verified => (
-            Line::Plain(keys::COMPARE_ROW_SAFETY_NUMBER),
+            keys::COMPARE_ROW_SAFETY_NUMBER,
             Some(keys::COMPARE_ROW_COMPARED_LINE),
         ),
-        Trust::KeysChangedVerified => (Line::Plain(keys::COMPARE_ROW_AGAIN), None),
+        Trust::KeysChangedVerified => (keys::COMPARE_ROW_AGAIN, None),
     }
 }
 
 /// The words of a refused comparison, or of a number that could not be
 /// computed: the sheet "compare numbers", and two texts not in the design.
 #[must_use]
-pub const fn number_fault(fault: NumberFault) -> PersonNotice {
+pub const fn number_fault(fault: NumberFault) -> Notice {
     match fault {
-        NumberFault::Mismatch => PersonNotice::new(
-            Tone::Danger,
-            Line::Named(keys::MISMATCH_TITLE),
-            Line::Named(keys::MISMATCH_TEXT),
-        ),
-        NumberFault::NotAContact => PersonNotice::new(
-            Tone::Warn,
-            Line::Named(keys::NOT_A_CONTACT_TITLE),
-            // Not in the design: no pronoun.
-            Line::Named(keys::NOT_A_CONTACT_TEXT),
-        ),
-        NumberFault::Retry => PersonNotice::new(
-            Tone::Warn,
-            Line::Plain(keys::RETRY_TITLE),
-            Line::Plain(keys::RETRY_TEXT),
-        ),
-        NumberFault::NotChanged => PersonNotice::new(
-            Tone::Info,
-            Line::Plain(keys::NOT_CHANGED_TITLE),
-            Line::Named(keys::NOT_CHANGED_TEXT),
-        ),
-        NumberFault::Closed => PersonNotice::plain(CLOSED),
-        NumberFault::Unclassified => PersonNotice::new(
-            Tone::Warn,
-            Line::Plain(keys::NUMBER_UNCLASSIFIED_TITLE),
-            Line::Plain(notice::TRY_AGAIN_TEXT),
-        ),
+        NumberFault::Mismatch => Notice::danger(keys::MISMATCH_TITLE, keys::MISMATCH_TEXT),
+        NumberFault::NotAContact => {
+            Notice::warn(keys::NOT_A_CONTACT_TITLE, keys::NOT_A_CONTACT_TEXT)
+        }
+        NumberFault::Retry => Notice::warn(keys::RETRY_TITLE, keys::RETRY_TEXT),
+        NumberFault::NotChanged => Notice::info(keys::NOT_CHANGED_TITLE, keys::NOT_CHANGED_TEXT),
+        NumberFault::Closed => CLOSED,
+        NumberFault::Unclassified => {
+            Notice::warn(keys::NUMBER_UNCLASSIFIED_TITLE, notice::TRY_AGAIN_TEXT)
+        }
     }
 }

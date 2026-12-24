@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use pigeon_sdk::{UnlockBudget, new_device_draft::ProfileEnvironment};
 
-use super::{Connector, Outlets, Reach, Way, Worker, way_of};
+use super::{Connector, Outlets, Reach, RestoreHeld, Way, Worker, way_of};
 use crate::backend::notices::OwnNotices;
 use crate::backend::settings::{LibrarySettings, parse};
 use crate::port::doubles::own_change;
@@ -188,13 +188,13 @@ fn a_refused_seed_never_reaches_the_clipboard_port() {
     let short = seed.chars().take(20).collect::<String>();
     assert_eq!(worker.read_seed(typed(&short)), Err(SeedProblem::TooShort));
     assert_eq!(pasteboard.seen().len(), 0);
-    assert!(worker.custody.restore_seed.is_none());
+    assert!(matches!(worker.custody.restore, RestoreHeld::Nothing));
     // A refusal drops the seed that was held before it.
     assert!(worker.read_seed(typed(&seed)).is_ok());
-    assert!(worker.custody.restore_seed.is_some());
+    assert!(matches!(worker.custody.restore, RestoreHeld::Seed(_)));
     assert_eq!(worker.read_seed(typed(&short)), Err(SeedProblem::TooShort));
     assert_eq!(pasteboard.seen().len(), 1);
-    assert!(worker.custody.restore_seed.is_none());
+    assert!(matches!(worker.custody.restore, RestoreHeld::Nothing));
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn another_try_at_a_node_makes_no_second_clipboard_call() {
         assert!(callers > 0, "the node was not asked");
         assert_eq!(found, Err(FindFault::Unreachable));
         // The seed is held for the next try.
-        assert!(worker.custody.restore_seed.is_some());
+        assert!(matches!(worker.custody.restore, RestoreHeld::Seed(_)));
     }
     assert_eq!(pasteboard.seen().len(), 1);
 }
@@ -219,7 +219,7 @@ fn another_try_at_a_node_makes_no_second_clipboard_call() {
 fn a_worker_without_a_pasteboard_takes_the_seed_all_the_same() {
     let mut worker = worker_over(None);
     assert!(worker.read_seed(typed(&new_seed())).is_ok());
-    assert!(worker.custody.restore_seed.is_some());
+    assert!(matches!(worker.custody.restore, RestoreHeld::Seed(_)));
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn a_cancel_drops_the_seed_of_the_restore() {
     let mut worker = worker_over(None);
     assert!(worker.read_seed(typed(&new_seed())).is_ok());
     worker.cancel();
-    assert!(worker.custody.restore_seed.is_none());
+    assert!(matches!(worker.custody.restore, RestoreHeld::Nothing));
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn a_flow_that_starts_again_after_a_lock_finds_no_seed() {
     let mut worker = worker_over(None);
     assert!(worker.read_seed(typed(&new_seed())).is_ok());
     let _ = worker.profile_start();
-    assert!(worker.custody.restore_seed.is_none());
+    assert!(matches!(worker.custody.restore, RestoreHeld::Nothing));
 }
 
 #[test]

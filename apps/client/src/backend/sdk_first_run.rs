@@ -45,10 +45,10 @@ use super::worker::{Command, Outlets, Reach, Worker};
 use crate::model::settings::Settings;
 use crate::port::first_run::{
     AccountNumber, CreateFault, DisplayName, FindFault, Findability, FirstRunBackend, GroupAsked,
-    GroupCheck, Lookup, LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry,
+    GroupCheck, Leftover, Lookup, LowerTierChoice, NamesFault, NodeAddress, NodeBackend, NodeEntry,
     NodeRefusal, OpenAppFault, PortFuture, ProfileStart, ProtectRefusal, PublishFailure,
-    ReachedNode, SavedNode, SeedFault, SeedProblem, SeedSheet, SendAgainFault, SessionFault, Tier,
-    UnlockAnswer, UnlockFault, UnlockPolicy, UsernameText,
+    ReachedNode, RestoreEnd, RestoreFailure, SavedNode, SeedFault, SeedProblem, SeedSheet,
+    SendAgainFault, SessionFault, Tier, UnlockAnswer, UnlockFault, UnlockPolicy, UsernameText,
 };
 use crate::port::notices::{AnswerFault, NoticesBackend, OwnAnswer, OwnChangeId, OwnChanges};
 use crate::port::pasted_seed::PastedCopy;
@@ -479,6 +479,10 @@ impl FirstRunBackend for SdkFirstRunBackend {
         )
     }
 
+    fn remove_unfinished(&self) -> PortFuture<Result<(), Leftover>> {
+        self.ask(Command::RemoveUnfinished, Err(Leftover::NotRead))
+    }
+
     fn open_session(&self) -> PortFuture<Result<AccountNumber, SessionFault>> {
         self.ask(Command::OpenSession, Err(SessionFault::Unclassified))
     }
@@ -596,6 +600,10 @@ impl FirstRunBackend for SdkFirstRunBackend {
             },
             Err(FindFault::Unclassified),
         )
+    }
+
+    fn restore(&self) -> PortFuture<Result<RestoreEnd, RestoreFailure>> {
+        self.ask(Command::Restore, Err(RestoreFailure::UNKNOWN))
     }
 
     fn discard_restore_seed(&self) -> PortFuture<()> {

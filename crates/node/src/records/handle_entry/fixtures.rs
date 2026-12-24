@@ -3,7 +3,7 @@
 //! (`pigeon-crypto` signer, no doubles), and a store on one real `SQLite` file
 //! with a clock the test moves.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -20,8 +20,8 @@ use rusqlite::{Connection, params};
 
 use super::rows::kind_code;
 use super::{
-    HandleConfig, HandlePublish, HandlePublishOutcome, HandleSettings, HandleStore as _,
-    HandleStoreSetup, SqliteHandleStore,
+    DEFAULT_RECORDS_PER_ACCOUNT, DEFAULT_SHARE_PERCENT, HandleConfig, HandlePublish,
+    HandlePublishOutcome, HandleSettings, HandleStore as _, HandleStoreSetup, SqliteHandleStore,
 };
 use crate::records::identity_doc::{IdentityAdmission, SqliteIdentityDocStore};
 use crate::records::verification_gate::roomy_gate_for_tests;
@@ -145,6 +145,42 @@ pub(super) fn default_config() -> HandleConfig {
     HandleConfig::standard().expect("defaults")
 }
 
+/// The default configuration with `names` as the whole list of reserved names.
+pub(super) fn config_reserving(names: &[&str]) -> HandleConfig {
+    HandleConfig::new(
+        HandleSettings {
+            max_clock_skew_secs: 300,
+            full_handle_key_accounts: 8,
+            name_key_accounts: 32,
+            records_per_account: DEFAULT_RECORDS_PER_ACCOUNT,
+            share_percent: DEFAULT_SHARE_PERCENT,
+        },
+        crate::config::DEFAULT_MAX_TOTAL_BYTES,
+        names.iter().copied(),
+    )
+    .expect("canonical names")
+}
+
+/// The handle store on the file at `path`, as a node opens it.
+fn open_store(
+    path: &Path,
+    admission: &IdentityAdmission,
+    config: HandleConfig,
+    clock: &Arc<ManualClock>,
+    gate: &NodeGate,
+) -> SqliteHandleStore {
+    SqliteHandleStore::open(
+        path,
+        admission.clone(),
+        HandleStoreSetup {
+            config,
+            clock: clock.clone(),
+        },
+        gate.clone(),
+    )
+    .expect("store")
+}
+
 /// How long a test may hold its node before the guard of the node ends the process.
 const HUNG_TEST_LIMIT: Duration = Duration::from_secs(60);
 
@@ -215,16 +251,7 @@ impl Node {
         let files = tempfile::tempdir().expect("temporary directory");
         let path = files.path().join("directory.db");
         let clock = Arc::new(ManualClock::at_unix_secs(NOW));
-        let store = SqliteHandleStore::open(
-            &path,
-            admission.clone(),
-            HandleStoreSetup {
-                config,
-                clock: clock.clone(),
-            },
-            gate.clone(),
-        )
-        .expect("store");
+        let store = open_store(&path, &admission, config, &clock, &gate);
         let guard = HungTestGuard::over(files.path().to_path_buf(), HUNG_TEST_LIMIT, || {
             eprintln!("a test held its node for over {HUNG_TEST_LIMIT:?}: it is hung");
             std::process::exit(1);
@@ -237,6 +264,16 @@ impl Node {
             admission,
             _guard: guard,
             _files: files,
+        }
+    }
+
+    /// The same node restarted with `admission` and `config`: its file and its clock stay.
+    pub(super) fn restarted(self, admission: IdentityAdmission, config: HandleConfig) -> Self {
+        drop(self.store);
+        Self {
+            store: open_store(&self.path, &admission, config, &self.clock, &self.gate),
+            admission,
+            ..self
         }
     }
 

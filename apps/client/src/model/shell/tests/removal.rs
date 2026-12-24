@@ -8,7 +8,7 @@ use super::conversation::{chatting, listed};
 use super::{moved, op, refused, reload, user};
 use crate::model::shell::{
     Composer, ComposerPhase, Erase, Full, Main, Op, Outcome, PortAnswer, Refusal, Removal, Shell,
-    ShellEffect, ShellEvent, UserEvent,
+    ShellEffect, ShellEvent, Subject, UserEvent,
 };
 use crate::port::chat::{ChatEvent, ContactPage, DeleteFault, LinkState, ListFault};
 use crate::port::doubles::chat::{contact, key, slice};
@@ -61,7 +61,7 @@ fn delete_in_the_details_asks_first_for_that_contact_and_deletes_nothing() {
     assert_eq!(
         shell.removal,
         Some(Removal::Asking {
-            with: key(1),
+            with: Subject::of(&contact(1, "Ada")),
             fault: None
         })
     );
@@ -153,7 +153,7 @@ fn only_the_confirmation_deletes_and_it_names_its_contact() {
     assert_eq!(
         shell.removal,
         Some(Removal::Deleting {
-            with: key(1),
+            with: Subject::of(&contact(1, "Ada")),
             op: op(1)
         })
     );
@@ -284,7 +284,7 @@ fn a_deletion_that_failed_stays_on_the_confirmation_with_its_reason() {
         assert_eq!(
             shell.removal,
             Some(Removal::Asking {
-                with: key(1),
+                with: Subject::of(&contact(1, "Ada")),
                 fault: Some(fault)
             }),
             "{fault:?}"
@@ -302,7 +302,7 @@ fn the_same_button_tries_a_failed_deletion_again_with_a_new_operation() {
     assert_eq!(
         shell.removal,
         Some(Removal::Deleting {
-            with: key(1),
+            with: Subject::of(&contact(1, "Ada")),
             op: op_of(&effect)
         })
     );
@@ -384,7 +384,13 @@ fn a_list_read_that_drops_the_contact_while_it_is_deleted_keeps_the_deletion_wai
         &mut shell,
         ShellEvent::Port(PortAnswer::ContactsLoaded(Ok(page))),
     );
-    assert_eq!(shell.removal, Some(Removal::Deleting { with: key(1), op }));
+    assert_eq!(
+        shell.removal,
+        Some(Removal::Deleting {
+            with: Subject::of(&contact(1, "Ada")),
+            op
+        })
+    );
     moved(&mut shell, deleted(op, 1, Ok(())));
     assert_eq!(shell.removal, None);
 }

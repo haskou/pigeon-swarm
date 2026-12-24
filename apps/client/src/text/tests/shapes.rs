@@ -2,10 +2,10 @@
 //! The argument sets: each gives the values it declares, and an amount of
 //! memory is read as the person reads it.
 
-use super::planted::{Pair, ShortPair};
+use super::planted::{CountedNamed, Pair, ShortPair};
 use crate::text::arguments::{
-    Amount, Arguments, Counted, CountedNamed, Figured, Kind, Limits, Memory, Named, NoArgs,
-    Numbered, Percent, Places, Position, Slot,
+    Amount, Arguments, Counted, Figured, Groups, Kind, Limits, Memory, Named, NoArgs, Numbered,
+    Percent, Places, Position, Slot,
 };
 
 /// Whether `shape` gives, in order, a value of the kind it declares for each
@@ -24,6 +24,7 @@ fn every_argument_set_gives_the_values_it_declares() {
     assert!(gives_what_it_declares(&NoArgs));
     assert!(gives_what_it_declares(&Counted { count: 3 }));
     assert!(gives_what_it_declares(&Named));
+    assert!(gives_what_it_declares(&Groups));
     assert!(gives_what_it_declares(&CountedNamed { count: 3 }));
     assert!(gives_what_it_declares(&Numbered { number: 3 }));
     assert!(gives_what_it_declares(&Position { step: 1, total: 5 }));
@@ -124,6 +125,7 @@ fn names_match_the_places<A: Places>() -> bool {
 #[test]
 fn every_shape_with_places_has_one_name_for_each() {
     assert!(names_match_the_places::<Named>());
+    assert!(names_match_the_places::<Groups>());
     assert!(names_match_the_places::<CountedNamed>());
     assert!(names_match_the_places::<Pair>());
 }

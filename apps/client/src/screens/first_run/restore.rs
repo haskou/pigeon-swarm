@@ -8,16 +8,21 @@
 //! beside each refusal. It says what the backend does with a pasted copy, and
 //! never that the clipboard is clear.
 //!
-//! The words name one node, because one was asked, and say nothing of a
-//! restore, because none is built. The account number is shown to be compared.
-//! It is no live region: the one status region of the card is there from the
-//! form on and says only that the node is asked.
+//! The words name one node, because one was asked. The account number is shown
+//! to be compared. It is no live region: the one status region of the card is
+//! there from the form on and says only that the node is asked.
+//!
+//! Each step gives the focus to the title of the card, but for the one with no
+//! account, where "Check the seed" has it. So the title of a restore that runs,
+//! failed or ended is read when it comes, and no other words are spoken.
+//!
+//! The restore itself, and one that stopped, are drawn in `attempt`.
 
 use dioxus::prelude::*;
 
 use super::handlers::{Control, Toggle};
 use super::ready::spoken;
-use super::{Act, Flow, NoticeBox, Unbuilt, forms};
+use super::{Act, Flow, NoticeBox, forms};
 use crate::components::action::ActionButton;
 use crate::components::bullets::Bullets;
 use crate::components::button::{Button, ButtonKind};
@@ -30,8 +35,8 @@ use crate::components::icon::IconName;
 use crate::components::note::{Note, NoteKind};
 use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
-use crate::model::first_run::strings::{self, restore as notices};
-use crate::model::first_run::{Restore, SeedForm};
+use crate::model::first_run::strings::restore as notices;
+use crate::model::first_run::{Restore, SeedForm, Setup};
 use crate::port::first_run::{AccountNumber, FindFault, SeedProblem};
 use crate::port::pasted_seed::PastedCopy;
 use crate::text::arguments::Numbered;
@@ -40,11 +45,11 @@ use crate::text::first_run::{node, restore as key, spoken as spoken_key};
 use crate::text::spoken::SpokenWords;
 use crate::text::{Key, Message, NoArgs, UserText};
 
+mod attempt;
+
 /// The id of what stands under the seed field after a refusal, which is part of
 /// the description of the field.
 const SEED_NOTES: &str = "recovery-seed-notes";
-/// The id of the marker of "Yes, this is my account".
-const CONFIRM_MARKER: &str = "restore-confirm-marker";
 
 /// The groups whose check letter does not fit, one item for each.
 #[component]
@@ -68,12 +73,27 @@ fn GroupList(problem: SeedProblem) -> Element {
 
 /// The form of the typed seed. `generation` is its key: a new value gives a new
 /// form with an empty field. `busy` draws it off while the seed is read.
+/// `setup` says whether a restore starts here or one that stopped is finished.
 #[component]
-fn SeedFormView(form: SeedForm, busy: bool, generation: u64, copy: PastedCopy) -> Element {
+fn SeedFormView(
+    form: SeedForm,
+    busy: bool,
+    generation: u64,
+    copy: PastedCopy,
+    setup: Setup,
+) -> Element {
     let flow = use_context::<Flow>();
     let words = texts();
     let clipboard = words.plain(notices::clipboard(copy));
-    let SeedForm { problem, revealed } = form;
+    let SeedForm {
+        problem,
+        removed,
+        revealed,
+    } = form;
+    let note = match setup {
+        Setup::NewAccount | Setup::Restore => key::NEW_PROFILE_NOTE,
+        Setup::StoppedRestore => key::STOPPED_NOTE,
+    };
     let help = problem.as_ref().map(notices::problem).map_or_else(
         || clipboard.clone(),
         |problem| match problem {
@@ -90,6 +110,9 @@ fn SeedFormView(form: SeedForm, busy: bool, generation: u64, copy: PastedCopy) -
         FieldState::Ready
     };
     rsx! {
+        if let Some(because) = removed {
+            NoticeBox { notice: notices::removed(because) }
+        }
         GateText { text: words.plain(key::BODY) }
         // One keyed item: a new generation replaces the form, so its field
         // comes back empty.
@@ -119,7 +142,7 @@ fn SeedFormView(form: SeedForm, busy: bool, generation: u64, copy: PastedCopy) -
                         p { class: "field-help", "{clipboard}" }
                     }
                 }
-                GateText { text: words.plain(key::NEW_PROFILE_NOTE) }
+                GateText { text: words.plain(note) }
                 Footer {
                     start: rsx! {
                         ActionButton {
@@ -195,12 +218,9 @@ fn Found(number: AccountNumber) -> Element {
                     form: Control::RestoreConfirm.form(),
                     kind: ButtonKind::Primary,
                     label: words.plain(key::YES),
-                    marker: Some(CONFIRM_MARKER),
                 }
             },
         }
-        // Not built yet: make the profile of the account that was found.
-        Unbuilt { part: strings::RESTORE_FROM_SEED, anchor: CONFIRM_MARKER }
         Act { control: Control::RestoreBack }
         Act { control: Control::RestoreConfirm }
     }
@@ -284,31 +304,67 @@ const fn title(state: &Restore) -> Key<NoArgs> {
         Restore::Looking { .. } | Restore::NodeProblem { .. } => key::LOOKING_TITLE,
         Restore::Found { .. } => key::FOUND_TITLE,
         Restore::NoAccount { .. } => key::NONE_TITLE,
+        Restore::Stopped { .. }
+        | Restore::Restoring
+        | Restore::Failed { .. }
+        | Restore::OpeningSession
+        | Restore::SessionFailed(_) => attempt::title(state),
     }
 }
 
-/// The screen in the state `state`. `generation` is the key of the seed form and
-/// `copy` what the backend does with a pasted copy of an accepted seed.
+/// The number of the step that `state` is, for the title: a new step has a new
+/// title, which takes the focus of the control that went with the last step.
+/// Show and Hide of the field are no step.
+const fn step(state: &Restore) -> u8 {
+    match state {
+        Restore::Form(_) => 0,
+        Restore::Reading => 1,
+        Restore::Looking { .. } => 2,
+        Restore::Found { .. } => 3,
+        Restore::NoAccount { .. } => 4,
+        Restore::NodeProblem { .. } => 5,
+        Restore::Stopped { .. } => 6,
+        // One wait on screen: the title does not change, so it is read once.
+        Restore::Restoring | Restore::OpeningSession => 7,
+        Restore::Failed { .. } => 8,
+        Restore::SessionFailed(_) => 9,
+    }
+}
+
+/// The screen in the state `state`. `generation` is the key of the seed form,
+/// `copy` what the backend does with a pasted copy of an accepted seed, and
+/// `setup` whether a restore starts or one that stopped is finished.
 #[component]
-pub fn RestoreView(state: Restore, generation: u64, copy: PastedCopy) -> Element {
+pub fn RestoreView(state: Restore, generation: u64, copy: PastedCopy, setup: Setup) -> Element {
     let words = texts();
     let types = matches!(state, Restore::Form(_) | Restore::Reading);
     let looking = matches!(state, Restore::Looking { .. });
     rsx! {
         GateCard { width: if types { GateWidth::Broad } else { GateWidth::Regular },
-            GateTitle { text: words.plain(title(&state)) }
+            for step in [step(&state)] {
+                GateTitle {
+                    key: "{step}-{generation}",
+                    text: words.plain(title(&state)),
+                    // Without an account "Check the seed" asks for the focus.
+                    focus: !matches!(state, Restore::NoAccount { .. }),
+                }
+            }
             Doing { now: looking.then_some(Work::LookingForAccount) }
             match state {
                 Restore::Form(form) => rsx! {
-                    SeedFormView { form, busy: false, generation, copy }
+                    SeedFormView { form, busy: false, generation, copy, setup }
                 },
                 Restore::Reading => rsx! {
-                    SeedFormView { form: SeedForm::empty(), busy: true, generation, copy }
+                    SeedFormView { form: SeedForm::empty(), busy: true, generation, copy, setup }
                 },
                 Restore::Looking { number } => rsx! { Looking { number } },
                 Restore::Found { number } => rsx! { Found { number } },
                 Restore::NoAccount { number } => rsx! { NoAccount { number } },
                 Restore::NodeProblem { number, fault } => rsx! { NodeProblem { number, fault } },
+                Restore::Stopped { .. } => rsx! { attempt::Stopped {} },
+                Restore::Restoring | Restore::OpeningSession => rsx! { attempt::Busy {} },
+                Restore::Failed { fault, left } => rsx! { attempt::Failed { fault, left } },
+                Restore::SessionFailed(fault) => rsx! { attempt::SessionFailed { fault } },
             }
         }
     }

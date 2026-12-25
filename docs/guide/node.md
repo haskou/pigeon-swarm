@@ -341,7 +341,7 @@ protocol, before the request rate is checked, and an answer of about 1 MiB can b
 held for a slow reader until the request timeout. The byte budgets bound that
 memory (see [Mailbox byte budgets](#mailbox-byte-budgets) and
 [Directory byte budgets and the stream limit](#directory-byte-budgets-and-the-stream-limit)).
-A client sends one request at a time (the SDK transport is serial, and a client holds at most 2 connections to a node, ADR 0021 section 2.13.1), so 4 refuses no real client.
+A client sends one request at a time on each of its connections (the SDK transport is serial), so 4 refuses no real client.
 
 **What the log says about dropped requests.** A request dropped for its rate and
 an answer that could not be sent because the requester closed its stream are not

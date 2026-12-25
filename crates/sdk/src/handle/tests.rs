@@ -25,6 +25,7 @@ pub(super) mod fixture;
 mod full_handle;
 mod history;
 mod idle_sweep;
+mod keep_text;
 mod lifecycle;
 mod link_scene;
 mod linking_caller;

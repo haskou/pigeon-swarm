@@ -23,8 +23,9 @@ use crate::contacts;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, StoreError};
 
-/// The prefix of a local name record; the account id in lower-case hex follows.
-const NAME_PREFIX: &str = "local-name.v1.";
+/// The prefix of a local name record, closed to the generic writers of the database; the account id
+/// in lower-case hex follows.
+pub(crate) const NAME_PREFIX: &str = "local-name.v1.";
 
 /// The format byte of the one layout this version writes and reads.
 const FORMAT: u8 = 1;
@@ -196,6 +197,23 @@ fn require_contact_in(
         Some(_) => Ok(()),
         None => Err(StoreError::Contact(ContactError::ContactUnknown)),
     }
+}
+
+/// Stores `value` as the local name of `account_id` with no check, for a test of a row that the
+/// module does not write: the generic writers refuse the name. It exists under the `test-support`
+/// feature, which only a dev-dependency turns on.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+#[cfg(any(test, feature = "test-support"))]
+#[inline(never)]
+pub fn plant_row_for_a_test(
+    database: &Database,
+    account_id: &AccountId,
+    value: &[u8],
+) -> Result<(), StoreError> {
+    RawRecords::put(database, &record_name(account_id), value)
 }
 
 #[cfg(test)]

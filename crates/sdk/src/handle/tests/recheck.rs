@@ -400,6 +400,7 @@ fn waiting_messages(profile: &Profile, plant: PlantQueued) -> (AccountId, [CoreM
         .device_list_crypto()
         .active_device(contact.device_id())
         .unwrap();
+    profile.add_correspondent_crypto(&account).unwrap();
     let row = profile.sent_row_now();
     let keep = Keep {
         text: b"hello",

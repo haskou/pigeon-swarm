@@ -12,8 +12,8 @@
 //! (`pending`, written and read by `keep`), a message copy a node took that awaits its
 //! acknowledgement
 //! `outbox.s.v1.<session address>.<message id>` (`awaiting`, read for the
-//! re-seal pass by `awaiting_rows`, and for the history retention by `history_hold`) and a
-//! finished record `outbox.t.v1.…`
+//! re-seal pass and made due early by `awaiting_rows`, and read for the history
+//! retention by `history_hold`) and a finished record `outbox.t.v1.…`
 //! (`terminal`), the last two with no blob. The fifth is no copy: a text the person sent that no
 //! send took yet, `outbox.u.v1.<account>.<sequence>.<row id>` (`unsent`), which has no state and
 //! no age limit. The names are in `names`, the
@@ -60,7 +60,7 @@ mod unsent;
 
 pub use account_left::{AccountLeft, AddressCopies, AwaitingCopyRow, left_of_account};
 pub use awaiting::AwaitingRecord;
-pub use awaiting_rows::{AwaitingOfAddress, awaiting_of_address, holds_due_awaiting};
+pub use awaiting_rows::{AwaitingOfAddress, awaiting_of_address, holds_due_awaiting, make_due_in};
 pub(crate) use by_id::copy_states;
 pub use by_id::{state_of_copy, states_of_copies};
 pub use contact_gone::drop_for_deleted_contact_in;

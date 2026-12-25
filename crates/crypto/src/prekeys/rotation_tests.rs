@@ -265,6 +265,45 @@ fn a_clock_at_or_before_the_epoch_gives_no_stamp() {
 }
 
 #[test]
+fn only_a_stamp_later_than_the_clock_is_brought_back_to_it() {
+    let mut prekeys = stamped();
+    let before = bytes_of(&prekeys);
+    for at in [CONFIRMED_AT, CONFIRMED_AT + 1] {
+        let clock = clock_at_millis(at);
+        assert_eq!(prekeys.bring_back_retired_stamp(&clock), Ok(false));
+        assert_eq!(bytes_of(&prekeys), before, "{at}");
+    }
+
+    let behind = clock_at_millis(CONFIRMED_AT - 1);
+    assert_eq!(prekeys.bring_back_retired_stamp(&behind), Ok(true));
+    assert_eq!(stamp_of(&prekeys), Some(CONFIRMED_AT - 1));
+    assert_eq!(prekeys.bring_back_retired_stamp(&behind), Ok(false));
+}
+
+#[test]
+fn a_pair_with_no_stamp_and_a_set_with_no_retired_pair_have_none_to_bring_back() {
+    for mut prekeys in [rotated(1), prekeys(1)] {
+        let before = bytes_of(&prekeys);
+        let clock = clock_at_millis(1);
+        assert_eq!(prekeys.bring_back_retired_stamp(&clock), Ok(false));
+        assert_eq!(bytes_of(&prekeys), before);
+    }
+}
+
+#[test]
+fn a_clock_at_or_before_the_epoch_brings_no_stamp_back() {
+    let before_epoch = FixedClock(std::time::UNIX_EPOCH - Duration::from_secs(1));
+    for clock in [clock_at_millis(0), before_epoch] {
+        let mut prekeys = stamped();
+        assert_eq!(
+            prekeys.bring_back_retired_stamp(&clock),
+            Err(CryptoError::ClockBeforeEpoch)
+        );
+        assert_eq!(stamp_of(&prekeys), Some(CONFIRMED_AT));
+    }
+}
+
+#[test]
 fn the_retired_pair_is_kept_one_millisecond_before_the_grace_ends_and_wiped_at_its_end() {
     let mut prekeys = stamped();
     let retired = prekeys.retired_prekey_ids();
@@ -419,6 +458,25 @@ fn a_clock_without_a_time_or_before_the_creation_is_never_due() {
         prekeys.static_rotation_due(&clock_at_millis(GENERATED_AT + PERIOD_MILLIS)),
         "the twin: a clock past the period"
     );
+}
+
+#[test]
+fn the_current_pair_is_later_than_a_clock_only_before_its_own_creation() {
+    let before_the_epoch = FixedClock(std::time::UNIX_EPOCH - std::time::Duration::from_secs(1));
+    let mut prekeys = prekeys(0);
+    let later_than = |prekeys: &PrivatePrekeys, millis: u64| {
+        prekeys.current_pair_is_later_than(&clock_at_millis(millis))
+    };
+    assert!(later_than(&prekeys, GENERATED_AT - 1));
+    assert!(!later_than(&prekeys, GENERATED_AT));
+    assert!(!later_than(&prekeys, GENERATED_AT + 1));
+    assert!(!prekeys.current_pair_is_later_than(&before_the_epoch));
+
+    prekeys
+        .rotate_static_prekeys(&identity(), &clock_at_millis(ROTATED_AT))
+        .expect("rotated");
+    assert!(later_than(&prekeys, ROTATED_AT - 1), "the new pair counts");
+    assert!(!later_than(&prekeys, ROTATED_AT));
 }
 
 #[test]

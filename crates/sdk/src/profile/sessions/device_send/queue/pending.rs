@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The text kept as a pending row (ADR 0021 section 2.6.2, "Pending"): the keep of a send that
-//! sealed nothing, the reads the drain makes of those rows, and the wipe of a removed device.
+//! sealed nothing or of a text that no send took, the reads the drain makes of those rows, and the
+//! wipe of a removed device.
 //!
 //! A keep is one transaction on the contact it was decided on ([`Profile::keep_pending`]): the
-//! removal of this device and the send gate are read again in it, the history row of the text is
-//! written by it (or the row an earlier copy of the send wrote is checked), and one pending row per
-//! device is stored under the caps of the outbox, or none. The text stays in the history row alone:
-//! a pending row holds the index of that row and no text. A pending row becomes a queued copy in
-//! the transaction of its device's session commit
+//! removal of this device, the acceptance of the account and the send gate are read in it, the
+//! history row of the text is written by it (or the row an earlier copy of the send wrote is
+//! checked), and one pending row per device is stored under the caps of the outbox, or none. The
+//! text stays in the history row alone: a pending row holds the index of that row and no text. A
+//! pending row becomes a queued copy in the transaction of its device's session commit
 //! ([`CopyLine::Kept`](super::copy::CopyLine::Kept)).
 
 use pigeon_core::history::settings::HistorySettings;
@@ -17,6 +18,7 @@ use pigeon_crypto::{
     session::record::SessionRecordAddress,
 };
 use pigeon_store::{
+    correspondents,
     database::Transaction,
     error::{ContactError, OutboxError, StoreError},
     history,
@@ -25,7 +27,7 @@ use pigeon_store::{
 
 use super::{EnqueueError, SentRow, refusal_of};
 use crate::{
-    error::{SdkError, StoreCause},
+    error::{NotKept, SdkError, StoreCause},
     profile::{
         Profile,
         directory::{stored_contacts::ReadContact, trust::send_gate_in},
@@ -59,12 +61,41 @@ pub(crate) struct KeptCopy {
     pub(crate) id: MessageId,
 }
 
+/// Why a contact may not have a text kept for it now. Nothing was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeepRefusal {
+    /// The profile holds no contact for the account.
+    NoContact,
+    /// The held list has no active device to keep the text for.
+    NoActiveDevice,
+    /// The account is no accepted correspondent.
+    NotAccepted,
+    /// The identity of the contact is marked changed and the user never verified it: a text kept
+    /// now is sealed later with no report, so it must not carry a warning the user never saw.
+    IdentityChanged,
+    /// The contact is verified and its identity is marked changed.
+    VerifiedIdentityChanged,
+}
+
+impl From<KeepRefusal> for SdkError {
+    fn from(refusal: KeepRefusal) -> Self {
+        match refusal {
+            KeepRefusal::NoContact => Self::ProfileNotAContact,
+            KeepRefusal::NoActiveDevice => Self::NoActiveDevice,
+            KeepRefusal::NotAccepted => NotKept::NotAccepted.into(),
+            KeepRefusal::IdentityChanged => NotKept::IdentityChanged.into(),
+            KeepRefusal::VerifiedIdentityChanged => Self::VerifiedIdentityChanged,
+        }
+    }
+}
+
+/// What a keep came to when nothing failed.
+type KeepAnswer = Result<Vec<KeptCopy>, KeepRefusal>;
+
 impl Profile {
     /// Keeps the text of `keep` as one pending row for each device of `recipients` of the stored
-    /// contact `peer`, in one transaction. `None` when nothing is kept and the send fails as it
-    /// would without a keep: no stored contact, no device to keep it for, or a send gate that is
-    /// not open (a text kept now is sealed later with no report, so it must not carry a warning
-    /// the user never saw).
+    /// contact `peer`, in one transaction. This is the one place that says what may be kept: the
+    /// inner error is why the contact may have no text kept for it, and nothing was written then.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] when this device was removed from its account, also while
@@ -78,10 +109,10 @@ impl Profile {
         peer: &AccountId,
         recipients: &Recipients<'_>,
         keep: &Keep<'_>,
-    ) -> Result<Option<Vec<KeptCopy>>, SdkError> {
+    ) -> Result<KeepAnswer, SdkError> {
         for _ in 0..SWAP_ROUNDS {
             let Some(basis) = self.read_contact(peer)? else {
-                return Ok(None);
+                return Ok(Err(KeepRefusal::NoContact));
             };
             let devices = match recipients {
                 Recipients::Every => basis.contact.active_holders(),
@@ -90,7 +121,7 @@ impl Profile {
                 }
             };
             if devices.is_empty() {
-                return Ok(None);
+                return Ok(Err(KeepRefusal::NoActiveDevice));
             }
             if matches!(recipients, Recipients::Every) {
                 // The pointer of the row lists every device of the keep in one transaction, so it
@@ -113,7 +144,7 @@ impl Profile {
         basis: &ReadContact,
         devices: &[RemoteDevice],
         keep: &Keep<'_>,
-    ) -> Result<Option<Vec<KeptCopy>>, SdkError> {
+    ) -> Result<KeepAnswer, SdkError> {
         let settings = self.outbox_settings();
         let history = self.history_settings();
         let peer = basis.contact.account_id_crypto();
@@ -129,7 +160,7 @@ impl Profile {
             })
             .collect::<Result<Vec<_>, SdkError>>()?;
         let mut removed = false;
-        let mut closed = false;
+        let mut refusal = None;
         let mut written = None;
         let mut history_failed = None;
         let committed = self.commit_on_unchanged_contact(basis, |transaction| {
@@ -139,9 +170,8 @@ impl Profile {
             if removed {
                 return Ok(());
             }
-            // Nothing is kept for a contact whose identity is marked changed, verified or not.
-            if !matches!(send_gate_in(transaction, peer)?, Ok(gate) if !gate.warns()) {
-                closed = true;
+            refusal = keep_refusal_in(transaction, peer)?;
+            if refusal.is_some() {
                 return Ok(());
             }
             let listed: Vec<(u8, MessageId)> = copies
@@ -178,15 +208,13 @@ impl Profile {
         if removed {
             return Err(SdkError::OwnDeviceRemoved);
         }
-        if closed {
-            return Ok(None);
+        if let Some(refusal) = refusal {
+            return Ok(Err(refusal));
         }
-        Ok(Some(
-            copies
-                .into_iter()
-                .map(|(_, id, device)| KeptCopy { device, id })
-                .collect(),
-        ))
+        Ok(Ok(copies
+            .into_iter()
+            .map(|(_, id, device)| KeptCopy { device, id })
+            .collect()))
     }
 
     /// The history row of the text of a send: the row an earlier copy of the send wrote, given an
@@ -255,4 +283,21 @@ impl Profile {
             .database
             .transaction(|transaction| outbox::drop_every_copy_in(transaction, &settings, now))?)
     }
+}
+
+/// Why no text is kept for the stored contact `peer`, read inside `transaction`, the one that would
+/// keep it: the user never accepted the account, or its identity is marked changed, verified or not.
+fn keep_refusal_in(
+    transaction: &Transaction<'_>,
+    peer: &AccountId,
+) -> Result<Option<KeepRefusal>, StoreError> {
+    if !correspondents::contains_in(transaction, peer)? {
+        return Ok(Some(KeepRefusal::NotAccepted));
+    }
+    Ok(match send_gate_in(transaction, peer)? {
+        Ok(gate) if gate.warns() => Some(KeepRefusal::IdentityChanged),
+        Ok(_) => None,
+        // The only refusal of the gate.
+        Err(_) => Some(KeepRefusal::VerifiedIdentityChanged),
+    })
 }

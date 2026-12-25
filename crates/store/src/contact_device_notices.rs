@@ -26,8 +26,9 @@ use crate::error::{ContactError, StoreError};
 
 mod codec;
 
-/// The prefix of a record name; the account id in hex follows.
-const NAME_PREFIX: &str = "contact.device_notices.v1.";
+/// The prefix of a record name, closed to the generic writers of the database; the account id in
+/// hex follows.
+pub(crate) const NAME_PREFIX: &str = "contact.device_notices.v1.";
 
 /// The serialized form of a device key, by which notices are matched.
 type KeyBytes = [u8; DEVICE_AUTH_PUBLIC_KEY_BYTES];
@@ -337,7 +338,10 @@ pub fn acknowledge_added(database: &Database, shown: AddedDevices) -> Result<(),
 ///
 /// [`StoreError::BackendFault`] and the authentication errors of a row.
 pub fn delete_in(transaction: &Transaction<'_>, account_id: &AccountId) -> Result<(), StoreError> {
-    transaction.delete(&record_name(&contacts::account_hex(account_id)))?;
+    RawRecords::delete(
+        transaction,
+        &record_name(&contacts::account_hex(account_id)),
+    )?;
     Ok(())
 }
 
@@ -360,7 +364,7 @@ fn rewrite(
             return Ok(());
         }
         if kept.is_empty() {
-            transaction.delete(&name)?;
+            RawRecords::delete(transaction, &name)?;
             return Ok(());
         }
         write(
@@ -399,6 +403,27 @@ fn write(
             ContactError::ContactDeviceNoticesChanged,
         ))
     }
+}
+
+/// Stores `value` as the notices record of `account_id` with no check, for a test of a row that the
+/// module does not write: the generic writers refuse the name. It exists under the `test-support`
+/// feature, which only a dev-dependency turns on.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+#[cfg(any(test, feature = "test-support"))]
+#[inline(never)]
+pub fn plant_row_for_a_test(
+    database: &Database,
+    account_id: &AccountId,
+    value: &[u8],
+) -> Result<(), StoreError> {
+    RawRecords::put(
+        database,
+        &record_name(&contacts::account_hex(account_id)),
+        value,
+    )
 }
 
 #[cfg(test)]

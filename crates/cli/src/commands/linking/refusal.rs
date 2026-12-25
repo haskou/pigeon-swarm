@@ -44,8 +44,7 @@ pub enum LinkingFailure {
     CodeExpired,
     /// Two different accounts answered the invitation (N6).
     #[error(
-        "not linked: {}; nothing was accepted",
-        LinkingError::AnotherDeviceAnswered
+        "not linked: two different accounts answered the linking invitation; nothing was accepted"
     )]
     AnotherDeviceAnswered,
     /// The read of the invitation's queue failed: everything was wiped.
@@ -374,7 +373,6 @@ const fn shared_send_stage(error: &LinkingError) -> SendStage {
         | LinkingError::AlreadyProvisioned
         | LinkingError::LinkingInProgress
         | LinkingError::CheckCodeMismatch
-        | LinkingError::AnotherDeviceAnswered
         | LinkingError::Provisioning(_)
         | LinkingError::Crypto(_)
         | LinkingError::ReplyUnreadable(_)

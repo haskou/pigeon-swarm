@@ -187,3 +187,29 @@ fn the_networks_of_the_gate_fact_hold_nothing_without_a_node_or_a_mailbox() {
         "no mailbox in the network"
     );
 }
+
+/// A mailbox is created before the first dial, so at the first version only the record of a node
+/// proves an inbox; a rotation deletes that record, so past the first version the mailbox does.
+#[test]
+fn an_inbox_is_known_by_the_record_of_a_node_or_by_a_version_past_the_first() {
+    let scene = scene();
+    let registered = |mailbox: &OwnMailbox| {
+        scene
+            .profile
+            .inbox_is_registered(mailbox.network())
+            .unwrap()
+    };
+    let other = NetworkId::new(b"another".to_vec()).unwrap();
+    assert!(!scene.profile.inbox_is_registered(&other).unwrap());
+    let fresh = fresh_mailbox(&scene);
+    assert!(!registered(&fresh), "a mailbox that no node accepted");
+
+    scene.profile.mark_at(&fresh, &address(1)).unwrap();
+    assert!(registered(&fresh));
+
+    let rotated = scene.profile.rotate(&fresh, &scene.clock).unwrap();
+    let left =
+        pigeon_store::own_mailboxes::holds_registration(&scene.profile.database, rotated.network());
+    assert_eq!(left, Ok(false), "the rotation deleted the record");
+    assert!(registered(&rotated));
+}

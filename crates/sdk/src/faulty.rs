@@ -29,6 +29,8 @@ use pigeon_sdk::error::TransportError;
 
 #[path = "faulty/directory.rs"]
 mod directory;
+#[path = "faulty/held.rs"]
+pub mod held;
 #[path = "faulty/mailbox.rs"]
 mod mailbox;
 
@@ -61,6 +63,12 @@ pub enum Op {
     PublishBundle,
     /// A directory `PublishPrekeys`.
     PublishPrekeys,
+    /// A directory `PublishHandle`.
+    PublishHandle,
+    /// A directory `LookupHandle`.
+    LookupHandle,
+    /// A directory `SearchHandles`.
+    SearchHandles,
     /// The dial of a connection.
     Connect(Connection),
     /// A class U `register`.
@@ -88,10 +96,10 @@ impl Op {
             DirectoryRequest::FetchBundle { .. } => Some(Self::FetchBundle),
             DirectoryRequest::PublishBundle(_) => Some(Self::PublishBundle),
             DirectoryRequest::PublishPrekeys(_) => Some(Self::PublishPrekeys),
-            DirectoryRequest::PublishHandle { .. }
-            | DirectoryRequest::LookupHandle { .. }
-            | DirectoryRequest::SearchHandles { .. }
-            | DirectoryRequest::Unreadable(_) => None,
+            DirectoryRequest::PublishHandle { .. } => Some(Self::PublishHandle),
+            DirectoryRequest::LookupHandle { .. } => Some(Self::LookupHandle),
+            DirectoryRequest::SearchHandles { .. } => Some(Self::SearchHandles),
+            DirectoryRequest::Unreadable(_) => None,
         }
     }
 
@@ -102,7 +110,10 @@ impl Op {
             | Self::PublishRecord(_)
             | Self::FetchBundle
             | Self::PublishBundle
-            | Self::PublishPrekeys => true,
+            | Self::PublishPrekeys
+            | Self::PublishHandle
+            | Self::LookupHandle
+            | Self::SearchHandles => true,
             Self::Connect(_)
             | Self::Register
             | Self::Fetch
@@ -360,6 +371,9 @@ pub struct Call {
     pub tag: u32,
     /// The node address the connection was opened to.
     pub address: String,
+    /// The number of the connection that carried it ([`held::Held::number`]); `None` for a dial,
+    /// and for a wrapper that no connector opened.
+    pub connection: Option<usize>,
     /// The account a directory fetch names.
     pub account: Option<[u8; 32]>,
     /// The device a `send_intro` is for.
@@ -405,6 +419,7 @@ struct PlanState {
     log: Vec<Call>,
     held_puts: Vec<HeldPut>,
     held_intros: Vec<HeldIntro>,
+    connections: held::Connections,
 }
 
 impl PlanState {
@@ -470,10 +485,13 @@ impl FaultPlan {
     }
 
     /// Starts a phase: `rules` replace the old ones and every counter, the
-    /// request log, the call log and the held calls return to zero.
+    /// request log, the call log and the held calls return to zero. The connections stay: the
+    /// program still holds them.
     pub fn begin(&self, rules: impl IntoIterator<Item = Rule>) {
-        *self.state() = PlanState {
+        let mut state = self.state();
+        *state = PlanState {
             rules: rules.into_iter().collect(),
+            connections: std::mem::take(&mut state.connections),
             ..PlanState::default()
         };
     }
@@ -608,7 +626,9 @@ pub struct Faulty<N> {
     inner: N,
     plan: FaultPlan,
     tag: u32,
-    address: String,
+    /// The connection this wrapper is, for the plan to note its end; `None` for a connector and
+    /// for a node that no connector opened.
+    open: Option<Arc<held::Open>>,
 }
 
 impl<N> Faulty<N> {
@@ -618,7 +638,7 @@ impl<N> Faulty<N> {
             inner,
             plan,
             tag: 0,
-            address: String::new(),
+            open: None,
         }
     }
 
@@ -643,10 +663,12 @@ impl<N> Faulty<N> {
 
     /// A call of this wrapper, for the plan to log and judge.
     fn call(&self, op: Option<Op>) -> Call {
+        let open = self.open.as_deref();
         Call {
             op,
             tag: self.tag,
-            address: self.address.clone(),
+            address: open.map_or_else(String::new, |open| open.address.clone()),
+            connection: open.map(|open| open.number),
             account: None,
             device: None,
             mailbox: None,
@@ -662,13 +684,14 @@ impl<N> Faulty<N> {
         verdict
     }
 
-    /// The wrapper of a connection this connector opened at `address`.
-    fn connection<M>(&self, node: M, address: &str) -> Faulty<M> {
+    /// The wrapper of a connection this connector opened at `address` for `kind`; the plan counts
+    /// it as held until it is dropped.
+    fn connection<M>(&self, node: M, kind: Connection, address: &str) -> Faulty<M> {
         Faulty {
             inner: node,
             plan: self.plan.clone(),
             tag: self.tag,
-            address: address.to_owned(),
+            open: Some(self.plan.opened(kind, address)),
         }
     }
 

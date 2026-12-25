@@ -174,6 +174,15 @@ up_node_image() {
     || { tail -n 150 "$ART/build-node.log" >&2; die "node image build failed (last 150 lines above, full log $ART/build-node.log)"; }
 }
 
+# make_operator_key <key volume> <log stem>: the operator key file of one node, made by the host command `pigeon-node
+# operator-key create` in a one-off container as the node's user, with no network and no data directory.
+make_operator_key() {
+  docker run --rm --name "$PREFIX-keygen-$2" --user 65532:65532 --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --pids-limit 64 --memory 64m -v "$1:/data" "$NODE_IMAGE" \
+    --data-dir /run/no-data-here --operator-key-file /data/operator-key operator-key create >"$ART/keygen-$2.log" 2>&1 \
+    || { cat "$ART/keygen-$2.log" >&2; return 1; }
+}
+
 # up_started: set once `up` has created something; the exit trap then removes it all on any failure, so a failed
 # `up` never leaves a relay that admits the client.
 UP_STARTED=0
@@ -208,6 +217,7 @@ cmd_up() {
   while [ "$i" -le "$NODES" ]; do nodes="$nodes node$i"; i=$((i + 1)); done
   # shellcheck disable=SC2086 # nodes is a list of service names
   dc up --no-start capture $nodes relay >"$ART/up.log" 2>&1 || { cat "$ART/up.log" >&2; die "compose create failed"; }
+  for s in $nodes; do make_operator_key "${PREFIX}_$s-key" "$s" || die "cannot make the operator key of $s (reason above)"; done
   # The capture starts before the nodes and the relay, so the first packet is in the pcap.
   dc up -d --wait --no-deps capture >>"$ART/up.log" 2>&1 || { cat "$ART/up.log" >&2; die "the capture did not start"; }
   # shellcheck disable=SC2086

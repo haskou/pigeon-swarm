@@ -23,12 +23,18 @@
 //! section 2.7). A new text of an account that is no correspondent is kept with its request here
 //! (`store/request_text.rs`). A stored record that does not read back rolls the transaction back.
 //! A message of a sibling records no id.
+//!
+//! A contact's message that starts a state also makes every text for its device that waits for a
+//! first new seal due, in the same transaction: the device may have lost the session the texts were
+//! sealed on (ADR 0021 section 2.6.2, "Re-seal"). A message on a known state changes no such text.
 
 use pigeon_core::inbox::{BoundMessage, Inbox, OpenOutcome};
 use pigeon_core::time::seconds_of;
-use pigeon_crypto::session::seen_base_key::SeenBaseKey;
+use pigeon_crypto::session::{record::SessionRecordAddress, seen_base_key::SeenBaseKey};
 use pigeon_crypto::{account::AccountId, identity_records::device_list::RemoteDevice};
-use pigeon_store::{database::Transaction, error::StoreError, sessions::SessionRows};
+use pigeon_store::{
+    database::Transaction, error::StoreError, outbox::make_due_in, sessions::SessionRows,
+};
 
 mod base_keys;
 mod request_text;
@@ -46,6 +52,7 @@ use self::requests::{RequestCommit, RequestStanding, StepError, refuse_replayed_
 use super::{Failure, ProfileInbox, ReceiveError, before_contact_store, before_swap, contention};
 use crate::{
     contacts::StoredContact,
+    error::SdkError,
     profile::{
         directory::stored_contacts::ReadContact,
         sessions::{
@@ -226,9 +233,19 @@ impl ProfileInbox<'_> {
             .sender_account()
             .map(|_| self.profile.verdict_clock_ms())
             .transpose()?;
+        let restarted = match (scope.contact_sender(), now_ms) {
+            (Some(sender), Some(now_ms)) if fresh_state.is_some() => {
+                let address = SessionRecordAddress::of(sender).map_err(SdkError::from)?;
+                Some((address, seconds_of(now_ms)))
+            }
+            _ => None,
+        };
         let mut committed = None;
         self.transact_in_scope(scope, |writes, tombstone_removed| {
             list_fresh_state_in(writes, scope.list_account(), fresh_state.as_ref())?;
+            if let Some((address, now)) = &restarted {
+                make_due_in(writes, address, None, *now)?;
+            }
             let outcome = bound
                 .commit(&mut SessionRows::new(writes))
                 .map_err(session_commit_error)?;

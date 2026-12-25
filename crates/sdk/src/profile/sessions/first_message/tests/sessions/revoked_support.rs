@@ -118,6 +118,9 @@ pub(super) fn plant(owner: &Party, name: &str, value: &[u8]) {
     } else if name.starts_with("contact.v1.") {
         pigeon_store::contacts::plant_bytes_for_a_test(&owner.profile.database, name, value)
             .unwrap();
+    } else if name.starts_with("grant.v1.") {
+        pigeon_store::received_grants::plant_row_for_a_test(&owner.profile.database, name, value)
+            .unwrap();
     } else {
         owner.profile.database.put(name, value).unwrap();
     }

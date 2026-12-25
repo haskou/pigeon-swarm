@@ -11,6 +11,7 @@ use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::work_count;
 use pigeon_store::contact_device_notices::{
     self, acknowledge_added, acknowledge_removed, check_notices_layout, device_changes,
+    plant_row_for_a_test,
 };
 use pigeon_store::contacts::{
     ContactIdentity, MAX_REVOKED_KEYS, RevokedKey, delete_in, held_account_of_claim,
@@ -352,7 +353,7 @@ fn a_notices_record_of_no_contact_is_refused() {
     assert_eq!(check_notices_layout(&profile.database), Ok(()), "control");
 
     let (bob, _) = account_of(BOB_SEED);
-    profile.database.put(&notices_name(&bob), &record).unwrap();
+    plant_row_for_a_test(&profile.database, &bob, &record).unwrap();
 
     assert_eq!(
         check_notices_layout(&profile.database),
@@ -382,7 +383,7 @@ fn a_notices_record_of_another_layout_is_refused_also_beside_a_malformed_contact
     bad_key[key_at + 32] |= 0x80;
     // The one fault the layout does not see is refused by the call that reads the keys, which
     // writes nothing.
-    profile.database.put(&name, &bad_key).unwrap();
+    plant_row_for_a_test(&profile.database, &alice, &bad_key).unwrap();
     assert_eq!(check_notices_layout(&profile.database), Ok(()));
     let lines = device_changes(&profile.database, &alice).unwrap();
     let removed = lines.removed.unwrap();
@@ -402,7 +403,7 @@ fn a_notices_record_of_another_layout_is_refused_also_beside_a_malformed_contact
     plant_contact_row(&profile.database, &record_name(&alice), b"not a contact");
 
     for (what, bytes) in [("another key type", other_type), ("a byte over", longer)] {
-        profile.database.put(&name, &bytes).unwrap();
+        plant_row_for_a_test(&profile.database, &alice, &bytes).unwrap();
         assert_eq!(
             check_notices_layout(&profile.database),
             Err(NOTICES_MALFORMED),

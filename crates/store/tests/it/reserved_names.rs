@@ -2,9 +2,11 @@
 //! The generic writers and deleters of `Database` and `Transaction` refuse the
 //! namespaces that only the module of a table writes and removes: the chat
 //! history, the outbox, the contact rows and tombstones, the seen message ids, the message
-//! requests, the accepted correspondents and the marks of the contacts that
-//! wrote (ADR 0028 section 2.1 rule 1 and section 2.10, ADR 0021 section
-//! 2.6.2, ADR 0011 section 2.6.7, ADR 0014 section 2.6.2). One table
+//! requests, the accepted correspondents, the marks of the contacts that
+//! wrote, the trust records, the device notices and the local names of the
+//! contacts, and the received grants (ADR 0028 section 2.1 rule 1 and section
+//! 2.10, ADR 0021 sections 2.5.3 and 2.6.2, ADR 0011 section 2.6.7, ADR 0014
+//! section 2.6.2). One table
 //! of the reserved names drives every case; a name that only looks like a
 //! namespace is written and deleted. The sessions
 //! namespace is in `transaction/sessions_table/reserved_names.rs`. Real
@@ -12,7 +14,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use pigeon_crypto::mothers;
+use pigeon_store::correspondents::trust;
 use pigeon_store::error::StoreError;
+use pigeon_store::{contact_device_notices, local_names, received_grants};
 
 use crate::shared::Profile;
 
@@ -26,7 +31,7 @@ struct Namespace {
     neighbours: &'static [&'static str],
 }
 
-const NAMESPACES: [Namespace; 8] = [
+const NAMESPACES: [Namespace; 12] = [
     Namespace {
         label: "history",
         reserved: &[
@@ -126,6 +131,42 @@ const NAMESPACES: [Namespace; 8] = [
         ],
         neighbours: &["heard-from.v1", "heard-from.v2.x", "Heard-from.v1.x"],
     },
+    Namespace {
+        label: "trust record",
+        reserved: &[
+            "trust.v1.0000000000000000000000000000000000000000000000000000000000000000",
+            "trust.v1.",
+        ],
+        neighbours: &["trust.v1", "trust.v10.x", "Trust.v1.x"],
+    },
+    Namespace {
+        label: "device notices of a contact",
+        reserved: &[
+            "contact.device_notices.v1.0000000000000000000000000000000000000000000000000000000000000000",
+            "contact.device_notices.v1.",
+        ],
+        neighbours: &[
+            "contact.device_notices.v1",
+            "contact.device_notices.v10.x",
+            "contact.device-notices.v1.x",
+        ],
+    },
+    Namespace {
+        label: "local name of a contact",
+        reserved: &[
+            "local-name.v1.0000000000000000000000000000000000000000000000000000000000000000",
+            "local-name.v1.",
+        ],
+        neighbours: &["local-name.v1", "local-name.v10.x", "Local-name.v1.x"],
+    },
+    Namespace {
+        label: "received grant",
+        reserved: &[
+            "grant.v1.0000000000000000000000000000000000000000000000000000000000000000.0000000000000000000000000000000000000000000000000000000000000000.7075626c6963",
+            "grant.v1.",
+        ],
+        neighbours: &["grant.v1", "grant.v10.x", "Grant.v1.x"],
+    },
 ];
 
 #[test]
@@ -194,6 +235,61 @@ fn every_generic_deleter_refuses_a_reserved_name() {
                 "{label} {name}"
             );
         }
+    }
+}
+
+/// The rows of a contact that only their own modules write, each planted by the planter of its
+/// module: no generic call changes or removes one, also not a call that knows the stored bytes.
+#[test]
+fn a_refused_call_leaves_the_stored_row_of_a_contact_as_it_is() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let account = *mothers::Account::of(mothers::provisioning_a())
+        .keys()
+        .account_id();
+    let digits = pigeon_crypto::hex::encode(account.as_bytes());
+    trust::plant_row_for_a_test(database, &account, b"row").unwrap();
+    contact_device_notices::plant_row_for_a_test(database, &account, b"row").unwrap();
+    local_names::plant_row_for_a_test(database, &account, b"row").unwrap();
+    let grant = format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32));
+    received_grants::plant_row_for_a_test(database, &grant, b"row").unwrap();
+    database.put("required.row", b"r").unwrap();
+
+    for name in [
+        format!("trust.v1.{digits}"),
+        format!("contact.device_notices.v1.{digits}"),
+        format!("local-name.v1.{digits}"),
+        grant,
+    ] {
+        assert_eq!(database.put(&name, b"other"), Err(RESERVED), "{name}");
+        assert_eq!(
+            database.replace_if(&name, b"row", b"other"),
+            Err(RESERVED),
+            "{name}"
+        );
+        assert_eq!(database.delete(&name), Err(RESERVED), "{name}");
+        assert_eq!(
+            database.transaction(|transaction| transaction.replace_if(&name, b"row", b"other")),
+            Err(RESERVED),
+            "{name}"
+        );
+        assert_eq!(
+            database.transaction(|transaction| transaction.delete(&name)),
+            Err(RESERVED),
+            "{name}"
+        );
+        assert_eq!(
+            database.transaction(|transaction| {
+                transaction.delete_if_present(&name, "required.row")
+            }),
+            Err(RESERVED),
+            "{name}"
+        );
+        assert_eq!(
+            database.get(&name).unwrap().as_deref().map(Vec::as_slice),
+            Some(&b"row"[..]),
+            "{name}"
+        );
     }
 }
 

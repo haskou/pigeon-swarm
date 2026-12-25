@@ -94,11 +94,12 @@ stays in that backend too.
 
 **Rules every backend meets** (a backend that cannot meet one is not an implementation):
 
-1. **No check of names in the backend.** The reserved-name check of the sessions namespace stays in the public
-   writers of `Database` and `Transaction` (`put`, `put_if_absent`, `replace_if`: 5 call sites [A4]), above the
-   backend. The backend receives the unchecked operations only, and the crate-private `RawRecords` stays the one
-   raw writer of the typed modules. A second backend therefore cannot leave the check out, and a test backend that
-   accepts every name still sees no write into the sessions namespace through the handles.
+1. **No check of names in the backend.** The reserved-name check stays in the public writers and deleters of
+   `Database` and `Transaction` (`put`, `put_if_absent`, `replace_if`, `delete`, `delete_if_present`), above the
+   backend. The reserved names are the namespaces in `NAMESPACES` of `crates/store/src/database/reserved.rs`, the
+   sessions among them. The backend receives the unchecked operations only, and the crate-private `RawRecords`
+   stays the one raw writer of the typed modules. A second backend therefore cannot leave the check out, and a test
+   backend that accepts every name still sees no write into a reserved namespace through the handles.
 2. **Every read is authenticated, in two layers, and what is authenticated is the state.**
    - *Layer 1, the container, is the backend's.* No value reaches the caller from a page, row or record of the medium
      that failed the authentication of the medium; the failure is its own error class (rule 7). On `SQLCipher` that is
@@ -948,9 +949,9 @@ client.
 #### 2.5.8 The profile module map and the open chain
 
 `crates/sdk/src/profile.rs` points here for what it no longer carries in its module doc. The map below is the one the
-code is compared against: the folders are the output of `ls -d crates/sdk/src/profile/*/` (20), the root files of
-`ls crates/sdk/src/profile/*.rs` (33: 29 product files and the 4 test files `tests.rs`, `sharing.rs`,
-`test_environment.rs`, `test_mailboxes.rs`). A root file `x.rs` is the module `x`, with the folder `x/` when it has one.
+code is compared against: the folders are the output of `ls -d crates/sdk/src/profile/*/`, the root files of
+`ls crates/sdk/src/profile/*.rs`, of which `tests.rs`, `sharing.rs`, `test_environment.rs` and
+`test_mailboxes.rs` are test code. A root file `x.rs` is the module `x`, with the folder `x/` when it has one.
 
 **The open chain.** `Profile::open_or_create` (ADR 0002 section 2.1.1; ADR 0002; ADR 0008) runs four steps in this order
 (`open/from.rs`; steps 1 and 2 are `pigeon_key_protection::open::unlock_or_create`, which returns a `RootKeyHandle`, and
@@ -1004,14 +1005,38 @@ domain (`prekeys` imports `pending_publication`, which never imports `prekeys`) 
 | `pending_publication/` | lifecycle | the publication of a linked device's bundle and one-time prekeys, kept so that a stop in the middle can be finished, and the refill, custody ledger and retired list of the one-time pool |
 | `prekeys/` | lifecycle | the rotation of the own static prekey pair, the held private prekeys and the publication status, with three entries: `keep_prekeys` of the receiver, on the directory connection, and the two wipes of the retired prekeys, which need no node: `wipe_read_to_end` of the receiver and `check_late_wipe` of the start of the messenger, of the opening of an inbox and of the receiver |
 | `own_recheck/` | facade | the profile side of the periodic re-check of the own device list: the production draw (`draw.rs`) |
+| `capability/` | handles | the owned values that hold a secret and expose only the operations that use it: the vault of the root key and the device signer (section 2.5.2) |
+| `history/` | local data | the local chat history: its rows, the list of the conversations, the settings, the retention and the usage (section 2.10) |
+| `username/` | flow | the username a profile publishes in one network: its settings, its steps, the renewal, the withdrawal and what a front end reads of it |
+| `environment/` | lifecycle | the parts of `environment`: the environment of an open and the unlock budget |
+| `error/` | lifecycle | the part of `error` that says why a password was refused, and the tests of `error` |
 | `tests/` | test code | the unit tests of the profile as a whole |
-| `activation_records/`, `environment/`, `error/`, `linking_send/`, `sibling_grant_send/`, `transaction/`, `wall_clock/` | test code | the tests of the root file of the same name |
+| `activation_records/`, `admission/`, `authorization/`, `contact_local_name/`, `linking_send/`, `node_address/`, `own_node/`, `sibling_grant_send/`, `transaction/`, `vault/`, `wall_clock/` | test code | the tests of the root file of the same name |
 
 **The other root files**, by group (the root files that have a folder above are described there): lifecycle: `open_mode`,
 `exists`, `stored_seed`, `environment`, `error`, `password_change`, `removal`;
 parts that several domains use: `authorization`, `claims`, `activation_records`, `transaction`,
 `wall_clock`, `vault`; flows across domains: `linking_route`, `linking_send`, `sibling_grant_send`; the maps of the three
-domains: `directory`, `devices`, `sessions`; test code: `tests`, `sharing`, `test_environment`, `test_mailboxes`.
+domains: `directory`, `devices`, `sessions`; test code: `tests`, `sharing`, `test_environment`, `test_mailboxes`;
+and these, one line each:
+
+| Root file | What it holds |
+|---|---|
+| `admission` | keeping the admission token of a public invitation |
+| `capability` | the map of the capability handles, the folder above |
+| `closed_removal` | removing a profile that is not open |
+| `contact_deletion` | the delete of a contact by the user |
+| `contact_local_name` | the local name of a held contact: a label that only this profile keeps |
+| `history` | the map of the local chat history, the folder above: the two writes, the paged read and the delete |
+| `kept_public_profiles` | the public profiles the profile file keeps: the own one, as signed, and the newest verified one of each contact |
+| `node_address` | the home of the node of the account: the record that a caller that opens the account takes the node from |
+| `own_mailbox_reads` | what this open proved of its own queues, and when it last acted on it; in memory only |
+| `own_node` | the node the grants of this device's mailbox name |
+| `request_deletion` | the delete of a message request by the user, of one and of all |
+| `stored_profile` | what the folder of a profile holds, asked before a password |
+| `stranger_setting` | the setting that refuses the first messages of strangers, read and written by the user |
+| `unsent` | the unsent texts of the profile |
+| `username` | the username a profile publishes in one network: the one call that is the whole path, over the folder above |
 
 **The two draw adapters.** `own_recheck/draw.rs` and `devices/rotation_schedule.rs` are the two product adapters of
 `uniform_below`, and their failure policies differ on purpose: the re-check trait (`UniformDraw::below`) has no error
@@ -1200,7 +1225,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `link_confirm_account_number` | `PendingLinking::confirm_account_number` (A6), for the offer whose account was sent |
 | `link_apply_reply` | `ExistingDevice::apply_reply` (step four, A9), built from the own records like the command line builds it, over the directory of the node the roles name (`roles.named()`, class N; ADR 0021 section 2.13.1), never the node of the own mailbox, which must not learn the account |
 | `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT`. When the receiver has no directory connection, both dial its intro node again before the read, at most once every 24 hours (`Messenger::dial_missing_directory`): `receive` for at most its own timeout, which the read then has in full, and `poll` for at most the time limit of a dial. A dial that fails is no error of the read |
-| `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `close_receiver` | the `Receiver` method of that name |
+| `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `inbox_reads`, `close_receiver` | the `Receiver` method of that name |
 | `history_page`, `delete_conversation` | `Profile::history_page` and `Profile::delete_history` (section 2.10): one short store call each, no node |
 | `mark_conversation_read` | `pigeon_store::history::mark_read_in` (section 2.10, "Read place"): one store transaction that writes the counter of the conversation and nothing else; no node and no acknowledgement |
 | `set_history_retention`, `history_retention` | `Profile::set_history_retention` and `Profile::history_retention` (section 2.10, "Retention"): one store transaction that writes or removes the setting record, or one point read; the first runs the prune at once when it turns retention on or lowers the count, in transactions of its own, with no node. The value is a core `RetentionSetting` (`wire_public`: a count, no account), refused outside 100 to 100 000 when it is made, so a bad count never reaches the thread. The getter answers `HandleError::HistoryDamaged` for a record that is not in the shape the store writes |
@@ -1221,6 +1246,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `unsent_texts`, `accounts_with_unsent` | `Profile::unsent_texts` and `Profile::accounts_with_unsent` over `pigeon_store::outbox` (ADR 0021 section 2.6.2, "Unsent"): the unsent texts of one account in the order of the calls that stored them, each with its row id, the time of the press and the text, and the accounts that have one. Both ask no node and write nothing, and a row that does not read back is counted in the answer (`unreadable`). The answers are `wire_secret`: one holds texts, the other names contacts |
 | `store_unsent`, `delete_unsent` | `Profile::store_unsent` and `Profile::delete_unsent`, beside the queue and not commands of it ("Shutdown and drop order"): one local transaction that seals and signs nothing. With `replaces` the old text goes and the new one comes in one commit |
 | `send_unsent` | `Messenger::send_unsent` on the receiver the id names: `send` with the text, the network and the row id of an unsent text, at the time of the call. The text is read before the first wait, so one that is not there or belongs to another account is `SdkError::UnsentRefused` with no node asked. The transaction that writes the history row ends the unsent text; one that was deleted or replaced while the send ran ends the whole send, and nothing of it leaves |
+| `keep_text` | `Messenger::keep_text`: moves an unsent text to the pending rows until an inbox of its network is open (ADR 0021 section 2.6.2, "Pending"). It reads and writes the profile only, asks no node and does not wait for the first check of the own device list, because nothing leaves the device. The handle refuses it with `ReceiverExists` while a receiver of the network is live: a text then goes by `send_unsent`. The answer is a `KeptText` with the id of the history row; every error but `Closed` and `ActorPanicked` leaves the unsent text as it was. After those two, and after a call the caller dropped, the unsent texts say whether it was not kept |
 | `resend_queued` | `Messenger::resend_queued` on the receiver the id names, to a card or a target: the queued copies of one account are sent again in queue order; a `Whole` command, so a copy never stops half way between the node taking it and its row saying so |
 
 The two rotation drivers that take a future (`run_rotations_while_unlocked` and `run_with_rotation`) are not commands:
@@ -1342,8 +1368,8 @@ a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `ad
 `confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `stored_node`, `keep_node`, `own_devices`, `own_device_notices`, `answer_own_device_change`, `contact_device_changes`, `acknowledge_contact_device_change`, `publish_own_profile`, `contact_profile`, `contact_trust`,
 `contact_safety_number`, `verify_contact`, `reconfirm_contact`, `held_account_of_claim`, `check_paper_seed`, `change_password`, `rotation_status`, `start_own_list_recheck`,
 `stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
-`linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `close_receiver`, `history_page`,
-`mark_conversation_read`, `delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_row`, `contact_list`, `contact_names`, `conversations`, `message_requests`, `message_request_texts`, `delete_message_request`, `delete_all_message_requests`, `refuses_strangers`, `set_refuse_strangers`, `outbox_state`, `outbox_states`, `delivery_of_rows`, `contacts_to_send`, `unsent_texts`, `accounts_with_unsent`, `send_unsent`, `resend_queued` and `target_of_contact`: 64, as the
+`linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `inbox_reads`, `close_receiver`, `history_page`,
+`mark_conversation_read`, `delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_row`, `contact_list`, `contact_names`, `conversations`, `message_requests`, `message_request_texts`, `delete_message_request`, `delete_all_message_requests`, `refuses_strangers`, `set_refuse_strangers`, `outbox_state`, `outbox_states`, `delivery_of_rows`, `contacts_to_send`, `unsent_texts`, `accounts_with_unsent`, `send_unsent`, `keep_text`, `resend_queued` and `target_of_contact`: 66, as the
 `match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
 `rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
 `handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
@@ -1457,7 +1483,29 @@ still run when `main` returns. It holds the name and the addresses it found, no 
 commands that run on this runtime only borrow the open profile, and a blocking task must own what it uses (`'static`), so
 the compiler refuses to move the open profile into one. No check refuses another blocking task there: a change that adds
 one is reviewed against this paragraph. A crash at exit loses at most the transaction in flight, which
-rolls back from the journal as after a kill. The roots:
+rolls back from the journal as after a kill, as long as the exit handler of `OpenSSL` stays on (next paragraph).
+
+That handler is never switched off: no `OPENSSL_INIT_NO_ATEXIT`, no `OpenSSL` built with `no-atexit`, and no early
+initialisation of `OpenSSL` by our own code, `openssl_sys::init()` included. It looks like a remedy for the faults above
+and does harm. The cleanup of `SQLCipher` first overwrites the mask that covers the page keys in memory with random bytes
+and frees it a moment later; a thread that writes a page in between encrypts it under a wrong key, and the database cannot
+be opened again. With the handler on, `OpenSSL` stops first (`SQLCipher` registers its own handler before it first uses
+`OpenSSL`, and exit handlers run in reverse order), so a page write in that moment fails instead. Measured on Linux with
+`SQLCipher` 4.20.0 and `OpenSSL` 3.6.3, one process per run, which ends while a thread of it writes to its database, and
+the database opened again after each run:
+
+| Exit handler of `OpenSSL` | Set-up | Databases that did not open again |
+|---|---|---|
+| off | file system in memory | 151 of 8,500 |
+| off | file system in memory, each memory unlock of the cleanup slowed by 2 ms | 990 of 1,000 |
+| off | disk | 0 of 1,000 |
+| on | file system in memory | 0 of 13,500 |
+| on | file system in memory, slowed the same way | 0 of 2,500 |
+| on | disk | 0 of 4,000 |
+
+`deny.toml` holds the rule for dependencies: only `libsqlite3-sys` may depend on `openssl-sys`.
+
+The roots:
 
 | Root | Threads that use a connection | How they end before `main` returns |
 |---|---|---|

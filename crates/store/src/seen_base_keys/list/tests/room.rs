@@ -4,6 +4,7 @@
 //! is written. The room is a compare-and-swap on the list bytes and the owner state.
 
 use pigeon_core::base_key_list::{BaseKeyOwner, BaseKeysFull};
+use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::mothers;
 
 use super::*;
@@ -113,8 +114,10 @@ fn a_request_at_sixty_four_live_entries_is_refused_and_nothing_is_written() {
 fn the_owner_state_is_read_in_the_transaction_own_before_accepted_before_request() {
     let profile = Profile::new();
     let database = &profile.database;
-    let own = Holder::of(&mothers::seed_c().unwrap());
-    account_binding::bind_or_check(database, &own.account).unwrap();
+    let seed = mothers::seed_c().unwrap();
+    let own = Holder::of(&seed);
+    let sealed = SealedSeed::seal(&seed, &profile.root_key).unwrap();
+    account_binding::bind_with_sealed_seed(database, &own.account, &sealed).unwrap();
     let accepted = accepted(database);
     let request = request();
 

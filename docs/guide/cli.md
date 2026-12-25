@@ -1098,7 +1098,8 @@ otherwise make you lose a profile. Run `--give-up` on the profile, with the same
 `--profile` and `--node`:
 
 1. Without `--accept-data-loss` it prints, on standard error, what giving the
-   profile up removes: the device and its fingerprint, and the number of stored
+   profile up removes: the whole profile and everything stored in it, messages
+   included. It names the device and its fingerprint, and the number of stored
    contacts, accepted correspondents, write grants, contacts with a stored
    session and registered mailboxes. A recovery from the seed rebuilds the
    account, not these. It also says that a key that published after the backup

@@ -154,17 +154,25 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     }
 
     /// The answer of `source` with the digest of each blob; the digests the
-    /// node no longer serves are dropped from what the receiver remembers.
+    /// node no longer serves are dropped from what the receiver remembers. The
+    /// one place that asks a node for a source, so the one that records how a
+    /// read ended (`reads`).
     pub(super) async fn read(&mut self, source: BlobSource) -> Result<Answer, SdkError> {
         let began = self.profile.read_begins_at();
         let blobs = match source {
-            BlobSource::Mailbox => self.mailbox_node.fetch(self.mailbox.mailbox_key()).await?,
+            BlobSource::Mailbox => {
+                self.reads.asks(source);
+                self.mailbox_node.fetch(self.mailbox.mailbox_key()).await
+            }
             BlobSource::IntroQueue => {
                 let signer = self.profile.permitted_signer()?.intro_signer();
                 let queue = OwnIntroQueue::of(self.profile);
-                self.intro_node.read_own_intro(&queue, signer).await?
+                self.reads.asks(source);
+                self.intro_node.read_own_intro(&queue, signer).await
             }
         };
+        self.reads.ended(source, blobs.as_ref().err());
+        let blobs = blobs?;
         let full = answer_is_full(&blobs);
         self.notices.page_was_full(source, full);
         let served: Vec<Served> = blobs

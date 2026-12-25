@@ -229,14 +229,11 @@ pub enum LinkingError {
     /// (ADR 0025 section 2.7, E6), so a node is serving a stale bundle.
     #[error("the linking bundle is too old")]
     BundleTooOld,
-    /// Provisionings of two different accounts passed the checks N1 to N5 on
-    /// one invitation (ADR 0025 section 2.8.3, N6): the invitation ends and
-    /// accepts neither.
-    #[error("two different accounts answered the linking invitation")]
-    AnotherDeviceAnswered,
     /// The new device was asked to send its reply before the local user
-    /// confirmed the account number (spec section 3.2, step 3): nothing was
-    /// sent and the invitation stays open.
+    /// confirmed the account number (spec section 3.2, step 3). Nothing was
+    /// sent. The accepted account is kept, and the reply can be sent after the
+    /// confirmation, inside its time limits; the invitation was withdrawn when
+    /// the account was accepted.
     #[error("confirm the account number before the reply is sent")]
     NotConfirmed,
     /// A step of the new device's linking was called in the wrong state (no

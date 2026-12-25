@@ -428,17 +428,17 @@ expect_fail "empty" ck_ports_closed "" 47401
 expect_fail "no ports" ck_ports_closed "$NETSTAT_NONE"
 
 grp ck_n6a_ok
-N6A="N6A HELD 6${nl}N6A SEVENTH-WAIT 0${nl}N6A SEVENTH-SERVED 8 10"
+N6A="N6A HELD $PLATFORM_CAP${nl}N6A NEXT-WAIT 0${nl}N6A NEXT-SERVED 8 10"
 expect_ok   "cap and release" ck_n6a_ok "$N6A"
-expect_ok   "served at 2 s" ck_n6a_ok "N6A HELD 6${nl}N6A SEVENTH-WAIT 0${nl}N6A SEVENTH-SERVED 8 200"
+expect_ok   "served at 2 s" ck_n6a_ok "N6A HELD $PLATFORM_CAP${nl}N6A NEXT-WAIT 0${nl}N6A NEXT-SERVED 8 200"
 expect_fail "empty" ck_n6a_ok ""
-expect_fail "five held" ck_n6a_ok "N6A HELD 5${nl}N6A SEVENTH-WAIT 0${nl}N6A SEVENTH-SERVED 8 10"
-expect_fail "seven held" ck_n6a_ok "N6A HELD 7${nl}N6A SEVENTH-WAIT 0${nl}N6A SEVENTH-SERVED 8 10"
-expect_fail "the seventh was served at once" ck_n6a_ok "N6A HELD 6${nl}N6A SEVENTH-WAIT 8${nl}N6A SEVENTH-SERVED 8 10"
-expect_fail "never served" ck_n6a_ok "N6A HELD 6${nl}N6A SEVENTH-WAIT 0${nl}N6A SEVENTH-SERVED 0 6000"
-expect_fail "served late" ck_n6a_ok "N6A HELD 6${nl}N6A SEVENTH-WAIT 0${nl}N6A SEVENTH-SERVED 8 201"
-expect_fail "a line missing" ck_n6a_ok "N6A HELD 6${nl}N6A SEVENTH-SERVED 8 10"
-expect_fail "an extra line" ck_n6a_ok "${N6A}${nl}N6A HELD 6"
+expect_fail "one below the cap" ck_n6a_ok "N6A HELD $((PLATFORM_CAP - 1))${nl}N6A NEXT-WAIT 0${nl}N6A NEXT-SERVED 8 10"
+expect_fail "one above the cap" ck_n6a_ok "N6A HELD $((PLATFORM_CAP + 1))${nl}N6A NEXT-WAIT 0${nl}N6A NEXT-SERVED 8 10"
+expect_fail "the next one was served at once" ck_n6a_ok "N6A HELD $PLATFORM_CAP${nl}N6A NEXT-WAIT 8${nl}N6A NEXT-SERVED 8 10"
+expect_fail "never served" ck_n6a_ok "N6A HELD $PLATFORM_CAP${nl}N6A NEXT-WAIT 0${nl}N6A NEXT-SERVED 0 6000"
+expect_fail "served late" ck_n6a_ok "N6A HELD $PLATFORM_CAP${nl}N6A NEXT-WAIT 0${nl}N6A NEXT-SERVED 8 201"
+expect_fail "a line missing" ck_n6a_ok "N6A HELD $PLATFORM_CAP${nl}N6A NEXT-SERVED 8 10"
+expect_fail "an extra line" ck_n6a_ok "${N6A}${nl}N6A HELD $PLATFORM_CAP"
 
 grp ck_n6b_ok
 N6B="N6B IDLE-CLOSED 12044${nl}N6B KEEPALIVE-OPEN 18529"
@@ -455,11 +455,11 @@ expect_fail "empty" ck_n6b_ok ""
 expect_fail "an extra line" ck_n6b_ok "${N6B}${nl}N6B IDLE-CLOSED 12044"
 
 grp ck_limits_ok
-expect_ok   "pinned" ck_limits_ok 64 67108864
-expect_fail "pids" ck_limits_ok 65 67108864
-expect_fail "unlimited pids" ck_limits_ok 0 67108864
-expect_fail "memory" ck_limits_ok 64 134217728
-expect_fail "no memory limit" ck_limits_ok 64 0
+expect_ok   "pinned" ck_limits_ok 128 134217728
+expect_fail "pids" ck_limits_ok 129 134217728
+expect_fail "unlimited pids" ck_limits_ok 0 134217728
+expect_fail "memory" ck_limits_ok 128 268435456
+expect_fail "no memory limit" ck_limits_ok 128 0
 expect_fail "empty" ck_limits_ok "" ""
 
 grp ck_published_ok
@@ -497,32 +497,32 @@ expect_fail "bad address" ck_capture_ok "$PCAP" 4001 x
 grp ck_relay_args_ok
 # The processes of the relay as `docker top -eo args` lists them: the hard stop, the shell of the script, one socat per
 # listener and a fork of each socat that serves a connection (same argv), then sleep.
-sa() { printf 'socat -d -d -T %s TCP4-LISTEN:%s,reuseaddr,fork,max-children=%s,backlog=%s%s TCP4:%s\n' "${4:-120}" "$1" "${3:-6}" "${5:-4}" "${6-,range=$CLIENT/32}" "$2"; }
+sa() { printf 'socat -d -d -T %s TCP4-LISTEN:%s,reuseaddr,fork,max-children=%s,backlog=%s%s TCP4:%s\n' "${4:-120}" "$1" "${3:-$PLATFORM_CAP}" "${5:-4}" "${6-,range=$CLIENT/32}" "$2"; }
 RA_HEAD="COMMAND${nl}timeout 28800 /usr/local/bin/relay.sh serve${nl}/bin/sh /usr/local/bin/relay.sh serve"
 RA_L1=$(sa 47401 node1:4001)
 RA_L2=$(sa 47402 node2:4001)
 RA_GOOD="${RA_HEAD}${nl}${RA_L1}${nl}${RA_L2}${nl}${RA_L1}${nl}sleep 1"
 # shellcheck disable=SC2329 # called through expect_ok
-ra() { ck_relay_args_ok "$1" 28800 120 6 4 "$CLIENT" "47401=node1:4001 47402=node2:4001"; }
+ra() { ck_relay_args_ok "$1" 28800 120 "$PLATFORM_CAP" 4 "$CLIENT" "47401=node1:4001 47402=node2:4001"; }
 expect_ok   "both listeners, a fork folded in" ra "$RA_GOOD"
 expect_ok   "no fork" ra "${RA_HEAD}${nl}${RA_L1}${nl}${RA_L2}"
 expect_fail "empty" ra ""
 expect_fail "a listener missing" ra "${RA_HEAD}${nl}${RA_L1}"
 expect_fail "an extra listener" ra "${RA_GOOD}${nl}$(sa 47403 node3:4001)"
 expect_fail "the second listener has another cap" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 60)"
-expect_fail "the second listener has another idle timeout" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 6 600)"
-expect_fail "the second listener has another backlog" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 6 120 400)"
-expect_fail "the second listener has no range" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 6 120 4 '')"
-expect_fail "the second listener has a /24 range" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 6 120 4 ",range=192.0.2.0/24")"
-expect_fail "the second listener allows another client" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 6 120 4 ",range=192.0.2.51/32")"
+expect_fail "the second listener has another idle timeout" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 "$PLATFORM_CAP" 600)"
+expect_fail "the second listener has another backlog" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 "$PLATFORM_CAP" 120 400)"
+expect_fail "the second listener has no range" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 "$PLATFORM_CAP" 120 4 '')"
+expect_fail "the second listener has a /24 range" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 "$PLATFORM_CAP" 120 4 ",range=192.0.2.0/24")"
+expect_fail "the second listener allows another client" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node2:4001 "$PLATFORM_CAP" 120 4 ",range=192.0.2.51/32")"
 expect_fail "the second listener has another upstream" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47402 node9:4001)"
 expect_fail "a listener on another port" ra "${RA_HEAD}${nl}${RA_L1}${nl}$(sa 47499 node2:4001)"
 expect_fail "a socat by path with other options" ra "${RA_GOOD}${nl}/usr/bin/socat TCP4-LISTEN:47402 TCP4:node2:4001"
 expect_fail "no hard stop" ra "COMMAND${nl}/bin/sh /usr/local/bin/relay.sh serve${nl}${RA_L1}${nl}${RA_L2}"
 expect_fail "another hard stop" ra "COMMAND${nl}timeout 99999 /usr/local/bin/relay.sh serve${nl}${RA_L1}${nl}${RA_L2}"
 expect_fail "two hard stops" ra "${RA_GOOD}${nl}timeout 28800 /usr/local/bin/relay.sh serve"
-expect_fail "no values to compare with" ck_relay_args_ok "$RA_GOOD" 28800 120 6 4 "" "47401=node1:4001"
-expect_fail "no listeners to compare with" ck_relay_args_ok "$RA_GOOD" 28800 120 6 4 "$CLIENT" ""
+expect_fail "no values to compare with" ck_relay_args_ok "$RA_GOOD" 28800 120 "$PLATFORM_CAP" 4 "" "47401=node1:4001"
+expect_fail "no listeners to compare with" ck_relay_args_ok "$RA_GOOD" 28800 120 "$PLATFORM_CAP" 4 "$CLIENT" ""
 
 # relaysh_mutated <sed script>: a copy of relay.sh with the script applied; RELAYSH names it.
 # shellcheck disable=SC2329 # called by plant_bug of checks-buggy.sh
@@ -536,7 +536,7 @@ RELAYSH="$ROOT/e2e/platform/relay/relay.sh"
 # With a client that passes the check the next refusal is the empty listener list.
 # shellcheck disable=SC2329 # called through expect_ok
 relay_client_says() {
-  rcs_err=$(env -i PATH="$PATH" RELAY_CLIENT_IP="$1" RELAY_CAP=6 RELAY_BACKLOG=4 RELAY_IDLE_SECS=120 RELAY_LISTENERS= sh "$RELAYSH" health 2>&1 >/dev/null) || true
+  rcs_err=$(env -i PATH="$PATH" RELAY_CLIENT_IP="$1" RELAY_CAP="$PLATFORM_CAP" RELAY_BACKLOG=4 RELAY_IDLE_SECS=120 RELAY_LISTENERS= sh "$RELAYSH" health 2>&1 >/dev/null) || true
   printf '%s\n' "$rcs_err" | grep -F -q -- "$2"
 }
 
@@ -749,7 +749,12 @@ expect_ok   "the tcpdump Dockerfile (the shape of the relay's) pins them" ck_doc
 # shellcheck disable=SC2086 # the list of files is split into words on purpose
 expect_ok   "no AND-OR chain in the platform scripts" ck_no_andor_chains "$(cat $SHIPPED)"
 expect_ok   "the image label key is the one of the flows" grep -q "^F01_LABEL_KEY=$PLATFORM_LABEL_KEY\$" e2e/flows/f01_create_identity/flow.sh
-expect_ok   "64m is 67108864 bytes" test "$PLATFORM_RELAY_MEM_BYTES" = $((64 * 1024 * 1024))
+expect_ok   "the memory of the relay in bytes is the one in MiB" test "$PLATFORM_RELAY_MEM" = "$((PLATFORM_RELAY_MEM_BYTES / 1048576))m"
+expect_ok   "the cap is the 14 connections of two apps and 2 more" test "$PLATFORM_CAP" -eq $((14 + 2))
+expect_ok   "the relay has a pid for every connection of every listener" test "$PLATFORM_RELAY_PIDS" -ge $(((PLATFORM_MAX_NODES + 1) * (PLATFORM_CAP + 1) + 14))
+expect_ok   "the sink has a pid for the cap, the next connection and itself" test "$PLATFORM_SINK_PIDS" -ge $((PLATFORM_CAP + 2))
+# shellcheck disable=SC2016 # the text is a pattern, not an expansion
+expect_ok   "the sink runs under its two limits" grep -F -q -- '--pids-limit "$PLATFORM_SINK_PIDS" --memory "$PLATFORM_SINK_MEM" --entrypoint socat' e2e/platform/check-client.sh
 expect_ok   "compose publishes nothing itself" sh -c '! grep -q "^    ports:" e2e/platform/compose.yml'
 # shellcheck disable=SC2086 # the list of files is split into words on purpose
 expect_ok   "no platform file names the shared capture tag" sh -c '! grep -n -F "pigeon-e2e-tcpdump" "$@"' sh $SHIPPED e2e/platform/compose.yml

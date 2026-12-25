@@ -173,6 +173,8 @@ fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
         (SdkError::CustodyLedgerMalformed, RETRYABLE),
         (SdkError::NodeAddressMalformed, RETRYABLE),
         (SdkError::NotKept(NotKept::NotAccepted), RETRYABLE),
+        (SdkError::NotKept(NotKept::NoInbox), RETRYABLE),
+        (SdkError::NotKept(NotKept::IdentityChanged), RETRYABLE),
         (SdkError::UnsentRefused(UnsentRefused::NotThere), RETRYABLE),
         (
             SdkError::UnsentRefused(UnsentRefused::OtherAccount),
@@ -446,7 +448,6 @@ fn the_linking_handler_refusals_are_classed_by_what_decides_them() {
         LinkingError::ReplyKeyIsTemporary,
         LinkingError::ReplyKeyKnown,
         LinkingError::ReplyGrantForUnknownNetwork,
-        LinkingError::AnotherDeviceAnswered,
     ] {
         assert_eq!(of_inbox_error(&InboxError::Linking(error)), PERMANENT);
     }

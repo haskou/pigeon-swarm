@@ -6,9 +6,8 @@
 //! reply decrypted on the pending session under a header claim other than the
 //! all-zero one) and `ReplyUnreadable` (it decrypted and then broke the strict
 //! reader); either way the linking is over: the blob can never open and is
-//! permanent. The other
-//! variants that the bytes of a reply decide (`ReplyKeyIsTemporary`,
-//! `ReplyKeyKnown`, `ReplyGrantForUnknownNetwork`, `AnotherDeviceAnswered`) are
+//! permanent. The other variants that the bytes of a reply decide
+//! (`ReplyKeyIsTemporary`, `ReplyKeyKnown`, `ReplyGrantForUnknownNetwork`) are
 //! permanent too. A store, transport, clock, permit or caller variant is local
 //! or unreachable from a blob, so it is retryable and the blob is kept.
 
@@ -23,8 +22,7 @@ pub(super) fn of_linking_error(error: &LinkingError) -> Refusal {
         | LinkingError::ReplyClaimNotTemporary
         | LinkingError::ReplyKeyIsTemporary
         | LinkingError::ReplyKeyKnown
-        | LinkingError::ReplyGrantForUnknownNetwork
-        | LinkingError::AnotherDeviceAnswered => Refusal::Permanent,
+        | LinkingError::ReplyGrantForUnknownNetwork => Refusal::Permanent,
         LinkingError::Crypto(CryptoCause(error)) => of_crypto_error(*error),
         LinkingError::NoNodeAddress
         | LinkingError::Code(_)

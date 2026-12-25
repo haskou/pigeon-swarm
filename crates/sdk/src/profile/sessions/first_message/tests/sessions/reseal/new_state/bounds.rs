@@ -10,6 +10,8 @@ use super::super::super::{
     refused_ticket::{LONGEST_WAIT, card_of_two_intro_nodes, no_ticket, texts as numbered},
     send_conflict::OtherHandle,
 };
+use pigeon_store::correspondents::trust::plant_row_for_a_test as plant_trust;
+
 use super::*;
 use crate::profile::duration_ms;
 
@@ -176,25 +178,26 @@ async fn a_commit_that_is_refused_ends_the_new_seals_of_the_pass() {
     let ids = seven_due(&mut chat).await;
     let row = alice.row_for(&bob).unwrap();
     // The trust record of Bob, verified, and the one with a change of his identity.
-    let trust = format!("trust.v1.{}", hex_of(bob.account_id().as_bytes()));
+    let account = bob.account_id();
+    let trust = format!("trust.v1.{}", hex_of(account.as_bytes()));
     let stored = |name: &str| alice.profile.database.get(name).unwrap().unwrap().to_vec();
     verifies(&alice, &bob);
     let verified = stored(&trust);
     marks_a_change_of(&alice.profile, &bob);
     let changed = stored(&trust);
-    let restore = |alice: &Party| alice.profile.database.put(&trust, &verified).unwrap();
+    let restore =
+        |alice: &Party| plant_trust(&alice.profile.database, &account, &verified).unwrap();
     restore(&alice);
     // Another handle stores the change between each seal and its commit, which refuses the commit,
     // and the user reconfirms Bob before a node is asked again.
     let other = std::rc::Rc::new(OtherHandle::of(&alice, &bob));
     let reconfirming = set_before_directory({
-        let (other, trust) = (std::rc::Rc::clone(&other), trust.clone());
+        let other = std::rc::Rc::clone(&other);
         let verified = verified.clone();
-        move || other.profile.database.put(&trust, &verified).unwrap()
+        move || plant_trust(&other.profile.database, &account, &verified).unwrap()
     });
-    let marking = test_hook::set({
-        let trust = trust.clone();
-        move || other.profile.database.put(&trust, &changed).unwrap()
+    let marking = test_hook::set(move || {
+        plant_trust(&other.profile.database, &account, &changed).unwrap();
     });
 
     for _ in 0..2 {

@@ -109,14 +109,14 @@ ck_ports_closed() {
 
 # ------------------------------------------------------------- cap and idle ----
 
-# ck_n6a_ok <probe stdout>: six connections held, a seventh that gets no byte for ten seconds and is
-# served within two seconds after one of the six closed.
+# ck_n6a_ok <probe stdout>: exactly PLATFORM_CAP connections held, a next one that gets no byte for ten seconds
+# and is served within two seconds after one of the held ones closed.
 ck_n6a_ok() {
-  printf '%s\n' "${1:-}" | awk '
-    NR == 1 { if ($0 != "N6A HELD 6") bad = 1; next }
-    NR == 2 { if ($0 != "N6A SEVENTH-WAIT 0") bad = 1; next }
+  printf '%s\n' "${1:-}" | awk -v cap="$PLATFORM_CAP" '
+    NR == 1 { if ($0 != ("N6A HELD " cap)) bad = 1; next }
+    NR == 2 { if ($0 != "N6A NEXT-WAIT 0") bad = 1; next }
     NR == 3 {
-      if (NF != 4 || $1 != "N6A" || $2 != "SEVENTH-SERVED" || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) bad = 1
+      if (NF != 4 || $1 != "N6A" || $2 != "NEXT-SERVED" || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) bad = 1
       else if ($3 + 0 < 1 || $4 + 0 > 200) bad = 1
       next
     }

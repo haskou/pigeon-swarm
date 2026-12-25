@@ -93,6 +93,21 @@ impl IndexKeys {
         name: false,
     };
 
+    /// The key of `kind` alone.
+    #[must_use]
+    pub const fn only(kind: IndexKind) -> Self {
+        match kind {
+            IndexKind::FullHandle => Self {
+                full_handle: true,
+                name: false,
+            },
+            IndexKind::Name => Self {
+                full_handle: false,
+                name: true,
+            },
+        }
+    }
+
     /// Whether no key is in the set.
     #[must_use]
     pub const fn is_empty(self) -> bool {
@@ -185,6 +200,13 @@ impl HandleStep {
             HandleKind::Withdrawal => same.not_wanting(self.keys),
         }
     }
+
+    /// Whether this step is an entry for a name other than the one `before` holds. With no name
+    /// before it, every entry is one.
+    #[must_use]
+    pub fn introduces_name(&self, before: Option<&HeldName>) -> bool {
+        self.kind == HandleKind::Entry && before.is_none_or(|held| *held.name() != self.name)
+    }
 }
 
 /// What [`plan`] decides.
@@ -210,6 +232,17 @@ pub enum PublicationRefusal {
     },
 }
 
+/// The Unix time in seconds from which a rename is allowed, given the
+/// `published_at` of the entry that introduced the current name; `None` when
+/// there is no such time, so that nothing limits the next name.
+#[must_use]
+pub const fn next_rename(current_name_published_at: Option<u64>) -> Option<u64> {
+    match current_name_published_at {
+        Some(published_at) => Some(published_at.saturating_add(RENAME_INTERVAL_SECONDS)),
+        None => None,
+    }
+}
+
 /// Whether a rename is allowed `now`, given the `published_at` of the entry
 /// that introduced the current name: a first name is never limited, and a clock
 /// that stands before that time counts as too early (spec 3.6.5, "Rename
@@ -221,10 +254,9 @@ pub const fn rename_allowed(
     current_name_published_at: Option<u64>,
     now: u64,
 ) -> Result<(), PublicationRefusal> {
-    let Some(published_at) = current_name_published_at else {
+    let Some(available_at) = next_rename(current_name_published_at) else {
         return Ok(());
     };
-    let available_at = published_at.saturating_add(RENAME_INTERVAL_SECONDS);
     if now >= available_at {
         Ok(())
     } else {

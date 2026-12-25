@@ -32,7 +32,11 @@ use super::ExistingDevice;
 /// [`ProfileInbox::open_or_link`](crate::profile::ProfileInbox::open_or_link)
 /// from the same task: they take the lock themselves.
 #[derive(Clone)]
-pub struct OwnLinking(Arc<Mutex<ExistingDevice>>);
+pub struct OwnLinking {
+    state: Arc<Mutex<ExistingDevice>>,
+    /// The clock of the state, readable while another task holds the lock.
+    monotonic: Arc<dyn MonotonicClock>,
+}
 
 /// The exclusive use of the linking state, until dropped. It derefs to
 /// [`ExistingDevice`].
@@ -57,18 +61,27 @@ impl OwnLinking {
     /// A handle on `device`, for the unit tests that build a scene around a
     /// device with manual clocks.
     pub(crate) fn of_device(device: ExistingDevice) -> Self {
-        Self(Arc::new(Mutex::new(device)))
+        Self {
+            monotonic: device.monotonic_clock(),
+            state: Arc::new(Mutex::new(device)),
+        }
     }
 
     /// Takes the state for the duration of the guard. Waits while another task
     /// uses it.
     pub async fn lock(&self) -> LinkingGuard<'_> {
-        self.0.lock().await
+        self.state.lock().await
+    }
+
+    /// The suspend-counting clock the state times its waits on
+    /// ([`ExistingDevice`]'s own), without a wait for the lock.
+    pub(crate) fn monotonic_clock(&self) -> Arc<dyn MonotonicClock> {
+        Arc::clone(&self.monotonic)
     }
 
     /// Whether `other` is a handle on the same state as this one.
     #[must_use]
     pub fn is_the_same_state_as(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.state, &other.state)
     }
 }

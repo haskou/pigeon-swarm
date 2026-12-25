@@ -100,9 +100,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Receivers<'profile, C> {
     /// [`HandleError::ReceiverExists`] for a network with a live receiver;
     /// [`HandleError::ReceiverLimit`] at `MAX_NETWORKS` live receivers or with no id left.
     pub(super) fn admit(&mut self, network: &NetworkId) -> Result<ReceiverId, HandleError> {
-        let network_has_one = self.live.values().any(|live| live.network == *network);
-        ensure_room(network_has_one, self.live.len())?;
+        ensure_room(self.reads(network), self.live.len())?;
         self.ids.mint().ok_or(HandleError::ReceiverLimit)
+    }
+
+    /// Whether a live receiver reads the mailbox of `network`.
+    pub(super) fn reads(&self, network: &NetworkId) -> bool {
+        self.live.values().any(|live| live.network == *network)
     }
 
     /// Keeps `receiver` of `network` under the id `admit` reserved.

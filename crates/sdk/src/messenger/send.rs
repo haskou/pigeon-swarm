@@ -70,12 +70,16 @@ use pigeon_core::{
     history::row_id::RowId,
     outbox::{MessageId as CoreMessageId, state::Admission},
 };
-use pigeon_crypto::{account::AccountId, device::DeviceId};
+use pigeon_crypto::{
+    account::{ACCOUNT_ID_LEN, AccountId},
+    device::DeviceId,
+};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{OutboxError, StoreError},
     outbox::StateBaseKey,
 };
+use zeroize::Zeroizing;
 
 use self::accepted::Delivered;
 pub use self::accepted::{AcceptReport, ReplyNotMade};
@@ -83,7 +87,7 @@ pub use self::copies::{
     DeliveryState, DroppedReason, FailedReason, HistoryRowId, MessageId, OutboxCap, QueuedCopyRef,
 };
 pub use self::fanout::FanoutReport;
-pub use self::report::{Delivery, DeviceUnreachable, ResendReport, SendReport};
+pub use self::report::{Delivery, DeviceUnreachable, KeptText, ResendReport, SendReport};
 pub use self::rows::{CopyOfRow, DeviceDelivery, RowDelivery, ToSendKinds};
 use super::{Messenger, Receiver};
 use crate::identifiers::AccountId as SdkAccountId;
@@ -162,6 +166,20 @@ struct Outgoing<'a> {
     text: &'a [u8],
     /// The unsent text it was read from, which the write of its history row ends.
     unsent: Option<RowId>,
+}
+
+/// An unsent text read for the call that ends it. No `Debug`: it holds message plaintext.
+pub(crate) struct ReadUnsent {
+    row: RowId,
+    network: SdkNetworkId,
+    text: Zeroizing<Vec<u8>>,
+}
+
+impl ReadUnsent {
+    /// The network the text was stored for.
+    pub(crate) const fn network(&self) -> &SdkNetworkId {
+        &self.network
+    }
 }
 
 /// One device of the recipient and what is sent to it.
@@ -293,19 +311,35 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         row: HistoryRowId,
     ) -> Result<SendReport, SdkError> {
         let target = target.messaging_target();
-        let unsent = self
-            .profile
-            .unsent_to_send(target.card().account_bytes(), &row.to_core())?;
-        let network = NetworkId::new(unsent.network().to_vec())
-            .map_err(|_| StoreError::from(OutboxError::RecordMalformed))?;
-        let text = unsent.into_text();
+        let unsent = self.read_unsent(target.card().account_bytes(), row)?;
         let outgoing = Outgoing {
-            text: text.as_slice(),
-            unsent: Some(row.to_core()),
+            text: unsent.text.as_slice(),
+            unsent: Some(unsent.row),
         };
-        self.deliver(inbox, &target, &network, Some(outgoing))
+        self.deliver(inbox, &target, unsent.network.as_proto(), Some(outgoing))
             .await?
             .into_send()
+    }
+
+    /// The unsent text `row` of the account whose bytes are `claim`.
+    ///
+    /// # Errors
+    /// [`SdkError::UnsentRefused`] when there is none and for one of another account;
+    /// [`SdkError::Store`] for one that does not read back.
+    pub(crate) fn read_unsent(
+        &self,
+        claim: &[u8; ACCOUNT_ID_LEN],
+        row: HistoryRowId,
+    ) -> Result<ReadUnsent, SdkError> {
+        let row = row.to_core();
+        let unsent = self.profile.unsent_to_send(claim, &row)?;
+        let network = NetworkId::new(unsent.network().to_vec())
+            .map_err(|_| StoreError::from(OutboxError::RecordMalformed))?;
+        Ok(ReadUnsent {
+            row,
+            network: SdkNetworkId::from_proto(network),
+            text: unsent.into_text(),
+        })
     }
 
     /// The user accepted the message request of the account `target` names (ADR

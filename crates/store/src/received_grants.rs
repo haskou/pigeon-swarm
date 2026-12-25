@@ -36,9 +36,10 @@ use pigeon_proto::identity_records::NetworkId;
 
 pub use self::address::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 pub use self::loaded::ReceivedGrant;
+pub(crate) use self::records::GRANT_PREFIX;
 use self::records::{
-    GRANT_PREFIX, GrantRecord, account_prefix, account_range, grant_name, name_parts,
-    sender_and_network_text, sender_range,
+    GrantRecord, account_prefix, account_range, grant_name, name_parts, sender_and_network_text,
+    sender_range,
 };
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{MailboxError, StoreError};
@@ -386,6 +387,42 @@ pub fn delete_account_in(
 ) -> Result<usize, StoreError> {
     let (first, end) = account_range(account_id);
     transaction.delete_name_range(&first, &end)
+}
+
+/// Stores `value` under the grant name `name`, which need not be canonical, with no check, for a
+/// test of a row that this module does not write: the generic writers refuse the name. It exists
+/// under the `test-support` feature, which only a dev-dependency turns on.
+///
+/// # Errors
+///
+/// [`MailboxError::ReceivedGrantMalformed`] for a name outside the prefix of the grants,
+/// [`StoreError::BackendFault`].
+#[cfg(any(test, feature = "test-support"))]
+#[inline(never)]
+pub fn plant_row_for_a_test(
+    database: &Database,
+    name: &str,
+    value: &[u8],
+) -> Result<(), StoreError> {
+    if !name.starts_with(GRANT_PREFIX) {
+        return Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed));
+    }
+    RawRecords::put(database, name, value)
+}
+
+/// Removes the row under the grant name `name` with no check, as [`plant_row_for_a_test`] writes
+/// one; `true` when a row was there.
+///
+/// # Errors
+///
+/// As [`plant_row_for_a_test`].
+#[cfg(any(test, feature = "test-support"))]
+#[inline(never)]
+pub fn remove_row_for_a_test(database: &Database, name: &str) -> Result<bool, StoreError> {
+    if !name.starts_with(GRANT_PREFIX) {
+        return Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed));
+    }
+    RawRecords::delete(database, name)
 }
 
 #[cfg(test)]

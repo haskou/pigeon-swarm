@@ -256,11 +256,12 @@ decoder refuses any other shape.
   old name away for nothing. A refusal the client cannot read beforehand (the share of the network, the account bound, a second
   publisher that fills the key first) still ends the rename as described next; the rename clock has then started if the
   full-handle entry is held, so the user keeps the new name in state 2 and asks for state 3 when the name key has room.
-  A new entry that a key refuses ends the rename as `RenameIncomplete`, which names the keys that hold the entry and the
-  answer for each other key; the account then has no published name or only the full-handle one, and the user chooses
-  another name or the old one again, each a new publication. The kept entry of a rename ends it the same way when a later
-  call resumes it and a key refuses it. A refused entry does not start the 24-hour clock (the time of
-  the earlier name is put back when no key holds the entry); an entry whose answer was lost does.
+  A new entry that a key refuses ends the rename as `RenameIncomplete`, which names the keys under which a node may hold
+  the entry and the answer for each refused key. With no such key the account has no published name and the user can
+  choose any name at once; with one, the 24 hours have started. The sdk never publishes the earlier name again by itself.
+  The kept entry of a rename ends it the same way when a later call resumes it and a key refuses it. An entry that
+  introduces a name and is refused under every key leaves no time, so the next entry of a name starts the 24 hours; an
+  entry whose answer was lost starts them.
 - **A removed device.** A device that was removed from the account stops at once from the moment it has stored the device
   list that removes it, also in the middle of a step: at most the one record already on its way still arrives. Until then
   it does not know of the removal and goes on: it still signs, publishes, renews and withdraws. That lasts until the list
@@ -275,8 +276,8 @@ decoder refuses any other shape.
   choice of the person and the keys a node may hold (one byte, eight values),
   the `published_at` that introduced it, the highest version signed in the network with the `published_at` of the last record a node held,
   the oldest `published_at` among the entries a node holds (`entries_from`), and the pending step (one signed record for each key it has not
-  reached, marked when it is a renewal). A record is signed with the latest of the clock, that `published_at` and the
-  one of a kept step that it replaces, so a
+  reached, with its role: plain, renewal, first name or rename). A record is signed with the latest of the clock, that
+  `published_at` and the one of a kept step that it replaces, so a
   clock that went back never makes a record expire before the one it follows (a node answers `Stale` to a lower time
   under the same key). The time of a record joins that floor only when a node answers `Stored` or `AlreadyHeld` for it:
   a record that every node refused, such as one signed by a clock years ahead and refused at the time step, supersedes

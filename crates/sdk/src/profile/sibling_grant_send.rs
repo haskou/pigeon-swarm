@@ -33,7 +33,7 @@ use super::{
 use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
-    error::{IntroSendError, SdkError, is_refusal},
+    error::{IntroSendError, SdkError, is_silence},
     port::{DirectoryConnector, IntroNode as _, NodeConnector},
 };
 
@@ -215,7 +215,7 @@ impl Profile {
                     .await
             }
             Err(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
-            Err(SdkError::Transport(error)) if !is_refusal(&error) => Ok(SiblingAnswer::Silent),
+            Err(SdkError::Transport(error)) if is_silence(&error) => Ok(SiblingAnswer::Silent),
             // No session at the floor, or a bundle that does not verify for
             // the listed key and the own account.
             Err(_) => Ok(SiblingAnswer::Refused),
@@ -244,7 +244,7 @@ impl Profile {
             };
             match sent {
                 Ok(()) => return Ok(SiblingAnswer::Stored),
-                Err(IntroSendError::Transport(error)) if !is_refusal(&error) => {
+                Err(IntroSendError::Transport(error)) if is_silence(&error) => {
                     answer = SiblingAnswer::Silent;
                 }
                 Err(_) => {}

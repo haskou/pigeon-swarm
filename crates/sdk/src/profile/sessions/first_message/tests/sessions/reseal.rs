@@ -29,6 +29,7 @@ use pigeon_store::{
     error::StoreError,
     history::Direction,
     outbox::{QueuedCopy, Route, SealedBlob, enqueue_in, finish_in},
+    received_grants::{plant_row_for_a_test, remove_row_for_a_test},
 };
 
 use super::{
@@ -503,8 +504,9 @@ async fn a_store_fault_of_the_gate_read_is_the_error_of_the_resend_and_not_a_clo
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
     run.pass(WAIT);
-    let trust = format!("trust.v1.{}", hex_of(bob.account_id().as_bytes()));
-    alice.profile.database.put(&trust, b"junk").unwrap();
+    alice
+        .profile
+        .damage_trust_record_for_tests(&bob.account_id());
 
     let refused = run
         .messenger
@@ -752,7 +754,7 @@ async fn a_name_in_the_grants_of_the_account_that_is_no_grant_keeps_the_copy_awa
         "grant.v1.{}.not-a-grant",
         hex_of(bob.account_id().as_bytes())
     );
-    alice.profile.database.put(&junk, b"junk").unwrap();
+    plant_row_for_a_test(&alice.profile.database, &junk, b"junk").unwrap();
 
     let undecided = run.resend().await;
 
@@ -763,7 +765,7 @@ async fn a_name_in_the_grants_of_the_account_that_is_no_grant_keeps_the_copy_awa
         AWAITING_RESEALED,
         "an error is never read as no grant: the copy stays and the next run reads again"
     );
-    alice.profile.database.delete(&junk).unwrap();
+    assert!(remove_row_for_a_test(&alice.profile.database, &junk).unwrap());
     let decided = run.resend().await;
     assert_eq!((decided.undecided(), decided.failed()), (0, 1));
     assert_eq!(run.core(), Some(failed(FailureReason::Unanswered)));
@@ -789,7 +791,7 @@ async fn a_grants_read_that_keeps_failing_ends_a_copy_past_the_lifetime_of_its_t
         "grant.v1.{}.not-a-grant",
         hex_of(bob.account_id().as_bytes())
     );
-    alice.profile.database.put(&junk, b"junk").unwrap();
+    plant_row_for_a_test(&alice.profile.database, &junk, b"junk").unwrap();
     // The age limit of the text plus the wait of the new seal is ten days at the defaults.
     run.pass(Duration::from_hours(24 * 8));
 

@@ -182,6 +182,35 @@ fn a_finish_stamps_only_the_ids_at_stamp_0() {
 }
 
 #[test]
+fn only_a_stamp_later_than_now_is_brought_back_to_it() {
+    let list = list_of(&[
+        (2, FINISHED_AT + 1),
+        (4, 0),
+        (7, FINISHED_AT),
+        (9, FINISHED_AT - 1),
+        (10, u64::MAX),
+    ]);
+
+    let brought_back = list_of(&[
+        (2, FINISHED_AT),
+        (4, 0),
+        (7, FINISHED_AT),
+        (9, FINISHED_AT - 1),
+        (10, FINISHED_AT),
+    ]);
+    assert_eq!(list.with_no_stamp_after(FINISHED_AT), brought_back);
+    assert_eq!(brought_back.with_no_stamp_after(FINISHED_AT), brought_back);
+}
+
+#[test]
+fn a_key_that_waits_for_its_publication_is_never_later_than_a_clock() {
+    let waiting = list_of(&[(4, 0), (10, 0)]);
+    for now in [1, FINISHED_AT, u64::MAX] {
+        assert_eq!(waiting.with_no_stamp_after(now), waiting, "{now}");
+    }
+}
+
+#[test]
 fn every_write_keeps_only_the_ids_the_set_holds() {
     let list = list_of(&[(4, 17), (10, 0)]);
 

@@ -167,7 +167,9 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::ProfileNotAContact
         | SdkError::UnknownContact
         // The unsent texts: calls of the user, which no blob byte reaches.
-        | SdkError::NotKept(NotKept::NotAccepted)
+        | SdkError::NotKept(
+            NotKept::NotAccepted | NotKept::NoInbox | NotKept::IdentityChanged,
+        )
         | SdkError::UnsentRefused(
             UnsentRefused::NotThere | UnsentRefused::OtherAccount | UnsentRefused::AlreadyStored,
         ) => Refusal::Retryable,

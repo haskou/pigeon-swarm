@@ -7,7 +7,7 @@ use pigeon_crypto::write_grant::{GrantNode, ReceivedWriteGrant, WriteGrant};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
-    received_grants::{GrantOutcome, SenderDeviceAddress},
+    received_grants::{GrantOutcome, SenderDeviceAddress, plant_row_for_a_test},
 };
 
 use crate::{
@@ -207,7 +207,7 @@ fn a_stored_grant_whose_node_was_changed_on_disk_is_refused_on_load() {
     let node_len = node_for_tests(1).as_bytes().len();
     let at = record.len() - node_len;
     record[at..].fill(0x04);
-    profile.database.put(&name, &record).unwrap();
+    plant_row_for_a_test(&profile.database, &name, &record).unwrap();
 
     let loaded = profile
         .vault

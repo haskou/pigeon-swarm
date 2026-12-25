@@ -13,8 +13,12 @@
 //! inside each operation: a profile cannot be opened, and so no key can sign,
 //! with a wrong password, whatever the gate says. In the no-password mode the
 //! platform unlocks the profile key and presence is the only check there is.
+//!
+//! An exit that deletes a profile with data asks for one thing more, what the user confirmed:
+//! [`require_confirmed`].
 
 use super::error::RecoveryError;
+use crate::profile::{Profile, RemovalPreview};
 
 /// What the check in front of a signature of a `DeviceList` answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,4 +48,25 @@ impl GateResult {
             Self::Refused => Err(RecoveryError::GateRefused),
         }
     }
+}
+
+/// Lets a deletion go on only for a `preview` of `profile` that shows no less data than the
+/// profile holds now. The counts of now are read here, so no caller can hand over old ones.
+///
+/// # Errors
+/// In this order: [`RecoveryError::Sdk`] when the profile cannot be counted;
+/// [`RecoveryError::PreviewForAnotherProfile`] for another account, device key or device id;
+/// [`RecoveryError::PreviewOlderThanTheData`] when a family of data grew.
+pub(super) fn require_confirmed(
+    preview: &RemovalPreview,
+    profile: &Profile,
+) -> Result<(), RecoveryError> {
+    let now = profile.removal_preview()?;
+    if !preview.binds_to(&now) {
+        return Err(RecoveryError::PreviewForAnotherProfile);
+    }
+    if !preview.covers(&now) {
+        return Err(RecoveryError::PreviewOlderThanTheData);
+    }
+    Ok(())
 }

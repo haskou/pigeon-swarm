@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The copies awaiting their acknowledgement under one device address, read for the pass that
-//! seals a copy again or ends it.
+//! seals a copy again or ends it, and made due early by a new session state ([`make_due_in`]).
 //!
 //! [`awaiting_of_address`] returns the records that are due and checks the key of those only: the
 //! check is a curve operation, and an address may hold thousands of records that are not due. A row
@@ -11,9 +11,11 @@
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::session::record::SessionRecordAddress;
 
-use super::awaiting::AwaitingRecord;
+use super::awaiting::{AwaitingRecord, due_at_the_latest};
 use super::names::{NameRange, canonical_awaiting, canonical_awaiting_record};
-use crate::database::{Database, RawRecords};
+use super::queue::delete_names;
+use super::state_key::StateBaseKey;
+use crate::database::{Database, RawRecords, Transaction};
 use crate::error::StoreError;
 
 /// The due awaiting records of exactly `address`, in name order, and how many rows that are not
@@ -79,17 +81,32 @@ pub fn holds_due_awaiting(
     }))
 }
 
-/// Deletes `names` in one transaction of their own; nothing to do for none.
-fn delete_names(database: &Database, names: &[String]) -> Result<(), StoreError> {
-    if names.is_empty() {
-        return Ok(());
-    }
-    database.transaction(|transaction| {
-        for name in names {
-            RawRecords::delete(transaction, name)?;
+/// Makes the copies of exactly `address` that await their acknowledgement in their first round due
+/// at `now` (unix seconds), in the caller's transaction: all of them, or those sealed on the state
+/// `sealed_on`. A copy that is due by then already keeps its due time, and the time a node took a
+/// copy never changes. The caller runs it in the transaction that stores a new session state of
+/// that address, for the two events that let it (ADR 0021 section 2.6.2, "Re-seal").
+///
+/// It checks no key and deletes nothing: a row that is not canonical stays for the reads above.
+///
+/// # Errors
+/// [`StoreError::BackendFault`] and the authentication errors of the store.
+pub fn make_due_in(
+    transaction: &Transaction<'_>,
+    address: &SessionRecordAddress,
+    sealed_on: Option<&StateBaseKey>,
+    now: u64,
+) -> Result<(), StoreError> {
+    let range = NameRange::awaiting_address(address);
+    for (name, value) in RawRecords::read_name_range(transaction, &range.first, &range.end)? {
+        if canonical_awaiting(&name, &value).is_none() {
+            continue;
         }
-        Ok(())
-    })
+        if let Some(due) = due_at_the_latest(&value, sealed_on, now) {
+            RawRecords::put(transaction, &name, &due)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -13,29 +13,15 @@ use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::database::Database;
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
-    QueuedCopy, Route, SealedBlob, acknowledge_in, awaiting_record, check_room, delivery_state,
-    finish_in, prune_terminal_in, state_of_copy,
+    SealedBlob, acknowledge_in, awaiting_record, check_room, delivery_state, finish_in,
+    prune_terminal_in, state_of_copy,
 };
 
 use super::support::{
-    NOW, SEED_A, SEED_B, SEED_C, address, copy, enqueue, finished_rows, id, key, queued_rows,
-    settings,
+    NOW, SEED_A, SEED_B, SEED_C, address, copy, enqueue, finished_rows, id, key, message_copy,
+    queued_rows, settings,
 };
 use crate::shared::Profile;
-
-/// A first message copy of `id`, queued at `at`, whose history row is `index`.
-fn message(id: pigeon_core::outbox::MessageId, at: u64, index: u64) -> QueuedCopy {
-    QueuedCopy::new(
-        id,
-        at,
-        Route::Mailbox { network: vec![1] },
-        Attempt::First {
-            history_index: index,
-        },
-        SealedBlob::for_tests(&[1, 2, 3]),
-    )
-    .unwrap()
-}
 
 fn awaiting_rows(database: &Database) -> usize {
     database.names_with_prefix("outbox.s.v1.").unwrap().len()
@@ -69,7 +55,7 @@ fn sent_message(
     device: &SessionRecordAddress,
     copy_id: pigeon_core::outbox::MessageId,
 ) {
-    enqueue(database, settings, device, &message(copy_id, NOW, 7)).unwrap();
+    enqueue(database, settings, device, &message_copy(copy_id, NOW, 7)).unwrap();
     accept(database, settings, device, &copy_id, NOW + 5);
 }
 
@@ -90,7 +76,13 @@ fn a_taken_message_copy_awaits_in_its_record_and_a_taken_control_copy_is_sent() 
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
     let all = settings(|_| {});
-    enqueue(&profile.database, &all, &device, &message(id(1, 0), NOW, 7)).unwrap();
+    enqueue(
+        &profile.database,
+        &all,
+        &device,
+        &message_copy(id(1, 0), NOW, 7),
+    )
+    .unwrap();
     enqueue(&profile.database, &all, &device, &copy(id(1, 1), NOW)).unwrap();
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
@@ -199,10 +191,22 @@ fn an_acknowledgement_of_a_queued_or_finished_copy_changes_nothing() {
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
     let all = settings(|_| {});
-    enqueue(&profile.database, &all, &device, &message(id(1, 0), NOW, 7)).unwrap();
+    enqueue(
+        &profile.database,
+        &all,
+        &device,
+        &message_copy(id(1, 0), NOW, 7),
+    )
+    .unwrap();
     enqueue(&profile.database, &all, &device, &copy(id(1, 1), NOW)).unwrap();
     accept(&profile.database, &all, &device, &id(1, 1), NOW + 5);
-    enqueue(&profile.database, &all, &device, &message(id(1, 2), NOW, 8)).unwrap();
+    enqueue(
+        &profile.database,
+        &all,
+        &device,
+        &message_copy(id(1, 2), NOW, 8),
+    )
+    .unwrap();
     profile
         .database
         .transaction(|transaction| {
@@ -234,7 +238,13 @@ fn a_move_that_ends_nothing_changes_no_row_even_when_the_caller_commits() {
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
     let all = settings(|_| {});
-    enqueue(&profile.database, &all, &device, &message(id(1, 0), NOW, 7)).unwrap();
+    enqueue(
+        &profile.database,
+        &all,
+        &device,
+        &message_copy(id(1, 0), NOW, 7),
+    )
+    .unwrap();
 
     // A retry keeps the copy queued, so it is no ending; the caller goes on
     // and commits its transaction.
@@ -279,7 +289,7 @@ fn fill_awaiting(database: &Database, seed: &[u8], count: u8) -> DeviceAuthPubli
     for number in 0..count {
         let device = address(seed, number / 2 + 1, shared_key);
         let copy_id = id(seed[0], number);
-        enqueue(database, &small(), &device, &message(copy_id, NOW, 1)).unwrap();
+        enqueue(database, &small(), &device, &message_copy(copy_id, NOW, 1)).unwrap();
         accept(database, &small(), &device, &copy_id, NOW + 1);
     }
     shared_key
@@ -304,7 +314,7 @@ fn the_awaiting_caps_refuse_a_message_copy_before_its_seal_and_never_a_control_c
             &profile.database,
             &small(),
             &next,
-            &message(id(2, 0), NOW, 1)
+            &message_copy(id(2, 0), NOW, 1)
         ),
         full(CapKind::AwaitingAccount)
     );
@@ -323,7 +333,7 @@ fn the_awaiting_caps_refuse_a_message_copy_before_its_seal_and_never_a_control_c
             &profile.database,
             &small(),
             &third,
-            &message(id(3, 0), NOW, 1)
+            &message_copy(id(3, 0), NOW, 1)
         ),
         full(CapKind::AwaitingTotal)
     );
@@ -347,7 +357,7 @@ fn the_awaiting_records_of_an_account_reach_at_most_its_awaiting_cap_minus_one_p
             &profile.database,
             &small(),
             &device,
-            &message(id(5, number), NOW, 1),
+            &message_copy(id(5, number), NOW, 1),
         )
         .unwrap();
     }

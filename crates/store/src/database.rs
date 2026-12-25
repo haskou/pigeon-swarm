@@ -182,8 +182,9 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when only the module of its table writes `name`: the
+    /// names are in `NAMESPACES` of `database/reserved.rs` (nothing is written),
+    /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row it replaces does not match its tag (nothing is written).
     pub fn put(&self, name: &str, value: &[u8]) -> Result<(), StoreError> {
@@ -203,8 +204,9 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when only the module of its table writes `name`: the
+    /// names are in `NAMESPACES` of `database/reserved.rs` (nothing is written),
+    /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the row already there does not match its tag.
     pub fn put_if_absent(&self, name: &str, value: &[u8]) -> Result<bool, StoreError> {
@@ -223,8 +225,9 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the sessions table, the chat history or the outbox (nothing is written), [`StoreError::BackendFault`],
+    /// [`StoreError::ReservedRecordName`] when only the module of its table writes `name`: the
+    /// names are in `NAMESPACES` of `database/reserved.rs` (nothing is written),
+    /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`], [`StoreError::RecordAuthentication`]
     /// when the stored row does not match its tag (nothing is written).
     pub fn replace_if(
@@ -265,9 +268,8 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`StoreError::ReservedRecordName`] when `name` is in the namespace of
-    /// the chat history (its rows go only together, with the conversation) or
-    /// of the outbox (its rows end only by the table of the outbox),
+    /// [`StoreError::ReservedRecordName`] when only the module of its table removes `name`: the
+    /// names are in `NAMESPACES` of `database/reserved.rs` (nothing is removed),
     /// [`StoreError::BackendFault`],
     /// [`StoreError::ContainerAuthentication`],
     /// [`StoreError::RecordAuthentication`] when the row does not match its

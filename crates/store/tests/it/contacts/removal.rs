@@ -2,8 +2,9 @@
 //! The delete of a contact: one transaction removes every record of the account and writes its
 //! tombstone, leaves every other account whole, and rolls back to the state before it when any
 //! step fails (ADR 0011 section 2.6.7, "The tombstone"). Real `SQLCipher` files; each family is
-//! planted through the module that writes it, except the grant, the notices and the trust record,
-//! which are planted by their documented names because the delete removes them without reading.
+//! planted through the module that writes it, except the grant, which is planted by its documented
+//! name. The bytes of the grant, the notices and the trust record are no real ones, because the
+//! delete removes the rows without reading them.
 
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
@@ -23,7 +24,9 @@ use pigeon_store::outbox::{
     NewUnsentText, QueuedCopy, Route, SealedBlob, delivery_state, drop_for_deleted_contact_in,
     enqueue_in, finish_in, store_unsent_in,
 };
-use pigeon_store::{correspondents, grant_fanout, heard_from, history, public_profiles};
+use pigeon_store::{
+    contact_device_notices, correspondents, grant_fanout, heard_from, history, public_profiles,
+};
 
 use super::support::{
     ALICE_SEED, BOB_SEED, Profile, account_of, contact, record_name, revoked_key, signed,
@@ -130,17 +133,13 @@ fn plant(profile: &Profile, seed: &[u8], tag: u8) -> Planted {
         queued.push((address.clone(), control));
         awaiting.push((address, text));
     }
-    database
-        .put(&format!("contact.device_notices.v1.{digits}"), b"notices")
-        .unwrap();
+    contact_device_notices::plant_row_for_a_test(database, &account, b"notices").unwrap();
     public_profiles::replace_contact(database, &account, None, &signed(1, b"profile")).unwrap();
     correspondents::add_for_a_test(database, &account).unwrap();
     heard_from::plant_row_for_a_test(database, &account, &[1]).unwrap();
-    database
-        .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
-        .unwrap();
+    correspondents::trust::plant_row_for_a_test(database, &account, &[1, 1, 0, 0]).unwrap();
     let grant = format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32));
-    database.put(&grant, b"grant").unwrap();
+    pigeon_store::received_grants::plant_row_for_a_test(database, &grant, b"grant").unwrap();
     pigeon_store::kept_nodes::plant_row_for_a_test(database, &account, b"nodes").unwrap();
     database
         .transaction(|transaction| grant_fanout::add_pending_in(transaction, account.as_bytes()))

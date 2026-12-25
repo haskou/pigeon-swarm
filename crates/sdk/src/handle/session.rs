@@ -263,6 +263,11 @@ where
                 row,
                 reply,
             } => apart(|| self.send_unsent(mode, receiver, target, row, reply)).await,
+            Command::KeepText {
+                account,
+                row,
+                reply,
+            } => self.keep_text(account, row, reply),
             Command::Accept {
                 receiver,
                 target,
@@ -329,6 +334,7 @@ where
                 self.last_mailbox_error(receiver, reply);
             }
             Command::LastIntroError { receiver, reply } => self.last_intro_error(receiver, reply),
+            Command::InboxReads { receiver, reply } => self.inbox_reads(receiver, reply),
             Command::CloseReceiver { receiver, reply } => self.close_receiver(receiver, reply),
             Command::HistoryPage {
                 account,

@@ -24,6 +24,7 @@ use pigeon_store::{own_mailboxes::OwnMailbox, received_grants::ReceivedGrant};
 
 use self::cursor::{Digest, SourceCursor};
 use self::notice::Notices;
+use self::reads::Reads;
 use super::pacing::{GrantGiver, GrantedMailbox, OutboxPacing};
 use crate::{
     closing::Closing,
@@ -47,12 +48,14 @@ mod look;
 mod notice;
 mod open;
 mod prekeys;
+mod reads;
 mod refusal;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use self::handler::{Opens, ProfileOpens};
 pub(crate) use self::handout::Handout;
+pub use self::reads::{InboxReads, SourceRead};
 
 /// The shortest wait between two reads of the own mailbox that
 /// [`Receiver::receive`] accepts: 500 ms.
@@ -130,10 +133,11 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// of losing it: a message that arrived during a send
     /// ([`Receiver::take_grants_from_mailbox`]) waits here the same way.
     opened_early: VecDeque<Opened>,
-    /// The error of the last read of each source, `None` when that read worked:
-    /// a source that fails does not hide the other one, and the failure stays
-    /// visible here ([`Receiver::last_mailbox_error`]).
-    last_errors: LastErrors,
+    /// What the reads of each source ended with (`reads`): a source that fails
+    /// or gives no answer does not hide the other one, and that stays visible
+    /// here ([`Receiver::inbox_reads`], [`Receiver::last_mailbox_error`]). Boxed: the futures of
+    /// the callers hold a receiver by value, and the two states would grow each of them.
+    reads: Box<Reads>,
     /// The error of the last fetch of a contact's list that a message waits for (`hold`): `None`
     /// when it was cut before an answer.
     list_error: Option<TransportError>,
@@ -186,13 +190,6 @@ struct Opened {
     outcome: InboxOutcome,
     source: BlobSource,
     digest: Digest,
-}
-
-/// What the last read of each source ended with.
-#[derive(Default)]
-struct LastErrors {
-    mailbox: Option<TransportError>,
-    intro: Option<TransportError>,
 }
 
 /// What a read round takes out of the blobs it reads (the one seam between
@@ -327,6 +324,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             class_u_node,
             closing,
         } = parts;
+        let reads = Box::new(Reads::new(linking.monotonic_clock()));
         Self {
             mailbox_node,
             intro_node,
@@ -343,7 +341,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             mailbox_cursor: SourceCursor::default(),
             intro_cursor: SourceCursor::default(),
             opened_early: VecDeque::new(),
-            last_errors: LastErrors::default(),
+            reads,
             list_error: None,
             prekeys_kept_at: None,
             owed_settled: false,
@@ -526,13 +524,13 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         }
         self.profile.start_receive_round();
         let mailbox = self.poll_source(BlobSource::Mailbox, take).await;
-        let mailbox = self.settle(BlobSource::Mailbox, mailbox)?;
+        let mailbox = Self::settle(BlobSource::Mailbox, mailbox)?;
         let mailbox = match mailbox {
             Read::Blob(outcome) => return Ok(Some(outcome)),
             other => other,
         };
         let intro = self.poll_source(BlobSource::IntroQueue, take).await;
-        let intro = self.settle(BlobSource::IntroQueue, intro)?;
+        let intro = Self::settle(BlobSource::IntroQueue, intro)?;
         if let Read::Blob(outcome) = intro {
             return Ok(Some(outcome));
         }
@@ -578,43 +576,55 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         }
     }
 
-    /// The error of the last read of the own mailbox, `None` when it worked.
+    /// The error of the last read of the own mailbox that ended, a read for a send included; `None`
+    /// when it worked or when the node gives no answer ([`Receiver::inbox_reads`]).
     #[must_use]
     pub const fn last_mailbox_error(&self) -> Option<&TransportError> {
-        self.last_errors.mailbox.as_ref()
+        self.reads.error(BlobSource::Mailbox)
     }
 
-    /// The error of the last read of the own intro queue, `None` when it
-    /// worked. A node that is not the custodian of the queue answers `DENIED`.
+    /// The error of the last read of the own intro queue that ended; `None` when
+    /// it worked or when the node gives no answer ([`Receiver::inbox_reads`]). A
+    /// node that is not the custodian of the queue answers `DENIED`.
     #[must_use]
     pub const fn last_intro_error(&self) -> Option<&TransportError> {
-        self.last_errors.intro.as_ref()
+        self.reads.error(BlobSource::IntroQueue)
     }
 
-    /// Keeps the transport error of one source read in its slot (and logs it
-    /// typed, no bytes), clears the slot when the read worked, and lets every
-    /// other error end the poll.
-    fn settle(
-        &mut self,
-        source: BlobSource,
-        read: Result<Read, SdkError>,
-    ) -> Result<Read, SdkError> {
-        let slot = match source {
-            BlobSource::Mailbox => &mut self.last_errors.mailbox,
-            BlobSource::IntroQueue => &mut self.last_errors.intro,
-        };
-        match read {
-            Ok(read) => {
-                *slot = None;
-                Ok(read)
-            }
-            Err(SdkError::Transport(error)) => {
+    /// What the reads of the own mailbox and of the own intro queue ended with, up to now.
+    ///
+    /// A read that the window of [`Receiver::receive`] cuts gives no error, so
+    /// [`Receiver::last_mailbox_error`] and [`Receiver::last_intro_error`] stay `None` for a node
+    /// that never answers, and only this call tells. It asks the node nothing.
+    ///
+    /// What a front end can conclude for each source:
+    ///
+    /// - [`SourceRead::Failed`]: the last read that ended failed. It is told at once, so no wait is
+    ///   needed before it is shown.
+    /// - [`SourceRead::NoAnswer`]: no answer came inside the windows of the program. The node may be
+    ///   silent, and it may also work and need longer than one window for a read: each window drops
+    ///   the read it cuts with its later answer, so no message arrives from such a node either. How
+    ///   long a silence is worth showing is the choice of the front end.
+    /// - [`SourceRead::Answered`] and [`SourceRead::NotRead`]: nothing speaks against the node.
+    ///
+    /// The mailbox comes first: while it gives no answer the intro queue is not reached and keeps
+    /// the state it had, so that state is then an old one.
+    #[must_use]
+    pub fn inbox_reads(&self) -> InboxReads {
+        self.reads.now()
+    }
+
+    /// Logs the transport error of one source read (typed, no bytes) and hands it on as an
+    /// outcome of the round, and lets every other error end the poll. The read itself recorded
+    /// how it ended ([`Receiver::read`]).
+    fn settle(source: BlobSource, read: Result<Read, SdkError>) -> Result<Read, SdkError> {
+        read.or_else(|error| match error {
+            SdkError::Transport(error) => {
                 tracing::warn!(?source, error = %chain_text(&error), "a source of the receiver cannot be read");
-                *slot = Some(error.clone());
                 Ok(Read::Failed(error))
             }
-            Err(other) => Err(other),
-        }
+            other => Err(other),
+        })
     }
 
     /// Whether this receiver reads the mailbox of `profile`.
@@ -674,7 +684,10 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         };
         match pigeon_crypto::clock::timeout(timer, timeout, attempt).await {
             Ok(settled) => settled,
-            Err(_elapsed) => Err(self.timeout_error(take)),
+            Err(_elapsed) => {
+                self.reads.window_ends();
+                Err(self.timeout_error(take))
+            }
         }
     }
 
@@ -686,10 +699,9 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             Take::Everything => self.held_error(),
             Take::LinkingOnly => None,
         };
-        self.last_errors
-            .mailbox
-            .clone()
-            .or_else(|| self.last_errors.intro.clone())
+        self.last_mailbox_error()
+            .or_else(|| self.last_intro_error())
+            .cloned()
             .or(held)
             .map_or(SdkError::NothingReceived, SdkError::Transport)
     }

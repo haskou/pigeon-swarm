@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The delete of a contact by the user: one store transaction removes the contact record, its
-//! sessions, notices, cached profile, correspondent and trust records, received grants, fan-out
-//! record, queued copies and local history, and writes the tombstone (ADR 0011 section 2.6.7,
-//! "The tombstone"; ADR 0021 section 2.6.1).
+//! The delete of a contact by the user: one store transaction removes every record of the account,
+//! as `pigeon_store::contact_removal` lists them, and writes the tombstone (ADR 0011 section 2.6.7,
+//! "The tombstone").
 //!
 //! The rows and their order are `pigeon_store::contact_removal`; this module joins them to the
 //! profile: the transaction helper, the outbox settings and the wall clock. A failure in any

@@ -361,12 +361,9 @@ impl RotationPacing {
     ) {
         let now = clock.now();
         let mut messages = self.messages();
-        if !left {
-            messages.fan_outs.remove(network);
-        } else if let Some(wait) = messages.fan_outs.get_mut(network) {
-            wait.failed_again(now);
-        } else {
-            let wait = RetryWait::after_first_failure(now);
+        let earlier = messages.fan_outs.remove(network);
+        if left {
+            let wait = RetryWait::after_failure(earlier, now);
             messages.fan_outs.insert(network.clone(), wait);
         }
     }

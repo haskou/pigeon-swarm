@@ -65,6 +65,7 @@ mod own_support;
 mod owner_stack;
 mod pending;
 mod pending_accepted;
+mod pending_no_receiver;
 mod pending_order;
 mod pending_scene;
 mod refused_grant;

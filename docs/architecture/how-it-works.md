@@ -37,7 +37,8 @@ Looking for the rule, the explanation and the code of one topic or flow? Start a
 ## What happens when you use it
 
 Eight things a person does, each as plain steps and one diagram. All of them run today in
-`pigeon-cli`; the desktop and web client is not built (section 8). Each journey names its
+`pigeon-cli`. The desktop client runs all but two of them: adding a device and revoking one are
+not in it yet, and the web client is not built (section 8). Each journey names its
 command, links its walk-through in [the command-line guide](../guide/cli.md) and links the
 sections of this page that hold the rules. A step says no more than those sections and the code
 say. The journeys are checked against the code at each stage gate.
@@ -366,9 +367,9 @@ Source: see sections 5.1, 5.3 and 5.4.
 
 ## 1. The parts and how they fit
 
-Pigeon Swarm today is two programs that talk over the network: the headless client
-`pigeon-cli` and the node `pigeon-node`. The desktop and web client is a placeholder, and the
-Node.js binding for bots is empty.
+Pigeon Swarm today is three programs that talk over the network: the desktop client
+`pigeon-client`, the headless client `pigeon-cli` and the node `pigeon-node`. The web client is
+not built, and the Node.js binding for bots is empty.
 
 | Crate | What it holds today |
 | --- | --- |
@@ -394,17 +395,18 @@ Node.js binding for bots is empty.
 | `pigeon-key-protection-charter` | `KeyProtectionCharter`, the last argument of the key protection callees of `pigeon-crypto`, `pigeon-store` and `pigeon-platform`; only those crates and `pigeon-key-protection` may depend on it, and only `pigeon-key-protection` makes one. |
 | `pigeon-sdk` | The use cases (create, recover, link, revoke, add a contact, send, receive, rotate the mailbox write key), the ports that reach a node, and `Handle`, the owned handle a front end holds (below). |
 | `pigeon-libp2p-client` | The `libp2p` adapters of the ports of `pigeon-sdk`. |
-| `pigeon-cli` | The headless client: twenty commands on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
+| `pigeon-cli` | The headless client: its commands sit on top of `pigeon-sdk`, over the adapters of `pigeon-libp2p-client`. |
 | `pigeon-node` | The node: `libp2p`, the directory of identity records and prekeys, mailboxes, intro queues. |
 | `pigeon-node-charter` | `NodeCharter`, the argument of the challenge nonce draw of `pigeon-crypto` and the first argument of every node key function of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-node` may name it, so no client can draw a node challenge or make a node key. |
 | `pigeon-store-charter` | `StoreCharter`, the argument of the raw constructors of the stored revoked set and reload state of `pigeon-crypto`; only `pigeon-crypto` and `pigeon-store` may name it, so only the rows of the store become a stored set. |
 | `pigeon-sdk-node` | Empty. |
 | `pigeon-test-support` | The file and process helpers of the tests of other crates; a dev-dependency only, so no product build contains it. |
-| `apps/client` | A binary that runs the start-up guards and exits. |
+| `apps/client` | The desktop client `pigeon-client`: one window with the first-run set-up and the app shell. It holds an open account through `Handle` and reaches a node over the adapters of `pigeon-libp2p-client`. The web client is not built. |
 
 ```mermaid
 flowchart TD
     cli["pigeon-cli"] --> adapters["pigeon-libp2p-client"]
+    client["pigeon-client"] --> adapters
     adapters --> sdk["pigeon-sdk"]
     adapters --> net["pigeon-net"]
     sdk --> newdev["pigeon-new-device"]
@@ -428,7 +430,7 @@ flowchart TD
 The diagram leaves out edges that a longer path already implies (for example `pigeon-sdk` also
 depends directly on `pigeon-crypto`, `pigeon-proto` and `pigeon-platform`, and `pigeon-cli` on
 `pigeon-platform`). The graph is fixed and checked by `tools/guards` (`just guards`, part of
-`just ci`): `crypto` <- `core` <- `new-device` <- `sdk` <- `libp2p-client` <- `cli`, and `node`
+`just ci`): `crypto` <- `core` <- `new-device` <- `sdk` <- `libp2p-client` <- {`cli`, `client`}, and `node`
 depends only on `proto`, `crypto`, `net` and `platform`, never on `core`, `sdk` or `new-device`.
 The node therefore runs none of the client's domain logic: it only checks signatures and sizes and
 stores bytes.
@@ -445,9 +447,9 @@ reply. The handle gives out no profile, no key and no closure to run on the prof
 caller can do is the list of commands. Commands run one at a time, in the order they arrive. A
 text that the person sent is stored beside the running command, so a silent node does not hold it
 up. A full queue answers `Busy` and queues nothing. A caller that stops waiting cancels a read, but not
-a send: a message that was read is confirmed to the node only after the caller has it. Only the
-tests of `pigeon-libp2p-client` use the handle today; `pigeon-cli` calls the messenger itself, and
-the front ends that need the handle are not built (section 8).
+a send: a message that was read is confirmed to the node only after the caller has it. The
+desktop client uses the handle for every open account; `pigeon-cli` calls the messenger itself, and
+the Node.js binding, the other front end that needs the handle, is not built (section 8).
 
 Through the handle a front end shows the number of a held contact (`contact_safety_number`), reads
 its trust state (`contact_trust`) and takes the number the user typed (`verify_contact`,
@@ -1209,7 +1211,10 @@ within 72 hours (a setting from 1 hour to 7 days) is sealed again once, from the
 history, under the same message id; the new copy goes on another session state than the first one,
 started from fresh keys when needed, so it also reaches a person who deleted the contact or the
 request; if that gets no acknowledgement either it ends as failed (not acknowledged, or not answered
-when the contact never granted a mailbox), and the user can send it again by hand. A message request
+when the contact never granted a mailbox), and the user can send it again by hand. The new seal does not
+wait that long in two cases: when the device of the contact starts a new session, all the texts that a
+node took for that device and that still wait for their first new seal follow at the next try, and when
+one text got no answer on a session state, the other such texts sealed on that state follow it. A message request
 is acknowledged by nothing before the user accepts it. Its texts are stored with the
 request, in the encrypted profile, and the user reads them there (`message_request_texts`) before the decision: at most 64 KiB for each
 request, and the list says when a text did not fit and was not kept, which is then never acknowledged. When the user accepts, by an
@@ -1241,7 +1246,9 @@ The CLI sends the queued copies again with `resend --to <card>`, and `send` does
 for an accepted contact that could not be sealed yet, because no node gave the keys of the contact,
 is kept in the same outbox with no text of its own (the text stays in the local history), shows as
 queued, and is sealed by the next resend that reaches a node; it is dropped when its contact, its
-device or its conversation is gone and fails as expired after 7 days. The
+device or its conversation is gone and fails as expired after 7 days. A front end that has no open
+inbox yet, because the own node was not reached since the start, keeps a text the same way with
+`Handle::keep_text`; it goes out, in the order written, once the inbox is open. The
 SDK keeps the text of a 1:1 chat in a local history ([section 5.7](#57-local-chat-history)).
 
 Source: `pigeon-cli` `commands::messaging`; `pigeon-sdk` `messenger`, `messenger::send`,
@@ -2021,11 +2028,11 @@ Each item is one line; the guides list the details of what the binaries cannot d
   ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
   A second, post-quantum signature on the session binding is planned for milestone M2, and
   post-quantum authentication inside libsignal is not planned (section 2.5).
-- The new-message notice in the command line and the desktop client: the receiver of the SDK waits
-  on the stream ([section 6.6](#66-the-new-message-notice)), but neither front end is adapted or
-  measured yet (the desktop client is not built), so each still polls at the interval it passes.
+- The measurements of the new-message notice: the command line and the desktop client read at a
+  notice and poll only while no stream is up ([section 6.6](#66-the-new-message-notice)), but the
+  time from a send to its display and the requests of an idle client are not measured yet.
 - Discovery beyond the peer cache and invitations (mDNS, the public DHT, peer exchange), replication and swarm storage.
 - Private networks, governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
-- The desktop and web client, and the Node.js binding, the two front ends of the owned handle
-  (section 1).
+- The web client and the Node.js binding (section 1).
+- Adding a device and revoking one in the desktop client; the command line does both.

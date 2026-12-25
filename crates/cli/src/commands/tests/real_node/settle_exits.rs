@@ -2,15 +2,16 @@
 //! `recover --give-up` through the CLI, against a real `pigeon-node`: the giving up
 //! of an unconfirmed recovery leftover, and of a profile whose publication is
 //! stuck or whose device was removed from the account, which loses data and so
-//! needs `--accept-data-loss`. Seeds, keys, lists, signatures and profiles are
-//! real; every state is made with public calls of the `sdk` against the node.
+//! needs `--accept-data-loss`; and what `recover --finish` says of the profile it
+//! settled. Seeds, keys, lists, signatures and profiles are real; every state is
+//! made with public calls of the `sdk` against the node.
 
 use pigeon_crypto::log_forms::{self, Watched};
 use std::path::{Path, PathBuf};
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceId, PublishRequest, directory::DirectoryClient, error::TransportError,
+    DeviceFingerprint, DeviceId, PublishRequest, directory::DirectoryClient, error::TransportError,
     port::DirectoryConnector,
 };
 
@@ -143,13 +144,14 @@ fn recover_give_up_of_an_unconfirmed_leftover_says_the_profile_was_removed_and_r
     .unwrap();
 
     let shown = String::from_utf8(notes).unwrap();
-    assert!(shown.contains(&account_id_text(&account)), "{shown}");
-    assert!(
-        shown.contains(
-            "This device was given up: a list the node serves revokes this device's key. \
-             The profile was removed."
-        ),
-        "{shown}"
+    assert_eq!(
+        shown,
+        format!(
+            "Account found on the node: {}\nGiving up the unconfirmed profile of this device on \
+             it.\nThis device was given up: a list the node serves revokes this device's key. The \
+             profile was removed.\n",
+            account_id_text(&account)
+        )
     );
     log_forms::assert_no_leaks(&shown, &[Watched::text("the seed", &account.seed)]);
     assert_eq!(
@@ -159,10 +161,84 @@ fn recover_give_up_of_an_unconfirmed_leftover_says_the_profile_was_removed_and_r
     );
 }
 
+#[test]
+fn recover_finish_calls_the_profile_it_settled_unconfirmed() {
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    unconfirmed_leftover(&account, &profile);
+    let mut notes = Vec::new();
+
+    let error = block_on(finish(
+        &args(&account, profile, RecoverMode::Finish),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap_err();
+
+    assert!(
+        matches!(error, CommandError::RecoveryRemoved { .. }),
+        "another device holds its id, so its key is revoked: {error}"
+    );
+    assert_eq!(
+        String::from_utf8(notes).unwrap(),
+        format!(
+            "Account found on the node: {}\nSettled the unconfirmed profile of this device on it.\n",
+            account_id_text(&account)
+        )
+    );
+}
+
+#[test]
+fn recover_finish_never_calls_a_confirmed_profile_unconfirmed() {
+    let account = account_with_one_device();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("phone.db");
+    recovery_that_stopped_at_the_bundle_step(&account, &profile);
+    let mut notes = Vec::new();
+
+    let error = block_on(finish(
+        &args(&account, profile, RecoverMode::Finish),
+        NEW_PASSWORD,
+        seed_bytes(&account),
+        &mut notes,
+    ))
+    .unwrap_err();
+
+    assert!(matches!(error, CommandError::ListingConfirmed), "{error}");
+    assert_eq!(
+        String::from_utf8(notes).unwrap(),
+        format!("Account found on the node: {}\n", account_id_text(&account))
+    );
+}
+
 /// The first line of what `recover --give-up` shows for a removed device.
 const REMOVED_HEADING: &str = "This device was removed from the account. Deleting removes this \
     profile and everything stored in it, messages included. Your account, your other devices and \
     your recovery seed stay as they are.\n";
+
+/// Everything `recover --give-up` prints when it stops before the exit: the account it found, the
+/// profile with no word on its listing, which is confirmed here, then `heading`, the device of the
+/// empty profile at `profile` with its five counts, and `closing`.
+fn printed_before_the_exit(
+    account: &OneDevice,
+    profile: &Path,
+    heading: &str,
+    closing: &str,
+) -> String {
+    let account_id = account_id_text(account);
+    let key = crate::notice_support::reopen(profile, NEW_PASSWORD)
+        .device_public_key()
+        .unwrap();
+    let fingerprint = DeviceFingerprint::of(&key);
+    format!(
+        "Account found on the node: {account_id}\nGiving up the profile of this device on it.\n\
+         {heading}  device 2 (fingerprint {fingerprint})\n  stored contacts: 0\n  \
+         accepted correspondents: 0\n  write grants: 0\n  contacts with a stored session: 0\n  \
+         mailboxes: 0\n{closing}"
+    )
+}
 
 #[test]
 fn a_stuck_profile_whose_key_the_node_serves_revoked_is_kept_without_accept_data_loss() {
@@ -183,14 +259,12 @@ fn a_stuck_profile_whose_key_the_node_serves_revoked_is_kept_without_accept_data
         matches!(error, CommandError::RemovedNeedsAcceptance),
         "{error}"
     );
-    let shown = String::from_utf8(notes).unwrap();
-    assert!(
-        shown.contains(REMOVED_HEADING),
-        "the user reads what the deletion removes first: {shown}"
-    );
-    assert!(!shown.contains("The profile was removed"), "{shown}");
     assert_eq!(files_in(&directory), before, "the profile is untouched");
-    crate::notice_support::reopen(&profile, NEW_PASSWORD);
+    assert_eq!(
+        String::from_utf8(notes).unwrap(),
+        printed_before_the_exit(&account, &profile, REMOVED_HEADING, ""),
+        "the user reads what the deletion removes first"
+    );
 }
 
 #[test]
@@ -289,14 +363,20 @@ fn a_stuck_profile_whose_key_is_still_listed_shows_the_revocation_and_nothing_is
         matches!(error, CommandError::StuckNeedsAcceptance),
         "{error}"
     );
-    let shown = String::from_utf8(notes).unwrap();
-    assert!(
-        shown.contains("Giving up this device revokes its key for good"),
-        "{shown}"
-    );
-    assert!(!shown.contains(REMOVED_HEADING), "{shown}");
     assert_eq!(files_in(&directory), before, "the profile is untouched");
-    crate::notice_support::reopen(&profile, NEW_PASSWORD);
+    assert_eq!(
+        String::from_utf8(notes).unwrap(),
+        printed_before_the_exit(
+            &account,
+            &profile,
+            "Giving up this device revokes its key for good and removes this profile and \
+             everything stored in it, messages included.\n",
+            "A key that published after the backup this profile was restored from is revoked too: \
+             the revocation holds for every copy of the key. Your account and the other devices \
+             stay as they are.\n",
+        ),
+        "the user reads that the messages go and that the key is revoked for good, in every copy"
+    );
 }
 
 /// The first device of `account` removes the device of the profile at `profile`.

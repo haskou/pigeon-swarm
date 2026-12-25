@@ -295,11 +295,7 @@ fn a_malformed_trust_record_is_not_carried_and_is_counted() {
     let owner = Owner::new();
     let damaged = correspondent(&owner, ALICE_SEED);
     let sound = correspondent(&owner, BOB_SEED);
-    owner
-        .profile
-        .database
-        .put(&record_name("trust.v1.", &damaged), &[1, 1, 0, 0, 0])
-        .unwrap();
+    owner.profile.damage_trust_record_for_tests(&damaged);
 
     let (accounts, skipped) = owner.carried();
 

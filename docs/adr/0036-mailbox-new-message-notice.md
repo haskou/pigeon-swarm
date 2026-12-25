@@ -1,15 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0036 — The new-message notice: a held stream tells a connected client that its mailbox or intro queue has something to read
 
-- Status: **Accepted; the node side, the client side, the SDK receiver and the command line are built** (2026-12-18). Built: the wire layouts and
+- Status: **Accepted; the node side, the client side, the SDK receiver, the command line and the desktop client are built** (2026-12-21). Built: the wire layouts and
   the frame order (`pigeon-proto`), the stream behaviour (`pigeon-net`), the two proofs (`pigeon-crypto`), the serving of the
   streams by the node (`pigeon-node`): the nonce, the subscribe check, the caps, the status bytes, the heartbeat and the
   dead-stream rule, the landings and the closes; and the client: the stream of a connection of `pigeon-libp2p-client` behind
   the `subscribe_mailbox`, `subscribe_intro` and `next_*_notice` methods of the node ports of `pigeon-sdk`, `CLIENT_STREAM_LIMIT`
   of 5, and the wait of `Receiver::receive` with the state table of section 2.4; the command line: `receive` and the wait of
   the existing device in `approve-link` (`Receiver::receive_linking`) read at a notice and poll at 1 s only as the fallback,
-  and the wait of the new device keeps its interval by rule 8. Not built: the desktop client, and the measurements of
-  section 3 that need them.
+  and the wait of the new device keeps its interval by rule 8; the desktop client: its inbox loop reads through
+  `Handle::receive`, which is the same wait, so it reads at a notice and polls at 1 s only as the fallback. Not made yet:
+  the measurements of section 3.
 - Custom construction: **yes, one.** The subscribe proof of rule 3: a signature by the mailbox key (or by the device
   authentication key for the intro queue) over a node-bound message that holds a nonce the node drew for this one stream,
   under two new domain strings, with the same equal-work rule as the read (rule 3 item 3). It extends the access control of
@@ -305,7 +306,7 @@ little. The defaults must keep fitting the host they are sized for, so the term 
 - **The residuals that use 128.** The established slots take 8 source prefixes to fill at 16 each (7 x 16 = 112 < 118, 8 x 16 = 128 >=
   118), as before; the eight-prefix read-budget residual of section 2.9 falls to `118 x 4 x 262 312 B` = 123 811 264 B, below the
   read budget of 134 217 728 B. The node side restates every number of section 2.9 that names 128, with the pins of its tests.
-- **The client.** `Vc` 3 changes the client connection bound of section 2.9 ("transport receive windows of the client connection") by the same formula: per TCP connection `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB), per QUIC connection `3 x 917 632 B` = 2 752 896 B (2.63 MiB); at the 259 connections of that residual (194 before the re-checks of the own list ran side by side) 894 200 608 B (852.8 MiB) on TCP and 713 000 064 B (680.0 MiB) on QUIC, against 1 046.6 and 903.1 MiB at `Vc` 4 before the stream. It is reached only if the user's own nodes are hostile, as there.
+- **The client.** `Vc` 3 changes the client connection bound of section 2.9 ("transport receive windows of the client connection") by the same formula: per TCP connection `3 x 801 312 B + 1 MiB` = 3 452 512 B (3.29 MiB), per QUIC connection `3 x 917 632 B` = 2 752 896 B (2.63 MiB); at the 260 connections of that residual (64 x 3 + 3 + 64 + 1, ADR 0021 section 2.14) 897 653 120 B (856.1 MiB) on TCP and 715 752 960 B (682.6 MiB) on QUIC, against 1 054.8 and 910.1 MiB for the same 260 connections at `Vc` 4 before the stream. It is reached only if the user's own nodes are hostile, as there.
 
 The figures are computed here from those of the threat model; the tests of the node side re-derive them.
 

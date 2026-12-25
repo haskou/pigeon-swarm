@@ -14,6 +14,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     error::{MailboxError, StoreError},
     grant_fanout::{DoneEntry, FanoutRecord},
+    received_grants,
 };
 
 use super::{ALICE_SEED, Owner};
@@ -319,7 +320,8 @@ fn a_grant_whose_key_does_not_open_is_outstanding_and_no_key_is_opened() {
 fn a_record_that_is_not_what_the_store_writes_is_an_error_not_no_grant() {
     let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
     let name = scene.stored_by(|| scene.hold(GRANTED, 1));
-    scene.owner.profile.database.put(&name, &[1, 2, 3]).unwrap();
+    received_grants::plant_row_for_a_test(&scene.owner.profile.database, &name, &[1, 2, 3])
+        .unwrap();
     assert!(matches!(
         scene.outstanding(),
         Err(SdkError::Store(StoreCause(StoreError::Mailbox(

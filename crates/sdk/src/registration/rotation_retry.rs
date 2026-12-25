@@ -226,18 +226,15 @@ impl RotationRegisterRetry {
         now: SystemTime,
     ) {
         let mut failing = self.lock();
-        if let Some(entry) = failing.get_mut(network) {
-            entry.record = record.or(entry.record);
-            entry.cause = cause;
-            entry.wait.failed_again(now);
-        } else {
-            let first = Failing {
-                record,
-                cause,
-                wait: RetryWait::after_first_failure(now),
-            };
-            failing.insert(network.clone(), first);
-        }
+        let (kept, earlier) = failing
+            .remove(network)
+            .map_or((None, None), |entry| (entry.record, Some(entry.wait)));
+        let entry = Failing {
+            record: record.or(kept),
+            cause,
+            wait: RetryWait::after_failure(earlier, now),
+        };
+        failing.insert(network.clone(), entry);
     }
 
     /// Records an attempt that ended with `cause` before it sent anything (no

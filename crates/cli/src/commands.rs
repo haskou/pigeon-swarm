@@ -405,19 +405,17 @@ mod tests {
 
         assert!(recover.starts_with(&format!("Account found on the node: {account}\n")));
         assert!(recover.contains("not your account, stop now (Ctrl-C): nothing has been made yet"));
-        assert!(
-            finish.contains(&account) && finish.contains("Settling"),
-            "{finish}"
-        );
-        assert!(
-            give_up.contains(&account) && give_up.contains("Giving up"),
-            "{give_up}"
-        );
+        for opens_the_profile_first in [&finish, &give_up] {
+            assert_eq!(
+                opens_the_profile_first,
+                &format!("Account found on the node: {account}\n"),
+                "what the profile is is not known before it is opened"
+            );
+        }
         assert!(
             resume.contains(&account) && resume.contains("no device list is signed"),
             "{resume}"
         );
-        assert!(!finish.contains("nothing has been made yet"), "{finish}");
         assert!(!resume.contains("nothing has been made yet"), "{resume}");
     }
 

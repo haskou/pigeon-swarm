@@ -126,6 +126,19 @@ impl RetiredList {
         Self { entries }.held_only(held)
     }
 
+    /// This list with every stamp that is later than `now` set to `now`; the
+    /// same list when none is. A key at [`NOT_YET_PUBLISHED`] never gets a time.
+    #[must_use]
+    pub fn with_no_stamp_after(&self, now: u64) -> Self {
+        let entries = self.entries.iter().map(|entry| Retired {
+            id: entry.id,
+            stamp: entry.stamp.min(now),
+        });
+        Self {
+            entries: entries.collect(),
+        }
+    }
+
     /// The ids whose time is up at `now`.
     #[must_use]
     pub fn due_at(&self, now: u64) -> Vec<u32> {

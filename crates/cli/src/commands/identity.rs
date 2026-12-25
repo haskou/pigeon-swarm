@@ -75,21 +75,21 @@ pub(super) fn write_answer(
 /// What `recover` says on `notes` once the account is found and before anything
 /// is made or changed: the account the seed derives, so the user can check that
 /// it is theirs (spec section 3.5; the safety number belongs to F09). A typo seed
-/// never gets here: no node holds its account.
+/// never gets here: no node holds its account. `--finish` and `--give-up` speak of the profile
+/// themselves, once it was opened: the words depend on what the profile is.
 pub(super) fn found_account_note(mode: RecoverMode, account_id: &str) -> String {
     let next = match mode {
         RecoverMode::Recover => {
             "If this is not your account, stop now (Ctrl-C): nothing has been made yet.\n\
-             Making the profile of this device takes about a second."
+             Making the profile of this device takes about a second.\n"
         }
-        RecoverMode::Finish => "Settling the unconfirmed profile of this device on it.",
-        RecoverMode::GiveUp => "Giving up the unconfirmed profile of this device on it.",
+        RecoverMode::Finish | RecoverMode::GiveUp => "",
         RecoverMode::Resume => {
             "Publishing the bundle and the one-time prekeys of the profile of this device; \
-             no device list is signed."
+             no device list is signed.\n"
         }
     };
-    format!("Account found on the node: {account_id}\n{next}\n")
+    format!("Account found on the node: {account_id}\n{next}")
 }
 
 /// The first half of every `recover` mode: derives the account of `typed_seed`,

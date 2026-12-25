@@ -100,7 +100,7 @@ check_node_shape() {
   if ck_user_ok "$cn_user" && [ "$cn_ro" = true ] && ck_caps_ok "$cn_drop" "$cn_add" && ck_secopt_ok "$cn_sec"; then
     pass "$cn_c: non-root, read-only root, every capability dropped, no-new-privileges"
   else fail "$cn_c: lockdown is incomplete (user '$cn_user', read-only '$cn_ro', cap drop '$cn_drop' add '$cn_add', security '$cn_sec')"; fi
-  if ck_mounts_ok "$cn_mounts"; then pass "$cn_c: exactly one mount, the volume /data"; else fail "$cn_c: mounts are not exactly one volume on /data"; fi
+  if ck_mounts_ok "$cn_mounts" key; then pass "$cn_c: exactly two mounts, the volume /data and the operator key file (read-only)"; else fail "$cn_c: mounts are not exactly the volume /data and the operator key file"; fi
   if ck_networks_ok "$cn_nets" "$PREFIX-int"; then pass "$cn_c: on the internal network only"; else fail "$cn_c: networks '$cn_nets'"; fi
   if [ -z "$cn_ports" ]; then pass "$cn_c: publishes no port"; else fail "$cn_c: publishes a port: $cn_ports"; fi
 }

@@ -31,10 +31,11 @@ use super::copy::QueuedCopy;
 use super::held::{Held, held_copy};
 use super::names::{
     AWAITING_PREFIX, NameRange, PENDING_PREFIX, QUEUED_PREFIX, awaiting_account_part,
-    pending_account_part, queued_account_part, queued_name,
+    canonical_queued, pending_account_part, queued_account_part, queued_name,
 };
 use super::room::{check_acknowledgement_share, check_awaiting, check_bytes, check_counts};
 use super::unsent::unsent_names_but;
+use crate::contacts;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{ContactError, OutboxError, StoreError};
 
@@ -266,13 +267,10 @@ pub fn head_of_line(
     let mut head = None;
     for row in rows.canonical {
         let copy = RawRecords::get(database, &row.name)?
-            .and_then(|value| QueuedCopy::decode(&value))
-            .filter(|copy| {
-                queued_name(address, copy.sequence(), copy.attempt().kind(), copy.id()) == row.name
-            });
+            .and_then(|value| canonical_queued(&row.name, &value));
         match copy {
-            Some(copy) if passes_over(&copy) => {}
-            Some(copy) => {
+            Some((_, copy)) if passes_over(&copy) => {}
+            Some((_, copy)) => {
                 head = Some(copy);
                 break;
             }
@@ -419,17 +417,31 @@ pub fn accounts_to_send(database: &Database) -> Result<Vec<(AccountId, ToSendKin
     let held = queued_accounts(database)?;
     let mut listed = Vec::new();
     for (part, kinds) in held.kinds_by_part() {
-        match crate::contacts::account_of_contact_named(database, part) {
-            Ok(Some(account)) => listed.push((account, kinds)),
-            Ok(None) | Err(StoreError::Contact(ContactError::ContactMalformed)) => {}
-            Err(other) => return Err(other),
+        if let Some(account) = account_of_part(database, part)? {
+            listed.push((account, kinds));
         }
     }
     Ok(listed)
 }
 
+/// The account whose names have the account part `part`, read from its contact row, because an
+/// account is never parsed back from the digits of a name; `None` without a stored contact and for
+/// a contact row that cannot be read.
+///
+/// # Errors
+/// [`StoreError::BackendFault`] and the authentication errors of the store.
+pub(super) fn account_of_part(
+    database: &Database,
+    part: &str,
+) -> Result<Option<AccountId>, StoreError> {
+    match contacts::account_of_contact_named(database, part) {
+        Err(StoreError::Contact(ContactError::ContactMalformed)) => Ok(None),
+        read => read,
+    }
+}
+
 /// Deletes `names` in one transaction of their own; nothing to do for none.
-fn delete_names(database: &Database, names: &[String]) -> Result<(), StoreError> {
+pub(super) fn delete_names(database: &Database, names: &[String]) -> Result<(), StoreError> {
     if names.is_empty() {
         return Ok(());
     }

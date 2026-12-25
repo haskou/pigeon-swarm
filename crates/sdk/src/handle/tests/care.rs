@@ -574,6 +574,15 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
 fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
     vec![
         (
+            "KeepText",
+            Command::KeepText {
+                account: Slot::new(*account),
+                row: Slot::new(HistoryRowId::from_bytes([7; 16])),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
             "OutboxState",
             Command::OutboxState {
                 id: Slot::new(MessageId::from_bytes([7; 16])),
@@ -806,6 +815,14 @@ fn receiver_rows() -> Vec<Row> {
             Care::Whole,
         ),
         (
+            "InboxReads",
+            Command::InboxReads {
+                receiver: Slot::new(receiver),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
             "CloseReceiver",
             Command::CloseReceiver {
                 receiver: Slot::new(receiver),
@@ -840,7 +857,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 78, "one row per command");
+    assert_eq!(table.len(), 80, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

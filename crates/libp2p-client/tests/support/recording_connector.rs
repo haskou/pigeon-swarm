@@ -114,9 +114,15 @@ fn what(op: Option<Op>) -> &'static str {
         Some(Op::ConfirmIntro) => "confirm_intro",
         Some(Op::FetchRecord(_)) => "fetch_record",
         Some(Op::FetchBundle) => "fetch_bundle",
-        Some(Op::PublishRecord(_) | Op::PublishBundle | Op::PublishPrekeys) | None => {
-            "directory_other"
-        }
+        Some(
+            Op::PublishRecord(_)
+            | Op::PublishBundle
+            | Op::PublishPrekeys
+            | Op::PublishHandle
+            | Op::LookupHandle
+            | Op::SearchHandles,
+        )
+        | None => "directory_other",
     }
 }
 

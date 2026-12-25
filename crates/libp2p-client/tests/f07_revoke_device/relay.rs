@@ -18,7 +18,7 @@ use std::{
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
 };
@@ -26,12 +26,30 @@ use std::{
 /// The bytes read per call.
 const CHUNK: usize = 16 * 1024;
 
-/// A relay in front of a node: its address, and every byte that crossed it.
+/// A relay in front of a node: its address, every byte that crossed it, and the number of its open
+/// connections.
 pub struct Relay {
     address: String,
     loopback: String,
     captured: Arc<Mutex<Vec<u8>>>,
     stopped: Arc<AtomicBool>,
+    open: Arc<AtomicUsize>,
+}
+
+/// One connection through the relay, counted until both of its directions ended.
+struct Counted(Arc<AtomicUsize>);
+
+impl Counted {
+    fn new(open: &Arc<AtomicUsize>) -> Arc<Self> {
+        open.fetch_add(1, Ordering::SeqCst);
+        Arc::new(Self(Arc::clone(open)))
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Relay {
@@ -47,13 +65,19 @@ impl Relay {
         let own_port = listener.local_addr().unwrap().port();
         let captured = Arc::new(Mutex::new(Vec::new()));
         let stopped = Arc::new(AtomicBool::new(false));
-        let (log, flag) = (Arc::clone(&captured), Arc::clone(&stopped));
-        thread::spawn(move || accept_loop(&listener, &upstream, &log, &flag));
+        let open = Arc::new(AtomicUsize::new(0));
+        let (log, flag, count) = (
+            Arc::clone(&captured),
+            Arc::clone(&stopped),
+            Arc::clone(&open),
+        );
+        thread::spawn(move || accept_loop(&listener, &upstream, &log, &flag, &count));
         Self {
             address: format!("{prefix}/tcp/{own_port}/{peer}"),
             loopback: format!("127.0.0.1:{own_port}"),
             captured,
             stopped,
+            open,
         }
     }
 
@@ -65,6 +89,11 @@ impl Relay {
     /// Every byte that crossed the relay so far, both directions.
     pub fn captured(&self) -> Vec<u8> {
         self.captured.lock().unwrap().clone()
+    }
+
+    /// How many connections through the relay are open now.
+    pub fn open_connections(&self) -> usize {
+        self.open.load(Ordering::SeqCst)
     }
 }
 
@@ -81,6 +110,7 @@ fn accept_loop(
     upstream: &str,
     captured: &Arc<Mutex<Vec<u8>>>,
     stopped: &AtomicBool,
+    open: &Arc<AtomicUsize>,
 ) {
     while let Ok((client, _)) = listener.accept() {
         if stopped.load(Ordering::SeqCst) {
@@ -97,10 +127,14 @@ fn accept_loop(
         let (Ok(client_other), Ok(node_other)) = (client.try_clone(), node.try_clone()) else {
             continue;
         };
-        let log = Arc::clone(captured);
-        thread::spawn(move || copy_capturing(client, node_other, &log));
-        let log = Arc::clone(captured);
-        thread::spawn(move || copy_capturing(node, client_other, &log));
+        let one = Counted::new(open);
+        for (from, to) in [(client, node_other), (node, client_other)] {
+            let (log, counted) = (Arc::clone(captured), Arc::clone(&one));
+            thread::spawn(move || {
+                copy_capturing(from, to, &log);
+                drop(counted);
+            });
+        }
     }
 }
 

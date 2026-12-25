@@ -9,7 +9,7 @@ use pigeon_core::full_handle::FullHandle;
 use pigeon_core::handle_publication::PublicationState;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
-use pigeon_store::own_handles::{OwnHandle, PendingStep};
+use pigeon_store::own_handles::{OwnHandle, StepRole};
 
 /// The username this device last published in a network, and how people may find it: what a node
 /// may hold, never only what the person asked.
@@ -30,8 +30,8 @@ pub struct UsernameStatus {
     pub full_username: Option<FullHandle>,
     /// Unix time in seconds from which the name may be changed: the `published_at` of the entry
     /// that introduced the name plus 24 hours, where a stored time later than the clock plus the
-    /// skew counts as 0, as `publish_username` reads it. `None` before an entry of the name was
-    /// confirmed.
+    /// skew counts as 0, as `publish_username` reads it. `None` when no time of the name is kept:
+    /// every key refused the entry that introduced it. An entry whose answer was lost has a time.
     pub rename_available_at: Option<u64>,
     /// Unix time in seconds from which the name is renewed: the `published_at` of the oldest
     /// entry a node holds plus `renew_after_days`, read as `renew_username_if_due` reads it. A
@@ -69,7 +69,9 @@ impl UsernameStatus {
             rename_available_at,
             renewal_due_at,
             send_pending: own.pending().is_some(),
-            pending_renewal: own.pending().is_some_and(PendingStep::is_renewal),
+            pending_renewal: own
+                .pending()
+                .is_some_and(|step| step.role() == StepRole::Renewal),
         })
     }
 
@@ -207,7 +209,7 @@ mod tests {
 
     #[test]
     fn a_kept_step_shows_as_pending() {
-        let step = PendingStep::new(vec![record()], None).unwrap();
+        let step = PendingStep::new(vec![record()], StepRole::Plain).unwrap();
 
         assert!(
             UsernameStatus::of(&held(Some(1), Some(step)), &account(), None, None)
@@ -259,11 +261,13 @@ mod tests {
 
     #[test]
     fn a_kept_renewal_is_told_apart() {
-        let entry = || PendingStep::new(vec![record()], None).unwrap();
+        let entry = |role| PendingStep::new(vec![record()], role).unwrap();
         for (kept, pending, renewal) in [
             (None, false, false),
-            (Some(entry()), true, false),
-            (Some(entry().renewing().unwrap()), true, true),
+            (Some(entry(StepRole::Plain)), true, false),
+            (Some(entry(StepRole::Renewal)), true, true),
+            (Some(entry(StepRole::FirstName)), true, false),
+            (Some(entry(StepRole::Rename)), true, false),
         ] {
             let status = UsernameStatus::of(&held(Some(1), kept), &account(), None, None).unwrap();
             assert_eq!(

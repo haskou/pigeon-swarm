@@ -754,8 +754,8 @@ Not built yet, in this listing: the web adapter of `store` (the page-encrypted S
 OpenMLS part of `crypto` (the communities); the PNG and JPEG decoders and the encoders of `image`; the node discovery and selection (`net` holds the `libp2p` codecs of
 `/pigeon/directory/0` and `/pigeon/mailbox/1` and the byte budget; their wire layers are in `proto`); the swarms, the governance, the administration and the serving of
 the web client of `node` (it is the public-network mailbox node, and its manifest has no feature for the web); the
-`napi-rs` binding of `sdk-node` (an empty skeleton); the Dioxus UI of `client` (a placeholder that holds the start-up
-guards). Every crate and folder of the listing exists.
+`napi-rs` binding of `sdk-node` (an empty skeleton); the web build of `client` (its desktop UI is built, with the first-run
+set-up, the contacts and the chats). Every crate and folder of the listing exists.
 
 ### 13.2 Dependency rules (checked in CI)
 

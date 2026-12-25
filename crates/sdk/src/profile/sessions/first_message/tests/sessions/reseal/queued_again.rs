@@ -12,10 +12,11 @@ use super::super::{
 use super::*;
 use inbox_first::{AGE_LIMIT, acknowledgement};
 
-const QUEUED_AGAIN: Option<CoreState> = Some(CoreState::Queued(CopyKind::Message(Round::Reseal)));
+pub(super) const QUEUED_AGAIN: Option<CoreState> =
+    Some(CoreState::Queued(CopyKind::Message(Round::Reseal)));
 
 /// A second, to stand on either side of a limit.
-const SECOND: Duration = Duration::from_secs(1);
+pub(super) const SECOND: Duration = Duration::from_secs(1);
 
 /// The time between the second seal and the age limit of the text.
 fn rest_of_the_age() -> Duration {

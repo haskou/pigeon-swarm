@@ -86,9 +86,11 @@ impl Handle {
     /// [`HandleError::UsernameName`] for a name that breaks a rule of the format (nothing is
     /// queued); [`HandleError::NoUsername`] when no username is published, or the one that a node
     /// may still hold is being withdrawn or was published by another device since; as
-    /// [`Handle::publish_username`], with `RenameTooSoon` and `RenameIncomplete` (the old name was
-    /// withdrawn and the new entry was refused: the user picks another name, the handle never
-    /// takes the old one back alone).
+    /// [`Handle::publish_username`], with `RenameTooSoon` and `RenameIncomplete`. An earlier
+    /// name was withdrawn, by this rename or before it, and the entry of the new name was refused
+    /// under a key. `held` names the keys under which a node may hold the new name: with none, the
+    /// person can choose any name at once; with one, the 24 hours of the rename limit have started.
+    /// The sdk never publishes the earlier name again by itself.
     pub fn rename_username(
         &self,
         network: &NetworkId,

@@ -42,7 +42,7 @@ use self::pacing::{OutboxPacing, RotationPacing};
 pub(crate) use self::receiver::Handout;
 use self::receiver::ReceiverParts;
 pub(crate) use self::receiver::check_poll_interval;
-pub use self::receiver::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
+pub use self::receiver::{InboxReads, MIN_RECEIVE_POLL_INTERVAL, Receiver, SourceRead};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
 pub use self::request_texts::{MessageRequestText, MessageRequestTexts};
@@ -52,8 +52,8 @@ pub use self::rotation_run::{
 };
 pub use self::send::{
     AcceptReport, CopyOfRow, Delivery, DeliveryState, DeviceDelivery, DeviceUnreachable,
-    DroppedReason, FailedReason, FanoutReport, HistoryRowId, MessageId, OutboxCap, QueuedCopyRef,
-    ReplyNotMade, ResendReport, RowDelivery, SendReport, ToSendKinds,
+    DroppedReason, FailedReason, FanoutReport, HistoryRowId, KeptText, MessageId, OutboxCap,
+    QueuedCopyRef, ReplyNotMade, ResendReport, RowDelivery, SendReport, ToSendKinds,
 };
 use crate::{
     closing::Closing,

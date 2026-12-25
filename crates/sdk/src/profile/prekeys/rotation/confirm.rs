@@ -5,10 +5,12 @@
 //! and the first one stamps the retired pair with the time of the answer (P3).
 //! A step that sent the kept bytes at or after the rotation plus the grace and
 //! got no confirmation stamps with its own time, so a pair that no node ever
-//! confirms is still wiped (P4; ADR 0014 section 2.6.1). Every other answer
-//! changes nothing, and nothing is signed again.
+//! confirms is still wiped (P4; ADR 0014 section 2.6.1). A rotation time that
+//! was later than the clock for 30 days counts as that old (`clock_ahead`).
+//! Every other answer changes nothing, and nothing is signed again.
 
 use pigeon_core::{registration::rotation_record::RotationRecord, rotation::silent_bound_reached};
+use pigeon_crypto::{error::CryptoError, prekeys::PrivatePrekeys};
 use pigeon_platform::error_chain::chain_text;
 
 use super::RotationError;
@@ -32,10 +34,7 @@ impl Profile {
         answer: Result<u64, TransportError>,
     ) -> Result<(), RotationError> {
         let confirmed = matches!(answer, Ok(version) if version == record.bundle().version);
-        let at_bound = may_have_left(&answer)
-            && unix_seconds(&*self.wall_clock)
-                .is_ok_and(|now| silent_bound_reached(record.rotated_at(), now));
-        if confirmed || at_bound {
+        if confirmed || self.is_at_silent_bound(record.rotated_at(), &answer)? {
             self.stamp_retired_pair()?;
         }
         match answer {
@@ -48,17 +47,39 @@ impl Profile {
         Ok(())
     }
 
+    /// Row P4: whether the request that ended with `answer` may have left, 30 days or more after
+    /// `rotated_at` (Unix seconds).
+    fn is_at_silent_bound(
+        &self,
+        rotated_at: u64,
+        answer: &Result<u64, TransportError>,
+    ) -> Result<bool, ProfileError> {
+        let Ok(now) = unix_seconds(&*self.wall_clock) else {
+            return Ok(false);
+        };
+        Ok(may_have_left(answer)
+            && (silent_bound_reached(rotated_at, now)
+                || (rotated_at > now && self.ahead_has_lasted()?)))
+    }
+
     /// Stamps the retired pair with the wall clock, once: a pair that is stamped
     /// already, or no pair, writes nothing.
     pub(in crate::profile::prekeys) fn stamp_retired_pair(&self) -> Result<(), RotationError> {
+        self.change_stamp(|prekeys| prekeys.stamp_retired(&*self.wall_clock))
+    }
+
+    /// Writes the sealed set after `change`, which says whether it changed the stamp of the
+    /// retired pair; a set that was written since the read is
+    /// [`ProfileError::PublicationChanged`].
+    pub(super) fn change_stamp(
+        &self,
+        change: impl FnOnce(&mut PrivatePrekeys) -> Result<bool, CryptoError>,
+    ) -> Result<(), RotationError> {
         let Some(held) = self.held_static_pair()? else {
             return Ok(());
         };
         let mut prekeys = held.prekeys;
-        if !prekeys
-            .stamp_retired(&*self.wall_clock)
-            .map_err(ProfileError::from)?
-        {
+        if !change(&mut prekeys).map_err(ProfileError::from)? {
             return Ok(());
         }
         self.vault

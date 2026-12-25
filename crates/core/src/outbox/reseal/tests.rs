@@ -219,3 +219,78 @@ fn the_wait_and_the_age_limit_are_the_settings_and_not_fixed_values() {
     };
     assert_eq!(verdict(&short, &facts), ResealVerdict::Expire);
 }
+
+/// The verdict on a copy that a new session state made due at once, one hour after a node took it.
+fn early_verdict_of(round: Round, now: u64, history: HistoryRow, gate: Gate) -> ResealVerdict {
+    verdict_of(|facts| {
+        facts.round = round;
+        facts.wait = AckWait {
+            sent_at: SENT_AT,
+            due_at: SENT_AT + 3600,
+        };
+        facts.now = now;
+        facts.history = history;
+        facts.gate = gate;
+    })
+}
+
+#[test]
+fn a_copy_that_is_due_early_expires_only_when_its_own_wait_has_passed() {
+    let last_early = AFTER_THE_WAIT - 1;
+    let fresh = HistoryRow::Written {
+        written_at: SENT_AT,
+    };
+    let old = HistoryRow::Written {
+        written_at: last_early - WEEK,
+    };
+    for (what, history, gate, early, own) in [
+        (
+            "every check passes",
+            fresh,
+            Gate::Open,
+            ResealVerdict::Reseal,
+            ResealVerdict::Reseal,
+        ),
+        (
+            "the gate is closed",
+            fresh,
+            Gate::Closed,
+            ResealVerdict::WaitForGate,
+            ResealVerdict::WaitForGate,
+        ),
+        (
+            "past the age limit",
+            old,
+            Gate::Open,
+            ResealVerdict::NotDue,
+            ResealVerdict::Expire,
+        ),
+        (
+            "the text is gone",
+            HistoryRow::Gone,
+            Gate::Open,
+            ResealVerdict::Drop(DropReason::HistoryGone),
+            ResealVerdict::Drop(DropReason::HistoryGone),
+        ),
+    ] {
+        let of = |now| early_verdict_of(Round::First, now, history, gate);
+        assert_eq!(of(SENT_AT + 3599), ResealVerdict::NotDue, "{what}");
+        assert_eq!(of(last_early), early, "{what}");
+        assert_eq!(of(AFTER_THE_WAIT), own, "{what}");
+    }
+}
+
+#[test]
+fn a_re_sealed_copy_whose_due_time_is_reached_ends_whatever_its_wait_was() {
+    let history = HistoryRow::Written {
+        written_at: SENT_AT,
+    };
+    assert_eq!(
+        early_verdict_of(Round::Reseal, SENT_AT + 3600, history, Gate::Open),
+        ResealVerdict::GiveUp
+    );
+    assert_eq!(
+        early_verdict_of(Round::Reseal, SENT_AT + 3600, HistoryRow::Gone, Gate::Open),
+        ResealVerdict::Drop(DropReason::HistoryGone)
+    );
+}

@@ -31,7 +31,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             Ok(answer) => (Some(self.record_own_read(&answer)), Ok(Read::Nothing(None))),
             Err(error) => (None, Err(error)),
         };
-        self.settle(BlobSource::Mailbox, read)?;
+        Self::settle(BlobSource::Mailbox, read)?;
         Ok(OwnMailboxes {
             looked,
             others: self

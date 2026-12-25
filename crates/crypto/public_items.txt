@@ -1372,6 +1372,8 @@ fn prekeys::PublicBundle::identity_key(&self)->&IdentityPublicKey
 fn prekeys::PublicBundle::to_bytes(&self)->Result<Vec<u8>,CryptoError>
 fn prekeys::generate_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
 fn prekeys::generate_static_prekeys_with_registration_id(identity:&IdentityPrivateKey,device_id:DeviceId,registration_id:RegistrationId,clock:&dyn Clock)->Result<(PublicBundle,PrivatePrekeys),CryptoError>
+fn prekeys::retired::PrivatePrekeys::bring_back_retired_stamp(&mut self,clock:&dyn Clock)->Result<bool,CryptoError>
+fn prekeys::retired::PrivatePrekeys::current_pair_is_later_than(&self,clock:&dyn Clock)->bool
 fn prekeys::retired::PrivatePrekeys::drop_retired(&mut self,clock:&dyn Clock)->Option<StaticPrekeyIds>
 fn prekeys::retired::PrivatePrekeys::holds_current_static_bundle(&self,bundle:&DeviceBundle)->bool
 fn prekeys::retired::PrivatePrekeys::retired_prekey_ids(&self)->Option<StaticPrekeyIds>

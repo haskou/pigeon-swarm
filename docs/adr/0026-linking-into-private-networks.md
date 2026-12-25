@@ -77,7 +77,7 @@ private networks, for the same reason. The design below covers both.
 
 ### 1.3 Constraints
 
-- ADR 0018 §3.1: a fresh random client key per connection, one connection per node per class (as amended by ADR 0021 section 2.13.1: class U and class N never mixed, and with two reachable nodes they go to different nodes, decision Q3); no stable key that links the device's connections.
+- ADR 0018 §3.1: a fresh random client key per connection, two classes of connections (as amended by ADR 0021 section 2.13.1: class U and class N never mixed, and with two reachable nodes they go to different nodes, decision Q3); no stable key that links the device's connections.
 - The networks design (not built yet): no hard-coded addresses of our own; a client finds nodes only through the layers above.
 - ADR 0025 section 9.7: the provisioning is padded to exactly 258 048 bytes (LV8); the payload layout is strict, with one encoding; nothing in the provisioning is in clear outside the libsignal session.
 - No hand-rolled primitive; no new key, signature, hash or domain.

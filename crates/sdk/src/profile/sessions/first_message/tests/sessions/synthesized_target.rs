@@ -28,7 +28,7 @@ use crate::{
     messenger::Delivery,
     port::{LinkingConnector, NodeConnector},
     test_network::fixed_peer_id,
-    test_support::mesh::Mesh,
+    test_support::{JoinedHandle, mesh::Mesh},
 };
 
 mod kept_nodes;
@@ -787,7 +787,7 @@ impl LinkingConnector for history::OneNode {
 }
 
 /// The owned handle over the profile file of `alice`, which she keeps open too, and `node`.
-pub(super) async fn handle_of(alice: &Party, node: OneNode) -> Handle {
+pub(super) async fn handle_of(alice: &Party, node: OneNode) -> JoinedHandle {
     let path = alice.directory.path().join("profile.db");
     let seed = alice.seed.clone();
     let open = move || {
@@ -795,9 +795,11 @@ pub(super) async fn handle_of(alice: &Party, node: OneNode) -> Handle {
     };
     let mut runtime = tokio::runtime::Builder::new_current_thread();
     runtime.enable_all();
-    Handle::spawn_on(runtime, HandleLimits::default(), clock(), node, open)
-        .await
-        .unwrap()
+    JoinedHandle::new(
+        Handle::spawn_on(runtime, HandleLimits::default(), clock(), node, open)
+            .await
+            .unwrap(),
+    )
 }
 
 /// The owned handle hands the target it made to the messenger as made: a send and an accept

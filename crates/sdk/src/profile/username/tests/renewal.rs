@@ -283,7 +283,7 @@ fn a_retry_after_a_failed_request_sends_the_kept_bytes_and_signs_nothing_new() {
     let kept = scene.own().unwrap();
     let (left, signed) = kept.pending().unwrap().next_unsent().unwrap();
     assert_eq!(kept.last_version(), 2, "the step is kept before it is sent");
-    assert!(kept.pending().unwrap().is_renewal());
+    assert_eq!(kept.pending().unwrap().role(), StepRole::Renewal);
     assert_eq!(left, IndexKind::Name, "the full-handle key took its record");
     assert_ne!(node.sent[2].2, signed);
 

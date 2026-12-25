@@ -33,6 +33,7 @@ fn awaiting() -> (Rows, Vec<DueReseal>) {
             history_index: 100,
             written_at: 0,
             state,
+            early: false,
         })
         .collect();
     (rows, due)

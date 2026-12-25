@@ -691,7 +691,7 @@ fn scene_in_row(choice: PublicationState, held: IndexKeys, kept: bool) -> Scene 
             .into_iter()
             .map(|index| scene.of_another_device(HandleKind::Withdrawal, index, 2))
             .collect();
-        PendingStep::new(records, Some(NOW)).unwrap()
+        PendingStep::new(records, StepRole::Plain).unwrap()
     });
     let entries_from = held_entries_from(&row, Some(NOW));
     let own = OwnHandle::new(Some(row), Some(NOW), 2, pending)

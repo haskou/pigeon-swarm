@@ -82,6 +82,7 @@ use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_sdk::node_address::{ThirdPartyAddresses, TypedNodes};
 use pigeon_sdk::port::DirectoryConnector as _;
 use pigeon_sdk::recovery::begin_recovery;
+use pigeon_sdk::test_support::JoinedHandle;
 use pigeon_sdk::{
     ContactListPageSize, Handle, HandleLimits, InboxOutcome, NetworkId, NodeRoles, OpenedAccount,
     OutgoingText, ProfileError, ReceiverId,
@@ -1661,8 +1662,9 @@ fn on_the_library<T>(
         .build()?;
     runtime.block_on(async {
         let limits = HandleLimits::default();
-        let handle =
-            Handle::spawn_confirmed(limits, Arc::new(SystemClock), connector, profile).await?;
+        let handle = JoinedHandle::new(
+            Handle::spawn_confirmed(limits, Arc::new(SystemClock), connector, profile).await?,
+        );
         let inbox = handle.publish_inbox(&network, &roles).await?;
         let done = work(&handle, inbox).await?;
         handle.close().await?;

@@ -9,7 +9,8 @@ use pigeon_crypto::{mothers::flipped_byte, write_grant::GrantNode};
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::own_mailboxes::{
     advance, advance_in, create, discard_stale_registrations_in, discard_superseded_write_key_in,
-    load, mark_registered, move_registered_with, registered_version, stale_registrations,
+    holds_registration, load, mark_registered, move_registered_with, registered_version,
+    stale_registrations, stored_version,
 };
 
 fn registered_record_name(network_bytes: &[u8], peer_id: &[u8]) -> String {
@@ -394,4 +395,47 @@ fn a_rotation_removes_every_registered_record_of_its_network_whatever_its_node_p
         Vec::<String>::new()
     );
     assert!(fixture.database.get(&other_network).unwrap().is_some());
+}
+
+/// The hex of one name starts with the hex of the other, so a prefix that did not end the name of
+/// the network would answer for both.
+#[test]
+fn whether_a_node_accepted_a_mailbox_is_answered_for_the_whole_name_of_its_network() {
+    let fixture = fixture();
+    let holds = |name: &[u8]| holds_registration(&fixture.database, &network(name)).unwrap();
+    assert!(
+        !holds(b"public"),
+        "a created mailbox was accepted by nobody"
+    );
+
+    mark_registered(&fixture.database, &fixture.mailbox, NODE, &address()).unwrap();
+
+    assert!(holds(b"public"));
+    assert!(!holds(b"publi"));
+    assert!(!holds(b"public2"));
+}
+
+#[test]
+fn the_stored_version_is_the_one_of_the_mailbox_of_that_network() {
+    let fixture = fixture();
+    let stored = |name: &[u8]| stored_version(&fixture.database, &network(name));
+    assert_eq!(stored(b"public"), Ok(Some(1)));
+    assert_eq!(stored(b"publi"), Ok(None));
+
+    advance(
+        &fixture.database,
+        &fixture.root_key,
+        &fixture.mailbox,
+        &write_key(&fixture.root_key),
+    )
+    .unwrap();
+
+    assert_eq!(stored(b"public"), Ok(Some(2)));
+    let name = super::support::mailbox_record_name(b"public");
+    let record = fixture.database.get(&name).unwrap().unwrap().to_vec();
+    fixture.database.put(&name, &record[1..]).unwrap();
+    assert_eq!(
+        stored(b"public"),
+        Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
+    );
 }

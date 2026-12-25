@@ -36,15 +36,15 @@ use super::{
     wire::{wire_public, wire_secret},
 };
 use crate::{
-    ContactCard, ContactDeviceChange, ContactProfileFetch, ContactTrust, InboxOutcome,
+    ContactCard, ContactDeviceChange, ContactProfileFetch, ContactTrust, InboxOutcome, InboxReads,
     MessagingTarget, NetworkId, NodeRoles, NoticeAnswer, OwnDeviceRow, OwnProfile, PendingRotation,
     ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber, StoredNode,
     error::TransportError,
     identifiers::{AccountId, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
-        AcceptReport, AddedContact, DeliveryState, HistoryRowId, MessageId, MessageRequestTexts,
-        ResendReport, RotationRunReport, RowDelivery, SendReport,
+        AcceptReport, AddedContact, DeliveryState, HistoryRowId, KeptText, MessageId,
+        MessageRequestTexts, ResendReport, RotationRunReport, RowDelivery, SendReport,
     },
     node_address::KnownNode,
     own_recheck::NetworkNodes,
@@ -81,6 +81,8 @@ wire_public!(HistoryCursor);
 wire_public!(HistoryPageSize);
 wire_public!(HistoryRowId);
 wire_public!(HistoryUsage);
+wire_public!(InboxReads);
+wire_public!(KeptText);
 wire_public!(KnownNode);
 wire_public!(LinkedView);
 wire_public!(LinkingStatus);

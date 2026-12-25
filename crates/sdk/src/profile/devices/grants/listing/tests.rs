@@ -13,7 +13,7 @@ use pigeon_crypto::{
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::{
     error::{MailboxError, StoreError},
-    received_grants::SenderDeviceAddress,
+    received_grants::{SenderDeviceAddress, plant_row_for_a_test, remove_row_for_a_test},
 };
 
 use super::{StoredGrant, open_probe};
@@ -228,12 +228,12 @@ fn a_grant_replaced_by_a_higher_version_is_listed_once_at_that_version() {
 fn a_record_that_is_not_a_grant_fails_the_listing_and_is_not_skipped() {
     let (_disk, profile) = Disk::new();
     hold(&profile, 1, b"public", 1);
-    assert!(
-        profile
-            .database
-            .put_if_absent("grant.v1.not-an-address.7075626c6963", &[0; 135])
-            .unwrap()
-    );
+    plant_row_for_a_test(
+        &profile.database,
+        "grant.v1.not-an-address.7075626c6963",
+        &[0; 135],
+    )
+    .unwrap();
 
     let error = profile.received_grants().err().unwrap();
 
@@ -262,12 +262,7 @@ fn record_name(sender_byte: u8, network_name: &[u8]) -> String {
 fn a_well_named_record_with_a_body_that_is_not_a_grant_fails_the_listing_and_is_not_skipped() {
     let (_disk, profile) = Disk::new();
     hold(&profile, 1, b"public", 1);
-    assert!(
-        profile
-            .database
-            .put_if_absent(&record_name(2, b"other"), &[0; 7])
-            .unwrap()
-    );
+    plant_row_for_a_test(&profile.database, &record_name(2, b"other"), &[0; 7]).unwrap();
 
     // The listing reads the public fields of every record, so the body fails it
     // before any key is opened.
@@ -294,12 +289,7 @@ fn a_grant_whose_sealed_key_was_edited_fails_its_open_as_a_key_that_does_not_ope
     // `node_for_tests(1)`, which `hold` grants name.
     let last = edited.len() - 2 - crate::grant_node::node_for_tests(1).as_bytes().len();
     edited[last] ^= 0x01;
-    assert!(
-        profile
-            .database
-            .replace_if(&name, &stored, &edited)
-            .unwrap()
-    );
+    plant_row_for_a_test(&profile.database, &name, &edited).unwrap();
 
     let error = open_every_row(&profile).err().unwrap();
 
@@ -444,7 +434,7 @@ fn a_row_removed_after_the_listing_fails_its_open() {
     let (_disk, profile) = Disk::new();
     hold(&profile, 1, b"public", 1);
     let listed = profile.received_grants().unwrap();
-    profile.database.delete(&record_name(1, b"public")).unwrap();
+    assert!(remove_row_for_a_test(&profile.database, &record_name(1, b"public")).unwrap());
     let row = listed[0].stored_row().unwrap();
 
     let error = profile.with_received_grant(row, |_| ()).err().unwrap();

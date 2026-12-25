@@ -17,13 +17,13 @@ use std::{collections::HashMap, sync::Mutex};
 
 use pigeon_crypto::write_grant::GrantNode;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::own_mailboxes::OwnMailbox;
+use pigeon_store::own_mailboxes::{self, OwnMailbox};
 
 use super::Profile;
 use crate::{
     error::SdkError,
     identifiers::NetworkId as SdkNetworkId,
-    mailbox_vault::{MailboxVault as _, mailbox_node},
+    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault as _, mailbox_node},
 };
 
 /// The node that reads each own mailbox in this open, by network: in memory only.
@@ -54,6 +54,23 @@ impl Profile {
     /// or ran a rotation round.
     pub(crate) fn note_reading_node(&self, network: &NetworkId, address: &str) {
         self.reading_nodes.note(network, address);
+    }
+
+    /// Whether a node is known to have held an inbox of this device in `network`: a record says that
+    /// one accepted it, or the mailbox is past its first registration version. The second half is
+    /// for a rotation round, which deletes the records of the old version before any node is asked:
+    /// the records alone would refuse a device that rotated with its node away. A mailbox at the
+    /// first version proves nothing, because it is created before the first dial. No mailbox key is
+    /// opened.
+    ///
+    /// # Errors
+    /// [`SdkError::Store`] when the records cannot be read, or the mailbox record is malformed.
+    pub(crate) fn inbox_is_registered(&self, network: &NetworkId) -> Result<bool, SdkError> {
+        if own_mailboxes::holds_registration(&self.database, network)? {
+            return Ok(true);
+        }
+        let version = own_mailboxes::stored_version(&self.database, network)?;
+        Ok(version.is_some_and(|version| version > FIRST_REGISTRATION_VERSION))
     }
 
     /// The node `mailbox` is read at in this run, as a grant names it, or `None` when none

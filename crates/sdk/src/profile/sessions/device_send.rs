@@ -63,6 +63,7 @@ pub(crate) use queue::{CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow
 #[cfg(test)]
 pub(in crate::profile) use queue::{EnqueueError, Entry};
 pub(in crate::profile) use rounds::Sealed;
+use rounds::silent_current_state;
 
 /// What a round of a send seals and stamps with: the content, the own records
 /// that go with it and the clock of the session.
@@ -160,7 +161,8 @@ impl Profile {
     /// the contact, the device read from the **stored** contact, then the
     /// bundle fetched), starts a state from it and seals. The row is committed
     /// against the contact the resolution stored, only while the key still
-    /// holds the id there: no row is written under a revoked key (point 6.5).
+    /// holds the id there: no row is written under a revoked key (point 6.5). When the state it
+    /// replaces is the silent one, the commit makes the other texts sealed on it due.
     async fn seal_from_new_state<N: DirectoryNode>(
         &self,
         account: &Account,
@@ -174,6 +176,10 @@ impl Profile {
         // The resolution fetched and verified the list: it was this open's
         // first-send fetch for the device (`first_send.rs`).
         self.record_resolved_list(&resolved);
+        let silent = match &stale {
+            Some(conversation) => silent_current_state(sealing.queue, conversation)?,
+            None => None,
+        };
         let mut conversation = match stale {
             Some(mut conversation) => {
                 conversation.start_new_state(
@@ -201,6 +207,7 @@ impl Profile {
                 device: &resolved.device,
             },
             sealing.queue,
+            silent.as_ref(),
         )
     }
 

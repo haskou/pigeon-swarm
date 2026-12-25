@@ -15,12 +15,17 @@
 //!
 //! A kept send (`queue.rs`) writes its copy in the same transaction, a text with the base key of
 //! the session state it was sealed on: the blob is the only copy once the ratchet moved, so both
-//! are stored or none, and a cap of the outbox rolls both back.
+//! are stored or none, and a cap of the outbox rolls both back. A state that was started because a
+//! text got no answer on the one before it makes the other texts of that silent state due in the
+//! same transaction (ADR 0021 section 2.6.2, "Re-seal").
 
 use pigeon_core::outbound::OutboundConversation;
-use pigeon_crypto::{error::DirectoryError, identity_records::device_list::RemoteDevice};
+use pigeon_crypto::{
+    error::DirectoryError, identity_records::device_list::RemoteDevice,
+    session::record::SessionRecordAddress,
+};
 use pigeon_store::{
-    outbox::{SealedBlob, StateBaseKey},
+    outbox::{SealedBlob, StateBaseKey, make_due_in},
     sessions::SessionRows,
 };
 
@@ -80,7 +85,9 @@ impl Profile {
     /// `target.basis`, and only then may a write grant go with `content`
     /// (`devices/grants/send.rs`). With a `queue`, the sealed blob is stored
     /// as a queued copy for `target.device` in the same transaction, so a copy
-    /// the caller then fails to send is sent again by the drain.
+    /// the caller then fails to send is sent again by the drain. `silent` is the state that
+    /// `conversation` just replaced because the text of `queue` got no answer on it: the other
+    /// texts for the device that a node took and that were sealed on it are due from now on.
     pub(super) fn seal_and_commit(
         &self,
         conversation: &mut OutboundConversation,
@@ -88,9 +95,13 @@ impl Profile {
         own_records: &PublishedRecords,
         target: DeviceAndBasis<'_>,
         queue: Option<&QueueCopy>,
+        silent: Option<&StateBaseKey>,
     ) -> Result<Vec<u8>, SdkError> {
         let DeviceAndBasis { basis, device } = target;
         ensure_holder(basis, device)?;
+        let silent = silent
+            .map(|state| SessionRecordAddress::of(device).map(|address| (address, state)))
+            .transpose()?;
         // Before the seal: a clock that cannot stamp the copy refuses the send
         // before the ratchet moves.
         let now = queue.map(|_| self.outbox_now()).transpose()?.unwrap_or(0);
@@ -140,6 +151,9 @@ impl Profile {
                     history_failed = error.history();
                     error.into_store()
                 })?;
+            if let Some((address, state)) = &silent {
+                make_due_in(transaction, address, Some(state), now)?;
+            }
             Ok(())
         });
         // The write of the row is final only now: a row of a transaction that rolled back is not.

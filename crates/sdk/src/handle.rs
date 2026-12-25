@@ -112,12 +112,14 @@ use self::{
     wire::{Slot, Wire},
 };
 use crate::{
-    AsMessagingTarget, ConfirmedProfile, ContactCard, InboxOutcome, NetworkId, NodeRoles,
-    PendingRotation, RecheckSettings,
+    AsMessagingTarget, ConfirmedProfile, ContactCard, InboxOutcome, InboxReads, NetworkId,
+    NodeRoles, PendingRotation, RecheckSettings,
     error::TransportError,
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
-    messenger::{AcceptReport, AddedContact, RotationRunReport, SendReport},
+    messenger::{
+        AcceptReport, AddedContact, HistoryRowId, KeptText, RotationRunReport, SendReport,
+    },
     own_recheck::NetworkNodes,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::{Profile, ProfileError},
@@ -435,6 +437,41 @@ impl Handle {
         })
     }
 
+    /// Keeps the unsent text of `row`, stored for `account`, until an inbox of its network is open:
+    /// its message is in the chat history under the same id and waits for its keys, and
+    /// [`Handle::resend_queued`] sends it once the inbox is open. It is for a front end that has no
+    /// receiver of the network, because the own node was not reached since the start. It asks no
+    /// node and seals nothing. The text and its network come from the unsent text, and the time of
+    /// the message is the time of this call.
+    ///
+    /// A call that is dropped can still keep the text: read the unsent texts before you call again.
+    ///
+    /// # Errors
+    /// After every error but [`HandleError::Closed`] and [`HandleError::ActorPanicked`] the unsent
+    /// text is there as it was; after those two, [`Handle::unsent_texts`] says whether it was kept.
+    /// [`HandleError::ReceiverExists`] when a receiver of the network is live: the text goes out by
+    /// [`Handle::send_unsent`]. [`HandleError::Sdk`] with
+    /// [`SdkError::UnsentRefused`](crate::error::SdkError::UnsentRefused) when `account` has no
+    /// unsent text of `row`;
+    /// [`SdkError::OwnDeviceRemoved`](crate::error::SdkError::OwnDeviceRemoved);
+    /// [`SdkError::NotKept`](crate::error::SdkError::NotKept) with why the text may not wait;
+    /// [`SdkError::NoActiveDevice`](crate::error::SdkError::NoActiveDevice);
+    /// [`SdkError::VerifiedIdentityChanged`](crate::error::SdkError::VerifiedIdentityChanged);
+    /// [`SdkError::HistoryWrite`](crate::error::SdkError::HistoryWrite) and
+    /// [`SdkError::OutboxFull`](crate::error::SdkError::OutboxFull) for a bound that is reached;
+    /// and for a failure of the database.
+    pub fn keep_text(
+        &self,
+        account: &AccountId,
+        row: HistoryRowId,
+    ) -> impl Future<Output = Result<KeptText, HandleError>> + Send + use<> {
+        self.call(|reply| Command::KeepText {
+            account: Slot::new(*account),
+            row: Slot::new(row),
+            reply,
+        })
+    }
+
     /// Accepts the message request of the account of `target`: [`Messenger::accept`]. An error
     /// means that nobody was accepted, except [`HandleError::Closed`], which says nothing about
     /// it; a reply that could not be made is in the answer ([`AcceptReport::reply`]).
@@ -706,6 +743,20 @@ impl Handle {
         receiver: ReceiverId,
     ) -> impl Future<Output = Result<Option<TransportError>, HandleError>> + Send + use<> {
         self.call(|reply| Command::LastIntroError {
+            receiver: Slot::new(receiver),
+            reply,
+        })
+    }
+
+    /// What the reads of the own mailbox and of the own intro queue ended with, a read that the
+    /// node left without an answer included: [`Receiver::inbox_reads`].
+    ///
+    /// [`Receiver::inbox_reads`]: crate::Receiver::inbox_reads
+    pub fn inbox_reads(
+        &self,
+        receiver: ReceiverId,
+    ) -> impl Future<Output = Result<InboxReads, HandleError>> + Send + use<> {
+        self.call(|reply| Command::InboxReads {
             receiver: Slot::new(receiver),
             reply,
         })

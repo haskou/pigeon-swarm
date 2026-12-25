@@ -81,6 +81,22 @@ impl From<AuthorizationError> for OwnExitError {
 }
 
 impl OwnExitError {
+    /// What a deletion of a profile left, as the result of an exit: `Ok` only for a removal that
+    /// left nothing. The one place that maps [`ProfileRemoved`] to this error, arm by arm with no
+    /// catch-all, so a new outcome does not compile until it is handled.
+    ///
+    /// # Errors
+    /// [`Self::KeyStoreItemKept`], [`Self::UnusableLocatorKept`] and [`Self::LocatorKept`], each
+    /// for the outcome of its name; the profile itself is gone.
+    pub const fn of_removal(removed: ProfileRemoved) -> Result<(), Self> {
+        match removed {
+            ProfileRemoved::Complete => Ok(()),
+            ProfileRemoved::T1ItemKept => Err(Self::KeyStoreItemKept),
+            ProfileRemoved::UnusableT1LocatorKept => Err(Self::UnusableLocatorKept),
+            ProfileRemoved::LocatorKept => Err(Self::LocatorKept),
+        }
+    }
+
     /// Whether a keep of the failed call returned `Ok`: the list that revokes
     /// this device's own key is kept here whatever the node answered (spec
     /// section 3.2, "A revocation that no node confirmed"). The same fact as
@@ -163,8 +179,7 @@ impl Profile {
 
     /// [`Profile::delete_this_device_profile`] through the store's file-system
     /// port and a T1 store, so a test can watch the removals and the
-    /// store calls. The outcome is mapped arm by arm, with no catch-all for the
-    /// key-store classes.
+    /// store calls. What the removal left is mapped by [`OwnExitError::of_removal`].
     pub(crate) fn delete_this_device_profile_through(
         self,
         authorization: UserAuthorization,
@@ -174,10 +189,7 @@ impl Profile {
         let account = self.stored_account()?;
         let _spent = authorization.spend_for(&account)?;
         match self.remove_files(files, source) {
-            Ok(ProfileRemoved::Complete) => Ok(()),
-            Ok(ProfileRemoved::T1ItemKept) => Err(OwnExitError::KeyStoreItemKept),
-            Ok(ProfileRemoved::UnusableT1LocatorKept) => Err(OwnExitError::UnusableLocatorKept),
-            Ok(ProfileRemoved::LocatorKept) => Err(OwnExitError::LocatorKept),
+            Ok(removed) => OwnExitError::of_removal(removed),
             Err(ProfileError::Store(StoreCause(StoreError::KeyFile(
                 KeyFileError::KeyStoreNotReady,
             )))) => Err(OwnExitError::KeyStoreNotReady),

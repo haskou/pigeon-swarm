@@ -38,15 +38,15 @@ use super::{
     wire::{Slot, Wire, commands},
 };
 use crate::{
-    ContactCard, ContactDeviceChange, ContactProfileFetch, ContactTrust, MessagingTarget,
-    NetworkId, NodeRoles, NoticeAnswer, OwnDeviceRow, OwnProfile, PendingRotation, ProfileEdit,
-    PublicProfile, RecheckSettings, SafetyNumber, StoredNode,
+    ContactCard, ContactDeviceChange, ContactProfileFetch, ContactTrust, InboxReads,
+    MessagingTarget, NetworkId, NodeRoles, NoticeAnswer, OwnDeviceRow, OwnProfile, PendingRotation,
+    ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber, StoredNode,
     error::{SdkError, TransportError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
-        AcceptReport, AddedContact, DeliveryState, HistoryRowId, MessageId, MessageRequestTexts,
-        ResendReport, RotationRunReport, RowDelivery, SendReport,
+        AcceptReport, AddedContact, DeliveryState, HistoryRowId, KeptText, MessageId,
+        MessageRequestTexts, ResendReport, RotationRunReport, RowDelivery, SendReport,
     },
     node_address::KnownNode,
     own_recheck::NetworkNodes,
@@ -131,6 +131,7 @@ commands! {
             target: MessagingTarget,
             row: HistoryRowId,
         } -> SendReport,
+        KeepText { account: AccountId, row: HistoryRowId } -> KeptText,
         Accept { receiver: ReceiverId, target: MessagingTarget, network: NetworkId } -> AcceptReport,
         ConfirmSenders { target: MessagingTarget } -> AccountId,
         TargetOfContact { account: AccountId, roles: NodeRoles } -> MessagingTarget,
@@ -192,6 +193,7 @@ commands! {
         ConfirmDelivered { receiver: ReceiverId } -> (),
         LastMailboxError { receiver: ReceiverId } -> Option<TransportError>,
         LastIntroError { receiver: ReceiverId } -> Option<TransportError>,
+        InboxReads { receiver: ReceiverId } -> InboxReads,
         CloseReceiver { receiver: ReceiverId } -> (),
         HistoryPage {
             account: AccountId,
@@ -247,6 +249,7 @@ impl Command {
             | Self::AddContact { .. }
             | Self::Send { .. }
             | Self::SendUnsent { .. }
+            | Self::KeepText { .. }
             | Self::Accept { .. }
             | Self::ConfirmSenders { .. }
             | Self::TargetOfContact { .. }
@@ -292,6 +295,7 @@ impl Command {
             | Self::ConfirmDelivered { .. }
             | Self::LastMailboxError { .. }
             | Self::LastIntroError { .. }
+            | Self::InboxReads { .. }
             | Self::CloseReceiver { .. }
             | Self::HistoryPage { .. }
             | Self::MarkConversationRead { .. }

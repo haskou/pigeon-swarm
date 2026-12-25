@@ -22,9 +22,9 @@ use crate::mailbox_names::{PUBLIC_LEN, SEALED_LEN, VERSION_LEN, network_from_hex
 /// names no node for the mailbox: both are refused at decode, before any AEAD.
 /// Pre-release: no such record exists to migrate.
 const GRANT_FORMAT: u8 = 3;
-/// The prefix of a grant record name; the sender address, a dot and the
-/// network id in hex follow.
-pub(super) const GRANT_PREFIX: &str = "grant.v1.";
+/// The prefix of a grant record name, closed to the generic writers of the database; the
+/// sender address, a dot and the network id in hex follow.
+pub(crate) const GRANT_PREFIX: &str = "grant.v1.";
 /// The character that ends the sender address in a record name.
 const END_OF_SENDER: char = '.';
 /// Length of a grant record up to its node: format, mailbox id, version, the

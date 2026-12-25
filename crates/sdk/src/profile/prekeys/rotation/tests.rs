@@ -3,8 +3,9 @@
 //! when it rotates and when it signs, writes and sends nothing (row P1), the one
 //! transaction before the request, and the seed opened only when the rotation
 //! is due. What the node answers is in `answers`, the record in `record`, the
-//! schedule over many opens and networks in `schedule`. A real profile, real
-//! libsignal keys and real signed bundles; the double replaces the node.
+//! times later than the clock in `clock_ahead`, the schedule over many opens and
+//! networks in `schedule`. A real profile, real libsignal keys and real signed
+//! bundles; the double replaces the node.
 
 use std::{collections::VecDeque, future::Future, time::Duration};
 
@@ -40,6 +41,7 @@ use crate::{
 };
 
 mod answers;
+mod clock_ahead;
 mod log;
 pub(crate) mod planted;
 mod record;

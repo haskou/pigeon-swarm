@@ -5,7 +5,8 @@
 //!
 //! A send keeps a text when it could seal nothing for a device and the cause is the wire
 //! ([`keepable`]); it never keeps a text whose failure says the text could never go (a record that
-//! does not verify, a device that is not active, a full outbox). The pass applies
+//! does not verify, a device that is not active, a full outbox). A front end with no open inbox
+//! keeps an unsent text with no send ([`Messenger::keep_text`]). The pass applies
 //! `pigeon_core::outbox::pending::verdict` to each kept text before any node is asked, then seals
 //! each text that may move by the route of a fresh send of its device: the copy is queued under
 //! the id of the kept text, in the transaction of its session row, which deletes the kept text.
@@ -28,16 +29,16 @@ use pigeon_crypto::{
 use pigeon_store::outbox::PendingCopy;
 
 use super::{
-    CardNodes, Content, Delivery, QueuedCopyRef, SendReport, Target,
+    CardNodes, Content, Delivery, QueuedCopyRef, ReadUnsent, SendReport, Target,
     copies::{HistoryRowId, MessageId},
-    report::ResendReport,
+    report::{KeptText, ResendReport},
     reseal::ResealPass,
     routes::{CopyTrail, Routed},
 };
 use crate::{
     contact_card::ContactCard,
     directory::DirectoryClient,
-    error::SdkError,
+    error::{NotKept, SdkError},
     identifiers::DeviceId as SdkDeviceId,
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, timestamp_ms},
@@ -115,10 +116,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// The end of a send of a text that failed with `error` before any device was routed (the
     /// account could not be resolved, or its list not fetched): keeps the text for every active
     /// device of the stored contact of the card and reports each as [`Delivery::Queued`], or
-    /// returns `error` when nothing may be kept ([`keepable`], a text only, a stored contact
-    /// of the card that is an accepted correspondent, an open send gate). An account that was
-    /// never accepted, an open message request included, keeps nothing: its text would go later
-    /// without the checks of an acceptance.
+    /// returns `error` when nothing may be kept ([`keepable`], a text only, and what
+    /// `Profile::keep_pending` refuses). An account that was never accepted, an open message
+    /// request included, keeps nothing: its text would go later without the checks of an
+    /// acceptance.
     ///
     /// # Errors
     /// `error`; [`SdkError::OwnDeviceRemoved`] when this device was removed from its account;
@@ -140,15 +141,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let Some(peer) = self.profile.held_contact_account_crypto(card)? else {
             return Err(error);
         };
-        if !self.profile.is_correspondent_crypto(&peer)? {
-            return Err(error);
-        }
         let keep = Keep {
             text,
             row,
             network: network.as_bytes(),
         };
-        let Some(kept) = self
+        let Ok(kept) = self
             .profile
             .keep_pending(&peer, &Recipients::Every, &keep)?
         else {
@@ -158,6 +156,37 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             kept,
             HistoryRowId::from_core(*row.id()),
         ))
+    }
+
+    /// Keeps `unsent`, a text for `account`, for every active device of the contact with no send:
+    /// for a front end that has no receiver of its network. It reads and writes the profile alone.
+    /// The caller made sure that no receiver of the network is live, because a send checks more:
+    /// the list just served and the warning of a changed identity.
+    ///
+    /// # Errors
+    /// In the order they are asked: [`SdkError::OwnDeviceRemoved`]; [`SdkError::NotKept`] with
+    /// `NoInbox`; what `Profile::keep_pending` refuses and its errors. The unsent text is there as
+    /// it was after each.
+    pub(crate) fn keep_text(
+        &self,
+        account: &AccountId,
+        unsent: &ReadUnsent,
+    ) -> Result<KeptText, SdkError> {
+        self.refuse_when_removed_dropping()?;
+        let network = unsent.network().as_proto();
+        if !self.profile.inbox_is_registered(network)? {
+            return Err(NotKept::NoInbox.into());
+        }
+        let row = self.profile.sent_row_of_unsent(unsent.row);
+        let keep = Keep {
+            text: &unsent.text,
+            row: &row,
+            network: network.as_bytes(),
+        };
+        let _ = self
+            .profile
+            .keep_pending(account, &Recipients::Every, &keep)??;
+        Ok(KeptText::of(HistoryRowId::from_core(unsent.row)))
     }
 
     /// The report of a send that kept its text for every device in `kept`.
@@ -218,8 +247,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// The text of `target` kept for `device`, reported as a queued copy; `None` when nothing may
-    /// be kept (the send gate is not open), and the failed result of a keep that a cap refuses or
-    /// that finds this device removed from its account.
+    /// be kept (`Profile::keep_pending` refuses it), and the failed result of a keep that a cap
+    /// refuses or that finds this device removed from its account.
     fn keep_for_device(&self, target: &Target<'_>, device: &RemoteDevice) -> Option<Routed> {
         let Content::Text { text, row } = &target.content else {
             return None;
@@ -233,11 +262,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .profile
             .keep_pending(target.peer, &Recipients::One(device), &keep)
         {
-            Ok(Some(kept)) => kept.first().map(|copy| Routed {
+            Ok(Ok(kept)) => kept.first().map(|copy| Routed {
                 delivery: Delivery::Queued,
                 copy: Some(MessageId::from_core(copy.id)),
             }),
-            Ok(None) => None,
+            Ok(Err(_)) => None,
             Err(error) => Some(Routed::failed(error)),
         }
     }

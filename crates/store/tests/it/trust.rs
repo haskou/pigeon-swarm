@@ -22,7 +22,7 @@ use pigeon_crypto::mothers;
 use pigeon_crypto::safety_number::SafetyNumber;
 use pigeon_store::correspondents::contains;
 use pigeon_store::correspondents::trust::{
-    PqKeyBytes, apply, apply_in, decode_state, encode_state, load, load_in,
+    PqKeyBytes, apply, apply_in, decode_state, encode_state, load, load_in, plant_row_for_a_test,
 };
 use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
@@ -81,9 +81,7 @@ fn stored_bytes(database: &Database, account: &AccountId) -> Option<Vec<u8>> {
 
 /// Another writer stores `held` as the record of `account`, whatever was there.
 fn seed_record(database: &Database, account: &AccountId, held: &TrustState) {
-    database
-        .put(&record_name(account), &encode_state(held))
-        .unwrap();
+    plant_row_for_a_test(database, account, &encode_state(held)).unwrap();
 }
 
 /// The canonical bytes of the state "verified, no conflict, no acknowledged key".
@@ -354,7 +352,7 @@ fn a_verdict_decided_for_one_contact_never_writes_the_record_of_another() {
 fn a_malformed_trust_record_is_never_overwritten() {
     let (_directory, database, account) = fresh();
     let damaged = [FORMAT_ONE, 1, 0, 0, 0];
-    database.put(&record_name(&account), &damaged).unwrap();
+    plant_row_for_a_test(&database, &account, &damaged).unwrap();
 
     assert_eq!(
         load(&database, &account).map(|_| ()),

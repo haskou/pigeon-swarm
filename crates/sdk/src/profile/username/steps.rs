@@ -7,7 +7,7 @@
 use pigeon_core::account::Account;
 use pigeon_core::error::CoreError;
 use pigeon_core::handle_publication::{
-    HandleStep, HeldName, IndexKeys, PublicationState, held_entries_from, sign_step,
+    HandleStep, HeldName, IndexKeys, held_entries_from, sign_step,
 };
 use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
 use pigeon_crypto::handle::name::HandleName;
@@ -16,7 +16,7 @@ use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
 use pigeon_proto::handle_entry::HandleKind;
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::own_handles::{self, OwnHandle, PendingStep};
+use pigeon_store::own_handles::{self, OwnHandle, PendingStep, StepRole};
 use pigeon_store::own_records::malformed;
 
 use super::served::ServedEntry;
@@ -115,6 +115,8 @@ impl Answer {
 /// What sending the kept step did: the store as it stands and the answers.
 pub(super) struct Sent {
     pub(super) own: OwnHandle,
+    /// The role of the step that was sent.
+    pub(super) role: StepRole,
     pub(super) results: Vec<KeyOutcome>,
     /// The `published_at` of the entry that a node serves over the withdrawal that stays kept.
     pub(super) served_at: Option<u64>,
@@ -124,9 +126,10 @@ impl Profile {
     /// Signs `step` as the next version and keeps it, with the choice it makes
     /// and the keys a node may then hold, before anything is sent, in the place
     /// of a step that is still kept: one signed record for each key of the
-    /// step, all of the one version. Returns the kept record. A name that is
-    /// new starts the rename clock here, so an answer lost on the wire still
-    /// counts; a refusal gives the time back ([`Profile::fold_answer`]).
+    /// step, all of the one version. Returns the kept record. An entry that
+    /// introduces a name ([`role_of`]) starts the rename clock here, so an answer
+    /// lost on the wire still counts; a refusal under every key leaves no time
+    /// ([`Profile::fold_answer`]).
     ///
     /// The one function that signs a username record: it asks first whether this
     /// device was removed from the account, and a removed one signs nothing.
@@ -157,18 +160,13 @@ impl Profile {
         let usable = UsableTimes::of(own, now, rules);
         let signed_at = usable.next(now);
         let records = sign_step(account, step, network, version, signed_at)?;
-        let introduces_name =
-            step.kind == HandleKind::Entry && before.is_none_or(|held| *held.name() != step.name);
-        let published_before = usable.name_published_at;
-        let name_published_at = if introduces_name {
+        let role = role_of(step, before, usable.name_published_at);
+        let name_published_at = if role.introduces_name() {
             Some(signed_at)
         } else {
-            published_before
+            usable.name_published_at
         };
-        let mut pending = PendingStep::new(records, published_before)?;
-        if step.renews(before) {
-            pending = pending.renewing()?;
-        }
+        let pending = PendingStep::new(records, role)?;
         let after = step.after(before);
         // An entry this step replaces never reached its keys: the ones that stay wanted are due.
         let never_sent = own
@@ -200,6 +198,7 @@ impl Profile {
         own: OwnHandle,
         node: &mut N,
     ) -> Result<Sent, UsernameError> {
+        let role = own.pending().map_or(StepRole::Plain, PendingStep::role);
         let mut held = own;
         let mut results = Vec::new();
         let mut served_at = None;
@@ -238,6 +237,7 @@ impl Profile {
         }
         Ok(Sent {
             own: held,
+            role,
             results,
             served_at,
         })
@@ -245,8 +245,8 @@ impl Profile {
 
     /// Writes what the answer for one key came to: the key leaves the kept step,
     /// and what a node may hold follows. An entry over the one of another device
-    /// ends there, with no other key sent. Only an entry that no key holds gives
-    /// the rename time back.
+    /// ends there, with no other key sent. For an entry that introduces a name, a
+    /// refusal under every key leaves no time.
     #[deny(clippy::wildcard_enum_match_arm)]
     fn fold_answer(
         &self,
@@ -256,13 +256,7 @@ impl Profile {
         kind: IndexKind,
         answer: Answer,
     ) -> Result<OwnHandle, UsernameError> {
-        let key = match kind {
-            IndexKind::FullHandle => PublicationState::FullHandleOnly.keys(),
-            IndexKind::Name => IndexKeys {
-                full_handle: false,
-                name: true,
-            },
-        };
+        let key = IndexKeys::only(kind);
         let current = held.current().ok_or_else(malformed)?;
         let mut published_at = held.name_published_at();
         let mut entries_from = held.entries_from();
@@ -284,8 +278,8 @@ impl Profile {
             }
             Answer::NotHeld => {
                 let left = current.without(key);
-                if left.held().is_empty() {
-                    published_at = pending.published_before();
+                if left.held().is_empty() && pending.role().introduces_name() {
+                    published_at = None;
                 }
                 left
             }
@@ -304,24 +298,31 @@ impl Profile {
     }
 }
 
+/// What `step` does to the name after `before`, when `name_published_at` is the usable time of that
+/// name. An entry introduces its name when the own record holds another one or keeps no time: a name
+/// that every key refused left none, so the entry that is taken starts the 24 hours.
+fn role_of(
+    step: &HandleStep,
+    before: Option<&HeldName>,
+    name_published_at: Option<u64>,
+) -> StepRole {
+    match (step.kind, name_published_at) {
+        (HandleKind::Entry, None) => StepRole::FirstName,
+        (HandleKind::Entry, Some(_)) if step.introduces_name(before) => StepRole::Rename,
+        (HandleKind::Entry, Some(_)) if step.renews(before) => StepRole::Renewal,
+        (HandleKind::Withdrawal, _) | (HandleKind::Entry, Some(_)) => StepRole::Plain,
+    }
+}
+
 /// Whether a refused key of `pending` leaves the older entry of the account in place: only a
 /// renewal that the node refused at a check of the refusal order. A full key, account bound,
 /// share or identity limit says the account holds nothing under the key, so there is nothing to
 /// renew (ADR 0030 section 3, renewal).
 const fn keeps_older_entry(pending: &PendingStep, outcome: HandlePublishOutcome) -> bool {
-    pending.is_renewal() && matches!(outcome, HandlePublishOutcome::Refused(_))
-}
-
-/// Whether the kept step of `own` is the new entry of a rename: an entry that
-/// introduced a name (the time of the name is not the one before the step) after
-/// an earlier name. The withdrawals of the old name were all sent before the
-/// entry was kept.
-pub(super) fn is_rename_entry(own: &OwnHandle) -> bool {
-    own.pending().is_some_and(|step| {
-        step.kind() == HandleKind::Entry
-            && step.published_before().is_some()
-            && own.name_published_at() != step.published_before()
-    })
+    matches!(
+        (pending.role(), outcome),
+        (StepRole::Renewal, HandlePublishOutcome::Refused(_))
+    )
 }
 
 /// The key of `name` of `account` in `kind`'s index.

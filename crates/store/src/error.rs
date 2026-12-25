@@ -92,11 +92,11 @@ pub enum StoreError {
     #[error("file system error: {0:?}")]
     Io(std::io::ErrorKind),
     /// A generic writer or deleter of the database was given a name in a
-    /// namespace that only its own module writes: the sessions table, the chat
-    /// history, the outbox, a contact tombstone, the seen message ids or the message requests (a
-    /// deleter: every one but the sessions table).
-    /// Nothing was written or removed. The error carries neither the name nor
-    /// the value (ADR 0011 section 2.6).
+    /// namespace that is closed to it, because only the module of the record
+    /// uses it: `NAMESPACES` in `database/reserved.rs` is the list and says
+    /// which namespaces a deleter may still use. Nothing was written or
+    /// removed. The error carries neither the name nor the value (ADR 0011
+    /// section 2.6).
     #[error("the record name is reserved for a table of the store")]
     ReservedRecordName,
     /// The format record of the profile database.

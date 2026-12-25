@@ -26,11 +26,11 @@ use pigeon_proto::payload_envelope::{MAX_TEXT_BYTES, text_body_length};
 use zeroize::Zeroizing;
 
 use super::names::{NameRange, UNSENT_PREFIX, unsent_identity, unsent_name};
-use super::queue::{counted_bytes, counted_names, unsent_bytes};
+use super::queue::{account_of_part, counted_bytes, counted_names, unsent_bytes};
 use super::room::{check_bytes, check_unsent_bytes, check_unsent_counts};
 use crate::database::{Database, RawRecords, Transaction};
-use crate::error::{ContactError, OutboxError, StoreError};
-use crate::{contacts, history};
+use crate::error::{OutboxError, StoreError};
+use crate::history;
 
 /// The format byte of the one layout this version writes and reads.
 const FORMAT: u8 = 1;
@@ -245,12 +245,9 @@ pub fn accounts_with_unsent(database: &Database) -> Result<UnsentAccounts, Store
         unreadable: 0,
     };
     for part in parts {
-        match contacts::account_of_contact_named(database, part) {
-            Ok(Some(account)) => found.accounts.push(account),
-            Ok(None) | Err(StoreError::Contact(ContactError::ContactMalformed)) => {
-                found.unreadable += 1;
-            }
-            Err(other) => return Err(other),
+        match account_of_part(database, part)? {
+            Some(account) => found.accounts.push(account),
+            None => found.unreadable += 1,
         }
     }
     Ok(found)

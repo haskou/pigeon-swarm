@@ -184,6 +184,22 @@ pub(in crate::profile) fn stamp_unpublished(
     write_list(database, &stored, &stamped)
 }
 
+/// Sets every stamp that is later than `now` (Unix seconds) to `now`. A key at stamp 0 stays there.
+///
+/// # Errors
+/// A damaged list, `PublicationChanged` or [`ProfileError::Store`]; no stamp changes.
+pub(in crate::profile) fn bring_back_stamps(
+    database: &Database,
+    now: u64,
+) -> Result<(), ProfileError> {
+    let stored = StoredRetired::read(database)?;
+    let brought_back = stored.list.with_no_stamp_after(now);
+    if brought_back == stored.list {
+        return Ok(());
+    }
+    write_list(database, &stored, &brought_back)
+}
+
 fn write_list(
     database: &Database,
     stored: &StoredRetired,

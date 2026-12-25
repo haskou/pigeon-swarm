@@ -8,7 +8,7 @@ use pigeon_crypto::clock;
 
 use super::{Session, message_request_ops::acceptance_error};
 use crate::{
-    InboxOutcome, MessagingTarget, NetworkId, Receiver,
+    InboxOutcome, InboxReads, MessagingTarget, NetworkId, Receiver,
     error::{SdkError, TransportError},
     handle::{
         command::Reply,
@@ -264,6 +264,14 @@ where
             self.receivers
                 .get(receiver.into_inner())
                 .map(|inbox| inbox.last_intro_error().cloned()),
+        );
+    }
+
+    pub(super) fn inbox_reads(&mut self, receiver: Slot<ReceiverId>, reply: Reply<InboxReads>) {
+        reply.send(
+            self.receivers
+                .get(receiver.into_inner())
+                .map(Receiver::inbox_reads),
         );
     }
 

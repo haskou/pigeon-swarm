@@ -36,7 +36,7 @@ fn awaiting(alice: &Party, bob: &Party) -> AwaitingRecord {
 
 /// A message of Bob's device on a state it starts itself, for he read nothing of Alice. It
 /// acknowledges a copy that Alice never made, so it changes nothing but the session.
-async fn start_of_bob(
+pub(super) async fn start_of_bob(
     alice: &Party,
     bob: &Party,
     records: &mut DirectoryClient<MemoryDirectory>,

@@ -44,7 +44,9 @@ pub enum HandleError {
     #[error("no live receiver has this id")]
     UnknownReceiver,
     /// The network already has a live receiver: a device reads one mailbox per network (rule A1 of
-    /// ADR 0025 section 2.8.4).
+    /// ADR 0025 section 2.8.4), and a text goes out by
+    /// [`Handle::send_unsent`](super::Handle::send_unsent), not by
+    /// [`Handle::keep_text`](super::Handle::keep_text).
     #[error("this network already has a live receiver")]
     ReceiverExists,
     /// No receiver can be opened: the live receivers are at the limit of

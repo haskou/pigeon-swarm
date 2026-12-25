@@ -11,7 +11,7 @@ use pigeon_crypto::mothers;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
     SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash, holds_any_of_account,
-    sender_key_hashes_of,
+    plant_row_for_a_test, remove_row_for_a_test, sender_key_hashes_of,
 };
 
 fn account_of(address: &SenderDeviceAddress) -> SenderAccountId {
@@ -105,7 +105,7 @@ fn a_name_in_the_range_that_is_not_a_grant_name_is_an_error_and_never_no_grant()
         // Upper-case digits are another spelling.
         format!("grant.v1.{}.{}.70", "a".repeat(64), "B".repeat(64)),
     ] {
-        database.put(&planted, b"x").unwrap();
+        plant_row_for_a_test(&database, &planted, b"x").unwrap();
 
         let error = error_of(holds_any_of_account(&database, &account));
 
@@ -114,7 +114,7 @@ fn a_name_in_the_range_that_is_not_a_grant_name_is_an_error_and_never_no_grant()
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
             "{planted}"
         );
-        database.delete(&planted).unwrap();
+        assert!(remove_row_for_a_test(&database, &planted).unwrap());
     }
     // The positive control: the same account with a real grant answers.
     store(
@@ -135,9 +135,12 @@ fn the_read_opens_no_key_and_reads_no_value() {
     let from = sender('a', 'b');
     // A canonical name whose value is not a grant at all: only the name is read, so the answer
     // does not depend on any root key or on the record.
-    database
-        .put(&record_name(&from, b"public"), b"not a grant record")
-        .unwrap();
+    plant_row_for_a_test(
+        &database,
+        &record_name(&from, b"public"),
+        b"not a grant record",
+    )
+    .unwrap();
 
     assert!(holds_any_of_account(&database, &account_of(&from)).unwrap());
 }
@@ -164,9 +167,12 @@ fn the_devices_that_gave_a_grant_are_named_once_each_and_none_of_another_account
         (device(own, 2), b"public"),
         (device(other, 3), b"public"),
     ] {
-        database
-            .put(&record_name(&from, in_network), b"not a grant record")
-            .unwrap();
+        plant_row_for_a_test(
+            &database,
+            &record_name(&from, in_network),
+            b"not a grant record",
+        )
+        .unwrap();
     }
 
     assert_eq!(

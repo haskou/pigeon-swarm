@@ -19,6 +19,7 @@ use pigeon_core::record::{RecordReader, RecordWriter};
 use pigeon_crypto::hex;
 use pigeon_crypto::write_grant::GrantNode;
 use pigeon_proto::challenge::MAX_NODE_PEER_ID_BYTES;
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MAILBOX_ID_BYTES;
 
 use super::OwnMailbox;
@@ -83,10 +84,23 @@ impl AcceptedVersion {
     }
 }
 
-/// The start of the name of every registered record of the network of `mailbox`.
+/// The start of the name of every registered record of `network`.
 /// It ends in a dot, which hex has not, so no other network starts with it.
-fn network_prefix(mailbox: &OwnMailbox) -> String {
-    format!("{REGISTERED_PREFIX}{}.", network_hex(mailbox.network()))
+fn network_prefix(network: &NetworkId) -> String {
+    format!("{REGISTERED_PREFIX}{}.", network_hex(network))
+}
+
+/// Whether a record says that a node accepted a version of the own mailbox of `network`. It reads
+/// the names of the records alone: which node, which version and whether the record reads back are
+/// not looked at.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`].
+pub fn holds_registration(database: &Database, network: &NetworkId) -> Result<bool, StoreError> {
+    Ok(!database
+        .names_with_prefix(&network_prefix(network))?
+        .is_empty())
 }
 
 /// The name of the record of `mailbox` at the node whose peer id is
@@ -95,7 +109,7 @@ fn registered_name(mailbox: &OwnMailbox, node_peer_id: &[u8]) -> Result<String, 
     if !(1..=MAX_NODE_PEER_ID_BYTES).contains(&node_peer_id.len()) {
         return Err(malformed());
     }
-    Ok(network_prefix(mailbox) + &hex::encode(node_peer_id))
+    Ok(network_prefix(mailbox.network()) + &hex::encode(node_peer_id))
 }
 
 /// The version of `mailbox` that the node of `node_peer_id` accepted and the
@@ -244,7 +258,7 @@ pub fn stale_registrations(
     mailbox: &OwnMailbox,
 ) -> Result<StaleRegistrations, StoreError> {
     require_stored(mailbox)?;
-    let names = database.names_with_prefix(&network_prefix(mailbox))?;
+    let names = database.names_with_prefix(&network_prefix(mailbox.network()))?;
     Ok(StaleRegistrations { names })
 }
 

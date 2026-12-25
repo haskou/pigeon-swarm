@@ -642,9 +642,10 @@ rate-limiter state): `down`, then `up`; an old address file fails closed on the 
 and on one edge bridge, because an internal network cannot publish ports. It publishes one port per node, as
 `<lan-ip>:<port>/tcp` on the one IPv4 address given (never `0.0.0.0`, never IPv6, never UDP; the ports start at
 `--port-base`, default 47401). Per node the relay runs one `socat` (Alpine 3.23 pinned by digest, `socat` pinned to
-an exact package version) with `range=<client-ip>/32`, `max-children=6`, `backlog=4` and an idle timeout of 120 s.
-The relay is user 65532, read-only, every capability dropped, `no-new-privileges`, 64 pids, 64 MiB, and it runs
-under a hard stop of 8 h. A `tcpdump` sidecar in the host network namespace captures the internal subnet only, so
+an exact package version) with `range=<client-ip>/32`, `max-children=16`, `backlog=4` and an idle timeout of 120 s.
+The relay is user 65532, read-only, every capability dropped, `no-new-privileges`, 128 pids, 128 MiB, and it runs
+under a hard stop of 8 h. Each node reads its operator key file from a key volume of its own, mounted read-only; `up`
+makes the file with `pigeon-node operator-key create`. A `tcpdump` sidecar in the host network namespace captures the internal subnet only, so
 the capture holds no LAN address. The capture image is built by `run.sh` with `docker build` under the run's own tag
 `<prefix>-capture:e2e`, never through `docker compose` (a compose build labels the image with its project, and a
 container inherits the labels of its image); `down` removes it. `down` selects containers and networks by the
@@ -677,34 +678,38 @@ per listener with the range of the one client, the cap and the idle timeout):
 | n3 | `netstat` in the host namespace: TCP on the bind address and the node ports only, no UDP, no wildcard, no IPv6 |
 | n4 | after `down`: the ports are closed and a dial is refused (run by `down`) |
 | n5 | a node cannot dial out: the bind address and a public address are unreachable from the node's own namespace |
-| n6 | the cap: six connections held, a seventh waits 10 s and is served within 2 s after one closes; the idle timeout: an idle connection is closed at 120 s (plus or minus 5 s) and a kept-alive one is still open at 185 s |
+| n6 | the cap: 16 connections held, the next one waits 10 s and is served within 2 s after one closes; the idle timeout: an idle connection is closed at 120 s (plus or minus 5 s) and a kept-alive one is still open at 185 s |
 | p1 | a client at the allowed address completes a libp2p handshake with the node's peer id through the relay; the same dial with a wrong peer id does not connect |
 | capture | in `rehearsal`: `capture.pcap` is a capture file and holds TCP packets to every node on port 4001 |
 
 In `hardware` mode `check` runs the shape, n1, n2, n3 and n5: the handshake, the cap and
 idle checks and the capture need the client container of `rehearsal`. n6 runs against a throwaway echo sink behind an
-extra listener of the relay, with the same `socat` options (a real node closes a stalled handshake after 5 s, so six
+extra listener of the relay, with the same `socat` options (a real node closes a stalled handshake after 5 s, so 16
 connections cannot be held against it for 10 s).
 
 **Limits behind the relay.** Every client connection reaches a node from one source address, the relay's. The counts
-below are per node and per flow, against the per-source limits of the node (in brackets); they assume at most two
-connections per node and client process and serial requests per connection.
+below are per node and per flow, against the per-source limits of the node (in brackets), with serial requests per
+connection. One device holds, to one node and for each network, 2 connections at rest, 3 while its inbox uses its
+directory connection and at most 7, besides one that is ending (ADR 0021 section 2.13.1). The 14 of the app run are two
+apps with the 3 of the inbox, 2 of the running command, 1 of the re-check of the own list and 1 that is ending each; no
+linking offer waits in that run. The connections of the command-line flows are the most that the captures of finished
+runs show open at once.
 
 | Flow | Connections | Other uses at one node |
 | --- | --- | --- |
-| F01 create | 2 [16 per prefix, 8 pending] | open challenges at most 1 [16 per prefix, 16 per peer]; Register 1 [burst 64, 60 per hour] |
-| F04, F05 | 2 | challenges at most 1 |
-| F06 link | 4 (old and new device at once) | challenges at most 2; Register 1; intro tickets 1; linking publishes 1 (2 with a retry) [burst 5, 10 per hour]; live bundles 1 (2 with a retry) [2] |
-| F07 revoke and timed rotation | 2 | challenges at most 1; Register at most 2 |
+| F01 create | 1 [16 per prefix, 8 pending] | open challenges at most 1 [16 per prefix, 16 per peer]; Register 1 [burst 64, 60 per hour] |
+| F04, F05 | 1 | challenges at most 1 |
+| F06 link | 5 (old and new device at once) | challenges at most 2; Register 1; intro tickets 1; linking publishes 1 (2 with a retry) [burst 5, 10 per hour]; live bundles 1 (2 with a retry) [2] |
+| F07 revoke and timed rotation | 6 | challenges at most 1; Register at most 2 |
 | F08a recover | 2 | Register 1 |
-| F09 fingerprint | 2 | prekey fetches 1 [burst 5, 10 per hour per target] |
-| CLI chat | 4 | Register 2; intro tickets at most 2; prekey fetches 1 |
-| app run, two instances | 4 | open challenges at most 4; at most 3 requests per second per connection [10 per second, burst 20]; Register 2; intro tickets at most 4; prekey fetches of one account by the other 2; notify streams at most 1 per instance |
+| F09 fingerprint | 8 | prekey fetches 1 [burst 5, 10 per hour per target] |
+| CLI chat | 9 | Register 2; intro tickets at most 2; prekey fetches 1 |
+| app run, two instances | 14 | open challenges at most 4; at most 3 requests per second per connection [10 per second, burst 20]; Register 2; intro tickets at most 4; prekey fetches of one account by the other 2; notify streams at most 1 per instance |
 
-Over a whole run (one source, one hour, every flow and both runs): 4 connections at the peak [16], Register at most
+Over a whole run (one source, one hour, every flow and both runs): 14 connections at the peak [16], Register at most
 16 [64], intro tickets at most 10 [20], linking publishes at most 2 [5], live bundles at most 2 [2], prekey fetches
 per target at most 4 [5], directory publishes in flight at most 2 [2]. The CLI flows, the chat and the app run never
-overlap on one set of nodes (one at a time per `up`): the peak of 4 and the cap of 6 assume it. Two accounts created
+overlap on one set of nodes (one at a time per `up`): the peak of 14 and the cap of 16 assume it. Two accounts created
 within one minute from one address pass by count (one Register each); start the second creation after the first
 has left its publishing step and run no third client in parallel.
 

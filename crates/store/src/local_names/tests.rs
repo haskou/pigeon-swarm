@@ -12,7 +12,10 @@ use pigeon_crypto::mothers;
 use pigeon_crypto::seed::Seed;
 use pigeon_proto::identity_records::MAX_DISPLAY_NAME_BYTES;
 
-use super::{LocalName, LocalNameError, clear_in, delete_in, load, load_in, record_name, set_in};
+use super::{
+    LocalName, LocalNameError, clear_in, delete_in, load, load_in, plant_row_for_a_test,
+    record_name, set_in,
+};
 use crate::contact_removal::delete_contact_in;
 use crate::contacts::{self, ContactRecord, SignedRecord};
 use crate::database::Database;
@@ -243,10 +246,7 @@ fn a_set_for_an_account_with_no_contact_writes_nothing() {
 fn a_clear_for_an_account_with_no_contact_changes_nothing() {
     let profile = Profile::new();
     let unknown = stranger(3);
-    profile
-        .database
-        .put(&record_name(&unknown), &[1, 1, b'x'])
-        .unwrap();
+    plant_row_for_a_test(&profile.database, &unknown, &[1, 1, b'x']).unwrap();
     assert_eq!(
         clear(&profile.database, &unknown),
         refusal(ContactError::ContactUnknown)
@@ -307,7 +307,7 @@ fn a_damaged_row_is_malformed_and_never_read_as_no_name() {
     let profile = Profile::new();
     let account = hold(&profile.database, 1);
     for (case, row) in damaged_rows() {
-        profile.database.put(&record_name(&account), &row).unwrap();
+        plant_row_for_a_test(&profile.database, &account, &row).unwrap();
         assert_eq!(
             load(&profile.database, &account).err(),
             Some(StoreError::Contact(ContactError::LocalNameMalformed)),
@@ -320,10 +320,7 @@ fn a_damaged_row_is_malformed_and_never_read_as_no_name() {
 fn a_set_repairs_a_damaged_row() {
     let profile = Profile::new();
     let account = hold(&profile.database, 1);
-    profile
-        .database
-        .put(&record_name(&account), &[9, 9, 9])
-        .unwrap();
+    plant_row_for_a_test(&profile.database, &account, &[9, 9, 9]).unwrap();
     set(&profile.database, &account, "repaired").unwrap();
     assert_eq!(
         held_name(&profile.database, &account).as_deref(),
@@ -335,10 +332,7 @@ fn a_set_repairs_a_damaged_row() {
 fn a_clear_removes_a_damaged_row() {
     let profile = Profile::new();
     let account = hold(&profile.database, 1);
-    profile
-        .database
-        .put(&record_name(&account), &[9, 9, 9])
-        .unwrap();
+    plant_row_for_a_test(&profile.database, &account, &[9, 9, 9]).unwrap();
     clear(&profile.database, &account).unwrap();
     assert_eq!(raw(&profile.database, &account), None);
 }
@@ -402,10 +396,7 @@ fn a_contact_added_again_after_its_delete_has_no_name() {
 fn delete_in_removes_the_row_of_an_account_with_no_contact() {
     let profile = Profile::new();
     let unknown = stranger(3);
-    profile
-        .database
-        .put(&record_name(&unknown), &[1, 1, b'x'])
-        .unwrap();
+    plant_row_for_a_test(&profile.database, &unknown, &[1, 1, b'x']).unwrap();
     profile
         .database
         .transaction(|transaction| delete_in(transaction, &unknown))

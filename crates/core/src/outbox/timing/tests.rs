@@ -379,3 +379,42 @@ fn a_taken_copy_may_be_sealed_again_in_its_first_round_until_its_age_limit() {
         );
     }
 }
+
+#[test]
+fn a_first_copy_is_due_early_between_its_due_time_and_the_end_of_its_own_wait() {
+    let settings = OutboxSettings::default();
+    let wait = settings.reseal_wait().as_secs();
+    let moved = AckWait {
+        sent_at: 1000,
+        due_at: 2000,
+    };
+    for (now, early) in [
+        (1999, false),
+        (2000, true),
+        (1000 + wait - 1, true),
+        (1000 + wait, false),
+    ] {
+        assert_eq!(
+            settings.is_due_early(Round::First, moved, now),
+            early,
+            "{now}"
+        );
+        assert!(!settings.is_due_early(Round::Reseal, moved, now), "{now}");
+    }
+    let own = first(&settings, 1000);
+    for now in [1000 + wait - 1, 1000 + wait, 1000 + wait + 1] {
+        assert!(!settings.is_due_early(Round::First, own, now), "{now}");
+    }
+}
+
+#[test]
+fn a_copy_taken_beyond_the_clock_plus_the_longest_delay_is_due_and_not_early() {
+    let settings = OutboxSettings::default();
+    let reach = settings.max_delay().as_secs();
+    let moved = AckWait {
+        sent_at: 5000 + reach + 1,
+        due_at: 5000,
+    };
+    assert!(settings.is_reseal_due(moved, 5000));
+    assert!(!settings.is_due_early(Round::First, moved, 5000));
+}

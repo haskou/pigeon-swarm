@@ -11,6 +11,7 @@ use pigeon_core::{
 };
 use pigeon_crypto::{account::AccountId, hex};
 use pigeon_store::{
+    contact_device_notices,
     contacts::{held_account_of_claim, load_tombstone},
     correspondents,
     error::StoreError,
@@ -85,15 +86,11 @@ pub(super) async fn hold_everything_of(
     assert_eq!(owner.profile.record_sent_text(&account, b"history"), None);
     let database = &owner.profile.database;
     let digits = hex::encode(account.as_bytes());
-    database
-        .put(&format!("contact.device_notices.v1.{digits}"), b"notices")
-        .unwrap();
+    contact_device_notices::plant_row_for_a_test(database, &account, b"notices").unwrap();
     public_profiles::replace_contact(database, &account, None, &signed(1, b"profile")).unwrap();
     correspondents::add_for_a_test(database, &account).unwrap();
     heard_from::plant_row_for_a_test(database, &account, &[1]).unwrap();
-    database
-        .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
-        .unwrap();
+    correspondents::trust::plant_row_for_a_test(database, &account, &[1, 1, 0, 0]).unwrap();
     owner
         .profile
         .set_contact_local_name(&account, &LocalName::new("a name of the user").unwrap())
@@ -103,7 +100,7 @@ pub(super) async fn hold_everything_of(
         .transaction(|transaction| kept_nodes::set_in(transaction, &account, &nodes))
         .unwrap();
     let grant = format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32));
-    database.put(&grant, b"grant").unwrap();
+    pigeon_store::received_grants::plant_row_for_a_test(database, &grant, b"grant").unwrap();
     owner.profile.plant_fanout(account.as_bytes()).unwrap();
     (taken, queued)
 }

@@ -8,7 +8,9 @@
 //! and send the kept bundle of the last rotation while its retired pair is held
 //! (P2), stamping the pair at the first confirmation (P3) or at the silent
 //! bound (P4). The wipe of a retired pair (P5) needs no node and comes before
-//! the step of its round (`super::wipe`), so the step may rotate again.
+//! the step of its round (`super::wipe`), so the step may rotate again. A time
+//! that was later than the clock for 30 days counts as due in P1 and P4
+//! (`clock_ahead`).
 //!
 //! The rotation, its signature at the next bundle version and the writes of the
 //! sealed set, the record `prekeys.rotation.v1` and the raised signed counter
@@ -30,6 +32,7 @@ use crate::{
     },
 };
 
+mod clock_ahead;
 mod confirm;
 mod error;
 mod kept;
@@ -76,7 +79,8 @@ impl Profile {
 
     /// Row P1, then the record of row P2: rotates a pair that is due, and
     /// returns the record to send while a retired pair is held, or `None` when
-    /// there is nothing to send.
+    /// there is nothing to send. A rotation ends the mark of `clock_ahead` that
+    /// allowed it, so a clock that steps back does not find the new times old.
     fn settle_static_pair(&self) -> Result<Option<RotationRecord>, RotationError> {
         if !matches!(self.publication_state()?, PublicationState::Published) {
             return Ok(None);
@@ -86,8 +90,16 @@ impl Profile {
             return Ok(None);
         };
         let floor = StoredFloor::read(self, FIRST_SIGNED)?;
-        if held.prekeys.static_rotation_due(clock) {
-            return self.rotate_and_keep(held, &floor);
+        let ahead_has_lasted = self.ahead_has_lasted()?;
+        let made_ahead = ahead_has_lasted
+            && held.prekeys.retired_prekey_ids().is_none()
+            && held.prekeys.current_pair_is_later_than(clock);
+        if made_ahead || held.prekeys.static_rotation_due(clock) {
+            let kept = self.rotate_and_keep(held, &floor)?;
+            if ahead_has_lasted {
+                self.forget_ahead_mark()?;
+            }
+            return Ok(kept);
         }
         if held.prekeys.retired_prekey_ids().is_none() {
             return Ok(None);

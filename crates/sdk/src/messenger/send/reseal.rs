@@ -20,6 +20,9 @@
 //! pass: each of the others would ask for the same bundle, and a later text would go first. There
 //! is no seal on the old state instead.
 //!
+//! A copy that a new session state made due early (`OutboxSettings::is_due_early`) and that finds no
+//! room in the outbox stays awaiting, where one whose own wait has passed fails.
+//!
 //! The text of a copy is read for one copy at a time and dropped with it.
 
 use std::collections::{BTreeMap, btree_map::Entry};
@@ -65,6 +68,8 @@ pub(super) struct DueReseal {
     written_at: u64,
     /// The session state of its first seal.
     state: StateBaseKey,
+    /// It is due before its own wait has passed: with no room it stays awaiting.
+    early: bool,
 }
 
 /// How the new seals of one device ended.
@@ -72,8 +77,8 @@ pub(super) struct DueReseal {
 pub(super) enum ResealEnd {
     /// Every copy had its turn.
     Done,
-    /// A new seal failed before its commit, or the outbox had no room for it at the commit: the
-    /// address waits now.
+    /// A new seal failed before its commit, the outbox had no room for it at the commit, or it had
+    /// none for a copy that is due early: the address waits now.
     Waits,
     /// A close of the handle ended the pass before the next copy.
     Closed,
@@ -163,6 +168,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                                 history_index,
                                 written_at,
                                 state: record.state(),
+                                early: settings.is_due_early(record.round(), record.wait(), now),
                             });
                         }
                     }
@@ -236,9 +242,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// route of a fresh send (module documentation). The caller sends the copies the seal queued
     /// behind older ones with the rest of the queue of the device.
     ///
-    /// The first new seal that fails before its commit, and the first one the caps of the outbox
-    /// refuse at the commit, end the pass of the device: the copies left stay awaiting, as they do
-    /// when the handle closes.
+    /// The first new seal that fails before its commit, the first one the caps of the outbox refuse
+    /// at the commit, and the first copy due early that finds no room end the pass of the device:
+    /// the copies left stay awaiting, as they do when the handle closes.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] and the errors of the store the profile cannot read.
@@ -273,6 +279,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 .check_outbox_room(device, Admission::Continuation)
             {
                 Ok(()) => {}
+                Err(SdkError::OutboxFull(_)) if copy.early => {
+                    self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+                    return Ok(ResealEnd::Waits);
+                }
                 Err(SdkError::OutboxFull(_)) => {
                     self.fail_unconfirmed(device, peer, &copy.id, copy.written_at, report)?;
                     continue;
@@ -301,7 +311,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             let sealed = self
                 .route_device(inbox, directory, nodes, &target, mailboxes, &mut trail)
                 .await;
-            match self.count_resealed(device, peer, &copy.id, copy.written_at, &sealed, report)? {
+            match self.count_resealed(device, copy, &sealed, report)? {
                 Resealed::Next => {}
                 Resealed::Last => return Ok(ResealEnd::Waits),
             }
@@ -310,15 +320,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// What one new seal came to, in the counts of the report. A queued room that filled between
-    /// the check and the commit ended the seal with nothing written: the copy fails. Any other
-    /// refusal before the commit leaves the copy awaiting. After both the address waits, for the
-    /// seal may have cost a bundle.
+    /// the check and the commit ended the seal with nothing written: the copy fails, unless it is
+    /// due early. Any other refusal before the commit leaves the copy awaiting. After both the
+    /// address waits, for the seal may have cost a bundle.
     fn count_resealed(
         &self,
         device: &RemoteDevice,
-        peer: &AccountId,
-        id: &CoreMessageId,
-        written_at: u64,
+        copy: &DueReseal,
         sealed: &Result<Delivery, SdkError>,
         report: &mut ResendReport,
     ) -> Result<Resealed, SdkError> {
@@ -338,12 +346,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             // bundle, a seal step failed): the copy stays awaiting. A copy the seal did queue is
             // the flush's.
             Ok(Delivery::Failed(_)) => {
-                let address = SessionRecordAddress::of(device)?;
-                self.profile.queue_state(&address, id)?
+                self.profile.queue_state(&copy.address, &copy.id)?
                     == Some(CoreState::AwaitingAck(Round::First))
             }
-            Err(SdkError::OutboxFull(_)) => {
-                self.fail_unconfirmed(device, peer, id, written_at, report)?;
+            Err(SdkError::OutboxFull(_)) if !copy.early => {
+                let peer = device.account_id();
+                self.fail_unconfirmed(device, peer, &copy.id, copy.written_at, report)?;
                 true
             }
             Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),

@@ -23,6 +23,7 @@ const SEEN_PREFIX: &str = "seen-base-key.v1.";
 const RETIRED_LIST: &str = "publication.retired.v1";
 const OBSERVED_SET: &str = "own.observed_set.v1";
 const LATE_NOTE: &str = "prekeys.late-wipe.v1";
+const CLOCK_AHEAD: &str = "prekeys.clock-ahead.v1";
 
 /// Rotates the pair of `profile`, with no node asked and no stamp; returns the ids of the retired
 /// pair.
@@ -172,4 +173,19 @@ pub(crate) fn late_note(profile: &Profile) -> Option<Vec<u8>> {
 /// Stores `record` as the note of the late rule, whatever its form.
 pub(crate) fn plant_late_note(profile: &Profile, record: &[u8]) {
     profile.database.put(LATE_NOTE, record).unwrap();
+}
+
+/// The stored bytes of the mark of the times that are later than the clock, `None` when there is
+/// none.
+pub(crate) fn clock_ahead_mark(profile: &Profile) -> Option<Vec<u8>> {
+    profile
+        .database
+        .get(CLOCK_AHEAD)
+        .unwrap()
+        .map(|record| record.to_vec())
+}
+
+/// Stores `record` as that mark, whatever its form.
+pub(crate) fn plant_clock_ahead_mark(profile: &Profile, record: &[u8]) {
+    profile.database.put(CLOCK_AHEAD, record).unwrap();
 }

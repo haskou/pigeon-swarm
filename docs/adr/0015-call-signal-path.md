@@ -264,7 +264,7 @@ fraction is unknown until nodes ship). The public option needs the service and a
   there are none, on the order of one gateway it has chosen to trust, knowing that a liar can put its own nodes first.
   The gateway orders only what it can read of the slots (ADR 0010 O1, O3). The client runs no Identify (ADR 0018 §1.1):
   an absent service shows at protocol negotiation, the explicit "service absent" of 2.8.2 step 2.
-- *The client never uses its gateway as a signal node.* The client keeps at most two connections to a node, class U
+- *The client never uses its gateway as a signal node.* The client keeps two classes of connections to a node, class U
   (which carries `Listen`) and class N (which carries `Send`) (ADR 0021 section 2.13.1, which amends ADR 0018 §3.1
   item 2), so whichever of them carried a `Listen` or a `Send` to the gateway would let it read `signal_id`. The gateway leaves itself out of its
   answer, and the client drops any entry whose `/p2p` is the gateway's `PeerId`; 8 entries are returned for 5 needed, so
@@ -318,7 +318,7 @@ parties, it sees the same key from two IPs and links them as contacts. It does n
 which go to the signal nodes over other connections with a fresh key (ADR 0018). The nodes on the lookup path see the
 derived key and the gateway's IP, not the client's.
 
-*The client never uses its gateway as a signal node.* A client keeps at most two connections to a node, class U for
+*The client never uses its gateway as a signal node.* A client keeps two classes of connections to a node, class U for
 `Listen` and class N for `Send` (ADR 0021 section 2.13.1, which amends ADR 0018 §3.1 item 2). A public gateway is a DHT server and can be among the closest nodes for the key, or return itself. If the
 client used it as a signal node, `Send` or `Listen` would run on a connection to the gateway, and the gateway would read
 `signal_id` and tie it to the derived key, the client's `PeerId` and its mailbox traffic. So the gateway leaves itself

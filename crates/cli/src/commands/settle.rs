@@ -15,7 +15,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
     OwnExitError, ProfileError, RecoveryError,
     error::SdkError,
-    recovery::{Finish, GateResult, ProfileRemoved, Removal, RemovalPreview, StuckExit},
+    recovery::{Finish, GateResult, ProfileRemoved, Removal, StuckExit},
 };
 use zeroize::Zeroizing;
 
@@ -47,6 +47,10 @@ fn settle_refused(error: RecoveryError) -> CommandError {
         other => other.into(),
     }
 }
+
+/// What `--finish` says of the profile once the settling ended. Not before: the SDK opens the
+/// profile inside that call and refuses there one whose listing is confirmed.
+const SETTLED_NOTE: &str = "Settled the unconfirmed profile of this device on it.\n";
 
 /// `recover --finish`: finds the account of `typed_seed`, shows it, and settles
 /// the unconfirmed profile at `args.profile` on the list the node serves. A
@@ -80,6 +84,7 @@ pub async fn finish(
         )
         .await
         .map_err(settle_refused)?;
+    notes.write_all(SETTLED_NOTE.as_bytes())?;
     match outcome {
         Finish::Recovered(recovered) => {
             tracing::info!(
@@ -132,9 +137,11 @@ pub async fn give_up(
 ) -> Result<(), CommandError> {
     let (candidate, account_id) = find_account(args, typed_seed, notes).await?;
     let path = &args.profile.profile;
-    let removal_not_shown = match candidate.preview_removed_device(path, password) {
+    let removed_device = candidate.preview_removed_device(path, password);
+    notes.write_all(giving_up_note(&removed_device).as_bytes())?;
+    let removal_not_shown = match removed_device {
         Ok(preview) => {
-            notes.write_all(removed_device_note(&preview).as_bytes())?;
+            writeln!(notes, "{REMOVED_DEVICE_HEADING}\n{preview}")?;
             if !args.accept_data_loss {
                 return Err(CommandError::RemovedNeedsAcceptance);
             }
@@ -174,7 +181,7 @@ pub async fn give_up(
             .map_err(refused)?;
         return report_removal(notes, &account_id, removal);
     };
-    writeln!(notes, "{preview}")?;
+    writeln!(notes, "{STUCK_HEADING}\n{preview}\n{STUCK_CLOSING}")?;
     if !args.accept_data_loss {
         return Err(CommandError::StuckNeedsAcceptance);
     }
@@ -200,6 +207,17 @@ pub async fn give_up(
     }
 }
 
+/// Which profile `--give-up` works on, from the answer of the preview of a removed device: only a
+/// profile whose listing no node confirmed is called unconfirmed.
+const fn giving_up_note<T>(removed_device: &Result<T, RecoveryError>) -> &'static str {
+    match removed_device {
+        Err(RecoveryError::Profile(ProfileError::ListingUnconfirmed)) => {
+            "Giving up the unconfirmed profile of this device on it.\n"
+        }
+        _ => "Giving up the profile of this device on it.\n",
+    }
+}
+
 /// Whether an error of the preview of a removed device leaves the other exits of
 /// `--give-up` to try: `Ok` says that one of them may apply, and holds `true` when
 /// the node's list did not show the removal.
@@ -218,38 +236,27 @@ fn other_exit_applies(error: RecoveryError) -> Result<bool, CommandError> {
     }
 }
 
-/// What the deletion of a removed device's profile takes with it, counted, for the
-/// user to read first.
-fn removed_device_note(preview: &RemovalPreview) -> String {
-    format!(
-        "This device was removed from the account. Deleting removes this profile and everything \
-         stored in it, messages included. Your account, your other devices and your recovery seed \
-         stay as they are.\n  device {} (fingerprint {})\n  stored contacts: {}\n  accepted \
-         correspondents: {}\n  write grants: {}\n  contacts with a stored session: {}\n  \
-         mailboxes: {}\n",
-        preview.device_id().get(),
-        preview.device_fingerprint(),
-        preview.stored_contacts(),
-        preview.accepted_correspondents(),
-        preview.write_grants(),
-        preview.contacts_with_a_session(),
-        preview.mailboxes(),
-    )
-}
-
 /// Accepts only a removal that left nothing, so no other end is called done.
 ///
 /// # Errors
 /// [`CommandError::ProfileNotWhollyRemoved`] with what is still there.
 fn wholly_removed(removed: ProfileRemoved) -> Result<(), CommandError> {
-    let kept = match removed {
-        ProfileRemoved::Complete => return Ok(()),
-        ProfileRemoved::T1ItemKept => OwnExitError::KeyStoreItemKept,
-        ProfileRemoved::UnusableT1LocatorKept => OwnExitError::UnusableLocatorKept,
-        ProfileRemoved::LocatorKept => OwnExitError::LocatorKept,
-    };
-    Err(CommandError::ProfileNotWhollyRemoved(kept))
+    OwnExitError::of_removal(removed).map_err(CommandError::ProfileNotWhollyRemoved)
 }
+
+/// What the deletion of a removed device's profile does, for the user to read above the preview.
+const REMOVED_DEVICE_HEADING: &str = "This device was removed from the account. Deleting removes \
+    this profile and everything stored in it, messages included. Your account, your other devices \
+    and your recovery seed stay as they are.";
+
+/// What the exit of a stuck publication does, for the user to read above the preview.
+const STUCK_HEADING: &str = "Giving up this device revokes its key for good and removes this \
+    profile and everything stored in it, messages included.";
+
+/// How far the revocation of that exit reaches, for the user to read below the preview.
+const STUCK_CLOSING: &str = "A key that published after the backup this profile was restored from \
+    is revoked too: the revocation holds for every copy of the key. Your account and the other \
+    devices stay as they are.";
 
 /// What the exit says when the resend it makes first was taken by the node: the
 /// profile is not stuck, so nothing was revoked and nothing was removed.

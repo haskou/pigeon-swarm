@@ -87,6 +87,12 @@ pub(crate) const fn is_refusal(error: &TransportError) -> bool {
     }
 }
 
+/// Whether `error` says nothing about the request: the node gave no answer about it, and a later
+/// try can succeed. Everything that [`is_refusal`] does not name.
+pub(crate) const fn is_silence(error: &TransportError) -> bool {
+    !is_refusal(error)
+}
+
 /// Why one intro blob was not left in the queue of a contact's device (ADR
 /// 0021 section 2.7).
 ///
@@ -431,6 +437,14 @@ pub enum NotKept {
     /// or a stranger with an open message request.
     #[error("the account is not an accepted correspondent")]
     NotAccepted,
+    /// This device has no inbox in the network that a node is known to have held, so nothing would
+    /// send the text.
+    #[error("this device has no inbox in the network yet")]
+    NoInbox,
+    /// The identity of this contact is marked changed and the user never verified it. A send goes
+    /// with a warning; a kept text would go later with none.
+    #[error("the identity of this contact changed; the text cannot wait to be sent")]
+    IdentityChanged,
 }
 
 /// Why a call that names an unsent text by its row changed nothing
@@ -441,8 +455,8 @@ pub enum NotKept {
     reason = "the three answers a named row can have besides being an unsent text of the account; a front end decides what each one shows"
 )]
 pub enum UnsentRefused {
-    /// The profile has no unsent text of this row: it was deleted, with its conversation for
-    /// example, or it was never one.
+    /// The profile has no unsent text of this row: it was sent or kept already, it was deleted, with
+    /// its conversation for example, or it was never one.
     #[error("there is no unsent text of this row")]
     NotThere,
     /// The unsent text of this row belongs to another account.
@@ -631,6 +645,8 @@ mod tests {
         ];
         assert!(refusals.iter().all(is_refusal));
         assert!(!failures.iter().any(is_refusal));
+        assert!(!refusals.iter().any(is_silence));
+        assert!(failures.iter().all(is_silence));
     }
 
     #[test]

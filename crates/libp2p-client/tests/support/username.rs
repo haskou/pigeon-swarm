@@ -15,9 +15,10 @@ use pigeon_platform::clock::{Clock as _, ManualClock, SystemClock};
 use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_sdk::{
     AccountId, ContactCard, Handle, HandleError, HandleLimits, NodeRoles, OutgoingText, Profile,
-    PublishRequest, ReceiverId,
+    ProfileError, PublishRequest, ReceiverId,
     error::SdkError,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, SendReport},
+    port::{DirectoryConnector, LinkingConnector, NodeConnector},
     profile::username::{AccountHandle, HandleLookup, LookedUp, UsernameOutcome, WithdrawnHandle},
 };
 
@@ -127,28 +128,41 @@ impl Account {
         &self,
         clock: Arc<dyn pigeon_crypto::clock::Clock>,
     ) -> Handle {
+        spawn(clock, super::connector(), self.opener()).await
+    }
+
+    /// The owned handle of this account on the clock of this machine, over `connector`.
+    pub async fn spawn_handle_over<C>(&self, connector: C) -> Handle
+    where
+        C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
+    {
+        spawn(Arc::new(SystemClock), connector, self.opener()).await
+    }
+
+    /// What opens the profile of this account on the owner thread of a handle.
+    fn opener(&self) -> impl FnOnce() -> Result<Profile, ProfileError> + Send + use<> {
         let path = self.path.clone();
-        let open = move || Profile::open_existing_in(&path, PASSWORD, &test_cost_environment());
-        spawn(clock, open).await
+        move || Profile::open_existing_in(&path, PASSWORD, &test_cost_environment())
     }
 
     /// The owned handle of this account whose profile reads `clock` as the wall clock: a username
     /// is dated by it, and a rename is allowed 24 hours after it.
     pub async fn spawn_handle_on(&self, clock: &Arc<ManualClock>) -> Handle {
         let (path, clock) = (self.path.clone(), Arc::clone(clock));
-        spawn(Arc::new(SystemClock), move || {
+        let open = move || {
             let environment = test_cost_environment().with_wall_clock(clock.wall_clock());
             Profile::open_existing_in(&path, PASSWORD, &environment)
-        })
-        .await
+        };
+        spawn(Arc::new(SystemClock), super::connector(), open).await
     }
 }
 
-async fn spawn<F>(clock: Arc<dyn pigeon_crypto::clock::Clock>, open: F) -> Handle
+async fn spawn<C, F>(clock: Arc<dyn pigeon_crypto::clock::Clock>, connector: C, open: F) -> Handle
 where
-    F: FnOnce() -> Result<Profile, pigeon_sdk::ProfileError> + Send + 'static,
+    C: NodeConnector + DirectoryConnector + LinkingConnector + 'static,
+    F: FnOnce() -> Result<Profile, ProfileError> + Send + 'static,
 {
-    Handle::spawn(HandleLimits::default(), clock, super::connector(), open)
+    Handle::spawn(HandleLimits::default(), clock, connector, open)
         .await
         .unwrap()
 }

@@ -25,7 +25,8 @@ pub const MIN_ATTEMPT_DELAY: Duration = Duration::from_secs(5);
 
 /// How long a text copy that a node took waits for its acknowledgement: fixed by
 /// [`OutboxSettings::ack_wait`] when the node takes the copy and stored with it, so a later
-/// change of the setting does not move it.
+/// change of the setting does not move it. Only a new session state makes a copy of the first
+/// round due sooner ([`OutboxSettings::is_due_early`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AckWait {
     /// When a node took the copy, in unix seconds.
@@ -96,6 +97,21 @@ impl OutboxSettings {
     #[must_use]
     pub fn is_reseal_due(&self, wait: AckWait, now: u64) -> bool {
         wait.sent_at > now.saturating_add(self.max_delay().as_secs()) || now >= wait.due_at
+    }
+
+    /// Whether a copy of `round` is due at `now` (unix seconds) before one full wait since a node
+    /// took it has passed: a new session state made it due early. A copy of the re-sealed round is
+    /// never due early.
+    #[must_use]
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub fn is_due_early(&self, round: Round, wait: AckWait, now: u64) -> bool {
+        match round {
+            Round::First => {
+                let own = self.ack_wait(Round::First, wait.sent_at, wait.sent_at);
+                self.is_reseal_due(wait, now) && !self.is_reseal_due(own, now)
+            }
+            Round::Reseal => false,
+        }
     }
 
     /// The time in unix milliseconds at which a copy a node took is due: its due time, or `now_ms`

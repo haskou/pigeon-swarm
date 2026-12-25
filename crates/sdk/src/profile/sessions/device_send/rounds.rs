@@ -68,16 +68,17 @@ pub(in crate::profile) enum Sealed {
     NoStoredSession,
 }
 
-/// Whether `queue` is the new seal of a text that nothing answered on the current state of
-/// `conversation`.
-fn is_silent_on(
+/// The current state of `conversation` when `queue` is the new seal of a text that nothing answered
+/// on it; `None` when the seal may go on that state.
+pub(super) fn silent_current_state(
     queue: Option<&QueueCopy>,
     conversation: &OutboundConversation,
-) -> Result<bool, SdkError> {
+) -> Result<Option<StateBaseKey>, SdkError> {
     let Some(silent) = queue.and_then(QueueCopy::silent_state) else {
-        return Ok(false);
+        return Ok(None);
     };
-    Ok(StateBaseKey::from_bytes(&conversation.current_base_key()?)? == silent)
+    let current = StateBaseKey::from_bytes(&conversation.current_base_key()?)?;
+    Ok((current == silent).then_some(current))
 }
 
 impl Profile {
@@ -241,7 +242,7 @@ impl Profile {
                     .await?;
                 if let (Some(conversation), Some(remote)) =
                     (stored_session.as_mut(), *learned.chosen)
-                    && !is_silent_on(sealing.queue, conversation)?
+                    && silent_current_state(sealing.queue, conversation)?.is_none()
                 {
                     match self.seal_and_commit(
                         conversation,
@@ -252,6 +253,7 @@ impl Profile {
                             device: &remote,
                         },
                         sealing.queue,
+                        None,
                     ) {
                         // The current state went stale: a new state starts
                         // from a bundle, in this record (R4).

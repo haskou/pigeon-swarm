@@ -3,6 +3,7 @@
 //! call it names, and the plan logs every call.
 
 use std::{
+    future::{Future, ready},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
@@ -21,6 +22,7 @@ use crate::faulty::{Connection, FaultPlan, Faulty, Op, Rule};
 use crate::{
     error::{IntroSendError, TransportError},
     port::{IntroNode, NodeConnector, OutboundNode, OwnMailboxNode, PutPermit, SendPermit},
+    scripted::{NoOutbound, NoOwn},
     test_support::{account::TestAccount, mesh::Mesh},
 };
 
@@ -267,4 +269,93 @@ fn an_action_that_cannot_happen_to_its_operation_is_refused_when_the_rule_is_bui
         catch_unwind(AssertUnwindSafe(|| Rule::on(Op::SendIntro).refuses_ticket())).is_ok(),
         "a ticket refusal fits a send_intro"
     );
+}
+
+#[tokio::test]
+async fn a_connection_is_held_from_its_dial_until_it_is_dropped_and_the_most_is_of_one_moment() {
+    let (faulty, _) = connector([]);
+    let plan = faulty.plan();
+    let own = faulty.connect_own(ADDRESS).await.unwrap();
+    let mark = plan.mark();
+    for _ in 0..2 {
+        drop(faulty.connect_outbound(ADDRESS).await.unwrap());
+    }
+    let elsewhere = faulty.connect_outbound("other").await.unwrap();
+
+    let held = plan.held(ADDRESS);
+
+    assert_eq!(held.len(), 1);
+    assert_eq!((held[0].number, held[0].kind), (0, Connection::Own));
+    assert_eq!(plan.held("other").len(), 1);
+    assert_eq!(
+        plan.most_held(mark, ADDRESS, None),
+        2,
+        "the own one and one of the two that followed each other"
+    );
+    assert_eq!(plan.most_held(mark, ADDRESS, Some(Connection::Own)), 1);
+    assert_eq!(plan.most_held(mark, "other", None), 1);
+    let opened = plan.opened_since(mark);
+    let numbers: Vec<_> = opened.iter().map(|one| one.number).collect();
+    assert_eq!(numbers, [1, 2, 3], "the own one is before the mark");
+    drop((own, elsewhere));
+    assert_eq!((plan.held(ADDRESS).len(), plan.held("other").len()), (0, 0));
+    assert_eq!(plan.most_held(plan.mark(), ADDRESS, None), 0, "a new mark");
+}
+
+/// A connector whose connections can be cloned, as the ones of the mesh cannot.
+struct Cloneable;
+
+impl NodeConnector for Cloneable {
+    type Own = NoOwn;
+    type Outbound = NoOutbound;
+
+    fn connect_own(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<NoOwn, TransportError>> + Send {
+        ready(Ok(NoOwn))
+    }
+
+    fn connect_outbound(
+        &self,
+        _address: &str,
+    ) -> impl Future<Output = Result<NoOutbound, TransportError>> + Send {
+        ready(Ok(NoOutbound))
+    }
+}
+
+#[tokio::test]
+async fn a_clone_of_a_connection_is_no_second_one_and_ends_with_the_last_clone() {
+    let faulty = Faulty::new(Cloneable, FaultPlan::default());
+    let node = faulty.connect_outbound(ADDRESS).await.unwrap();
+    let clone = node.clone();
+    let while_both = faulty.plan().held(ADDRESS).len();
+
+    drop(node);
+    let after_one = faulty.plan().held(ADDRESS).len();
+    drop(clone);
+
+    assert_eq!((while_both, after_one), (1, 1));
+    assert_eq!(faulty.plan().held(ADDRESS).len(), 0);
+}
+
+#[tokio::test]
+async fn a_dial_that_fails_holds_nothing_and_a_new_phase_forgets_no_connection() {
+    let rule = Rule::on(Op::Connect(Connection::Outbound))
+        .call(1)
+        .fails(TransportError::TimedOut);
+    let (faulty, _) = connector([rule]);
+
+    let failed = faulty.connect_outbound(ADDRESS).await;
+    let after_failure = faulty.plan().held(ADDRESS).len();
+    let mut node = faulty.connect_outbound(ADDRESS).await.unwrap();
+    faulty.plan().begin([]);
+    let sent = put(&mut node, vec![1]).await;
+
+    assert_eq!(failed.err(), Some(TransportError::TimedOut));
+    assert_eq!(after_failure, 0);
+    assert_eq!(faulty.plan().held(ADDRESS).len(), 1);
+    assert_eq!(sent, Ok(()));
+    let log = faulty.plan().log();
+    assert_eq!(log[0].connection, Some(0), "the call names its connection");
 }

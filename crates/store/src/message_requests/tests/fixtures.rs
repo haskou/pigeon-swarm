@@ -32,7 +32,10 @@ use crate::outbox::{NewUnsentText, QueuedCopy, Route, SealedBlob, enqueue_in, st
 use crate::seen_base_keys::{self, BaseKeyEntry, KeyList, insert_listed_in, read_list_in};
 use crate::seen_messages::{self, Insert, OwedAck, Seen};
 use crate::test_fixture::{Profile, remote_device};
-use crate::{contacts, correspondents, grant_fanout, history, public_profiles, sessions};
+use crate::{
+    contact_device_notices, contacts, correspondents, grant_fanout, history, public_profiles,
+    received_grants, sessions,
+};
 
 /// The clock of the tests, unix seconds.
 pub(super) const NOW: u64 = 1_800_000_000;
@@ -192,9 +195,7 @@ pub(super) fn plant_other_families(profile: &Profile, stranger: &Stranger, tag: 
             RawRecords::put(transaction, &sessions::row_name(&address), &[7; 100])
         })
         .unwrap();
-    database
-        .put(&format!("contact.device_notices.v1.{digits}"), b"notices")
-        .unwrap();
+    contact_device_notices::plant_row_for_a_test(database, &stranger.account, b"notices").unwrap();
     public_profiles::replace_contact(
         database,
         &stranger.account,
@@ -202,15 +203,14 @@ pub(super) fn plant_other_families(profile: &Profile, stranger: &Stranger, tag: 
         &SignedRecord::new(1, b"profile".to_vec()).unwrap(),
     )
     .unwrap();
-    database
-        .put(&format!("trust.v1.{digits}"), &[1, 1, 0, 0])
+    correspondents::trust::plant_row_for_a_test(database, &stranger.account, &[1, 1, 0, 0])
         .unwrap();
-    database
-        .put(
-            &format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32)),
-            b"grant",
-        )
-        .unwrap();
+    received_grants::plant_row_for_a_test(
+        database,
+        &format!("grant.v1.{digits}.{}.7075626c6963", "01".repeat(32)),
+        b"grant",
+    )
+    .unwrap();
     let nodes = KeptNodes::new(vec![b"node".to_vec()]).unwrap();
     database
         .transaction(|transaction| {

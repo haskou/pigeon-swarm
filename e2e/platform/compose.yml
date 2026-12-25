@@ -25,17 +25,20 @@ x-node: &node
   networks: [internal]
   environment:
     PIGEON_LISTEN: /ip4/0.0.0.0/tcp/${PLATFORM_NODE_PORT:?}
+    # The operator key file of the node: a read-only single-file mount of its own key volume; run.sh makes it
+    # between the create and the start of the containers.
+    PIGEON_OPERATOR_KEY_FILE: /run/secrets/pigeon-operator-key
     PIGEON_ALLOW_NEW_IDENTITIES: "true"
     PIGEON_MAX_IDENTITIES: ${PLATFORM_MAX_IDENTITIES:?}
     PIGEON_SERVED_NETWORKS: ${PLATFORM_SERVED_NETWORKS:?}
-    PIGEON_ALLOW_NEW_MAILBOXES: "true"
+    PIGEON_MAILBOX_ADMISSION: "open"
     PIGEON_MAX_MAILBOXES: ${PLATFORM_MAX_IDENTITIES:?}
   healthcheck:
     test: ["CMD", "/usr/local/bin/pigeon-node", "health"]
     interval: 3s
     timeout: 5s
     retries: 3
-    start_period: 20s
+    start_period: 180s               # a new node first works out its node key (about 20 s, at times a minute)
     start_interval: 1s
 
 services:
@@ -43,22 +46,30 @@ services:
     <<: *node
     container_name: ${PLATFORM_PREFIX:?}-node1
     hostname: node1
-    volumes: ["node1-data:/data"]
+    volumes:
+      - "node1-data:/data"
+      - {type: volume, source: node1-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
   node2:
     <<: *node
     container_name: ${PLATFORM_PREFIX:?}-node2
     hostname: node2
-    volumes: ["node2-data:/data"]
+    volumes:
+      - "node2-data:/data"
+      - {type: volume, source: node2-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
   node3:
     <<: *node
     container_name: ${PLATFORM_PREFIX:?}-node3
     hostname: node3
-    volumes: ["node3-data:/data"]
+    volumes:
+      - "node3-data:/data"
+      - {type: volume, source: node3-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
   node4:
     <<: *node
     container_name: ${PLATFORM_PREFIX:?}-node4
     hostname: node4
-    volumes: ["node4-data:/data"]
+    volumes:
+      - "node4-data:/data"
+      - {type: volume, source: node4-key, target: /run/secrets/pigeon-operator-key, read_only: true, volume: {subpath: operator-key}}
 
   relay:
     build: ./relay
@@ -140,7 +151,11 @@ x-volume: &volume
 
 volumes:
   node1-data: *volume
+  node1-key: *volume
   node2-data: *volume
+  node2-key: *volume
   node3-data: *volume
+  node3-key: *volume
   node4-data: *volume
+  node4-key: *volume
   capture-data: *volume

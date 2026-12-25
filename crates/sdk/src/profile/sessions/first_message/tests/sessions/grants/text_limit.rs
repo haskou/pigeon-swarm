@@ -11,6 +11,7 @@ use pigeon_crypto::{
     write_grant::{GrantNode, MAX_WRITE_GRANT_LEN},
 };
 use pigeon_proto::{mailbox_id::MailboxId, payload_envelope::MAX_TEXT_BYTES};
+use pigeon_store::error::{MessageRequestError, StoreError};
 
 use super::{
     super::{
@@ -19,7 +20,11 @@ use super::{
     },
     *,
 };
-use crate::{peer::fetch_verified_bundle, profile::devices::grants::gate::delete_session_row};
+use crate::{
+    error::{SdkError, StoreCause},
+    peer::fetch_verified_bundle,
+    profile::devices::grants::gate::delete_session_row,
+};
 
 /// The wait before a copy that nothing acknowledged is sealed again.
 const RESEAL_WAIT: Duration = Duration::from_hours(72);
@@ -137,7 +142,12 @@ async fn to_a_person_who_does_not_know_the_sender(text: &[u8]) -> Vec<u8> {
 
     let account = crate::identifiers::AccountId::from_crypto(bob.account_id());
     assert!(
-        alice.profile.message_request_texts(&account).is_err(),
+        matches!(
+            alice.profile.message_request_texts(&account),
+            Err(SdkError::Store(StoreCause(StoreError::MessageRequest(
+                MessageRequestError::NotARequest
+            ))))
+        ),
         "the request is over"
     );
     texts(&alice, &bob).remove(0)

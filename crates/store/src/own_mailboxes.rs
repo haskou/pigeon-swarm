@@ -23,8 +23,8 @@ pub use self::advance::{
     Advance, advance, advance_in, advance_with, discard_superseded_write_key_in,
 };
 pub use self::registered::{
-    AcceptedVersion, StaleRegistrations, discard_stale_registrations_in, mark_registered,
-    move_registered_with, registered_version, stale_registrations,
+    AcceptedVersion, StaleRegistrations, discard_stale_registrations_in, holds_registration,
+    mark_registered, move_registered_with, registered_version, stale_registrations,
 };
 
 use pigeon_crypto::local_protection::RootKey;
@@ -236,6 +236,20 @@ pub fn load(
         write_key,
         stored,
     }))
+}
+
+/// The registration version in the stored record of the own mailbox of `network`, or `None` when
+/// there is none. The record is read strictly and no key is opened.
+///
+/// # Errors
+///
+/// [`MailboxError::OwnMailboxMalformed`] for a record that is not exactly what this module writes;
+/// [`StoreError::Protection`] for a sealed key of another format; [`StoreError::BackendFault`].
+pub fn stored_version(database: &Database, network: &NetworkId) -> Result<Option<u64>, StoreError> {
+    database
+        .get(&mailbox_name(network))?
+        .map(|stored| MailboxRecord::decode(&stored).map(|record| record.version))
+        .transpose()
 }
 
 /// The networks this device has a mailbox in, in name order.

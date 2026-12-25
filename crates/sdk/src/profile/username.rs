@@ -12,8 +12,8 @@
 //!
 //! A step goes only after the one before it: the new entry of a rename is sent
 //! once every withdrawal of the old name is settled (module `withdrawal`). A
-//! refused new entry ends the rename as [`UsernameError::RenameIncomplete`] and
-//! gives the rename time back; a lost answer does not.
+//! refused new entry ends the rename as [`UsernameError::RenameIncomplete`]: a
+//! refusal under every key leaves no time, and a lost answer starts the 24 hours.
 //! [`Profile::renew_username_if_due`] is the same path for the expiry of spec
 //! 3.6.5. The node is reached through [`UsernameNode`].
 
@@ -29,18 +29,15 @@ use std::future::Future;
 
 use pigeon_core::account::Account;
 use pigeon_core::error::CoreError;
-use pigeon_core::handle_publication::{
-    HandleStep, HeldName, IndexKeys, Plan, Published, RENAME_INTERVAL_SECONDS, plan,
-};
+use pigeon_core::handle_publication::{HandleStep, IndexKeys, Plan, Published, next_rename, plan};
 use pigeon_crypto::clock::MaybeSend;
 use pigeon_crypto::handle::index_key::{HandleIndexKey, IndexKind};
 use pigeon_crypto::identity_records::handle_entry::HandleEntryRules;
 use pigeon_proto::directory::HandlePublishOutcome;
 use pigeon_proto::directory::handle_limits::{HANDLE_INDEX_KEY_BYTES, MAX_ACCOUNTS_PER_NAME_KEY};
-use pigeon_proto::handle_entry::HandleKind;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 use pigeon_store::error::StoreError;
-use pigeon_store::own_handles::{self, OwnHandle};
+use pigeon_store::own_handles::{self, OwnHandle, StepRole};
 use pigeon_store::own_records::malformed;
 
 pub use self::config::{UsernameConfig, UsernameConfigError};
@@ -120,15 +117,18 @@ impl Profile {
             Plan::Steps(steps) => steps,
         };
         let mut results = resumed.results.unwrap_or_default();
-        let renamed_to = renamed_to(own.as_ref(), &steps);
-        if let Some(step) = renamed_to.and_then(|at| steps.get(at)) {
-            self.check_room(account, network, step, config, node)
+        let new_name = own
+            .as_ref()
+            .and_then(OwnHandle::current)
+            .and_then(|last| steps.iter().find(|step| step.introduces_name(Some(last))));
+        if let Some(entry) = new_name {
+            self.check_room(account, network, entry, config, node)
                 .await?;
         }
-        for (at, step) in steps.iter().enumerate() {
+        for step in &steps {
             let kept = self.keep_step(account, network, own.as_ref(), step, now, &rules)?;
             let sent = self.send_pending(account, network, kept, node).await?;
-            ensure_held(&sent, renamed_to == Some(at))?;
+            ensure_held(&sent)?;
             own = Some(sent.own);
             results.extend(sent.results);
         }
@@ -153,7 +153,6 @@ impl Profile {
         let Some(interrupted) = own.clone().filter(|held| held.pending().is_some()) else {
             return Ok(Resumed { own, results: None });
         };
-        let ends_a_rename = steps::is_rename_entry(&interrupted);
         let mut sent = self
             .send_pending(account, network, interrupted, node)
             .await?;
@@ -164,7 +163,7 @@ impl Profile {
             sent.own = again.own;
             sent.results.extend(again.results);
         }
-        ensure_held(&sent, ends_a_rename)?;
+        ensure_held(&sent)?;
         Ok(Resumed {
             own: Some(sent.own),
             results: Some(sent.results),
@@ -230,32 +229,27 @@ struct Resumed {
     results: Option<Vec<KeyOutcome>>,
 }
 
-/// The index of the step that puts the new name of a rename, when the steps are
-/// one: an entry under a name other than the last one the account used.
-fn renamed_to(own: Option<&OwnHandle>, steps: &[HandleStep]) -> Option<usize> {
-    let last: &HeldName = own.and_then(OwnHandle::current)?;
-    steps
-        .iter()
-        .position(|step| step.kind == HandleKind::Entry && step.name != *last.name())
-}
-
-/// Stops at an answer that is no hold: the step ended as a rename, or as a plain
-/// refusal of the name of the step (the current one from the moment it is kept).
-fn ensure_held(sent: &Sent, is_rename_entry: bool) -> Result<(), UsernameError> {
+/// Stops at an answer that is no hold: the entry of a rename ends it half way, and
+/// every other step is a plain refusal of its name (the current one from the moment
+/// it is kept). The keys a rename names come from the own record, so one that an
+/// earlier call stored is among them.
+#[deny(clippy::wildcard_enum_match_arm)]
+fn ensure_held(sent: &Sent) -> Result<(), UsernameError> {
     let refused = refused_of(&sent.results);
     if refused.is_empty() {
         return Ok(());
     }
-    let held = held_keys(&sent.results);
-    let name = sent.own.current().map(HeldName::name).cloned();
-    Err(if is_rename_entry {
-        UsernameError::RenameIncomplete { held, refused }
-    } else {
-        UsernameError::NodeRefused {
-            name: name.ok_or_else(malformed)?,
-            held,
+    let current = sent.own.current().ok_or_else(malformed)?;
+    Err(match sent.role {
+        StepRole::Rename => UsernameError::RenameIncomplete {
+            held: current.held(),
             refused,
-        }
+        },
+        StepRole::Plain | StepRole::Renewal | StepRole::FirstName => UsernameError::NodeRefused {
+            name: current.name().clone(),
+            held: held_keys(&sent.results),
+            refused,
+        },
     })
 }
 
@@ -274,8 +268,9 @@ impl Profile {
     /// The time, in Unix seconds, from which a rename of the name of `own` is allowed: the
     /// `published_at` of the entry that introduced the name plus 24 hours, read the way
     /// [`Profile::publish_username`] reads it, so a stored time later than the clock plus the
-    /// skew of `config` counts as 0 and the rename is open at once. `None` when no entry of the
-    /// name was confirmed.
+    /// skew of `config` counts as 0 and the rename is open at once. `None` when no time of the
+    /// name is kept: every key refused the entry that introduced it. An entry whose answer was
+    /// lost has a time.
     ///
     /// # Errors
     /// [`UsernameError::Clock`] when the clock is before 1970.
@@ -286,9 +281,7 @@ impl Profile {
     ) -> Result<Option<u64>, UsernameError> {
         let now = unix_seconds(&*self.wall_clock).map_err(UsernameError::Clock)?;
         let usable = UsableTimes::of(Some(own), now, &config.rules());
-        Ok(usable
-            .name_published_at
-            .map(|at| at.saturating_add(RENAME_INTERVAL_SECONDS)))
+        Ok(next_rename(usable.name_published_at))
     }
 }
 

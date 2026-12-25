@@ -5,13 +5,14 @@
 //! signed there with the `published_at` of the last record a node held (a later record is never
 //! signed with a lower one), the oldest `published_at` among the entries a node holds now (a
 //! renewal reads it), and the step that is not yet confirmed under every key: one signed record for
-//! each key that is left, kept as signed so a resend never signs the version again for that key.
+//! each key that is left, kept as signed so a resend never signs the version again for that key, and
+//! the role of the step ([`StepRole`]).
 //!
-//! One record per network, `own.handle.v1.<network id in lower-case hex>`, format 2. [`load`]
+//! One record per network, `own.handle.v1.<network id in lower-case hex>`, format 3. [`load`]
 //! refuses anything the encoder would not write: a name that is not canonical, an unknown row or
-//! format (also format 1), a step that does not belong to its row (an entry under a key the person
+//! format (also an older one), a step that does not belong to its row (an entry under a key the person
 //! does not want, a withdrawal under one the person wants, a key that no node may hold), records
-//! that are not one step ([`PendingStep::new`]) and trailing bytes. The record holds no secret (a
+//! that are not one step or do not fit its role ([`PendingStep::new`]) and trailing bytes. The record holds no secret (a
 //! username is public) and is never logged. [`replace`] is a compare-and-swap on `expected`: the
 //! version never goes down, and at an equal version only the pending step may change, to nothing or
 //! to fewer records, each with the same bytes (the `published_at` of the last record a node held
@@ -32,12 +33,11 @@ use pigeon_proto::identity_records::NetworkId;
 use crate::database::Database;
 use crate::error::{OwnRecordError, StoreError};
 use crate::own_records::{layout, malformed};
-use crate::record_hex::unhex;
 
 /// The prefix of the record name; the network id in lower-case hex follows.
 const NAME_PREFIX: &str = "own.handle.v1.";
 /// The format byte of the one layout this version writes and reads.
-const FORMAT: u8 = 2;
+const FORMAT: u8 = 3;
 
 const FULL: IndexKeys = PublicationState::FullHandleOnly.keys();
 const BOTH: IndexKeys = PublicationState::FindableByName.keys();
@@ -56,6 +56,42 @@ const ROWS: [(PublicationState, IndexKeys); 8] = [
     (PublicationState::FullHandleOnly, BOTH),
 ];
 
+/// What a step does to the name of the network, decided when it is signed. A refusal reads it: it
+/// says whether an older entry is still held, whether the time of the name goes and whether a
+/// rename ends half way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepRole {
+    /// A withdrawal, or an entry that adds a key to the name or publishes it again.
+    Plain,
+    /// An entry that republishes every wanted key the name already holds, so a key the node
+    /// refuses at a check (`Refused`) is still held under the older entry.
+    Renewal,
+    /// The entry of a name in a network that keeps the time of no name: it starts the 24 hours of
+    /// the rename limit, and no name was given up for it.
+    FirstName,
+    /// The entry of another name after one whose time is kept: it starts the 24 hours again.
+    Rename,
+}
+
+impl StepRole {
+    /// Whether the step is an entry that starts the 24 hours of the rename limit.
+    #[must_use]
+    pub const fn introduces_name(self) -> bool {
+        match self {
+            Self::Plain | Self::Renewal => false,
+            Self::FirstName | Self::Rename => true,
+        }
+    }
+}
+
+/// The roles in the order of their bytes: the role byte of the record is the index here.
+const ROLES: [StepRole; 4] = [
+    StepRole::Plain,
+    StepRole::Renewal,
+    StepRole::FirstName,
+    StepRole::Rename,
+];
+
 /// The step that was being published: one signed record for each key it still has to reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingStep {
@@ -65,21 +101,20 @@ pub struct PendingStep {
     full_handle_record: Option<Vec<u8>>,
     /// The record for the name key, `None` once it is sent.
     name_record: Option<Vec<u8>>,
-    published_before: Option<u64>,
-    renewal: bool,
+    role: StepRole,
 }
 
 impl PendingStep {
     /// The step of `records`, one signed record for each key it still has to reach, full-handle
-    /// first: the kind, the keys and the time are read from them. `published_before` is the time
-    /// of the current name before the step, which a refused entry puts back. Public data.
+    /// first: the kind, the keys and the time are read from them. Public data.
     ///
     /// # Errors
     ///
     /// [`OwnRecordError::OwnRecordsMalformed`] for no record or more than two, for a record that is
-    /// not one canonical `SignedHandleEntry`, and for two that are not one step: they are the
-    /// full-handle and the name record, in that order, and differ in no other signed field.
-    pub fn new(records: Vec<Vec<u8>>, published_before: Option<u64>) -> Result<Self, StoreError> {
+    /// not one canonical `SignedHandleEntry`, for two that are not one step: they are the
+    /// full-handle and the name record, in that order, and differ in no other signed field; and for
+    /// a withdrawal whose `role` is not [`StepRole::Plain`].
+    pub fn new(records: Vec<Vec<u8>>, role: StepRole) -> Result<Self, StoreError> {
         let mut decoded = Vec::with_capacity(records.len());
         for record in records {
             let signed = SignedHandleEntry::decode(&record).map_err(|_| malformed())?;
@@ -103,37 +138,22 @@ impl PendingStep {
                 }
                 _ => return Err(malformed()),
             };
+        if fields.kind == HandleKind::Withdrawal && role != StepRole::Plain {
+            return Err(malformed());
+        }
         Ok(Self {
             kind: fields.kind,
             published_at: fields.published_at,
             full_handle_record,
             name_record,
-            published_before,
-            renewal: false,
+            role,
         })
     }
 
-    /// The same step marked as a renewal: an entry that republishes every wanted key the name
-    /// already holds, so a key the node refuses at a check (`Refused`) is still held under the
-    /// older entry.
-    ///
-    /// # Errors
-    ///
-    /// [`OwnRecordError::OwnRecordsMalformed`] for a withdrawal.
-    pub fn renewing(self) -> Result<Self, StoreError> {
-        if self.kind != HandleKind::Entry {
-            return Err(malformed());
-        }
-        Ok(Self {
-            renewal: true,
-            ..self
-        })
-    }
-
-    /// Whether the step is a renewal ([`PendingStep::renewing`]).
+    /// What the step does to the name of the network.
     #[must_use]
-    pub const fn is_renewal(&self) -> bool {
-        self.renewal
+    pub const fn role(&self) -> StepRole {
+        self.role
     }
 
     /// Whether the step is an entry or a withdrawal.
@@ -156,12 +176,6 @@ impl PendingStep {
             left.name_record = None;
         }
         (!left.unsent().is_empty()).then_some(left)
-    }
-
-    /// The time of the current name before the step.
-    #[must_use]
-    pub const fn published_before(&self) -> Option<u64> {
-        self.published_before
     }
 
     /// The keys the step has not reached yet: the ones it still has a record for.
@@ -208,8 +222,7 @@ impl PendingStep {
     /// Whether `self` is `earlier` or what is left of it after some keys were sent: every record
     /// that is left has the same bytes as before.
     fn follows(&self, earlier: &Self) -> bool {
-        self.published_before == earlier.published_before
-            && self.renewal == earlier.renewal
+        self.role == earlier.role
             && self
                 .records()
                 .all(|left| earlier.records().any(|before| before == left))
@@ -344,17 +357,17 @@ impl OwnHandle {
                     && self.entries_from == newer.entries_from))
     }
 
-    /// The record of format 2; integers are big endian and a flag byte is 0 or 1.
+    /// The record of format 3; integers are big endian and a flag byte is 0 or 1.
     ///
     /// | Field | Bytes |
     /// | --- | --- |
-    /// | format | 1: `0x02` |
+    /// | format | 1: `0x03` |
     /// | current name | flag; if 1: row (0 to 7, the choice and the held keys: 0 not published, none; 1 full handle only, full; 2 findable by name, both; 3 findable by name, name; 4 not published, full; 5 not published, name; 6 not published, both; 7 full handle only, both), name length `u8` (1 to 24), canonical name |
     /// | `name_published_at` | flag; if 1: `u64` |
     /// | `last_version` | `u64` |
     /// | `last_published_at` | `u64` |
     /// | `entries_from` | flag; if 1: `u64` |
-    /// | pending step | flag; if 1: renewal (0 or 1; 1 only for an entry), `published_before` as flag and `u64`, count (1 or 2), then per record: length `u16`, signed record; full-handle first |
+    /// | pending step | flag; if 1: role (0 plain, 1 renewal, 2 first name, 3 rename; a withdrawal is plain), count (1 or 2), then per record: length `u16`, signed record; full-handle first |
     ///
     /// A pending step holds one canonical `SignedHandleEntry` (at most
     /// `MAX_HANDLE_ENTRY_ENCODED` bytes) for each key left; its kind, its keys and its
@@ -392,14 +405,7 @@ impl OwnHandle {
             None => out.put_u8(0),
             Some(step) => {
                 out.put_u8(1);
-                out.put_u8(u8::from(step.renewal));
-                match step.published_before {
-                    None => out.put_u8(0),
-                    Some(at) => {
-                        out.put_u8(1);
-                        out.put_u64(at);
-                    }
-                }
+                out.put_u8(role_code(step.role));
                 out.put_u8(if step.unsent() == BOTH { 2 } else { 1 });
                 for (_, record) in step.records() {
                     // At most `MAX_HANDLE_ENTRY_ENCODED`, which fits a `u16`.
@@ -438,21 +444,11 @@ impl OwnHandle {
         let pending = match reader.u8().map_err(layout)? {
             0 => None,
             1 => {
-                let renewal = match reader.u8().map_err(layout)? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(malformed()),
-                };
-                let published_before = match reader.u8().map_err(layout)? {
-                    0 => None,
-                    1 => Some(reader.u64().map_err(layout)?),
-                    _ => return Err(malformed()),
-                };
+                let role = role_of(reader.u8().map_err(layout)?)?;
                 let records = (0..reader.u8().map_err(layout)?)
                     .map(|_| reader.prefixed_u16().map(<[u8]>::to_vec).map_err(layout))
                     .collect::<Result<Vec<_>, _>>()?;
-                let step = PendingStep::new(records, published_before)?;
-                let step = if renewal { step.renewing()? } else { step };
+                let step = PendingStep::new(records, role)?;
                 if !step.belongs_to(current.as_ref()) {
                     return Err(malformed());
                 }
@@ -520,14 +516,6 @@ pub fn record_name(network: &NetworkId) -> String {
     format!("{NAME_PREFIX}{}", hex::encode(network.as_bytes()))
 }
 
-/// The network a record name is for, or `None` for any other name (upper case, odd length and a
-/// network id of the wrong size are refused).
-#[must_use]
-pub fn network_of(name: &str) -> Option<NetworkId> {
-    let hex_part = name.strip_prefix(NAME_PREFIX)?;
-    NetworkId::new(unhex(hex_part)?).ok()
-}
-
 /// The row byte of `held`. Every [`HeldName`] is one of [`ROWS`].
 fn row_code(held: &HeldName) -> u8 {
     ROWS.iter()
@@ -538,4 +526,18 @@ fn row_code(held: &HeldName) -> u8 {
 
 fn row_of(code: u8) -> Result<(PublicationState, IndexKeys), StoreError> {
     ROWS.get(usize::from(code)).copied().ok_or_else(malformed)
+}
+
+/// The byte of `role`, its place in [`ROLES`].
+const fn role_code(role: StepRole) -> u8 {
+    match role {
+        StepRole::Plain => 0,
+        StepRole::Renewal => 1,
+        StepRole::FirstName => 2,
+        StepRole::Rename => 3,
+    }
+}
+
+fn role_of(code: u8) -> Result<StepRole, StoreError> {
+    ROLES.get(usize::from(code)).copied().ok_or_else(malformed)
 }

@@ -151,9 +151,9 @@ pub use linking::{
 pub use linking_code::{LinkingCode, LinkingCodeError};
 pub use messaging_target::{AsMessagingTarget, KeptNodesChange, MessagingTarget, TargetProvenance};
 pub use messenger::{
-    CopyOfRow, DeliveryState, DeviceDelivery, DroppedReason, FailedReason, HistoryRowId, MessageId,
-    MessageRequestText, MessageRequestTexts, Messenger, OutboxCap, QueuedCopyRef, Receiver,
-    ResendReport, RowDelivery, ToSendKinds,
+    CopyOfRow, DeliveryState, DeviceDelivery, DroppedReason, FailedReason, HistoryRowId,
+    InboxReads, KeptText, MessageId, MessageRequestText, MessageRequestTexts, Messenger, OutboxCap,
+    QueuedCopyRef, Receiver, ResendReport, RowDelivery, SourceRead, ToSendKinds,
 };
 pub use name_key::NameKey;
 pub use node_roles::NodeRoles;

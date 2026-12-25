@@ -14,14 +14,14 @@ use pigeon_crypto::mothers;
 use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_crypto::work_count;
 
-use super::{AwaitingOfAddress, awaiting_of_address, holds_due_awaiting};
+use super::{AwaitingOfAddress, awaiting_of_address, holds_due_awaiting, make_due_in};
 use crate::database::{Database, RawRecords};
 use crate::error::{OutboxError, StoreError};
 use crate::outbox::history_hold::{HistoryHold, history_hold_in};
 use crate::outbox::names::awaiting_name;
 use crate::outbox::test_support::{Profile, account, address_of, id};
 use crate::outbox::{
-    PruneRun, QueuedCopy, Route, SealedBlob, awaiting_record, drop_history_gone_in,
+    PruneRun, QueuedCopy, Route, SealedBlob, StateBaseKey, awaiting_record, drop_history_gone_in,
     drop_queued_for_account, enqueue_in, finish_in, left_of_account, queued_accounts,
     states_of_copies,
 };
@@ -264,4 +264,108 @@ fn an_account_drop_deletes_an_awaiting_row_that_is_not_canonical_with_no_finishe
         1,
         "the honest copy has its finished record, the junk row has none"
     );
+}
+
+/// Writes `bytes` at `at` into the awaiting row of copy `byte` of `address`.
+fn plant_at(
+    database: &Database,
+    address: &SessionRecordAddress,
+    byte: u8,
+    at: usize,
+    bytes: &[u8],
+) {
+    let name = awaiting_name(address, &id(byte));
+    let mut value = database.get(&name).unwrap().unwrap().to_vec();
+    value[at..at + bytes.len()].copy_from_slice(bytes);
+    RawRecords::put(database, &name, &value).unwrap();
+}
+
+/// Every outbox row, by name.
+fn outbox_rows(database: &Database) -> Vec<(String, Vec<u8>)> {
+    let mut names = database.names_with_prefix("outbox.").unwrap();
+    names.sort();
+    names
+        .into_iter()
+        .map(|name| {
+            let value = database.get(&name).unwrap().unwrap().to_vec();
+            (name, value)
+        })
+        .collect()
+}
+
+#[test]
+fn only_the_first_round_copies_of_the_address_on_the_named_state_become_due() {
+    /// Where the attempt byte, the due time and the key stand in the value of a row.
+    const ATTEMPT: usize = 17;
+    const DUE_TIME: std::ops::Range<usize> = 27..35;
+    const KEY: usize = 43;
+    let moment = NOW + 3600;
+    let other_state = mothers::device_auth_public_key().serialize();
+    for (named, expected) in [
+        (None, [1, 2].as_slice()),
+        (Some(SealedBlob::for_tests(&[]).state), &[1]),
+        (Some(StateBaseKey::from_bytes(&other_state).unwrap()), &[2]),
+    ] {
+        let profile = Profile::new();
+        let database = &profile.database;
+        let device = address_of(1, mothers::device_auth_public_key());
+        let other_device = address_of(2, mothers::device_auth_public_key());
+        for byte in 1..=4 {
+            awaiting(database, &device, byte);
+        }
+        awaiting(database, &other_device, 1);
+        plant_at(database, &device, 2, KEY, &other_state);
+        plant_at(database, &device, 3, ATTEMPT, &[2]);
+        // Copy 4 is due already, and its due time stays.
+        plant_at(database, &device, 4, DUE_TIME.start, &moment.to_be_bytes());
+        let queued = QueuedCopy::new(
+            id(9),
+            NOW,
+            Route::Mailbox { network: vec![1] },
+            Attempt::First { history_index: 4 },
+            SealedBlob::for_tests(&[1]),
+        )
+        .unwrap();
+        let settings = OutboxSettings::default();
+        database
+            .transaction(|transaction| {
+                enqueue_in(transaction, &settings, &device, &queued, Admission::Message)
+            })
+            .unwrap();
+        RawRecords::put(database, &awaiting_name(&device, &id(5)), b"junk").unwrap();
+        let mut wanted = outbox_rows(database);
+        for byte in expected {
+            let name = awaiting_name(&device, &id(*byte));
+            let row = wanted.iter_mut().find(|(row, _)| *row == name).unwrap();
+            row.1[DUE_TIME].copy_from_slice(&moment.to_be_bytes());
+        }
+
+        work_count::reset();
+        database
+            .transaction(|transaction| {
+                make_due_in(transaction, &device, named.as_ref(), moment)?;
+                // Once more a second later: a copy that is due keeps its due time.
+                make_due_in(transaction, &device, named.as_ref(), moment + 1)
+            })
+            .unwrap();
+
+        assert_eq!(work_count::take().canonical_key_checks, 0);
+        assert!(outbox_rows(database) == wanted, "due: {expected:?}");
+    }
+}
+
+#[test]
+fn a_move_that_rolls_back_makes_no_copy_due() {
+    let profile = Profile::new();
+    let device = address_of(1, mothers::device_auth_public_key());
+    awaiting(&profile.database, &device, 1);
+    let before = outbox_rows(&profile.database);
+
+    let rolled_back = profile.database.transaction(|transaction| {
+        make_due_in(transaction, &device, None, NOW + 2)?;
+        Err::<(), _>(StoreError::StorageMissingOrPresent)
+    });
+
+    assert_eq!(rolled_back, Err(StoreError::StorageMissingOrPresent));
+    assert_eq!(outbox_rows(&profile.database), before);
 }

@@ -28,13 +28,13 @@ impl<C: NodeConnector> NodeConnector for Faulty<C> {
     async fn connect_own(&self, address: &str) -> Result<Self::Own, TransportError> {
         let verdict = self.dial(Connection::Own, address);
         let node = settle(&verdict, || self.inner.connect_own(address)).await?;
-        Ok(self.connection(node, address))
+        Ok(self.connection(node, Connection::Own, address))
     }
 
     async fn connect_outbound(&self, address: &str) -> Result<Self::Outbound, TransportError> {
         let verdict = self.dial(Connection::Outbound, address);
         let node = settle(&verdict, || self.inner.connect_outbound(address)).await?;
-        Ok(self.connection(node, address))
+        Ok(self.connection(node, Connection::Outbound, address))
     }
 }
 

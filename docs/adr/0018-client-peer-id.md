@@ -34,6 +34,7 @@ Amended 2026-11-23: section 11: the decision "No proof of work for client `PeerI
 Amended 2026-12-05: the status says what is decided (section 11) and what is built; open point O1 follows it; open point O9 is closed (the status and section 11 now agree); no value changed.
 Amended 2026-12-10: Q1 supersedes decision (11) of 2026-10-24 (a proof of work for every `PeerId`, clients included); the status says which rules are still proposed; the challenge row of section 5 states what the node counts today and names its closer (open point O5, milestone M2.1); no value changed.
 Amended 2026-12-10: Accepted; rules 3.2 and 3.3 and the rows of section 5 are no longer proposed; open points O1 and O9 are closed; the text of section 7 is applied (the node paragraph of the networks design, one row of the threat model section 2 claim table, the limit-keying rule of ADR 0021 section 2.0); no value changed.
+Amended 2026-12-24: 3.1 item 2, 4.3 and section 6: the number of connections is that of ADR 0021 section 2.13.1.
 
 ## 1. Context
 
@@ -103,11 +104,11 @@ Decided on 2026-10-30: 3.1 (option A), the answer of 3.4 (Q1) and the count of 1
    it in memory and drops it with the connection. It is never stored, never derived, never reused for a second node
    or a second account, and never a function of any key in a public record.
 2. One connection per node, shared by every protocol the client speaks to that node (mailbox, directory, signal).
-   Section 4.2 says what that means for linking. **Amended by ADR 0021 section 2.13.1 (Accepted (design)): at most two
-   connections per node, never mixed.** Class U carries only the requests for the device's own mailboxes (`Register`,
+   Section 4.2 says what that means for linking. **Amended by ADR 0021 section 2.13.1 (Accepted (design)): two classes of
+   connections, never mixed, and a connection for each purpose inside class N.** Class U carries only the requests for the device's own mailboxes (`Register`,
    `Challenge`, `Get`, confirm) and signal `Listen`, which prove possession of a key only this device holds and name no
    account; class N carries everything else (directory requests, the intro requests, `Put` into other mailboxes,
-   signal `Send`). Each is one connection with its own fresh key, under item 1 and item 4.
+   signal `Send`). Each connection has its own fresh key, under item 1 and item 4; how many a device holds is ADR 0021 section 2.13.1.
 3. A reconnect is a new `PeerId`. Nothing in v1 needs the node to recognise a returning client (4.3).
 4. **The invariant that makes item 1 true:** one swarm per connection, and no redial inside the same swarm.
    `Libp2pNode` owns one swarm with one connection and never redials; when the connection closes (for example after
@@ -197,7 +198,7 @@ what happens between connections.
   Ed25519 key generation (not measured here; small next to the handshake signatures). A does not make a reconnect
   dearer than B, C or D. A browser over WebRTC-direct does one handshake per dial in every option.
 - **Per-peer connection cap (4).** With A the cap never fires, because each connection has its own `PeerId`; with
-  B, C and D it caps one device at 4 connections to a node, which no honest client reaches (one connection per node).
+  B, C and D it would cap one device at 4 connections to a node, which an honest client passes (at most 7, ADR 0021 section 2.13.1).
 - **Challenges (16 per prefix and per peer; redemption).** A challenge is bound to the authenticated `PeerId` that
   asked for it. Under A that `PeerId` is one connection, which is what the 30 s validity already assumes. Under B, C
   and D a reconnecting client keeps its share, which only matters to the fairness of honest clients.
@@ -254,8 +255,8 @@ Negative / accepted:
   traffic would split them for a node that cannot match IPs, at the price of more connections: each takes one of
   the 16 per-prefix slots, and a household or office behind one address of several devices would use up the slots
   with three kinds each. This ADR does not propose it for v1; a client can also send directory fetches to a node that
-  is not its gateway, which needs no new rule. It stays an upgrade path. **ADR 0021 section 2.13.1 takes a first step (Accepted (design)):** two classes, own-mailbox requests and signal listens apart from everything account-named, at the cost
-  of a second connection per node per device.
+  is not its gateway, which needs no new rule. It stays an upgrade path. **ADR 0021 section 2.13.1 takes a first step (Accepted (design)):** two classes, own-mailbox requests and signal listens apart from everything account-named, and inside the second class a
+  connection for each purpose, at the cost of two connections per node per device at rest and at most seven.
 - **A node cannot recognise a returning client**, so it cannot give one a standing allowance; fair treatment of honest
   clients rests on prefixes.
 - **Q1** is answered (2026-10-30): no proof of work for client `PeerId`s, so A costs nothing extra (3.4).

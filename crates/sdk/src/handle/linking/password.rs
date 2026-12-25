@@ -6,12 +6,14 @@
 use pigeon_crypto::{error::PasswordError, password::Password};
 use zeroize::Zeroizing;
 
+use crate::handle::typed_text::wiping_copy;
+
 /// The password typed at the gate, wiped on drop. It is not [`Password`]: that type never crosses
 /// the channel, because the crypto type is never classed for the queue (ADR 0028 section 2.9).
 /// This one is spent by one `LinkSend`, one `ChangePassword` or one deletion of the profile, which
 /// passes its bytes on as they are and drops it on every path out. It has no
 /// `Debug`, `Display`, `Clone` or `Serialize`.
-pub struct GatePassword(Zeroizing<Vec<u8>>);
+pub struct GatePassword(Zeroizing<String>);
 
 /// Why a [`GatePassword`] was refused: the rules of an unlock password, which it does not copy.
 /// It carries no character of the input.
@@ -45,9 +47,7 @@ impl GatePassword {
                 GatePasswordError::Unusable
             }
         })?;
-        let mut bytes = Zeroizing::new(Vec::with_capacity(typed.len()));
-        bytes.extend_from_slice(typed.as_bytes());
-        Ok(Self(bytes))
+        Ok(Self(wiping_copy(typed)))
     }
 
     /// The size of the buffer, to test that no spare room holds a copy.
@@ -58,6 +58,6 @@ impl GatePassword {
 
     /// The bytes the gate reads, as they were typed.
     pub(in crate::handle) fn as_bytes(&self) -> &[u8] {
-        &self.0
+        self.0.as_bytes()
     }
 }

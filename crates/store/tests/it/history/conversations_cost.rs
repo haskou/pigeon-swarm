@@ -97,10 +97,7 @@ fn name_and_verify(database: &Database, account: &AccountId) {
     database
         .transaction(|transaction| local_names::set_in(transaction, account, &name))
         .unwrap();
-    let digits = pigeon_crypto::hex::encode(account.as_bytes());
-    database
-        .put(&format!("trust.v1.{digits}"), &trust::encode_state(&state))
-        .unwrap();
+    trust::plant_row_for_a_test(database, account, &trust::encode_state(&state)).unwrap();
 }
 
 /// The median time of the two reads that the name and the trust of the `accounts` of a page take.

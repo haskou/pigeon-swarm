@@ -21,14 +21,11 @@ use pigeon_libp2p_client::{
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{Messenger, Receiver, messenger::Delivery};
 
+use crate::relay::Relay;
 use crate::support::{
     self, contact::Contact, control_of, networks::network, node_process::NodeProcess, text_of,
     type_node, username::roles_of,
 };
-
-#[path = "../f07_revoke_device/relay.rs"]
-mod relay;
-use relay::Relay;
 
 type Inbox<'profile> = Receiver<'profile, Libp2pNode<ClassU>, Libp2pNode<ClassN>>;
 

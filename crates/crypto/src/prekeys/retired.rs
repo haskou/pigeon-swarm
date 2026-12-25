@@ -150,8 +150,30 @@ impl PrivatePrekeys {
         if retired.stamp.is_some() {
             return Ok(false);
         }
-        let now = NonZeroU64::new(epoch_millis(clock)?).ok_or(CryptoError::ClockBeforeEpoch)?;
-        retired.stamp = Some(now);
+        retired.stamp = Some(stamp_at(clock)?);
+        Ok(true)
+    }
+
+    /// Sets the stamp of the retired pair to the time of `clock` when it is later
+    /// than that, and returns whether it did: `false` for no retired pair, an
+    /// unstamped one and a stamp at or before that time. The caller first makes
+    /// sure that the clock is not the one that is wrong (ADR 0014 section 2.6.1).
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::ClockBeforeEpoch`] as for [`Self::stamp_retired`]; nothing
+    /// changes.
+    pub fn bring_back_retired_stamp(&mut self, clock: &dyn Clock) -> Result<bool, CryptoError> {
+        let now = stamp_at(clock)?;
+        let ahead = self
+            .retired
+            .as_mut()
+            .and_then(|retired| retired.stamp.as_mut())
+            .filter(|stamp| **stamp > now);
+        let Some(stamp) = ahead else {
+            return Ok(false);
+        };
+        *stamp = now;
         Ok(true)
     }
 
@@ -202,6 +224,19 @@ impl PrivatePrekeys {
                 window_has_passed(self.signed.created_millis(), now, ROTATION_PERIOD_MILLIS)
             })
     }
+
+    /// Whether the current pair was created later than the time of `clock`:
+    /// under a clock that was ahead, or this one is behind. `false` for a clock
+    /// without a time.
+    #[must_use]
+    pub fn current_pair_is_later_than(&self, clock: &dyn Clock) -> bool {
+        epoch_millis(clock).is_ok_and(|now| self.signed.created_millis() > now)
+    }
+}
+
+/// The time of `clock` as a stamp, which is never 0.
+fn stamp_at(clock: &dyn Clock) -> Result<NonZeroU64, CryptoError> {
+    NonZeroU64::new(epoch_millis(clock)?).ok_or(CryptoError::ClockBeforeEpoch)
 }
 
 #[cfg(test)]

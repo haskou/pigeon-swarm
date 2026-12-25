@@ -161,16 +161,29 @@ fn a_preview_holds_no_secret_type_and_a_new_field_must_be_typed_here() {
 fn a_preview_shows_its_counts_and_the_fingerprint_and_never_the_key_or_the_account() {
     let disk = profile_of(SEED);
     let mut preview = disk.profile.removal_preview().unwrap();
-    preview.held.contacts = 7;
+    preview.held = HeldData {
+        contacts: 7,
+        correspondents: 6,
+        write_grants: 5,
+        sessions: 4,
+        mailboxes: 3,
+    };
     let key_hex = hex(&preview.device_key.serialize());
     let account_hex = hex(preview.account_id.as_bytes());
 
     let shown = preview.to_string();
     let debug = format!("{preview:?}");
 
-    assert!(shown.contains("stored contacts: 7"), "{shown}");
-    assert!(shown.contains(&preview.device_fingerprint().to_string()));
-    assert!(shown.contains("revoked too"), "{shown}");
+    assert_eq!(
+        shown,
+        format!(
+            "  device {} (fingerprint {})\n  stored contacts: 7\n  accepted correspondents: 6\n  \
+             write grants: 5\n  contacts with a stored session: 4\n  mailboxes: 3",
+            preview.device_id().get(),
+            preview.device_fingerprint()
+        ),
+        "the device and the counts, and no sentence on what an exit does"
+    );
     assert!(
         debug.contains(&preview.device_fingerprint().to_string()),
         "the Debug text names the fingerprint: {debug}"

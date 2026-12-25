@@ -14,7 +14,11 @@ use pigeon_store::{
     key_files::{FileSystem, PlatformFiles, ProfileRemoved},
 };
 
-use super::{candidate::RecoveryCandidate, error::RecoveryError, gate::GateResult};
+use super::{
+    candidate::RecoveryCandidate,
+    error::RecoveryError,
+    gate::{GateResult, require_confirmed},
+};
 use crate::{
     error::SdkError,
     profile::{Profile, ProfileError, RemovalPreview, pending_publication::PublicationState},
@@ -26,6 +30,10 @@ impl RecoveryCandidate {
     ///
     /// An answer says that the list this candidate fetched proves the removal. Nothing is signed or
     /// sent, and no file goes.
+    ///
+    /// A front end must tell the person, before the confirmation, that the deletion removes the
+    /// whole profile, the stored messages included: the preview holds the device and five counts
+    /// only, and the counts are not all that goes.
     ///
     /// # Errors
     /// - [`RecoveryError::Profile`]: the password and the seed do not open the profile, or its
@@ -89,13 +97,7 @@ impl RecoveryCandidate {
     ) -> Result<ProfileRemoved, RecoveryError> {
         gate.require()?;
         let profile = self.open_removed(database_path, password)?;
-        let now = profile.removal_preview()?;
-        if !preview.binds_to(&now) {
-            return Err(RecoveryError::PreviewForAnotherProfile);
-        }
-        if !preview.covers(&now) {
-            return Err(RecoveryError::PreviewOlderThanTheData);
-        }
+        require_confirmed(preview, &profile)?;
         let source = profile.key_store();
         Ok(profile.remove_files(files, &source)?)
     }

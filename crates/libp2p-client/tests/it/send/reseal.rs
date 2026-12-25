@@ -11,7 +11,8 @@
 //! answers ends as failed, with the reason the grants of the sender give; and the original and
 //! the new seal both reach the receiver, which shows the text once. A person who deleted the contact
 //! or the message request of the sender gets a text it wrote after that in a new request, and once
-//! that person adds the sender again both sides write to the mailbox of the other.
+//! that person adds the sender again both sides write to the mailbox of the other. When that person
+//! adds the sender again and writes, the texts it lost come at the next resend, with no wait.
 
 use std::{sync::Arc, time::Duration};
 
@@ -665,5 +666,69 @@ async fn a_text_to_a_person_who_deleted_the_request_comes_in_a_new_request_and_b
     assert_eq!(second.devices(), &[(bob.device, Delivery::Intro)]);
     comes_in_a_new_request(&mut alice_device, &alice.clock, &bob, b"second").await;
     both_write_to_the_mailbox_of_the_other(&mut alice_device, &bob).await;
+    bob.handle.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_a_person_lost_come_at_once_when_that_person_adds_the_sender_again_and_writes() {
+    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let roles = roles_of(&address);
+    let alice = Party::published_at(&[&address]).await;
+    let ahead = Arc::new(AheadClock::default());
+    let clock = Arc::clone(&ahead) as Arc<dyn Clock>;
+    let mut alice_device = Device::start(&alice, Recording::new(), &roles, clock).await;
+    let bob = Served::start(Party::published_at(&[&address]).await, &roles).await;
+    alice_device.send(&bob.card, b"first").await;
+    assert_eq!(bob.next_message().await, b"first");
+    let accepted = bob
+        .handle
+        .accept(bob.receiver, &alice_device.card, &network())
+        .await
+        .unwrap();
+    assert!(accepted.into_reply().unwrap().taken_for_every_device());
+    alice_device.next_control().await;
+    bob.handle.delete_contact(&alice.account_id).await.unwrap();
+    let mut lost = Vec::new();
+    for text in [b"second".as_slice(), b"third"] {
+        let sent = alice_device.send(&bob.card, text).await;
+        assert_eq!(sent.devices(), &[(bob.device, Delivery::Put)]);
+        lost.push(sent.copies()[0].id);
+    }
+    bob.reads_no_text().await;
+    bob.handle.add_contact(&alice_device.card).await.unwrap();
+    bob.send(&alice_device.card, b"back").await;
+    assert_eq!(alice_device.next_message().await, b"back");
+
+    // Only the delay of the acknowledgement of "back" goes by, not a second of the wait.
+    ahead.move_ahead(PAST_THE_FIRST_DELAY);
+    let report = resend_to(&mut alice_device, &bob).await;
+
+    assert_eq!(
+        report.sent(),
+        3,
+        "the first text too, behind the acknowledgement of \"back\": {report:?}"
+    );
+    assert_eq!(bob.next_message().await, b"second");
+    assert_eq!(bob.next_message().await, b"third");
+    bob.reads_no_text().await;
+    assert_eq!(bob.requests().await, 0, "they are in the chat");
+    bob.messenger_clock.move_ahead(PAST_THE_FIRST_DELAY);
+    let acknowledged = bob
+        .handle
+        .resend_queued(
+            bob.receiver,
+            &alice.account_id,
+            &alice_device.card,
+            &network(),
+        )
+        .await
+        .unwrap();
+    assert!(acknowledged.sent() >= lost.len(), "{acknowledged:?}");
+    for _ in 0..acknowledged.sent() {
+        alice_device.next_control().await;
+    }
+    for id in &lost {
+        assert_eq!(alice_device.state(id), DeliveryState::Acknowledged);
+    }
     bob.handle.close().await.unwrap();
 }

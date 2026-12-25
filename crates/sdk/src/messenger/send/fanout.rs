@@ -27,7 +27,7 @@ use super::{Delivery, resolve_claimed_account};
 use crate::{
     contacts::StoredContact,
     directory::DirectoryClient,
-    error::{SdkError, is_refusal},
+    error::{SdkError, is_silence},
     identifiers::{AccountId as SdkAccountId, NetworkId as SdkNetworkId},
     mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _, load_for},
     node_roles::NodeRoles,
@@ -107,7 +107,7 @@ impl Run<'_> {
 
     /// Whether `error` means that the node at `address` gave no answer, which is then remembered.
     fn note_silence(&mut self, address: &str, error: &SdkError) -> bool {
-        let silent = matches!(error, SdkError::Transport(error) if !is_refusal(error));
+        let silent = matches!(error, SdkError::Transport(error) if is_silence(error));
         if silent {
             self.progress.silent.insert(address.to_owned());
         }

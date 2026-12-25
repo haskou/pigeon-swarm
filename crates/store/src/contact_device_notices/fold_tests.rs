@@ -14,7 +14,7 @@ use pigeon_crypto::mothers::{self, Account};
 use super::codec::{self, Aggregate, Notices};
 use super::{
     AddedDevices, MAX_REVOKED_KEYS, NAME_PREFIX, RemovedDevices, acknowledge_added,
-    acknowledge_removed, device_changes, raise_in,
+    acknowledge_removed, device_changes, plant_row_for_a_test, raise_in,
 };
 use crate::contacts::{self, ContactRecord, RevokedKey, SignedRecord};
 use crate::database::Database;
@@ -306,10 +306,12 @@ fn the_aggregate_count_saturates() {
         count: u32::MAX - 1,
         raised_at_unix_seconds: 7,
     });
-    profile
-        .database
-        .put(&names[0], &codec::encode(&notices))
-        .unwrap();
+    plant_row_for_a_test(
+        &profile.database,
+        profile.account_id(),
+        &codec::encode(&notices),
+    )
+    .unwrap();
     let compacted = profile.record(20, (FLOOR, 2), &[]);
 
     profile.store(Some(&holding), &compacted, &[]);
@@ -457,7 +459,6 @@ fn acknowledging_a_line_that_is_gone_changes_nothing() {
 fn the_time_of_a_line_is_the_last_one_and_none_when_one_is_unknown() {
     let profile = Profile::new();
     with_both(&profile);
-    let name = profile.database.names_with_prefix(NAME_PREFIX).unwrap()[0].clone();
     let time_with = |named: [u64; 2], counted: u64| {
         let mut notices = profile.pending();
         for (entry, time) in notices.devices.iter_mut().zip(named) {
@@ -466,10 +467,12 @@ fn the_time_of_a_line_is_the_last_one_and_none_when_one_is_unknown() {
         if let Some(aggregate) = notices.removed.as_mut() {
             aggregate.raised_at_unix_seconds = counted;
         }
-        profile
-            .database
-            .put(&name, &codec::encode(&notices))
-            .unwrap();
+        plant_row_for_a_test(
+            &profile.database,
+            profile.account_id(),
+            &codec::encode(&notices),
+        )
+        .unwrap();
         profile.line().unwrap().last_seen_unix_seconds()
     };
 
@@ -483,16 +486,17 @@ fn the_time_of_a_line_is_the_last_one_and_none_when_one_is_unknown() {
 fn the_count_of_a_line_saturates() {
     let profile = Profile::new();
     with_both(&profile);
-    let name = profile.database.names_with_prefix(NAME_PREFIX).unwrap()[0].clone();
     let mut notices = profile.pending();
     notices.removed = Some(Aggregate {
         count: u32::MAX - 1,
         raised_at_unix_seconds: 7,
     });
-    profile
-        .database
-        .put(&name, &codec::encode(&notices))
-        .unwrap();
+    plant_row_for_a_test(
+        &profile.database,
+        profile.account_id(),
+        &codec::encode(&notices),
+    )
+    .unwrap();
 
     assert_eq!(profile.line().unwrap().count(), u32::MAX);
 }

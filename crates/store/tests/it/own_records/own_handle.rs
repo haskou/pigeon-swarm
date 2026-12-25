@@ -13,7 +13,7 @@ use pigeon_proto::identity_records::{
     IDENTITY_PUBLIC_KEY_BYTES, NetworkId, POST_QUANTUM_SIGNATURE_BYTES, RecordSignature,
 };
 use pigeon_store::error::{OwnRecordError, StoreError};
-use pigeon_store::own_handles::{OwnHandle, PendingStep, load, network_of, record_name, replace};
+use pigeon_store::own_handles::{OwnHandle, PendingStep, StepRole, load, record_name, replace};
 
 const BOTH: IndexKeys = IndexKeys {
     full_handle: true,
@@ -92,12 +92,21 @@ fn records(kind: HandleKind, keys: IndexKeys, version: u64) -> Vec<Vec<u8>> {
 
 /// An entry of `version` that is still to be sent under `keys`.
 fn pending(keys: IndexKeys, version: u64) -> PendingStep {
-    PendingStep::new(records(HandleKind::Entry, keys, version), Some(7)).unwrap()
+    pending_as(StepRole::Plain, keys, version)
+}
+
+/// As [`pending`], in `role`.
+fn pending_as(role: StepRole, keys: IndexKeys, version: u64) -> PendingStep {
+    PendingStep::new(records(HandleKind::Entry, keys, version), role).unwrap()
 }
 
 /// As [`pending`], for a withdrawal.
 fn withdrawing(keys: IndexKeys, version: u64) -> PendingStep {
-    PendingStep::new(records(HandleKind::Withdrawal, keys, version), Some(7)).unwrap()
+    PendingStep::new(
+        records(HandleKind::Withdrawal, keys, version),
+        StepRole::Plain,
+    )
+    .unwrap()
 }
 
 /// What the store says of a value it does not write.
@@ -320,13 +329,13 @@ fn a_first_write_over_a_stored_record_loses() {
 fn a_pending_step_reads_its_kind_its_keys_and_its_time_from_its_records() {
     for kind in [HandleKind::Entry, HandleKind::Withdrawal] {
         for keys in [FULL_ONLY, NAME_ONLY, BOTH] {
-            let step = PendingStep::new(records(kind, keys, 1), Some(7)).unwrap();
+            let step = PendingStep::new(records(kind, keys, 1), StepRole::Plain).unwrap();
             assert_eq!(
                 (step.kind(), step.unsent(), step.published_at()),
                 (kind, keys, SIGNED_AT),
                 "{kind:?} under {keys:?}"
             );
-            assert_eq!(step.published_before(), Some(7));
+            assert_eq!(step.role(), StepRole::Plain);
         }
     }
 }
@@ -415,14 +424,15 @@ fn two_steps() -> Vec<(&'static str, Vec<Vec<u8>>)> {
 #[test]
 fn records_that_are_not_one_step_are_refused() {
     for (what, records) in no_step().into_iter().chain(two_steps()) {
-        assert_eq!(PendingStep::new(records, None).err(), MALFORMED, "{what}");
+        let step = PendingStep::new(records, StepRole::Plain);
+        assert_eq!(step.err(), MALFORMED, "{what}");
     }
     // The control: the pair alone is a step, also when only the signatures differ more.
     let full = record(HandleKind::Entry, IndexKind::FullHandle, 1);
     let signed_apart = changed(HandleKind::Entry, IndexKind::Name, 1, |signed| {
         signed.signature = zero_signature(9);
     });
-    assert!(PendingStep::new(vec![full, signed_apart], None).is_ok());
+    assert!(PendingStep::new(vec![full, signed_apart], StepRole::Plain).is_ok());
 }
 
 #[test]
@@ -430,28 +440,16 @@ fn a_pending_step_keeps_the_time_of_its_records_for_the_rest_of_the_step() {
     let step = pending(BOTH, 1);
     assert_eq!(step.published_at(), SIGNED_AT);
     assert_eq!(step.without(FULL_ONLY).unwrap().published_at(), SIGNED_AT);
-    assert_eq!(step.renewing().unwrap().published_at(), SIGNED_AT);
     let later = changed(HandleKind::Entry, IndexKind::Name, 2, |signed| {
         signed.fields.published_at = SIGNED_AT + 7;
     });
-    let other = PendingStep::new(vec![later], None).unwrap();
+    let other = PendingStep::new(vec![later], StepRole::Plain).unwrap();
     assert_eq!(other.published_at(), SIGNED_AT + 7);
 }
 
 #[test]
-fn the_name_of_the_record_is_the_hex_of_the_network_and_reads_back_strictly() {
-    let net = network(b"net");
-    assert_eq!(record_name(&net), "own.handle.v1.6e6574");
-    assert_eq!(network_of("own.handle.v1.6e6574"), Some(net));
-    for refused in [
-        "own.handle.v1.6E6574",
-        "own.handle.v1.6e657",
-        "own.handle.v1.",
-        "own.handle.v1.zz",
-        "own.records.v1",
-    ] {
-        assert_eq!(network_of(refused), None, "{refused}");
-    }
+fn the_name_of_the_record_is_the_hex_of_the_network() {
+    assert_eq!(record_name(&network(b"net")), "own.handle.v1.6e6574");
 }
 
 /// The stored value of `alice`, findable by name since 1 800 000 000 at version 1, written out by
@@ -470,18 +468,24 @@ fn stored(format: u8, kept: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// A pending step written out by hand: the flag, the renewal flag, the time before (7), how many
-/// records, and each record behind its length.
-fn kept(renewal: u8, records: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = vec![1, renewal, 1];
-    out.extend_from_slice(&7_u64.to_be_bytes());
-    out.push(u8::try_from(records.len()).unwrap());
+/// A pending step written out by hand: the flag, the role, how many records, and each record behind
+/// its length.
+fn kept(role: u8, records: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = vec![1, role, u8::try_from(records.len()).unwrap()];
     for record in records {
         out.extend_from_slice(&u16::try_from(record.len()).unwrap().to_be_bytes());
         out.extend_from_slice(record);
     }
     out
 }
+
+/// The byte of each role.
+const ROLES: [(u8, StepRole); 4] = [
+    (0, StepRole::Plain),
+    (1, StepRole::Renewal),
+    (2, StepRole::FirstName),
+    (3, StepRole::Rename),
+];
 
 /// What the store holds for `net`.
 fn stored_in(profile: &Profile) -> Vec<u8> {
@@ -490,14 +494,14 @@ fn stored_in(profile: &Profile) -> Vec<u8> {
 }
 
 #[test]
-fn the_stored_value_is_format_2_with_one_record_for_each_key_left() {
+fn the_stored_value_is_format_3_with_one_record_for_each_key_left() {
     let profile = Profile::new();
     let net = network(b"net");
     let both = records(HandleKind::Entry, BOTH, 1);
     let first = handle(1, Some(pending(BOTH, 1)));
     replace(&profile.database, &net, None, &first).unwrap();
     assert!(
-        stored_in(&profile) == stored(2, &kept(0, &both)),
+        stored_in(&profile) == stored(3, &kept(0, &both)),
         "both keys"
     );
 
@@ -505,22 +509,28 @@ fn the_stored_value_is_format_2_with_one_record_for_each_key_left() {
     let half = handle(1, first.pending().unwrap().without(FULL_ONLY));
     replace(&profile.database, &net, Some(&first), &half).unwrap();
     assert!(
-        stored_in(&profile) == stored(2, &kept(0, &both[1..])),
+        stored_in(&profile) == stored(3, &kept(0, &both[1..])),
         "the name key"
     );
 
     let done = handle(1, None);
     replace(&profile.database, &net, Some(&half), &done).unwrap();
-    assert_eq!(stored_in(&profile), stored(2, &[0]), "no step");
+    assert_eq!(stored_in(&profile), stored(3, &[0]), "no step");
 }
 
 #[test]
-fn a_kept_renewal_is_marked_in_the_stored_value() {
-    let profile = Profile::new();
-    let renewal = handle(1, Some(pending(NAME_ONLY, 1).renewing().unwrap()));
-    replace(&profile.database, &network(b"net"), None, &renewal).unwrap();
-    let records = records(HandleKind::Entry, NAME_ONLY, 1);
-    assert_eq!(stored_in(&profile), stored(2, &kept(1, &records)));
+fn the_role_of_a_kept_entry_is_one_byte_of_the_stored_value_and_loads_back() {
+    for (byte, role) in ROLES {
+        let profile = Profile::new();
+        let net = network(b"net");
+        let entry = handle(1, Some(pending_as(role, NAME_ONLY, 1)));
+        replace(&profile.database, &net, None, &entry).unwrap();
+        let records = records(HandleKind::Entry, NAME_ONLY, 1);
+        assert_eq!(stored_in(&profile), stored(3, &kept(byte, &records)));
+        let loaded = load(&profile.database, &net).unwrap().unwrap();
+        assert_eq!(loaded.pending().unwrap().role(), role);
+        assert_eq!(loaded, entry);
+    }
 }
 
 /// Puts `value` in the place of the record of `net`, and asserts that it is refused and left as it
@@ -540,7 +550,7 @@ fn a_damaged_stored_value_is_refused_whole_and_never_rewritten() {
     let profile = Profile::new();
     let net = network(b"net");
     let both = kept(0, &records(HandleKind::Entry, BOTH, 1));
-    let good = stored(2, &both);
+    let good = stored(3, &both);
     profile.database.put(&record_name(&net), &good).unwrap();
     assert_eq!(
         load(&profile.database, &net),
@@ -551,18 +561,18 @@ fn a_damaged_stored_value_is_refused_whole_and_never_rewritten() {
     let entries_from_at = 1 + 1 + 1 + 1 + "alice".len() + 1 + 8 + 8 + 8;
     let kept_at = entries_from_at + 1;
     for (what, at, byte) in [
-        ("an unknown format", 0, 3),
+        ("an unknown format", 0, 4),
         ("an unknown name flag", 1, 2),
         ("an unknown row", 2, 8),
         ("a name that is not canonical", 4, b'A'),
         ("an unknown entries flag", entries_from_at, 2),
         ("an unknown step flag", kept_at, 2),
-        ("an unknown renewal flag", kept_at + 1, 2),
-        ("an unknown flag of the time before", kept_at + 2, 2),
-        ("no record", kept_at + 11, 0),
-        ("fewer records than there are", kept_at + 11, 1),
-        ("more records than there are", kept_at + 11, 3),
-        ("a record of an unknown kind", kept_at + 14, 9),
+        ("an unknown role", kept_at + 1, 4),
+        ("the last byte as a role", kept_at + 1, u8::MAX),
+        ("no record", kept_at + 2, 0),
+        ("fewer records than there are", kept_at + 2, 1),
+        ("more records than there are", kept_at + 2, 3),
+        ("a record of an unknown kind", kept_at + 5, 9),
     ] {
         let mut damaged = good.clone();
         damaged[at] = byte;
@@ -571,15 +581,33 @@ fn a_damaged_stored_value_is_refused_whole_and_never_rewritten() {
     let trailing = [good.as_slice(), &[0]].concat();
     assert_refused(&profile, &trailing, "a byte after the end");
     assert_refused(&profile, &good[..good.len() - 1], "a byte short");
-    let renewal = kept(1, &records(HandleKind::Withdrawal, NAME_ONLY, 1));
-    assert_refused(&profile, &stored(2, &renewal), "a renewal of a withdrawal");
+}
+
+/// Alice is findable by name, a node holds both keys, and the person withdrew the name key: a kept
+/// withdrawal of it loads as a plain step and in no role of an entry.
+#[test]
+fn a_kept_withdrawal_in_the_role_of_an_entry_is_refused() {
+    let profile = Profile::new();
+    let mut fields = stored(3, &[]);
+    fields[2] = 7;
+    let records = records(HandleKind::Withdrawal, NAME_ONLY, 1);
+    let as_role = |byte: u8| [fields.as_slice(), &kept(byte, &records)].concat();
+    let net = network(b"net");
+    profile
+        .database
+        .put(&record_name(&net), &as_role(0))
+        .unwrap();
+    assert!(load(&profile.database, &net).is_ok(), "the control");
+    for (byte, role) in ROLES.into_iter().skip(1) {
+        assert_refused(&profile, &as_role(byte), &format!("{role:?}"));
+    }
 }
 
 #[test]
 fn a_stored_step_whose_records_are_not_one_step_is_refused() {
     let profile = Profile::new();
     for (what, records) in no_step().into_iter().chain(two_steps()) {
-        assert_refused(&profile, &stored(2, &kept(0, &records)), what);
+        assert_refused(&profile, &stored(3, &kept(0, &records)), what);
     }
 }
 
@@ -600,9 +628,22 @@ fn a_stored_value_of_format_1_is_refused_with_and_without_a_kept_step() {
     ]
     .concat();
     assert_refused(&profile, &stored(1, &old_step), "a step of format 1");
-    assert_refused(&profile, &stored(2, &old_step), "that step in format 2");
+    assert_refused(&profile, &stored(3, &old_step), "that step in format 3");
     let new_step = kept(0, &records(HandleKind::Entry, BOTH, 1));
     assert_refused(&profile, &stored(1, &new_step), "a new step in format 1");
+}
+
+/// Format 2 kept the renewal flag and the time of the name before the step in the place of the role.
+#[test]
+fn a_stored_value_of_format_2_is_refused_with_and_without_a_kept_step() {
+    let profile = Profile::new();
+    assert_refused(&profile, &stored(2, &[0]), "no step");
+    let new_step = kept(0, &records(HandleKind::Entry, BOTH, 1));
+    // The flag, the renewal flag and the time before, then the count and the records as now.
+    let old_step = [&[1, 0, 1][..], &7_u64.to_be_bytes(), &new_step[2..]].concat();
+    assert_refused(&profile, &stored(2, &old_step), "a step of format 2");
+    assert_refused(&profile, &stored(3, &old_step), "that step in format 3");
+    assert_refused(&profile, &stored(2, &new_step), "a new step in format 2");
 }
 
 /// At one version the step only loses records: what is left has the bytes that were signed.
@@ -632,7 +673,7 @@ fn a_record_signed_again_for_a_key_that_is_left_is_refused_at_the_stored_version
             vec![signed_again(IndexKind::FullHandle)],
         ),
     ] {
-        let again = handle(1, Some(PendingStep::new(records, Some(7)).unwrap()));
+        let again = handle(1, Some(PendingStep::new(records, StepRole::Plain).unwrap()));
         assert_eq!(
             replace(&profile.database, &net, Some(&first), &again).err(),
             Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer)),
@@ -680,8 +721,7 @@ fn a_step_that_moves_the_pending_keys_may_move_the_name_state_and_time_with_it()
 }
 
 #[test]
-fn the_kind_and_the_time_before_of_a_pending_step_load_back_and_a_step_of_another_kind_is_not_a_continuation()
- {
+fn a_pending_step_loads_back_and_a_step_of_another_kind_is_not_a_continuation() {
     let profile = Profile::new();
     let first = handle(1, Some(pending(BOTH, 1)));
     replace(&profile.database, &network(b"net"), None, &first).unwrap();
@@ -707,7 +747,7 @@ fn a_pending_step_without_a_sent_key_keeps_the_rest_of_the_step_and_without_all_
         rest.next_unsent(),
         Some((IndexKind::Name, by_name.as_slice()))
     );
-    assert_eq!(rest.published_before(), Some(7));
+    assert_eq!(rest.role(), StepRole::Plain);
     assert!(step.without(BOTH).is_none());
 }
 
@@ -776,7 +816,7 @@ fn a_kept_step_outside_its_row_is_refused() {
     for (at, (choice, held)) in ROWS.into_iter().enumerate() {
         for kind in [Entry, Withdrawal] {
             for keys in [FULL_ONLY, NAME_ONLY, BOTH] {
-                let step = PendingStep::new(records(kind, keys, 3), Some(5)).unwrap();
+                let step = PendingStep::new(records(kind, keys, 3), StepRole::Plain).unwrap();
                 let own = OwnHandle::new(Some(row("alice", choice, held)), Some(7), 4, Some(step));
                 let net = network(&[
                     b'n',
@@ -794,7 +834,7 @@ fn a_kept_step_outside_its_row_is_refused() {
                     assert_eq!(loaded, own);
                     let pending = loaded.pending().expect("a step is pending");
                     assert_eq!((pending.kind(), pending.unsent()), (kind, keys));
-                    assert_eq!(pending.published_before(), Some(5));
+                    assert_eq!(pending.role(), StepRole::Plain);
                 } else {
                     assert_eq!(
                         loaded.err(),
@@ -926,29 +966,53 @@ fn the_oldest_held_entry_time_may_change_with_a_higher_version_or_with_progress_
 }
 
 #[test]
-fn a_renewal_step_loads_back_marked_keeps_the_mark_without_a_key_and_is_no_continuation_of_a_plain_one()
- {
-    let profile = Profile::new();
-    let net = network(b"net");
-    let renewal = pending(BOTH, 1).renewing().unwrap();
-    assert!(renewal.is_renewal() && !pending(BOTH, 1).is_renewal());
-    let first = handle(1, Some(renewal.clone()));
-    replace(&profile.database, &net, None, &first).unwrap();
-    assert_eq!(load(&profile.database, &net).unwrap(), Some(first.clone()));
+fn an_entry_keeps_its_role_without_a_key_and_no_other_role_continues_it() {
+    for (_, role) in ROLES {
+        let profile = Profile::new();
+        let net = network(b"net");
+        let step = pending_as(role, BOTH, 1);
+        let first = handle(1, Some(step.clone()));
+        replace(&profile.database, &net, None, &first).unwrap();
 
-    let rest = renewal.without(FULL_ONLY).expect("the name key is left");
-    assert!(rest.is_renewal());
-    let plain = handle(1, Some(pending(FULL_ONLY, 1)));
+        let rest = step.without(FULL_ONLY).expect("the name key is left");
+        assert_eq!(rest.role(), role);
+        for (_, other) in ROLES.into_iter().filter(|(_, other)| *other != role) {
+            let changed = handle(1, Some(pending_as(other, FULL_ONLY, 1)));
+            assert_eq!(
+                replace(&profile.database, &net, Some(&first), &changed).err(),
+                Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer)),
+                "{role:?} to {other:?}"
+            );
+        }
+        replace(
+            &profile.database,
+            &net,
+            Some(&first),
+            &handle(1, Some(rest)),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn the_entry_of_a_first_name_and_of_a_rename_introduce_a_name_and_no_other_role_does() {
+    let introduces = ROLES.map(|(_, role)| (role, role.introduces_name()));
     assert_eq!(
-        replace(&profile.database, &net, Some(&first), &plain).err(),
-        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsNotNewer))
+        introduces,
+        [
+            (StepRole::Plain, false),
+            (StepRole::Renewal, false),
+            (StepRole::FirstName, true),
+            (StepRole::Rename, true),
+        ]
     );
 }
 
 #[test]
-fn a_withdrawal_cannot_be_a_renewal() {
-    assert_eq!(
-        withdrawing(BOTH, 1).renewing().err(),
-        Some(StoreError::OwnRecord(OwnRecordError::OwnRecordsMalformed))
-    );
+fn a_withdrawal_has_the_plain_role_only() {
+    for (_, role) in ROLES {
+        let step = PendingStep::new(records(HandleKind::Withdrawal, BOTH, 1), role);
+        let expected = (role != StepRole::Plain).then_some(MALFORMED).flatten();
+        assert_eq!(step.err(), expected, "{role:?}");
+    }
 }

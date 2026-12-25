@@ -13,7 +13,7 @@ use pigeon_crypto::{
     device_auth::DeviceAuthKey, identity_records::RecordSigner, mothers,
     registration_id::RegistrationId, safety_number::SafetyNumber,
 };
-use pigeon_store::correspondents::trust::{PqKeyBytes, encode_state};
+use pigeon_store::correspondents::trust::{PqKeyBytes, encode_state, plant_row_for_a_test};
 
 use crate::hook_slot::{self, Armed, Hook, HookSlot};
 use crate::test_profile_net::Peer;
@@ -153,17 +153,13 @@ impl Profile {
         acknowledged: Option<&PqKeyBytes>,
     ) {
         let new = TrustState::new(verified, conflict, acknowledged).unwrap();
-        self.database
-            .put(&trust_name(peer), &encode_state(&new))
-            .unwrap();
+        plant_row_for_a_test(&self.database, peer, &encode_state(&new)).unwrap();
     }
 
     /// Test only: replaces the trust record of `peer` by bytes the store never
     /// writes, as damage on disk would.
     pub(crate) fn damage_trust_record_for_tests(&self, peer: &AccountId) {
-        self.database
-            .put(&trust_name(peer), &DAMAGED_TRUST_RECORD)
-            .unwrap();
+        plant_row_for_a_test(&self.database, peer, &DAMAGED_TRUST_RECORD).unwrap();
     }
 }
 

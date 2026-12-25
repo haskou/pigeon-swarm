@@ -1088,7 +1088,9 @@ The largest record is 44 061 bytes: 1 024 devices, both counts and the 3 bytes i
 `raised_at` is local Unix seconds, display only. A record that is not
 exactly what `raise_in` writes is local corruption,
 `ContactError::ContactDeviceNoticesMalformed`, never skipped and never
-rewritten.
+rewritten. The prefix `contact.device_notices.v1.` is closed to the generic writers and
+deleters of the database (ADR 0028 section 2.1): only `contact_device_notices` writes and
+removes the record.
 
 **The open reads the layout only** (`check_notices_layout`): every rule of the
 record but the canonical form of its keys, and that a contact row stands
@@ -1432,7 +1434,10 @@ the record of the contact it was decided for. A new record is written by
 the bytes the verdict carries, one statement each: of two writers that read the
 same state, exactly one wins and the other gets `ContactError::TrustChanged`
 and decides again. A verdict is consumed by the write, and a verdict that
-changes nothing (`Transition::Unchanged`) writes nothing.
+changes nothing (`Transition::Unchanged`) writes nothing. The prefix `trust.v1.`
+is closed to the generic writers and deleters of the database (ADR 0028 section
+2.1), so no call that was meant for another record changes or removes the record
+that decides whether a text may be sent to the contact.
 
 **Module notes: `crates/store/src/local_names.rs`.**
 
@@ -1457,7 +1462,8 @@ The name is in no signed record, no published `Profile`, no message and no
 provisioning set of a linked device: it is a row of the profile file and nothing else,
 so no other device of the user and no contact learns it. It names a contact of the
 user, so the types have no `Debug`, `Display` or `Serialize` and an error carries no
-text of a name. It holds no key and no secret.
+text of a name. It holds no key and no secret. The prefix `local-name.v1.` is closed to
+the generic writers and deleters of the database (ADR 0028 section 2.1).
 
 **Module notes: `crates/store/src/heard_from.rs`.**
 

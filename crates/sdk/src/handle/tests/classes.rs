@@ -11,7 +11,7 @@ use pigeon_store::outbox::{NewUnsentText, UnsentOfAccount, UnsentText as StoreUn
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    ContactDeviceChange, DeliveryState, InboxOutcome, MessageId, MessageRequestText,
+    ContactDeviceChange, DeliveryState, InboxOutcome, KeptText, MessageId, MessageRequestText,
     MessageRequestTexts, NameKey, NoticeAnswer, ResendReport,
     error::SdkError,
     handle::{
@@ -319,6 +319,8 @@ fn the_outbox_answers_are_public_data_with_debug_and_no_serde() {
     assert!(!implements!(MessageId: Serialize));
     assert!(implements!(ResendReport: Debug));
     assert!(!implements!(ResendReport: Serialize));
+    assert!(implements!(KeptText: Debug));
+    assert!(!implements!(KeptText: Serialize));
 }
 
 #[test]

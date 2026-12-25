@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The directory side of the wrapper: `DirectoryNode` and `DirectoryConnector`.
+//! The directory side of the wrapper: `DirectoryNode`, `DirectoryConnector` and the linking
+//! connector, which passes everything through.
 
+use std::future::Future;
+
+use pigeon_crypto::clock::MaybeSend;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::{Action, Connection, Fault, Faulty, Op, settle};
 use pigeon_sdk::{
     error::TransportError,
-    port::{DirectoryConnector, DirectoryNode, ViaClient},
+    port::{DirectoryConnector, DirectoryNode, LinkingConnector, ViaClient},
 };
 
 /// The account a directory request names, if it names one.
@@ -96,6 +100,19 @@ impl<C: DirectoryConnector> DirectoryConnector for Faulty<C> {
     async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
         let verdict = self.dial(Connection::Directory, address);
         let node = settle(&verdict, || self.inner.connect_directory(address)).await?;
-        Ok(self.connection(node, address))
+        Ok(self.connection(node, Connection::Directory, address))
+    }
+}
+
+/// The linking side is no operation of the plan: its connections are the connector's, unchanged,
+/// and the plan does not count them.
+impl<C: LinkingConnector> LinkingConnector for Faulty<C> {
+    type Node = C::Node;
+
+    fn connect_linking(
+        &self,
+        address: &str,
+    ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
+        self.inner.connect_linking(address)
     }
 }

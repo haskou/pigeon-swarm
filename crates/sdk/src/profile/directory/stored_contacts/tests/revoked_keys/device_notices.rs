@@ -19,6 +19,7 @@ use pigeon_crypto::{
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
+    contact_device_notices::plant_row_for_a_test,
     contacts,
     error::{ContactError, StoreError},
 };
@@ -443,9 +444,9 @@ fn a_line_of_an_earlier_open_is_refused_before_any_read() {
     let (shown, control) = (line_of(&profile, &account), line_of(&profile, &account));
     let reopened = disk.open();
     let mut wake = reopened.contact_device_notice_wake();
-    let (name, record) = stored_notices(&reopened);
+    let (_, record) = stored_notices(&reopened);
     // A record that does not decode, so a read would give another error.
-    reopened.database.put(&name, b"not a record").unwrap();
+    plant_row_for_a_test(&reopened.database, &account, b"not a record").unwrap();
 
     let refused = reopened.acknowledge_contact_device_change(shown);
 
@@ -456,7 +457,7 @@ fn a_line_of_an_earlier_open_is_refused_before_any_read() {
         profile.acknowledge_contact_device_change(control),
         Err(ContactDeviceChangeError::Own(SdkError::Store(_)))
     ));
-    reopened.database.put(&name, &record).unwrap();
+    plant_row_for_a_test(&reopened.database, &account, &record).unwrap();
     assert_eq!(listed(&reopened, &account), Some(1));
 }
 
@@ -468,10 +469,10 @@ fn a_line_whose_time_is_unknown_for_one_removal_gives_no_time() {
         line_of(&profile, &alice.account_id()).last_seen().is_some(),
         "control"
     );
-    let (name, mut record) = stored_notices(&profile);
+    let (_, mut record) = stored_notices(&profile);
     let time = record.len() - 8;
     record[time..].fill(0);
-    profile.database.put(&name, &record).unwrap();
+    plant_row_for_a_test(&profile.database, &alice.account_id(), &record).unwrap();
 
     let line = line_of(&profile, &alice.account_id());
 
@@ -639,7 +640,7 @@ fn a_malformed_notices_record_is_refused_when_read_and_when_a_revocation_would_r
     let (name, mut record) = stored_notices(&profile);
     // A trailing byte: not what the store writes.
     record.push(0);
-    profile.database.put(&name, &record).unwrap();
+    plant_row_for_a_test(&profile.database, &alice.account_id(), &record).unwrap();
     let (second, _) = revoking_many_keys(&alice, 9, 1);
 
     let read = changes_of(&profile, &alice.account_id());
@@ -676,16 +677,17 @@ fn a_planted_record_at_the_cap_whose_keys_the_contact_does_not_hold_is_counted_a
     profile
         .accept_contact_crypto(&alice.account_id(), &doc, &first)
         .unwrap();
-    let (name, _) = stored_notices(&profile);
     // A record at the cap whose keys are not in the revoked set: the writer
     // never makes it, because a notice names only a key of the revoked set.
     let at_cap: Vec<DeviceAuthPublicKey> = (0..contacts::MAX_REVOKED_KEYS)
         .map(|_| pigeon_crypto::mothers::device_auth_public_key())
         .collect();
-    profile
-        .database
-        .put(&name, &planted_record(&at_cap))
-        .unwrap();
+    plant_row_for_a_test(
+        &profile.database,
+        &alice.account_id(),
+        &planted_record(&at_cap),
+    )
+    .unwrap();
     let (second, newly) = revoking_many_keys(&alice, 9, 1);
 
     profile
@@ -745,9 +747,9 @@ const NOTICES_REFUSED: StoreError =
 #[test]
 fn a_notices_record_of_another_layout_refuses_the_open() {
     let (disk, profile) = profile_with_one_notice();
-    let (name, mut record) = stored_notices(&profile);
+    let (_, mut record) = stored_notices(&profile);
     record.push(0);
-    profile.database.put(&name, &record).unwrap();
+    plant_row_for_a_test(&profile.database, &alice().account_id(), &record).unwrap();
 
     assert_eq!(refusal_of_the_open(&disk, profile), NOTICES_REFUSED);
 }
@@ -756,8 +758,8 @@ fn a_notices_record_of_another_layout_refuses_the_open() {
 fn a_notices_record_of_no_contact_refuses_the_open() {
     let (disk, profile) = profile_with_one_notice();
     let (_, record) = stored_notices(&profile);
-    let other = format!("{NOTICE_PREFIX}{}", "ab".repeat(32));
-    profile.database.put(&other, &record).unwrap();
+    let bob = Person::new(BOB_SEED);
+    plant_row_for_a_test(&profile.database, &bob.account_id(), &record).unwrap();
 
     assert_eq!(refusal_of_the_open(&disk, profile), NOTICES_REFUSED);
 }

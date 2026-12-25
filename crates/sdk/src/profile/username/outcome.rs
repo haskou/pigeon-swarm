@@ -34,14 +34,12 @@ impl KeyOutcome {
 
 /// The keys of `results` under which the node holds the record.
 pub(super) fn held_keys(results: &[KeyOutcome]) -> IndexKeys {
-    let mut keys = IndexKeys::NONE;
-    for result in results.iter().filter(|result| result.is_held()) {
-        match result.kind {
-            IndexKind::FullHandle => keys.full_handle = true,
-            IndexKind::Name => keys.name = true,
-        }
-    }
-    keys
+    results
+        .iter()
+        .filter(|result| result.is_held())
+        .fold(IndexKeys::NONE, |keys, result| {
+            keys.with(IndexKeys::only(result.kind))
+        })
 }
 
 /// The answers of `results` that are no hold.
@@ -94,20 +92,25 @@ pub enum UsernameError {
         /// new one when its key has no room. It is for the program: `Debug`
         /// leaves it out.
         name: HandleName,
-        /// The keys under which the node holds the record.
+        /// The keys under which the node took the record, by the answers of this
+        /// call only: a key that an earlier call stored is not among them. What a
+        /// node may hold is in
+        /// [`Profile::own_username`](crate::profile::Profile::own_username) and in
+        /// [`Handle::username_status`](crate::Handle::username_status).
         held: IndexKeys,
         /// The answer for each key it does not.
         refused: Vec<KeyOutcome>,
     },
-    /// A rename stopped after the old name was withdrawn: the new entry was
-    /// refused under a key. The account has no published name, or only the
-    /// full-handle one, in this network; the user picks another name or takes the
-    /// old one back, each a new publication. The sdk never does it alone.
+    /// An earlier name was withdrawn, by this rename or before it, and the entry
+    /// of the new name was refused under a key. `held` names the keys under which
+    /// a node may hold the new name: with none, the person can choose any name at
+    /// once; with one, the 24 hours of the rename limit have started. The sdk
+    /// never publishes the earlier name again by itself.
     #[error("the rename stopped: the new username is not held under every key")]
     RenameIncomplete {
-        /// The keys under which the node holds the new entry.
+        /// The keys under which a node may hold the new name.
         held: IndexKeys,
-        /// The answer for each other key.
+        /// The answer for each refused key.
         refused: Vec<KeyOutcome>,
     },
     /// The store failed or holds a damaged record.

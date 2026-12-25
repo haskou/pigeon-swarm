@@ -7,13 +7,16 @@
 use std::time::Duration;
 
 use super::{
-    fixture::{Home, network, roles, split_roles, start, within},
+    fixture::{Home, network, roles, split_roles, start, until, within},
     net::Script,
 };
 use crate::{
-    ContactTrust,
+    ContactTrust, SourceRead,
     error::{SdkError, SeedCause, TransportError, TrustError},
-    handle::{Handle, HandleError, PaperSeedCheck, ReceiverId, TypedSafetyNumber, TypedSeed},
+    handle::{
+        Handle, HandleError, MAX_RECEIVE_WAIT, PaperSeedCheck, ReceiverId, TypedSafetyNumber,
+        TypedSeed,
+    },
     identifiers::AccountId,
     messenger::{MIN_RECEIVE_POLL_INTERVAL, RotationRunReport},
     test_profile_net::{Peer, Served},
@@ -148,6 +151,69 @@ async fn the_last_error_of_each_source_is_the_one_its_read_failed_with() {
     .await;
 }
 
+/// The program calls receive again and again with a short window; a request may wait 30 seconds. So
+/// the window cuts each read of a node that never answers, and none ends with an error.
+#[tokio::test]
+async fn a_node_that_never_answers_a_read_is_told_from_one_that_does() {
+    within(async {
+        let script = Script::new();
+        let (_home, handle, receiver) = with_receiver(&script).await;
+        let new = within(handle.inbox_reads(receiver)).await.unwrap();
+        assert_eq!(new.mailbox(), &SourceRead::NotRead);
+        assert_eq!(new.intro_queue(), &SourceRead::NotRead);
+        within(handle.poll(receiver)).await.unwrap();
+        let working = within(handle.inbox_reads(receiver)).await.unwrap();
+        assert_eq!(working.mailbox(), &SourceRead::Answered);
+        assert_eq!(working.intro_queue(), &SourceRead::Answered);
+
+        script.hold_fetches();
+        let outcome =
+            within(handle.receive(receiver, A_SHORT_WAIT, MIN_RECEIVE_POLL_INTERVAL)).await;
+
+        assert!(matches!(
+            outcome,
+            Err(HandleError::Sdk(SdkError::NothingReceived))
+        ));
+        assert!(matches!(
+            within(handle.last_mailbox_error(receiver)).await,
+            Ok(None)
+        ));
+        let silent = within(handle.inbox_reads(receiver)).await.unwrap();
+        assert!(
+            matches!(silent.mailbox(), SourceRead::NoAnswer { waited } if *waited >= A_SHORT_WAIT),
+            "{silent:?}"
+        );
+        assert_eq!(
+            silent.intro_queue(),
+            &SourceRead::Answered,
+            "the round did not reach the queue"
+        );
+    })
+    .await;
+}
+
+/// The program drops its receive when the user asks for something, before the window is over: that
+/// is no fault of the node, however often it happens.
+#[tokio::test]
+async fn a_receive_that_is_dropped_for_another_command_says_nothing_about_the_node() {
+    within(async {
+        let script = Script::new();
+        let (_home, handle, receiver) = with_receiver(&script).await;
+        script.hold_fetches();
+        for reads in 1..=3 {
+            let receive = handle.receive(receiver, MAX_RECEIVE_WAIT, MIN_RECEIVE_POLL_INTERVAL);
+            until(|| Script::count(&script.fetches) == reads).await;
+            drop(receive);
+
+            within(handle.rotation_status()).await.unwrap();
+
+            let left = within(handle.inbox_reads(receiver)).await.unwrap();
+            assert_eq!(left.mailbox(), &SourceRead::NotRead);
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_poll_confirms_a_blob_that_can_never_open_and_confirm_delivered_has_nothing_left() {
     within(async {
@@ -187,6 +253,7 @@ async fn an_operation_on_a_receiver_that_does_not_exist_names_nothing() {
             within(handle.confirm_delivered(receiver)).await,
             within(handle.last_mailbox_error(receiver)).await.map(drop),
             within(handle.last_intro_error(receiver)).await.map(drop),
+            within(handle.inbox_reads(receiver)).await.map(drop),
         ] {
             assert!(
                 matches!(refused, Err(HandleError::UnknownReceiver)),

@@ -81,6 +81,16 @@ impl RetryWait {
         }
     }
 
+    /// The wait after a failure at `now`: the next one after `earlier`, or the first of the
+    /// schedule when no failure came before it.
+    pub(crate) fn after_failure(earlier: Option<Self>, now: SystemTime) -> Self {
+        let Some(mut wait) = earlier else {
+            return Self::after_first_failure(now);
+        };
+        wait.failed_again(now);
+        wait
+    }
+
     /// The step failed once more, at `now`: the next wait of the schedule.
     pub(crate) fn failed_again(&mut self, now: SystemTime) {
         self.failed_attempts = self.failed_attempts.saturating_add(1);
@@ -142,6 +152,20 @@ mod tests {
             assert!(wait.is_over(failed_at + seconds(length)), "{length}");
             failed_at += seconds(length);
             wait.failed_again(failed_at);
+        }
+    }
+
+    #[test]
+    fn the_wait_after_a_failure_is_the_first_one_or_the_next_after_an_earlier_one() {
+        let mut earlier = None;
+        let mut failed_at = START;
+        for (attempts, length) in [(1, 60), (2, 120), (3, 240)] {
+            let mut wait = RetryWait::after_failure(earlier, failed_at);
+            assert_eq!(wait.failed_attempts(), attempts);
+            assert!(!wait.is_over(failed_at + seconds(length - 1)), "{length}");
+            assert!(wait.is_over(failed_at + seconds(length)), "{length}");
+            failed_at += seconds(length);
+            earlier = Some(wait);
         }
     }
 

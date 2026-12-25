@@ -71,6 +71,27 @@ impl Delivery {
     }
 }
 
+/// A text that was kept with no send ([`Handle::keep_text`](crate::handle::Handle::keep_text)): it
+/// is in the chat history and waits for its keys. It exists only when the text is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub struct KeptText {
+    row: HistoryRowId,
+}
+
+impl KeptText {
+    /// The kept text of the history row `row`.
+    pub(super) const fn of(row: HistoryRowId) -> Self {
+        Self { row }
+    }
+
+    /// The id of the history row of the text: the one its unsent text had.
+    #[must_use]
+    pub const fn history_row(&self) -> HistoryRowId {
+        self.row
+    }
+}
+
 /// What a send did, for each active device of the recipient, in device-id order, and
 /// whether it went to a contact whose identity is marked changed.
 ///
@@ -283,8 +304,9 @@ impl ResendReport {
     /// and the end of the wait before a copy awaiting its acknowledgement is sealed again. A time
     /// that is not after now means the waits are over, not that a resend moves the copy: a kept
     /// text or a copy held by a closed send gate, or bound to another network, is due at once and
-    /// stays left until the identity is reconfirmed or a resend runs on that network. `None` when
-    /// nothing is left.
+    /// stays left until the identity is reconfirmed or a resend runs on that network. A copy that
+    /// a new session state made due early and whose text is past its age limit is due at once too
+    /// and stays left until its own wait has passed. `None` when nothing is left.
     ///
     /// The waits of the addresses live in memory for one open of the profile: after a reopen
     /// every address with a copy to send is due, and its time is the time of the report.

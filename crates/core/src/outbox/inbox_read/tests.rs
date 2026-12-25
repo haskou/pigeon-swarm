@@ -213,18 +213,49 @@ fn at_the_age_limit_every_other_mailbox_needs_an_empty_read_that_began_at_it_or_
 }
 
 #[test]
-fn below_the_age_limit_every_other_mailbox_needs_a_recent_empty_read_since_the_first_copy_was_due()
-{
+fn a_copy_that_is_due_early_waits_for_an_empty_read_since_then() {
+    let early = AckWait {
+        sent_at: SENT_AT,
+        due_at: SENT_AT + 3600,
+    };
+    let now = early.due_at + 60;
+    for (began, proof) in [
+        (None, false),
+        (Some(early.due_at - 1), false),
+        (Some(early.due_at), true),
+        (Some(now), true),
+    ] {
+        let mailboxes = OwnMailboxes {
+            looked: Some(EMPTY),
+            others: vec![Some(now), began],
+        };
+        let settings = OutboxSettings::default();
+        assert_eq!(
+            waits_for_inbox(&settings, ResealVerdict::Reseal, early, now, &mailboxes),
+            !proof,
+            "{began:?}"
+        );
+    }
+}
+
+#[test]
+fn below_the_age_limit_every_other_mailbox_needs_a_recent_empty_read_since_the_text_was_written() {
     let reseal = CopyKind::Message(Round::Reseal);
     let later = DUE_AT + LONGEST_DELAY + 100;
     for (what, now, began, expected) in [
         (
-            "one second before due",
-            DUE_AT,
-            DUE_AT - 1,
+            "one second before the text",
+            SENT_AT + 60,
+            SENT_AT - 1,
             QueuedAge::WaitsForInbox,
         ),
-        ("at due", DUE_AT, DUE_AT, QueuedAge::Within),
+        ("at the text", SENT_AT + 60, SENT_AT, QueuedAge::Within),
+        (
+            "one second before the first copy could be due",
+            DUE_AT,
+            DUE_AT - 1,
+            QueuedAge::Within,
+        ),
         (
             "at the longest delay",
             later,

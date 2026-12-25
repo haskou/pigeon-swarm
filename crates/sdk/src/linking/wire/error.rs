@@ -86,11 +86,6 @@ pub enum LinkingError {
     /// 0025 section 2.7, E8).
     #[error("the check code does not match")]
     CheckCodeMismatch,
-    /// Provisionings of two different accounts passed the checks N1 to N5 on
-    /// one invitation (ADR 0025 section 2.8.3, N6): the invitation ends and
-    /// accepts neither.
-    #[error("two different accounts answered the linking invitation")]
-    AnotherDeviceAnswered,
     /// The provisioning session refused (CB1 rules I1 to I4, a second seal).
     #[error(transparent)]
     Provisioning(ProvisioningCause),
@@ -119,8 +114,10 @@ pub enum LinkingError {
     #[error("the linking reply carries a grant for a network the account is not in")]
     ReplyGrantForUnknownNetwork,
     /// The new device was asked to send its reply before the local user
-    /// confirmed the account number (spec section 3.2, step 3): nothing was
-    /// sent and the invitation stays open.
+    /// confirmed the account number (spec section 3.2, step 3). Nothing was
+    /// sent. The accepted account is kept, and the reply can be sent after the
+    /// confirmation, inside its time limits; the invitation was withdrawn when
+    /// the account was accepted.
     #[error("confirm the account number before the reply is sent")]
     NotConfirmed,
     /// A step of the new device's linking was called in the wrong state (no
@@ -173,7 +170,6 @@ pub(in crate::linking) fn sdk_error(error: PortError) -> LinkingError {
         PortError::CodeUnknownOrExpired => LinkingError::CodeUnknownOrExpired,
         PortError::BundleFromTheFuture => LinkingError::BundleFromTheFuture,
         PortError::BundleTooOld => LinkingError::BundleTooOld,
-        PortError::AnotherDeviceAnswered => LinkingError::AnotherDeviceAnswered,
         PortError::NotConfirmed => LinkingError::NotConfirmed,
         PortError::NewDeviceOutOfOrder => LinkingError::NewDeviceOutOfOrder,
         PortError::NewDeviceKeys => LinkingError::NewDeviceKeys,

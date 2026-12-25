@@ -11,7 +11,9 @@
 //! The wait is a hard cap of [`NEW_DEVICE_WAIT`] from the acceptance on the
 //! suspend-counting clock. A revoked listing, the cancel, the deadline, a late
 //! reply and a failed R3 each wipe all the device received and made (ADR 0025
-//! section 2.8.9). The machine touches no disk and holds the provisioning,
+//! section 2.8.9). A call of `send_reply`, `numbers_differ` or `wait_step` holds
+//! what was received while it runs, so one that is dropped before it answers ends
+//! the linking (`Over`). The machine touches no disk and holds the provisioning,
 //! draft, invitation and rounds only as the opaque `P`, `D`, `I`, `A` of its
 //! ports, so it can read no seed and no key.
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`

@@ -93,7 +93,7 @@ plant_bug() {
     # any text is closed
     ck_ports_closed) ck_ports_closed() { [ -n "${1:-}" ]; } ;;
     # only the last line is read
-    ck_n6a_ok) ck_n6a_ok() { printf '%s\n' "${1:-}" | tail -n 1 | grep -q '^N6A SEVENTH-SERVED [1-9]'; } ;;
+    ck_n6a_ok) ck_n6a_ok() { printf '%s\n' "${1:-}" | tail -n 1 | grep -q '^N6A NEXT-SERVED [1-9]'; } ;;
     # an idle connection that closes late passes
     ck_n6b_ok) ck_n6b_ok() { printf '%s\n' "${1:-}" | awk 'NR == 1 { if ($3 + 0 < 11500) bad = 1 } NR == 2 { if ($3 == "never") bad = 1 } END { exit bad || NR != 2 }'; } ;;
     # only the pids

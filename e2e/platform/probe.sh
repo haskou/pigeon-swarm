@@ -15,7 +15,7 @@
 #       eof     connected, the peer closed it with no byte
 #       data    connected, the peer sent bytes (the number is the count)
 #       open    connected, the peer sent nothing and kept it open for the whole wait
-#   n6a <host> <port>                            six held connections and a seventh (cap)
+#   n6a <host> <port> <cap>                      <cap> held connections and one more
 #   n6b <host> <port>                            an idle and a kept-alive connection (idle timeout)
 #
 # The payload is read by printf %b (no payload: `-`); the connection is held open for the
@@ -68,14 +68,14 @@ client() {
 # size <file>: bytes.
 size() { wc -c <"$1" | tr -d ' '; }
 
-# n6a <host> <port>: six connections to one listener (its cap) each get an answer from the echo behind it;
-# a seventh gets none for ten seconds; when one of the six closes the seventh is served.
+# n6a <host> <port> <cap>: as many connections to one listener as its cap each get an answer from the echo behind
+# it; the next one gets none for ten seconds; when one of the held ones closes the next one is served.
 n6a() {
-  a_host=$1; a_port=$2
+  a_host=$1; a_port=$2; a_cap=$3
   a_dir=$(mktemp -d) || { echo "probe: mktemp failed" >&2; return 1; }
   a_pids=""
   a_i=1
-  while [ "$a_i" -le 6 ]; do
+  while [ "$a_i" -le "$a_cap" ]; do
     client "$a_dir" "c$a_i" "$a_host" "$a_port" "hold$a_i\\n" 60 300
     a_pids="$a_pids $CLIENT_PID"
     a_i=$((a_i + 1))
@@ -83,20 +83,20 @@ n6a() {
   sleep 3
   a_held=0
   a_i=1
-  while [ "$a_i" -le 6 ]; do
+  while [ "$a_i" -le "$a_cap" ]; do
     if [ "$(size "$a_dir/c$a_i.out")" -gt 0 ]; then a_held=$((a_held + 1)); fi
     a_i=$((a_i + 1))
   done
   echo "N6A HELD $a_held"
-  client "$a_dir" seventh "$a_host" "$a_port" 'seventh\n' 60 300
+  client "$a_dir" next "$a_host" "$a_port" 'next\n' 60 300
   sleep 10
-  echo "N6A SEVENTH-WAIT $(size "$a_dir/seventh.out")"
+  echo "N6A NEXT-WAIT $(size "$a_dir/next.out")"
   a_first=${a_pids# }; a_first=${a_first%% *}
   a_t0=$(now)
   kill "$a_first" || true
   a_n=0
-  while [ "$(size "$a_dir/seventh.out")" -eq 0 ] && [ "$a_n" -lt 60 ]; do sleep 0.1; a_n=$((a_n + 1)); done
-  echo "N6A SEVENTH-SERVED $(size "$a_dir/seventh.out") $(centis "$a_t0" "$(now)")"
+  while [ "$(size "$a_dir/next.out")" -eq 0 ] && [ "$a_n" -lt 60 ]; do sleep 0.1; a_n=$((a_n + 1)); done
+  echo "N6A NEXT-SERVED $(size "$a_dir/next.out") $(centis "$a_t0" "$(now)")"
   rm -rf "$a_dir"
 }
 

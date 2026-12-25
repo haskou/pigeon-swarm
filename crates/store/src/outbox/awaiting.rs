@@ -93,6 +93,20 @@ impl AwaitingFacts {
         self.attempt
     }
 
+    /// The stored value of these facts and the bytes `state` of the state of the copy.
+    fn encode(&self, state: &[u8; BASE_KEY_BYTES]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(LENGTH);
+        out.push(FORMAT);
+        out.extend_from_slice(self.id.as_bytes());
+        out.push(self.attempt.as_byte());
+        out.push(self.route);
+        out.extend_from_slice(&self.wait.sent_at.to_be_bytes());
+        out.extend_from_slice(&self.wait.due_at.to_be_bytes());
+        out.extend_from_slice(&self.attempt.history_index().to_be_bytes());
+        out.extend_from_slice(state);
+        out
+    }
+
     /// Which seal of its text the copy was.
     pub(super) const fn round(&self) -> Round {
         self.round
@@ -154,7 +168,8 @@ impl AwaitingRecord {
         self.facts.route == ROUTE_INTRO
     }
 
-    /// When a node took the copy and when it is due, as fixed when the node took it.
+    /// When a node took the copy and when it is due: as fixed when the node took it, or sooner for
+    /// a copy of the first round that a new session state made due.
     #[must_use]
     pub const fn wait(&self) -> AckWait {
         self.facts.wait()
@@ -168,17 +183,7 @@ impl AwaitingRecord {
 
     /// The stored value.
     pub(super) fn encode(&self) -> Vec<u8> {
-        let facts = &self.facts;
-        let mut out = Vec::with_capacity(LENGTH);
-        out.push(FORMAT);
-        out.extend_from_slice(facts.id.as_bytes());
-        out.push(facts.attempt.as_byte());
-        out.push(facts.route);
-        out.extend_from_slice(&facts.wait.sent_at.to_be_bytes());
-        out.extend_from_slice(&facts.wait.due_at.to_be_bytes());
-        out.extend_from_slice(&facts.attempt.history_index().to_be_bytes());
-        out.extend_from_slice(self.state.as_bytes());
-        out
+        self.facts.encode(self.state.as_bytes())
     }
 
     /// The record a stored value holds, or `None` for a value that is not
@@ -188,6 +193,24 @@ impl AwaitingRecord {
         let state = StateBaseKey::from_bytes(&state).ok()?;
         Some(Self { facts, state })
     }
+}
+
+/// The stored value `value` with its copy due at `now` (unix seconds) or before, as it was, or
+/// `None` for one that no new session state moves: no copy of the first round, or one sealed on
+/// another state than `sealed_on`. The time a node took the copy stays, and the key of the state is
+/// copied as it is, with no check.
+pub(super) fn due_at_the_latest(
+    value: &[u8],
+    sealed_on: Option<&StateBaseKey>,
+    now: u64,
+) -> Option<Vec<u8>> {
+    let (mut facts, state) = AwaitingFacts::read(value)?;
+    let moves = facts.round == Round::First
+        && sealed_on.is_none_or(|sealed_on| *sealed_on.as_bytes() == state);
+    moves.then(|| {
+        facts.wait.due_at = facts.wait.due_at.min(now);
+        facts.encode(&state)
+    })
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ use super::{
 };
 
 mod bounds;
+mod due_early;
 mod receiver;
 mod silence;
 

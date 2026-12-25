@@ -11,7 +11,8 @@
 //! counted), never a silent zero. Only [`Profile::removal_preview`] makes one
 //! (probe `removal_preview_is_not_made_by_hand`). Both exits refuse a preview of
 //! another profile or key, or with counts below the profile's now. It has
-//! public data only and no `Serialize`.
+//! public data only and no `Serialize`. Its text is the device and the counts: what an
+//! exit does with them differs, so the front end says it.
 
 use std::fmt;
 
@@ -125,12 +126,12 @@ impl RemovalPreview {
     }
 }
 
+/// The device and the five counts, one indented line each, with no line end after the last.
+///
+/// The counts are not all that goes: an exit removes the whole profile, the stored messages
+/// included, and no count covers those. A front end must say so before the confirmation.
 impl fmt::Display for RemovalPreview {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            formatter,
-            "Giving up this device revokes its key for good and removes this profile."
-        )?;
         writeln!(
             formatter,
             "  device {} (fingerprint {})",
@@ -149,13 +150,7 @@ impl fmt::Display for RemovalPreview {
             "  contacts with a stored session: {}",
             self.held.sessions
         )?;
-        writeln!(formatter, "  mailboxes: {}", self.held.mailboxes)?;
-        write!(
-            formatter,
-            "A key that published after the backup this profile was restored from is revoked \
-             too: the revocation holds for every copy of the key. Your account and the other \
-             devices stay as they are."
-        )
+        write!(formatter, "  mailboxes: {}", self.held.mailboxes)
     }
 }
 

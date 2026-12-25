@@ -34,7 +34,7 @@ use crate::{
         candidate::RecoveryCandidate,
         discard::discard_new_profile,
         error::RecoveryError,
-        gate::GateResult,
+        gate::{GateResult, require_confirmed},
         listing::ListingContext,
         publication::{KeysRequest, ToPublish, publish_device_keys, to_publish},
     },
@@ -75,6 +75,11 @@ impl RecoveryCandidate {
     /// publication in progress, which is the state the exit applies to. Ask
     /// [`preview_removed_device`](Self::preview_removed_device) first: a key that
     /// the fetched list revokes needs no exit that signs.
+    ///
+    /// A front end must tell the person, before the confirmation, that the exit revokes the key
+    /// for good in every copy of the profile, one that published after the backup included, and
+    /// removes this whole profile, the stored messages included. The preview holds the device and
+    /// five counts only: it says neither, and the counts are not all that goes.
     ///
     /// # Errors
     /// [`RecoveryError::PublicationNotStuck`] when the profile has no publication
@@ -139,13 +144,7 @@ impl RecoveryCandidate {
             &self.seed,
             &self.environment,
         )?;
-        let now = profile.removal_preview()?;
-        if !preview.binds_to(&now) {
-            return Err(RecoveryError::PreviewForAnotherProfile);
-        }
-        if !preview.covers(&now) {
-            return Err(RecoveryError::PreviewOlderThanTheData);
-        }
+        require_confirmed(&preview, &profile)?;
         require_stuck(&profile)?;
         // A profile that kept the revocation of an earlier call is removed: it
         // sends nothing, so there is nothing to prove again either.
@@ -247,8 +246,8 @@ impl RecoveryCandidate {
         Ok(())
     }
 
-    /// The resend of a linked device's profile, at the address the record keeps.
-    /// This exit is the only caller of that function.
+    /// The resend of a linked device's profile, at the address the record keeps. A profile with no
+    /// publication in progress is refused before any connection is made.
     async fn resend_of_a_linked_device<C: DirectoryConnector>(
         &self,
         connector: &C,

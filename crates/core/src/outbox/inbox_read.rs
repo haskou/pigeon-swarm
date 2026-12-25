@@ -7,10 +7,11 @@
 //! the reads showed.
 //!
 //! The mailbox of the network that is drained is read at the moment of the verdict
-//! ([`OwnMailboxes::looked`]). Every other own mailbox needs an empty read that began at or after
-//! the copy became due and is not older than the longest delay: the record of a copy names no
-//! network, so its acknowledgement may wait in any of them. A read time later than now proves
-//! nothing, so a clock moved either way only delays.
+//! ([`OwnMailboxes::looked`]). For a copy that awaits its acknowledgement, every other own mailbox
+//! needs an empty read that began at or after the copy became due and is not older than the longest
+//! delay: the record of a copy names no network, so its acknowledgement may wait in any of them.
+//! [`queued_age`] states which read a queued copy of the re-sealed round needs. A read time later
+//! than now proves nothing, so a clock moved either way only delays.
 
 use super::{
     reseal::ResealVerdict,
@@ -93,8 +94,10 @@ pub enum QueuedAge {
 
 /// What a queued copy of `kind` whose text dates from `enqueued_at` (unix seconds) may do at `now`,
 /// with what is known of the own mailboxes. A copy of the re-sealed round needs every one of them
-/// read to empty, to be sent as well as to end: below its age limit since the time the first copy
-/// of the text could be due, at the limit since the limit.
+/// read to empty, to be sent as well as to end: below its age limit by a read that is not older than
+/// the longest delay, at the limit by one that began since the limit. The new seal itself needed
+/// such a read since its first copy was due, whenever that was, and a copy that waits to go out
+/// needs a recent one again.
 #[must_use]
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn queued_age(
@@ -104,16 +107,16 @@ pub fn queued_age(
     now: u64,
     mailboxes: &OwnMailboxes,
 ) -> QueuedAge {
-    let (allowed, due_after) = if settings.is_expired(enqueued_at, now) {
-        (QueuedAge::Ends, settings.max_age())
+    let (allowed, read_since) = if settings.is_expired(enqueued_at, now) {
+        let limit = enqueued_at.saturating_add(settings.max_age().as_secs());
+        (QueuedAge::Ends, limit)
     } else {
-        (QueuedAge::Within, settings.reseal_wait())
+        (QueuedAge::Within, enqueued_at)
     };
     match kind {
         CopyKind::Control | CopyKind::Message(Round::First) => allowed,
         CopyKind::Message(Round::Reseal) => {
-            let due_at = enqueued_at.saturating_add(due_after.as_secs());
-            if read_to_empty(settings, due_at, now, mailboxes) {
+            if read_to_empty(settings, read_since, now, mailboxes) {
                 allowed
             } else {
                 QueuedAge::WaitsForInbox
@@ -122,10 +125,11 @@ pub fn queued_age(
     }
 }
 
-/// Whether every own mailbox was read to empty for a copy due since `due_at`.
+/// Whether every own mailbox was read to empty, each other one by a read that began at `since` or
+/// later.
 fn read_to_empty(
     settings: &OutboxSettings,
-    due_at: u64,
+    since: u64,
     now: u64,
     mailboxes: &OwnMailboxes,
 ) -> bool {
@@ -133,13 +137,13 @@ fn read_to_empty(
         && mailboxes
             .others
             .iter()
-            .all(|began| began.is_some_and(|began| proves(settings, began, due_at, now)))
+            .all(|began| began.is_some_and(|began| proves(settings, began, since, now)))
 }
 
-/// Whether an empty read that began at `began` proves at `now` that nothing waits for a copy due
-/// since `due_at`.
-fn proves(settings: &OutboxSettings, began: u64, due_at: u64, now: u64) -> bool {
-    due_at <= began
+/// Whether an empty read that began at `began` proves at `now` that nothing arrived before `since`
+/// and still waits.
+fn proves(settings: &OutboxSettings, began: u64, since: u64, now: u64) -> bool {
+    since <= began
         && now
             .checked_sub(began)
             .is_some_and(|age| age <= settings.max_delay().as_secs())

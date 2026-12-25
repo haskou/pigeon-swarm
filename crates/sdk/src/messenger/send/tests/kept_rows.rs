@@ -207,7 +207,7 @@ impl Rows {
                     },
                 )
                 .unwrap();
-            assert!(kept.is_some(), "the gate of the contact is open");
+            assert!(kept.is_ok(), "the gate of the contact is open");
         }
     }
 

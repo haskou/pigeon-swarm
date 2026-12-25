@@ -11,7 +11,7 @@ use crate::{
         receivers::ReceiverId, wire::Slot,
     },
     identifiers::AccountId,
-    messenger::{AddedContact, RotationGrantDelivery, RotationRunReport},
+    messenger::{AddedContact, HistoryRowId, KeptText, RotationGrantDelivery, RotationRunReport},
     node_address::KnownNode,
     own_recheck::NetworkNodes,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
@@ -105,6 +105,28 @@ where
     ) {
         let (account, roles) = (account.into_inner(), roles.into_inner());
         reply.send_sdk(self.messenger.target_of_contact(&account, &roles));
+    }
+
+    /// Keeps the unsent text `row` of `account`, unless a receiver of its network is live: a text
+    /// then goes out by a send. It has no await, so it asks no node and nothing cuts it.
+    pub(super) fn keep_text(
+        &mut self,
+        account: Slot<AccountId>,
+        row: Slot<HistoryRowId>,
+        reply: Reply<KeptText>,
+    ) {
+        let account = account.into_inner();
+        let unsent = match self
+            .messenger
+            .read_unsent(account.as_bytes(), row.into_inner())
+        {
+            Ok(unsent) => unsent,
+            Err(error) => return reply.send_sdk(Err(error)),
+        };
+        if self.receivers.reads(unsent.network()) {
+            return reply.send(Err(HandleError::ReceiverExists));
+        }
+        reply.send_sdk(self.messenger.keep_text(account.as_crypto(), &unsent));
     }
 
     pub(super) fn own_profile(&mut self, reply: Reply<Option<OwnProfile>>) {

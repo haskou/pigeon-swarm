@@ -243,13 +243,12 @@ impl Profile {
         record.push(0x02);
         record.extend_from_slice(&count.to_be_bytes());
         record.extend_from_slice(&1_u64.to_be_bytes());
-        self.database.put(&name, &record).unwrap();
+        contact_device_notices::plant_row_for_a_test(&self.database, account, &record).unwrap();
     }
 
     /// Makes the stored notices of `account` a record that does not decode.
     pub(crate) fn damage_contact_device_notices_for_a_test(&self, account: &AccountId) {
-        let digits = crate::lowercase_hex(account.as_bytes());
-        let name = format!("contact.device_notices.v1.{digits}");
-        self.database.put(&name, b"not a record").unwrap();
+        contact_device_notices::plant_row_for_a_test(&self.database, account, b"not a record")
+            .unwrap();
     }
 }

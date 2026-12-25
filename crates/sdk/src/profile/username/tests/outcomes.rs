@@ -8,7 +8,9 @@ use pigeon_proto::directory::HandleRefusedStep;
 
 use super::*;
 
+const STATE_2: PublicationState = PublicationState::FullHandleOnly;
 const STATE_3: PublicationState = PublicationState::FindableByName;
+const CAP: HandlePublishOutcome = HandlePublishOutcome::AccountCapReached;
 
 fn answer(kind: IndexKind, outcome: HandlePublishOutcome) -> KeyOutcome {
     KeyOutcome { kind, outcome }
@@ -144,19 +146,139 @@ fn a_new_entry_refused_under_the_name_key_ends_the_rename_with_the_full_handle_h
 
 #[test]
 fn a_new_entry_that_no_key_holds_does_not_start_the_rename_clock() {
-    let (scene, mut node, outcome) = rename_answered(&[
-        HandlePublishOutcome::AccountCapReached,
-        HandlePublishOutcome::AccountCapReached,
-    ]);
+    let (scene, mut node, outcome) = rename_answered(&[CAP, CAP]);
     let Err(UsernameError::RenameIncomplete { held, refused }) = outcome else {
         panic!("not an incomplete rename: {outcome:?}");
     };
     assert_eq!(held, IndexKeys::NONE);
     assert_eq!(refused.len(), 2);
-    assert_eq!(scene.own().unwrap().name_published_at(), Some(NOW));
+    assert_eq!(scene.own().unwrap().name_published_at(), None);
     // The user picks another name at once: no rename limit applies.
     let again = block_on(scene.publish(&mut node, &wanted("alicia_b", STATE_3)));
     assert!(again.is_ok(), "{again:?}");
+}
+
+/// Publishes `text` in `state` at `node`, which takes it at `now`, and asserts that the 24 hours
+/// start there: another name is refused until they are over.
+#[track_caller]
+fn assert_taking_starts_the_clock(
+    scene: &Scene,
+    node: &mut Node,
+    (text, state): (&str, PublicationState),
+    now: u64,
+) {
+    block_on(scene.publish(node, &wanted(text, state))).unwrap();
+
+    assert_eq!(scene.own().unwrap().name_published_at(), Some(now));
+    scene.move_clock(DAY - 1);
+    let too_soon = block_on(scene.publish(node, &wanted("bobby", STATE_2)));
+    assert!(
+        matches!(
+            too_soon,
+            Err(UsernameError::Refused(PublicationRefusal::RenameTooSoon { available_at }))
+                if available_at == now + DAY
+        ),
+        "{too_soon:?}"
+    );
+}
+
+#[test]
+fn a_name_refused_and_then_taken_starts_the_rename_clock() {
+    let (scene, _) = refused_with(CAP);
+    scene.move_clock(60);
+
+    assert_taking_starts_the_clock(&scene, &mut Node::default(), ("alice", STATE_2), NOW + 60);
+}
+
+#[test]
+fn a_new_name_refused_in_a_rename_and_then_taken_starts_the_rename_clock() {
+    let (scene, mut node, _) = rename_answered(&[CAP, CAP]);
+    scene.move_clock(60);
+
+    assert_taking_starts_the_clock(&scene, &mut node, ("alicia", STATE_3), NOW + DAY + 60);
+}
+
+/// The name was published before, so an entry that no key takes changes nothing about its time.
+#[test]
+fn a_name_withdrawn_and_published_again_keeps_its_time_also_when_no_key_takes_it() {
+    let scene = Scene::new();
+    let mut node = Node::default();
+    block_on(scene.publish(&mut node, &wanted("alice", STATE_2))).unwrap();
+    block_on(scene.publish(&mut node, &wanted("alice", PublicationState::NotPublished))).unwrap();
+    scene.move_clock(60);
+
+    let error = refused_name(&scene, &mut node, "alice", false);
+
+    assert_plain_refusal(&error, "alice");
+    assert_eq!(scene.own().unwrap().name_published_at(), Some(NOW));
+    block_on(scene.publish(&mut node, &wanted("alice", STATE_2))).unwrap();
+    assert_eq!(scene.own().unwrap().name_published_at(), Some(NOW));
+}
+
+/// Publishes `text` in state 2 at a node that refuses the entry: in this call, or when `resumed`
+/// in the next one, which sends the entry again after its first request was lost.
+fn refused_name(scene: &Scene, node: &mut Node, text: &str, resumed: bool) -> UsernameError {
+    let wish = wanted(text, STATE_2);
+    if resumed {
+        node.fail_on = Some(node.calls + 1);
+        let lost = block_on(scene.publish(node, &wish));
+        assert!(matches!(lost, Err(UsernameError::Transport(_))), "{lost:?}");
+        node.fail_on = None;
+    }
+    node.answers.push_back(CAP);
+    block_on(scene.publish(node, &wish)).unwrap_err()
+}
+
+/// Asserts that `error` is a refusal of `text` under its one key, with nothing withdrawn before.
+#[track_caller]
+fn assert_plain_refusal(error: &UsernameError, text: &str) {
+    let UsernameError::NodeRefused {
+        name: refused_name,
+        held,
+        refused,
+    } = error
+    else {
+        panic!("not a plain refusal: {error:?}");
+    };
+    assert_eq!(*refused_name, name(text));
+    assert_eq!(*held, IndexKeys::NONE);
+    assert_eq!(*refused, [answer(IndexKind::FullHandle, CAP)]);
+}
+
+#[test]
+fn a_second_name_after_a_first_that_no_node_took_is_a_plain_refusal() {
+    let (scene, _) = refused_with(CAP);
+
+    let error = refused_name(&scene, &mut Node::default(), "bobby", false);
+
+    assert_plain_refusal(&error, "bobby");
+}
+
+#[test]
+fn a_second_name_after_a_first_that_no_node_took_is_a_plain_refusal_in_a_later_call() {
+    let (scene, _) = refused_with(CAP);
+
+    let error = refused_name(&scene, &mut Node::default(), "bobby", true);
+
+    assert_plain_refusal(&error, "bobby");
+}
+
+#[test]
+fn a_third_name_after_a_failed_rename_is_a_plain_refusal() {
+    let (scene, mut node, _) = rename_answered(&[CAP, CAP]);
+
+    let error = refused_name(&scene, &mut node, "bobby", false);
+
+    assert_plain_refusal(&error, "bobby");
+}
+
+#[test]
+fn a_third_name_after_a_failed_rename_is_a_plain_refusal_in_a_later_call() {
+    let (scene, mut node, _) = rename_answered(&[CAP, CAP]);
+
+    let error = refused_name(&scene, &mut node, "bobby", true);
+
+    assert_plain_refusal(&error, "bobby");
 }
 
 #[test]
@@ -229,6 +351,33 @@ fn a_new_entry_refused_when_a_later_call_resumes_it_still_ends_the_rename() {
         refused,
         vec![answer(IndexKind::Name, HandlePublishOutcome::KeyFull)]
     );
+}
+
+#[test]
+fn a_rename_refused_after_its_first_key_was_stored_earlier_names_that_key() {
+    let scene = Scene::new();
+    let mut node = Node::default();
+    block_on(scene.publish(&mut node, &wanted("alice", STATE_3))).unwrap();
+    scene.move_clock(DAY);
+    // Calls 3 and 4 are the withdrawals and call 5 stores the full handle; call 6, the name key,
+    // is lost.
+    node.fail_on = Some(6);
+    let lost = block_on(scene.publish(&mut node, &wanted("alicia", STATE_3)));
+    assert!(matches!(lost, Err(UsernameError::Transport(_))));
+    node.fail_on = None;
+    node.answers = [HandlePublishOutcome::KeyFull].into();
+
+    let resumed = block_on(scene.publish(&mut node, &wanted("alicia", STATE_3)));
+
+    let Err(UsernameError::RenameIncomplete { held, refused }) = resumed else {
+        panic!("not an incomplete rename: {resumed:?}");
+    };
+    assert_eq!(held, FULL, "an earlier call stored it");
+    assert_eq!(
+        refused,
+        [answer(IndexKind::Name, HandlePublishOutcome::KeyFull)]
+    );
+    assert_eq!(scene.own().unwrap().name_published_at(), Some(NOW + DAY));
 }
 
 #[test]

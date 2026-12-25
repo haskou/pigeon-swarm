@@ -12,8 +12,6 @@ const DAMAGED_ROW: [u8; 3] = [9, 9, 9];
 impl super::Profile {
     /// Test only: replaces the local name of `account` by bytes the store never writes.
     pub(crate) fn damage_local_name_for_tests(&self, account: &AccountId) {
-        self.database
-            .put(&local_names::record_name(account), &DAMAGED_ROW)
-            .unwrap();
+        local_names::plant_row_for_a_test(&self.database, account, &DAMAGED_ROW).unwrap();
     }
 }

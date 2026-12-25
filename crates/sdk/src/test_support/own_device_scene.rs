@@ -6,7 +6,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -17,7 +17,7 @@ use pigeon_platform::{
 };
 use pigeon_proto::directory::RecordKind;
 
-use super::{account::TestAccount, mesh::Mesh, seed};
+use super::{account::TestAccount, joined_handle::JoinedHandle, mesh::Mesh, seed};
 use crate::{
     handle::{Handle, HandleError, HandleLimits},
     new_device_draft::ProfileEnvironment,
@@ -42,6 +42,9 @@ const OTHER_DEVICE: u8 = 2;
 /// A handle opened by [`OwnDeviceScene::open`] runs on a clock that stands still. Its first check
 /// runs when the re-check starts and finds the list served then; a list served after that check is
 /// found only after [`OwnDeviceScene::advance_recheck`].
+///
+/// The drop of the scene closes every handle it opened and joins their owner threads
+/// ([`JoinedHandle`]), so a test that fails with a handle still held ends with its own message.
 pub struct OwnDeviceScene {
     path: PathBuf,
     mesh: Mesh,
@@ -49,6 +52,8 @@ pub struct OwnDeviceScene {
     account: AccountId,
     adding: Vec<u8>,
     removing: Vec<u8>,
+    /// A clone of every handle that `open` gave out, for the drop.
+    opened: Mutex<Vec<JoinedHandle>>,
 }
 
 impl OwnDeviceScene {
@@ -79,11 +84,14 @@ impl OwnDeviceScene {
             account: keys.account_id(),
             adding,
             removing,
+            opened: Mutex::default(),
         }
     }
 
     /// Opens a handle on the profile and the network of the scene. Its owner thread runs on a
-    /// paused clock, so the re-check ticks come as soon as the thread is idle.
+    /// paused clock, so the re-check ticks come as soon as the thread is idle. The scene keeps a
+    /// clone: the drop of the handle given out does not end the thread, a close or the drop of the
+    /// scene does.
     ///
     /// # Errors
     /// As [`Handle::spawn`].
@@ -91,14 +99,19 @@ impl OwnDeviceScene {
         let mut runtime = tokio::runtime::Builder::new_current_thread();
         runtime.enable_all().start_paused(true);
         let (path, monotonic) = (self.path.clone(), self.monotonic.clone());
-        Handle::spawn_on(
+        let handle = Handle::spawn_on(
             runtime,
             HandleLimits::default(),
             Arc::new(SystemClock),
             self.mesh.clone(),
             move || open_profile(&path, &monotonic),
         )
-        .await
+        .await?;
+        self.opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(JoinedHandle::new(handle.clone()));
+        Ok(handle)
     }
 
     /// The directory serves the list that adds another device to the account.
@@ -159,3 +172,6 @@ fn lists(keys: &TestAccount, profile: &Profile) -> (Vec<u8>, Vec<u8>) {
         .expect("this device is revoked");
     (adding, keys.list(2, &devices))
 }
+
+#[cfg(test)]
+mod tests;

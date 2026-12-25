@@ -13,14 +13,19 @@
 //! 4. the send gate is closed: [`ResealVerdict::WaitForGate`], the copy stays and is looked at at
 //!    the next drain, step 3 ends it later.
 //!
+//! A copy of the first round that is due early ([`OutboxSettings::is_due_early`]) never expires for
+//! that: in step 3 it is [`ResealVerdict::NotDue`] until its own wait has passed, so a new session
+//! state never makes a copy fail sooner than the wait does.
+//!
 //! Steps 2 to 4 are `tail_verdict`, which the verdict on a pending row runs too. A copy of the
 //! re-sealed round has no later move than its failure: after step 2 it is
 //! [`ResealVerdict::GiveUp`]. The contact being gone and the device having no active holder end
 //! the copy before this verdict is asked (the caller drops the copies outside the active
 //! holders). What follows a [`ResealVerdict::Reseal`] needs the store or a node and stays with
 //! the caller in the `sdk`: the list fetch of the first send after an open (a revoked key drops
-//! the copy), the queued caps (a full queue ends the copy as failed), the route and the seal; any
-//! of them that fails rolls the seal back and leaves the awaiting record.
+//! the copy), the queued caps (a full queue ends the copy as failed; a copy that is due early stays
+//! awaiting), the route and the seal; any of them that fails rolls the seal back and leaves the
+//! awaiting record.
 //! A verdict that rests on the missing acknowledgement also waits until the own mailbox was read
 //! to empty (`super::inbox_read`).
 //! Every `match` here lists its variants (`wildcard_enum_match_arm` is denied on each).
@@ -71,7 +76,7 @@ pub struct ResealFacts {
 /// What to do with a copy awaiting its acknowledgement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResealVerdict {
-    /// The wait has not passed: nothing to do yet.
+    /// The wait has not passed, or the copy is due early and past its age limit: nothing to do yet.
     NotDue,
     /// The copy is removed for this reason; nothing is sent.
     Drop(DropReason),
@@ -94,10 +99,12 @@ pub fn verdict(settings: &OutboxSettings, facts: &ResealFacts) -> ResealVerdict 
     if !settings.is_reseal_due(facts.wait, facts.now) {
         return ResealVerdict::NotDue;
     }
+    let early = settings.is_due_early(facts.round, facts.wait, facts.now);
     match (
         facts.round,
         tail_verdict(settings, facts.history, facts.gate, facts.now),
     ) {
+        (Round::First, TailVerdict::Expire) if early => ResealVerdict::NotDue,
         (Round::First | Round::Reseal, TailVerdict::Drop(reason)) => ResealVerdict::Drop(reason),
         (Round::Reseal, TailVerdict::Expire | TailVerdict::WaitForGate | TailVerdict::Clear) => {
             ResealVerdict::GiveUp

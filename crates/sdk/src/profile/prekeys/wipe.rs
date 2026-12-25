@@ -10,6 +10,9 @@
 //!   keys that are 60 days old after a day of tries, whatever was read
 //!   (`pigeon_core::registration::late_wipe`).
 //!
+//! A stamp that is later than the clock would hold its key for as long as the clock was ahead, so
+//! the look for late keys first settles such times (`rotation::clock_ahead`).
+//!
 //! A clock that gives no time wipes nothing. An error is logged without a key and fails no caller;
 //! the error of one kind of key does not stop the wipe of the other.
 
@@ -33,7 +36,7 @@ const LATE_NOTE_RECORD_NAME: &str = "prekeys.late-wipe.v1";
 
 /// A clock that shows one time, in Unix milliseconds: the time up to which a wipe counts, which is
 /// never later than the wall clock of the profile.
-struct UpTo(u64);
+pub(super) struct UpTo(pub(super) u64);
 
 impl Clock for UpTo {
     fn now(&self) -> SystemTime {
@@ -77,14 +80,17 @@ impl Profile {
     }
 
     /// Looks for late keys, once in an open and then once a day: notes the first ones, and wipes
-    /// the ones that were late at a note of a day ago or more. On a removed device it stamps the
-    /// keys that have no stamp first.
+    /// the ones that were late at a note of a day ago or more. Before that it settles the times
+    /// later than the clock and, on a removed device, stamps the keys that have no stamp.
     pub(crate) fn check_late_wipe(&self) {
         let Ok(now) = unix_millis(&*self.wall_clock) else {
             return;
         };
         if !self.late_look_starts(seconds_of(now)) {
             return;
+        }
+        if let Err(error) = self.settle_times_ahead(now) {
+            tracing::warn!(error = %chain_text(&error), "the prekey times later than the clock were not settled");
         }
         self.stamp_keys_when_removed(now);
         if let Err(error) = self.settle_late_keys(now) {

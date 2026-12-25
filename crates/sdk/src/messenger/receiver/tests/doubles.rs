@@ -148,8 +148,8 @@ struct NodeState {
     holds_confirms: bool,
     /// The sources whose reads fail (a node that does not answer on that connection).
     unreadable: Vec<BlobSource>,
-    /// The reads of both sources wait for ever (a node that holds its answers back).
-    holds_reads: bool,
+    /// The sources whose reads wait for ever (a node that holds its answers back).
+    silent: Vec<BlobSource>,
     /// Runs once, when the next read of the intro queue arrives.
     before_intro_read: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -225,7 +225,17 @@ impl Node {
 
     /// The reads of both sources wait for ever from now on.
     pub(super) fn hold_reads(&self) {
-        self.state().holds_reads = true;
+        self.silence(BlobSource::Mailbox, true);
+        self.silence(BlobSource::IntroQueue, true);
+    }
+
+    /// The reads of `source` wait for ever while `silent` is set.
+    pub(super) fn silence(&self, source: BlobSource, silent: bool) {
+        let mut state = self.state();
+        state.silent.retain(|held| *held != source);
+        if silent {
+            state.silent.push(source);
+        }
     }
 
     /// `hook` runs when the next read of the intro queue arrives, before its answer.
@@ -241,9 +251,13 @@ impl Node {
                 hook();
             }
         }
+        self.stamp_read(source);
         let (held, unreadable) = {
             let state = self.state();
-            (state.holds_reads, state.unreadable.contains(&source))
+            (
+                state.silent.contains(&source),
+                state.unreadable.contains(&source),
+            )
         };
         if held {
             std::future::pending::<()>().await;
@@ -373,7 +387,8 @@ impl Node {
         }
     }
 
-    fn read(&self, source: BlobSource) -> Vec<Vec<u8>> {
+    /// Records that `source` is asked for now, whatever the answer will be.
+    fn stamp_read(&self, source: BlobSource) {
         let at = self.now();
         let mut state = self.state();
         state.reads.push((source, at));
@@ -381,7 +396,9 @@ impl Node {
             state.reads.len() < MOST_CALLS,
             "the receiver reads without a wait"
         );
-        drop(state);
+    }
+
+    fn read(&self, source: BlobSource) -> Vec<Vec<u8>> {
         let everything = self.state().serves_everything;
         self.queue(source, |queue| {
             let page = if everything {

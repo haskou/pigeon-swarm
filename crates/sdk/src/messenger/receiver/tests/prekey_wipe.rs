@@ -2,9 +2,10 @@
 //! When a retired prekey of the receiver's profile is wiped (ADR 0014 section 2.6.1): after every
 //! own network was read to the end by a round that began at or after the stamp plus 30 days, so a
 //! first message that waits opens before its key goes. The late rule, which needs no read, is in
-//! `late`, the removed device in `removed`, and the daily step of a receiver that stays open, with
-//! the stamp that starts it all, in `daily`. Bob is a real profile on a clock the test moves, his
-//! senders are real accounts, and the nodes are the stand-ins of `doubles` and `intro_directory`.
+//! `late`, the removed device in `removed`, the keys of a clock that was ahead in `ahead`, and the
+//! daily step of a receiver that stays open, with the stamp that starts it all, in `daily`. Bob is
+//! a real profile on a clock the test moves, his senders are real accounts, and the nodes are the
+//! stand-ins of `doubles` and `intro_directory`.
 
 use std::{cell::Cell, sync::Arc, time::Duration};
 
@@ -39,6 +40,7 @@ use crate::{
     test_network::network,
 };
 
+mod ahead;
 mod daily;
 mod intro_directory;
 mod late;

@@ -15,6 +15,7 @@ use pigeon_store::database::Database;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
     GrantOutcome, SenderDeviceAddress, held, held_version, held_with_nodes, load,
+    plant_row_for_a_test, remove_row_for_a_test,
 };
 
 fn stored_record(
@@ -44,7 +45,7 @@ fn a_flipped_byte_in_the_sealed_key_or_the_bound_fields_is_refused() {
     // 75..: the sealed key (nonce, ciphertext, tag); 5: the mailbox id the key
     // is bound to; 45: the public half it is bound to.
     for index in [75, 90, 134, 5, 45] {
-        database.put(&name, &flipped_byte(&record, index)).unwrap();
+        plant_row_for_a_test(&database, &name, &flipped_byte(&record, index)).unwrap();
         let error = error_of(load(&database, &root_key, &from, &public));
         assert!(
             matches!(
@@ -66,7 +67,7 @@ fn a_swapped_mailbox_id_does_not_open() {
     let (from, public, name, record) = stored_record(&root_key, &database);
     let mut swapped = record.clone();
     swapped[1..33].copy_from_slice(fresh_mailbox_id(&root_key).as_bytes());
-    database.put(&name, &swapped).unwrap();
+    plant_row_for_a_test(&database, &name, &swapped).unwrap();
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
@@ -83,7 +84,7 @@ fn a_sealed_mailbox_key_in_the_write_key_slot_does_not_open() {
     let sealed_mailbox_key = mailbox_key(&root_key).wrap(&root_key).unwrap().to_bytes();
     let mut wrong_kind = record.clone();
     wrong_kind[74..135].copy_from_slice(&sealed_mailbox_key);
-    database.put(&name, &wrong_kind).unwrap();
+    plant_row_for_a_test(&database, &name, &wrong_kind).unwrap();
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
@@ -114,7 +115,7 @@ fn a_record_that_is_not_canonical_is_refused_before_anything_is_opened() {
         before_the_card,
         unknown_format,
     ] {
-        database.put(&name, &bad).unwrap();
+        plant_row_for_a_test(&database, &name, &bad).unwrap();
         assert_eq!(
             error_of(load(&database, &root_key, &from, &public)),
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)
@@ -149,9 +150,12 @@ fn a_record_from_before_the_received_kind_is_refused_before_any_aead() {
     let (_, database) = new_database(&directory, &database_key);
     let (from, public) = (sender('a', 'b'), network(b"public"));
     let name = record_name(&from, b"public");
-    database
-        .put(&name, &record_before_the_received_kind(&root_key, 3))
-        .unwrap();
+    plant_row_for_a_test(
+        &database,
+        &name,
+        &record_before_the_received_kind(&root_key, 3),
+    )
+    .unwrap();
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
@@ -176,9 +180,7 @@ fn the_same_record_under_the_current_format_reaches_the_opener_and_does_not_open
     relabelled[0] = 3;
     relabelled.push(6);
     relabelled.extend_from_slice(b"node-a");
-    database
-        .put(&record_name(&from, b"public"), &relabelled)
-        .unwrap();
+    plant_row_for_a_test(&database, &record_name(&from, b"public"), &relabelled).unwrap();
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
@@ -196,7 +198,7 @@ fn a_record_from_before_the_received_kind_is_not_overwritten_and_not_ignored() {
     let (from, public) = (sender('a', 'b'), network(b"public"));
     let name = record_name(&from, b"public");
     let old = record_before_the_received_kind(&root_key, 3);
-    database.put(&name, &old).unwrap();
+    plant_row_for_a_test(&database, &name, &old).unwrap();
 
     let refused = error_of(store(
         &database,
@@ -251,7 +253,7 @@ fn a_sealed_key_of_an_unknown_format_version_gets_the_version_error() {
     let (from, public, name, record) = stored_record(&root_key, &database);
     let mut newer = record.clone();
     newer[74] = 2;
-    database.put(&name, &newer).unwrap();
+    plant_row_for_a_test(&database, &name, &newer).unwrap();
 
     assert_eq!(
         error_of(load(&database, &root_key, &from, &public)),
@@ -265,7 +267,7 @@ fn a_held_record_that_is_malformed_is_not_overwritten_by_a_new_grant() {
     let directory = tempfile::tempdir().unwrap();
     let (_, database) = new_database(&directory, &database_key);
     let (from, public, name, _) = stored_record(&root_key, &database);
-    database.put(&name, &[1, 2, 3]).unwrap();
+    plant_row_for_a_test(&database, &name, &[1, 2, 3]).unwrap();
 
     let refused = error_of(store(
         &database,
@@ -299,7 +301,7 @@ fn a_record_name_that_is_not_canonical_is_refused_in_the_listing() {
         format!("grant.v1.{digits}.{digits}.ABCD"),
         format!("grant.v1.{digits}.{digits}.abc"),
     ] {
-        database.put(&bad_name, &[1]).unwrap();
+        plant_row_for_a_test(&database, &bad_name, &[1]).unwrap();
         assert_eq!(
             error_of(held_with_nodes(&database)),
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
@@ -310,7 +312,7 @@ fn a_record_name_that_is_not_canonical_is_refused_in_the_listing() {
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
             "{bad_name}"
         );
-        database.delete(&bad_name).unwrap();
+        assert!(remove_row_for_a_test(&database, &bad_name).unwrap());
     }
     assert_eq!(held_with_nodes(&database).unwrap().len(), 1);
 }
@@ -329,7 +331,7 @@ fn a_grant_name_with_a_non_hex_sender_address_is_malformed_in_the_listing() {
 
     for account in ["g".repeat(64), "A".repeat(64)] {
         let bad_name = format!("grant.v1.{account}.{device}.{network_hex}");
-        database.put(&bad_name, &[1]).unwrap();
+        plant_row_for_a_test(&database, &bad_name, &[1]).unwrap();
         assert_eq!(
             error_of(held_with_nodes(&database)),
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
@@ -340,7 +342,7 @@ fn a_grant_name_with_a_non_hex_sender_address_is_malformed_in_the_listing() {
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
             "{bad_name}"
         );
-        database.delete(&bad_name).unwrap();
+        assert!(remove_row_for_a_test(&database, &bad_name).unwrap());
     }
     let second = (sender('c', 'd'), network(b"private-1"));
     store(
@@ -368,7 +370,7 @@ fn a_canonical_name_with_a_body_that_is_not_a_grant_record_fails_the_whole_listi
     longer.push(0);
 
     for body in [vec![1], Vec::new(), cut, longer] {
-        database.put(&name, &body).unwrap();
+        plant_row_for_a_test(&database, &name, &body).unwrap();
         assert_eq!(
             error_of(held_with_nodes(&database)),
             StoreError::Mailbox(MailboxError::ReceivedGrantMalformed),
@@ -377,8 +379,102 @@ fn a_canonical_name_with_a_body_that_is_not_a_grant_record_fails_the_whole_listi
         );
         assert_eq!(held(&database).unwrap().len(), 1, "names only");
     }
-    database.put(&name, &record).unwrap();
+    plant_row_for_a_test(&database, &name, &record).unwrap();
     assert_eq!(held_with_nodes(&database).unwrap().len(), 1);
+}
+
+/// The generic calls that would change or remove the row `name`, whose stored bytes are `stored`:
+/// all are refused.
+fn assert_no_generic_call_reaches(database: &Database, name: &str, stored: &[u8], edited: &[u8]) {
+    let reserved = StoreError::ReservedRecordName;
+    assert_eq!(database.put(name, edited), Err(reserved));
+    assert_eq!(database.replace_if(name, stored, edited), Err(reserved));
+    assert_eq!(
+        database.transaction(|transaction| transaction.replace_if(name, stored, edited)),
+        Err(reserved)
+    );
+    assert_eq!(database.delete(name), Err(reserved));
+    assert_eq!(
+        database.transaction(|transaction| transaction.delete(name)),
+        Err(reserved)
+    );
+}
+
+/// The node of a grant is not under the seal of its key, so an edited one would open and take the
+/// text to another node. The control is the last step: the same bytes, planted, do open.
+#[test]
+fn a_generic_call_cannot_move_a_grant_to_another_node() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let (from, public, name, record) = stored_record(&root_key, &database);
+    let mut elsewhere = record.clone();
+    *elsewhere.last_mut().unwrap() = b'b';
+    let node_of_the_grant = || {
+        let grant = load(&database, &root_key, &from, &public).unwrap().unwrap();
+        grant.node().as_bytes().to_vec()
+    };
+
+    assert_no_generic_call_reaches(&database, &name, &record, &elsewhere);
+
+    assert_eq!(node_of_the_grant(), b"node-a");
+    plant_row_for_a_test(&database, &name, &elsewhere).unwrap();
+    assert_eq!(node_of_the_grant(), b"node-b");
+}
+
+/// The version of a grant is not under the seal of its key either, and a version set too high
+/// would make this device ignore every later grant. The control is the last step: with the same
+/// bytes, planted, the next grant is ignored.
+#[test]
+fn a_generic_call_cannot_set_a_version_that_blocks_the_next_grant() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let (from, public) = (sender('a', 'b'), network(b"public"));
+    let mailbox = fresh_mailbox_id(&root_key);
+    let give = |version| {
+        let grant = received_grant(&public, mailbox, version);
+        store(&database, &root_key, &from, &grant).unwrap()
+    };
+    assert_eq!(give(1), GrantOutcome::Stored);
+    let name = record_name(&from, b"public");
+    let record = database.get(&name).unwrap().unwrap().to_vec();
+    let mut too_high = record.clone();
+    too_high[33..41].copy_from_slice(&u64::MAX.to_be_bytes());
+
+    assert_no_generic_call_reaches(&database, &name, &record, &too_high);
+
+    assert_eq!(give(2), GrantOutcome::Replaced);
+    plant_row_for_a_test(&database, &name, &too_high).unwrap();
+    assert_eq!(give(3), GrantOutcome::Ignored);
+}
+
+/// The planters of this module write and remove a grant row and take no name outside its prefix.
+#[test]
+fn the_planters_of_a_grant_row_take_no_other_name() {
+    let (_, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let malformed = StoreError::Mailbox(MailboxError::ReceivedGrantMalformed);
+
+    plant_row_for_a_test(&database, "grant.v1.x", b"row").unwrap();
+    assert!(database.get("grant.v1.x").unwrap().is_some());
+    assert_eq!(remove_row_for_a_test(&database, "grant.v1.x"), Ok(true));
+    assert_eq!(remove_row_for_a_test(&database, "grant.v1.x"), Ok(false));
+    assert!(database.get("grant.v1.x").unwrap().is_none());
+
+    for other in ["grant.v10.x", "contact.v1.x", "trust.v1.x"] {
+        assert_eq!(
+            plant_row_for_a_test(&database, other, b"row"),
+            Err(malformed),
+            "{other}"
+        );
+        assert_eq!(
+            remove_row_for_a_test(&database, other),
+            Err(malformed),
+            "{other}"
+        );
+    }
 }
 
 // The record of the offered keys shares the transaction of the grants.

@@ -77,7 +77,9 @@ impl Left {
     /// address with copies to send may be tried, or a copy awaiting its acknowledgement may be
     /// sealed again. A time not after now means the waits are over, not that a resend moves the
     /// copy: a kept text or a copy held by a closed send gate, or bound to another network, is
-    /// due at once and stays left. `None` when nothing is left.
+    /// due at once and stays left, and so does a copy that is due early
+    /// ([`OutboxSettings::is_due_early`](super::settings::OutboxSettings::is_due_early)) and past
+    /// its age limit, until its own wait has passed. `None` when nothing is left.
     #[must_use]
     pub const fn next_attempt_ms(&self) -> Option<u64> {
         self.next_attempt_ms

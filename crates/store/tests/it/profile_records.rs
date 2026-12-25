@@ -19,8 +19,8 @@ use pigeon_crypto::local_protection::seed_wrap::SealedSeed;
 use pigeon_crypto::prekeys::MAX_PREKEY_ID;
 use pigeon_crypto::seed::Seed;
 use pigeon_store::account_binding::{
-    account_of_seed, bind_or_check, bind_with_sealed_seed, check_bound, check_bound_to,
-    sealed_seed, stored_account,
+    account_of_seed, bind_with_sealed_seed, check_bound, check_bound_to, sealed_seed,
+    stored_account,
 };
 use pigeon_store::database::Database;
 use pigeon_store::error::{IdentityError, PrekeyError, StoreError};
@@ -58,44 +58,48 @@ fn account_of(seed: &[u8]) -> AccountId {
         .account_id()
 }
 
+fn sealed(seed: &[u8], root_key: &RootKey) -> SealedSeed {
+    SealedSeed::seal(&Seed::from_provisioning(seed).unwrap(), root_key).unwrap()
+}
+
+/// Binds `database` to the account of `seed`, with that seed sealed under `root_key`.
+fn bind(database: &Database, seed: &[u8], root_key: &RootKey) -> Result<(), StoreError> {
+    bind_with_sealed_seed(database, &account_of(seed), &sealed(seed, root_key))
+}
+
 #[test]
 fn a_profile_binds_to_the_account_of_its_first_open_and_accepts_it_again() {
     let (_directory, path, database, root_key, wrapped) = new_database();
-    let account = account_of(SEED_ONE);
 
-    bind_or_check(&database, &account).unwrap();
+    bind(&database, SEED_ONE, &root_key).unwrap();
     drop(database);
 
     let reopened = reopen(&path, &root_key, &wrapped);
-    bind_or_check(&reopened, &account).unwrap();
+    bind(&reopened, SEED_ONE, &root_key).unwrap();
 }
 
 #[test]
 fn a_profile_refuses_the_account_of_another_seed_and_keeps_its_binding() {
-    let (_directory, _path, database, _root_key, _wrapped) = new_database();
-    bind_or_check(&database, &account_of(SEED_ONE)).unwrap();
+    let (_directory, _path, database, root_key, _wrapped) = new_database();
+    bind(&database, SEED_ONE, &root_key).unwrap();
     let stored = database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec();
 
-    let error = bind_or_check(&database, &account_of(SEED_TWO))
-        .err()
-        .unwrap();
+    let error = bind(&database, SEED_TWO, &root_key).err().unwrap();
 
     assert_eq!(error, StoreError::Identity(IdentityError::AccountMismatch));
     assert_eq!(
         database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),
         stored
     );
-    bind_or_check(&database, &account_of(SEED_ONE)).unwrap();
+    bind(&database, SEED_ONE, &root_key).unwrap();
 }
 
 #[test]
 fn a_malformed_account_record_is_an_error_and_is_not_rewritten() {
-    let (_directory, _path, database, _root_key, _wrapped) = new_database();
+    let (_directory, _path, database, root_key, _wrapped) = new_database();
     database.put(ACCOUNT_RECORD, &[7; 31]).unwrap();
 
-    let error = bind_or_check(&database, &account_of(SEED_ONE))
-        .err()
-        .unwrap();
+    let error = bind(&database, SEED_ONE, &root_key).err().unwrap();
 
     assert_eq!(
         error,
@@ -105,12 +109,13 @@ fn a_malformed_account_record_is_an_error_and_is_not_rewritten() {
         database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec(),
         vec![7; 31]
     );
+    assert!(database.get(SEALED_SEED_RECORD).unwrap().is_none());
 }
 
 #[test]
 fn the_check_accepts_the_bound_account_and_refuses_another_without_writing() {
-    let (_directory, _path, database, _root_key, _wrapped) = new_database();
-    bind_or_check(&database, &account_of(SEED_ONE)).unwrap();
+    let (_directory, _path, database, root_key, _wrapped) = new_database();
+    bind(&database, SEED_ONE, &root_key).unwrap();
     let stored = database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec();
 
     check_bound(&database, &account_of(SEED_ONE)).unwrap();
@@ -138,8 +143,8 @@ fn the_check_refuses_a_profile_that_was_never_bound_and_binds_nothing() {
 
 #[test]
 fn the_check_of_a_seed_follows_the_account_of_that_seed() {
-    let (_directory, _path, database, _root_key, _wrapped) = new_database();
-    bind_or_check(&database, &account_of(SEED_ONE)).unwrap();
+    let (_directory, _path, database, root_key, _wrapped) = new_database();
+    bind(&database, SEED_ONE, &root_key).unwrap();
     let one = Seed::from_provisioning(SEED_ONE).unwrap();
     let two = Seed::from_provisioning(SEED_TWO).unwrap();
 
@@ -246,10 +251,6 @@ fn a_record_name_that_is_not_the_canonical_name_of_an_id_is_refused() {
     }
 }
 
-fn sealed(seed: &[u8], root_key: &RootKey) -> SealedSeed {
-    SealedSeed::seal(&Seed::from_provisioning(seed).unwrap(), root_key).unwrap()
-}
-
 #[test]
 fn the_binding_and_the_sealed_seed_are_stored_together_and_reopen() {
     let (_directory, path, database, root_key, wrapped) = new_database();
@@ -271,7 +272,8 @@ fn the_binding_and_the_sealed_seed_are_stored_together_and_reopen() {
 #[test]
 fn a_profile_of_another_account_stores_neither_record() {
     let (_directory, _path, database, root_key, _wrapped) = new_database();
-    bind_or_check(&database, &account_of(SEED_TWO)).unwrap();
+    let other = account_of(SEED_TWO);
+    database.put(ACCOUNT_RECORD, other.as_bytes()).unwrap();
     let before = database.get(ACCOUNT_RECORD).unwrap().unwrap().to_vec();
 
     let error = bind_with_sealed_seed(

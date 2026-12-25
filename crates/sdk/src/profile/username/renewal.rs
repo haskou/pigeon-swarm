@@ -47,7 +47,7 @@ impl Profile {
         let mut results = results.unwrap_or_default();
         let kept = self.keep_step(account, network, own.as_ref(), &step, now, &rules)?;
         let sent = self.send_pending(account, network, kept, node).await?;
-        ensure_held(&sent, false)?;
+        ensure_held(&sent)?;
         results.extend(sent.results);
         Ok(UsernameOutcome::Published { results })
     }

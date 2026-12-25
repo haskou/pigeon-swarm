@@ -81,6 +81,48 @@ fn the_kinds_of_a_key_set_list_the_full_handle_key_first() {
 }
 
 #[test]
+fn the_set_of_one_kind_holds_its_key_and_no_other() {
+    for (kind, keys) in [(IndexKind::FullHandle, FULL), (IndexKind::Name, NAME)] {
+        assert_eq!(IndexKeys::only(kind), keys, "{kind:?}");
+        assert_eq!(IndexKeys::only(kind).kinds(), [kind]);
+    }
+}
+
+#[test]
+fn an_entry_introduces_a_name_that_is_not_the_held_one_and_a_withdrawal_introduces_none() {
+    let alice = settled("alice", PublicationState::FullHandleOnly);
+    let withdrawn = row("alice", PublicationState::NotPublished, IndexKeys::NONE);
+    for (kind, text, before, introduces) in [
+        (HandleKind::Entry, "alice", None, true),
+        (HandleKind::Entry, "bobby", Some(&alice), true),
+        (HandleKind::Entry, "bobby", Some(&withdrawn), true),
+        (HandleKind::Entry, "alice", Some(&alice), false),
+        (HandleKind::Entry, "alice", Some(&withdrawn), false),
+        (HandleKind::Withdrawal, "alice", Some(&alice), false),
+        (HandleKind::Withdrawal, "bobby", Some(&alice), false),
+        (HandleKind::Withdrawal, "alice", None, false),
+    ] {
+        assert_eq!(
+            step(kind, text, FULL).introduces_name(before),
+            introduces,
+            "{kind:?} of {text} after {before:?}"
+        );
+    }
+}
+
+#[test]
+fn the_next_rename_opens_24_hours_after_the_name_and_without_a_time_nothing_limits_it() {
+    for (named_at, opens_at) in [
+        (None, None),
+        (Some(0), Some(86_400)),
+        (Some(NOW), Some(NOW + 86_400)),
+        (Some(u64::MAX - 1), Some(u64::MAX)),
+    ] {
+        assert_eq!(next_rename(named_at), opens_at, "{named_at:?}");
+    }
+}
+
+#[test]
 fn a_first_name_is_never_limited() {
     assert_eq!(rename_allowed(None, NOW), Ok(()));
 }

@@ -88,6 +88,6 @@ impl Profile {
         let sealed_key_end =
             record.len() - 1 - crate::grant_node::node_for_tests(1).as_bytes().len();
         record[sealed_key_end - 1] ^= 0xFF;
-        self.database.put(name, &record).unwrap();
+        received_grants::plant_row_for_a_test(&self.database, name, &record).unwrap();
     }
 }

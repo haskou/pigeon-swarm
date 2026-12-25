@@ -20,10 +20,14 @@
 // `f06_link_device`, `os_keychain_profile_daemon`), so they keep their place.
 #[path = "../support/mod.rs"]
 mod support;
+// The relay in front of a node, shared with the binary `f07_revoke_device`.
+#[path = "../f07_revoke_device/relay.rs"]
+mod relay;
 
 mod account_at_node;
 mod client_redial;
 mod client_transport_limits;
+mod connections_per_node;
 mod f29_add_contact_by_handle;
 mod f30_rename_handle;
 mod f31_publish_handle_states;

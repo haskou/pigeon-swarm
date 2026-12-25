@@ -9,7 +9,8 @@
 //! request may hold), `established` (the byte bound on a ratchet message), `replay` (a message
 //! that arrives again after its request was evicted), `user` (the user's own delete and accept),
 //! `delete` (the delete of a request the user chose, and what it leaves for a copy that arrives
-//! later) and `strangers` (the setting that refuses first messages of strangers).
+//! later), `plants` (rows for the measurements), `revoked_keys` (the rows of the keys the list of a
+//! stranger revokes) and `strangers` (the setting that refuses first messages of strangers).
 
 use std::cell::Cell;
 
@@ -27,7 +28,9 @@ mod bounds;
 mod delete;
 mod established;
 mod flood;
+mod plants;
 mod replay;
+mod revoked_keys;
 mod strangers;
 mod user;
 

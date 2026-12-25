@@ -16,11 +16,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use pigeon_core::{
-    account::Account,
-    payload::BlobSource,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
-};
+use pigeon_core::{account::Account, payload::BlobSource, registration::FirstRecords};
 use pigeon_crypto::{
     account::AccountId,
     clock::Clock,
@@ -46,10 +42,10 @@ use crate::{
     identity::AccountCreation,
     mailbox_vault::MailboxVault as _,
     profile::{
-        Profile, Received, SiblingReport, devices::grants::gate::Held,
+        Profile, Received, SiblingAnswer, devices::grants::gate::Held,
         directory::address::sender_address,
     },
-    test_support::signing,
+    test_support::{correspondent::serve_device, signing},
 };
 
 const PASSWORD: &str = "sibling step test password";
@@ -91,6 +87,13 @@ impl Device {
     }
 }
 
+/// What became of the messages of one step: how many a node stored, and how many none did.
+#[derive(Debug, Default)]
+pub(super) struct SiblingReport {
+    pub(super) sent: usize,
+    pub(super) pending: usize,
+}
+
 /// The devices of one account and the network that serves them.
 pub(super) struct Household {
     pub(super) mesh: Mesh,
@@ -124,21 +127,14 @@ impl Household {
             )
             .unwrap();
             let account = profile.account(seed).unwrap();
-            let mut records = signing::first_records(
+            let records = serve_device(
+                &mesh,
+                *own_id.as_bytes(),
                 &account,
                 profile.device_key_for_test(),
-                network_ids(&[public().as_bytes().to_vec()]).unwrap(),
+                &[public().as_bytes().to_vec()],
                 &TestClock,
-            )
-            .unwrap();
-            let batch = first_batch(
-                &account.batch_signer(profile.device_key_for_test()).unwrap(),
-                &mut records.private_prekeys,
-                b"mesh node",
-                FIRST_VERSION,
-                PublicationRoom::check(0, 3).unwrap(),
-            )
-            .unwrap();
+            );
             profile
                 .keep_private_prekeys(&records.private_prekeys)
                 .unwrap();
@@ -149,12 +145,6 @@ impl Household {
                 .unwrap();
             // The inbox is open at the test node, so a grant of this mailbox names a node.
             crate::profile::test_mailboxes::register_at_the_test_node(&profile, &public());
-            mesh.serve_bundle(
-                *own_id.as_bytes(),
-                id,
-                records.device_bundle.clone(),
-                batch.one_time_prekeys,
-            );
             let key = profile.signer().public_key().unwrap();
             firsts.push((records.identity_doc, records.device_list));
             devices.push(Device {
@@ -342,19 +332,32 @@ impl Household {
         )
     }
 
-    /// One run of the sibling step of the rotating device over `nodes`, for
-    /// `grant`.
+    /// One message for each other device the step finds, over `nodes`, for `grant`: what a
+    /// fan-out that told none of them yet asks of the step.
     pub(super) async fn run_with(
         &self,
         nodes: &[&str],
         grant: &WriteGrant,
     ) -> Result<SiblingReport, SdkError> {
-        let rotating = self.rotating();
-        let handle = rotating.profile.device_account().unwrap();
-        rotating
-            .profile
-            .send_sibling_grants(&handle, &self.mesh, nodes, grant, clock())
-            .await
+        let profile = &self.rotating().profile;
+        let handle = profile.device_account().unwrap();
+        let mut report = SiblingReport::default();
+        let step = profile.sibling_step(&handle, &self.mesh, nodes, grant, clock());
+        let Some(mut step) = step.await? else {
+            return Ok(report);
+        };
+        for device_id in step.device_ids() {
+            let Some(sibling) = profile.sibling_in(&step, device_id)? else {
+                continue;
+            };
+            match profile.send_to_sibling(&mut step, &sibling).await? {
+                SiblingAnswer::Stored => report.sent += 1,
+                SiblingAnswer::Refused | SiblingAnswer::NotSealed | SiblingAnswer::Silent => {
+                    report.pending += 1;
+                }
+            }
+        }
+        Ok(report)
     }
 
     /// One run over the one class N node with a fresh grant.
@@ -380,34 +383,27 @@ impl Household {
     /// that account, valid for a session start, but not the bundle of the
     /// sibling the own list names. What a hostile class N node would answer.
     pub(super) fn serve_a_bundle_of_another_account(&self, id: u8) {
-        let seed = mothers::provisioning_b();
+        self.serve_a_bundle_made_by(mothers::provisioning_b(), id);
+    }
+
+    /// The first records of device `id` of the account of `seed`, made for a fresh
+    /// device key; the node serves the bundle and its one-time prekeys in the slot
+    /// of device `id` of the own account.
+    pub(super) fn serve_a_bundle_made_by(&self, seed: &[u8; 64], id: u8) -> FirstRecords {
         let account = Account::for_device(
             crate::test_support::seed::from_provisioning(seed).unwrap(),
             DeviceId::new(id).unwrap(),
             RegistrationId::generate(),
         );
         let key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = signing::first_records(
+        serve_device(
+            &self.mesh,
+            self.account_bytes(),
             &account,
             &key,
-            network_ids(&[public().as_bytes().to_vec()]).unwrap(),
+            &[public().as_bytes().to_vec()],
             &TestClock,
         )
-        .unwrap();
-        let batch = first_batch(
-            &account.batch_signer(&key).unwrap(),
-            &mut records.private_prekeys,
-            b"mesh node",
-            FIRST_VERSION,
-            PublicationRoom::check(0, 3).unwrap(),
-        )
-        .unwrap();
-        self.mesh.serve_bundle(
-            self.account_bytes(),
-            id,
-            records.device_bundle,
-            batch.one_time_prekeys,
-        );
     }
 
     /// The own list grows to thirty devices (ids 3 to 30 are keys no device

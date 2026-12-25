@@ -102,10 +102,10 @@ fn a_key_learned_after_the_seal_never_joins_the_sealed_round() {
     let first_round = due_at(&mut record, &[public], 5_000).remove(0);
     record.apply(complete(&record.read(), first_round).unwrap());
     let done = record.schedule(b"public");
-    assert!(done.is_rotated_for(&first));
-    assert!(
-        !done.is_rotated_for(&late),
-        "its rotation started before it was learned"
+    assert_eq!(
+        done.rotated_for().collect::<Vec<_>>(),
+        vec![&first],
+        "the rotation started before the late key was learned"
     );
 }
 

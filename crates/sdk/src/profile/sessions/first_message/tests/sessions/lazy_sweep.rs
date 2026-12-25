@@ -114,7 +114,8 @@ const USES: [Use; 10] = [
         );
     }),
     ("the version of a grant", |owner, device| {
-        assert!(!owner.profile.holds_grant(device, &public()).unwrap());
+        let version = owner.profile.held_grant_version(device, &public());
+        assert!(version.unwrap().is_none());
     }),
     ("whether the account gave a grant", |owner, device| {
         assert!(

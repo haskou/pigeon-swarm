@@ -324,7 +324,27 @@ pub fn holds_any_of_account(
     database: &Database,
     account: &SenderAccountId,
 ) -> Result<bool, StoreError> {
-    let names = database.names_with_prefix(&account_prefix(account))?;
+    any_name_of_account(database, account)
+}
+
+/// As [`holds_any_of_account`], inside `transaction`.
+///
+/// # Errors
+///
+/// As [`holds_any_of_account`].
+pub fn holds_any_of_account_in(
+    transaction: &Transaction<'_>,
+    account: &SenderAccountId,
+) -> Result<bool, StoreError> {
+    any_name_of_account(transaction, account)
+}
+
+/// The body of [`holds_any_of_account`].
+fn any_name_of_account(
+    rows: &impl RawRecords,
+    account: &SenderAccountId,
+) -> Result<bool, StoreError> {
+    let names = rows.names_with_prefix(&account_prefix(account))?;
     for name in &names {
         let (sender, _network) = name_parts(name)?;
         if sender.account_part() != *account {
@@ -335,9 +355,10 @@ pub fn holds_any_of_account(
 }
 
 /// The device key hashes of the devices of the account `account_id` that gave a grant, from the
-/// names of the grants of that account alone. A name counts for every device whose range of
-/// [`delete_sender_in`] reaches it, so one whose network is not canonical counts too and hides no
-/// other; a name whose sender is not canonical is in no such range and is skipped.
+/// names of the grants of that account alone. A name counts for the device whose revocation
+/// ([`crate::revoked_keys::delete_rows_in`]) deletes it, so one whose network is not canonical
+/// counts too and hides no other; a name whose sender is not canonical is of no device and is
+/// skipped.
 ///
 /// # Errors
 ///
@@ -346,8 +367,24 @@ pub fn sender_key_hashes_of(
     database: &Database,
     account_id: &AccountId,
 ) -> Result<BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>, StoreError> {
+    sender_key_hashes(database, account_id)
+}
+
+/// As [`sender_key_hashes_of`], as `transaction` sees the grants, with its own writes.
+pub(crate) fn sender_key_hashes_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>, StoreError> {
+    sender_key_hashes(transaction, account_id)
+}
+
+/// The one listing of the devices of an account that gave a grant.
+fn sender_key_hashes(
+    records: &impl RawRecords,
+    account_id: &AccountId,
+) -> Result<BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>, StoreError> {
     let names =
-        database.names_with_prefix(&account_prefix(&SenderAccountId(*account_id.as_bytes())))?;
+        records.names_with_prefix(&account_prefix(&SenderAccountId(*account_id.as_bytes())))?;
     Ok(names
         .iter()
         .filter_map(|name| sender_and_network_text(name))
@@ -361,11 +398,12 @@ pub fn sender_key_hashes_of(
 /// is dead at rest and must not travel on to a new device by the linking
 /// provisioning). A range on the primary key over the names of the sender's
 /// grants (`records::sender_range`), which holds no grant of another sender.
+/// Only [`crate::revoked_keys::delete_rows_in`] calls it, for a key that holds a grant.
 ///
 /// # Errors
 ///
 /// [`StoreError::BackendFault`].
-pub fn delete_sender_in(
+pub(crate) fn delete_sender_in(
     transaction: &Transaction<'_>,
     sender: &SenderDeviceAddress,
 ) -> Result<usize, StoreError> {

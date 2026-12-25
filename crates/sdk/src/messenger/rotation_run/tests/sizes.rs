@@ -6,7 +6,7 @@
 //! sent, never refused, and the round still completes.
 
 use super::{
-    AFTER_EVERY_DEADLINE, SEED_B, in_16_kib_bucket, in_64_kib_bucket, outcomes_of, scene::Scene,
+    AFTER_EVERY_DEADLINE, SEED_B, in_16_kib_bucket, in_64_kib_bucket, outcomes, scene::Scene,
 };
 use crate::messenger::RoundOutcome;
 
@@ -18,11 +18,11 @@ async fn a_grant_of_the_longest_network_id_still_travels_in_the_16_kib_bucket() 
     scene.revoke_a_sibling();
     scene.advance(AFTER_EVERY_DEADLINE);
 
-    let report = scene.run_delivering().await;
+    let report = scene.run().await;
 
     let blob = scene.delivered_to(0);
     assert!(in_16_kib_bucket(&blob), "{} bytes", blob.len());
-    assert_eq!(outcomes_of(&report), vec![RoundOutcome::Completed]);
+    assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
 }
 
 #[tokio::test]
@@ -32,7 +32,7 @@ async fn records_that_need_the_64_kib_bucket_are_sent_and_the_round_completes() 
     scene.grow_own_list(100);
     scene.advance(AFTER_EVERY_DEADLINE);
 
-    let report = scene.run_delivering().await;
+    let report = scene.run().await;
 
     let peer = *scene.correspondents[0].id().as_bytes();
     assert_eq!(
@@ -44,6 +44,6 @@ async fn records_that_need_the_64_kib_bucket_are_sent_and_the_round_completes() 
         let blob = scene.mesh.intro_blob_for(peer, device_id).unwrap();
         assert!(in_64_kib_bucket(&blob), "{} bytes", blob.len());
     }
-    assert_eq!(outcomes_of(&report), vec![RoundOutcome::Completed]);
+    assert_eq!(outcomes(&report), vec![RoundOutcome::Completed]);
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
 }

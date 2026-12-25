@@ -11,17 +11,13 @@ use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, write_grant::WriteGrant,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::{
-    error::{MailboxError, StoreError},
-    grant_fanout::{DoneEntry, FanoutRecord},
-    received_grants,
-};
+use pigeon_store::grant_fanout::{DoneEntry, FanoutRecord};
 
 use super::{ALICE_SEED, Owner};
 use crate::test_network::network;
 use crate::{
     contacts::StoredContact,
-    error::{SdkError, StoreCause},
+    error::SdkError,
     profile::{directory::address::GrantSender, test_mailboxes::add_own_mailbox},
 };
 
@@ -220,21 +216,6 @@ impl Outstanding {
             )
             .unwrap();
     }
-
-    /// The name of the one record that `plant` stored.
-    fn stored_by(&self, plant: impl FnOnce()) -> String {
-        let database = &self.owner.profile.database;
-        let before = database.names_with_prefix("").unwrap();
-        plant();
-        let mut made: Vec<String> = database
-            .names_with_prefix("")
-            .unwrap()
-            .into_iter()
-            .filter(|stored| !before.contains(stored))
-            .collect();
-        assert_eq!(made.len(), 1, "one record is stored: {made:?}");
-        made.remove(0)
-    }
 }
 
 #[test]
@@ -245,9 +226,9 @@ fn a_held_grant_of_a_device_not_done_is_outstanding() {
 }
 
 #[test]
-fn a_device_with_no_grant_is_not_outstanding() {
+fn a_device_with_no_held_grant_is_outstanding() {
     let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
-    assert_eq!(scene.outstanding().unwrap(), Vec::new());
+    assert_eq!(scene.outstanding().unwrap(), vec![network(GRANTED)]);
 }
 
 #[test]
@@ -317,39 +298,25 @@ fn a_grant_whose_key_does_not_open_is_outstanding_and_no_key_is_opened() {
 }
 
 #[test]
-fn a_record_that_is_not_what_the_store_writes_is_an_error_not_no_grant() {
-    let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
-    let name = scene.stored_by(|| scene.hold(GRANTED, 1));
-    received_grants::plant_row_for_a_test(&scene.owner.profile.database, &name, &[1, 2, 3])
-        .unwrap();
-    assert!(matches!(
-        scene.outstanding(),
-        Err(SdkError::Store(StoreCause(StoreError::Mailbox(
-            MailboxError::ReceivedGrantMalformed
-        ))))
-    ));
-}
-
-#[test]
-fn a_grant_in_a_network_the_correspondent_does_not_list_is_not_outstanding() {
-    let scene = Outstanding::new(&[b"other"], &[GRANTED, b"other"]);
+fn a_network_the_correspondent_does_not_list_is_not_outstanding() {
+    let scene = Outstanding::new(&[b"other"], &[GRANTED]);
     scene.hold(GRANTED, 1);
     assert_eq!(scene.outstanding().unwrap(), Vec::new());
 }
 
 #[test]
-fn a_grant_in_a_network_without_an_own_mailbox_is_not_outstanding() {
+fn a_network_without_an_own_mailbox_is_not_outstanding() {
     let scene = Outstanding::new(&[GRANTED], &[]);
     scene.hold(GRANTED, 1);
     assert_eq!(scene.outstanding().unwrap(), Vec::new());
 }
 
 #[test]
-fn a_grant_held_from_a_key_the_list_does_not_name_is_not_outstanding() {
+fn a_listed_device_is_outstanding_when_the_grant_held_is_of_another_key() {
     let scene = Outstanding::new(&[GRANTED], &[GRANTED]);
     let unknown = pigeon_crypto::mothers::device_auth_public_key();
     scene.hold_from(&unknown, GRANTED, 1);
-    assert_eq!(scene.outstanding().unwrap(), Vec::new());
+    assert_eq!(scene.outstanding().unwrap(), vec![network(GRANTED)]);
 }
 
 #[test]

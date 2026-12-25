@@ -247,9 +247,9 @@ async fn publishing_the_inbox_returns_its_receiver_when_the_fan_out_fails() {
 async fn the_first_sight_of_a_carried_account_records_every_active_device_of_its_list() {
     let mut scene = Scene::new(&[]);
     let correspondent = scene.correspondent(SEED_B, 2, 1);
-    // A grant from device 1 only: no message, no bundle and no seal reaches
-    // device 2, so only the first sight can have recorded it.
-    scene.carry_with_grants(&correspondent, &[1]);
+    // With no grant held nobody is told: no bundle and no seal reaches a
+    // device, so only the first sight can have recorded it.
+    scene.carry_with_grants(&correspondent, &[]);
     scene.correspondents.push(correspondent);
     let correspondent = &scene.correspondents[0];
 
@@ -270,5 +270,5 @@ async fn the_first_sight_of_a_carried_account_records_every_active_device_of_its
             "device {device_id} of the fetched list is recorded"
         );
     }
-    assert_eq!(scene.mesh.bundle_fetches_of(correspondent.bytes(), 2), 0);
+    assert_eq!(scene.mesh.bundle_fetches(), 0);
 }

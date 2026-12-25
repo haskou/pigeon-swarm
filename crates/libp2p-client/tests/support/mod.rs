@@ -49,7 +49,7 @@ use pigeon_libp2p_client::{
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
     AccountId, InboxOutcome, Profile, Receiver, RecordKind,
-    directory::{DirectoryClient, OwnAccount},
+    directory::{DirectoryClient, FetchKind, OwnAccount},
     error::TransportError,
     linking::LinkingGuard,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
@@ -335,6 +335,30 @@ pub fn kept_versions(
         .filter(|grant| *grant.mailbox_id() == mailbox.mailbox_id())
         .map(ReceivedWriteGrant::registration_version)
         .collect()
+}
+
+/// Publishes to the node at `to` the records of the account that the node at `from` serves: no node
+/// copies them to another one by itself.
+pub async fn relay_records(from: &str, to: &str, account_id: [u8; 32]) {
+    let [mut source, mut target] = [
+        DirectoryClient::new(connector().connect_directory(from).await.unwrap()),
+        DirectoryClient::new(connector().connect_directory(to).await.unwrap()),
+    ];
+    let identity_doc = source
+        .fetch_record(FetchKind::IdentityDoc, account_id)
+        .await
+        .unwrap();
+    // The relay is no device of the account: it reads the list as a contact.
+    let list = source.fetch_device_list(account_id).await.unwrap();
+    let device_list = list.of_contact(another_account()).unwrap();
+    let sender = TestSender::new();
+    for (kind, record) in [
+        (RecordKind::IdentityDoc, identity_doc),
+        (RecordKind::DeviceList, device_list),
+    ] {
+        let sent = target.publish_record(kind, record, sender.permit()).await;
+        sent.unwrap();
+    }
 }
 
 /// A connection to `address` through which `plan` sees every request.

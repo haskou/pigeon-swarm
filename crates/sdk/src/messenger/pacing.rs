@@ -1,39 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What a messenger remembers between its sends and runs, in memory for one
 //! open of the profile: nothing is stored, so a new messenger starts with every
-//! address and every round due.
+//! address and every message due.
 //!
 //! - [`OutboxPacing`]: the wait of each address of the outbox after a failed
 //!   send, and the hold on the first try of an acknowledgement (ADR 0013 row 36). It also
 //!   remembers the grant of each contact device that is of no use (ADR 0021 section 2.6.2, rule
 //!   11).
-//! - [`RotationPacing`]: when a pending rotation round is tried again (ADR 0021
-//!   sections 2.3.1 and 2.6.1; ADR 0025 rows W6 and W8). No round waits for the
-//!   next open and no tick asks a node while a round waits: 60 s after a failure,
-//!   the wait doubling up to 16 min, with no cap. The registration waits for each
-//!   mailbox, the messages for each round, so a round that waits for its messages
-//!   never holds the registration of the next. It also remembers the devices whose
-//!   grant-only message a node took or refused at the current version, so a retry
-//!   never sends one twice. The run that tells of a change outside a round
-//!   (`send/fanout.rs`) waits on the same schedule, once for each network, and
-//!   leaves the next run where a silent node stopped it ([`FanOutProgress`]).
+//! - [`RotationPacing`]: when a rotation that no node accepted yet is registered again, and when
+//!   the contacts and the other devices that were not told of the own grant yet are told again (ADR
+//!   0021 sections 2.3.1 and 2.15). Neither waits for the next open and no tick asks a node while
+//!   it waits: 60 s after a failure, the wait doubling up to 16 min, with no cap. The registration
+//!   waits for each mailbox, the messages for each network, so one never holds the other.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-use pigeon_core::rotation::rounds::DueRound;
-use pigeon_crypto::{
-    account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey, write_grant::GrantNode,
-};
+use pigeon_crypto::{clock::Clock, write_grant::GrantNode};
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::received_grants::{ReceivedGrant, SenderDeviceAddress};
 
 use crate::{
-    identifiers::{DeviceId, NetworkId as SdkNetworkId},
-    registration::{PendingRotation, RotationRegisterRetry, RotationRetryCause, retry::RetryWait},
+    identifiers::NetworkId as SdkNetworkId,
+    registration::{PendingRotation, RotationRegisterRetry, RotationRetryCause},
 };
+
+mod fan_out;
+
+use self::fan_out::FanOutWait;
+pub(in crate::messenger) use self::fan_out::{FanOutEnd, FanOutProgress, NodeAnswers, Told};
 
 /// The wait before the next attempt of one address: how many attempts failed in a row and when
 /// the next is due, in milliseconds on the wall clock.
@@ -167,107 +164,24 @@ impl OutboxPacing {
     }
 }
 
-/// Which round: its network and the keys it covers, in ascending byte order.
-/// A round keeps both from its first run on; the version it is linked to is
-/// not part of the key, because the link is made during the first run.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::messenger) struct RoundKey {
-    network: NetworkId,
-    keys: Vec<[u8; 33]>,
-}
-
-impl RoundKey {
-    pub(in crate::messenger) fn of(round: &DueRound) -> Self {
-        Self {
-            network: round.network().clone(),
-            keys: round.keys().map(DeviceAuthPublicKey::serialize).collect(),
-        }
-    }
-}
-
-/// A device a grant-only message of a round is for. The key is part of it: a
-/// new device that takes over the id of a removed one is another device.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::messenger) struct GrantRecipient {
-    account: [u8; 32],
-    device_id: DeviceId,
-    device_key: [u8; 33],
-}
-
-impl GrantRecipient {
-    pub(in crate::messenger) fn new(
-        account: &AccountId,
-        device_id: DeviceId,
-        device_key: &DeviceAuthPublicKey,
-    ) -> Self {
-        Self {
-            account: *account.as_bytes(),
-            device_id,
-            device_key: device_key.serialize(),
-        }
-    }
-}
-
-/// The devices whose grant-only message had its turn at one registration
-/// version of a mailbox: a node took it, or refused it and the device is passed
-/// over.
-struct Served {
-    version: u64,
-    devices: BTreeSet<GrantRecipient>,
-}
-
-/// A round whose messages wait for their next attempt.
-struct WaitingMessages {
-    wait: RetryWait,
-    cause: RotationRetryCause,
-}
-
-/// The rounds past their registration, and the fan-out of a network that left somebody to tell.
-struct Messages {
-    waiting: BTreeMap<RoundKey, WaitingMessages>,
-    served: BTreeMap<NetworkId, Served>,
-    fan_outs: BTreeMap<NetworkId, RetryWait>,
-}
-
-/// What a grant of the own mailbox says: its registration version and the node it names.
-#[derive(Clone, PartialEq, Eq)]
-pub(in crate::messenger) struct Told {
-    pub(in crate::messenger) version: u64,
-    pub(in crate::messenger) node: GrantNode,
-}
-
-/// What a fan-out of one network leaves for the next one.
-#[derive(Default)]
-pub(in crate::messenger) struct FanOutProgress {
-    /// The nodes that did not answer: none is asked again before the wait of the network is over.
-    pub(in crate::messenger) silent: BTreeSet<String>,
-    /// The account at which a silent node ended the run, and the grant it told of.
-    pub(in crate::messenger) stopped: Option<(Told, [u8; 32])>,
-    /// The key hashes of the other devices in the own list a node served last.
-    pub(in crate::messenger) siblings: Vec<[u8; 32]>,
-}
-
 /// The progress of every network, held by the fan-out in progress.
 type FanOuts = tokio::sync::Mutex<BTreeMap<NetworkId, FanOutProgress>>;
 
-/// The pacing of the rotation rounds of one messenger. While a round waits, a
-/// run passes it over with no request and reports the step it waits in.
+/// The pacing of the rotations of one messenger: of the registration of a new write key, and of
+/// the messages that tell of it.
 pub(in crate::messenger) struct RotationPacing {
     retry: RotationRegisterRetry,
-    messages: Mutex<Messages>,
+    /// The networks whose fan-out left somebody to tell.
+    waits: Mutex<BTreeMap<NetworkId, FanOutWait>>,
     fan_out: FanOuts,
 }
 
 impl RotationPacing {
-    /// A pacing with no round waiting and no device served: a new open.
+    /// A pacing with nothing waiting and nobody told: a new open.
     pub(in crate::messenger) const fn new() -> Self {
         Self {
             retry: RotationRegisterRetry::new(),
-            messages: Mutex::new(Messages {
-                waiting: BTreeMap::new(),
-                served: BTreeMap::new(),
-                fan_outs: BTreeMap::new(),
-            }),
+            waits: Mutex::new(BTreeMap::new()),
             fan_out: FanOuts::const_new(BTreeMap::new()),
         }
     }
@@ -277,58 +191,10 @@ impl RotationPacing {
         &self.retry
     }
 
-    /// Whether the messages of `round` wait for their next attempt at `clock`.
-    pub(in crate::messenger) fn messages_wait(&self, round: &RoundKey, clock: &dyn Clock) -> bool {
-        self.messages()
-            .waiting
-            .get_mut(round)
-            .is_some_and(|messages| !messages.wait.is_over(clock.now()))
-    }
-
-    /// Records that `round` ended with `cause` after its registration: its
-    /// messages take the next wait of their own schedule.
-    pub(in crate::messenger) fn messages_failed(
-        &self,
-        round: RoundKey,
-        cause: RotationRetryCause,
-        clock: &dyn Clock,
-    ) {
-        let now = clock.now();
-        let mut messages = self.messages();
-        if let Some(waiting) = messages.waiting.get_mut(&round) {
-            waiting.wait.failed_again(now);
-            waiting.cause = cause;
-        } else {
-            let wait = RetryWait::after_first_failure(now);
-            messages
-                .waiting
-                .insert(round, WaitingMessages { wait, cause });
-        }
-    }
-
-    /// Ends the wait of `round`, which completed.
-    pub(in crate::messenger) fn completed(&self, round: &RoundKey) {
-        self.messages().waiting.remove(round);
-    }
-
-    /// Ends the waits of the rounds of `network` that are not among `due`:
-    /// another handle of the profile completed them. The mailbox waits for no
-    /// registration when none is left.
-    pub(in crate::messenger) fn keep_due(&self, network: &NetworkId, due: &[RoundKey]) {
-        self.messages()
-            .waiting
-            .retain(|round, _| round.network != *network || due.contains(round));
-        if due.is_empty() {
-            self.retry.end_wait(network);
-        }
-    }
-
     /// Ends every wait: the device was removed and tries nothing more.
     pub(in crate::messenger) fn end_every_wait(&self) {
         self.retry.end_every_wait();
-        let mut messages = self.messages();
-        messages.waiting.clear();
-        messages.fan_outs.clear();
+        self.waits().clear();
     }
 
     /// The one fan-out of this messenger at a time, or `None` while another one runs: a run of
@@ -339,95 +205,58 @@ impl RotationPacing {
         self.fan_out.try_lock().ok()
     }
 
-    /// Whether the fan-out of `network` waits for its next attempt at `clock`.
+    /// Whether the fan-out of `network` that tells of `grant` waits for its next attempt at
+    /// `clock`.
     pub(in crate::messenger) fn fan_out_waits(
         &self,
         network: &NetworkId,
+        grant: &Told,
         clock: &dyn Clock,
     ) -> bool {
-        self.messages()
-            .fan_outs
+        self.waits()
             .get_mut(network)
-            .is_some_and(|wait| !wait.is_over(clock.now()))
+            .is_some_and(|wait| wait.holds_back(grant, clock.now()))
     }
 
-    /// Records that a fan-out of `network` ended: with somebody `left` to tell it takes the next
-    /// wait of its schedule, else its wait ends.
+    /// Records that a fan-out of `network` that told of `grant` ended as `end`: with somebody left
+    /// to tell it takes the next wait of its schedule, unless a silent node stopped it; with nobody
+    /// left its wait ends.
     pub(in crate::messenger) fn fan_out_ended(
         &self,
         network: &NetworkId,
-        left: bool,
+        grant: &Told,
+        end: FanOutEnd,
         clock: &dyn Clock,
     ) {
         let now = clock.now();
-        let mut messages = self.messages();
-        let earlier = messages.fan_outs.remove(network);
-        if left {
-            let wait = RetryWait::after_failure(earlier, now);
-            messages.fan_outs.insert(network.clone(), wait);
+        let mut waits = self.waits();
+        let earlier = waits.remove(network);
+        if let Some(wait) = FanOutWait::after(earlier, grant, end, now) {
+            waits.insert(network.clone(), wait);
         }
     }
 
-    /// Whether the message of `recipient` had its turn for `version` of the
-    /// mailbox in `network`.
-    pub(in crate::messenger) fn is_served(
-        &self,
-        network: &NetworkId,
-        version: u64,
-        recipient: &GrantRecipient,
-    ) -> bool {
-        self.messages()
-            .served
-            .get(network)
-            .is_some_and(|served| served.version == version && served.devices.contains(recipient))
-    }
-
-    /// Records that the message of `recipient` had its turn for `version` of the
-    /// mailbox in `network`. A newer version is another grant and empties the
-    /// memory; an older one is out of date and is not recorded.
-    pub(in crate::messenger) fn serve(
-        &self,
-        network: &NetworkId,
-        version: u64,
-        recipient: GrantRecipient,
-    ) {
-        let mut messages = self.messages();
-        let served = messages
-            .served
-            .entry(network.clone())
-            .or_insert_with(|| Served {
-                version,
-                devices: BTreeSet::new(),
-            });
-        if version > served.version {
-            served.version = version;
-            served.devices.clear();
-        }
-        if version == served.version {
-            served.devices.insert(recipient);
-        }
-    }
-
-    /// Every rotation that waits, ascending by network: of one network the
-    /// registration of the mailbox first, then the rounds that wait for their
-    /// messages.
+    /// Everything of the rotations that waits, ascending by network: of one network the
+    /// registration of the mailbox first, then the contacts and devices that had no turn yet.
     pub(in crate::messenger) fn status(&self) -> Vec<PendingRotation> {
         let mut status = self.retry.status();
-        status.extend(self.messages().waiting.iter().map(|(round, messages)| {
-            PendingRotation::new(
-                SdkNetworkId::from_proto(round.network.clone()),
-                messages.cause,
-                messages.wait.failed_attempts(),
-            )
+        status.extend(self.waits().iter().filter_map(|(network, wait)| {
+            wait.shown_attempts().map(|attempts| {
+                PendingRotation::new(
+                    SdkNetworkId::from_proto(network.clone()),
+                    RotationRetryCause::GrantMessages,
+                    attempts,
+                )
+            })
         }));
         // Stable: the registration stays before the messages of its network.
         status.sort_by(|one, other| one.network().as_proto().cmp(other.network().as_proto()));
         status
     }
 
-    /// The state, also after a call that panicked: no update leaves it half done.
-    fn messages(&self) -> MutexGuard<'_, Messages> {
-        self.messages.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The waits, also after a call that panicked: no update leaves them half done.
+    fn waits(&self) -> MutexGuard<'_, BTreeMap<NetworkId, FanOutWait>> {
+        self.waits.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

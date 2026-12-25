@@ -40,6 +40,7 @@ mod confirmation;
 mod contact_deletion;
 mod contact_local_name;
 mod contact_readd;
+mod deleted_while_asking;
 mod delivery_ack;
 mod first_send_after_open;
 mod grants;
@@ -235,6 +236,20 @@ impl Party {
             .unwrap()
     }
 
+    /// Stores the records that `peer` published when this party holds none of its account. A send
+    /// of the product stores the contact before it seals, and a seal without one is refused. The own
+    /// account is never a contact, and a contact that cannot be read is left as it is.
+    fn holds_the_contact(&self, peer: &Self) {
+        let account_id = peer.account_id();
+        if account_id != self.account_id() {
+            self.profile.hold_contact_for_a_test(
+                &account_id,
+                &peer.identity_doc,
+                &peer.device_list,
+            );
+        }
+    }
+
     /// Opens the profile file again, the way the next run does: nothing but the
     /// database file survives.
     fn restart(&mut self) {
@@ -300,6 +315,7 @@ async fn send_at(
     plaintext: &[u8],
     at: Arc<dyn Clock>,
 ) -> Result<Vec<u8>, SdkError> {
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     from.profile

@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The wait of an address between two failed sends or before the first try of an
-//! acknowledgement; the memory of the refused grants, by the device that gave them; the memory of
-//! the devices whose grant-only message had its turn, per network and for one registration version.
+//! acknowledgement; the memory of the refused grants, by the device that gave them.
 
-use pigeon_crypto::{device_auth::DeviceAuthKey, mothers};
 use pigeon_proto::{identity_records::NetworkId, mailbox_id::MailboxId};
 use pigeon_store::received_grants::{SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash};
 
-use super::{GrantGiver, GrantRecipient, GrantedMailbox, OutboxPacing, RotationPacing};
-use crate::{grant_node::node_for_tests, identifiers::DeviceId, test_support::seed};
+use super::{GrantGiver, GrantedMailbox, OutboxPacing};
+use crate::grant_node::node_for_tests;
 
 const LONGEST: u64 = 960_000;
 
@@ -166,57 +164,4 @@ fn a_wait_further_away_than_the_longest_is_a_clock_that_moved_back_and_is_due_no
         pacing.due_at("a", 10_000_000 - LONGEST - 1, LONGEST),
         10_000_000 - LONGEST - 1
     );
-}
-
-fn network(name: &[u8]) -> NetworkId {
-    NetworkId::new(name.to_vec()).unwrap()
-}
-
-/// Device `id` with a key of its own, of one account.
-fn recipient(id: u8) -> GrantRecipient {
-    let account = seed::account_id_of(mothers::provisioning_b());
-    let key = DeviceAuthKey::generate_for_tests().unwrap();
-    GrantRecipient::new(
-        &account,
-        DeviceId::from_crypto(seed::device_id(id)),
-        &key.public_key().unwrap(),
-    )
-}
-
-#[test]
-fn a_device_is_served_for_the_network_and_the_version_its_message_was_for() {
-    let pacing = RotationPacing::new();
-    let (first, second) = (recipient(1), recipient(2));
-    pacing.serve(&network(b"a"), 2, first.clone());
-
-    assert!(pacing.is_served(&network(b"a"), 2, &first));
-    assert!(!pacing.is_served(&network(b"a"), 2, &second));
-    assert!(!pacing.is_served(&network(b"b"), 2, &first));
-    assert!(!pacing.is_served(&network(b"a"), 3, &first));
-}
-
-#[test]
-fn a_new_device_with_the_id_of_a_served_one_is_not_served() {
-    let pacing = RotationPacing::new();
-    pacing.serve(&network(b"a"), 2, recipient(1));
-
-    assert!(!pacing.is_served(&network(b"a"), 2, &recipient(1)));
-}
-
-#[test]
-fn a_newer_version_empties_the_memory_and_an_older_one_leaves_it() {
-    let pacing = RotationPacing::new();
-    let (first, second) = (recipient(1), recipient(2));
-    pacing.serve(&network(b"a"), 2, first.clone());
-    pacing.serve(&network(b"a"), 3, second.clone());
-
-    assert!(!pacing.is_served(&network(b"a"), 2, &first));
-    assert!(!pacing.is_served(&network(b"a"), 3, &first));
-    assert!(pacing.is_served(&network(b"a"), 3, &second));
-
-    pacing.serve(&network(b"a"), 2, first.clone());
-
-    assert!(!pacing.is_served(&network(b"a"), 2, &first));
-    assert!(!pacing.is_served(&network(b"a"), 3, &first));
-    assert!(pacing.is_served(&network(b"a"), 3, &second));
 }

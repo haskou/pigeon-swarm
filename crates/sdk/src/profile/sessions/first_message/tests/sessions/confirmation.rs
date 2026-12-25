@@ -79,6 +79,7 @@ pub(super) async fn send_through<N: DirectoryNode>(
     to: &Party,
     plaintext: &[u8],
 ) -> Result<Vec<u8>, SdkError> {
+    from.holds_the_contact(to);
     let handle = from.profile.device_account().unwrap();
     from.profile
         .seal_for_device(

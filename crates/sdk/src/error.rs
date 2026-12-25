@@ -414,7 +414,9 @@ pub enum SdkError {
     #[error("the node does not know this account")]
     ProfileAccountUnknown,
     /// A contact profile was asked for an account this profile holds no contact for: the keys a
-    /// profile is checked against are the ones the contact record pins, so there are none.
+    /// profile is checked against are the ones the contact record pins, so there are none. Also the
+    /// end of a send, a resend or a confirmation of senders whose contact was deleted while the
+    /// call waited for records of that account.
     #[error("no contact is held for this account")]
     ProfileNotAContact,
     /// A contact was to be deleted for an account the profile holds no contact of: it was never

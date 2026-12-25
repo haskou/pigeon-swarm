@@ -33,23 +33,11 @@ impl Profile {
             .received_grant(&self.database, &address, network)?)
     }
 
-    /// Whether this device holds a grant of the mailbox of `device` in
-    /// `network`, read from the public header: no write key is opened, so no
-    /// secret is in memory. For a decision that only needs presence; a send
-    /// reads [`Profile::held_grant`]. Errors: `SdkError::Store` for a malformed
-    /// record, never read as "no grant".
-    pub(crate) fn holds_grant(
-        &self,
-        device: &RemoteDevice,
-        network: &NetworkId,
-    ) -> Result<bool, SdkError> {
-        Ok(self.held_grant_version(device, network)?.is_some())
-    }
-
     /// The registration version of the grant this device holds of the mailbox
-    /// of `device` in `network`, read from the public header like
-    /// [`Profile::holds_grant`]. Errors: `SdkError::Store` for a malformed
-    /// record, never read as "no grant".
+    /// of `device` in `network`, read from the public header: no write key is
+    /// opened, so no secret is in memory. A send reads [`Profile::held_grant`].
+    /// Errors: `SdkError::Store` for a malformed record, never read as "no
+    /// grant".
     pub(crate) fn held_grant_version(
         &self,
         device: &RemoteDevice,
@@ -89,5 +77,11 @@ impl Profile {
             record.len() - 1 - crate::grant_node::node_for_tests(1).as_bytes().len();
         record[sealed_key_end - 1] ^= 0xFF;
         received_grants::plant_row_for_a_test(&self.database, name, &record).unwrap();
+    }
+
+    /// Stores a grant row whose name or value no writer of the store makes.
+    #[cfg(test)]
+    pub(crate) fn plant_grant_row(&self, name: &str, value: &[u8]) {
+        received_grants::plant_row_for_a_test(&self.database, name, value).unwrap();
     }
 }

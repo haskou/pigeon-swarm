@@ -8,7 +8,7 @@ use std::{sync::Arc, time::Duration};
 
 use pigeon_core::{
     account::Account,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
+    registration::{FIRST_VERSION, network_ids},
 };
 use pigeon_crypto::{
     account::AccountId as CryptoAccountId,
@@ -35,7 +35,7 @@ use crate::{
     handle::{Handle, HistoryPageSize, OutgoingText},
     identifiers::AccountId,
     messenger::{Delivery, ResendReport},
-    test_support::{mesh::Mesh, seed, signing},
+    test_support::{correspondent::serve_device, mesh::Mesh, seed, signing},
 };
 
 const TEXT: &[u8] = b"to both devices";
@@ -43,7 +43,6 @@ const TEXT: &[u8] = b"to both devices";
 /// Bob with `count` devices, whose records and bundles `mesh` serves: his account, document and
 /// list.
 fn bob_at(mesh: &Mesh, count: u8) -> (CryptoAccountId, Vec<u8>, Vec<u8>) {
-    let public = || network_ids(&[b"public".to_vec()]).unwrap();
     let mut devices = DeviceSet::new();
     let mut account_and_doc = None;
     for number in 1..=count {
@@ -54,22 +53,10 @@ fn bob_at(mesh: &Mesh, count: u8) -> (CryptoAccountId, Vec<u8>, Vec<u8>) {
             RegistrationId::generate(),
         );
         let key = DeviceAuthKey::generate_for_tests().unwrap();
-        let mut records = signing::first_records(&account, &key, public(), &SystemClock).unwrap();
-        let batch = first_batch(
-            &account.batch_signer(&key).unwrap(),
-            &mut records.private_prekeys,
-            b"mesh node",
-            FIRST_VERSION,
-            PublicationRoom::check(0, 3).unwrap(),
-        )
-        .unwrap();
+        let served_as = *account.account_id().unwrap().as_bytes();
+        let networks = [b"public".to_vec()];
+        let records = serve_device(mesh, served_as, &account, &key, &networks, &SystemClock);
         devices.add(device_id, key.public_key().unwrap()).unwrap();
-        mesh.serve_bundle(
-            *account.account_id().unwrap().as_bytes(),
-            number,
-            records.device_bundle.clone(),
-            batch.one_time_prekeys,
-        );
         account_and_doc.get_or_insert((account, records.identity_doc));
     }
     let (account, doc) = account_and_doc.unwrap();

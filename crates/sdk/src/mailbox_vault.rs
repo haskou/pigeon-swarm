@@ -15,7 +15,6 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pigeon_core::rotation::rounds::{self, DueRound};
 use pigeon_crypto::clock::Clock;
 use pigeon_key_protection::handle::RootKeyHandle;
 use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
@@ -24,7 +23,6 @@ use pigeon_store::{
     database::{Database, Transaction},
     error::StoreError,
     own_mailboxes::{self, AcceptedVersion, OwnMailbox},
-    rotation_mark,
 };
 
 use crate::{error::SdkError, identifiers::NetworkId};
@@ -82,6 +80,10 @@ pub(crate) trait MailboxVault {
     /// and drops the key it superseded, in one transaction (ADR 0021 section
     /// 2.6), together with the records of the nodes that accepted the version
     /// it leaves (ADR 0021 section 2.3). Returns the mailbox as stored after the step.
+    ///
+    /// A vault of a profile also writes, in the same transaction, that every accepted
+    /// correspondent named by ADR 0021 section 2.15 and every other device of the account still
+    /// has to be told; a vault of a draft has nobody to tell.
     ///
     /// # Errors
     /// [`MailboxError::OwnMailboxChanged`] when the stored mailbox is no longer
@@ -293,7 +295,8 @@ pub(crate) fn create_mailbox(
 }
 
 /// [`MailboxVault::rotate`] over a database and the root key handle of its
-/// profile. `also` writes in the transaction of the rotation.
+/// profile. `also` writes in the transaction of the rotation and is given the version the mailbox
+/// reaches.
 ///
 /// # Errors
 /// As [`MailboxVault::rotate`], and those of `also`. Nothing is written then.
@@ -302,34 +305,10 @@ pub(crate) fn rotate_mailbox(
     key: &RootKeyHandle,
     mailbox: &OwnMailbox,
     clock: &dyn Clock,
-    also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
-) -> Result<OwnMailbox, StoreError> {
-    key.rotate_mailbox_with(database, mailbox, clock, |transaction, _| also(transaction))
-}
-
-/// The rotation of one round of the revoke rotation (spec section 4.5.7; row
-/// W5 of section 3.2.1): as [`rotate_mailbox`], and the sealed `round` is linked
-/// to the version the mailbox reaches, all in **one** transaction. A crash
-/// leaves either the mailbox as it was and the round unlinked, or the new
-/// version, its key and the link together: never a link without its key (the
-/// round would wait for ever) nor a key without its link (a restart would make
-/// a second one).
-///
-/// # Errors
-/// As [`MailboxVault::rotate`], and the errors of
-/// `pigeon_core::rotation::rounds::link` (a round that is not sealed in the
-/// store or is linked already). Nothing is written then.
-pub(crate) fn rotate_mailbox_for_round(
-    database: &Database,
-    key: &RootKeyHandle,
-    mailbox: &OwnMailbox,
-    round: &DueRound,
-    clock: &dyn Clock,
+    also: impl FnOnce(&Transaction<'_>, u64) -> Result<(), StoreError>,
 ) -> Result<OwnMailbox, StoreError> {
     key.rotate_mailbox_with(database, mailbox, clock, |transaction, step| {
-        let read = rotation_mark::read_in(transaction)?;
-        let verdict = rounds::link(&read, round, step.version())?;
-        rotation_mark::apply_in(transaction, verdict)
+        also(transaction, step.version())
     })
 }
 

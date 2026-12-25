@@ -4,43 +4,45 @@
 //! and correspondents with real profiles, real keys, real signed records and
 //! real bundles. Argon2id runs at the test cost, as for every sdk unit test.
 
-use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::identifiers::{
+    DeviceAuthPublicKey as SdkDeviceAuthPublicKey, DeviceId as SdkDeviceId,
+    NetworkId as SdkNetworkId,
+};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pigeon_core::{
     account::Account,
     inbox::OpenOutcome,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
+    registration::{FIRST_VERSION, network_ids},
     rotation::rounds::DueRound,
 };
 use pigeon_crypto::{
-    account::AccountId,
     clock::Clock,
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mailbox_registration::MailboxRegistration,
     mothers,
-    registration_id::RegistrationId,
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::RecordKind;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::own_mailboxes::OwnMailbox;
 
-use super::{
-    mesh::Mesh,
-    queue::{Queue, Run},
-};
+use super::{Run, mesh::Mesh};
 use crate::{
-    error::SdkError,
     identity::AccountCreation,
+    linking::{GrantSender, test_support::received_write_grant},
     mailbox_vault::MailboxVault as _,
-    messenger::{Messenger, RotationGrantDelivery, RotationRunReport},
+    messenger::Messenger,
     new_device_draft::ProfileEnvironment,
     node_roles::NodeRoles,
     profile::Profile,
-    test_support::signing,
+    test_support::{correspondent::serve_device, signing},
+};
+
+pub(super) use crate::test_support::correspondent::{
+    Correspondent, NAMED_NODE, OWN_NODE, one_node_roles, two_node_roles,
 };
 
 const PASSWORD: &str = "rotation test password";
@@ -48,46 +50,7 @@ const PASSWORD: &str = "rotation test password";
 /// The time every scene starts at, in Unix seconds: a day in 2027.
 pub(super) const NOW_SECONDS: u64 = 1_800_000_000;
 
-/// The class U node of the roles of a test, and its class N node: canonical node addresses (the
-/// grants of a round name the first one).
-pub(super) const OWN_NODE: &str = crate::test_profile_net::ADDRESS_ONE;
-pub(super) const NAMED_NODE: &str = crate::test_profile_net::ADDRESS_TWO;
-
-/// Two nodes: the own mailbox on one, every class N request on the other.
-pub(super) fn two_node_roles() -> NodeRoles {
-    NodeRoles::choose(&[OWN_NODE.to_owned(), NAMED_NODE.to_owned()]).unwrap()
-}
-
-/// One node that takes both classes.
-pub(super) fn one_node_roles() -> NodeRoles {
-    NodeRoles::choose(&[NAMED_NODE.to_owned()]).unwrap()
-}
-
-/// An account with a real profile on its first device and a list of devices.
-pub(super) struct Correspondent {
-    _directory: tempfile::TempDir,
-    pub(super) profile: Profile,
-    pub(super) account: Account,
-    /// The active devices of the first list, ascending by id.
-    pub(super) devices: Vec<(DeviceId, DeviceAuthPublicKey)>,
-    pub(super) identity_doc: Vec<u8>,
-    pub(super) device_list: Vec<u8>,
-}
-
 impl Correspondent {
-    pub(super) fn id(&self) -> AccountId {
-        self.account.account_id().unwrap()
-    }
-
-    /// The key of device `device_id`.
-    pub(super) fn key(&self, device_id: u8) -> DeviceAuthPublicKey {
-        self.devices
-            .iter()
-            .find(|(id, _)| id.get() == device_id)
-            .map(|(_, key)| *key)
-            .expect("a device of the list")
-    }
-
     /// The signed list at `version` that lists exactly the devices `ids`
     /// (numbers of the devices of the first list), all active.
     pub(super) fn list_of(&self, version: u64, ids: &[u8]) -> Vec<u8> {
@@ -177,7 +140,8 @@ impl Scene {
     /// The own device (the account of mother A) with an own mailbox in the
     /// network `name`, one own list listing it alone, and one accepted
     /// correspondent per `(seed, device count)`: a contact held with its first
-    /// list and a node that serves its records and bundles.
+    /// list, a grant held of its device 1, and a node that serves its records and
+    /// bundles.
     pub(super) fn new(name: &[u8], correspondents: &[(&'static [u8; 64], u8)]) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
@@ -228,6 +192,7 @@ impl Scene {
         for (seed, devices) in correspondents {
             let correspondent = scene.correspondent(seed, *devices, &[name.to_vec()]);
             scene.befriend(&correspondent);
+            scene.hold_a_grant_of(&correspondent);
             scene.correspondents.push(correspondent);
         }
         scene
@@ -242,98 +207,31 @@ impl Scene {
         device_count: u8,
         networks: &[Vec<u8>],
     ) -> Correspondent {
-        let directory = tempfile::tempdir().unwrap();
-        let profile = Profile::open_or_create(
-            &directory.path().join("profile.db"),
-            PASSWORD.as_bytes(),
-            seed,
-        )
-        .unwrap();
-        let first = profile.account(seed).unwrap();
-        let id = first.account_id().unwrap();
-        let mut devices = DeviceSet::new();
-        let mut keyed = Vec::new();
-        let mut first_records = None;
-        let mut generated;
-        for number in 1..=device_count {
-            let other_device = (number > 1).then(|| {
-                Account::for_device(
-                    crate::test_support::seed::from_provisioning(seed).unwrap(),
-                    DeviceId::new(number).unwrap(),
-                    RegistrationId::generate(),
-                )
-            });
-            let account = other_device.as_ref().unwrap_or(&first);
-            let key: &DeviceAuthKey = if number == 1 {
-                profile.device_key_for_test()
-            } else {
-                generated = DeviceAuthKey::generate_for_tests().unwrap();
-                &generated
-            };
-            let mut records =
-                signing::first_records(account, key, network_ids(networks).unwrap(), &self.clock)
-                    .unwrap();
-            let batch = first_batch(
-                &account.batch_signer(key).unwrap(),
-                &mut records.private_prekeys,
-                b"mesh node",
-                FIRST_VERSION,
-                PublicationRoom::check(0, 3).unwrap(),
-            )
-            .unwrap();
-            let device_id = DeviceId::new(number).unwrap();
-            let listed_key = key.public_key().unwrap();
-            devices.add(device_id, listed_key).unwrap();
-            keyed.push((device_id, listed_key));
-            self.mesh.serve_bundle(
-                *id.as_bytes(),
-                number,
-                records.device_bundle.clone(),
-                batch.one_time_prekeys.clone(),
-            );
-            if number == 1 {
-                profile
-                    .keep_private_prekeys(&records.private_prekeys)
-                    .unwrap();
-                first_records = Some(records);
-            }
-        }
-        let first_records = first_records.expect("device 1");
-        let identity = first.identity().unwrap();
-        let identity_pq = first.identity_pq().unwrap();
-        let list = signing::device_list(
-            &RecordSigner::new(&identity, &identity_pq).unwrap(),
-            FIRST_VERSION,
-            &devices,
-        )
-        .unwrap();
-        profile
-            .keep_published_records(&id, &first_records.identity_doc, &list)
-            .unwrap();
-        self.mesh.serve_record(
-            *id.as_bytes(),
-            RecordKind::IdentityDoc,
-            first_records.identity_doc.clone(),
-        );
-        self.mesh
-            .serve_record(*id.as_bytes(), RecordKind::DeviceList, list.clone());
-        Correspondent {
-            _directory: directory,
-            profile,
-            account: first,
-            devices: keyed,
-            identity_doc: first_records.identity_doc,
-            device_list: list,
-        }
+        Correspondent::new(&self.mesh, &self.clock, seed, device_count, networks)
     }
 
     /// `correspondent` is an accepted correspondent of the own device, whose
     /// contact holds its first list, as an earlier open left it: no list counts as
-    /// fetched in this open.
+    /// fetched in this open. It was only added: nothing shows that it may hold a grant of the own
+    /// device.
     pub(super) fn befriend(&self, correspondent: &Correspondent) {
         self.acquaint(correspondent);
         self.profile
             .add_correspondent_crypto(&correspondent.id())
+            .unwrap();
+    }
+
+    /// The own device holds a grant of device 1 of `correspondent`, as if that device had sent it:
+    /// the two wrote to each other.
+    pub(super) fn hold_a_grant_of(&self, correspondent: &Correspondent) {
+        let key = correspondent.key(1);
+        let sender = GrantSender::of_device(
+            &correspondent.id(),
+            &SdkDeviceAuthPublicKey::from_crypto(key),
+        );
+        let grant = received_write_grant(self.network.as_bytes());
+        self.profile
+            .store_linked_device_grants(&sender, &[grant], &key)
             .unwrap();
     }
 
@@ -387,13 +285,25 @@ impl Scene {
     /// observation draws the pending mark with its deadline, between 1 h and
     /// 48 h after `NOW_SECONDS`. Returns the revoked key.
     pub(super) fn revoke_a_sibling(&mut self) -> DeviceAuthPublicKey {
+        let (sibling, lists) = self.sign_a_revocation();
+        for list in &lists {
+            self.observe_own_list(list);
+        }
+        sibling
+    }
+
+    /// The two lists of [`Self::revoke_a_sibling`] and the key they revoke, for a test that
+    /// observes them later, while a messenger is open.
+    pub(super) fn sign_a_revocation(&mut self) -> (DeviceAuthPublicKey, [Vec<u8>; 2]) {
         let sibling = pigeon_crypto::mothers::device_auth_public_key();
         let device_id = self.take_device_id();
-        self.observe_next_own_list(|devices| {
-            devices.add(device_id, sibling).unwrap();
-        });
-        self.observe_next_own_list(|devices| devices.revoke(&sibling).unwrap());
-        sibling
+        let lists = [
+            self.sign_next_own_list(|devices| {
+                devices.add(device_id, sibling).unwrap();
+            }),
+            self.sign_next_own_list(|devices| devices.revoke(&sibling).unwrap()),
+        ];
+        (sibling, lists)
     }
 
     /// The next device number of the own account that no list used yet.
@@ -427,30 +337,17 @@ impl Scene {
         )
         .unwrap();
         let account = profile.account(self.seed).unwrap();
-        let mut records = signing::first_records(
+        let records = serve_device(
+            &self.mesh,
+            *self.account.account_id().unwrap().as_bytes(),
             &account,
             profile.device_key_for_test(),
-            network_ids(&[self.network.as_bytes().to_vec()]).unwrap(),
+            &[self.network.as_bytes().to_vec()],
             &self.clock,
-        )
-        .unwrap();
-        let batch = first_batch(
-            &account.batch_signer(profile.device_key_for_test()).unwrap(),
-            &mut records.private_prekeys,
-            b"mesh node",
-            FIRST_VERSION,
-            PublicationRoom::check(0, 3).unwrap(),
-        )
-        .unwrap();
+        );
         profile
             .keep_private_prekeys(&records.private_prekeys)
             .unwrap();
-        self.mesh.serve_bundle(
-            *self.account.account_id().unwrap().as_bytes(),
-            device_id.get(),
-            records.device_bundle,
-            batch.one_time_prekeys,
-        );
         self.list_sibling(device_id, profile.signer().public_key().unwrap());
         Sibling {
             _directory: directory,
@@ -563,42 +460,38 @@ impl Scene {
         Messenger::new(self.mesh.clone(), &self.profile, clock).unwrap()
     }
 
-    /// One run of the rotation over `roles` into `queue`.
-    pub(super) async fn run_with(
-        &self,
-        roles: &NodeRoles,
-        queue: &Queue,
-    ) -> Result<RotationRunReport, SdkError> {
-        self.messenger()
-            .run_due_rotations(
-                &SdkNetworkId::from_proto(self.network.clone()),
-                roles,
-                queue,
-            )
-            .await
+    /// One run of a new messenger over `roles`.
+    pub(super) async fn run_with(&self, roles: &NodeRoles) -> Run {
+        let network = SdkNetworkId::from_proto(self.network.clone());
+        self.messenger().run_due_rotations(&network, roles).await
     }
 
-    /// One run over two nodes into a fresh queue, which it returns with the
-    /// report.
+    /// One run of a new messenger over two nodes.
     pub(super) async fn run(&self) -> Run {
-        let queue = Queue::default().logging_into(self.mesh.clone());
-        let report = self.run_with(&two_node_roles(), &queue).await;
-        Run { report, queue }
+        self.run_with(&two_node_roles()).await
     }
 
-    /// One run over two nodes that delivers through the product queue: the
-    /// grant-only messages reach the intro queue of the mesh, sealed there.
-    pub(super) async fn run_delivering(&self) -> Result<RotationRunReport, SdkError> {
-        let roles = two_node_roles();
-        let messenger = self.messenger();
-        let queue = RotationGrantDelivery::new(&messenger, &roles);
-        messenger
-            .run_due_rotations(
-                &SdkNetworkId::from_proto(self.network.clone()),
-                &roles,
-                &queue,
-            )
-            .await
+    /// The devices a node took a message for so far, in ascending order.
+    pub(super) fn told(&self) -> Vec<([u8; 32], u8)> {
+        let mut told = self.mesh.intro_recipients();
+        told.sort_unstable();
+        told
+    }
+
+    /// The accounts that are still to be told, in the order the records are kept in.
+    pub(super) fn armed(&self) -> Vec<[u8; 32]> {
+        let pending = self.profile.pending_fanouts().unwrap();
+        let records = pending.records.iter();
+        records.map(|record| *record.account()).collect()
+    }
+
+    /// The contacts of [`Self::armed`]. The own account keeps its record in a scene whose nodes do
+    /// not serve the own list.
+    pub(super) fn armed_contacts(&self) -> Vec<[u8; 32]> {
+        let own = *self.account.account_id().unwrap().as_bytes();
+        let mut armed = self.armed();
+        armed.retain(|account| *account != own);
+        armed
     }
 
     /// The grant-only message the intro queue of the mesh holds for device 1 of

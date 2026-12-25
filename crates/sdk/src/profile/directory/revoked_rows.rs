@@ -2,13 +2,14 @@
 //! The session rows of a revoked device key (ADR 0011 section 2.6 point 6.5): a
 //! key a contact's list revokes keeps no session, under any device id.
 //!
-//! A revoked key's rows are its session rows and the write grants it gave.
-//! [`delete_rows`] is the one function that deletes them, for a contact and for
-//! the own account; it lives in `directory`, the lowest domain, because the
-//! contact transaction and the own paths of `devices` call it (the own half
-//! reads the own lists, which `directory` may not import:
-//! `devices/own_revoked_rows.rs`). Rows are named only through
-//! [`SessionRecordKeyPrefix`]. The transaction that stores a list deletes the
+//! A revoked key's rows are its session rows, the write grants it gave and the
+//! copies for it that are not finished. [`delete_rows`] is the one function of
+//! this crate that deletes them, for a contact and for the own account; it
+//! lives in `directory`, the lowest domain, because the contact transaction and
+//! the own paths of `devices` call it (the own half reads the own lists, which
+//! `directory` may not import: `devices/own_revoked_rows.rs`). Which rows go,
+//! and that the cost follows the rows held, is the rule of
+//! `pigeon_store::revoked_keys`. The transaction that stores a list deletes the
 //! rows of [`newly_revoked_by_store`] (a diff by key: a replay deletes nothing,
 //! and the holder of a reused id is another address). [`sweep_account`] deletes
 //! the rows of every key a stored contact holds as revoked, from the raw record,
@@ -20,16 +21,14 @@ use std::collections::BTreeSet;
 use pigeon_crypto::{
     account::AccountId,
     device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey},
-    session::record::SessionRecordKeyPrefix,
 };
 use pigeon_store::{
     contacts::{self, ContactRecord, RevokedKey},
     database::{Database, Transaction},
     error::{ContactError, StoreError},
-    received_grants, sessions,
 };
 
-use super::{address::sender_address, queue_drop::QueueDrop, stored_contacts::ReadContact};
+use super::{queue_drop::QueueDrop, stored_contacts::ReadContact};
 
 /// The revoked entries that `new` holds and `held` does not (`None`: no contact
 /// was stored, so every revoked entry is new). Compared by key alone: the id a
@@ -71,9 +70,9 @@ pub(in crate::profile) fn newly_revoked_by_store(
 
 /// Deletes, inside `transaction`, every session row of each of `keys` of the
 /// account `account_id`, under any device id, the write grant each key gave in
-/// every network, and the queued copies of the key (the outbox, ADR 0021
-/// section 2.6.2): a copy sealed for a revoked key is dropped here, in the
-/// transaction that stores the revocation, and never sent, also not to a new
+/// every network, and the copies for the key that are not finished (the outbox,
+/// ADR 0021 section 2.6.2): a copy sealed for a revoked key is dropped here, in
+/// the transaction that stores the revocation, and never sent, also not to a new
 /// holder of the id. Errors: `StoreError::BackendFault`.
 pub(in crate::profile) fn delete_rows(
     transaction: &Transaction<'_>,
@@ -81,13 +80,7 @@ pub(in crate::profile) fn delete_rows(
     keys: &[DeviceAuthPublicKey],
     queue: &QueueDrop,
 ) -> Result<(), StoreError> {
-    for key in keys {
-        let prefix = SessionRecordKeyPrefix::of(account_id, key);
-        sessions::delete_key_rows_in(transaction, &prefix)?;
-        queue.revoked(transaction, &prefix)?;
-        received_grants::delete_sender_in(transaction, &sender_address(account_id, key))?;
-    }
-    Ok(())
+    queue.revoked(transaction, account_id, keys)
 }
 
 /// Deletes the rows of every revoked key of the stored contact of `account_hex`

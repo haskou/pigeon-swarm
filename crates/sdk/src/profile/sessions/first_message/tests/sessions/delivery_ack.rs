@@ -44,6 +44,7 @@ async fn send_text(
         },
         from.profile.sent_row_now(),
     );
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     let blob = from
@@ -362,6 +363,7 @@ async fn an_acknowledgement_from_another_device_ends_no_copy_of_the_device_it_na
         .add_correspondent_crypto(&carol.account_id())
         .unwrap();
     // Carol, an accepted correspondent too, names the copy Alice sent Bob.
+    carol.holds_the_contact(&alice);
     let handle = carol.profile.device_account().unwrap();
     let public = public();
     let (alice_account, alice_device) = (alice.account_id(), alice.account.device_id());

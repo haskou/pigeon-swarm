@@ -9,11 +9,13 @@
 //! `DeviceList`). The name is computed from the bytes and compared, never parsed back. The record
 //! holds no secret and is never logged.
 //! Two events of this device create a record, so no peer can add one: the activation of a linked
-//! device ([`add_pending_in`]) and a change of the grant outside a rotation round ([`rearm_in`]),
-//! each in its own transaction. The fan-out marks a device done ([`mark_done`]) or deletes the
-//! record ([`finish`]). A value that is not exactly the encoding under its own name is
-//! [`ContactError::FanoutRecordMalformed`]: refused whole, never overwritten, and [`list`] counts
-//! it as pending. Layout: ADR 0021 section 2.5.3, `grant_fanout.rs`.
+//! device ([`add_pending_in`]) and a change of the grant ([`rearm_in`]), each in its own
+//! transaction. The fan-out marks a device done ([`mark_done`]) or deletes the record ([`finish`]).
+//! A value that is not exactly the encoding under its own name is
+//! [`ContactError::FanoutRecordMalformed`]: refused whole by every other call, and [`list`] counts
+//! it as pending. At an arming a value that is no record is replaced by an empty one: the account
+//! is to be told, so it holds nothing to protect.
+//! Layout: ADR 0021 section 2.5.3, `grant_fanout.rs`.
 
 use std::cmp::Ordering;
 
@@ -251,7 +253,8 @@ pub fn add_pending_in(
 /// Makes every device of `account` one the grant of the mailbox in `network` is still to be sent
 /// to, inside the transaction that changes that grant: writes the empty record, or drops the done
 /// entries of `network` from the stored one. A stored value that is not a record of this account
-/// is left as it is: it must not stop a rotation of the mailbox, and [`list`] counts it.
+/// is replaced by the empty record, so it neither stops a rotation of the mailbox nor hides who is
+/// to be told.
 ///
 /// # Errors
 ///
@@ -262,13 +265,13 @@ pub fn rearm_in(
     network: &NetworkId,
 ) -> Result<(), StoreError> {
     let name = record_name(account);
-    let armed = match transaction.get(&name)? {
-        None => FanoutRecord::pending(*account),
-        Some(stored) => match FanoutRecord::decode(&name, &stored) {
-            Ok(record) => record.without(network),
-            Err(_malformed) => return Ok(()),
-        },
-    };
+    let stored = transaction.get(&name)?;
+    let armed = stored
+        .and_then(|stored| FanoutRecord::decode(&name, &stored).ok())
+        .map_or_else(
+            || FanoutRecord::pending(*account),
+            |record| record.without(network),
+        );
     RawRecords::put(transaction, &name, &armed.encode()?)
 }
 
@@ -296,6 +299,19 @@ pub fn list(database: &Database) -> Result<Pending, StoreError> {
         }
     }
     Ok(pending)
+}
+
+/// Whether a value is stored as the fan-out record of `account`, one that does not read
+/// canonically too: that account is still to be told.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn is_stored_in(
+    transaction: &Transaction<'_>,
+    account: &[u8; ACCOUNT_ID_LEN],
+) -> Result<bool, StoreError> {
+    Ok(transaction.get(&record_name(account))?.is_some())
 }
 
 /// The fan-out record of `account` as it is stored now; `None` for a contact deleted since

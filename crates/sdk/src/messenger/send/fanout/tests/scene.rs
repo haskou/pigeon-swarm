@@ -8,6 +8,7 @@ use crate::identifiers::{
     DeviceAuthPublicKey as SdkDeviceAuthPublicKey, NetworkId as SdkNetworkId,
 };
 use std::{
+    ops::Deref,
     path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -15,16 +16,14 @@ use std::{
 
 use pigeon_core::{
     account::Account,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
+    registration::{FIRST_VERSION, network_ids},
 };
 use pigeon_crypto::{
-    account::AccountId,
     clock::Clock,
     device::DeviceId,
-    device_auth::{DeviceAuthKey, DeviceAuthPublicKey},
+    device_auth::DeviceAuthPublicKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
-    registration_id::RegistrationId,
     write_grant::WriteGrant,
 };
 use pigeon_proto::directory::RecordKind;
@@ -32,15 +31,15 @@ use pigeon_proto::identity_records::NetworkId;
 
 use super::mesh::Mesh;
 use crate::{
-    linking::GrantSender, mailbox_vault::MailboxVault as _, messenger::Messenger,
-    node_roles::NodeRoles, profile::Profile, test_support::signing,
+    linking::GrantSender, mailbox_vault::MailboxVault as _, messenger::Messenger, profile::Profile,
+    test_support::signing,
+};
+
+pub(super) use crate::test_support::correspondent::{
+    Correspondent, NAMED_NODE, OWN_NODE, one_node_roles, two_node_roles,
 };
 
 const PASSWORD: &str = "fan-out test password";
-
-/// The class U node of the roles of a test, and its class N node.
-pub(super) const OWN_NODE: &str = crate::test_profile_net::ADDRESS_ONE;
-pub(super) const NAMED_NODE: &str = crate::test_profile_net::ADDRESS_TWO;
 
 struct TestClock;
 
@@ -52,16 +51,6 @@ impl Clock for TestClock {
 
 pub(super) fn clock() -> Arc<dyn Clock> {
     Arc::new(TestClock)
-}
-
-/// Two nodes: the own mailbox on one, every class N request on the other.
-pub(super) fn two_node_roles() -> NodeRoles {
-    NodeRoles::choose(&[OWN_NODE.to_owned(), NAMED_NODE.to_owned()]).unwrap()
-}
-
-/// One node that takes both classes.
-pub(super) fn one_node_roles() -> NodeRoles {
-    NodeRoles::choose(&[NAMED_NODE.to_owned()]).unwrap()
 }
 
 /// The mailbox a correspondent device granted the linked device, by the device
@@ -86,37 +75,24 @@ fn grant_for(
     WriteGrant::parse(&record).unwrap()
 }
 
-/// An account with a real profile on its first device and a list of devices.
-pub(super) struct Correspondent {
-    _directory: tempfile::TempDir,
-    pub(super) profile: Profile,
-    pub(super) account: Account,
-    /// The active devices of the list the node serves, ascending by id.
-    pub(super) devices: Vec<(DeviceId, DeviceAuthPublicKey)>,
-    pub(super) tag: u8,
+/// A correspondent and the tag that sets the mailboxes its devices granted.
+pub(super) struct TaggedCorrespondent {
+    correspondent: Correspondent,
+    tag: u8,
 }
 
-impl Correspondent {
-    pub(super) fn id(&self) -> AccountId {
-        self.account.account_id().unwrap()
-    }
+impl Deref for TaggedCorrespondent {
+    type Target = Correspondent;
 
-    pub(super) fn bytes(&self) -> [u8; 32] {
-        *self.id().as_bytes()
+    fn deref(&self) -> &Correspondent {
+        &self.correspondent
     }
+}
 
+impl TaggedCorrespondent {
     /// The mailbox this correspondent's device `device_id` granted.
     pub(super) fn mailbox(&self, device_id: u8) -> [u8; 32] {
         mailbox_of(self.tag, device_id)
-    }
-
-    /// The key of device `device_id`.
-    pub(super) fn key(&self, device_id: u8) -> DeviceAuthPublicKey {
-        self.devices
-            .iter()
-            .find(|(id, _)| id.get() == device_id)
-            .map(|(_, key)| *key)
-            .expect("a device of the list")
     }
 }
 
@@ -129,7 +105,7 @@ pub(super) struct Scene {
     pub(super) profile: Profile,
     pub(super) seed: &'static [u8; 64],
     pub(super) account: Account,
-    pub(super) correspondents: Vec<Correspondent>,
+    pub(super) correspondents: Vec<TaggedCorrespondent>,
 }
 
 impl Scene {
@@ -195,91 +171,16 @@ impl Scene {
         seed: &'static [u8; 64],
         device_count: u8,
         tag: u8,
-    ) -> Correspondent {
-        let directory = tempfile::tempdir().unwrap();
-        let profile = Profile::open_or_create(
-            &directory.path().join("profile.db"),
-            PASSWORD.as_bytes(),
-            seed,
-        )
-        .unwrap();
-        let first = profile.account(seed).unwrap();
-        let id = first.account_id().unwrap();
-        let mut devices = DeviceSet::new();
-        let mut keyed = Vec::new();
-        let mut first_records = None;
-        let mut generated;
-        for number in 1..=device_count {
-            let other_device = (number > 1).then(|| {
-                Account::for_device(
-                    crate::test_support::seed::from_provisioning(seed).unwrap(),
-                    DeviceId::new(number).unwrap(),
-                    RegistrationId::generate(),
-                )
-            });
-            let account = other_device.as_ref().unwrap_or(&first);
-            let key: &DeviceAuthKey = if number == 1 {
-                profile.device_key_for_test()
-            } else {
-                generated = DeviceAuthKey::generate_for_tests().unwrap();
-                &generated
-            };
-            let mut records = signing::first_records(
-                account,
-                key,
-                network_ids(&[self.network.as_bytes().to_vec()]).unwrap(),
+    ) -> TaggedCorrespondent {
+        let networks = [self.network.as_bytes().to_vec()];
+        TaggedCorrespondent {
+            correspondent: Correspondent::new(
+                &self.mesh,
                 &TestClock,
-            )
-            .unwrap();
-            let batch = first_batch(
-                &account.batch_signer(key).unwrap(),
-                &mut records.private_prekeys,
-                b"mesh node",
-                FIRST_VERSION,
-                PublicationRoom::check(0, 3).unwrap(),
-            )
-            .unwrap();
-            let device_id = DeviceId::new(number).unwrap();
-            let listed_key = key.public_key().unwrap();
-            devices.add(device_id, listed_key).unwrap();
-            keyed.push((device_id, listed_key));
-            self.mesh.serve_bundle(
-                *id.as_bytes(),
-                number,
-                records.device_bundle.clone(),
-                batch.one_time_prekeys.clone(),
-            );
-            if number == 1 {
-                profile
-                    .keep_private_prekeys(&records.private_prekeys)
-                    .unwrap();
-                first_records = Some(records);
-            }
-        }
-        let first_records = first_records.expect("device 1");
-        let identity = first.identity().unwrap();
-        let identity_pq = first.identity_pq().unwrap();
-        let list = signing::device_list(
-            &RecordSigner::new(&identity, &identity_pq).unwrap(),
-            FIRST_VERSION,
-            &devices,
-        )
-        .unwrap();
-        profile
-            .keep_published_records(&id, &first_records.identity_doc, &list)
-            .unwrap();
-        self.mesh.serve_record(
-            *id.as_bytes(),
-            RecordKind::IdentityDoc,
-            first_records.identity_doc,
-        );
-        self.mesh
-            .serve_record(*id.as_bytes(), RecordKind::DeviceList, list);
-        Correspondent {
-            _directory: directory,
-            profile,
-            account: first,
-            devices: keyed,
+                seed,
+                device_count,
+                &networks,
+            ),
             tag,
         }
     }
@@ -287,7 +188,7 @@ impl Scene {
     /// The provisioning carried `correspondent`: its account is an accepted
     /// correspondent with a fan-out record, and each of its devices granted a
     /// mailbox in `public`.
-    pub(super) fn carry(&self, correspondent: &Correspondent) {
+    pub(super) fn carry(&self, correspondent: &TaggedCorrespondent) {
         let all: Vec<u8> = correspondent
             .devices
             .iter()
@@ -297,7 +198,7 @@ impl Scene {
     }
 
     /// As [`Scene::carry`], with a grant only from the devices `granting`.
-    pub(super) fn carry_with_grants(&self, correspondent: &Correspondent, granting: &[u8]) {
+    pub(super) fn carry_with_grants(&self, correspondent: &TaggedCorrespondent, granting: &[u8]) {
         self.profile
             .add_correspondent_crypto(&correspondent.id())
             .unwrap();
@@ -312,7 +213,7 @@ impl Scene {
     /// This device holds a grant of `device_id` of `correspondent` for the network.
     pub(super) fn hold_grant(
         &self,
-        correspondent: &Correspondent,
+        correspondent: &TaggedCorrespondent,
         device_id: DeviceId,
         key: &DeviceAuthPublicKey,
     ) {
@@ -330,7 +231,7 @@ impl Scene {
     /// damaged: the header reads, the key does not open.
     pub(super) fn hold_unopenable_grant(
         &self,
-        correspondent: &Correspondent,
+        correspondent: &TaggedCorrespondent,
         device_id: DeviceId,
         key: &DeviceAuthPublicKey,
     ) {

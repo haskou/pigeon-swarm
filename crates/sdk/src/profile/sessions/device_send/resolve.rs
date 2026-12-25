@@ -6,7 +6,7 @@
 //! The order is the rule: the peer's `IdentityDoc` and `DeviceList` are fetched
 //! from the send's `directory` ([`fetch_peer_records`]), with no bundle, so no
 //! prekey leaves the node; both go through the contact rules as one answer
-//! (`Profile::accept_answers_into_basis`) and what they taught is stored in one
+//! (`Profile::accept_answers_after_wait`) and what they taught is stored in one
 //! transaction, with a refused document, a fork or a bad list returned only
 //! after that store (a list that fails to verify stores nothing); the device
 //! must be the active holder of its id in the stored contact, not in the served
@@ -14,6 +14,10 @@
 //! gives the id to another key meets the holder pin; only then is the bundle
 //! fetched, since the node removes a prekey when it hands the bundle out. A
 //! list that teaches nothing is no error: the send goes on from the held list.
+//!
+//! A seal is always for a held contact: step 1 of a send stores a new account before any device is
+//! sealed for. So a contact that is not held here was deleted while the send waited, and the
+//! resolution ends with `ProfileNotAContact` and does not write it back.
 
 use pigeon_crypto::{
     account::AccountId, error::DirectoryError, identity_records::device_list::RemoteDevice,
@@ -27,7 +31,9 @@ use crate::{
     peer::{FetchedBundle, fetch_verified_bundle},
     port::DirectoryNode,
     profile::{
-        Profile, devices::grants::send::PeerDevice, directory::stored_contacts::ReadContact,
+        Profile,
+        devices::grants::send::PeerDevice,
+        directory::stored_contacts::{NoContact, ReadContact},
     },
 };
 
@@ -78,7 +84,7 @@ impl Profile {
     /// round chose: a round whose holder of the id is another key is refused
     /// (`pin_holder`). Errors: `Transport`, `PeerRecord`, `PeerEquivocation`
     /// (what the answer taught is stored first), `DeviceNotActive`,
-    /// `ContactChanged`.
+    /// `ContactChanged`, `ProfileNotAContact`.
     pub(super) async fn resolve_for_send<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
@@ -87,10 +93,11 @@ impl Profile {
     ) -> Result<Resolved, SdkError> {
         let PeerDevice { peer, device_id } = target;
         let records = fetch_peer_records(directory, peer, &OwnAccount::of_profile(self)).await?;
-        let stored = self.accept_answers_into_basis(
+        let stored = self.accept_answers_after_wait(
             Source::Resolved,
             peer,
             &[(&records.identity_doc, &records.device_list)],
+            NoContact::Deleted,
         )?;
         let device = stored
             .contact

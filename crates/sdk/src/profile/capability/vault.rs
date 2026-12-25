@@ -15,7 +15,7 @@
 
 use std::num::NonZeroU64;
 
-use pigeon_core::{account::Account, rotation::rounds::DueRound};
+use pigeon_core::account::Account;
 use pigeon_crypto::{
     clock::Clock,
     device::DeviceId,
@@ -240,8 +240,9 @@ impl Vault {
         mailbox_vault::create_mailbox(database, &self.key, network, clock)
     }
 
-    /// Rotates the write key of `mailbox`, with the writes of `also` in the
-    /// same transaction.
+    /// Rotates the write key of `mailbox`, with the writes of `also`, which is
+    /// given the new version, in the same transaction. Only
+    /// `Profile::rotate_and_arm` calls it.
     ///
     /// # Errors
     /// As `crate::mailbox_vault::rotate_mailbox`.
@@ -250,24 +251,9 @@ impl Vault {
         database: &Database,
         mailbox: &OwnMailbox,
         clock: &dyn Clock,
-        also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
+        also: impl FnOnce(&Transaction<'_>, u64) -> Result<(), StoreError>,
     ) -> Result<OwnMailbox, StoreError> {
         mailbox_vault::rotate_mailbox(database, &self.key, mailbox, clock, also)
-    }
-
-    /// Rotates the write key of `mailbox` for `round` and links the round to
-    /// the new version in the same transaction.
-    ///
-    /// # Errors
-    /// As `crate::mailbox_vault::rotate_mailbox_for_round`.
-    pub(in crate::profile) fn rotate_mailbox_for_round(
-        &self,
-        database: &Database,
-        mailbox: &OwnMailbox,
-        round: &DueRound,
-        clock: &dyn Clock,
-    ) -> Result<OwnMailbox, StoreError> {
-        mailbox_vault::rotate_mailbox_for_round(database, &self.key, mailbox, round, clock)
     }
 
     /// The account of the device `device_id` over the seed the profile keeps,

@@ -198,6 +198,13 @@ impl Peer {
         profile
     }
 
+    /// Stores the records that `peer` published when this peer holds none of its account: a send
+    /// of the product stores the contact before it seals.
+    fn holds_the_contact(&self, peer: &Self) {
+        self.profile
+            .hold_contact_for_a_test(&peer.id(), &peer.identity_doc, &peer.device_list);
+    }
+
     /// `self` seals `text` for the device of `to` in class `class`; `to_them` is
     /// what a node publishes about `to`.
     async fn writes(
@@ -207,6 +214,7 @@ impl Peer {
         text: &[u8],
         class: SdkSizeClass,
     ) -> Vec<u8> {
+        self.holds_the_contact(to);
         let handle = self.profile.device_account().unwrap();
         self.profile
             .seal_for_device(

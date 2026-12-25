@@ -19,7 +19,7 @@ use crate::{
     closing::Closing,
     error::TransportError,
     mailbox_vault::tests::handed_out_round,
-    messenger::{Messenger, RotationGrantDelivery, RotationRunReport},
+    messenger::{Messenger, RotationRunReport},
     port::{DirectoryConnector, NodeConnector},
     test_support::mesh::Mesh,
 };
@@ -93,9 +93,8 @@ async fn run_closed_at(dial: Dial) -> (Option<RotationRunReport>, usize) {
     );
     let (mut reply, _answer) = Reply::<RotationRunReport>::channel();
     let (network, roles) = (network(b"public"), roles());
-    let queue = RotationGrantDelivery::new(&messenger, &roles);
 
-    let run = Box::pin(messenger.run_due_rotations(&network, &roles, &queue));
+    let run = Box::pin(messenger.run_due_rotations(&network, &roles));
     let ended = interrupts
         .drive(Care::Interruptible, &mut reply, run)
         .await

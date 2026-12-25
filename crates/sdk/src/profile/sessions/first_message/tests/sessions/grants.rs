@@ -110,6 +110,7 @@ pub(super) fn may_grant(owner: &Party, peer: &Party) {
 /// `from` seals a grant-only message of its mailbox in `public` for `to`'s
 /// device, through `to.served`.
 pub(super) async fn grant_only(from: &Party, to: &mut Party) -> Result<Vec<u8>, SdkError> {
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     grant_only_through(from, &mut to.served, &peer, device_id).await
 }

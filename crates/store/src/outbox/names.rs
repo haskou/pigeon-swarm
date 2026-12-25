@@ -21,6 +21,7 @@ use pigeon_core::history::row_id::RowId;
 use pigeon_core::outbox::MessageId;
 use pigeon_core::outbox::state::{CopyKind, Round};
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
 use pigeon_crypto::hex;
 use pigeon_crypto::session::record::{
     SessionRecordAddress, SessionRecordKeyPrefix, StoredAddressKey,
@@ -257,6 +258,14 @@ impl NameRange {
 pub(super) fn account_part<'name>(name: &'name str, prefix: &str) -> Option<&'name str> {
     let address = name.strip_prefix(prefix)?;
     StoredAddressKey::parse(address).map(|key| key.account_part())
+}
+
+/// The device key hash of the address inside a name of the family `prefix`, when the name has the
+/// canonical start. What follows the key is not read, so the answer is there for exactly the names
+/// that the range of a key reaches, a damaged one included.
+pub(super) fn key_hash(name: &str, prefix: &str) -> Option<[u8; DEVICE_ADDRESS_HASH_LEN]> {
+    let key = StoredAddressKey::parse(name.strip_prefix(prefix)?)?;
+    unhex(key.key_hash_part())?.try_into().ok()
 }
 
 /// The account part of the address inside a queued name.

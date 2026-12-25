@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Where the sibling step sits in the run (spec section 4.5.7, "The account's
-//! own remaining devices", Q13; row W9 of section 3.2.1): after version + 1 was
-//! accepted and after the grant-only messages of the correspondents had their
-//! turn, once per round, and the round completes right after it, whatever it
-//! reached. What
-//! the step does for one sibling is out of scope here; these tests read only the
-//! order of what the nodes and the queue saw, and mark the step by its first
-//! request that names the own account (an own-list fetch or an intro send).
+//! The other devices of the account after a round (spec section 4.5.7, "The account's
+//! own remaining devices", Q13; row W9 of section 3.2.1): they are told after version + 1 was
+//! accepted, each once, whatever became of the messages for the contacts, and one that no node
+//! took the message for is asked for again at the next wait. The tests read the order of what the
+//! nodes saw, and know a request for the other devices by the own account it names.
+
+use std::time::Duration;
 
 use super::{
     AFTER_EVERY_DEADLINE, SEED_B,
-    mesh::{Ask, Event},
+    mesh::{Ask, MeshEvent as Event},
     outcomes,
-    queue::Queue,
-    scene::{Scene, two_node_roles},
+    pacing::run_on,
+    scene::Scene,
 };
 use pigeon_core::payload::OwnGrantBatch;
 
-use crate::messenger::{PendingStep, RoundOutcome, RoundReport};
+use crate::{
+    error::IntroSendError,
+    messenger::{PendingStep, RoundOutcome},
+};
 
 /// A scene with a correspondent, a revoked sibling, an active sibling whose
 /// bundle no node serves, and a round that is due.
@@ -29,17 +31,17 @@ fn due_scene() -> Scene {
     scene
 }
 
-/// Whether `event` is a request of the sibling step: it names the own account.
+/// Whether `event` is a request for the other devices: it names the own account.
 fn is_sibling_request(scene: &Scene, event: &Event) -> bool {
     let own = *scene.account.account_id().unwrap().as_bytes();
     match event {
         Event::Asked(Ask::Doc(account) | Ask::List(account) | Ask::Bundle(account, _))
         | Event::IntroSent(account, _) => *account == own,
-        Event::Registered(_) | Event::Queued => false,
+        Event::Registered(_) => false,
     }
 }
 
-/// The index of the first request of the sibling step in the log.
+/// The index of the first request for the other devices in the log.
 fn first_sibling_request(scene: &Scene) -> Option<usize> {
     scene
         .mesh
@@ -49,10 +51,10 @@ fn first_sibling_request(scene: &Scene) -> Option<usize> {
 }
 
 #[tokio::test]
-async fn the_sibling_step_starts_after_version_plus_one_was_accepted() {
+async fn the_other_devices_are_told_after_version_plus_one_was_accepted() {
     let scene = due_scene();
 
-    scene.run().await.report.unwrap();
+    scene.run().await.unwrap();
 
     let events = scene.mesh.events();
     let registered = events
@@ -60,26 +62,12 @@ async fn the_sibling_step_starts_after_version_plus_one_was_accepted() {
         .position(|event| *event == Event::Registered(2));
     let sibling = first_sibling_request(&scene);
     assert!(registered.is_some(), "version 2 was accepted: {events:?}");
-    assert!(sibling.is_some(), "the sibling step ran: {events:?}");
-    assert!(sibling > registered, "the step came first: {events:?}");
+    assert!(sibling.is_some(), "they were asked for: {events:?}");
+    assert!(sibling > registered, "they came first: {events:?}");
 }
 
 #[tokio::test]
-async fn the_sibling_step_starts_after_the_grant_only_messages_of_the_correspondents_are_queued() {
-    let scene = due_scene();
-
-    scene.run().await.report.unwrap();
-
-    let events = scene.mesh.events();
-    let queued = events.iter().position(|event| *event == Event::Queued);
-    let sibling = first_sibling_request(&scene);
-    assert!(queued.is_some(), "the messages were queued: {events:?}");
-    assert!(sibling.is_some(), "the sibling step ran: {events:?}");
-    assert!(sibling > queued, "the step came first: {events:?}");
-}
-
-#[tokio::test]
-async fn the_sibling_step_does_not_start_while_the_registration_is_not_accepted() {
+async fn the_other_devices_are_not_told_while_the_registration_is_not_accepted() {
     let scene = due_scene();
     scene.mesh.take_class_u_down();
 
@@ -93,39 +81,37 @@ async fn the_sibling_step_does_not_start_while_the_registration_is_not_accepted(
 }
 
 #[tokio::test]
-async fn the_sibling_step_does_not_start_while_the_correspondent_messages_are_not_queued() {
-    let scene = due_scene();
-    let queue = Queue::refusing().logging_into(scene.mesh.clone());
+async fn a_contact_that_a_node_refuses_does_not_hold_the_other_devices() {
+    let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);
+    scene.revoke_a_sibling();
+    let sibling = scene.list_a_reachable_sibling();
+    scene.advance(AFTER_EVERY_DEADLINE);
+    let contact = scene.correspondents[0].bytes();
+    scene.mesh.hide(contact);
 
-    let report = scene.run_with(&two_node_roles(), &queue).await.unwrap();
+    scene.run().await.unwrap();
 
-    assert_eq!(
-        report
-            .rounds()
-            .iter()
-            .map(RoundReport::outcome)
-            .collect::<Vec<_>>(),
-        vec![RoundOutcome::Pending(PendingStep::GrantMessages)]
-    );
-    assert_eq!(first_sibling_request(&scene), None);
+    let own = *scene.account.account_id().unwrap().as_bytes();
+    assert_eq!(scene.told(), vec![(own, sibling.id)]);
+    assert_eq!(scene.armed(), vec![contact]);
 }
 
 #[tokio::test]
 async fn the_round_completes_while_the_sibling_cannot_be_reached() {
-    // The node serves the own list but no bundle of the sibling: the step
-    // reaches no sibling.
+    // The node serves the own list but no bundle of the sibling: no message can be sealed.
     let scene = due_scene();
 
     let run = scene.run().await;
 
-    assert!(first_sibling_request(&scene).is_some(), "the step ran");
+    assert!(first_sibling_request(&scene).is_some(), "it was asked for");
     assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
     assert_eq!(scene.due_rounds(), Vec::new(), "the round is gone");
-    assert_eq!(run.queue.batches(), 1);
+    let own = *scene.account.account_id().unwrap().as_bytes();
+    assert_eq!(scene.armed(), vec![own], "it is still to be told");
 }
 
 #[tokio::test]
-async fn the_sibling_step_sends_one_intro_blob_per_sibling_per_round() {
+async fn each_other_device_gets_one_message_for_a_round() {
     let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);
     scene.revoke_a_sibling();
     let sibling = scene.list_a_reachable_sibling();
@@ -148,6 +134,37 @@ async fn the_sibling_step_sends_one_intro_blob_per_sibling_per_round() {
     assert_eq!(outcomes(&again), Vec::new(), "nothing is due any more");
     assert_eq!(intros(&scene), 1, "the completed round sends no more");
 }
+
+#[tokio::test]
+async fn a_sibling_refused_once_gets_the_grant_at_the_next_wait() {
+    let mut scene = Scene::new(b"public", &[]);
+    scene.revoke_a_sibling();
+    let sibling = scene.list_a_reachable_sibling();
+    scene.advance(AFTER_EVERY_DEADLINE);
+    let own = *scene.account.account_id().unwrap().as_bytes();
+    let no_ticket = Err::<(), _>(IntroSendError::TicketRefused);
+    scene.mesh.answer_intros([no_ticket]);
+    let messenger = scene.messenger();
+
+    let first = run_on(&scene, &messenger).await;
+
+    assert_eq!(outcomes(&first), vec![RoundOutcome::Completed]);
+    assert_eq!((scene.told(), scene.armed()), (Vec::new(), vec![own]));
+    scene.advance(Duration::from_secs(59));
+    run_on(&scene, &messenger).await.unwrap();
+    assert_eq!(
+        scene.mesh.intro_attempts(),
+        1,
+        "not before the wait is over"
+    );
+
+    scene.advance(Duration::from_secs(1));
+    run_on(&scene, &messenger).await.unwrap();
+
+    assert_eq!(scene.told(), vec![(own, sibling.id)]);
+    assert_eq!(scene.armed(), Vec::<[u8; 32]>::new());
+}
+
 #[tokio::test]
 async fn a_reachable_sibling_opens_its_intro_blob_and_reads_the_grant_of_the_new_version() {
     let mut scene = Scene::new(b"public", &[(SEED_B, 1)]);

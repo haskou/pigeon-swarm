@@ -373,11 +373,15 @@ pub(super) fn grant_address(account: &AccountId, key: &DeviceAuthPublicKey) -> S
 
 /// `owner` holds a grant of the device with `key` of `account` in `public`.
 pub(super) fn plant_grant(owner: &Party, account: &AccountId, key: &DeviceAuthPublicKey) {
-    owner
-        .profile
+    plant_grant_in(&owner.profile, account, key);
+}
+
+/// [`plant_grant`] for a profile that is of no [`Party`].
+pub(super) fn plant_grant_in(profile: &Profile, account: &AccountId, key: &DeviceAuthPublicKey) {
+    profile
         .vault
         .store_received_grant(
-            &owner.profile.database,
+            &profile.database,
             &grant_address(account, key),
             &received_grant(b"public"),
         )
@@ -387,13 +391,18 @@ pub(super) fn plant_grant(owner: &Party, account: &AccountId, key: &DeviceAuthPu
 /// Whether `owner` holds a grant of the device with `key` of `account` in
 /// `public`.
 pub(super) fn holds_grant(owner: &Party, account: &AccountId, key: &DeviceAuthPublicKey) -> bool {
-    received_grants::held_version(
-        &owner.profile.database,
-        &grant_address(account, key),
-        &public(),
-    )
-    .unwrap()
-    .is_some()
+    holds_grant_in(&owner.profile, account, key)
+}
+
+/// [`holds_grant`] for a profile that is of no [`Party`].
+pub(super) fn holds_grant_in(
+    profile: &Profile,
+    account: &AccountId,
+    key: &DeviceAuthPublicKey,
+) -> bool {
+    received_grants::held_version(&profile.database, &grant_address(account, key), &public())
+        .unwrap()
+        .is_some()
 }
 
 /// The row `owner` holds for the device of `sibling`, planted back under its

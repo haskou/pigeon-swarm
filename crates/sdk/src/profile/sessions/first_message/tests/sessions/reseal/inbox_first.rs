@@ -30,6 +30,7 @@ pub(super) async fn acknowledgement(
         .inbox(clock())
         .read_handing(&bob.account, &intro.blob, BlobSource::IntroQueue)
         .unwrap();
+    bob.holds_the_contact(run.alice);
     let public = public();
     bob.profile
         .seal_content_for_device(

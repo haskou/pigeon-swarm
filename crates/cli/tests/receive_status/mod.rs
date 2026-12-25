@@ -78,11 +78,11 @@ fn a_new_key_the_node_refused_is_named_as_refused() {
 }
 
 #[test]
-fn messages_that_are_not_all_delivered_are_named_and_no_contact_is() {
+fn contacts_not_told_yet_are_named_as_a_number_of_attempts_and_no_contact_is() {
     assert_eq!(
         line_of(RotationRetryCause::GrantMessages),
         vec![format!(
-            "mailbox rotation pending in network {PUBLIC_HEX}: the messages to your contacts are not all delivered, failed attempts: 1; trying again"
+            "contacts not told yet of the mailbox in network {PUBLIC_HEX}, failed attempts: 1; trying again"
         )]
     );
 }

@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one grant-only message that tells an account of the grant of the own mailbox (ADR 0021
 //! sections 2.5.3 and 2.15), for each account with a fan-out record: the carried correspondents of
-//! a linked device, and every accepted correspondent and the other devices of the account after a
-//! rotation that a `DENIED` forced or a new address of the node.
+//! a linked device, and the correspondents and the other devices of the account that a change of
+//! the grant wrote down. It is the only way anybody is told, whatever changed the grant.
 //!
 //! A run is for one network, on class N connections only, and records each device it served, so a
-//! restart repeats nothing. A device whose grant is not held gets nothing: it learns the new grant
-//! with the next message to it, or with the answer to its own next intro message. Every other
-//! active device gets one message in its intro queue, and never a `Put` (section 2.16.1).
+//! restart repeats nothing. Who is told was decided with the change and is not asked again. Each
+//! active device, by the list a node served in this run, gets one message in its intro queue, and
+//! never a `Put` (section 2.16.1).
 //!
 //! A run ends at the first node that does not answer, because the open of the inbox waits for it;
-//! the next tick goes on from there. What is left at the end is tried again after a wait. No log
-//! line or error carries an account, device, grant or blob.
+//! the next tick goes on from there. What is left at the end is tried again after a wait
+//! ([`FanOutProgress`]). No log line or error carries an account, device, grant or blob.
 
 use std::sync::Arc;
 
 use pigeon_crypto::{account::AccountId, device::DeviceId};
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::grant_fanout::{DoneEntry, FanoutRecord};
+use pigeon_store::grant_fanout::{DoneEntry, FanoutRecord, Pending};
 
 use super::super::{
     Messenger,
-    pacing::{FanOutProgress, Told},
+    pacing::{FanOutEnd, FanOutProgress, NodeAnswers, Told},
 };
 use super::{Delivery, resolve_claimed_account};
 use crate::{
@@ -32,6 +32,7 @@ use crate::{
     mailbox_vault::{MailboxVault as _, OwnMailboxGrant as _, load_for},
     node_roles::NodeRoles,
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
+    profile::SiblingAnswer,
 };
 
 /// What one run of the fan-out did, in counts only: it names no account, device
@@ -71,13 +72,25 @@ impl FanoutReport {
 enum Step {
     /// Nothing is left to send to the account.
     Done,
-    /// The account stays pending; the run goes on.
+    /// The account keeps its record, if it still has one; the run goes on.
     Pending,
-    /// The contact was deleted while a node was asked: nothing is left of the account.
-    Gone,
+    /// The account keeps its record, and no node was asked because none of its nodes may be asked
+    /// before the wait is over.
+    NoTurn,
     /// A node did not answer: the run ends, and the next one goes on with this account.
     Silent,
     /// The own grant changed while the run waited for a node: the records it read are out of date.
+    GrantChanged,
+}
+
+/// How a run ended that met no error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// Every account that was due had its turn, or could have none.
+    Pass,
+    /// A node did not answer.
+    Silent,
+    /// Another grant is to be told now.
     GrantChanged,
 }
 
@@ -94,24 +107,31 @@ struct Run<'a> {
     roles: &'a NodeRoles,
     grant: Told,
     progress: &'a mut FanOutProgress,
+    /// What the nodes did with the messages for the account whose turn it is.
+    answers: NodeAnswers,
     sent: usize,
+    completed: usize,
 }
 
 impl Run<'_> {
-    /// The nodes of `addresses` that may still answer.
-    fn answering(&self, addresses: &[String]) -> Vec<String> {
-        let mut addresses = addresses.to_vec();
-        addresses.retain(|address| !self.progress.silent.contains(address));
-        addresses
-    }
-
     /// Whether `error` means that the node at `address` gave no answer, which is then remembered.
     fn note_silence(&mut self, address: &str, error: &SdkError) -> bool {
         let silent = matches!(error, SdkError::Transport(error) if is_silence(error));
         if silent {
-            self.progress.silent.insert(address.to_owned());
+            self.progress.note_silence(address);
         }
         silent
+    }
+
+    /// The node at `address` stored a message for the account.
+    fn note_taken(&mut self, address: &str) {
+        self.sent += 1;
+        self.answers.took.insert(address.to_owned());
+    }
+
+    /// The node at `address` refused a message for the account.
+    fn note_refused(&mut self, address: &str) {
+        self.answers.refused.insert(address.to_owned());
     }
 }
 
@@ -127,7 +147,10 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// mailbox is open and ignores its outcome, and
     /// [`Messenger::run_due_rotations`] goes on with it: at once after such a
     /// node, and after 60 s, the wait doubling up to 16 min, with what is left
-    /// of a run that asked everybody. A program may call it too.
+    /// of a run that asked everybody. Neither makes it during that wait. A
+    /// program may call it at any time: a node that did not answer, or that
+    /// refused three accounts one after another, is then still not asked before
+    /// the wait is over.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device (no node is asked);
@@ -140,93 +163,117 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ) -> Result<FanoutReport, SdkError> {
         let network = network.as_proto();
         let _ = self.profile.refuse_when_removed()?;
-        let Some(mut progress) = self.rotation.start_fan_out() else {
-            let pending = self.profile.pending_fanouts()?;
-            return Ok(FanoutReport {
-                pending: pending.records.len() + pending.malformed,
-                ..FanoutReport::default()
-            });
-        };
-        let progress = progress.entry(network.clone()).or_default();
-        let clock = self.clock.as_ref();
-        if progress.stopped.is_none() && !self.rotation.fan_out_waits(network, clock) {
-            progress.silent.clear();
+        let mut report = FanoutReport::default();
+        // With no grant to tell of nothing is tried, so nothing failed and no wait starts.
+        if let Some(grant) = self.grant_now(network)?
+            && let Some(mut progress) = self.rotation.start_fan_out()
+        {
+            let clock = self.clock.as_ref();
+            let progress = progress.entry(network.clone()).or_default();
+            progress.begin(&grant, self.rotation.fan_out_waits(network, &grant, clock));
+            let mut run = Run {
+                network,
+                roles,
+                grant,
+                progress,
+                answers: NodeAnswers::default(),
+                sent: 0,
+                completed: 0,
+            };
+            let ended = self.tell_accounts(&mut run).await;
+            self.end_run(&mut run, &ended);
+            ended?;
+            (report.sent, report.completed) = (run.sent, run.completed);
         }
-        let ended = self.run_fan_out(network, roles, progress).await;
-        // Accounts that were not reached yet wait for the next tick only.
-        if progress.stopped.is_none() {
-            let left = !matches!(&ended, Ok(report) if report.pending == 0);
-            self.rotation.fan_out_ended(network, left, clock);
-        }
-        ended
+        let pending = self.profile.pending_fanouts()?;
+        report.pending = pending.records.len() + pending.malformed;
+        Ok(report)
     }
 
-    /// [`Messenger::fan_out_grants`] before its end is recorded.
-    async fn run_fan_out(
+    /// [`Messenger::fan_out_grants`], unless the network waits for its next attempt: the call of
+    /// the open and of the tick. Errors: as there.
+    pub(in crate::messenger) async fn fan_out_when_due(
         &self,
-        network: &NetworkId,
+        network: &SdkNetworkId,
         roles: &NodeRoles,
-        progress: &mut FanOutProgress,
-    ) -> Result<FanoutReport, SdkError> {
-        let stopped = progress.stopped.take();
-        let pending = self.profile.pending_fanouts()?;
-        let total = pending.records.len();
-        let mut report = FanoutReport {
-            pending: pending.malformed + total,
-            ..FanoutReport::default()
+    ) -> Result<(), SdkError> {
+        let grant = self.grant_now(network.as_proto())?;
+        let waits = |grant: &Told| {
+            self.rotation
+                .fan_out_waits(network.as_proto(), grant, self.clock.as_ref())
         };
-        if total == 0 {
-            return Ok(report);
+        if grant.as_ref().is_some_and(waits) {
+            return Ok(());
         }
-        let Some(grant) = self.grant_now(network)? else {
-            return Ok(report);
-        };
-        let mut run = Run {
-            network,
-            roles,
-            grant,
-            progress,
-            sent: 0,
-        };
-        // Another grant is one that the accounts before it do not have either.
-        let start = stopped.filter(|(told, _)| *told == run.grant);
+        self.fan_out_grants(network, roles).await.map(|_report| ())
+    }
+
+    /// Gives each account with a record that is due its turn.
+    async fn tell_accounts(&self, run: &mut Run<'_>) -> Result<End, SdkError> {
         let own = self.account.account_id_crypto()?;
         let mut point = self.closing.rows();
-        for listed in pending.records {
-            let account = *listed.account();
-            if start.as_ref().is_some_and(|(_, start)| account < *start) {
-                continue;
-            }
+        for account in run
+            .progress
+            .due(accounts_of(&self.profile.pending_fanouts()?))
+        {
             // A close ends the run between two accounts: the records left wait for the next open.
             if point.stops().await {
                 break;
             }
+            let goes_on = run.progress.take_turn(account);
             // A contact deleted while a node was asked about another one has no record now.
             let Some(record) = self.profile.pending_fanout(&account)? else {
-                report.pending -= 1;
                 continue;
             };
-            let step = if record.account() == own.as_bytes() {
-                self.tell_siblings(record, &mut run).await?
+            let step = if account == *own.as_bytes() {
+                self.tell_siblings(record, run).await?
             } else {
-                self.fan_out_to(record, &mut run).await?
+                self.fan_out_to(record, run).await?
             };
+            let answers = std::mem::take(&mut run.answers);
+            run.progress.note_answers(account, &answers);
             match step {
-                Step::Done => {
-                    report.completed += 1;
-                    report.pending -= 1;
-                }
+                Step::Done => run.completed += 1,
                 Step::Pending => {}
-                Step::Gone => report.pending -= 1,
-                Step::Silent => {
-                    run.progress.stopped = Some((run.grant.clone(), account));
-                    break;
+                Step::NoTurn => {
+                    if !goes_on {
+                        run.progress.give_turn_back(&account);
+                    }
                 }
-                Step::GrantChanged => break,
+                Step::Silent => {
+                    run.progress.stop_at(account);
+                    return Ok(End::Silent);
+                }
+                Step::GrantChanged => return Ok(End::GrantChanged),
             }
         }
-        report.sent = run.sent;
-        Ok(report)
+        Ok(End::Pass)
+    }
+
+    /// Records how `run` ended, for its wait and for the status. A run whose grant changed leaves
+    /// nothing, for the next one tells of another grant, and neither does a removed device.
+    fn end_run(&self, run: &mut Run<'_>, ended: &Result<End, SdkError>) {
+        if matches!(
+            ended,
+            Ok(End::GrantChanged) | Err(SdkError::OwnDeviceRemoved)
+        ) {
+            return;
+        }
+        let stopped = matches!(ended, Ok(End::Silent));
+        let pending = self.profile.pending_fanouts();
+        let failed = ended.is_err() || pending.is_err();
+        let accounts = pending.as_ref().map(accounts_of).unwrap_or_default();
+        let malformed = pending.map_or(0, |pending| pending.malformed);
+        let end = FanOutEnd {
+            stopped,
+            left: failed || !accounts.is_empty() || malformed > 0,
+            no_turn_yet: failed || !run.progress.all_had_a_turn(&accounts),
+        };
+        if !stopped {
+            run.progress.end_pass(accounts);
+        }
+        self.rotation
+            .fan_out_ended(run.network, &run.grant, end, self.clock.as_ref());
     }
 
     /// What a grant of the own mailbox in `network` says now, or `None` when none can go out.
@@ -245,8 +292,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         Ok(self.grant_now(run.network)?.as_ref() != Some(&run.grant))
     }
 
-    /// The other devices of this account: the sibling step of a rotation round, for each one that
-    /// is not recorded done, at the class N node of the roles.
+    /// The other devices of this account: each one that is not recorded done gets the grant at the
+    /// class N node of the roles.
     async fn tell_siblings(
         &self,
         mut record: FanoutRecord,
@@ -255,9 +302,11 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         let (network, roles) = (run.network, run.roles);
         let named = roles.named();
         let known = &run.progress.siblings;
-        let told = !known.is_empty() && known.iter().all(|key| record.is_done(key, network));
-        if told || run.progress.silent.contains(named) {
+        if !known.is_empty() && known.iter().all(|key| record.is_done(key, network)) {
             return Ok(Step::Pending);
+        }
+        if run.progress.answering(&[named.to_owned()]).is_empty() {
+            return Ok(Step::NoTurn);
         }
         let Some(mailbox) = load_for(self.profile, network)? else {
             return Ok(Step::Pending);
@@ -290,18 +339,23 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 continue;
             }
             let answer = self.profile.send_to_sibling(&mut step, sibling).await?;
-            run.sent += usize::from(answer.is_stored());
+            match answer {
+                SiblingAnswer::Stored => run.note_taken(named),
+                SiblingAnswer::Refused => run.note_refused(named),
+                SiblingAnswer::Silent => run.progress.note_silence(named),
+                SiblingAnswer::NotSealed => {}
+            }
             if self.grant_changed(run)? {
                 return Ok(Step::GrantChanged);
             }
-            if answer.is_silent() {
-                run.progress.silent.insert(named.to_owned());
-                return Ok(Step::Silent);
-            }
-            if answer.is_stored() {
-                record = self
-                    .profile
-                    .mark_sibling_told(&record, *key, network, &keys)?;
+            match answer {
+                SiblingAnswer::Stored => {
+                    record = self
+                        .profile
+                        .mark_sibling_told(&record, *key, network, &keys)?;
+                }
+                SiblingAnswer::Silent => return Ok(Step::Silent),
+                SiblingAnswer::Refused | SiblingAnswer::NotSealed => {}
             }
         }
         if !self.profile.siblings_are_told(&record, &keys)? {
@@ -329,9 +383,15 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             },
             Err(_unreadable) => return Ok(Step::Pending),
         };
+        if !nodes.is_empty() && run.progress.answering(&nodes).is_empty() {
+            return Ok(Step::NoTurn);
+        }
+        // Read before the contact is stored: storing it can delete that grant.
+        let only_stored = held.is_none() && !self.profile.holds_a_grant_of(record.account())?;
         let seen = self
             .contact_at(&nodes, *record.account(), held.as_ref(), run)
             .await;
+        // Before the record is deleted as well: a change writes the same bytes again.
         if self.grant_changed(run)? {
             return Ok(Step::GrantChanged);
         }
@@ -339,12 +399,11 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             Ok(contact) => contact,
             Err(step) => return Ok(step),
         };
+        if only_stored {
+            self.profile.finish_fanout(&record)?;
+            return Ok(Step::Done);
+        }
         for device in contact.active_holders() {
-            // A device whose grant is not held gets nothing: it learns the grant with the next
-            // message to it, or with the answer to its own next intro message.
-            if !matches!(self.profile.held_grant(&device, run.network), Ok(Some(_))) {
-                continue;
-            }
             let hash = device.key().device_address_hash();
             if record.is_done(&hash, run.network) {
                 continue;
@@ -365,7 +424,15 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                 Answer::Silent => return Ok(Step::Silent),
             }
         }
-        self.settle(&record, &contact)
+        if self
+            .profile
+            .fanout_outstanding(&record, &contact)?
+            .is_empty()
+        {
+            self.profile.finish_fanout(&record)?;
+            return Ok(Step::Done);
+        }
+        Ok(Step::Pending)
     }
 
     /// The message for one device, at the first node of `nodes` that takes it: one node at a time,
@@ -377,13 +444,13 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         device_id: DeviceId,
         run: &mut Run<'_>,
     ) -> Result<Answer, SdkError> {
-        for address in run.answering(nodes) {
+        for address in run.progress.answering(nodes) {
             let sent = self
                 .deliver_grant_by_intro(&[&address], account, device_id, run.network)
                 .await;
             match sent {
                 Ok(Delivery::Intro) => {
-                    run.sent += 1;
+                    run.note_taken(&address);
                     return Ok(Answer::Taken);
                 }
                 Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
@@ -391,25 +458,22 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
                     if run.note_silence(&address, &error) {
                         return Ok(Answer::Silent);
                     }
+                    // Any other error is of this device or of what the contact published.
+                    if matches!(error, SdkError::Transport(_)) {
+                        run.note_refused(&address);
+                    }
                 }
-                Ok(Delivery::Put | Delivery::Queued | Delivery::Unreachable(_)) => {}
+                Ok(Delivery::Unreachable(_)) => run.note_refused(&address),
+                Ok(Delivery::Put | Delivery::Queued) => {}
             }
         }
         Ok(Answer::Refused)
     }
 
-    /// Deletes `record` when it has nothing left to send to `contact`.
-    fn settle(&self, record: &FanoutRecord, contact: &StoredContact) -> Result<Step, SdkError> {
-        if self.profile.fanout_outstanding(record, contact)?.is_empty() {
-            self.profile.finish_fanout(record)?;
-            return Ok(Step::Done);
-        }
-        Ok(Step::Pending)
-    }
-
     /// Where to tell the held contact `held`, decided from the profile alone, so that no node is
-    /// asked about a contact with nothing to tell, one that no grant may go to now or one whose
-    /// queued copies go first.
+    /// asked about a contact with nothing to tell in this network, one that no grant may go to now
+    /// or one whose queued copies go first. With nothing left to tell by the held list, a node is
+    /// asked for the list once more before the record ends: the held one may be out of date.
     fn nodes_of_held(
         &self,
         held: &AccountId,
@@ -419,9 +483,13 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         let Some(contact) = self.profile.contact_crypto(held)? else {
             return Ok(Asked::Nobody(Step::Pending));
         };
+        if self.profile.fanout_networks(&contact)?.is_empty() {
+            self.profile.finish_fanout(record)?;
+            return Ok(Asked::Nobody(Step::Done));
+        }
         let outstanding = self.profile.fanout_outstanding(record, &contact)?;
-        if !outstanding.contains(run.network) {
-            return Ok(Asked::Nobody(self.settle(record, &contact)?));
+        if !outstanding.is_empty() && !outstanding.contains(run.network) {
+            return Ok(Asked::Nobody(Step::Pending));
         }
         let refused = self
             .profile
@@ -437,8 +505,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     }
 
     /// The contact of `account` with its list as the first node of `nodes` that answers serves it:
-    /// learned for the contact `held`, as in a round, so that a contact deleted meanwhile stays
-    /// deleted; the first sight of a carried account that is no contact yet.
+    /// learned for the contact `held`, so that a contact deleted meanwhile stays deleted; the first
+    /// sight of a carried account that is no contact yet. A node that does not serve the list, or
+    /// serves one the contact rules refuse, is passed over: nobody is told by the held list.
     ///
     /// # Errors
     /// The end of the step of the account, when there is no contact to tell.
@@ -449,12 +518,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         held: Option<&AccountId>,
         run: &mut Run<'_>,
     ) -> Result<StoredContact, Step> {
-        for address in run.answering(nodes) {
+        for address in run.progress.answering(nodes) {
             let seen = match self.connector.connect_directory(&address).await {
                 Ok(node) => {
                     let mut directory = DirectoryClient::new(node);
                     match held {
-                        Some(held) => self.profile.learn_contact_list(&mut directory, held).await,
+                        Some(held) => self.profile.fetch_contact_list(&mut directory, held).await,
                         None => self.first_sight(&mut directory, account).await.map(Some),
                     }
                 }
@@ -462,7 +531,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             };
             match seen {
                 Ok(Some(contact)) => return Ok(contact),
-                Ok(None) => return Err(Step::Gone),
+                Ok(None) => return Err(Step::Pending),
                 Err(error) if run.note_silence(&address, &error) => return Err(Step::Silent),
                 Err(_) => {}
             }
@@ -493,6 +562,12 @@ enum Asked {
     At(Vec<String>),
     /// No node: the step of the account ended as this.
     Nobody(Step),
+}
+
+/// The accounts of the records of `pending`, in stored order.
+fn accounts_of(pending: &Pending) -> Vec<[u8; 32]> {
+    let accounts = pending.records.iter();
+    accounts.map(|record| *record.account()).collect()
 }
 
 #[cfg(test)]

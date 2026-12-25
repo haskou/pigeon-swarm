@@ -1982,8 +1982,10 @@ key (section 7.2).
 
 A revocation by one device is followed by a **rotation** of the own mailbox: the revoked device
 may still hold the write key, so every remaining device registers its mailbox again with a new
-write key, at a time drawn at random some hours later, and sends the new grant, through the intro
-queue, to every active device of each accepted correspondent and to its own other devices.
+write key, at a time drawn at random some hours later. Removing a device is finished when your node
+took the new key. Contacts are told one by one; until then their messages take a slower way. The new
+grant goes, through the intro queue, to every active device of each accepted correspondent that ADR
+0021 section 2.15 names and to the own other devices.
 `receive` and the desktop client run the rotation that is due and retry it on a doubling schedule
 when it does not complete; `receive` writes each change of its state on standard error.
 A contact that has not yet seen the new list still accepts the messages of the revoked device.
@@ -1995,9 +1997,10 @@ of the seed shows up before the next unlock. `receive` drives this schedule for 
 the command line do not.
 
 Source: `pigeon-sdk` `revocation`, `identity::revoke`, `profile::devices::own_exit`,
-`own_recheck`, `messenger::rotation_run`, `profile::sibling_grant_send`; `pigeon-cli`
+`own_recheck`, `messenger::rotation_run`, `Messenger::fan_out_grants`,
+`profile::sibling_grant_send`; `pigeon-cli`
 `commands::revoke_device`, `commands::recheck`;
-[ADR 0021](../adr/0021-mailbox-write-permission.md) section 2.6.1;
+[ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.6.1 and 2.15;
 [ADR 0027](../adr/0027-own-device-list-change-notice.md) section 2.2.
 
 ## 8. What is not built yet

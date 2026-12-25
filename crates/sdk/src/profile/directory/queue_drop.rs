@@ -6,13 +6,13 @@
 //! same transaction (ADR 0028 section 2.5.8).
 
 use pigeon_core::outbox::{settings::OutboxSettings, state::DropReason};
-use pigeon_crypto::{account::AccountId, clock::Clock, session::record::SessionRecordKeyPrefix};
+use pigeon_crypto::{account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey};
 use pigeon_store::{
     contact_removal,
     database::Transaction,
     error::StoreError,
     message_requests::{self, DeleteAllError, DeletedRequests},
-    outbox,
+    outbox, revoked_keys,
 };
 
 use crate::profile::{Profile, read_setting, wall_clock::seconds_or_zero};
@@ -69,22 +69,17 @@ impl QueueDrop {
         message_requests::delete_all_in(transaction, &self.settings, self.now, stops)
     }
 
-    /// Drops every queued copy of each of `keys` of `account`, under any
-    /// device id, as `Revoked`, in the transaction that deletes their session
-    /// rows (ADR 0011 section 2.6 point 6.5). A full outbox never blocks it.
+    /// Deletes every session, received grant and unfinished copy of each of
+    /// `keys` of `account`, under any device id, in the caller's transaction;
+    /// the copies end as `Revoked` at the time of this drop (ADR 0011 section
+    /// 2.6 point 6.5). A full outbox never blocks it.
     pub(in crate::profile) fn revoked(
         &self,
         transaction: &Transaction<'_>,
-        prefix: &SessionRecordKeyPrefix,
+        account: &AccountId,
+        keys: &[DeviceAuthPublicKey],
     ) -> Result<(), StoreError> {
-        outbox::drop_key_in(
-            transaction,
-            &self.settings,
-            prefix,
-            DropReason::Revoked,
-            self.now,
-        )
-        .map(drop)
+        revoked_keys::delete_rows_in(transaction, &self.settings, account, keys, self.now)
     }
 
     /// Drops every queued copy of every device of `account` for `reason`, in the caller's

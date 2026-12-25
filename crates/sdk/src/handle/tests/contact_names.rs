@@ -12,14 +12,15 @@ use tokio::sync::broadcast::error::TryRecvError;
 
 use super::{
     contact_list::{add, added, added_as, home_with, of, running, serve},
-    fixture::{Home, card_of, within},
+    fixture::{Home, card_of, network, split_roles, within},
     message_requests::requested,
     net::Script,
 };
 use crate::{
+    Profile,
     handle::{
-        ContactListPageSize, ContactNameChange, ContactNameChanges, Handle, HandleError,
-        LocalContactName, MessageRequestPageSize,
+        ContactListPageSize, ContactNameChange, ContactNameChanges, ContactRow, Handle,
+        HandleError, LocalContactName, MessageRequestPageSize, OutgoingText,
     },
     linking_code::CheckCode,
     profile::username::AccountHandle,
@@ -265,6 +266,112 @@ fn a_changed_contact_record_is_told_and_an_equal_one_and_a_strangers_first_are_n
         assert_eq!(after_a_newer_list, Ok(of(&bob)));
         assert_eq!(told.try_recv(), Err(TryRecvError::Empty));
     });
+}
+
+/// The account of Bob as the linking carries it over: accepted, with no contact record.
+fn carried(profile: &Profile) -> Peer {
+    let bob = Peer::new(mothers::provisioning_b());
+    profile.add_correspondent(&of(&bob)).unwrap();
+    assert!(profile.contact_crypto(&bob.account_id()).unwrap().is_none());
+    bob
+}
+
+#[test]
+fn a_carried_account_is_told_once_when_its_first_message_stores_its_records() {
+    home_with(|profile| {
+        let bob = carried(profile);
+        let (doc, list) = (bob.identity_doc(), bob.device_list(1, &bob.first_devices()));
+        let mut told = profile.contact_name_changes();
+        // The store of the records that a first message carries.
+        let first_message = || {
+            profile
+                .accept_contact_crypto(&bob.account_id(), &doc, &list)
+                .unwrap();
+        };
+
+        first_message();
+        let first = (told.try_recv(), told.try_recv());
+        first_message();
+        let again = told.try_recv();
+
+        assert_eq!(first, (Ok(of(&bob)), Err(TryRecvError::Empty)));
+        assert_eq!(again, Err(TryRecvError::Empty), "the same records again");
+    });
+}
+
+#[test]
+fn an_account_whose_acceptance_does_not_read_back_is_told_when_its_records_are_stored() {
+    home_with(|profile| {
+        let bob = carried(profile);
+        profile.damage_correspondent_record_for_tests(&bob.account_id());
+        let mut told = profile.contact_name_changes();
+
+        profile
+            .accept_contact_crypto(
+                &bob.account_id(),
+                &bob.identity_doc(),
+                &bob.device_list(1, &bob.first_devices()),
+            )
+            .unwrap();
+
+        assert_eq!(told.try_recv(), Ok(of(&bob)));
+    });
+}
+
+#[tokio::test]
+async fn a_carried_account_is_told_once_when_a_send_stores_its_records() {
+    within(async {
+        let mut bob = None;
+        let home = home_with(|profile| bob = Some(carried(profile)));
+        let bob = bob.unwrap();
+        let (handle, script) = running(&home).await;
+        let served = bob.served(1);
+        serve(&script, &bob, RecordKind::IdentityDoc, served.identity_doc);
+        serve(&script, &bob, RecordKind::DeviceList, served.device_list);
+        let public = network(b"public");
+        let receiver = handle.publish_inbox(&public, &split_roles()).await.unwrap();
+        let mut changes = started(&handle).await;
+
+        let text = OutgoingText::new(b"hello".to_vec()).unwrap();
+        let _ends_at_the_bundle = handle
+            .send(receiver, &card_of(&bob.account_id()), &public, text)
+            .await;
+
+        assert_eq!(
+            next_or_quiet(&mut changes).await,
+            Some(ContactNameChange::Of(of(&bob)))
+        );
+        assert_eq!(next_or_quiet(&mut changes).await, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_send_to_an_account_that_was_never_stored_adds_it_as_a_contact() {
+    within(async {
+        let bob = Peer::new(mothers::provisioning_b());
+        let home = home_with(|profile| {
+            assert!(profile.contact_crypto(&bob.account_id()).unwrap().is_none());
+            assert!(!profile.is_correspondent_crypto(&bob.account_id()).unwrap());
+        });
+        let (handle, script) = running(&home).await;
+        let served = bob.served(1);
+        serve(&script, &bob, RecordKind::IdentityDoc, served.identity_doc);
+        serve(&script, &bob, RecordKind::DeviceList, served.device_list);
+        let public = network(b"public");
+        let receiver = handle.publish_inbox(&public, &split_roles()).await.unwrap();
+        assert!(handle.contact_names().await.unwrap().rows().is_empty());
+
+        let text = OutgoingText::new(b"hello".to_vec()).unwrap();
+        let _ends_at_the_bundle = handle
+            .send(receiver, &card_of(&bob.account_id()), &public, text)
+            .await;
+
+        let names = handle.contact_names().await.unwrap();
+        let listed: Vec<_> = names.rows().iter().map(ContactRow::account_id).collect();
+        assert_eq!(listed, [of(&bob)]);
+    })
+    .await;
 }
 
 #[tokio::test]

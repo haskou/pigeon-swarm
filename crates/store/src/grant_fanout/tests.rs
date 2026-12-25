@@ -6,8 +6,8 @@
 use pigeon_proto::identity_records::NetworkId;
 
 use super::{
-    DoneEntry, FanoutRecord, MAX_DONE_ENTRIES, NAME_PREFIX, add_pending_in, finish, list, load,
-    mark_done, rearm_in, record_name,
+    DoneEntry, FanoutRecord, MAX_DONE_ENTRIES, NAME_PREFIX, add_pending_in, finish, is_stored_in,
+    list, load, mark_done, rearm_in, record_name,
 };
 use crate::{
     database::Database,
@@ -476,13 +476,34 @@ fn arming_a_record_drops_the_done_entries_of_that_network_only() {
 }
 
 #[test]
-fn arming_leaves_a_value_that_is_no_record_as_it_is() {
+fn arming_replaces_a_damaged_record() {
     let profile = Profile::new();
-    let damaged = raw(9, ACCOUNT, 0, &[]);
-    profile.plant(ACCOUNT, &damaged);
+    let other_account = raw(1, [0x22; 32], 0, &[]);
+    for damaged in [vec![], vec![7], raw(9, ACCOUNT, 0, &[]), other_account] {
+        profile.plant(ACCOUNT, &damaged);
+        assert_eq!(list(&profile.database).unwrap().malformed, 1, "{damaged:?}");
+
+        profile.rearm(ACCOUNT, b"public").unwrap();
+
+        assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 0, &[])));
+        assert_eq!(list(&profile.database).unwrap().malformed, 0, "{damaged:?}");
+    }
+}
+
+#[test]
+fn an_account_has_a_stored_record_also_when_its_value_does_not_read() {
+    let profile = Profile::new();
+    let is_stored = || {
+        profile
+            .database
+            .transaction(|transaction| is_stored_in(transaction, &ACCOUNT))
+    };
+    profile.add([0x22; 32]).unwrap();
+    assert_eq!(is_stored(), Ok(false), "only another account has one");
+
+    profile.plant(ACCOUNT, &[7]);
+    assert_eq!(is_stored(), Ok(true), "a damaged one");
 
     profile.rearm(ACCOUNT, b"public").unwrap();
-
-    assert_eq!(profile.stored(ACCOUNT), Some(damaged));
-    assert_eq!(list(&profile.database).unwrap().malformed, 1);
+    assert_eq!(is_stored(), Ok(true));
 }

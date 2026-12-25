@@ -2,12 +2,14 @@
 //! What the largest page of message requests costs through the handle (ADR 0028 section 2.10,
 //! "Cost of the request list"). Every request of the fill is one that a stranger can make the
 //! device keep: an identity document of the most networks, each with the longest id, a device list
-//! of the most entries, a held profile at the largest size of every field, all really signed, and one
-//! longest text with a second one that fills the request.
+//! of the most entries, a held profile at the largest size of every field, all really signed, one
+//! longest text with a second one that fills the request, the notices of every revoked key and,
+//! planted, the session rows of every device id at the bound of their bytes.
+//! `revocation` measures what the first store of such a list costs beside those requests.
 //! Every page asserts that each of its requests has a row with a name, so no figure is the time of
 //! a request that was left out.
 
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 
 use pigeon_core::profile_record::PictureSlot;
 use pigeon_crypto::{
@@ -27,6 +29,8 @@ use pigeon_proto::identity_records::{
 
 use super::*;
 use crate::{handle::MessageRequestCursor, test_profile_net::webp};
+
+mod revocation;
 
 /// The requests a profile holds at most.
 const REQUESTS: usize = pigeon_core::message_requests::REQUEST_CAP;
@@ -109,32 +113,80 @@ fn largest_profile(peer: &Peer) -> Vec<u8> {
     )
 }
 
+/// What every request of a fill shares.
+struct Shared {
+    revoked: Vec<DeviceAuthPublicKey>,
+    longest: Vec<u8>,
+    filling: Vec<u8>,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Self {
+            revoked: revoked_keys(),
+            longest: vec![b'x'; LONGEST_TEXT],
+            filling: vec![b'x'; usize::try_from(FILLING_TEXT).unwrap()],
+        }
+    }
+}
+
+/// The account number `number` of the fill.
+fn peer_number(number: usize) -> Peer {
+    let mut seed = [b'c'; 64];
+    seed[0] = b'a' + u8::try_from(number / 26).unwrap();
+    seed[1] = b'a' + u8::try_from(number % 26).unwrap();
+    Peer::new(&seed)
+}
+
+/// Makes the accounts `numbers` the largest requests of `profile`, first seen a second apart from
+/// `first_seen` on, and returns them with their documents.
+fn keep_the_largest(
+    profile: &Profile,
+    shared: &Shared,
+    numbers: Range<usize>,
+    first_seen: u64,
+) -> Vec<(Peer, Vec<u8>)> {
+    let keep = |number| {
+        let peer = peer_number(number);
+        let account = peer.account_id();
+        let doc = longest_doc(&peer);
+        // The second list raises the notices: the first sight of an account raises none.
+        for (version, devices) in [
+            (1, peer.first_devices()),
+            (2, longest_list(&peer, &shared.revoked)),
+        ] {
+            let list = peer.device_list(version, &devices);
+            profile
+                .accept_contact_crypto(&account, &doc, &list)
+                .unwrap();
+        }
+        let lines = profile.contact_device_changes(of(&peer)).unwrap();
+        assert_eq!(lines.len(), 1, "the removed devices have their notices");
+        let first_seen = first_seen + u64::try_from(number).unwrap();
+        profile
+            .write_request_head_for_a_test(&account, first_seen)
+            .unwrap();
+        hold_profile(profile, &peer, largest_profile(&peer));
+        let (_, live) = peer.first_devices().active()[0];
+        profile.plant_sessions_at_their_bound_for_a_test(&account, |_| live);
+        let kept =
+            |text: &[u8]| profile.keep_request_text_for_a_test(&account, (first_seen, text), true);
+        assert!(kept(&shared.longest) && kept(&shared.filling));
+        assert!(!kept(b"x"), "the request is full");
+        (peer, doc)
+    };
+    numbers.map(keep).collect()
+}
+
 /// The profile file with `count` of the largest requests.
 fn home_of_the_largest(count: usize) -> Home {
-    let revoked = revoked_keys();
-    let longest = vec![b'x'; LONGEST_TEXT];
-    let filling = vec![b'x'; usize::try_from(FILLING_TEXT).unwrap()];
     home_with(|profile| {
-        for number in 0..count {
-            let mut seed = [b'c'; 64];
-            seed[0] = b'a' + u8::try_from(number / 26).unwrap();
-            seed[1] = b'a' + u8::try_from(number % 26).unwrap();
-            let peer = Peer::new(&seed);
-            let list = peer.device_list(1, &longest_list(&peer, &revoked));
-            profile
-                .accept_contact_crypto(&peer.account_id(), &longest_doc(&peer), &list)
-                .unwrap();
-            let first_seen = FIRST_SEEN + u64::try_from(number).unwrap();
-            profile
-                .write_request_head_for_a_test(&peer.account_id(), first_seen)
-                .unwrap();
-            hold_profile(profile, &peer, largest_profile(&peer));
-            let kept = |text: &[u8]| {
-                profile.keep_request_text_for_a_test(&peer.account_id(), (first_seen, text), true)
-            };
-            assert!(kept(&longest) && kept(&filling));
-            assert!(!kept(b"x"), "the request is full");
-        }
+        drop(keep_the_largest(
+            profile,
+            &Shared::new(),
+            0..count,
+            FIRST_SEEN,
+        ));
     })
 }
 

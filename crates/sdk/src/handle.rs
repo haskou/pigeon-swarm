@@ -505,9 +505,10 @@ impl Handle {
         })
     }
 
-    /// Runs the rotation rounds of `network` that are due, delivering their grant-only messages
-    /// through this handle's own messenger: [`Messenger::run_due_rotations`]. A front end calls it
-    /// at the open and every [`ROTATION_TICK`](crate::messenger::ROTATION_TICK) while unlocked.
+    /// Runs the rotation rounds of `network` that are due and tells the contacts and the other
+    /// devices that wait to be told of the mailbox grant: [`Messenger::run_due_rotations`]. A front
+    /// end calls it at the open and every [`ROTATION_TICK`](crate::messenger::ROTATION_TICK) while
+    /// unlocked.
     ///
     /// [`Messenger::run_due_rotations`]: crate::Messenger::run_due_rotations
     pub fn run_due_rotations(

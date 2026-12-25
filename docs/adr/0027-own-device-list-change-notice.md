@@ -7,7 +7,8 @@
   over `DeviceList`s that are already verified by the rules of ADR 0011 and ADR 0014 section 2.4. Its store records and
   the paths that feed it are security-relevant, so their code gets a security review (section 7).
 - Closes: the open sentence of the device steps (ADR 0025 section 10), "After a link": how the notice reaches the other devices
-  (own-device sync is not built, and no milestone is planned yet).
+  (no message between own devices carries it, and no copy of a text goes from one own device to another: a text that one
+  device sent reaches the others as an entry of the history objects of ADR 0035, milestone M2.10, not built yet).
 - Coordinates with: the write-key rotation of ADR 0021 section 2.6.1 (built: every own-device revoke rotates the mailbox write
   keys of every remaining device). Section 2.8 gives the binding points for this ADR.
 - Values: the limits and stored forms of this ADR are in section 10.
@@ -37,7 +38,9 @@ Facts this design starts from:
    was added or revoked in between, including a key that was added and later revoked.
 4. **Lists reach a device on many paths**: a fetch, the answers of a publication (`STALE` with `current`), reconcile,
    the linking and recovery fetches, and a list below the held version, whose revocations are still learned (ADR 0011 point 6).
-5. **Own-device sync does not exist in v1** (not built; no milestone is planned yet). A notice cannot depend on a message from the device
+5. **No message between own devices tells of a change.** A device sends a sibling only grant batches (ADR 0025 section
+   9.11, "Kind"), and no copy of a text goes from one own device to another: a text that one device sent reaches the
+   others as an entry of the history objects of ADR 0035, milestone M2.10, not built yet. A notice cannot depend on a message from the device
    that made the change; an attacker would never send it anyway.
 
 ## 2. Decision
@@ -670,8 +673,9 @@ first listed below its floor, and its floor still revokes them. The observation 
    co-signed, and the attacker co-signs with their own new key, so "not this device" gives the same answer as the
    local rule. Merges re-signed by reconcile have no single author. It needs a new signing-domain version, the format
    ratchet of ADR 0014 section 2.9 and a custom construction, for no gain in detection.
-2. **A sync message from the device that made the change.** Needs own-device sync (not built; no milestone is planned yet), and an attacker
-   would not send it: its absence is undetectable.
+2. **A sync message from the device that made the change.** Needs a new kind of message between own devices (no copy of a text
+   goes from one own device to another: a text that one device sent reaches the others as an entry of the history objects
+   of ADR 0035, milestone M2.10, not built yet), and an attacker would not send it: its absence is undetectable.
 3. **A notice on any newer version.** Every reconcile merge raises one (noise that trains users to ignore it), and
    revocations learned from older lists raise none.
 4. **Comparing the received list with the held one.** The held list refuses fork additions and stale additions, so a

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One grant sealed for one sibling, for the unit tests. The product seals for every sibling of a
-//! list it fetched once (`Profile::send_sibling_grants`).
+//! list it fetched once (`Profile::sibling_step`).
 
 use std::sync::Arc;
 

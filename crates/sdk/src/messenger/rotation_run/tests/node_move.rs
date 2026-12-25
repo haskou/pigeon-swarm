@@ -8,7 +8,6 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use super::{
     due_scene, outcomes,
-    queue::{Queue, Run},
     scene::{NAMED_NODE, OWN_NODE, Scene},
 };
 use crate::{
@@ -62,54 +61,43 @@ async fn a_move_to_another_address_of_the_node_and_back_registers_nothing_and_ke
     }
 }
 
-/// A due round whose new version the node at [`OWN_NODE`] holds, while its
-/// messages are still to be sent, in a profile that was opened again.
-async fn registered_round() -> Scene {
+/// A due round whose new version the node at [`OWN_NODE`] holds, in a profile that a crash closed
+/// before the round was completed.
+fn registered_round() -> Scene {
     let mut scene = due_scene();
-    let refusing = Queue::refusing();
-    let first = scene.run_with(&roles_at(OWN_NODE), &refusing).await;
-    let messages = RoundOutcome::Pending(PendingStep::GrantMessages);
-    assert_eq!(first.unwrap().rounds()[0].outcome(), messages);
-    assert_eq!(scene.mesh.registered_versions(), vec![2]);
-    assert_eq!(scene.mesh.own_connections().len(), 1);
+    let round = scene.profile.due_rotation_rounds().unwrap().remove(0);
+    let rotated = scene.profile.round_mailbox(&round, &scene.clock).unwrap();
+    scene.profile.mark_at(&rotated.unwrap(), OWN_NODE).unwrap();
     scene.restart();
+    assert_eq!(scene.rotated_versions(), vec![Some(2)]);
     scene
-}
-
-/// One run of the rotation with the own mailbox at the other address.
-async fn run_at_the_relay(scene: &Scene) -> Run {
-    let queue = Queue::default().logging_into(scene.mesh.clone());
-    let report = scene
-        .run_with(&roles_at(&relay_of_own_node()), &queue)
-        .await;
-    Run { report, queue }
 }
 
 #[tokio::test]
 async fn a_round_at_another_address_of_the_node_dials_it_once_and_registers_nothing() {
-    let scene = registered_round().await;
+    let scene = registered_round();
     let relay = relay_of_own_node();
 
-    let run = run_at_the_relay(&scene).await;
+    let run = scene.run_with(&roles_at(&relay)).await;
 
     assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
-    assert_eq!(scene.mesh.own_connections(), [OWN_NODE, &relay]);
-    assert_eq!(scene.mesh.register_attempts().len(), 1);
+    assert_eq!(scene.mesh.own_connections(), [relay.as_str()]);
+    assert_eq!(scene.mesh.register_attempts().len(), 0);
     let recorded = scene.profile.address_at(&scene.mailbox(), &relay).unwrap();
     assert_eq!(recorded, Some(node_of_address(&relay).unwrap()));
-    assert_eq!(run.queue.recipients().len(), 1);
+    assert_eq!(scene.told().len(), 1);
 }
 
 #[tokio::test]
 async fn no_grant_names_another_address_of_the_node_that_does_not_answer() {
-    let scene = registered_round().await;
+    let scene = registered_round();
     scene.mesh.take_class_u_down();
 
-    let run = run_at_the_relay(&scene).await;
+    let run = scene.run_with(&roles_at(&relay_of_own_node())).await;
 
     let waiting = RoundOutcome::Pending(PendingStep::Registration);
     assert_eq!(outcomes(&run), vec![waiting]);
-    assert_eq!(run.queue.batches(), 0, "no message was made");
+    assert_eq!(scene.told(), Vec::new(), "no message was made");
     let mailbox = scene.mailbox();
     assert_eq!(scene.profile.own_grant_node(&mailbox).unwrap(), None);
     let recorded = scene.profile.address_at(&mailbox, OWN_NODE).unwrap();

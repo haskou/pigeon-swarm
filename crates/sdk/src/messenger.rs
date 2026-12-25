@@ -47,8 +47,7 @@ pub use self::receiver::{InboxReads, MIN_RECEIVE_POLL_INTERVAL, Receiver, Source
 pub(crate) use self::receiver::{Opens, ProfileOpens};
 pub use self::request_texts::{MessageRequestText, MessageRequestTexts};
 pub use self::rotation_run::{
-    GrantQueue, PendingStep, ROTATION_TICK, RotationGrantDelivery, RotationGrantMessage,
-    RotationRunReport, RoundOutcome, RoundReport,
+    PendingStep, ROTATION_TICK, RotationRunReport, RoundOutcome, RoundReport,
 };
 pub use self::send::{
     AcceptReport, CopyOfRow, Delivery, DeliveryState, DeviceDelivery, DeviceUnreachable,
@@ -347,13 +346,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         });
         // Whoever does not hold the grant of this mailbox yet is told now that it
         // is open: the correspondents of a linked device (spec section 4.5.5), and
-        // everyone after a forced rotation or a new address of the node. What a
-        // node or a correspondent does leaves its record pending for a later run
-        // and is no error here. The caller waits for the run, which ends at the
-        // first node that does not answer.
+        // the correspondents and the other devices that a change of the grant wrote
+        // down. What a node or a correspondent does leaves its record pending for a
+        // later run and is no error here. The caller waits for the run, which ends at
+        // the first node that does not answer; while an earlier one waits for its next
+        // attempt nobody is asked.
         // Boxed: the run holds the connections and sessions of a whole
         // correspondent, and an inline future would grow every caller's.
-        let _ = Box::pin(self.fan_out_grants(network, roles)).await;
+        let _ = Box::pin(self.fan_out_when_due(network, roles)).await;
         Ok(receiver)
     }
 

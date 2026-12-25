@@ -20,7 +20,7 @@ use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_sdk::{
     Messenger, NodeRoles, Profile,
     error::SdkError,
-    messenger::{RotationGrantDelivery, RoundOutcome, RoundReport},
+    messenger::{RoundOutcome, RoundReport},
     own_recheck::check_own_device_list,
 };
 
@@ -95,11 +95,7 @@ impl World {
         )
         .unwrap();
         let roles = account_roles(&self.addresses);
-        let queue = RotationGrantDelivery::new(&messenger, &roles);
-        match messenger
-            .run_due_rotations(&network(), &roles, &queue)
-            .await
-        {
+        match messenger.run_due_rotations(&network(), &roles).await {
             Ok(report) => {
                 let outcomes: Vec<RoundOutcome> =
                     report.rounds().iter().map(RoundReport::outcome).collect();

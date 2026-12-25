@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The sender address a received grant is stored under (ADR 0011 section 2.6,
 //! decision S2; spec section 3.2.1, row G11): the one construction of it in
-//! this crate, for the store of a grant, its lookup and its delete.
+//! this crate, for the store of a grant and its lookup.
 //!
 //! An address is built from typed parts only: from the device that holds a
 //! key ([`sender_address`]) or from the sender a provisioning carried

@@ -77,8 +77,10 @@ pub(crate) use self::sessions::first_message::{
 };
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
-pub use self::sibling_grant_send::SiblingReport;
+pub(crate) use self::sibling_grant_send::SiblingAnswer;
 pub use self::stored_profile::StoredProfile;
+#[cfg(test)]
+pub(crate) use self::vault::fault_hook as rotation_fault;
 pub(crate) use self::wall_clock::{duration_ms, unix_millis};
 use self::{
     capability::{DeviceSigner, Vault},

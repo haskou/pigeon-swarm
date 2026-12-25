@@ -32,7 +32,10 @@ use crate::{
     directory::{DirectoryClient, OwnAccount},
     error::SdkError,
     port::DirectoryNode,
-    profile::{Profile, directory::stored_contacts::ReadContact},
+    profile::{
+        Profile,
+        directory::stored_contacts::{NoContact, ReadContact},
+    },
 };
 
 mod contact_fetch;
@@ -139,7 +142,8 @@ impl Profile {
     /// this open: fetches its `DeviceList` once and returns the contact as
     /// stored after it; a device already fetched costs nothing. The list is
     /// kept in `learned` so no second fetch is asked; a list that gives the id
-    /// of the chosen key to another key is refused (`DeviceNotActive`).
+    /// of the chosen key to another key is refused (`DeviceNotActive`), and so is a contact
+    /// deleted during the fetch (`ProfileNotAContact`).
     async fn list_of_the_first_send<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
@@ -157,10 +161,11 @@ impl Profile {
         let peer = read.contact.account_id_crypto();
         let own = OwnAccount::of_profile(self);
         let list = fetched_once(learned.fetched, directory, peer, &own).await?;
-        let stored = self.accept_answers_into_basis(
+        let stored = self.accept_answers_after_wait(
             Source::Resolved,
             peer,
             &[(read.contact.identity_doc_bytes(), list.bytes())],
+            NoContact::Deleted,
         )?;
         let holder = stored
             .contact

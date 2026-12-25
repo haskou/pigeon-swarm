@@ -1,24 +1,60 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The completion of a round (ADR 0021 section 2.6.1; rows W5 and W8): a round
-//! completes only when a node accepted version + 1 and every grant-only message
-//! had its turn; a node that cannot be reached leaves it pending; a restart
-//! between the registration and the messages resumes without signing a second
-//! version.
+//! completes when a node accepted version + 1, whoever has been told; a node that
+//! cannot be reached leaves it pending; who is still to be told is stored, so a
+//! restart loses nobody and signs no second version.
 
-use super::{due_scene, outcomes, queue::Queue, scene::two_node_roles};
-use crate::messenger::{PendingStep, RoundOutcome, RoundReport};
+use super::{
+    Run, due_scene, outcomes,
+    scene::{NAMED_NODE, Scene, two_node_roles},
+};
+use crate::{
+    identifiers::NetworkId as SdkNetworkId,
+    messenger::{PendingStep, RoundOutcome},
+};
+
+/// The next open of the app: the rotation due at the open, then the inbox.
+async fn open_again(scene: &Scene) -> Run {
+    let messenger = scene.messenger();
+    let network = SdkNetworkId::from_proto(scene.network.clone());
+    let run = messenger
+        .run_due_rotations(&network, &two_node_roles())
+        .await;
+    messenger
+        .publish_inbox(&network, &two_node_roles())
+        .await
+        .unwrap();
+    run
+}
 
 #[tokio::test]
-async fn a_round_completes_when_the_version_is_accepted_and_the_messages_are_queued() {
+async fn a_round_completes_when_the_version_is_accepted_and_its_run_tells_the_contact() {
     let scene = due_scene();
 
     let run = scene.run().await;
 
     assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
-    assert_eq!(run.queue.batches(), 1, "one batch for the one round");
-    assert_eq!(run.queue.recipients().len(), 1);
+    assert_eq!(scene.told(), vec![(scene.correspondents[0].bytes(), 1)]);
     assert_eq!(scene.due_rounds(), Vec::new(), "the round is gone");
+}
+
+/// The old write key is dead at the node from then on, whoever has been told.
+#[tokio::test]
+async fn a_round_is_complete_when_the_node_took_the_key() {
+    let scene = due_scene();
+    scene.mesh.silence(NAMED_NODE);
+
+    let run = scene.run().await;
+
+    assert_eq!(outcomes(&run), vec![RoundOutcome::Completed]);
+    assert_eq!(scene.mesh.registered_versions(), vec![2]);
+    assert_eq!(scene.due_rounds(), Vec::new(), "the round is gone");
+    assert_eq!(scene.told(), Vec::new());
+    assert!(
+        scene.armed().contains(&scene.correspondents[0].bytes()),
+        "the contact is still to be told"
+    );
 }
 
 #[tokio::test]
@@ -34,7 +70,7 @@ async fn a_class_u_node_that_cannot_be_reached_leaves_the_round_pending_and_the_
         vec![RoundOutcome::Pending(PendingStep::Registration)]
     );
     assert_eq!(scene.mesh.registered_versions(), Vec::<u64>::new());
-    assert_eq!(first.queue.batches(), 0, "no grant goes before the version");
+    assert_eq!(scene.told(), Vec::new(), "no grant goes before the version");
     assert_eq!(scene.due_rounds(), vec![scene.network.clone()]);
 
     scene.mesh.bring_class_u_up();
@@ -50,85 +86,51 @@ async fn a_class_u_node_that_cannot_be_reached_leaves_the_round_pending_and_the_
 }
 
 #[tokio::test]
-async fn a_restart_between_the_registration_and_the_queueing_resumes_without_signing_a_second_version()
+async fn a_restart_between_the_registration_and_the_messages_tells_the_contact_with_no_second_version()
  {
     let mut scene = due_scene();
     scene.mesh.take_directory_down();
 
     let first = scene.run().await;
 
-    assert_eq!(
-        outcomes(&first),
-        vec![RoundOutcome::Pending(PendingStep::GrantMessages)]
-    );
+    assert_eq!(outcomes(&first), vec![RoundOutcome::Completed]);
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
-    assert_eq!(first.queue.batches(), 0);
+    assert_eq!(scene.told(), Vec::new());
 
     scene.restart();
     scene.mesh.bring_directory_up();
-    let second = scene.run().await;
+    let second = open_again(&scene).await;
 
-    assert_eq!(outcomes(&second), vec![RoundOutcome::Completed]);
+    assert_eq!(outcomes(&second), Vec::new(), "no round is due");
     assert_eq!(
         scene.mesh.registered_versions(),
         vec![2],
         "the stored version decides: no second registration"
     );
     assert_eq!(scene.mailbox().registration_version(), 2);
-    assert_eq!(second.queue.recipients().len(), 1);
+    assert_eq!(scene.told(), vec![(scene.correspondents[0].bytes(), 1)]);
 }
 
 #[tokio::test]
-async fn a_queue_that_refuses_leaves_the_round_pending_and_the_next_run_queues_it() {
-    let scene = due_scene();
-
-    let refused = scene
-        .run_with(&two_node_roles(), &Queue::refusing())
-        .await
-        .unwrap();
-
-    assert_eq!(
-        refused
-            .rounds()
-            .iter()
-            .map(RoundReport::outcome)
-            .collect::<Vec<_>>(),
-        vec![RoundOutcome::Pending(PendingStep::GrantMessages)]
-    );
-    assert_eq!(scene.mesh.registered_versions(), vec![2]);
-    assert_eq!(scene.due_rounds(), vec![scene.network.clone()]);
-
-    let second = scene.run().await;
-
-    assert_eq!(outcomes(&second), vec![RoundOutcome::Completed]);
-    assert_eq!(
-        scene.mesh.registered_versions(),
-        vec![2],
-        "no second version"
-    );
-    assert_eq!(second.queue.recipients().len(), 1);
-}
-
-#[tokio::test]
-async fn the_round_names_the_version_it_registered_and_the_name_survives_a_restart() {
+async fn the_round_names_the_version_it_made_and_the_name_survives_a_restart() {
     let mut scene = due_scene();
     assert_eq!(
         scene.rotated_versions(),
         vec![None],
-        "no version before the run registered one"
+        "no version before the run made one"
     );
-    scene.mesh.take_directory_down();
+    scene.mesh.take_class_u_down();
 
     let first = scene.run().await;
 
     assert_eq!(
         outcomes(&first),
-        vec![RoundOutcome::Pending(PendingStep::GrantMessages)]
+        vec![RoundOutcome::Pending(PendingStep::Registration)]
     );
     assert_eq!(
         scene.rotated_versions(),
         vec![Some(2)],
-        "the pending round names the registered version"
+        "the pending round names its version"
     );
 
     scene.restart();
@@ -138,13 +140,13 @@ async fn the_round_names_the_version_it_registered_and_the_name_survives_a_resta
         vec![Some(2)],
         "read from the stored round after the profile file was opened again"
     );
-    scene.mesh.bring_directory_up();
+    scene.mesh.bring_class_u_up();
     let second = scene.run().await;
     assert_eq!(outcomes(&second), vec![RoundOutcome::Completed]);
     assert_eq!(
         scene.mesh.registered_versions(),
         vec![2],
-        "the stored link decides: no second registration"
+        "the stored link decides: no second version"
     );
     assert_eq!(scene.due_rounds(), Vec::new(), "the round is gone");
 }

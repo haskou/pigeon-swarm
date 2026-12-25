@@ -73,6 +73,8 @@ pub(super) struct Rows {
     identity_doc: SignedRecord,
     device_list: SignedRecord,
     state: RawReloadState,
+    /// Whether the row names a revoked key or has a floor above 0.
+    shows_a_removed_device: bool,
     username: Option<HandleName>,
 }
 
@@ -115,6 +117,7 @@ impl Rows {
             _ => return Err(malformed()),
         };
         reader.finish().map_err(layout)?;
+        let shows_a_removed_device = !revoked.is_empty() || floor > 0;
         let state = RawReloadState::from_rows(
             revoked,
             guard,
@@ -129,8 +132,15 @@ impl Rows {
             identity_doc,
             device_list,
             state,
+            shows_a_removed_device,
             username,
         })
+    }
+
+    /// Whether the record shows that a device of the contact was removed: a revoked key, or a
+    /// floor above 0, which is all that is left of a revoked key once its entry was dropped.
+    pub(super) const fn shows_a_removed_device(&self) -> bool {
+        self.shows_a_removed_device
     }
 
     /// The `IdentityDoc` the record holds.

@@ -46,6 +46,7 @@ pub(super) async fn send_id_at(
     id: MessageId,
     sent_ms: u64,
 ) -> Vec<u8> {
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     let network = public();

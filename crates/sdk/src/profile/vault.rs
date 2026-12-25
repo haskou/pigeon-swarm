@@ -35,14 +35,7 @@ impl MailboxVault for Profile {
     }
 
     fn rotate(&self, mailbox: &OwnMailbox, clock: &dyn Clock) -> Result<OwnMailbox, StoreError> {
-        let tell_everyone = |transaction: &Transaction<'_>| {
-            self.rearm_fanouts_in(transaction, mailbox.network())?;
-            #[cfg(test)]
-            fault_hook::fail_when_armed()?;
-            Ok(())
-        };
-        self.vault
-            .rotate_mailbox(&self.database, mailbox, clock, tell_everyone)
+        self.rotate_and_arm(mailbox, clock, |_, _| Ok(()))
     }
 
     fn registered_version(
@@ -82,6 +75,30 @@ impl MailboxVault for Profile {
 
     fn admission_in_flight(&self) -> Option<Arc<tokio::sync::Mutex<()>>> {
         Some(Arc::clone(&self.admission_in_flight))
+    }
+}
+
+impl Profile {
+    /// The one rotation of an own mailbox: the new write key and, in the same transaction, who is
+    /// still to be told of it ([`Profile::rearm_fanouts_in`]) and what `also` writes, which is
+    /// given the new version. A crash leaves all of it or nothing.
+    ///
+    /// # Errors
+    /// As [`MailboxVault::rotate`], and those of `also`. Nothing is written then.
+    pub(in crate::profile) fn rotate_and_arm(
+        &self,
+        mailbox: &OwnMailbox,
+        clock: &dyn Clock,
+        also: impl FnOnce(&Transaction<'_>, u64) -> Result<(), StoreError>,
+    ) -> Result<OwnMailbox, StoreError> {
+        self.vault
+            .rotate_mailbox(&self.database, mailbox, clock, |transaction, version| {
+                self.rearm_fanouts_in(transaction, mailbox.network())?;
+                also(transaction, version)?;
+                #[cfg(test)]
+                fault_hook::fail_when_armed()?;
+                Ok(())
+            })
     }
 }
 
@@ -167,7 +184,7 @@ impl Profile {
 }
 
 #[cfg(test)]
-mod fault_hook {
+pub(crate) mod fault_hook {
     //! The test hook of a rotation: a test arms the failure that the next one of
     //! its thread meets after its last write.
 
@@ -182,7 +199,7 @@ mod fault_hook {
 
     /// Makes every rotation of this test thread meet `fault` at the end of its
     /// transaction until the guard drops.
-    pub(super) fn set(fault: impl FnMut() -> Result<(), StoreError> + 'static) -> Armed<Fault> {
+    pub(crate) fn set(fault: impl FnMut() -> Result<(), StoreError> + 'static) -> Armed<Fault> {
         hook_slot::arm(&AFTER_THE_WRITES, Box::new(fault))
     }
 

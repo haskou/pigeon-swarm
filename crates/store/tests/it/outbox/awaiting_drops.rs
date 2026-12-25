@@ -5,12 +5,12 @@
 use pigeon_core::outbox::state::{DeliveryState, DropReason, Round};
 use pigeon_store::error::StoreError;
 use pigeon_store::outbox::{
-    delivery_state, drop_address_in, drop_key_in, drop_outside_in, drop_queued_for_account,
+    delivery_state, drop_address_in, drop_keys_in, drop_outside_in, drop_queued_for_account,
 };
 
 use super::support::{
     NOW, SEED_A, SEED_B, account, address, awaiting_first, awaiting_rows, copy, enqueue,
-    finished_rows, id, key, key_prefix, queued_rows, settings,
+    finished_rows, id, key, queued_rows, settings,
 };
 use crate::shared::Profile;
 
@@ -68,10 +68,11 @@ fn a_key_drop_ends_the_awaiting_copies_under_every_device_id_of_the_key() {
     let removed = profile
         .database
         .transaction(|transaction| {
-            drop_key_in(
+            drop_keys_in(
                 transaction,
                 &all,
-                &key_prefix(SEED_A, &revoked),
+                &account(SEED_A),
+                &[revoked],
                 DropReason::Revoked,
                 NOW + 1,
             )

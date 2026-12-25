@@ -44,6 +44,27 @@ pub(crate) struct ReadContact {
     pub(in crate::profile) contact: StoredContact,
 }
 
+/// What it means that the profile holds no contact when a call stores the records it fetched.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::profile) enum NoContact {
+    /// The account is new to the profile: its records make its contact.
+    New,
+    /// The contact was held when the call began, so it was deleted while the call waited for a
+    /// node: nothing is written back.
+    Deleted,
+}
+
+impl NoContact {
+    /// For a call that began with a held contact (`held_at_start`) or with none.
+    pub(in crate::profile) const fn after(held_at_start: bool) -> Self {
+        if held_at_start {
+            Self::Deleted
+        } else {
+            Self::New
+        }
+    }
+}
+
 impl ReadContact {
     /// The record exactly as stored.
     pub(in crate::profile) const fn record(&self) -> &ContactRecord {
@@ -195,7 +216,8 @@ impl Profile {
     /// `new`, `also`, the deletion of the rows of the keys `new` newly revokes
     /// and, when a contact was stored before, one notice for each of those keys
     /// (those `new` does not hold as revoked are counted in the aggregate) and
-    /// the count of the devices `new` adds; the wake fires after the commit.
+    /// the count of the devices `new` adds; the wake fires after the commit, and so does the
+    /// change of a name.
     fn store_record_with<E: From<StoreError>>(
         &self,
         account_id: &AccountId,
@@ -230,8 +252,15 @@ impl Profile {
         if raised {
             self.contact_device_notices.wake();
         }
-        // Other keys can end the check of the held profile, and with it the name.
-        if expected.is_some_and(|held| held != record) {
+        // Other keys can end the check of the held profile, and with it the name. The first record
+        // of an accepted account (one the linking carried over) makes it a listed contact; when the
+        // acceptance does not read back it is told too, for a change too many costs one read and a
+        // missing one leaves an old name on the screen.
+        let renamed = match expected {
+            Some(held) => held != record,
+            None => self.is_correspondent_crypto(account_id).unwrap_or(true),
+        };
+        if renamed {
             self.name_changes.tell(account_id);
         }
         Ok(())
@@ -367,6 +396,17 @@ impl Profile {
         Ok(contacts::username_of(&self.database, account_id)?)
     }
 
+    /// [`Profile::accept_answers_after_wait`] for a caller to which an account with no contact is
+    /// always a new one: an add, and a caller that waited for no node since it read the contact.
+    pub(in crate::profile) fn accept_answers_into_basis(
+        &self,
+        source: Source,
+        account_id: &AccountId,
+        answers: &[(&[u8], &[u8])],
+    ) -> Result<ReadContact, SdkError> {
+        self.accept_answers_after_wait(source, account_id, answers, NoContact::New)
+    }
+
     /// The decision and the store behind every acceptance of records, as
     /// [`Profile::accept_contact_answers`] for records of `source`: folds
     /// `answers` and stores what they taught in one compare-and-swap; a lost swap
@@ -375,14 +415,25 @@ impl Profile {
     /// the record it was stored as (or read as, when the answers taught nothing
     /// and nothing was written): the basis of the compare-and-swap of a send or an
     /// add that decides on the contact it just settled.
-    pub(in crate::profile) fn accept_answers_into_basis(
+    ///
+    /// `no_contact` says what it means that none is held now. It is asked of the read that each
+    /// swap is decided on, so a contact deleted between that read and the swap is caught too.
+    ///
+    /// # Errors
+    /// `ProfileNotAContact` for a contact that was deleted ([`NoContact::Deleted`]), with nothing
+    /// written; else as [`Profile::accept_contact_answers`].
+    pub(in crate::profile) fn accept_answers_after_wait(
         &self,
         source: Source,
         account_id: &AccountId,
         answers: &[(&[u8], &[u8])],
+        no_contact: NoContact,
     ) -> Result<ReadContact, SdkError> {
         for _ in 0..SWAP_ROUNDS {
             let read = self.read_contact(account_id)?;
+            if read.is_none() && no_contact == NoContact::Deleted {
+                return Err(SdkError::ProfileNotAContact);
+            }
             let deleted = self.deleted_contact_revocations(account_id, read.as_ref())?;
             let held = read.as_ref().map(|read| &read.contact);
             let trust = self.trust_before_acceptance(account_id, held)?;

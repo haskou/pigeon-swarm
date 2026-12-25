@@ -14,59 +14,15 @@
 //!
 //! Each test keeps an honest sibling that still gets its blob.
 
-use pigeon_core::{
-    account::Account,
-    registration::{FIRST_VERSION, PublicationRoom, network_ids, test_support::first_batch},
-};
+use pigeon_core::account::Account;
 use pigeon_crypto::{
-    device::DeviceId,
-    device_auth::DeviceAuthKey,
     identity_records::{RecordSigner, device_list::DeviceSet},
     mothers,
     registration_id::RegistrationId,
 };
 
-use super::scene::stored_devices;
-use super::scene::{Household, clock, public};
+use super::scene::{Household, stored_devices};
 use crate::test_support::signing;
-
-/// The first records of device `id` of the account of `seed`, made for a fresh
-/// device key; the node serves the bundle and its one-time prekeys in the slot
-/// of device `id` of the own account.
-fn serve_a_bundle_made_by(
-    home: &Household,
-    seed: &[u8],
-    id: u8,
-) -> pigeon_core::registration::FirstRecords {
-    let account = Account::for_device(
-        crate::test_support::seed::from_provisioning(seed).unwrap(),
-        DeviceId::new(id).unwrap(),
-        RegistrationId::generate(),
-    );
-    let key = DeviceAuthKey::generate_for_tests().unwrap();
-    let mut records = signing::first_records(
-        &account,
-        &key,
-        network_ids(&[public().as_bytes().to_vec()]).unwrap(),
-        &*clock(),
-    )
-    .unwrap();
-    let batch = first_batch(
-        &account.batch_signer(&key).unwrap(),
-        &mut records.private_prekeys,
-        b"mesh node",
-        FIRST_VERSION,
-        PublicationRoom::check(0, 3).unwrap(),
-    )
-    .unwrap();
-    home.mesh.serve_bundle(
-        home.account_bytes(),
-        id,
-        records.device_bundle.clone(),
-        batch.one_time_prekeys,
-    );
-    records
-}
 
 /// The node serves, as the own `DeviceList`, a list that names every device of
 /// the household but is signed by another account. No sibling is known from
@@ -98,7 +54,7 @@ async fn an_own_list_signed_by_another_account_gives_no_bundle_fetch_and_no_blob
 #[tokio::test]
 async fn a_foreign_bundle_with_its_own_records_served_beside_it_gets_no_blob() {
     let home = Household::new(3);
-    let foreign = serve_a_bundle_made_by(&home, mothers::provisioning_b(), 2);
+    let foreign = home.serve_a_bundle_made_by(mothers::provisioning_b(), 2);
     let foreign_id =
         Account::from_seed_bytes(mothers::provisioning_b(), RegistrationId::generate())
             .unwrap()
@@ -118,7 +74,7 @@ async fn a_foreign_bundle_with_its_own_records_served_beside_it_gets_no_blob() {
         "no session to the other account"
     );
     assert_eq!(home.bundle_fetches_of(2), 1, "the bundle was asked for");
-    assert_eq!((report.sent(), report.pending()), (1, 1));
+    assert_eq!((report.sent, report.pending), (1, 1));
 }
 
 /// In the slot of sibling 2 the node serves a bundle the own account signed for
@@ -128,11 +84,11 @@ async fn a_foreign_bundle_with_its_own_records_served_beside_it_gets_no_blob() {
 #[tokio::test]
 async fn an_own_account_bundle_for_a_key_the_list_does_not_name_gets_no_blob() {
     let home = Household::new(3);
-    serve_a_bundle_made_by(&home, mothers::provisioning_a(), 2);
+    home.serve_a_bundle_made_by(mothers::provisioning_a(), 2);
 
     let report = home.run().await.unwrap();
 
     assert_eq!(stored_devices(&home), [3], "no session to an unlisted key");
     assert_eq!(home.bundle_fetches_of(2), 1, "the bundle was asked for");
-    assert_eq!((report.sent(), report.pending()), (1, 1));
+    assert_eq!((report.sent, report.pending), (1, 1));
 }

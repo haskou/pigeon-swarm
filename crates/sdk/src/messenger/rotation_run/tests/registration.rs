@@ -11,7 +11,6 @@ use pigeon_crypto::{hex, mailbox_write_key::MailboxWriteKey};
 use super::{
     due_scene, outcomes,
     pacing::run_on,
-    queue::Queue,
     scene::{NAMED_NODE, OWN_NODE, one_node_roles},
 };
 use crate::{
@@ -26,7 +25,7 @@ async fn the_rotation_registers_version_plus_one_with_a_new_write_key() {
     let before = scene.mailbox();
     let write_key_before = MailboxWriteKey::public_key(before.write_key()).unwrap();
 
-    scene.run().await.report.unwrap();
+    scene.run().await.unwrap();
 
     let registrations = scene.mesh.registrations();
     assert_eq!(
@@ -59,7 +58,7 @@ async fn the_rotation_registers_version_plus_one_with_a_new_write_key() {
 async fn the_registration_goes_to_the_class_u_node_and_no_device_list_request_goes_there() {
     let scene = due_scene();
 
-    scene.run().await.report.unwrap();
+    scene.run().await.unwrap();
 
     let registered_at: Vec<String> = scene
         .mesh
@@ -83,9 +82,8 @@ async fn the_registration_goes_to_the_class_u_node_and_no_device_list_request_go
 #[tokio::test]
 async fn with_one_reachable_node_the_registration_still_travels_on_a_class_u_connection() {
     let scene = due_scene();
-    let queue = Queue::default().logging_into(scene.mesh.clone());
 
-    let report = scene.run_with(&one_node_roles(), &queue).await.unwrap();
+    let report = scene.run_with(&one_node_roles()).await.unwrap();
 
     assert_eq!(report.rounds().len(), 1);
     let registered_at: Vec<String> = scene
@@ -173,7 +171,7 @@ async fn a_round_goes_through_whatever_the_registered_records_of_its_network_are
 #[tokio::test]
 async fn a_completed_round_is_not_rotated_again() {
     let scene = due_scene();
-    scene.run().await.report.unwrap();
+    scene.run().await.unwrap();
     assert_eq!(scene.mesh.registered_versions(), vec![2]);
 
     let again = scene.run().await;

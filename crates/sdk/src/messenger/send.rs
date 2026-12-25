@@ -262,6 +262,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// node was asked (see the module documentation);
     /// [`SdkError::ChangedIdentityNotAccepted`] for an account so marked that is no accepted
     /// correspondent yet, verified or not: only the contact and its mark may have changed;
+    /// [`SdkError::ProfileNotAContact`] for a contact that was deleted while the send waited for a
+    /// node: it is not written back;
     /// [`SdkError::HistoryWrite`] with `ConversationFull` or `ProfileFull` for a text that would
     /// pass a bound of the local history (the texts of the message request that this send accepts
     /// count with it, and are moved into the history first), and for the first copy when its row
@@ -382,7 +384,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let _ = self.profile.refuse_when_removed()?;
         let addresses: Vec<&str> = target.card().node_addresses().collect();
         let nodes = target.nodes(&addresses)?;
-        let (_directory, peer, _contact) = self.fetch_contact(target.card(), &nodes).await?;
+        let held_at_start = self
+            .profile
+            .held_contact_account_crypto(target.card())?
+            .is_some();
+        let (_directory, peer, _contact) = self
+            .fetch_contact(target.card(), &nodes, held_at_start)
+            .await?;
         Ok(peer)
     }
 
@@ -405,8 +413,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`SdkError::Transport`] when no intro node of the card answers,
     /// [`SdkError::PeerRecord`] and [`SdkError::PeerEquivocation`] for records
     /// that do not verify or a fork, [`SdkError::OwnListAsContactList`] for a
-    /// card of this account, and [`SdkError::Store`]. Nothing is recorded as
-    /// fetched then.
+    /// card of this account, [`SdkError::ProfileNotAContact`] for a contact
+    /// that was deleted during the call, and [`SdkError::Store`]. Nothing is
+    /// recorded as fetched then.
     pub async fn confirm_senders<T: AsMessagingTarget + ?Sized>(
         &self,
         target: &T,
@@ -431,12 +440,15 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if !inbox.is_of(self.profile) {
             return Err(SdkError::ReceiverOfAnotherProfile);
         }
+        let card = target.card();
+        // Read before the first wait: a contact that is deleted from here on stays deleted.
+        let held_at_start = self.profile.held_contact_account_crypto(card);
         // The removal that the first check of this open may find refuses this send.
         self.first_own_check_over(network).await;
         // A removed device seals and connects nothing, and its copies are dropped; each put and
         // intro takes its own permit right before it is sent.
         self.refuse_when_removed_dropping()?;
-        let card = target.card();
+        let held_at_start = held_at_start?.is_some();
         self.profile.refuse_stored_change(card.account_bytes())?;
         // A text that cannot be stored is refused before any node is asked or anything is sealed,
         // and so is a message request whose texts do not fit; the claim is the account the send
@@ -467,7 +479,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                         .map(Delivered::kept);
                 }
             };
-        let stored = match self.store_fetched(&mut directory, &peer, &document).await {
+        let stored = self
+            .store_fetched(&mut directory, &peer, &document, held_at_start)
+            .await;
+        let stored = match stored {
             Ok(stored) => stored,
             Err(refused) => {
                 let error = self.block_or(&peer, refused);
@@ -601,11 +616,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// section 3.11.4, R4): the profile records the active devices of the
     /// stored contact as fetched, so the seals of the send ask no second time
     /// and the messages those devices send in this open name their sender. Only
-    /// after the acceptance returned `Ok`.
+    /// after the acceptance returned `Ok`. `held_at_start` as
+    /// `Profile::fetch_and_accept_contact` takes it.
     async fn fetch_contact(
         &self,
         card: &ContactCard,
         nodes: &CardNodes<'_>,
+        held_at_start: bool,
     ) -> Result<
         (
             DirectoryClient<<C as DirectoryConnector>::Node>,
@@ -615,7 +632,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         SdkError,
     > {
         let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
-        let stored = self.store_fetched(&mut directory, &peer, &document).await?;
+        let stored = self
+            .store_fetched(&mut directory, &peer, &document, held_at_start)
+            .await?;
         Ok((directory, peer, stored.into_contact()))
     }
 
@@ -627,9 +646,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         directory: &mut DirectoryClient<<C as DirectoryConnector>::Node>,
         peer: &AccountId,
         document: &[u8],
+        held_at_start: bool,
     ) -> Result<ReadContact, SdkError> {
         self.profile
-            .fetch_and_accept_contact(directory, peer, document)
+            .fetch_and_accept_contact(directory, peer, document, held_at_start)
             .await
     }
 

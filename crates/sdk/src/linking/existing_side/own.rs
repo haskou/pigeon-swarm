@@ -80,8 +80,8 @@ impl OwnLinking {
     }
 
     /// Whether `other` is a handle on the same state as this one.
-    #[must_use]
-    pub fn is_the_same_state_as(&self, other: &Self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_the_same_state_as(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.state, &other.state)
     }
 }

@@ -67,6 +67,26 @@ fn a_queued_name_carries_the_kind_of_its_copy_and_no_other_letter_reads() {
 }
 
 #[test]
+fn the_key_hash_of_a_name_is_read_in_its_own_family_whatever_follows_the_key() {
+    let key = mothers::device_auth_public_key();
+    let address = address_of(1, key);
+    let hash = Some(key.device_address_hash());
+    let name = pending_name(&address, 7, &id(3));
+
+    assert_eq!(key_hash(&name, PENDING_PREFIX), hash);
+    assert_eq!(key_hash(&name, QUEUED_PREFIX), None, "another family");
+    let address_key = StoredAddressKey::parse(address.as_str()).unwrap();
+    let key_text = address_key.key_prefix();
+    for tail in ["", "no device id"] {
+        let damaged = format!("{PENDING_PREFIX}{key_text}{tail}");
+        assert!(pending_identity(&damaged).is_none(), "{damaged}");
+        assert_eq!(key_hash(&damaged, PENDING_PREFIX), hash, "{damaged}");
+    }
+    let without_its_dot = format!("{PENDING_PREFIX}{}", key_text.trim_end_matches('.'));
+    assert_eq!(key_hash(&without_its_dot, PENDING_PREFIX), None);
+}
+
+#[test]
 fn the_range_of_device_id_1_does_not_hold_the_names_of_device_id_12() {
     let key = mothers::device_auth_public_key();
     let one = address_of(1, key);

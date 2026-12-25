@@ -32,7 +32,7 @@ use crate::{
         MailboxVault as _, RegisteredAt as _,
         tests::{handed_out_round, mailbox},
     },
-    messenger::{HistoryRowId, KeptText, Messenger, RotationGrantDelivery},
+    messenger::{HistoryRowId, KeptText, Messenger},
     new_device_draft::ProfileEnvironment,
     own_recheck::NetworkNodes,
     profile::devices::own_observation::tests::{PASSWORD, Scene},
@@ -297,9 +297,8 @@ async fn a_rotation_that_ran_with_the_node_away_does_not_refuse_the_keep() {
         let clock: Arc<dyn Clock> = Arc::new(scene.clock.wall_clock());
         let messenger = Messenger::new(mesh, &scene.profile, clock).unwrap();
         let roles = roles();
-        let queue = RotationGrantDelivery::new(&messenger, &roles);
         messenger
-            .run_due_rotations(&public(), &roles, &queue)
+            .run_due_rotations(&public(), &roles)
             .await
             .unwrap();
         drop(messenger);

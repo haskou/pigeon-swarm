@@ -33,7 +33,7 @@ pub use self::checkpoint::KeyAddedAt;
 pub use self::codec::PlantedRow;
 pub use self::listing::{
     ContactIdentity, held_account_of_claim, identity_of_claim_in, revoked_keys_held_in,
-    stored_account_ids, username_of,
+    shows_a_removed_device_in, stored_account_ids, username_of,
 };
 pub(crate) use self::listing::{account_of_contact_named, stored_account_hexes};
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadPair};

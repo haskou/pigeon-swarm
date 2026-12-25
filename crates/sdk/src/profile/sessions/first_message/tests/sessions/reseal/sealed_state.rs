@@ -41,6 +41,7 @@ pub(super) async fn start_of_bob(
     bob: &Party,
     records: &mut DirectoryClient<MemoryDirectory>,
 ) -> Vec<u8> {
+    bob.holds_the_contact(alice);
     let public = public();
     bob.profile
         .seal_content_for_device(

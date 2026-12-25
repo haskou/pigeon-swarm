@@ -29,6 +29,10 @@ const ACCOUNTS: usize = 5;
 /// The writes queued on each account when the child fails.
 const WRITES: usize = 8;
 
+/// The rounds of writes a child queues until one still waits: a busy machine can end a whole round
+/// before the child looks at it.
+const ROUNDS: usize = 100;
+
 /// The children started one after another.
 const RUNS: usize = 12;
 
@@ -55,18 +59,20 @@ fn failing_child() {
         for (scene, _folder) in &scenes {
             handles.push(scene.open().await.unwrap());
         }
-        let mut writes: Vec<_> = handles
-            .iter()
-            .flat_map(|handle| {
-                (0..WRITES).map(|_| {
-                    handle.set_history_retention(Some(RetentionSetting::new(1_000).unwrap()))
+        for _ in 0..ROUNDS {
+            let mut writes: Vec<_> = handles
+                .iter()
+                .flat_map(|handle| {
+                    (0..WRITES).map(|_| {
+                        handle.set_history_retention(Some(RetentionSetting::new(1_000).unwrap()))
+                    })
                 })
-            })
-            .collect();
-        let last = writes.pop().unwrap();
-        let polled = pin!(last).poll(&mut Context::from_waker(Waker::noop()));
-        assert!(matches!(polled, Poll::Pending), "every write had ended");
-        panic!("{FAILURE}");
+                .collect();
+            let last = writes.pop().unwrap();
+            let polled = pin!(last).poll(&mut Context::from_waker(Waker::noop()));
+            assert!(!matches!(polled, Poll::Pending), "{FAILURE}");
+        }
+        panic!("every write of {ROUNDS} rounds had ended");
     });
 }
 

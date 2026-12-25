@@ -131,9 +131,10 @@ fn completing_the_first_round_leaves_the_second_pending() {
     assert_eq!(verdict.transition(), Transition::Complete);
     record.apply(verdict);
     let done = record.schedule(b"public");
-    assert!(done.is_rotated_for(&first) && done.is_rotated_for(&earlier));
-    assert!(!done.is_rotated_for(&second));
-    assert_eq!(done.rounds(), [round(3, 9, false, &[second])]);
+    assert_eq!(
+        *done,
+        schedule(&[first, earlier], vec![parts(3, 9, false, &[second])])
+    );
 }
 
 #[test]
@@ -145,7 +146,7 @@ fn completing_a_linked_round_removes_the_round_and_its_link() {
     record.apply(complete(&record.read(), linked_handle).unwrap());
     let done = record.schedule(b"public");
     assert_eq!(done.rounds().len(), 0);
-    assert!(done.is_rotated_for(&key_a));
+    assert_eq!(done.rotated_for().collect::<Vec<_>>(), vec![&key_a]);
 }
 
 #[test]

@@ -2,18 +2,20 @@
 //! The fan-out records of a device (spec section 3.8.10; the layout is
 //! `pigeon_store::grant_fanout`): which devices of an account already got the
 //! grant-only message of the own mailbox. The activation of a linked device
-//! writes them, and so does a change of the grant outside a rotation round
+//! writes them, and so does every change of the grant
 //! ([`Profile::rearm_fanouts_in`]); the other calls read them, mark a device
 //! done and delete a record that has nothing left.
 
-use pigeon_crypto::account::ACCOUNT_ID_LEN;
+use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
-    correspondents,
+    contacts, correspondents,
     database::Transaction,
-    error::StoreError,
+    error::{MailboxError, StoreError},
     grant_fanout::{self, DoneEntry, FanoutRecord, Pending},
     own_mailboxes,
+    received_grants::{self, SenderAccountId},
+    sessions,
 };
 
 use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
@@ -59,34 +61,53 @@ impl Profile {
         )?)
     }
 
-    /// The networks in which `record` still has a grant-only message to send: this
-    /// device has a mailbox there, the correspondent lists it, and an active
-    /// device of `contact` whose grant is held is not recorded done. A device
-    /// without a grant gets no message of its own: it learns the grant with the
-    /// next message to it, or with the answer to its own next intro message. The
-    /// grant is only counted ([`Profile::holds_grant`]), never opened.
+    /// The networks in which the devices of `contact` can be told of the grant: this device has a
+    /// mailbox there and the correspondent lists it.
+    pub(crate) fn fanout_networks(
+        &self,
+        contact: &StoredContact,
+    ) -> Result<Vec<NetworkId>, SdkError> {
+        Ok(self.grantable_networks(contact.identity_doc_crypto().network_ids())?)
+    }
+
+    /// The networks of [`Profile::fanout_networks`] in which `record` still has a grant-only
+    /// message to send: an active device of `contact` is not recorded done there. A device whose
+    /// own grant this device does not hold counts as well: who is told was decided for the whole
+    /// account when the record was written ([`Profile::rearm_fanouts_in`]).
     pub(crate) fn fanout_outstanding(
         &self,
         record: &FanoutRecord,
         contact: &StoredContact,
     ) -> Result<Vec<NetworkId>, SdkError> {
-        let mut outstanding = Vec::new();
-        for network in self.grantable_networks(contact.identity_doc_crypto().network_ids())? {
-            for device in contact.active_holders() {
-                let hash = device.key().device_address_hash();
-                if !record.is_done(&hash, &network) && self.holds_grant(&device, &network)? {
-                    outstanding.push(network);
-                    break;
-                }
-            }
-        }
-        Ok(outstanding)
+        let hashes: Vec<[u8; 32]> = contact
+            .active_holders()
+            .iter()
+            .map(|holder| holder.key().device_address_hash())
+            .collect();
+        let mut networks = self.fanout_networks(contact)?;
+        networks.retain(|network| hashes.iter().any(|hash| !record.is_done(hash, network)));
+        Ok(networks)
     }
 
-    /// The grant of the own mailbox in `network` changed outside a rotation round: every accepted
-    /// correspondent and the other devices of this account are still to be told, written in the
-    /// transaction of the change, so that no crash leaves a change that nobody is told. The
-    /// accounts are read in it too: a contact deleted before does not come back.
+    /// Whether this device holds a write grant of any device of the account `carried`, in any
+    /// network. A grant name that does not read counts as held: the account is told rather than
+    /// left out. Errors: `Store`.
+    pub(crate) fn holds_a_grant_of(
+        &self,
+        carried: &[u8; ACCOUNT_ID_LEN],
+    ) -> Result<bool, SdkError> {
+        let account = SenderAccountId(*carried);
+        Ok(unreadable_counts_as_held(
+            received_grants::holds_any_of_account(&self.database, &account),
+        )?)
+    }
+
+    /// The grant of the own mailbox in `network` changed: every accepted correspondent that may
+    /// hold the old one ([`may_hold_own_grant_in`]) and the other devices of this account are
+    /// still to be told, written in the transaction of the change, so that no crash leaves a
+    /// change that nobody is told. The accounts are read in it too: a contact deleted before does
+    /// not come back. A correspondent whose records do not read is passed over and counted in the
+    /// log, so it never stops a rotation.
     ///
     /// # Errors
     /// [`StoreError::BackendFault`] and the authentication errors of a row.
@@ -95,11 +116,19 @@ impl Profile {
         transaction: &Transaction<'_>,
         network: &NetworkId,
     ) -> Result<(), StoreError> {
-        let accepted = correspondents::accepted_account_ids_in(transaction)?.accounts;
-        for account in accepted.iter().chain([self.account_id()]) {
-            grant_fanout::rearm_in(transaction, account.as_bytes(), network)?;
+        let accepted = correspondents::accepted_account_ids_in(transaction)?;
+        if accepted.skipped > 0 {
+            tracing::warn!(
+                count = accepted.skipped,
+                "contacts with a damaged record are not told of a new mailbox grant"
+            );
         }
-        Ok(())
+        for account in &accepted.accounts {
+            if may_hold_own_grant_in(transaction, account)? {
+                grant_fanout::rearm_in(transaction, account.as_bytes(), network)?;
+            }
+        }
+        grant_fanout::rearm_in(transaction, self.account_id().as_bytes(), network)
     }
 
     /// Records in `record`, the one of the own account, that the device whose key hashes to
@@ -140,5 +169,34 @@ impl Profile {
     /// (`FanoutChanged` when the stored bytes moved; nothing is deleted).
     pub(crate) fn finish_fanout(&self, record: &FanoutRecord) -> Result<(), SdkError> {
         Ok(grant_fanout::finish(&self.database, record)?)
+    }
+}
+
+/// Whether a device of the accepted correspondent `account` may hold the grant this device gave
+/// before a change (ADR 0021 section 2.15): it is still to be told of an earlier one, or this
+/// device has a session with it, holds a grant of it, or knows that a device of it was removed. The
+/// last one is asked because learning a removal deletes the sessions and the grants of that device,
+/// while a device that it linked may hold the grant. Somebody the user only added shows none of
+/// them.
+fn may_hold_own_grant_in(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+) -> Result<bool, StoreError> {
+    if grant_fanout::is_stored_in(transaction, account.as_bytes())?
+        || sessions::account_bytes_in(transaction, account)? > 0
+    {
+        return Ok(true);
+    }
+    let sender = SenderAccountId(*account.as_bytes());
+    let held = received_grants::holds_any_of_account_in(transaction, &sender);
+    Ok(unreadable_counts_as_held(held)?
+        || contacts::shows_a_removed_device_in(transaction, account)?)
+}
+
+/// `held` with a grant name that does not read as a held grant.
+fn unreadable_counts_as_held(held: Result<bool, StoreError>) -> Result<bool, StoreError> {
+    match held {
+        Err(StoreError::Mailbox(MailboxError::ReceivedGrantMalformed)) => Ok(true),
+        other => other,
     }
 }

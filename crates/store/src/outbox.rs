@@ -67,7 +67,7 @@ pub use contact_gone::drop_for_deleted_contact_in;
 pub use continuation::{reroute_in, reseal_in};
 pub use copy::{QueuedCopy, Route};
 pub use drops::{
-    ExpiredCopies, drop_address_in, drop_every_copy_in, drop_history_gone_in, drop_key_in,
+    ExpiredCopies, drop_address_in, drop_every_copy_in, drop_history_gone_in, drop_keys_in,
     drop_outside_in, drop_queued_for_account, expire_account_in,
 };
 pub use ending::{acknowledge_in, finish_in};

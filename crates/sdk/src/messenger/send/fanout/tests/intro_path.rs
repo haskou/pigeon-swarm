@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one path to the intro queue (`routes.rs`, `intro_at`), read by its two
-//! callers: the intro route of a grant-only message of the rotation
+//! callers: the intro route of a grant-only message
 //! (`deliver_grant_by_intro`, which takes no mailbox node and never `Put`s,
-//! also with a grant held) and the fan-out of a linked device, which never
-//! `Put`s either. A refusal
+//! also with a grant held) and the fan-out, which asks one node after another.
+//! A refusal
 //! carried by the wire and a failure that is no answer are told apart by each,
 //! by its own rule: the route makes the first unreachable and retries the
 //! second; the fan-out leaves the device pending for the first and ends the run
@@ -45,7 +45,7 @@ async fn by_intro_then(intro: Answer) -> Result<Delivery, SdkError> {
     assert_eq!(
         scene.mesh.all_put_attempts(),
         0,
-        "the intro route of the rotation never puts"
+        "the intro route never puts"
     );
     delivery
 }
@@ -74,6 +74,33 @@ async fn the_route_retries_a_device_when_the_intro_send_gets_no_answer() {
         ))),
         "no node answered: nothing was refused, a later try can deliver"
     );
+}
+
+#[tokio::test]
+async fn the_route_makes_a_device_unreachable_when_one_node_refuses_and_one_is_silent() {
+    let scene = Scene::new(&[(SEED_B, 1)]);
+    let correspondent = &scene.correspondents[0];
+    run(&scene).await;
+    scene
+        .mesh
+        .answer_intros([Answer::Refused(ErrorCode::QuotaExceeded)]);
+    scene.mesh.silence("silent-node");
+    let device = DeviceId::new(1).unwrap();
+
+    let delivery = scene
+        .messenger()
+        .deliver_grant_by_intro(
+            &["refusing-node", "silent-node"],
+            &correspondent.id(),
+            device,
+            &scene.network,
+        )
+        .await;
+
+    let unreachable = DeviceUnreachable {
+        device: SdkDeviceId::from_crypto(device),
+    };
+    assert_eq!(delivery, Ok(Delivery::Unreachable(unreachable)));
 }
 
 #[tokio::test]

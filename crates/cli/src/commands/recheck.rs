@@ -20,8 +20,7 @@ use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
     Messenger, NetworkId, NetworkNodes, NodeRoles, PendingRotation, RecheckSettings,
-    RotationRetryCause,
-    messenger::{ROTATION_TICK, RotationGrantDelivery},
+    RotationRetryCause, messenger::ROTATION_TICK,
 };
 
 use super::{CommandError, network};
@@ -87,15 +86,8 @@ pub(super) async fn while_unlocked<T>(
     };
     match roles {
         Some(roles) => {
-            let queue = RotationGrantDelivery::new(messenger, &roles);
-            Box::pin(messenger.run_with_rotation(
-                &network,
-                &roles,
-                &queue,
-                ROTATION_TICK,
-                work_and_recheck,
-            ))
-            .await
+            Box::pin(messenger.run_with_rotation(&network, &roles, ROTATION_TICK, work_and_recheck))
+                .await
         }
         None => work_and_recheck.await,
     }
@@ -115,7 +107,7 @@ fn status_lines(before: &[PendingRotation], now: &[PendingRotation]) -> Vec<Stri
         .map(PendingRotation::network)
         .filter(|network| !now.iter().any(|current| current.network() == *network))
         .collect();
-    // One network has an entry for its registration and one for each round.
+    // One network has an entry for its registration and one for its contacts.
     cleared.dedup();
     pending
         .chain(cleared.into_iter().map(cleared_line))
@@ -123,19 +115,27 @@ fn status_lines(before: &[PendingRotation], now: &[PendingRotation]) -> Vec<Stri
 }
 
 /// `mailbox rotation pending in network <network>: <cause>, failed
-/// attempts: <n>; trying again`: the network as the hexadecimal of its id.
+/// attempts: <n>; trying again`, or `contacts not told yet of the mailbox in
+/// network <network>, failed attempts: <n>; trying again`: the network as the
+/// hexadecimal of its id.
 fn pending_line(rotation: &PendingRotation) -> String {
+    let network = pigeon_sdk::lowercase_hex(rotation.network().as_bytes());
+    let attempts = rotation.failed_attempts();
     let cause = match rotation.cause() {
         RotationRetryCause::QuotaExceeded => "the node refused it for lack of quota",
         RotationRetryCause::NoAnswer => "the node did not answer",
         RotationRetryCause::Refused => "the node refused it",
-        RotationRetryCause::GrantMessages => "the messages to your contacts are not all delivered",
         RotationRetryCause::LocalFailure => "this device could not read or write its data",
+        RotationRetryCause::GrantMessages => {
+            return format!(
+                "contacts not told yet of the mailbox in network {network}, failed attempts: \
+                 {attempts}; trying again"
+            );
+        }
     };
     format!(
-        "mailbox rotation pending in network {}: {cause}, failed attempts: {}; trying again",
-        pigeon_sdk::lowercase_hex(rotation.network().as_bytes()),
-        rotation.failed_attempts()
+        "mailbox rotation pending in network {network}: {cause}, failed attempts: {attempts}; \
+         trying again"
     )
 }
 

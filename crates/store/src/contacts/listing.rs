@@ -204,6 +204,26 @@ pub fn username_of(
     })
 }
 
+/// Whether the stored device list of the contact `account_id` shows that a device of it was
+/// removed: it names a revoked key, or it has a floor above 0 (a list at its entry cap drops old
+/// revoked keys and keeps only a higher floor, ADR 0011 section 2.6.4, point 7). `false` for an
+/// account with no contact. Only the layout of the row is read and no device key is checked, so
+/// the answer decides whom this device writes to and is never trust.
+///
+/// # Errors
+///
+/// [`ContactError::ContactMalformed`] for a record whose layout does not read back;
+/// [`StoreError::BackendFault`].
+pub fn shows_a_removed_device_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<bool, StoreError> {
+    let Some(record) = transaction.get(&record_name(account_id))? else {
+        return Ok(false);
+    };
+    Rows::read(&record).map(|rows| rows.shows_a_removed_device())
+}
+
 /// The account of the contact whose record name ends in `account_hex` and those of its revoked
 /// device keys whose device address hash is in `held`, the hashes the session names of that
 /// account hold; `None` when no contact is stored under that name or no revoked key is in `held`.

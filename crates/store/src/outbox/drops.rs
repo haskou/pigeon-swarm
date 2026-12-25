@@ -12,7 +12,10 @@
 //! reason and ends each copy as what this device knows of it. A history that was deleted drops the
 //! copies that carry a text of it and keeps the control copies, which hold none; it also deletes
 //! the unsent texts of the account, which are no copies and leave no finished record. No other drop
-//! touches an unsent text.
+//! touches an unsent text. A revocation deletes for a key only in the families that hold a copy
+//! for it.
+
+use std::collections::BTreeSet;
 
 use pigeon_core::outbox::{
     MessageId,
@@ -21,18 +24,20 @@ use pigeon_core::outbox::{
     state::{DeliveryState, DropReason, Round, Trigger, transition},
 };
 use pigeon_crypto::account::AccountId;
+use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
 
 use super::ending::{ending_of, write_terminal};
 use super::names::{
-    NameRange, awaiting_identity, canonical_awaiting, canonical_pending, canonical_queued,
-    pending_identity, queued_identity,
+    AWAITING_PREFIX, NameRange, PENDING_PREFIX, QUEUED_PREFIX, awaiting_identity,
+    canonical_awaiting, canonical_pending, canonical_queued, key_hash, pending_identity,
+    queued_identity,
 };
 use super::pruning::prune_over_cap;
 use crate::database::{RawRecords, Transaction};
 use crate::error::{OutboxError, StoreError};
 
-/// The three ranges a drop covers for one address, key or account, or for the whole profile.
+/// The three ranges a drop covers for one address or account, or for the whole profile.
 struct DropRanges {
     pending: NameRange,
     queued: NameRange,
@@ -45,14 +50,6 @@ impl DropRanges {
             pending: NameRange::pending_address(address),
             queued: NameRange::queued_address(address),
             awaiting: NameRange::awaiting_address(address),
-        }
-    }
-
-    fn of_key(prefix: &SessionRecordKeyPrefix) -> Self {
-        Self {
-            pending: NameRange::pending_key(prefix),
-            queued: NameRange::queued_key(prefix),
-            awaiting: NameRange::awaiting_key(prefix),
         }
     }
 
@@ -94,26 +91,61 @@ pub fn drop_address_in(
     )
 }
 
-/// Drops every pending text, queued copy and copy awaiting its acknowledgement of one device key
-/// under any device id (one key can hold rows under two ids), for `reason`: the revocation of a
-/// key. Returns how many rows were removed.
+/// Drops every pending text, queued copy and copy awaiting its acknowledgement of each of `keys` of
+/// `account` under any device id (one key can hold rows under two ids), for `reason`, then prunes
+/// the finished records once, also when no key is given. Each family is listed once over the names
+/// of the account, and a key costs a deletion only in the families that hold a row for it. Returns
+/// how many rows were removed for all of them.
 ///
 /// # Errors
 /// As [`drop_address_in`].
-pub fn drop_key_in(
+pub fn drop_keys_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
-    prefix: &SessionRecordKeyPrefix,
+    account: &AccountId,
+    keys: &[DeviceAuthPublicKey],
     reason: DropReason,
     now: u64,
 ) -> Result<usize, StoreError> {
-    drop_ranges(
-        transaction,
-        settings,
-        &DropRanges::of_key(prefix),
-        reason,
-        now,
-    )
+    let ending = ending_of(Trigger::Dropped(reason))?;
+    let ending = |_held| Ok(ending);
+    let held_in = |account_names: &NameRange, family| {
+        held_keys_in(transaction, account, keys, account_names, family)
+    };
+    let mut removed = 0;
+    for key in held_in(&NameRange::pending_account(account), PENDING_PREFIX)? {
+        removed += end_pending(transaction, &NameRange::pending_key(&key), now, &ending)?;
+    }
+    for key in held_in(&NameRange::queued_account(account), QUEUED_PREFIX)? {
+        removed += end_queued(transaction, &NameRange::queued_key(&key), now, &ending)?;
+    }
+    for key in held_in(&NameRange::awaiting_of_account(account), AWAITING_PREFIX)? {
+        removed += end_awaiting(transaction, &NameRange::awaiting_key(&key), now, &ending)?;
+    }
+    prune_over_cap(transaction, settings, now)?;
+    Ok(removed)
+}
+
+/// Those of `keys` that a name in `account_names`, the range of `account` in `family`, is held for.
+/// A name with a damaged end counts: the deletion of the key removes it too, so it must not hide
+/// its key.
+fn held_keys_in(
+    transaction: &Transaction<'_>,
+    account: &AccountId,
+    keys: &[DeviceAuthPublicKey],
+    account_names: &NameRange,
+    family: &str,
+) -> Result<Vec<SessionRecordKeyPrefix>, StoreError> {
+    let names = RawRecords::names_with_prefix(transaction, &account_names.first)?;
+    let held: BTreeSet<_> = names
+        .iter()
+        .filter_map(|name| key_hash(name, family))
+        .collect();
+    Ok(keys
+        .iter()
+        .filter(|key| held.contains(&key.device_address_hash()))
+        .map(|key| SessionRecordKeyPrefix::of(account, key))
+        .collect())
 }
 
 /// Drops every pending text, queued copy and copy awaiting its acknowledgement of every device of
@@ -201,17 +233,13 @@ pub fn drop_every_copy_in(
     settings: &OutboxSettings,
     now: u64,
 ) -> Result<usize, StoreError> {
-    end_ranges(
-        transaction,
-        settings,
-        &DropRanges::of_profile(),
-        now,
-        |held| {
-            transition(Some(held), Trigger::OwnDeviceRemoved)
-                .map_err(OutboxError::from)?
-                .ok_or_else(|| OutboxError::NotAnEnding.into())
-        },
-    )
+    let removed = end_ranges(transaction, &DropRanges::of_profile(), now, |held| {
+        transition(Some(held), Trigger::OwnDeviceRemoved)
+            .map_err(OutboxError::from)?
+            .ok_or_else(|| OutboxError::NotAnEnding.into())
+    })?;
+    prune_over_cap(transaction, settings, now)?;
+    Ok(removed)
 }
 
 /// What the age limit did to the queued copies of one account ([`expire_account_in`]).
@@ -361,8 +389,9 @@ pub fn drop_history_gone_in(
     Ok(())
 }
 
-/// The drop of every pending, queued and awaiting name in `ranges`: the trigger is checked
-/// first, so a reason the table does not know for a range writes nothing.
+/// The drop of every pending, queued and awaiting name in `ranges`, then the prune of the finished
+/// records: the trigger is checked first, so a reason the table does not know for a range writes
+/// nothing.
 fn drop_ranges(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
@@ -371,35 +400,66 @@ fn drop_ranges(
     now: u64,
 ) -> Result<usize, StoreError> {
     let ending = ending_of(Trigger::Dropped(reason))?;
-    end_ranges(transaction, settings, ranges, now, |_held| Ok(ending))
+    let removed = end_ranges(transaction, ranges, now, |_held| Ok(ending))?;
+    prune_over_cap(transaction, settings, now)?;
+    Ok(removed)
 }
 
 /// Ends every pending, queued and awaiting name in `ranges` in the state that `ending` gives for
-/// the state its name says. It reads names only, never a blob.
+/// the state its name says. It reads names only, never a blob, and leaves the prune of the finished
+/// records to the caller, which prunes once for all its ranges.
 fn end_ranges(
     transaction: &Transaction<'_>,
-    settings: &OutboxSettings,
     ranges: &DropRanges,
     now: u64,
     ending: impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
 ) -> Result<usize, StoreError> {
-    let pending = end_range(transaction, &ranges.pending, now, &ending, |name| {
+    let pending = end_pending(transaction, &ranges.pending, now, &ending)?;
+    let queued = end_queued(transaction, &ranges.queued, now, &ending)?;
+    let awaiting = end_awaiting(transaction, &ranges.awaiting, now, &ending)?;
+    Ok(pending + queued + awaiting)
+}
+
+/// [`end_ranges`] for a range of pending texts.
+fn end_pending(
+    transaction: &Transaction<'_>,
+    range: &NameRange,
+    now: u64,
+    ending: &impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
+) -> Result<usize, StoreError> {
+    end_range(transaction, range, now, ending, |name| {
         let identity = pending_identity(name)?;
         Some((identity.terminal_name, identity.id, DeliveryState::Pending))
-    })?;
-    let queued = end_range(transaction, &ranges.queued, now, &ending, |name| {
+    })
+}
+
+/// [`end_ranges`] for a range of queued copies.
+fn end_queued(
+    transaction: &Transaction<'_>,
+    range: &NameRange,
+    now: u64,
+    ending: &impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
+) -> Result<usize, StoreError> {
+    end_range(transaction, range, now, ending, |name| {
         let identity = queued_identity(name)?;
         let held = DeliveryState::Queued(identity.kind?);
         Some((identity.terminal_name, identity.id, held))
-    })?;
-    let awaiting = end_range(transaction, &ranges.awaiting, now, &ending, |name| {
+    })
+}
+
+/// [`end_ranges`] for a range of copies awaiting their acknowledgement.
+fn end_awaiting(
+    transaction: &Transaction<'_>,
+    range: &NameRange,
+    now: u64,
+    ending: &impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
+) -> Result<usize, StoreError> {
+    end_range(transaction, range, now, ending, |name| {
         let identity = awaiting_identity(name)?;
         // The round is in the value alone, and both rounds have one end in every range drop.
         let held = DeliveryState::AwaitingAck(Round::First);
         Some((identity.terminal_name, identity.id, held))
-    })?;
-    prune_over_cap(transaction, settings, now)?;
-    Ok(pending + queued + awaiting)
+    })
 }
 
 /// Deletes the range and writes the finished record of each name that `copy_of` reads as a
@@ -425,11 +485,37 @@ fn end_range(
 mod tests {
     //! The rows only a unit test can plant.
 
-    use pigeon_core::outbox::settings::OutboxSettings;
+    use pigeon_core::outbox::{settings::OutboxSettings, state::DropReason};
+    use pigeon_crypto::{mothers, session::record::SessionRecordKeyPrefix};
 
     use super::super::test_support::Profile;
-    use super::drop_every_copy_in;
+    use super::{drop_every_copy_in, drop_keys_in};
     use crate::database::RawRecords;
+
+    #[test]
+    fn the_drop_of_a_key_counts_the_rows_of_every_family() {
+        let profile = Profile::new();
+        let account = *mothers::account_keys_a().unwrap().account_id();
+        let key = mothers::device_auth_public_key();
+        let address = SessionRecordKeyPrefix::of(&account, &key);
+        for (family, rows) in [("p", 1), ("q", 2), ("s", 4)] {
+            for row in 0..rows {
+                let name = format!("outbox.{family}.v1.{}{row}", address.as_str());
+                RawRecords::put(&profile.database, &name, b"a row").unwrap();
+            }
+        }
+
+        let settings = OutboxSettings::default();
+        let removed = profile
+            .database
+            .transaction(|transaction| {
+                let reason = DropReason::Revoked;
+                drop_keys_in(transaction, &settings, &account, &[key], reason, 1)
+            })
+            .unwrap();
+
+        assert_eq!(removed, 7);
+    }
 
     #[test]
     fn the_drop_of_a_removed_device_deletes_a_malformed_name_with_no_finished_record() {

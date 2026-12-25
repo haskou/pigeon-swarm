@@ -7,13 +7,13 @@ use pigeon_core::outbox::state::CopyKind;
 use pigeon_core::outbox::state::{Admission, DeliveryState, DropReason, Trigger};
 use pigeon_store::error::StoreError;
 use pigeon_store::outbox::{
-    delivery_state, drop_address_in, drop_key_in, drop_queued_for_account, enqueue_in, finish_in,
+    delivery_state, drop_address_in, drop_keys_in, drop_queued_for_account, enqueue_in, finish_in,
     head_of_line, terminal_record,
 };
 
 use super::support::{
-    NOW, SEED_A, SEED_B, account, address, copy, enqueue, finished_rows, id, key, key_prefix,
-    queued_rows, settings,
+    NOW, SEED_A, SEED_B, account, address, copy, enqueue, finished_rows, id, key, queued_rows,
+    settings,
 };
 use crate::shared::Profile;
 
@@ -51,11 +51,17 @@ fn a_key_drop_removes_the_copies_under_both_device_ids_and_leaves_every_neighbou
         })
         .unwrap();
 
-    let prefix = key_prefix(SEED_A, &revoked);
     let removed = profile
         .database
         .transaction(|transaction| {
-            drop_key_in(transaction, &all, &prefix, DropReason::Revoked, NOW + 1)
+            drop_keys_in(
+                transaction,
+                &all,
+                &account(SEED_A),
+                &[revoked],
+                DropReason::Revoked,
+                NOW + 1,
+            )
         })
         .unwrap();
 

@@ -254,4 +254,11 @@ impl Profile {
         })
         .expect("a request of a test is accepted");
     }
+
+    /// Holds a contact for `account` from its records, when none is held.
+    pub(crate) fn hold_contact_for_a_test(&self, account: &AccountId, doc: &[u8], list: &[u8]) {
+        if matches!(self.contact_crypto(account), Ok(None)) {
+            self.accept_contact_crypto(account, doc, list).unwrap();
+        }
+    }
 }

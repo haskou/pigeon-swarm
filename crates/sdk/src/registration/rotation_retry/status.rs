@@ -2,7 +2,7 @@
 //! The status of a pending rotation, as a UI shows it (ADR 0025 rows W6 and
 //! W8): public, with no key, no mailbox id, no contact and no record. The
 //! parent module fills it for the registration of a mailbox, and
-//! `messenger::pacing` for the messages of a round.
+//! `messenger::pacing` for the messages that tell of its grant.
 
 use crate::identifiers::NetworkId;
 
@@ -21,16 +21,19 @@ pub enum RotationRetryCause {
     NoAnswer,
     /// The node answered and did not take the new write key.
     Refused,
-    /// The node took the new write key, and the messages that tell the contacts
-    /// about it are not all delivered.
+    /// A node took the new write key, and a contact or another device of this
+    /// account that is still to be told of the grant had no turn yet, whatever
+    /// the reason, a failure of this device included. This device tells them one
+    /// by one and goes on while the app is open; until then their messages take a
+    /// slower way.
     GrantMessages,
     /// This device could not read or write its own data.
     LocalFailure,
 }
 
 /// A rotation that waits for its next attempt, as a UI shows it: its new write
-/// key is not accepted by a node yet, or its messages are not all delivered. It
-/// leaves the status when it no longer waits. It carries no key, no mailbox id
+/// key is not accepted by a node yet, or not everybody who is to be told of it
+/// had a turn. It leaves the status when it no longer waits. It carries no key, no mailbox id
 /// and no record: only the network, why, and how often it failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingRotation {
@@ -69,7 +72,7 @@ impl PendingRotation {
     }
 
     /// How many attempts of the step it waits for failed in a row: 1 after the
-    /// first. The messages count from 1 again after the registration.
+    /// first. The messages count from 1 again for each new grant.
     #[must_use]
     pub const fn failed_attempts(&self) -> u32 {
         self.failed_attempts

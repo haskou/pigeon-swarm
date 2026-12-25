@@ -162,6 +162,31 @@ fn an_accepted_a_looked_up_and_a_carried_account_still_get_through() {
     }
 }
 
+/// The first message of an account makes its contact record: of a carried account that is a new
+/// listed contact with a name, of a stranger it is a request.
+#[test]
+fn the_first_message_of_a_carried_account_tells_its_name_once_and_of_a_stranger_tells_nothing() {
+    let bob = bob(0);
+    let (carried, unknown) = (stranger(0), stranger(1));
+    bob.profile
+        .database
+        .transaction(|transaction| {
+            correspondents::add_carried_in(transaction, carried.account_id().as_bytes())
+        })
+        .unwrap();
+    let mut told = bob.profile.contact_name_changes();
+
+    for from in [&carried, &unknown] {
+        let message = bob.first_message_from(from, 0, b"it is me");
+        open_from(&bob, &message, BlobSource::IntroQueue).unwrap();
+        assert!(holds_contact(&bob, from));
+    }
+
+    let carried = crate::identifiers::AccountId::from_crypto(carried.account_id());
+    assert_eq!(told.try_recv(), Ok(carried));
+    assert!(told.try_recv().is_err(), "nothing else was told");
+}
+
 #[test]
 fn an_open_request_stays_and_its_next_message_still_arrives() {
     let bob = bob(0);

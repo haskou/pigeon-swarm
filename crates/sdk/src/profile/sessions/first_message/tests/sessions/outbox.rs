@@ -39,6 +39,7 @@ pub(super) async fn send_queued(
         },
         from.profile.sent_row_now(),
     );
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     let sealed = from

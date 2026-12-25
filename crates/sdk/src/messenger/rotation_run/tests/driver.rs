@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The trigger of the rotation (spec section 4.5.7, "When the rotation runs": at
-//! the open and while the app stays open; row W3): a driver that runs while the
-//! profile is unlocked, like `OwnListRecheck::run`. It calls the run once when
-//! it starts, which is the call at the open, and again every tick until its
-//! stop future completes, so a round whose deadline passes while the app is
+//! the open and while the app stays open; row W3): `Messenger::run_with_rotation`
+//! runs the rotation beside the work that has the profile open. It calls the run
+//! once before the work, which is the call at the open, and again every tick until
+//! the work ends, so a round whose deadline passes while the app is
 //! open is rotated with no further call. The clock of the profile is moved by
 //! hand while the driver runs. The tokio clock is paused (`start_paused`): a
 //! sleep ends only when the runtime has nothing else to do, which moves the
@@ -16,13 +16,11 @@ use std::time::Duration;
 
 use pigeon_crypto::clock::{Timer, timeout};
 use pigeon_platform::timer::TokioTimer;
-use tokio::sync::Notify;
 
 use super::{
     AFTER_EVERY_DEADLINE, BEFORE_EVERY_DEADLINE, SEED_B, due_scene,
     mesh::Mesh,
     outcomes,
-    queue::Queue,
     scene::{Scene, two_node_roles},
 };
 use crate::messenger::{Messenger, RoundOutcome};
@@ -63,30 +61,13 @@ async fn driven_on<T>(
     tick: Duration,
     script: impl AsyncFnOnce(&Scene) -> T,
 ) -> T {
-    let queue = Queue::default().logging_into(scene.mesh.clone());
     let roles = two_node_roles();
-    let stop = Notify::new();
     let network = SdkNetworkId::from_proto(scene.network.clone());
-    let driver =
-        messenger.run_rotations_while_unlocked(&network, &roles, &queue, tick, stop.notified());
-    let play = async {
-        let result = script(scene).await;
-        stop.notify_one();
-        result
-    };
-    // The driver must end when the script ends and stop completes: a driver that
-    // sleeps through its tick or ignores stop would hang here, so the wait is
-    // bounded and a hang is a failed assertion, not a timeout of the runner.
-    let ended = timeout(&TokioTimer, DEADLINE + END_WITHIN, async {
-        tokio::join!(driver, play)
-    })
-    .await;
-    assert!(
-        ended.is_ok(),
-        "the driver did not end when its stop future completed"
-    );
-    let ((), result) = ended.unwrap();
-    result
+    let driver = messenger.run_with_rotation(&network, &roles, tick, script(scene));
+    // The driver must end when the script ends: one that sleeps through its tick would hang
+    // here, so the wait is bounded and a hang is a failed assertion, not a timeout of the runner.
+    let ended = timeout(&TokioTimer, DEADLINE + END_WITHIN, driver).await;
+    ended.expect("the driver ends with the script")
 }
 
 /// Waits until a node accepted `count` registrations, or the deadline; whether
@@ -152,7 +133,7 @@ async fn the_driver_runs_once_when_it_starts_without_waiting_for_a_tick() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_driver_ends_when_the_stop_future_completes_and_runs_nothing_after() {
+async fn the_driver_ends_with_the_work_and_runs_nothing_after() {
     let mut scene = scene_with_a_round_that_is_not_due();
     scene.advance(AFTER_EVERY_DEADLINE);
     let reached = driven(&scene, TEST_TICK, async |scene| registered(scene, 1).await).await;

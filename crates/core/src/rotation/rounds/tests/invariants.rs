@@ -20,7 +20,6 @@ fn a_schedule_holds_what_it_was_made_of() {
     )
     .unwrap();
     assert_eq!(made.rotated_for().collect::<Vec<_>>(), vec![&earlier]);
-    assert!(made.is_rotated_for(&earlier) && !made.is_rotated_for(&first));
     assert_eq!(
         made.rounds(),
         [

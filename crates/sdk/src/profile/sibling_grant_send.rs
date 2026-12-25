@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The sibling step of the rotation: the new grant of this device's mailbox
-//! goes to each active sibling of the own account through its intro queue (spec
-//! section 4.5.7 and row W9 of section 3.2.1; ADR 0021 section 2.6).
+//! The other devices of the own account: each active one gets the new grant of
+//! this device's mailbox through its intro queue (spec section 4.5.7 and row W9
+//! of section 3.2.1; ADR 0021 sections 2.6 and 2.15).
 //!
-//! It runs inside the rotation, after the registration of version + 1 and the
-//! correspondents' messages; its outcome does not hold the round. Order (the
-//! steps of `sessions/device_send/own_account.rs`): a removed device stops
-//! before any connection (rows W11 and D16); the own `DeviceList` is fetched,
-//! observed and verified, and a list that shows this device removed stops the
-//! run before any bundle is fetched; the siblings are the active holders by the
-//! one holder rule (`Profile::own_holder_in`) minus the own key; each gets one
-//! blob, the one-entry own grant batch in the intro-queue size class; the blob
-//! goes into its intro queue (`ReserveIntro`, `PutIntro`), at the next class N
-//! node after a refusal, and never by a `Put` into its mailbox. A sibling no
-//! node took a blob for is counted and gets nothing more from this round. The fan-out
-//! (`messenger/send/fanout.rs`) takes the same steps one sibling at a time ([`SiblingStep`]),
-//! because it records each one it told.
+//! The fan-out (`messenger/send/fanout.rs`) takes these steps one sibling at a
+//! time ([`SiblingStep`]), because it records each one it told, and asks again
+//! for one that no node took the blob for. Order (the steps of
+//! `sessions/device_send/own_account.rs`): a removed device stops before any
+//! connection (rows W11 and D16); the own `DeviceList` is fetched, observed and
+//! verified, and a list that shows this device removed stops the run before any
+//! bundle is fetched; the siblings are the active holders by the one holder rule
+//! (`Profile::own_holder_in`) minus the own key; each gets one blob, the
+//! one-entry own grant batch in the intro-queue size class; the blob goes into
+//! its intro queue (`ReserveIntro`, `PutIntro`), at the next class N node after a
+//! refusal, and never by a `Put` into its mailbox.
 
 use std::sync::Arc;
 
@@ -36,30 +34,6 @@ use crate::{
     error::{IntroSendError, SdkError, is_silence},
     port::{DirectoryConnector, IntroNode as _, NodeConnector},
 };
-
-/// What one run of the sibling step did, in counts only: it names no account,
-/// device or network.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SiblingReport {
-    sent: usize,
-    pending: usize,
-}
-
-impl SiblingReport {
-    /// The siblings a node stored the blob for in this run.
-    #[must_use]
-    pub const fn sent(&self) -> usize {
-        self.sent
-    }
-
-    /// The active siblings no node stored a blob for in this run. The round
-    /// completes after this step whatever it reached, so it does not try them
-    /// again.
-    #[must_use]
-    pub const fn pending(&self) -> usize {
-        self.pending
-    }
-}
 
 /// The sibling step after its requests for all siblings: the own list a node served, and what
 /// each sibling in it gets.
@@ -87,64 +61,25 @@ impl<C: DirectoryConnector> SiblingStep<'_, C> {
 pub(crate) enum SiblingAnswer {
     /// A node stored it.
     Stored,
-    /// Every node refused it, or it could not be sealed.
+    /// Every node refused it, or refused what sealing it needs.
     Refused,
+    /// It could not be sealed.
+    NotSealed,
     /// No node stored it, and one gave no answer.
     Silent,
 }
 
-impl SiblingAnswer {
-    /// Whether a node stored the blob.
-    pub(crate) const fn is_stored(self) -> bool {
-        matches!(self, Self::Stored)
-    }
-
-    /// Whether a node gave no answer.
-    pub(crate) const fn is_silent(self) -> bool {
-        matches!(self, Self::Silent)
-    }
-}
-
 impl Profile {
-    /// Sends `grant`, the grant of this device's new mailbox write key, to
-    /// every active sibling of the verified own `DeviceList`, one blob per
-    /// sibling, into its intro queue on the class N nodes `nodes` (module
-    /// documentation). With no node nothing is asked or sent.
+    /// The step that sends `grant`, the grant of this device's new mailbox write key, up to the
+    /// own list that the first of the class N nodes `nodes` serves; `None` with no node: nothing is
+    /// asked then.
     ///
     /// # Errors
     /// `OwnDeviceRemoved` (also when the fetched list shows it; no bundle
     /// fetched), `OwnRecordsNotPublished` (before any request), and the
     /// own-list fetch's: no sibling is known, nothing is sent;
     /// `OwnRecordInvalid` with `InvalidJoinState` while the own list is not
-    /// settled (before any request). Per-sibling results are in the report.
-    pub(crate) async fn send_sibling_grants<C: NodeConnector + DirectoryConnector>(
-        &self,
-        account: &DeviceAccount,
-        connector: &C,
-        nodes: &[&str],
-        grant: &WriteGrant,
-        clock: Arc<dyn Clock>,
-    ) -> Result<SiblingReport, SdkError> {
-        let mut report = SiblingReport::default();
-        let step = self.sibling_step(account, connector, nodes, grant, clock);
-        let Some(mut step) = step.await? else {
-            return Ok(report);
-        };
-        for device_id in step.device_ids() {
-            let Some(sibling) = self.sibling_in(&step, device_id)? else {
-                continue;
-            };
-            if self.send_to_sibling(&mut step, &sibling).await?.is_stored() {
-                report.sent += 1;
-            } else {
-                report.pending += 1;
-            }
-        }
-        Ok(report)
-    }
-
-    /// The step up to the served own list; `None` with no node. Errors: as
-    /// [`Profile::send_sibling_grants`].
+    /// settled (before any request).
     pub(crate) async fn sibling_step<'a, C: DirectoryConnector>(
         &self,
         account: &'a DeviceAccount,
@@ -216,13 +151,14 @@ impl Profile {
             }
             Err(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
             Err(SdkError::Transport(error)) if is_silence(&error) => Ok(SiblingAnswer::Silent),
+            Err(SdkError::Transport(_)) => Ok(SiblingAnswer::Refused),
             // No session at the floor, or a bundle that does not verify for
             // the listed key and the own account.
-            Err(_) => Ok(SiblingAnswer::Refused),
+            Err(_) => Ok(SiblingAnswer::NotSealed),
         }
     }
 
-    /// Step 5 of the module documentation: leaves `blob` in the intro queue of
+    /// The last step of the module documentation: leaves `blob` in the intro queue of
     /// `sibling` at the first node of `nodes` that stores it.
     /// Errors: [`SdkError::OwnDeviceRemoved`] for a removed device (each send
     /// takes its own permit).

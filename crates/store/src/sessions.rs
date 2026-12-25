@@ -183,8 +183,8 @@ pub fn delete_in(
 
 /// Removes every row of one device key inside `transaction`, under any device
 /// id, and returns how many were there (ADR 0011 section 2.6, merge list, point 6.5).
-/// Called by the caller that learns a revocation, in the transaction that
-/// stores the list.
+/// A revocation goes through [`crate::revoked_keys::delete_rows_in`], which calls this only for a
+/// key that holds a session row.
 ///
 /// A range on the primary key, so its cost does not grow with the table. A row
 /// name is `session.v1.`, the prefix and the id. The prefix ends with its `.`,
@@ -291,7 +291,24 @@ pub fn session_key_hashes_of(
     database: &Database,
     account_hex: &str,
 ) -> Result<BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>, StoreError> {
-    let names = database.names_with_prefix(&format!("{NAME_PREFIX}{account_hex}."))?;
+    key_hashes(database, account_hex)
+}
+
+/// As [`session_key_hashes_of`], for `account_id` and as `transaction` sees the rows, with its own
+/// writes.
+pub(crate) fn session_key_hashes_in(
+    transaction: &Transaction<'_>,
+    account_id: &AccountId,
+) -> Result<BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>, StoreError> {
+    key_hashes(transaction, &StoredAddressKey::account_part_of(account_id))
+}
+
+/// The one listing of the session keys of an account.
+fn key_hashes(
+    records: &impl RawRecords,
+    account_hex: &str,
+) -> Result<BTreeSet<[u8; DEVICE_ADDRESS_HASH_LEN]>, StoreError> {
+    let names = records.names_with_prefix(&format!("{NAME_PREFIX}{account_hex}."))?;
     Ok(names
         .iter()
         .filter_map(|name| account_and_key_hash(name.strip_prefix(NAME_PREFIX)?))

@@ -42,7 +42,7 @@ async fn a_run_leaves_one_blob_in_the_intro_queue_of_the_one_active_sibling() {
     assert_eq!(intro.device_id, 2);
     assert_eq!(intro.key, home.device(2).key_hash(), "the key of the list");
     assert_eq!(intro.address, NODE);
-    assert_eq!((report.sent(), report.pending()), (1, 0));
+    assert_eq!((report.sent, report.pending), (1, 0));
 }
 
 #[tokio::test]
@@ -59,7 +59,7 @@ async fn a_run_leaves_one_blob_for_each_of_two_active_siblings() {
         .collect();
     devices.sort_unstable();
     assert_eq!(devices, [2, 3]);
-    assert_eq!((report.sent(), report.pending()), (2, 0));
+    assert_eq!((report.sent, report.pending), (2, 0));
 }
 
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn a_node_that_refuses_the_ticket_makes_the_run_try_the_next_class_n_node(
     let stored = home.mesh.stored_intros();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].address, OTHER_NODE);
-    assert_eq!((report.sent(), report.pending()), (1, 0));
+    assert_eq!((report.sent, report.pending), (1, 0));
 }
 
 #[tokio::test]
@@ -157,9 +157,9 @@ async fn a_sibling_no_node_answers_for_is_pending_and_the_next_run_stores_its_bl
     let after_the_first = home.mesh.stored_intros().len();
     let second = home.run().await.unwrap();
 
-    assert_eq!((first.sent(), first.pending()), (0, 1));
+    assert_eq!((first.sent, first.pending), (0, 1));
     assert_eq!(after_the_first, 0, "nothing stored in the first run");
-    assert_eq!((second.sent(), second.pending()), (1, 0));
+    assert_eq!((second.sent, second.pending), (1, 0));
     assert_eq!(home.mesh.stored_intros().len(), 1);
 }
 

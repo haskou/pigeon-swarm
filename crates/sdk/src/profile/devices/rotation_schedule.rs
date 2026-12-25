@@ -27,6 +27,7 @@ use pigeon_crypto::{error::CryptoError, random::uniform::UniformUse};
 use pigeon_platform::clock::Clock;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
+    database::Transaction,
     error::{MailboxError, OwnDeviceError, StoreError},
     own_mailboxes::{self, OwnMailbox},
     rotation_mark,
@@ -148,12 +149,13 @@ impl Profile {
         })
     }
 
-    /// How many rounds of the rotation are due now, with the effect of
-    /// `due_rotation_rounds`: the first call seals them and sends nothing. A
-    /// removed device has none.
+    /// How many rounds of the rotation are due now, for tests only. The call
+    /// seals the due rounds, as `due_rotation_rounds` does, and sends nothing.
+    /// A removed device has none.
     ///
     /// # Errors
     /// `Crypto` (clock before 1970), `OwnRecordInvalid`, `Store`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn due_rotation_round_count(&self) -> Result<usize, SdkError> {
         self.due_rotation_rounds().map(|rounds| rounds.len())
     }
@@ -177,10 +179,11 @@ impl Profile {
             .collect())
     }
 
-    /// The last call of the rotation: the write key of the mailbox was rotated
-    /// for the keys of `round` and the grant queue took the grant-only messages
-    /// (spec section 4.5.7). The round goes with its link; the others stay. The
-    /// handle is consumed: a round completes once.
+    /// The last call of the rotation: a node accepted the write key made for the
+    /// keys of `round` (spec section 4.5.7). Telling the correspondents and the
+    /// other devices is not part of the round: who is still to be told was
+    /// written with the new key. The round goes with its link; the others stay.
+    /// The handle is consumed: a round completes once.
     ///
     /// # Errors
     /// `Store` with `RotationRoundUnknown` for a round not sealed in the store.
@@ -194,7 +197,8 @@ impl Profile {
 
     /// The mailbox of `round` with its new write key, the middle call of the
     /// rotation (spec section 4.5.7; row W5). The link decides, so a restart
-    /// never makes a second key: no link rotates and links in one transaction;
+    /// never makes a second key: no link rotates, links and writes who is still
+    /// to be told in one transaction ([`Profile::rotate_and_arm`]);
     /// a link at or below the stored version reuses the mailbox (ADR 0021
     /// section 2.3), above it is `OwnRecordInvalid`.
     pub(crate) fn round_mailbox(
@@ -218,10 +222,12 @@ impl Profile {
                 )));
             }
         }
-        match self
-            .vault
-            .rotate_mailbox_for_round(&self.database, &stored, round, clock)
-        {
+        let link = |transaction: &Transaction<'_>, version: u64| {
+            let read = rotation_mark::read_in(transaction)?;
+            let verdict = rounds::link(&read, round, version)?;
+            rotation_mark::apply_in(transaction, verdict)
+        };
+        match self.rotate_and_arm(&stored, clock, link) {
             Ok(rotated) => Ok(Some(rotated)),
             Err(StoreError::Mailbox(MailboxError::OwnMailboxChanged)) => Ok(None),
             Err(other) => Err(own_store_error(other)),

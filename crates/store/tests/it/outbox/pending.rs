@@ -11,14 +11,14 @@ use pigeon_core::outbox::state::{
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
     PendingCopy, QueuedCopy, Route, SealedBlob, check_room, delivery_state, drop_address_in,
-    drop_every_copy_in, drop_key_in, drop_outside_in, drop_queued_for_account, finish_in,
+    drop_every_copy_in, drop_keys_in, drop_outside_in, drop_queued_for_account, finish_in,
     head_of_line, keep_pending_in, pending_of_address, queued_accounts, reseal_in, state_of_copy,
     terminal_record,
 };
 
 use super::support::{
     NOW, SEED_A, SEED_B, SEED_C, account, address, awaiting_first, awaiting_rows, copy,
-    copy_of_len, enqueue, enqueue_admitted, finished_rows, id, keep, key, key_prefix, message_copy,
+    copy_of_len, enqueue, enqueue_admitted, finished_rows, id, keep, key, message_copy,
     pending_copy, pending_rows, queued_rows, reseal_copy, settings, take,
 };
 use crate::shared::Profile;
@@ -873,10 +873,11 @@ fn every_range_drop_covers_the_pending_texts_and_writes_the_reason_of_each() {
     profile
         .database
         .transaction(|transaction| {
-            drop_key_in(
+            drop_keys_in(
                 transaction,
                 &all,
-                &key_prefix(SEED_A, &revoked_key),
+                &account(SEED_A),
+                &[revoked_key],
                 DropReason::Revoked,
                 NOW,
             )

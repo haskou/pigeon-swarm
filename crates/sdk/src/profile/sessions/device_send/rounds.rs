@@ -157,7 +157,7 @@ impl Profile {
         // No message of this path goes to the own account (spec section 3.8.11,
         // "Kind"): before any request, bundle or one-time prekey, on every
         // caller of the rounds (text, grant-only, intro answer). A grant for a
-        // sibling goes by `send_sibling_grants`.
+        // sibling goes by `Profile::send_to_sibling`.
         if crate::directory::OwnAccount::of_profile(self).is(peer) {
             return Err(SdkError::OwnListAsContactList);
         }

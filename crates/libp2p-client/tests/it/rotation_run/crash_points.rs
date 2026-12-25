@@ -8,9 +8,9 @@
 //! - the app stops after the new key is stored and before a class U node took
 //!   it, at two opens in a row: a restart rotates again (a version and a key
 //!   per open), or the node stays on the key the revoked device holds;
-//! - the app stops after the grant-only messages were handed on and before the
-//!   round completed: the resumed round rotates or registers again, or the
-//!   correspondent keeps the grant twice;
+//! - the app stops after a node stored the grant-only message and before it was
+//!   recorded that the correspondent is told: the next open rotates or registers
+//!   again, never tells it again, or the correspondent keeps the grant twice;
 //! - the inbox of the open registers the mailbox while the rotation runs: the
 //!   device stores one write key and the node holds another, so the grants of
 //!   the correspondents never work again;
@@ -21,8 +21,7 @@
 //! device would sign it (flow F07, attacker action (a)): the node accepts the
 //! key it holds and answers `DENIED` to any other. Everything else is the real
 //! product on the real `pigeon-node` binary; the faults are a class U
-//! connection that cannot be opened and a grant queue that loses its answer
-//! after it delivered.
+//! connection that cannot be opened and a lost answer to a stored message.
 
 use std::{
     sync::Arc,
@@ -33,18 +32,14 @@ use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_platform::{clock::SystemClock, error_chain::chain_text};
 use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::ErrorCode};
 use pigeon_sdk::{
-    InboxOutcome, Messenger, NodeRoles,
-    error::{SdkError, TransportError},
-    messenger::{
-        GrantQueue, MIN_RECEIVE_POLL_INTERVAL, PendingStep, RotationGrantDelivery,
-        RotationGrantMessage, RoundOutcome, RoundReport,
-    },
+    InboxOutcome, Messenger, NodeRoles, RotationRetryCause,
+    error::TransportError,
+    messenger::{MIN_RECEIVE_POLL_INTERVAL, PendingStep, RoundOutcome},
     port::{NodeConnector, OutboundNode},
 };
 
 use super::{
-    MESSAGE_WAIT, PASSWORD, PAST_EVERY_DEADLINE, Rotating, add_each_others_card, kept_versions,
-    run_outcomes,
+    MESSAGE_WAIT, PASSWORD, PAST_EVERY_DEADLINE, Rotating, kept_versions, run_outcomes, write_to,
 };
 use crate::support::contact::Contact;
 use crate::support::faulty::{Connection, FaultPlan, Faulty, Op, Rule};
@@ -91,20 +86,6 @@ pub(super) async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWr
         Ok(()) => Answer::Accepted,
         Err(TransportError::Rejected(ErrorCode::Denied)) => Answer::Denied,
         Err(other) => Answer::Other(chain_text(&other)),
-    }
-}
-
-/// A queue that hands every message on to `inner` and then loses its answer:
-/// the app stops after the nodes took the messages and before the round was
-/// marked complete.
-struct DeliveredThenLost<'queue, Q: GrantQueue> {
-    inner: &'queue Q,
-}
-
-impl<Q: GrantQueue> GrantQueue for DeliveredThenLost<'_, Q> {
-    async fn queue(&self, messages: &[RotationGrantMessage]) -> Result<(), SdkError> {
-        self.inner.queue(messages).await?;
-        Err(SdkError::Transport(TransportError::TimedOut))
     }
 }
 
@@ -173,8 +154,9 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
             Arc::new(SystemClock),
         )
         .unwrap();
-        let _own_inbox = own.publish_inbox(&network(), &due.roles).await.unwrap();
-        add_each_others_card(&own, &other, &due.roles).await;
+        let mut own_inbox = own.publish_inbox(&network(), &due.roles).await.unwrap();
+        let reader = (&other, &due.correspondent.profile, &mut other_inbox);
+        write_to(&own, &mut own_inbox, reader, &due.roles).await;
         due.rotating.mailbox()
     };
     due.rotating.revoke_a_listed_device(&due.address, 2).await;
@@ -253,14 +235,12 @@ async fn a_crash_after_the_new_key_and_before_its_registration_resumes_on_that_k
     );
 }
 
-/// The crash point after the grant-only messages were handed on and before
-/// the round completed: the round is left pending, and the next open resumes
-/// it on the version the node took. It signs and registers no further version,
-/// sends the messages again (bounded: one per device per open), and the
-/// correspondent keeps one grant of version 2, not two.
+/// The crash point after a node stored the grant-only message and before it was
+/// recorded that the correspondent is told: the round is complete, and the next
+/// open tells the correspondent again. It signs and registers no further
+/// version, and the correspondent keeps one grant of version 2, not two.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_signs_no_second_version()
- {
+async fn a_crash_after_the_message_was_stored_and_before_it_was_recorded_signs_no_second_version() {
     let mut due = Due::new().await;
     let other = Messenger::new(
         crate::support::connector(),
@@ -270,32 +250,38 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
     .unwrap();
     let mut other_inbox = other.publish_inbox(&network(), &due.roles).await.unwrap();
     {
+        let plan = FaultPlan::new([]);
         let own = Messenger::new(
-            crate::support::connector(),
+            Faulty::new(crate::support::connector(), plan.clone()),
             &due.rotating.profile,
             Arc::new(SystemClock),
         )
         .unwrap();
-        let _own_inbox = own.publish_inbox(&network(), &due.roles).await.unwrap();
-        add_each_others_card(&own, &other, &due.roles).await;
+        let mut own_inbox = own.publish_inbox(&network(), &due.roles).await.unwrap();
+        let reader = (&other, &due.correspondent.profile, &mut other_inbox);
+        write_to(&own, &mut own_inbox, reader, &due.roles).await;
         due.rotating.revoke_a_listed_device(&due.address, 2).await;
         due.rotating.clock.advance(PAST_EVERY_DEADLINE);
-        let delivery = RotationGrantDelivery::new(&own, &due.roles);
-        let report = own
-            .run_due_rotations(
-                &network(),
-                &due.roles,
-                &DeliveredThenLost { inner: &delivery },
-            )
-            .await
-            .unwrap();
-        let outcomes: Vec<RoundOutcome> =
-            report.rounds().iter().map(RoundReport::outcome).collect();
+        plan.set_rules([Rule::on(Op::SendIntro)
+            .call(plan.calls(Op::SendIntro) + 1)
+            .lose()]);
         assert_eq!(
-            outcomes,
-            vec![RoundOutcome::Pending(PendingStep::GrantMessages)],
-            "the round was not marked complete"
+            run_outcomes(&own, &due.roles).await,
+            vec![RoundOutcome::Completed],
+            "the node took the key, whoever has been told"
         );
+        // An entry is there only when the own account comes after the correspondent and so had no
+        // turn yet; the end of the test proves that the correspondent is still to be told.
+        let status = own.rotation_status();
+        assert!(
+            status
+                .iter()
+                .all(|entry| entry.cause() == RotationRetryCause::GrantMessages),
+            "no registration waits"
+        );
+        let left = own.fan_out_grants(&network(), &due.roles).await.unwrap();
+        assert_eq!(left.sent(), 0, "the silent node is not asked again yet");
+        assert!(left.pending() > 0, "the correspondent is still to be told");
     }
     let crashed = due.rotating.mailbox();
     assert_eq!(crashed.registration_version(), 2);
@@ -305,7 +291,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
         .await;
     assert!(
         read.is_ok_and(|outcome| matches!(outcome, InboxOutcome::Control)),
-        "the message handed on before the crash arrives"
+        "the message stored before the crash arrives"
     );
     due.rotating = due.rotating.restart();
 
@@ -315,10 +301,8 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
         Arc::new(SystemClock),
     )
     .unwrap();
-    assert_eq!(
-        run_outcomes(&own, &due.roles).await,
-        vec![RoundOutcome::Completed]
-    );
+    assert_eq!(run_outcomes(&own, &due.roles).await, Vec::new(), "no round");
+    drop(own.publish_inbox(&network(), &due.roles).await.unwrap());
 
     let stored = due.rotating.mailbox();
     assert_eq!(stored.registration_version(), 2, "no second version");
@@ -337,7 +321,7 @@ async fn a_crash_after_the_messages_were_queued_and_before_the_round_completed_s
         .await;
     assert!(
         again.is_ok_and(|outcome| matches!(outcome, InboxOutcome::Control)),
-        "the resumed round sends the message again"
+        "the next open sends the message again"
     );
     assert_eq!(
         kept_versions(&due.correspondent.profile, &stored),
@@ -413,11 +397,10 @@ async fn an_inbox_opened_while_the_rotation_runs_leaves_the_device_and_the_node_
             Arc::new(SystemClock),
         )
         .unwrap();
-        let delivery = RotationGrantDelivery::new(&own, &due.roles);
 
         let (inbox, run) = tokio::join!(
             own.publish_inbox(&network, &due.roles),
-            own.run_due_rotations(&network, &due.roles, &delivery)
+            own.run_due_rotations(&network, &due.roles)
         );
 
         drop((inbox, run));
@@ -457,14 +440,10 @@ async fn two_rotation_runs_at_once_leave_the_device_and_the_node_on_one_key() {
             Arc::new(SystemClock),
         )
         .unwrap();
-        let (at_open_queue, tick_queue) = (
-            RotationGrantDelivery::new(&at_open, &due.roles),
-            RotationGrantDelivery::new(&tick, &due.roles),
-        );
 
         let (one, two) = tokio::join!(
-            at_open.run_due_rotations(&network, &due.roles, &at_open_queue),
-            tick.run_due_rotations(&network, &due.roles, &tick_queue)
+            at_open.run_due_rotations(&network, &due.roles),
+            tick.run_due_rotations(&network, &due.roles)
         );
 
         drop((one, two));

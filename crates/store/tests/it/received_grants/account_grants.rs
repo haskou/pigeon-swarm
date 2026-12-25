@@ -5,13 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use super::support::{fresh_mailbox_id, record_name, sender, store};
+use super::support::{fresh_mailbox_id, record_name, sender, store, store_in};
 use crate::mailbox_common::{error_of, network, new_database, real_keys, received_grant};
 use pigeon_crypto::mothers;
 use pigeon_store::error::{MailboxError, StoreError};
 use pigeon_store::received_grants::{
     SenderAccountId, SenderDeviceAddress, SenderDeviceKeyHash, holds_any_of_account,
-    plant_row_for_a_test, remove_row_for_a_test, sender_key_hashes_of,
+    holds_any_of_account_in, plant_row_for_a_test, remove_row_for_a_test, sender_key_hashes_of,
 };
 
 fn account_of(address: &SenderDeviceAddress) -> SenderAccountId {
@@ -125,6 +125,28 @@ fn a_name_in_the_range_that_is_not_a_grant_name_is_an_error_and_never_no_grant()
     )
     .unwrap();
     assert!(holds_any_of_account(&database, &account).unwrap());
+}
+
+#[test]
+fn a_transaction_sees_the_grant_it_stores() {
+    let (root_key, database_key, _) = real_keys("received grants password");
+    let directory = tempfile::tempdir().unwrap();
+    let (_, database) = new_database(&directory, &database_key);
+    let from = sender('a', 'b');
+    let grant = received_grant(&network(b"public"), fresh_mailbox_id(&root_key), 1);
+
+    let (before, after) = database
+        .transaction(|transaction| {
+            let before = holds_any_of_account_in(transaction, &account_of(&from))?;
+            store_in(transaction, &root_key, &from, &grant)?;
+            Ok::<_, StoreError>((
+                before,
+                holds_any_of_account_in(transaction, &account_of(&from))?,
+            ))
+        })
+        .unwrap();
+
+    assert_eq!((before, after), (false, true));
 }
 
 #[test]

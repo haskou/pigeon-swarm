@@ -10,6 +10,8 @@
 
 pub(crate) mod account;
 mod changed_keys;
+#[cfg(test)]
+pub(crate) mod correspondent;
 mod joined_handle;
 pub(crate) mod mesh;
 mod own_device_scene;

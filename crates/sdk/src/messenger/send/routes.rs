@@ -362,8 +362,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// Without a `trail` it is [`Delivery::Unreachable`] when a node answered with a refusal (no
     /// ticket and no room included), and when no node answered at all the failure of the last one
-    /// is a [`Delivery::Failed`]: nothing was refused, so a later try can deliver (the rotation
-    /// waits for it, `rotation_run/grant_queue.rs`).
+    /// is a [`Delivery::Failed`]: nothing was refused, so a later try can deliver (the fan-out
+    /// of a grant waits for it).
     pub(super) async fn intro_route(
         &self,
         nodes: &CardNodes<'_>,

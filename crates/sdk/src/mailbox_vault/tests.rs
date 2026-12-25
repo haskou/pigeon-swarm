@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The revoke rotation: the new write key of a round, the move of the mailbox to version + 1 and
-//! the link of the round to that version are one transaction (`rotate_mailbox_for_round`, through
+//! the link of the round to that version are one transaction (`Profile::rotate_and_arm`, through
 //! `Profile::round_mailbox`; spec section 4.5.7; row W5 of section 3.2.1). When the store refuses
 //! the link, nothing of the rotation is left: the mailbox keeps its version and its write key. A
 //! real profile on a `SQLCipher` file with really signed own lists; nothing is a double.

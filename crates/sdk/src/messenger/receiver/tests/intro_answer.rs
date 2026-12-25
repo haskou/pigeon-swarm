@@ -433,6 +433,13 @@ impl Peer {
             .await
     }
 
+    /// Stores the records that `peer` published when this peer holds none of its account: a send
+    /// of the product stores the contact before it seals.
+    fn holds_the_contact(&self, peer: &Self) {
+        self.profile
+            .hold_contact_for_a_test(&peer.id(), &peer.identity_doc, &peer.device_list);
+    }
+
     /// As [`Peer::first_message_to`], sealed for the queue that `class` names.
     pub(super) async fn first_message_for(
         &self,
@@ -440,6 +447,7 @@ impl Peer {
         text: &[u8],
         class: SdkSizeClass,
     ) -> Vec<u8> {
+        self.holds_the_contact(to);
         let handle = self.profile.device_account().unwrap();
         let (peer, device_id) = (to.id(), to.account.device_id());
         self.profile

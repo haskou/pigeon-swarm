@@ -11,7 +11,7 @@ use crate::{
         receivers::ReceiverId, wire::Slot,
     },
     identifiers::AccountId,
-    messenger::{AddedContact, HistoryRowId, KeptText, RotationGrantDelivery, RotationRunReport},
+    messenger::{AddedContact, HistoryRowId, KeptText, RotationRunReport},
     node_address::KnownNode,
     own_recheck::NetworkNodes,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
@@ -182,9 +182,9 @@ where
         reply.send_sdk(self.messenger.contact_profile(&account.into_inner()));
     }
 
-    /// Runs the due rounds over the product queue, which delivers through this messenger. A run
-    /// that shutdown or the caller cuts short resumes at the next run
-    /// (`messenger/rotation_run/driver.rs`), so a close never waits for every correspondent.
+    /// Runs the due rounds and the messages that tell of the grant. A run that shutdown or the
+    /// caller cuts short resumes at the next run (`messenger/rotation_run/driver.rs`), so a close
+    /// never waits for every correspondent.
     pub(super) async fn run_due_rotations(
         &mut self,
         mode: Care,
@@ -192,15 +192,13 @@ where
         roles: Slot<NodeRoles>,
         mut reply: Reply<RotationRunReport>,
     ) {
-        let (messenger, network, roles) =
-            (self.messenger, network.into_inner(), roles.into_inner());
-        let queue = RotationGrantDelivery::new(messenger, &roles);
+        let (network, roles) = (network.into_inner(), roles.into_inner());
         let driven = self
             .interrupts
             .drive(
                 mode,
                 &mut reply,
-                messenger.run_due_rotations(&network, &roles, &queue),
+                self.messenger.run_due_rotations(&network, &roles),
             )
             .await;
         reply.conclude(driven);

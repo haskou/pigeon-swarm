@@ -10,7 +10,7 @@ use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::identity_records::RecordSigner;
 use pigeon_crypto::seed::Seed;
-use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
+use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::database::Database;
 use pigeon_store::error::StoreError;
 use pigeon_store::outbox::{
@@ -42,11 +42,6 @@ pub(crate) fn account(seed: &[u8]) -> AccountId {
 /// from a real verified `DeviceList`.
 pub(crate) fn address(seed: &[u8], id: u8, key: DeviceAuthPublicKey) -> SessionRecordAddress {
     SessionRecordAddress::of(&crate::shared::remote_device(seed, id, key)).unwrap()
-}
-
-/// The prefix that holds every address of `key` in the account of `seed`.
-pub(crate) fn key_prefix(seed: &[u8], key: &DeviceAuthPublicKey) -> SessionRecordKeyPrefix {
-    SessionRecordKeyPrefix::of(&account(seed), key)
 }
 
 /// A fresh device key.

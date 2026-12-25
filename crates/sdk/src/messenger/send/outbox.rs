@@ -93,6 +93,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`SdkError::Transport`] when no intro node of the card answers the directory (every copy
     /// stays queued and its address waits); [`SdkError::PeerRecord`], [`SdkError::PeerBundle`]
     /// and [`SdkError::PeerEquivocation`] for records a node served that do not verify;
+    /// [`SdkError::ProfileNotAContact`] when the contact was deleted while its list was fetched: it
+    /// is not written back;
     /// [`SdkError::Store`] when the profile cannot read or write its records.
     pub async fn resend_queued<T: AsMessagingTarget + ?Sized>(
         &self,
@@ -261,7 +263,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
     /// The list of the contact of `card` fetched and stored as step 1 of a send does, with the
     /// directory connection it was fetched on and the stored contact. The stores of a revocation
-    /// drop the copies of the revoked keys inside their transaction.
+    /// drop the copies of the revoked keys inside their transaction. The caller read the contact
+    /// before this wait, so one that is gone after it was deleted.
     async fn refetch_contact(
         &self,
         card: &ContactCard,
@@ -274,7 +277,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         SdkError,
     > {
         let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
-        match self.store_fetched(&mut directory, &peer, &document).await {
+        let stored = self
+            .store_fetched(&mut directory, &peer, &document, true)
+            .await;
+        match stored {
             Ok(stored) => Ok((directory, stored.into_contact())),
             Err(refused) => Err(self.block_or(&peer, refused)),
         }

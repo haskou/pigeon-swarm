@@ -118,8 +118,9 @@ impl Profile {
     /// `OwnListAsContactList` (first), `OwnDeviceRemoved`,
     /// `VerifiedIdentityChanged` (nothing asked or sealed),
     /// `OwnRecordsNotPublished`, `PeerBundle` (`DeviceNotActive`),
-    /// `SessionNotConfirmed` (R3), `Core`, `Store`; on a `0x01` record every
-    /// error but `DeviceNotActive` keeps the message (module documentation).
+    /// `SessionNotConfirmed` (R3), `ProfileNotAContact` (the contact was
+    /// deleted meanwhile), `Core`, `Store`; on a `0x01` record every error but
+    /// `DeviceNotActive` keeps the message (module documentation).
     #[expect(
         clippy::too_many_arguments,
         reason = "the send path's arguments and the grant's network and class"

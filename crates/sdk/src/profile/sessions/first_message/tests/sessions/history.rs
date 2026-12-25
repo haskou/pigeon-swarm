@@ -42,6 +42,7 @@ use super::{
 use crate::{
     ContactCard, Messenger, NodeRoles,
     error::TransportError,
+    hook_slot::{self, Armed, HookSlot},
     messenger::Delivery,
     port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
     profile::{
@@ -258,6 +259,21 @@ async fn the_sender_of_a_message_handed_out_through_the_inbox_names_why_it_has_n
 /// publish.
 pub(super) struct SharedDirectory(Arc<Mutex<MemoryDirectory>>);
 
+thread_local! {
+    /// What runs before the node answers a directory request, given that request: another handle
+    /// that writes while the answer is awaited. Empty unless a test sets it.
+    static BEFORE_ANSWER: HookSlot<BeforeAnswer> = const { hook_slot::empty() };
+}
+
+type BeforeAnswer = Box<dyn FnMut(&DirectoryRequest)>;
+
+/// Sets the hook of the directory requests of this test until the returned guard is dropped.
+pub(super) fn set_before_answer(
+    hook: impl FnMut(&DirectoryRequest) + 'static,
+) -> Armed<BeforeAnswer> {
+    hook_slot::arm(&BEFORE_ANSWER, Box::new(hook))
+}
+
 impl SharedDirectory {
     /// A connection to the node whose directory is `directory`.
     pub(super) const fn of(directory: Arc<Mutex<MemoryDirectory>>) -> Self {
@@ -275,6 +291,7 @@ impl DirectoryNode for SharedDirectory {
         request: DirectoryRequest,
         via: &ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
+        hook_slot::run(&BEFORE_ANSWER, |hook| hook(&request));
         let answer = pollster_ready(self.0.lock().unwrap().request(request, via));
         std::future::ready(answer)
     }
@@ -601,6 +618,7 @@ async fn seal_copy_of(
         },
         Arc::clone(row),
     );
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     from.profile
@@ -665,6 +683,7 @@ fn holds_grant_of(owner: &Party, sender: &Party) {
 
 /// `from` seals `text` as the copy `id` for the device of `to`.
 async fn send_id(from: &Party, to: &mut Party, text: &[u8], id: MessageId) -> Vec<u8> {
+    from.holds_the_contact(to);
     let (peer, device_id) = (to.account_id(), to.account.device_id());
     let handle = from.profile.device_account().unwrap();
     from.profile

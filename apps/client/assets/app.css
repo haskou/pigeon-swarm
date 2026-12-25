@@ -2922,9 +2922,13 @@ input {
 }
 
 /* The mark after the message field: drawn only while the field is empty, so it
-   says that and nothing of what is typed. It takes no place and no press. */
+   says that and nothing of what is typed. It takes no place and no press. It
+   stands in the corner of the shell, which does not scroll: beside the field it
+   would leave the window with it, and an empty field would count as filled. */
 .empty-mark {
   position: absolute;
+  top: 0;
+  left: 0;
   width: 1px;
   height: 1px;
   pointer-events: none;

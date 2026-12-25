@@ -415,6 +415,128 @@ fn the_card_way_reads_the_card_shows_its_account_and_adds_only_on_add() {
     );
 }
 
+/// The notice about the nodes of a card, title and text, in each language.
+const CARD_NODES: [(Language, &str, &str); 2] = [
+    (
+        Language::ENGLISH,
+        "The nodes of this card can see that you connect.",
+        "If you add this contact, Pigeon Swarm connects now to one or more of these nodes. Later \
+         it connects to them, or to the node that this person uses, each time it has to reach \
+         this person, also by itself while a message waits. The owners of the nodes can see when \
+         and from which internet address you connect, and which account you ask for. They cannot \
+         read your messages. The card does not prove who made it.",
+    ),
+    (
+        Language::SPANISH,
+        "Los nodos de esta tarjeta pueden ver que te conectas.",
+        "Si añades este contacto, Pigeon Swarm se conecta ahora a uno o varios de estos nodos. \
+         Después se conecta a ellos, o al nodo que usa esta persona, cada vez que tiene que \
+         llegar a esta persona, también por su cuenta mientras un mensaje espera. Los \
+         propietarios de los nodos pueden ver cuándo y desde qué dirección de internet te \
+         conectas, y por qué cuenta preguntas. No pueden leer tus mensajes. La tarjeta no \
+         demuestra quién la hizo.",
+    ),
+];
+
+/// The line about the node of a person that no card named, in each language.
+pub(super) const PERSON_NODE: [(Language, &str); 2] = [
+    (
+        Language::ENGLISH,
+        "Your messages can go to the node that this person uses. Its owner can see when and from \
+         which internet address you connect. They cannot read your messages.",
+    ),
+    (
+        Language::SPANISH,
+        "Tus mensajes pueden ir al nodo que usa esta persona. Su propietario puede ver cuándo y \
+         desde qué dirección de internet te conectas. No puede leer tus mensajes.",
+    ),
+];
+
+/// What describes the open dialog of `html` after the box of the person: the
+/// markup of the note about the nodes, up to the foot of the dialog.
+#[track_caller]
+pub(super) fn nodes_note(html: &str) -> &str {
+    assert!(
+        html.contains("aria-describedby=\"dialog-who dialog-nodes\""),
+        "{html}"
+    );
+    assert_eq!(html.matches("id=\"dialog-nodes\"").count(), 1, "{html}");
+    let who = html.find("id=\"dialog-who\"").expect("the person");
+    let note = html.find("id=\"dialog-nodes\"").expect("the note");
+    assert!(who < note, "{html}");
+    html[note..].split("<footer").next().expect("the foot")
+}
+
+/// The steps of a question that draws "Add": before the press, while the add
+/// runs, and after a refusal that can be tried again.
+fn steps_that_add() -> [AddStep; 3] {
+    [
+        AddStep::Preview,
+        AddStep::Adding(Op::new(0)),
+        AddStep::Refused(AddFault::Unreachable),
+    ]
+}
+
+#[test]
+fn the_question_about_a_card_says_what_its_nodes_see_wherever_it_offers_the_add() {
+    for (language, title, text) in CARD_NODES {
+        for step in steps_that_add() {
+            let phase = AddPhase::CardRead {
+                card: card_found(7),
+                step: step.clone(),
+            };
+            let html = Run::speaking(flow(Way::Card, phase), language).html();
+            let note = nodes_note(&html);
+            assert!(note.contains(&format!(">{title}</p>")), "{step:?}: {html}");
+            assert!(note.contains(text), "{step:?}: {html}");
+        }
+    }
+    // Where the same add is not offered, nothing speaks of it.
+    let refused = AddPhase::CardRead {
+        card: card_found(7),
+        step: AddStep::Refused(AddFault::KeysToCompare),
+    };
+    let html = Run::at(flow(Way::Card, refused)).html();
+    assert!(!html.contains("dialog-nodes"), "{html}");
+}
+
+#[test]
+fn the_question_about_a_found_account_says_what_the_owner_of_its_node_sees() {
+    for (language, line) in PERSON_NODE {
+        for step in steps_that_add() {
+            let phase = AddPhase::Chosen {
+                typed: typed("ana"),
+                found: vec![found(5, "ana")],
+                chosen: found(5, "ana"),
+                step: step.clone(),
+            };
+            let html = Run::speaking(flow(Way::Username, phase), language).html();
+            assert!(nodes_note(&html).contains(line), "{step:?}: {html}");
+        }
+    }
+}
+
+#[test]
+fn a_card_is_read_told_and_left_without_an_add_and_the_press_makes_one() {
+    let mut run = opened_flow();
+    assert!(run.press(ShellControl::WayCard));
+    let before = run.chat.calls().len();
+    assert!(send(&mut run, FieldForm::Paste, "02ab\n"));
+    assert!(says(&run, text::CARD_NODES_TEXT), "{}", run.html());
+    assert!(run.press(ShellControl::Back));
+    assert!(!run.html().contains("dialog-nodes"), "{}", run.html());
+    // The read is a call of this device alone: the text goes to the library.
+    let read = ChatCall::ReadCard(PastedCard::new("02ab\n".to_owned()));
+    let left = run.chat.calls().split_off(before);
+    assert_eq!(left, [read]);
+    // The press of "Add this contact" is the first call that asks a node.
+    assert!(send(&mut run, FieldForm::Paste, "02ab\n"));
+    let told = run.chat.calls().len();
+    assert_eq!(adds(&run), 0);
+    assert!(run.press(ShellControl::AddConfirm));
+    assert_eq!(run.chat.calls()[told], ChatCall::AddCard(key(7)));
+}
+
 #[test]
 fn a_contact_kept_after_a_store_error_ends_the_flow_in_its_chat_both_ways() {
     for way in [Way::Username, Way::Card] {
@@ -793,7 +915,7 @@ fn a_number_that_does_not_match_says_so() {
     };
     let html = Run::at(flow(Way::Username, phase)).html();
     assert!(
-        html.contains("That is not the number for you and this person."),
+        html.contains("That is not the safety number for you and this person."),
         "{html}"
     );
     assert!(html.contains("class=\"field error\""), "{html}");
@@ -1138,8 +1260,13 @@ fn words_of_the_card(html: &str) -> &str {
 #[test]
 fn nothing_before_the_add_calls_the_account_a_contact_verified_or_safe() {
     // The title of a refusal says that the contact was not added, and the note on
-    // where the number is speaks of the card of the user.
-    let allowed = [text::ADD_UNCLASSIFIED_TITLE, trust::WHERE_TEXT];
+    // where the number is speaks of the card of the user. The note about the nodes
+    // says what follows if the person adds the contact, as the button does.
+    let allowed = [
+        text::ADD_UNCLASSIFIED_TITLE,
+        trust::WHERE_TEXT,
+        text::CARD_NODES_TEXT,
+    ];
     for (language, texts, words) in [
         (
             Language::ENGLISH,

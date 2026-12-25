@@ -6,7 +6,7 @@
 ## The notice of a full history and the two ways out
 
 history-full-send-chat-title = This chat is full on this device
-history-full-send-chat-text = Nothing was sent. Your text is still in the box. Free some space on this device, then send it again.
+history-full-send-chat-text = Nothing was sent. Your text is still in the box. Free some space in the history of this chat, then send it again.
 history-full-send-device-title = The message history of this device is full
 history-full-send-device-text = Nothing was sent. Your text is still in the box. Free some space by deleting the history of a chat or by keeping fewer messages, then send it again.
 history-full-received-text = A message you received is shown here but is not saved. You may not be able to read it again after you close or lock Pigeon Swarm, or delete the history of this chat. Free some space, so that the next ones can be saved.

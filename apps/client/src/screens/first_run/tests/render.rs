@@ -635,7 +635,7 @@ fn protect_asks_for_the_password_twice() {
     assert!(
         html.contains(&format!(
             "<p class=\"field-help\" id=\"help-password\">{}</p>",
-            "Use a long password. A few random words work well. Spaces are kept exactly as you type them."
+            "Use a long password. A few random words work well. Spaces count, also at the start and at the end."
         )),
         "{html}"
     );
@@ -761,7 +761,7 @@ fn protect_places_each_notice_where_it_belongs() {
                     "{notice:?}: {html}"
                 );
                 assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
-                assert!(!html.contains("Use a long password. A few random words work well. Spaces are kept exactly as you type them."), "{html}");
+                assert!(!html.contains("Use a long password. A few random words work well. Spaces count, also at the start and at the end."), "{html}");
             }
             Placed::RepeatHelp(help) => {
                 assert!(
@@ -772,7 +772,7 @@ fn protect_places_each_notice_where_it_belongs() {
                     "{notice:?}: {html}"
                 );
                 assert_eq!(html.matches("class=\"field error\"").count(), 1, "{html}");
-                assert!(html.contains("Use a long password. A few random words work well. Spaces are kept exactly as you type them."), "{html}");
+                assert!(html.contains("Use a long password. A few random words work well. Spaces count, also at the start and at the end."), "{html}");
             }
             Placed::CharacterHelp(position) => {
                 let help = crate::test_probes::english().words(

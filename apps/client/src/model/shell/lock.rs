@@ -7,11 +7,16 @@
 //! ([`Dropped`]). Then the chat port stops every call in flight and closes the
 //! account. While that runs every press, every late answer and every event of
 //! the runtime is refused; the answer of the lock tells the window to go back
-//! to the unlock screen. The page keeps the text typed in a composer, so the
-//! model knows only the drafts it holds itself: a text that could not be stored,
-//! and one put back after a full history whose text in the profile is gone. A
-//! message that was refused is no draft: its text is in the profile, and the chat
-//! shows it after the unlock.
+//! to the unlock screen.
+//!
+//! The page keeps the text typed in a composer and says only whether the box
+//! of the open chat is empty ([`FieldWord`](super::FieldWord)): a filled box is
+//! a draft that the lock drops. What was typed in the last moment before the
+//! press, when the page had not said it yet, is not known. Of a chat that is
+//! not open the model knows only the drafts it holds itself: a text that could
+//! not be stored, and one put back after a full history whose text in the
+//! profile is gone. A message that was refused is no draft while the box is
+//! empty: its text is in the profile, and the chat shows it after the unlock.
 //!
 //! One thing outlives the press: whether it is known which password opens the
 //! account. A lock can stop a change of the password before it started or wait
@@ -29,7 +34,7 @@ use crate::port::chat::{ChatEvent, LinkState, StartFault};
 /// The messages the press of "Lock" dropped, for the unlock screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dropped {
-    /// A text the person had not sent, which this device holds nowhere else.
+    /// A text the person had not sent, in a message box.
     pub draft: bool,
     /// A send without an answer, or with one that does not say whether it went
     /// out: the account library may have kept its message.
@@ -74,11 +79,21 @@ pub(super) fn removed(shell: &Shell) -> (Shell, ShellEffect) {
 }
 
 impl Shell {
-    /// `true` when a composer of the shell holds a text the person has not sent
-    /// and that is nowhere else on this device.
+    /// `true` when a message box holds a text that a lock drops: the one of the
+    /// open chat, as the page said, or one that the model holds itself.
     #[must_use]
     pub fn holds_a_draft(&self) -> bool {
-        self.composers.values().any(Composer::holds_a_draft)
+        let open = self.chat().map(|chat| {
+            let composer = self.composer(chat.with);
+            let filled = chat.field.is_filled(composer.form);
+            (chat.with, composer.holds_a_draft(filled))
+        });
+        open.is_some_and(|(_, held)| held)
+            || self
+                .composers
+                .iter()
+                .filter(|(account, _)| open.is_none_or(|(with, _)| with != **account))
+                .any(|(_, composer)| composer.holds_a_draft(None))
     }
 
     /// `true` when nobody knows whether a text of the person was stored, or a send

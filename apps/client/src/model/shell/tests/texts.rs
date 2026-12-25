@@ -337,7 +337,7 @@ fn the_card_refusals_are_the_words_of_the_design() {
         ),
         (
             PasteFault::UnknownVersion,
-            "This card is from a version this app does not know. Ask your friend to update Pigeon Swarm and send a new card.",
+            "This card is from a version of Pigeon Swarm that this app does not know. Update Pigeon Swarm here, and ask the person who sent the card to update theirs and send a new one.",
         ),
         (
             PasteFault::InvalidCount,
@@ -357,7 +357,7 @@ fn the_card_refusals_are_the_words_of_the_design() {
     );
     assert_eq!(
         say(add_keys::CARD_HELP),
-        "Paste the card your friend sent you."
+        "Paste the contact card you were sent."
     );
     assert_eq!(say(add_keys::YOUR_CARD), "Your contact card");
 }
@@ -388,7 +388,7 @@ fn every_refusal_of_a_comparison_has_its_own_words() {
     let mismatch = trust::number_fault(NumberFault::Mismatch);
     assert_eq!(
         notice_said(mismatch).0,
-        "That is not the number for you and this person."
+        "That is not the safety number for you and this person."
     );
     assert_eq!(mismatch.tone, Tone::Danger);
 }
@@ -586,10 +586,6 @@ fn the_texts_of_a_contact_no_message_of_which_is_here_are_the_words_of_the_desig
     assert_eq!(
         text,
         "Until this person accepts you, your messages arrive as a request, which can be accepted or ignored. You are not told if it is ignored."
-    );
-    assert_eq!(
-        say(chat_keys::HELD_PRIVATE),
-        "Only you and the owner of this username can read what happens here."
     );
     let empty = say(chat_keys::HELD_EMPTY);
     assert_eq!(empty, "Say hello.");

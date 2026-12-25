@@ -32,7 +32,7 @@ use crate::port::chat::{
 /// The composer of the conversation with one contact. It holds no text but
 /// `refill`: what is typed is read at the submit and nowhere before, so a
 /// conversation opens with an empty composer. Before the submit the page says
-/// only whether the field is empty ([`Conversation::filled`]). It takes the
+/// only whether the field is empty ([`FieldWord`]). It takes the
 /// next message while a send runs: the sends queue in the order they were
 /// typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +51,32 @@ pub struct Composer {
     /// The key of the text in the profile that the text in the box stands for:
     /// the one that was put back. The next text that is stored replaces it.
     pub unsent: Option<RowKey>,
+}
+
+/// What the page last said of the field of a composer form, with the generation
+/// of that form. It says nothing of any other form, and never what was typed or
+/// how long it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldWord {
+    /// Nothing yet.
+    Nothing,
+    /// The field of this form holds something.
+    Filled(u32),
+    /// The field of this form is empty.
+    Empty(u32),
+}
+
+impl FieldWord {
+    /// Whether the field of the form `form` holds something; `None` when the
+    /// page said nothing of that form.
+    #[must_use]
+    pub const fn is_filled(self, form: u32) -> Option<bool> {
+        match self {
+            Self::Filled(said) if said == form => Some(true),
+            Self::Empty(said) if said == form => Some(false),
+            Self::Nothing | Self::Filled(_) | Self::Empty(_) => None,
+        }
+    }
 }
 
 /// What stands on this device behind the row of an own message that has no
@@ -165,15 +191,28 @@ impl Composer {
         }
     }
 
-    /// Whether its box holds a text that is nowhere else on this device: one that
-    /// could not be stored, or one put back whose text in the profile is gone.
+    /// Whether its box holds a text that a lock drops. `filled` is what the page
+    /// said of the form that is drawn now, and it decides: also a text that was
+    /// put back and is in the profile can have been changed since. While the page
+    /// said nothing (`None`), and for a chat that is not open, it is a text that is
+    /// nowhere else on this device: one that could not be stored, or one put back
+    /// whose text in the profile is gone.
     #[must_use]
-    pub const fn holds_a_draft(&self) -> bool {
-        match self.phase {
+    pub const fn holds_a_draft(&self, filled: Option<bool>) -> bool {
+        match (self.phase, filled) {
             // The account library has the text, and did not say what it did.
-            ComposerPhase::Storing(_) => false,
-            ComposerPhase::NotStored(fault) => fault.nothing_was_stored() && self.refill.is_some(),
-            ComposerPhase::Ready | ComposerPhase::TooLong(_) | ComposerPhase::Full(_) => {
+            (ComposerPhase::Storing(_), _) => false,
+            (
+                ComposerPhase::NotStored(_)
+                | ComposerPhase::Ready
+                | ComposerPhase::TooLong(_)
+                | ComposerPhase::Full(_),
+                Some(filled),
+            ) => filled,
+            (ComposerPhase::NotStored(fault), None) => {
+                fault.nothing_was_stored() && self.refill.is_some()
+            }
+            (ComposerPhase::Ready | ComposerPhase::TooLong(_) | ComposerPhase::Full(_), None) => {
                 self.refill.is_some() && self.unsent.is_none()
             }
         }
@@ -344,8 +383,9 @@ impl Shell {
     /// Whether the field of the composer of `with` holds something typed, as the
     /// page said of the form it shows now. A chat that is not open has no field.
     pub(super) fn field_is_filled(&self, with: AccountKey) -> bool {
+        let form = self.composer(with).form;
         self.chat()
-            .is_some_and(|chat| chat.with == with && chat.filled == Some(self.composer(with).form))
+            .is_some_and(|chat| chat.with == with && chat.field.is_filled(form) == Some(true))
     }
 
     /// Lets go of the pending row of `ticket` to `to`, whose message is stored
@@ -397,7 +437,11 @@ pub(super) fn field(shell: &Shell, with: AccountKey, form: u32, empty: bool) -> 
         .chat_mut()
         .filter(|chat| chat.with == with && form == now)
         .ok_or(Refusal::Unexpected)?;
-    chat.filled = (!empty).then_some(form);
+    chat.field = if empty {
+        FieldWord::Empty(form)
+    } else {
+        FieldWord::Filled(form)
+    };
     Ok((next, ShellEffect::None))
 }
 

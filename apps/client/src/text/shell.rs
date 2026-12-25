@@ -141,6 +141,9 @@ pub mod add {
         READ_CARD = "shell-add-read-card";
         PASTE_WHOLE = "shell-add-paste-whole";
         CARD_FOR = "shell-add-card-for";
+        CARD_NODES_TITLE = "shell-add-card-nodes-title";
+        CARD_NODES_TEXT = "shell-add-card-nodes-text";
+        PERSON_NODE = "shell-add-person-node";
         ADD_CARD = "shell-add-add-card";
         ADDING = "shell-add-adding";
         NODES_CHANGED = "shell-add-nodes-changed";
@@ -272,7 +275,6 @@ pub mod chat {
         HISTORY_UNREADABLE_TEXT = "shell-chat-history-unreadable-text";
         HELD_NOTE_TITLE = "shell-chat-held-note-title";
         HELD_NOTE_TEXT = "shell-chat-held-note-text";
-        HELD_PRIVATE = "shell-chat-held-private";
         HELD_EMPTY = "shell-chat-held-empty";
         SEND_NOT_SENT_TITLE = "shell-chat-send-not-sent-title";
         UNSENT_TEXT = "shell-chat-unsent-text";

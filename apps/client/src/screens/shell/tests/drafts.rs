@@ -5,7 +5,7 @@
 
 use super::conversation::{pending, read};
 use super::{Run, open_with_two, sheet};
-use crate::model::shell::{Main, PortAnswer, SendTicket, Shell, ShellEvent};
+use crate::model::shell::{FieldWord, Main, PortAnswer, SendTicket, Shell, ShellEvent};
 use crate::port::chat::SendFault;
 use crate::port::doubles::chat::key;
 use crate::screens::shell::conversation::EMPTY_MARK;
@@ -76,12 +76,12 @@ fn the_composer_of_the_same_contact_stays_when_its_row_is_pressed_again() {
     assert_eq!(forms_made(&run), before);
 }
 
-/// What the model knows of the field of the open chat: the form that is filled.
-fn filled(run: &Run) -> Option<u32> {
+/// What the page last said of the field of the open chat.
+fn word(run: &Run) -> FieldWord {
     let Main::Conversation(chat) = run.model().main else {
         panic!("a conversation is open");
     };
-    chat.filled
+    chat.field
 }
 
 /// The page says that the message field is empty, or that it is not.
@@ -94,10 +94,12 @@ fn say_empty(run: &mut Run, empty: bool) {
 fn the_field_says_when_it_is_filled_and_when_it_is_empty_again() {
     let mut run = Run::at(with_ada_open());
     let form = run.page.element(FieldForm::Message(key(1)).form());
+    assert_eq!(word(&run), FieldWord::Nothing);
+    say_empty(&mut run, true);
     let start = run.model();
-    assert_eq!(filled(&run), None);
+    assert_eq!(word(&run), FieldWord::Empty(0));
     say_empty(&mut run, false);
-    assert_eq!(filled(&run), Some(0));
+    assert_eq!(word(&run), FieldWord::Filled(0));
     say_empty(&mut run, true);
     // The two reports leave nothing else in the model, and the form stays.
     assert_eq!(run.model(), start);
@@ -125,8 +127,30 @@ fn the_mark_is_drawn_only_while_the_field_shows_its_placeholder() {
     .expect("the rule that hides the mark");
     assert!(hidden.contains("display: none"), "{hidden}");
     let drawn = rule_body(&sheet, ".empty-mark").expect("the rule of the mark");
-    for part in ["position: absolute", "width: 1px", "height: 1px"] {
+    // Beside the field it would leave the window with it, and an empty field out
+    // of view would be told as filled: it stands in the corner of the shell,
+    // which does not scroll, and no box between the two has a position.
+    for part in [
+        "position: absolute",
+        "top: 0",
+        "left: 0",
+        "width: 1px",
+        "height: 1px",
+    ] {
         assert!(drawn.contains(part), "{part}: {drawn}");
+    }
+    let around = rule_body(&sheet, ".shell-body").expect("the rule of the shell");
+    assert!(around.contains("position: relative"), "{around}");
+    for class in [
+        ".shell-columns",
+        ".shell-main",
+        ".conversation",
+        ".composer-area",
+        ".composer-box",
+        ".composer",
+    ] {
+        let body = rule_body(&sheet, class).unwrap_or_else(|| panic!("the rule of {class}"));
+        assert!(!body.contains("position:"), "{class}: {body}");
     }
 }
 

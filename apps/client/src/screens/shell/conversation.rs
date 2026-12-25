@@ -116,7 +116,10 @@ impl KeysGoTo {
     fn of(chat: &Conversation, composer: &Composer, gate: Gate) -> Self {
         match gate {
             Gate::Paused | Gate::Off => Self::InItsPlace,
-            Gate::Open if composer.refill.is_none() && chat.filled != Some(composer.form) => {
+            Gate::Open
+                if composer.refill.is_none()
+                    && chat.field.is_filled(composer.form) != Some(true) =>
+            {
                 Self::Field
             }
             Gate::Open => Self::AroundTheForm,

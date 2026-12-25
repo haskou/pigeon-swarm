@@ -445,11 +445,14 @@ fn the_head_shows_the_chip_of_the_trust_that_the_library_stores() {
 fn an_empty_conversation_says_who_can_read_it() {
     let html = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
     assert!(
-        html.contains("Only you and whoever holds this account can read what happens here."),
+        html.contains(
+            "Only you and whoever holds this account can read the messages of this chat. \
+             Only the safety number proves who that is."
+        ),
         "{html}"
     );
     let loading = Run::at(chatting(ada(Trust::NotVerified), Conversation::new(key(1)))).html();
-    assert!(!loading.contains("can read what happens here"), "{loading}");
+    assert!(!loading.contains(&say(chat::PRIVATE)), "{loading}");
 }
 
 #[test]
@@ -983,16 +986,16 @@ fn an_unknown_origin_makes_no_claim() {
         let row = known_as(1, "Ada", added_by, HasWritten::NotKnown);
         let html = Run::at(chatting(row, read(Vec::new()))).html();
         assert!(html.contains("class=\"intro-name\""), "{html}");
-        let says = [chat::PRIVATE, chat::HELD_PRIVATE].map(|key| html.contains(&say(key)));
-        assert_eq!(says.contains(&true), html.contains("intro-private"));
+        let says = html.contains(&say(chat::PRIVATE));
+        assert_eq!(says, html.contains("intro-private"));
         says
     };
-    assert_eq!(first_line(AddedBy::NotKnown), [false, false]);
+    assert!(!first_line(AddedBy::NotKnown));
     // A contact accepted from a request is never called added by card.
-    assert_eq!(first_line(AddedBy::Request), [false, false]);
+    assert!(!first_line(AddedBy::Request));
     // The controls.
-    assert_eq!(first_line(AddedBy::Card), [true, false]);
-    assert_eq!(first_line(AddedBy::Username), [false, true]);
+    assert!(first_line(AddedBy::Card));
+    assert!(first_line(AddedBy::Username));
 }
 
 #[test]
@@ -1014,12 +1017,13 @@ fn nothing_says_who_can_read_a_chat_whose_keys_are_marked_as_changed() {
     ] {
         let html = Run::at(chatting(row, chat)).html();
         assert!(html.contains("class=\"intro-name\""), "{html}");
-        assert!(!html.contains("can read what happens here"), "{html}");
+        assert!(!html.contains(&say(chat::PRIVATE)), "{html}");
+        assert!(!html.contains("intro-private"), "{html}");
     }
     // The control: keys that are not marked have the line, held or not.
     for row in [ada(Trust::NotVerified), held(Trust::NotVerified)] {
         let html = Run::at(chatting(row, read(Vec::new()))).html();
-        assert!(html.contains("can read what happens here"), "{html}");
+        assert!(html.contains(&say(chat::PRIVATE)), "{html}");
     }
 }
 
@@ -1033,13 +1037,11 @@ fn the_field_of_a_message_is_described_by_the_name_in_the_head() {
 }
 
 #[test]
-fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() {
+fn the_start_of_a_contact_held_by_username_says_who_can_read_as_for_a_card() {
     let html = Run::at(chatting(by_username(1, "Ada"), read(Vec::new()))).html();
-    assert!(html.contains(&say(chat::HELD_PRIVATE)), "{html}");
-    assert!(
-        !html.contains("Only you and whoever holds this account"),
-        "{html}"
-    );
+    assert!(html.contains(&say(chat::PRIVATE)), "{html}");
+    // Anyone can take a name: no text says that the contact owns it.
+    assert!(!html.contains("owner of"), "{html}");
     let empty = html
         .find("class=\"intro-empty\"")
         .expect("the request line");
@@ -1048,11 +1050,7 @@ fn the_start_of_a_contact_held_by_username_does_not_say_only_the_two_can_read() 
     // A contact added by card has the usual line, and nothing about a first
     // message once the library has one of it.
     let usual = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
-    assert!(
-        usual.contains("Only you and whoever holds this account"),
-        "{usual}"
-    );
-    assert!(!usual.contains(&say(chat::HELD_PRIVATE)), "{usual}");
+    assert!(usual.contains(&say(chat::PRIVATE)), "{usual}");
     assert!(!usual.contains("intro-empty"), "{usual}");
     assert!(!usual.contains("as a request"), "{usual}");
 }
@@ -1065,6 +1063,41 @@ fn the_head_of_a_contact_held_by_username_says_not_verified() {
     // A contact added by card says the same.
     let usual = Run::at(chatting(ada(Trust::NotVerified), read(Vec::new()))).html();
     assert!(usual.contains("Not verified"), "{usual}");
+}
+
+#[test]
+fn a_chat_says_who_can_read_it_and_whether_that_person_is_verified_in_one_view() {
+    let wordings = [
+        (
+            Language::ENGLISH,
+            "Only you and whoever holds this account can read the messages of this chat. \
+             Only the safety number proves who that is.",
+            ["Not verified", "Verified"],
+        ),
+        (
+            Language::SPANISH,
+            "Solo tú y quien tiene esta cuenta podéis leer los mensajes de este chat. \
+             Solo el número de seguridad demuestra quién es.",
+            ["Sin verificar", "Verificado"],
+        ),
+    ];
+    for (language, readers, [not_verified, verified]) in wordings {
+        for (row, chip, other) in [
+            (ada(Trust::NotVerified), not_verified, verified),
+            (by_username(1, "Ada"), not_verified, verified),
+            (ada(Trust::Verified), verified, not_verified),
+        ] {
+            let html = Run::speaking(chatting(row, read(Vec::new())), language).html();
+            assert_eq!(html.matches(readers).count(), 1, "{html}");
+            let head = html.find("class=\"chat-head\"").expect("the head");
+            let head = html[head..].split("</header>").next().expect("its end");
+            assert!(head.contains(&format!("{chip}</span>")), "{chip}: {head}");
+            assert!(
+                !head.contains(&format!("{other}</span>")),
+                "{other}: {head}"
+            );
+        }
+    }
 }
 
 #[test]

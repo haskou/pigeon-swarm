@@ -19,8 +19,8 @@ use super::end::End;
 use super::fresh::Fresh;
 use super::spoken::Spoken;
 use super::{
-    Erase, LOCAL_KEPT, Main, MessageKey, Refusal, Removal, RequestAsk, Shell, ShellEffect, Step,
-    Stored, devices,
+    Erase, FieldWord, LOCAL_KEPT, Main, MessageKey, Refusal, Removal, RequestAsk, Shell,
+    ShellEffect, Step, Stored, devices,
 };
 use crate::port::chat::{
     AccountKey, ChatContact, ContactLine, Direction, HasWritten, HistoryFault, HistoryPosition,
@@ -58,9 +58,8 @@ pub struct Conversation {
     /// What is known of its new messages. In a box: it is as large as all the
     /// rest, and most values of a [`Main`] have none.
     pub news: Box<News>,
-    /// The generation of the composer form whose field the page said is not
-    /// empty. It says nothing of any other form, and never what was typed.
-    pub filled: Option<u32>,
+    /// What the page last said of the field of its composer form.
+    pub field: FieldWord,
     /// What was read of the contact with its newest page.
     pub contact: ContactRead,
     /// The lines about the devices of the contact. In a box, as the news are.
@@ -187,7 +186,7 @@ impl Conversation {
             end: End::new(),
             cuts: Cuts::new(),
             news: Box::default(),
-            filled: None,
+            field: FieldWord::Nothing,
             contact: ContactRead::default(),
             contact_devices: Box::default(),
             unsent: UnsentTexts::default(),
@@ -555,13 +554,13 @@ impl Shell {
         let opening = self.openings.wrapping_add(1);
         // The form of a chat that is open already stays in the page, with what
         // is typed in it.
-        let filled = self
+        let field = self
             .chat()
             .filter(|chat| chat.with == with)
-            .and_then(|chat| chat.filled);
+            .map_or(FieldWord::Nothing, |chat| chat.field);
         let mut next = self.with_chat(Conversation {
             opening,
-            filled,
+            field,
             contact_devices: Box::new(ContactDevices::of_an_opening()),
             ..Conversation::new(with)
         });

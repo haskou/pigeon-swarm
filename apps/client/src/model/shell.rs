@@ -133,7 +133,9 @@ pub use nodes::{
 pub use op::Op;
 pub use own_node::OwnNode;
 pub use password::{ChangeState, NotDone, PasswordField, PasswordPage, Revealed};
-pub use pending::{Composer, ComposerPhase, Excess, Outgoing, Pending, SendTicket, TextOf};
+pub use pending::{
+    Composer, ComposerPhase, Excess, FieldWord, Outgoing, Pending, SendTicket, TextOf,
+};
 pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;

@@ -253,8 +253,15 @@ fn a_dialog_about_an_account_is_described_by_the_box_with_its_number_name_and_ch
     for about in dialogs("Zorro") {
         let html = Run::at(about.shell).html();
         let what = about.name;
+        // A question that leads to the nodes of the person is described by
+        // the note about them too, after the box.
+        let ids = if ["accept", "accepting", "add", "adding", "add a card"].contains(&what) {
+            "dialog-who dialog-nodes"
+        } else {
+            "dialog-who"
+        };
         assert!(
-            html.contains("aria-describedby=\"dialog-who\""),
+            html.contains(&format!("aria-describedby=\"{ids}\"")),
             "{what}: {html}"
         );
         assert_eq!(

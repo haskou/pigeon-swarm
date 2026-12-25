@@ -16,8 +16,9 @@ use crate::port::doubles::chat::{
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
-use crate::test_probes::{catalogue, marked_parts};
+use crate::test_probes::{catalogue, english, escaped, marked_parts, spanish};
 use crate::text::Language;
+use crate::text::common::marker;
 use crate::text::shell::trust;
 
 /// "Ada" with `trust`.
@@ -114,6 +115,33 @@ fn block_is_a_marker_that_does_nothing() {
     assert_eq!(run.html(), html);
     assert_eq!(run.model(), model);
     assert_eq!(run.chat.calls(), calls);
+}
+
+#[test]
+fn the_row_of_a_block_is_marked_as_not_built_and_says_what_a_deletion_does_not_do() {
+    for (words, language, line) in [
+        (
+            english(),
+            Language::ENGLISH,
+            "Not possible yet. Deleting a contact does not block them.",
+        ),
+        (
+            spanish(),
+            Language::SPANISH,
+            "Todavía no es posible. Eliminar un contacto no es bloquearlo.",
+        ),
+    ] {
+        let shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
+        let mut run = Run::speaking(shell, language);
+        let html = run.html();
+        let mark = words.filled(marker::NOT_BUILT_LABEL, strings::BLOCK.what);
+        assert!(html.contains(&format!("aria-label=\"{mark}\"")), "{html}");
+        assert_eq!(words.plain(trust::BLOCK_LINE).as_str(), line);
+        assert!(html.contains(&escaped(line)), "{html}");
+        let (model, calls) = (run.model(), run.chat.calls());
+        assert!(run.press(ShellControl::Block));
+        assert_eq!((run.model(), run.chat.calls()), (model, calls));
+    }
 }
 
 #[test]

@@ -5,15 +5,19 @@
 //! alone.
 //!
 //! Nothing is stored before "Add". A search result and a card read show who
-//! it is first; "Add" is the one press that stores a contact, and the card
-//! that follows shows the safety number to compare. An add that was refused
-//! because the keys of the account changed shows it before, on the same card.
+//! it is first, and what the owners of the nodes of the person see after the
+//! add: reading a card asks no node. "Add" is the one press that stores a
+//! contact, and the card that follows shows the safety number to compare. An
+//! add that was refused because the keys of the account changed shows it
+//! before, on the same card.
 
 use dioxus::prelude::*;
 
 use super::card_column::CardColumn;
 use super::handlers::{FieldForm, ShellControl, found_form};
-use super::parts::{LockWhile, NameLines, NotOfficialChip, TrustChip, WHO_ID, late_name};
+use super::parts::{
+    LockWhile, NameLines, NodesNote, NotOfficialChip, TrustChip, WHO_AND_NODES, WHO_ID, late_name,
+};
 use super::who_is_this::{AddedView, Preview, offers_compare};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -22,11 +26,13 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
-use crate::components::note::NoticeBox;
+use crate::components::note::{NoteKind, NoteLine, NoticeBox};
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
 use crate::model::shell::official::{FOUND_TRUST, is_marked};
-use crate::model::shell::strings::add::{FindPlaced, NOT_UNIQUE, find_fault, paste_fault};
+use crate::model::shell::strings::add::{
+    CARD_NODES, FindPlaced, NOT_UNIQUE, PERSON_NODE, find_fault, paste_fault,
+};
 use crate::model::shell::{AddFlow, AddPhase, AddStep, Check, NoteSays, OwnCard, Way};
 use crate::port::chat::{AddFault, Found};
 use crate::text::UserText;
@@ -70,6 +76,7 @@ pub fn AddModal(
     // "Try again" of the own card takes itself away: a failed card counts too.
     let failed_card = with_card && matches!(card, OwnCard::Failed(_));
     let step = step_of(&flow) * 2 + u8::from(failed_card);
+    let tells_nodes = adds(&flow.phase);
     rsx! {
         Dialog {
             title: words.plain(text::TITLE),
@@ -78,7 +85,11 @@ pub fn AddModal(
             on_escape: move |()| desk.press(ShellControl::CloseAdd),
             focus_close: true,
             step,
-            about: says_who(&flow.phase).then_some(WHO_ID),
+            about: if tells_nodes {
+                Some(WHO_AND_NODES)
+            } else {
+                says_who(&flow.phase).then_some(WHO_ID)
+            },
             actions,
             div { class: "add-columns",
                 div { class: "add-main",
@@ -94,6 +105,11 @@ pub fn AddModal(
                                 own,
                                 says,
                             }
+                            if tells_nodes {
+                                NodesNote {
+                                    NoteLine { kind: NoteKind::Info, text: words.plain(PERSON_NODE) }
+                                }
+                            }
                         },
                         AddPhase::CardRead { card, step } => rsx! {
                             p { class: "add-card-for", "{words.plain(text::CARD_FOR)}" }
@@ -104,6 +120,11 @@ pub fn AddModal(
                                 keys,
                                 compares,
                                 own,
+                            }
+                            if tells_nodes {
+                                NodesNote {
+                                    NoticeBox { notice: CARD_NODES }
+                                }
                             }
                         },
                         AddPhase::Added { added, check } => rsx! {
@@ -185,6 +206,11 @@ const fn asks(phase: &AddPhase) -> bool {
     matches!(phase, AddPhase::Chosen { .. } | AddPhase::CardRead { .. })
 }
 
+/// `true` when `phase` draws "Add": it can be pressed, or its add runs.
+fn adds(phase: &AddPhase) -> bool {
+    phase.is_adding() || phase.step().is_some_and(AddStep::offers_add)
+}
+
 /// The foot of the dialog in `phase`: Back and Add before an add, Back, the
 /// comparison and "Send a message" after it, nothing on a form. No button holds
 /// a name. `compares` as in [`AddModal`].
@@ -235,9 +261,10 @@ fn back() -> &'static str {
 fn add_actions(phase: &AddPhase, compares: bool) -> Element {
     let words = texts();
     let busy = phase.is_adding();
-    let step = phase.step();
-    let adds = busy || step.is_some_and(AddStep::offers_add);
-    let here = matches!(step, Some(AddStep::Refused(AddFault::KeysToCompare)));
+    let here = matches!(
+        phase.step(),
+        Some(AddStep::Refused(AddFault::KeysToCompare))
+    );
     rsx! {
         LockWhile { waiting: busy }
         ActionButton { form: back(), kind: ButtonKind::Ghost, label: words.plain(common::BACK) }
@@ -249,7 +276,7 @@ fn add_actions(phase: &AddPhase, compares: bool) -> Element {
             }
             Fixed { control: ShellControl::Compare }
         }
-        if adds {
+        if adds(phase) {
             ActionButton {
                 form: ShellControl::AddConfirm.form().unwrap_or_default(),
                 kind: ButtonKind::Primary,

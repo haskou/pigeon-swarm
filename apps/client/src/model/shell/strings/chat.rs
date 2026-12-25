@@ -168,13 +168,14 @@ pub const fn history_fault(fault: HistoryFault) -> Notice {
     }
 }
 
-/// Who can read a chat with a contact that was added as `added_by`. A contact
-/// from a request and one of an unknown origin have no line.
+/// Who can read a chat with a contact that was added as `added_by`. It says the
+/// same of a card and of a username: anyone can take a name, so the line never
+/// says that the contact is the person of that name. A contact from a request
+/// and one of an unknown origin have no line.
 #[must_use]
 pub const fn readers_of(added_by: AddedBy) -> Option<Key<NoArgs>> {
     match added_by {
-        AddedBy::Card => Some(chat::PRIVATE),
-        AddedBy::Username => Some(chat::HELD_PRIVATE),
+        AddedBy::Card | AddedBy::Username => Some(chat::PRIVATE),
         AddedBy::Request | AddedBy::NotKnown => None,
     }
 }

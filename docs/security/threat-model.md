@@ -136,7 +136,15 @@ the kept address stays the one of the card. The author can learn in this way tha
 a confirm and a profile fetch ask the kept nodes one after another and stop at the first one that answers, so a request that
 comes late, or never, to the other nodes of the author shows that this node was asked before them and answered. The write
 grant in a message to the author names the node of the person in any case, because the author must know where to write.
-*Closes it:* for the IP address and the timing, the relay hop of the client, milestone M2.8, before Gate M2; for the hidden
+Before the add of a card the desktop client says that the app connects to one or more of these nodes at the press and
+again later, also by itself, that their owners see when and from which internet address, and which account is asked for,
+that they cannot read a message, and that the card does not prove who made it. It does not say the rest of this
+residual: the name server, what such a node can refuse, delay or hide, and that the author can learn the node of the
+person. Before the press of an add by username and of an accept it says that messages can go to the node of the other
+person, and that its owner sees when and from which internet address the user connects
+([desktop client, rule 30](desktop-client.md#29-closing-the-window-and-quitting)).
+*Closes it:* for the IP address and the timing, the relay hop of the client, milestone M2.8, before Gate M2, with which the
+two texts of the client change; for the hidden
 device list, for the records the client refuses and for what the order of the fetches shows, the fetch of the identity
 records from several nodes, milestone M2.6b,
 which asks the own directory node and the kept nodes at the same time. The node that the write grant names stays known to the
@@ -2524,3 +2532,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-24 | [ADR 0021 §2.6.2](../adr/0021-mailbox-write-permission.md#262-durable-outbox-sender-side) | Section 2.1, row "Contact who sends a text, and the node of that contact's mailbox": a new session that the contact starts brings the waiting texts of this device at once, once each, and when no random delay holds them. Row "Contact the user deleted": when a text on the removed session comes back before the re-seal wait. No other text changed |
 | 2026-12-24 | [ADR 0027 §4](../adr/0027-own-device-list-change-notice.md#4-residual-risks) and [Security rules of the desktop client](desktop-client.md), rule 34b | Section 2.10, "After the link": the desktop client shows each own-device notice until it is answered; the full screen with the history of the answered notices, and the events for bots, stay planned for milestone M4 |
 | 2026-12-24 | [Desktop client, section 1](desktop-client.md#1-scope-and-status) | Section 2.2, "macOS state": the local bundle of the client was opened on a Mac, on an empty profile with no account and not from the Finder; what its page showed was not checked. No other text changed |
+| 2026-12-24 | [Desktop client, section 2.9](desktop-client.md#29-closing-the-window-and-quitting), rule 30 | Section 2.1, "Residual, the nodes of a card are kept with the contact": the desktop client says before an add, and before the accept of a message request, what the owners of the nodes of the other person see; both texts change with the relay hop of milestone M2.8. No limit and no other text changed |

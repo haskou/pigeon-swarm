@@ -5,10 +5,10 @@
 ## The page
 
 username-title = Tu nombre de usuario
-username-intro = La gente lo usa para encontrarte y para añadirte. No desbloquea nada.
+username-intro = La gente lo usa para encontrarte y para añadirte. No da acceso a tu cuenta.
 username-full-label = Tu nombre de usuario completo
 username-full-text = La segunda parte sale de tu cuenta. Es extremadamente difícil que otra persona consiga este mismo nombre de usuario completo, pero solo el número de seguridad demuestra quién es alguien.
-username-rule = Tus contactos te conservan cuando lo cambias. Puedes cambiarlo una vez cada 24 horas.
+username-rule = Quien ya te ha añadido te conserva como contacto cuando lo cambias. Puedes cambiarlo una vez cada 24 horas.
 username-by-name-text = Cualquiera que busque este nombre puede encontrarte.
 username-chip-waiting = Esperando a tu nodo
 username-save = Guardar y publicar
@@ -38,12 +38,12 @@ username-withdrawn-title = Tu nombre de usuario ya no está publicado
 
 username-withdraw-title = ¿Dejar de publicar { $name }?
 username-withdraw-text = La gente ya no te encontrará por este nombre de usuario. Tus contactos y tus chats se quedan. Puedes volver a publicarlo más adelante si tu nodo tiene sitio para el nombre.
-username-withdraw-note = Durante un máximo de tres meses, quien busque este nombre de usuario aún puede ver que era tuyo y que lo retiraste.
+username-withdraw-note = Durante unos 90 días, quien busque este nombre de usuario aún puede ver que era tuyo y que lo retiraste.
 username-withdraw-keep = Mantenerlo publicado
 username-withdraw-confirm = Dejar de publicar
 username-rename-title = ¿Cambiar tu nombre de usuario a { $name }?
 username-rename-text = Primero se retira { $name } y después se publica el nombre de usuario nuevo. Si tu nodo rechaza el nuevo, puede que la gente no te encuentre hasta que publiques otra vez.
-username-rename-note = Durante un máximo de tres meses, quien busque tu nombre de usuario anterior aún puede ver que era tuyo y que lo retiraste. La segunda parte de tu nombre de usuario completo no cambia. Tus contactos se quedan. Puedes volver a cambiar tu nombre de usuario pasadas 24 horas.
+username-rename-note = Durante unos 90 días, quien busque tu nombre de usuario anterior aún puede ver que era tuyo y que lo retiraste. La segunda parte de tu nombre de usuario completo no cambia. Tus contactos se quedan. Puedes volver a cambiar tu nombre de usuario pasadas 24 horas.
 username-rename-confirm = Cambiar nombre de usuario
 
 ## What the node has not confirmed
@@ -80,7 +80,7 @@ username-key-full-title = No queda sitio para este nombre
 username-key-full-text = Tu nodo no puede incluir otra cuenta con el nombre { $name }. Elige otro nombre, o deja que la gente te encuentre solo con tu nombre de usuario completo. Puede que tu nombre de usuario completo ya esté publicado.
 username-choose-another = Elegir otro nombre
 username-account-cap-title = Tu cuenta no tiene sitio para otro cambio
-username-account-cap-text = Tu nodo guarda un número limitado de nombres de usuario por cuenta. Los antiguos ocupan su sitio durante un máximo de tres meses, aunque los retires. Inténtalo de nuevo en unas semanas. La gente aún puede añadirte con tu tarjeta de contacto.
+username-account-cap-text = Tu nodo guarda un número limitado de nombres de usuario por cuenta. Los antiguos ocupan su sitio durante unos 90 días, aunque los retires. Inténtalo de nuevo en unas semanas. La gente aún puede añadirte con tu tarjeta de contacto.
 username-network-full-title = Tu nodo no tiene sitio para más nombres de usuario ahora mismo
 username-network-full-text = No puede guardar más nombres de usuario en este momento. Inténtalo de nuevo más tarde.
 username-node-limit-title = Tu nodo no puede aceptar más cuentas
@@ -90,7 +90,7 @@ username-not-admitted-text = Tu nodo no acepta ahora cuentas nuevas, o no da ser
 username-name-kept-title = Tu nodo no permite este nombre
 username-name-kept-text = Nadie puede publicar ahora { $name } en este nodo. Elige otro nombre.
 username-withdraw-kept-title = Puede que aún te encuentren por tu nombre de usuario
-username-withdraw-kept-text = Tu nodo no retiró { $name }, porque ahora no permite este nombre. Puede que la gente aún te encuentre por él durante un máximo de tres meses. Pregunta al propietario del nodo.
+username-withdraw-kept-text = Tu nodo no retiró { $name }, porque ahora no permite este nombre. Puede que la gente aún te encuentre por él durante un máximo de unos 90 días. Pregunta al propietario del nodo.
 username-not-accepted-title = Tu nodo no aceptó tu nombre de usuario
 username-not-accepted-text = Algo del cambio no pasó las comprobaciones de tu nodo. Vuelve a intentarlo. Si no sirve, pregunta al propietario del nodo. Puede que una parte del cambio ya esté publicada.
 username-time-refused-text = Comprueba que la fecha y la hora de este dispositivo son correctas y vuelve a intentarlo. Si no sirve, pregunta al propietario del nodo. Puede que una parte del cambio ya esté publicada.

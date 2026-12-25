@@ -5,10 +5,10 @@
 ## The page
 
 username-title = Your username
-username-intro = People use it to find you and to add you. It does not unlock anything.
+username-intro = People use it to find you and to add you. It does not give anyone access to your account.
 username-full-label = Your full username
 username-full-text = The second part comes from your account. It is extremely hard for anyone else to get this same full username, but only the safety number proves who someone is.
-username-rule = Your contacts keep you when you change it. You can change it once every 24 hours.
+username-rule = People who already added you keep you as a contact when you change it. You can change it once every 24 hours.
 username-by-name-text = Anyone who searches for this name can find you.
 username-chip-waiting = Waiting for your node
 username-save = Save and publish
@@ -38,12 +38,12 @@ username-withdrawn-title = Your username is no longer published
 
 username-withdraw-title = Stop publishing { $name }?
 username-withdraw-text = People will no longer find you by this username. Your contacts and chats stay. You can publish it again later if your node has room for the name.
-username-withdraw-note = For up to three months, someone who looks up this username may still see that it was yours and that you withdrew it.
+username-withdraw-note = For about 90 days, someone who looks up this username may still see that it was yours and that you withdrew it.
 username-withdraw-keep = Keep it published
 username-withdraw-confirm = Stop publishing
 username-rename-title = Change your username to { $name }?
 username-rename-text = First { $name } is withdrawn, then the new username is published. If your node refuses the new one, people may not find you until you publish again.
-username-rename-note = For up to three months, someone who looks up your old username may still see that it was yours and that you withdrew it. The second part of your full username stays the same. Your contacts stay. You can change your username again after 24 hours.
+username-rename-note = For about 90 days, someone who looks up your old username may still see that it was yours and that you withdrew it. The second part of your full username stays the same. Your contacts stay. You can change your username again after 24 hours.
 username-rename-confirm = Change username
 
 ## What the node has not confirmed
@@ -80,7 +80,7 @@ username-key-full-title = There is no room left for this name
 username-key-full-text = Your node cannot list one more account named { $name }. Choose another name, or let people find you only with your full username. Your full username may already be published.
 username-choose-another = Choose another name
 username-account-cap-title = Your account has no room for another change
-username-account-cap-text = Your node keeps a limited number of usernames for each account. Old ones keep their place for up to three months, even after you withdraw them. Try again in a few weeks. People can still add you with your contact card.
+username-account-cap-text = Your node keeps a limited number of usernames for each account. Old ones keep their place for about 90 days, even after you withdraw them. Try again in a few weeks. People can still add you with your contact card.
 username-network-full-title = Your node has no room for more usernames right now
 username-network-full-text = It cannot store more usernames at the moment. Try again later.
 username-node-limit-title = Your node cannot take more accounts
@@ -90,7 +90,7 @@ username-not-admitted-text = Your node takes no new accounts now, or it does not
 username-name-kept-title = Your node does not allow this name
 username-name-kept-text = Nobody can publish { $name } on this node now. Choose another name.
 username-withdraw-kept-title = Your username may still be found
-username-withdraw-kept-text = Your node did not take back { $name }, because it does not allow this name now. People may still find you by it for up to three months. Ask the owner of the node.
+username-withdraw-kept-text = Your node did not take back { $name }, because it does not allow this name now. People may still find you by it for up to about 90 days. Ask the owner of the node.
 username-not-accepted-title = Your node did not accept your username
 username-not-accepted-text = Something in the change did not pass the checks of your node. Try again. If that does not help, ask the owner of the node. Part of the change may already be published.
 username-time-refused-text = Check that the date and time on this device are right, then try again. If that does not help, ask the owner of the node. Part of the change may already be published.

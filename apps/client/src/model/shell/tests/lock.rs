@@ -7,9 +7,9 @@ use std::sync::Arc;
 use super::{moved, refused, report, user};
 use crate::model::first_run::PasswordDoubt;
 use crate::model::shell::{
-    AddFlow, AddPhase, AddStep, Composer, ComposerPhase, EndPlace, Kept, Op, OwnCard, Page,
-    Pending, PortAnswer, Refusal, RequestAsk, SendTicket, Shell, ShellEffect, ShellEvent, TextOf,
-    Unsaved, UserEvent, Way,
+    AddFlow, AddPhase, AddStep, Composer, ComposerPhase, Conversation, EndPlace, Excess, FieldWord,
+    Full, Kept, Main, Op, OwnCard, Page, Pending, PortAnswer, Refusal, RequestAsk, SendTicket,
+    Shell, ShellEffect, ShellEvent, TextOf, Unsaved, UserEvent, Way,
 };
 use crate::port::chat::{
     CardText, ChatEvent, ChatPage, ContactPage, Findable, HistoryFault, LinkState, ListFault,
@@ -241,7 +241,7 @@ fn not_stored() -> Shell {
 }
 
 #[test]
-fn only_a_text_with_no_copy_in_the_profile_is_a_draft_that_the_lock_drops() {
+fn of_a_chat_that_is_not_open_only_a_text_with_no_copy_in_the_profile_is_a_draft() {
     let mut stored = with_a_refilled_composer();
     for composer in stored.composers.values_mut() {
         composer.unsent = Some(row(3));
@@ -257,6 +257,192 @@ fn only_a_text_with_no_copy_in_the_profile_is_a_draft_that_the_lock_drops() {
             }
         );
     }
+}
+
+/// The chat with Ada, open with `composer`, whose page said of the form drawn
+/// now that it is `filled`, or said nothing yet.
+fn in_the_chat(composer: Composer, filled: Option<bool>) -> Shell {
+    let mut shell = unlocked();
+    shell.add = None;
+    let form = composer.form;
+    shell.main = Main::Conversation(Conversation::new(key(1)));
+    shell.composers.insert(key(1), composer);
+    if let Some(filled) = filled {
+        let word = ShellEvent::Field {
+            with: key(1),
+            form,
+            empty: !filled,
+        };
+        moved(&mut shell, word);
+    }
+    shell
+}
+
+/// Where a composer is, whether a text was put back into its box and whether
+/// that text is in the profile; then whether a lock tells of a text that was not
+/// kept after the page said "filled", "empty" and nothing; then whether it tells
+/// of a send without an answer.
+type BoxRow = (ComposerPhase, bool, bool, [bool; 3], bool);
+
+/// Every phase of the box of the open chat.
+fn boxes() -> Vec<BoxRow> {
+    let long = MessageText::new("a".repeat(crate::port::chat::MAX_MESSAGE_BYTES + 1));
+    let too_long = ComposerPhase::TooLong(Excess::of(&long).expect("a text that is too long"));
+    let unknown = StoreFault::Refused(SendFault::Closed);
+    vec![
+        // Typed by hand, never sent.
+        (
+            ComposerPhase::Ready,
+            false,
+            false,
+            [true, false, false],
+            false,
+        ),
+        (too_long, false, false, [true, false, false], false),
+        // Put back: the copy in the profile is still there, or gone.
+        (
+            ComposerPhase::Full(Full::Chat),
+            true,
+            true,
+            [true, false, false],
+            false,
+        ),
+        (
+            ComposerPhase::Full(Full::Chat),
+            true,
+            false,
+            [true, false, true],
+            false,
+        ),
+        (
+            ComposerPhase::Ready,
+            true,
+            true,
+            [true, false, false],
+            false,
+        ),
+        (
+            ComposerPhase::Ready,
+            true,
+            false,
+            [true, false, true],
+            false,
+        ),
+        (too_long, true, true, [true, false, false], false),
+        // Not stored, and not known whether it was.
+        (
+            ComposerPhase::NotStored(StoreFault::Full),
+            true,
+            false,
+            [true, false, true],
+            false,
+        ),
+        (
+            ComposerPhase::NotStored(unknown),
+            true,
+            false,
+            [true, false, false],
+            true,
+        ),
+        // Being stored: a send without an answer, never a draft.
+        (
+            ComposerPhase::Storing(SendTicket::new(1)),
+            true,
+            false,
+            [false; 3],
+            true,
+        ),
+    ]
+}
+
+/// What the unlock screen is told after a lock that nothing else is said of.
+const fn told(draft_dropped: bool, send_unanswered: bool) -> ShellEffect {
+    ShellEffect::ReturnToUnlock {
+        draft_dropped,
+        send_unanswered,
+        removed: false,
+        password: PasswordDoubt::Settled,
+    }
+}
+
+#[test]
+fn a_lock_tells_of_the_text_in_the_box_of_the_open_chat_as_the_page_said() {
+    for (phase, put_back, stored, drafts, unanswered) in boxes() {
+        let composer = Composer {
+            phase,
+            form: 4,
+            refill: put_back.then(|| MessageText::new("not sent".to_owned())),
+            unsent: stored.then(|| row(3)),
+        };
+        for (filled, draft) in [Some(true), Some(false), None].into_iter().zip(drafts) {
+            assert_eq!(
+                told_after_a_lock(in_the_chat(composer.clone(), filled)),
+                told(draft, unanswered),
+                "{phase:?}, put back {put_back}, stored {stored}, filled {filled:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_word_about_a_form_that_is_gone_or_a_chat_that_was_left_tells_nothing() {
+    // The text was sent: the page draws a new form, of which it said nothing.
+    let mut sent = in_the_chat(Composer::new(), Some(true));
+    let press = UserEvent::SendSubmitted {
+        to: key(1),
+        text: MessageText::new("hola".to_owned()),
+    };
+    let ShellEffect::Send { ticket, .. } = moved(&mut sent, user(press)) else {
+        panic!("a send");
+    };
+    let stored = PortAnswer::TextStored {
+        to: key(1),
+        ticket,
+        answer: Ok(row(3)),
+    };
+    moved(&mut sent, ShellEvent::Port(stored));
+    assert_eq!(told_after_a_lock(sent), told(false, true));
+    // The text went with the chat that was left, at that moment.
+    let mut left = in_the_chat(Composer::new(), Some(true));
+    moved(&mut left, user(UserEvent::HomePressed));
+    assert_eq!(told_after_a_lock(left), told(false, false));
+}
+
+#[test]
+fn a_text_held_for_a_chat_that_is_not_open_is_told_whatever_the_open_box_says() {
+    for filled in [Some(false), None] {
+        let mut shell = in_the_chat(Composer::new(), filled);
+        shell.composers.insert(
+            key(2),
+            Composer {
+                refill: Some(MessageText::new("not sent".to_owned())),
+                ..Composer::default()
+            },
+        );
+        assert_eq!(told_after_a_lock(shell), told(true, false), "{filled:?}");
+    }
+}
+
+#[test]
+fn a_refused_message_in_the_profile_tells_nothing_while_the_box_is_empty() {
+    for (filled, draft) in [(Some(false), false), (None, false), (Some(true), true)] {
+        let mut shell = in_the_chat(Composer::new(), filled);
+        let refused = pending(Some(SendFault::OutboxFull), None);
+        shell.pending.insert(key(1), vec![refused]);
+        assert_eq!(told_after_a_lock(shell), told(draft, false), "{filled:?}");
+    }
+}
+
+#[test]
+fn a_removal_tells_of_the_text_in_the_box_too() {
+    let mut shell = in_the_chat(Composer::new(), Some(true));
+    assert_eq!(
+        shell.chat().map(|chat| chat.field),
+        Some(FieldWord::Filled(0))
+    );
+    let [removal, ..] = removals();
+    assert_eq!(moved(&mut shell, removal), ShellEffect::Lock);
+    assert!(shell.dropped.draft);
 }
 
 #[test]

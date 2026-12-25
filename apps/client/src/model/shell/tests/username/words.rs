@@ -49,11 +49,11 @@ const IN_ENGLISH: [(&str, &str); 23] = [
     ),
     (
         "username-withdraw-note",
-        "For up to three months, someone who looks up this username may still see that it was yours and that you withdrew it.",
+        "For about 90 days, someone who looks up this username may still see that it was yours and that you withdrew it.",
     ),
     (
         "username-rename-note",
-        "For up to three months, someone who looks up your old username may still see that it was yours and that you withdrew it. The second part of your full username stays the same. Your contacts stay. You can change your username again after 24 hours.",
+        "For about 90 days, someone who looks up your old username may still see that it was yours and that you withdrew it. The second part of your full username stays the same. Your contacts stay. You can change your username again after 24 hours.",
     ),
     (
         "username-waiting-text",
@@ -109,7 +109,7 @@ const IN_ENGLISH: [(&str, &str); 23] = [
     ),
     (
         "username-withdraw-kept-text",
-        "Your node did not take back { $name }, because it does not allow this name now. People may still find you by it for up to three months. Ask the owner of the node.",
+        "Your node did not take back { $name }, because it does not allow this name now. People may still find you by it for up to about 90 days. Ask the owner of the node.",
     ),
 ];
 
@@ -145,11 +145,11 @@ const IN_SPANISH: [(&str, &str); 23] = [
     ),
     (
         "username-withdraw-note",
-        "Durante un máximo de tres meses, quien busque este nombre de usuario aún puede ver que era tuyo y que lo retiraste.",
+        "Durante unos 90 días, quien busque este nombre de usuario aún puede ver que era tuyo y que lo retiraste.",
     ),
     (
         "username-rename-note",
-        "Durante un máximo de tres meses, quien busque tu nombre de usuario anterior aún puede ver que era tuyo y que lo retiraste. La segunda parte de tu nombre de usuario completo no cambia. Tus contactos se quedan. Puedes volver a cambiar tu nombre de usuario pasadas 24 horas.",
+        "Durante unos 90 días, quien busque tu nombre de usuario anterior aún puede ver que era tuyo y que lo retiraste. La segunda parte de tu nombre de usuario completo no cambia. Tus contactos se quedan. Puedes volver a cambiar tu nombre de usuario pasadas 24 horas.",
     ),
     (
         "username-waiting-text",
@@ -202,7 +202,7 @@ const IN_SPANISH: [(&str, &str); 23] = [
     ),
     (
         "username-withdraw-kept-text",
-        "Tu nodo no retiró { $name }, porque ahora no permite este nombre. Puede que la gente aún te encuentre por él durante un máximo de tres meses. Pregunta al propietario del nodo.",
+        "Tu nodo no retiró { $name }, porque ahora no permite este nombre. Puede que la gente aún te encuentre por él durante un máximo de unos 90 días. Pregunta al propietario del nodo.",
     ),
 ];
 

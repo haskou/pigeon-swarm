@@ -116,5 +116,5 @@ fn lock_closes_the_account_and_shows_the_gate_of_a_lock() {
     assert_eq!(state_of(&run), Some(UnlockState::Form { problem: None }));
     assert_eq!(run.backend.calls().last(), Some(&Call::CloseUnlocked));
     let html = run.html();
-    assert!(html.contains("You locked Pigeon Swarm"), "{html}");
+    assert!(html.contains("Pigeon Swarm is locked"), "{html}");
 }

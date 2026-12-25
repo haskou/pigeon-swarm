@@ -11,6 +11,16 @@ use crate::text::{Key, NoArgs};
 /// The note under the results of a search: anyone can take a username.
 pub const NOT_UNIQUE: Notice = Notice::warn(add::NOT_UNIQUE_TITLE, add::NOT_UNIQUE);
 
+/// What the add of the person of a card shows the owners of its nodes, before
+/// the press that connects to them. It names no node: whoever made the card
+/// wrote the addresses, and nobody can judge a person by them.
+pub const CARD_NODES: Notice = Notice::info(add::CARD_NODES_TITLE, add::CARD_NODES_TEXT);
+
+/// What the owner of the node of a person sees once messages go there: said
+/// before the add of an account that a search found, and before the accept of a
+/// message request. No card named a node there.
+pub const PERSON_NODE: Key<NoArgs> = add::PERSON_NODE;
+
 /// Where the words of a refused search go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindPlaced {

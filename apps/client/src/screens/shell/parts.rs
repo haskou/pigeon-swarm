@@ -229,6 +229,23 @@ pub fn LabelledName(label: Message, name: UserText) -> Element {
 /// it. One dialog is open at a time.
 pub const WHO_ID: &str = "dialog-who";
 
+/// The id of [`NodesNote`].
+const NODES_ID: &str = "dialog-nodes";
+
+/// The ids that describe a question with a [`NodesNote`]: who it is about, then
+/// the note.
+pub const WHO_AND_NODES: &str = "dialog-who dialog-nodes";
+
+/// What the owners of the nodes of a person see, in the question before the
+/// press that makes the app connect to them. The dialog is described by it after
+/// [`WHO_ID`], so a screen reader says it with the question.
+#[component]
+pub fn NodesNote(children: Element) -> Element {
+    rsx! {
+        div { id: NODES_ID, {children} }
+    }
+}
+
 /// Who a dialog is about: `mark`, `label` over the `name`, the account number,
 /// and `children`, the chip of the trust among them. `name` is `None` for an
 /// account whose name is not known. A `whole` name is a heading with every line

@@ -626,6 +626,38 @@ fn the_note_of_a_lock_says_what_became_of_a_draft_and_of_a_send_without_an_answe
 }
 
 #[test]
+fn the_line_about_a_text_that_was_not_kept_says_what_is_still_there() {
+    for (language, line) in [
+        (
+            Language::ENGLISH,
+            "Text that was still in a message box was not kept. A message that the chat shows as \
+             not sent is still there.",
+        ),
+        (
+            Language::SPANISH,
+            "El texto que quedaba en el cuadro de un mensaje no se ha guardado. Un mensaje que el \
+             chat muestra como no enviado sigue ahí.",
+        ),
+    ] {
+        for draft_dropped in [true, false] {
+            let note = LockNote {
+                draft_dropped,
+                ..LockNote::default()
+            };
+            let gate = gate(None, UnlockState::Form { problem: None });
+            let session = Session::new().locked_set(note);
+            let script = Script::all_good();
+            let html = Run::in_language(gate, session, script, catalogue().0, language).html();
+            assert_eq!(
+                above_the_form(&html).contains(line),
+                draft_dropped,
+                "{html}"
+            );
+        }
+    }
+}
+
+#[test]
 fn in_doubt_about_the_password_every_form_says_which_one_to_try_first() {
     let forms = [
         UnlockState::Form { problem: None },

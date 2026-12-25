@@ -623,6 +623,22 @@ fn a_row_opens_the_panel_with_the_number_read_group_by_group() {
 }
 
 #[test]
+fn the_question_that_accepts_says_what_the_owner_of_the_node_of_the_sender_sees() {
+    for (language, line) in super::add::PERSON_NODE {
+        for shell in accept_stages(NAME) {
+            let html = Run::speaking(shell, language).html();
+            assert!(super::add::nodes_note(&html).contains(line), "{html}");
+        }
+    }
+    // The other questions lead to no node.
+    for (what, shell) in each_question() {
+        let html = Run::at(shell).html();
+        let accepts = html.contains(&say(accept::TITLE));
+        assert_eq!(html.contains("dialog-nodes"), accepts, "{what}: {html}");
+    }
+}
+
+#[test]
 fn accept_asks_first_then_accepts_that_request_and_says_what_it_did() {
     let mut run = over(chosen(RequestTrust::NotCompared), script(vec![]));
     run.chat.rewrite(|script| {

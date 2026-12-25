@@ -15,18 +15,19 @@
 use dioxus::prelude::*;
 
 use super::handlers::ShellControl;
-use super::parts::{LockWhile, NameNoteBox, WHO_ID, late_name};
+use super::parts::{LockWhile, NameNoteBox, NodesNote, WHO_AND_NODES, WHO_ID, late_name};
 use super::requests::SenderWho;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::doing::{Doing, Work};
-use crate::components::note::NoticeBox;
+use crate::components::note::{NoteKind, NoteLine, NoticeBox};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::requests::ask::may_delete;
 use crate::model::shell::requests::may_accept;
+use crate::model::shell::strings::add::PERSON_NODE;
 use crate::model::shell::strings::requests::{accept_body, accept_fault, counted, delete_fault};
 use crate::model::shell::{NoteSays, RequestAsk};
 use crate::port::chat::RequestLine;
@@ -91,6 +92,7 @@ fn accept_box(line: RequestLine, says: NoteSays, notice: Option<Notice>, press: 
             body: words.plain(accept_body(line.trust)),
             who: line,
             says,
+            nodes: words.plain(PERSON_NODE),
             confirm: words.plain(accept::CONFIRM),
             kind: ButtonKind::Primary,
             work: Work::AcceptingRequest,
@@ -134,7 +136,8 @@ fn delete_all_box(count: usize, notice: Option<Notice>, press: Press) -> Element
 
 /// A question with "Cancel" and the button `confirm`, which is off while the
 /// call runs and when another try cannot help. `who` is the request it is about,
-/// when it is about one, and `says` the note on its name. It has the status region
+/// when it is about one, `says` the note on its name, and `nodes` what the owner
+/// of the node of that person sees after a yes. It has the status region
 /// of the page then, which says the `work`, when it has one, while the call runs.
 #[component]
 fn Ask(
@@ -142,6 +145,7 @@ fn Ask(
     body: Message,
     who: Option<RequestLine>,
     #[props(default)] says: NoteSays,
+    #[props(default)] nodes: Option<Message>,
     confirm: Message,
     kind: ButtonKind,
     #[props(default)] work: Option<Work>,
@@ -163,7 +167,7 @@ fn Ask(
             dismiss: cancel,
             on_escape: move |()| desk.press(ShellControl::RequestCancel),
             step: press as u8,
-            about: who.as_ref().map(|_| WHO_ID),
+            about: who.as_ref().map(|_| if nodes.is_some() { WHO_AND_NODES } else { WHO_ID }),
             actions: rsx! {
                 LockWhile { waiting: press == Press::Runs }
                 ActionButton {
@@ -186,6 +190,11 @@ fn Ask(
             }
             if let Some(notice) = notice {
                 NoticeBox { notice }
+            }
+            if let Some(text) = nodes {
+                NodesNote {
+                    NoteLine { kind: NoteKind::Info, text }
+                }
             }
             if one {
                 Doing { now }

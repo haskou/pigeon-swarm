@@ -1506,9 +1506,14 @@ and in `apps/client/tests/sdk_backend.rs`
     every contact, message, draft, card and name, and shows only that the app is locking (and the notice of a
     development build), with nothing to press; an answer or a message that comes later is not shown and not kept by
     the window. Until the account is closed this page never says that the app is locked. The unlock screen then says
-    when a text was dropped that the app could not store, or that had gone back into the box and whose chat history was
-    deleted since, and when it is not known whether a message was sent. A text that was only typed in the box goes with
-    the page, and nothing says so. The gate of a device whose state cannot be read (rule 23b) asks for the password
+    when a text that was still in a message box was not kept, and when it is not known whether a message was sent. For
+    the open chat the page has told the window whether its box is empty, and nothing else of it: no letter and no
+    length. So the line comes also for a text that was only typed, and for one that had gone back into the box, which
+    can have been changed since; the line says that a message shown as not sent is still in its chat. It cannot know
+    what was typed in the last moment before the press, when the page had not said it yet. A text typed in a chat that
+    the person left before is gone from that moment, and no line speaks of it. Of a chat that is not open the line
+    speaks when the app could not store its text, or when the text had gone back into the box and its chat history was
+    deleted since. The gate of a device whose state cannot be read (rule 23b) asks for the password
     again at the press: no request to a node runs there.
 
     **A message that is not stored in the history yet.** At the press of Send the account library writes the text to
@@ -1587,6 +1592,16 @@ and in `apps/client/tests/sdk_backend.rs`
     card. When an add by username deletes the nodes of an earlier card, it says that this person is now looked for
     through the own node. No text says through which node a message goes, because a message goes to the node that a held
     permission of the contact names, and neither text says that somebody is proven or verified.
+
+    **The app says this before the press that begins it.** The question before the add of a card says that the nodes of
+    the card can see that the person connects: when, from which internet address and which account is asked for. The app
+    connects to one or more of them at the press, and again, to them or to the node that the contact uses, each time it
+    has to reach the contact, also by itself. The question also says that they cannot read a message, and that the card
+    does not prove who made it. Reading the card and going back ask no node and store nothing. The question before the
+    add of an account that a search found, and the one before the accept of a message request, have no card that names a
+    node: they say that messages can go to the node that the other person uses, and that its owner sees the time and the
+    internet address. No node is named on the screen: whoever made the card wrote the address, and nobody can judge a
+    person by it. The relay hop of milestone M2.8 closes this for the internet address, and both texts change then.
 
     A confirm that failed is tried again by itself until the app is locked or closed, one contact at a time. Each
     contact waits 30 seconds after its first failure and twice as long after each later one, 16 minutes at most. After a
@@ -1673,7 +1688,7 @@ and in `apps/client/tests/sdk_backend.rs`
     `a_text_put_back_after_a_full_history_replaces_its_unsent_text`,
     `a_send_with_no_known_end_is_shown_from_what_the_profile_holds`,
     `a_deleted_history_leaves_no_row_that_was_not_sent`, `a_refused_message_that_is_stored_is_no_draft` and
-    `only_a_text_with_no_copy_in_the_profile_is_a_draft_that_the_lock_drops` of the shell model;
+    `of_a_chat_that_is_not_open_only_a_text_with_no_copy_in_the_profile_is_a_draft` of the shell model;
     `an_unsent_message_is_never_sent_without_a_press` of the chat runtime over seven days and of the shell model;
     `the_accounts_with_unsent_texts_are_read_before_any_node_is_asked`; and, on a real node,
     `a_message_behind_a_read_of_the_inbox_is_not_lost_by_a_quit`,
@@ -2447,7 +2462,9 @@ Every screen of the client meets all of these:
       A name can read like a sentence of the app, and a long one would push a button out of the dialog. The texts say
       "this person", and the name stands beside them as an isolated element of its own, also in the row of a list,
       which is one button. The field of a message is described by the name in the head of the chat.
-    - **A chat does not say who can read it while the keys of the contact are marked as changed.**
+    - **A chat does not say who can read it while the keys of the contact are marked as changed.** Else it says the
+      same for a contact added by card and for one found by username: whoever holds the account can read it, and only
+      the safety number proves who that is. Anyone can take a username, so no text calls the contact its owner.
     - **A screen reader gets the account number before the name**, so the words of the app come first.
     - **The head of a chat shows the state of trust of every contact**, "Not verified" too.
 

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 use pigeon_platform::utc_offset::UtcOffset;
 
-use super::conversation::{ada, chatting, every_state, read};
+use super::conversation::{ada, chatting, read};
 use super::stream::region;
 use super::{
     ChatHandle, CopyKeys, NowHandle, OffsetHandle, Run, ShellView, held, now, said_clock, said_day,
@@ -72,7 +72,7 @@ fn lines(first: u64, last: u64) -> Vec<Line> {
         .collect()
 }
 
-fn removed(id: u64, count: u32) -> DeviceLine {
+pub(super) fn removed(id: u64, count: u32) -> DeviceLine {
     device_line(id, Removed, count, Some(REMOVED_AT))
 }
 
@@ -213,7 +213,7 @@ fn blocks(html: &str) -> Vec<&str> {
 }
 
 /// The start tags of the "Got it" buttons of `html` in `language`.
-fn buttons(html: &str, language: Language) -> Vec<&str> {
+pub(super) fn buttons(html: &str, language: Language) -> Vec<&str> {
     let label = plain(text::CLOSE, language);
     html.split("<button")
         .skip(1)
@@ -519,21 +519,9 @@ fn a_got_it_that_goes_with_the_focus_names_the_first_sentence_of_its_line() {
     }
 }
 
-#[test]
-fn no_other_control_of_the_shell_names_what_takes_the_focus_after_it() {
-    let mut named = 0;
-    for (name, shell) in every_state() {
-        let html = Run::at(shell).html();
-        let got_it = buttons(&html, Language::ENGLISH).len();
-        assert_eq!(html.matches(FOCUS_AFTER).count(), got_it, "{name}");
-        named += got_it;
-    }
-    assert!(named > 0, "no state has a line");
-}
-
 /// The start of the chat with Ada in a page whose list gives `lines`, opened by
 /// a press on its row.
-fn opened(lines: Vec<DeviceLine>) -> Run {
+pub(super) fn opened(lines: Vec<DeviceLine>) -> Run {
     let script = ChatScript {
         page: Ok(slice(self::lines(1, 3))),
         contact_devices: Ok(lines),
@@ -554,7 +542,7 @@ fn opened(lines: Vec<DeviceLine>) -> Run {
 
 /// Lets the page do what it does when nothing has to be drawn: a wait starts
 /// then, and goes on when its time is over.
-fn idle(run: &mut Run) {
+pub(super) fn idle(run: &mut Run) {
     for _ in 0..3 {
         run.page.change(|| {});
     }

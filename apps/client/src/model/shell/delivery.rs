@@ -372,11 +372,7 @@ fn refused(shell: &Shell, to: AccountKey, ticket: SendTicket, fault: SendFault) 
     let unsent = row.unsent();
     match fault {
         // The trust in the contact changed: the list says how.
-        SendFault::Paused => Ok(next.reloading()),
-        // No room: the text goes back into the box, with the way out.
-        SendFault::ConversationFull | SendFault::HistoryFull => {
-            Ok((next.keeping_the_text(to, ticket, fault), ShellEffect::None))
-        }
+        SendFault::Paused | SendFault::KeysChanged => Ok(next.reloading()),
         // The profile says what became of it: the row goes.
         SendFault::NotThere => {
             if let Some(unsent) = unsent {
@@ -387,7 +383,16 @@ fn refused(shell: &Shell, to: AccountKey, ticket: SendTicket, fault: SendFault) 
         SendFault::NotSaved | SendFault::Closed if unsent.is_some() => {
             Ok(next.chats_due().reading_again(to))
         }
-        SendFault::RecordsDidNotCheck
+        // The ones for want of room put the text back into the box, with the way out:
+        // `Full::of` says which.
+        SendFault::ConversationFull
+        | SendFault::HistoryFull
+        | SendFault::NoInbox
+        | SendFault::NotAccepted
+        | SendFault::NotAContact
+        | SendFault::NoDevice
+        | SendFault::StoreFailed
+        | SendFault::RecordsDidNotCheck
         | SendFault::OwnAccount
         | SendFault::OutboxFull
         | SendFault::TooManyUnconfirmed
@@ -400,7 +405,9 @@ fn refused(shell: &Shell, to: AccountKey, ticket: SendTicket, fault: SendFault) 
         | SendFault::Empty
         | SendFault::Busy
         | SendFault::Closed
-        | SendFault::Unclassified => Ok((next, ShellEffect::None)),
+        | SendFault::Unclassified => {
+            Ok((next.keeping_the_text(to, ticket, fault), ShellEffect::None))
+        }
     }
 }
 

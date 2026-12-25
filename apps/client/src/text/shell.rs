@@ -294,6 +294,14 @@ pub mod chat {
         SEND_DEVICE_REMOVED_TEXT = "shell-chat-send-device-removed-text";
         SEND_PAUSED_TITLE = "shell-chat-send-paused-title";
         SEND_PAUSED_TEXT = "shell-chat-send-paused-text";
+        SEND_KEYS_CHANGED_TITLE = "shell-chat-send-keys-changed-title";
+        SEND_KEYS_CHANGED_TEXT = "shell-chat-send-keys-changed-text";
+        SEND_NO_INBOX_TEXT = "shell-chat-send-no-inbox-text";
+        SEND_NOT_ACCEPTED_TITLE = "shell-chat-send-not-accepted-title";
+        SEND_NOT_ACCEPTED_TEXT = "shell-chat-send-not-accepted-text";
+        SEND_NOT_A_CONTACT_TEXT = "shell-chat-send-not-a-contact-text";
+        SEND_NO_DEVICE_TEXT = "shell-chat-send-no-device-text";
+        SEND_STORE_FAILED_TEXT = "shell-chat-send-store-failed-text";
         SEND_TOO_LONG_TITLE = "shell-chat-send-too-long-title";
         SEND_TOO_LONG_TEXT = "shell-chat-send-too-long-text";
         SEND_TOO_LONG_BY(Counted) = "shell-chat-send-too-long-by";
@@ -338,6 +346,7 @@ pub mod trust {
         KEYS_CHANGED_TITLE = "shell-trust-keys-changed-title";
         KEYS_CHANGED_VERIFIED_TEXT = "shell-trust-keys-changed-verified-text";
         KEYS_CHANGED_NOT_VERIFIED_TEXT = "shell-trust-keys-changed-not-verified-text";
+        KEYS_CHANGED_CANNOT_WAIT_TEXT = "shell-trust-keys-changed-cannot-wait-text";
         HOLD_BAR_TEXT = "shell-trust-hold-bar-text";
         COMPARE_ROW_VERIFY = "shell-trust-compare-row-verify";
         COMPARE_ROW_VERIFY_LINE = "shell-trust-compare-row-verify-line";

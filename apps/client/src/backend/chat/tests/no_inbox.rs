@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! An accept and a send of an account whose inbox did not open, through the port and the served
-//! commands, on a real account handle over the in-memory network of the account library: both say
-//! why it did not open, and neither calls the library.
+//! An accept and a message sent again of an account whose inbox did not open, through the port and
+//! the served commands, on a real account handle over the in-memory network of the account library:
+//! both say why it did not open, and neither calls the library.
 
 use std::cell::RefCell;
 use std::rc::Rc;

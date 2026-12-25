@@ -25,7 +25,7 @@ fn failed(failure: ConnectFailure) -> HandleError {
 }
 
 /// The failure of a call that another node answered.
-fn another() -> HandleError {
+pub(super) fn another() -> HandleError {
     failed(ConnectFailure::NodeIdChanged)
 }
 
@@ -40,7 +40,7 @@ pub(super) fn rig_on_stored(double: Recording) -> Rig {
 
 impl Rig {
     /// The answers told so far, each of them about the own node.
-    fn answers(&mut self) -> Vec<NodeAnswer> {
+    pub(super) fn answers(&mut self) -> Vec<NodeAnswer> {
         let mut answers = Vec::new();
         while let Ok(event) = self.events.try_recv() {
             if let ChatEvent::OwnNode {

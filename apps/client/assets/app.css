@@ -2747,11 +2747,22 @@ input {
   color: var(--orange);
 }
 
+/* The sign stands beside the first line of the words, also when they are wider
+   than the row, where they leave it room, and beside a button that is higher than
+   they are. */
+.delivery > .icon {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 1px;
+}
+
 .delivery-words {
   display: flex;
+  align-self: flex-start;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  max-width: calc(100% - 22px);
 }
 
 .delivery-line {
@@ -2863,6 +2874,12 @@ input {
   padding: 0 8px 0 16px;
   border-radius: var(--radius-md);
   background: var(--bg-raised);
+}
+
+/* Around the message form: it takes the focus from the page only, while the box
+   holds a text. */
+.composer-box {
+  border-radius: var(--radius-md);
 }
 
 .composer.off .composer-input::placeholder {

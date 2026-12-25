@@ -24,13 +24,15 @@ use crate::text::shell::{add, trust as key};
 /// own number when this view shows it; `check` is where the comparison is. It
 /// names nobody: the page around it says who the contact is. `before_add` when it
 /// stands on the card of an account that is not added: its words call nobody a
-/// contact, and there is no chat to speak of.
+/// contact, and there is no chat to speak of. The title `takes_focus` where a press
+/// opens the comparison in the place of what the person was at.
 #[component]
 pub fn Compare(
     own: Option<UserText>,
     number: Option<SafetyNumber>,
     check: Check,
     #[props(default)] before_add: bool,
+    #[props(default)] takes_focus: bool,
 ) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
@@ -58,7 +60,12 @@ pub fn Compare(
     });
     rsx! {
         section { class: "compare",
-            h3 { class: "compare-title", "{words.plain(key::COMPARE_TITLE)}" }
+            h3 {
+                class: "compare-title",
+                tabindex: takes_focus.then_some("-1"),
+                autofocus: takes_focus,
+                "{words.plain(key::COMPARE_TITLE)}"
+            }
             p { class: "compare-intro", "{words.plain(intro)}" }
             if let Some(number) = number {
                 p { class: "compare-label", "{words.plain(key::YOUR_SCREEN)}" }

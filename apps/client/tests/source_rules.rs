@@ -612,7 +612,12 @@ fn no_card_is_made_of_a_contact_and_every_contact_is_written_to_at_its_target() 
                 && squeezed(&source.code).contains(".accept(")),
         ".accept( is not in {REQUEST_ACCEPTER}"
     );
-    for call in ["handle.send(", "handle.send_unsent(", ".resend_queued("] {
+    for call in [
+        "handle.send(",
+        "handle.send_unsent(",
+        "handle.keep_text(",
+        ".resend_queued(",
+    ] {
         let found = offenders(&sources, |source| {
             squeezed(&source.code).contains(call) && source.path != talk
         });

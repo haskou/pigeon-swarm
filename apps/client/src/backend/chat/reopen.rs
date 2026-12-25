@@ -2,7 +2,8 @@
 //! The open tried again by itself, while the own node is away.
 //!
 //! An account opens on its node: until the inbox is open the runtime sends
-//! nothing and reads no inbox; the lists come from the store. When the node did not answer the start, this task tries the
+//! nothing and reads no inbox; the lists come from the store, and a text that the
+//! person writes waits there. When the node did not answer the start, this task tries the
 //! open again after the pauses the inbox loop has for a silent node
 //! ([`next_backoff`]): the pause between two tries is at most
 //! [`BACKOFF_MAX`](super::timing::BACKOFF_MAX). A press of the person is a start of its own

@@ -591,7 +591,9 @@ first listed below its floor, and its floor still revokes them. The observation 
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`),
   `a_key_another_device_added_raises_device_added_and_an_event_after_the_commit`
   (`crates/sdk/src/profile/devices/own_observation/tests.rs`).
-  Closed in milestone M4 (the notice screen of the client, C5), before Gate M4. What stays after it is the
+  Built: the desktop client shows each notice until it is answered (2.4, "In the desktop client").
+  Open until milestone M4, before Gate M4: the full screen with the history of the answered notices (C5), and the events
+  for bots (C3). What stays after it is the
   limit of detection: the seed holder acts first, and the remedy is the user's (ADR 0001 section 2.5.2; the seed-exposure guidance is built in the desktop client).
   Accepted: 2026-11-14.
 - **R2. Lag and withholding.** A device notices a change only when a list carrying it reaches the device: at the next
@@ -637,7 +639,8 @@ first listed below its floor, and its floor still revokes them. The observation 
   (`crates/crypto/src/identity_records/device_list/observation/tests.rs`), `an_answered_change_is_not_reported_again_at_the_next_unlock`
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`), `answering_a_change_moves_all_its_notices_out_of_pending_once`
   (`crates/store/tests/it/own_records/own_device_notices/commits.rs`).
-  Closed in milestone M4 (the notice screen and its answer `mine`), before Gate M4.
+  Built: the desktop client and the CLI take the answer `mine`. Open until milestone M4, before Gate M4: the full screen
+  with the history of the answered notices.
   Accepted: 2026-11-14.
 - **R5. Local control of an unlocked device.** Malware running as the user, or a person holding the unlocked device,
   can answer notices. Such an attacker already holds the seed (threat model §2.3).
@@ -645,7 +648,8 @@ first listed below its floor, and its floor still revokes them. The observation 
   device removes the notice, as the pin shows.
   Pins: `an_answered_change_is_not_reported_again_at_the_next_unlock`
   (`crates/sdk/src/profile/devices/own_observation/tests/answers.rs`).
-  Closed in milestone M4 (the notice screen of the client), before Gate M4; what stays after it is an
+  Built: the desktop client asks for the answer (2.4, "In the desktop client"). Open until milestone M4, before Gate M4:
+  the full screen, whose history shows a change that was answered; what stays after it is an
   attacker who already holds the seed.
   Accepted: 2026-11-14.
 - **R6. Cap.** Beyond 1 024 observed keys, individual keys are not listed and which keys are held depends on arrival
@@ -654,7 +658,8 @@ first listed below its floor, and its floor still revokes them. The observation 
   Pins: `a_forged_activation_list_near_the_cap_raises_observation_full_and_keeps_only_held_tombstones`
   (`crates/crypto/src/identity_records/device_list/observation/cap_tests.rs`), `an_observation_full_version_on_a_set_below_the_cap_is_refused`
   (`crates/crypto/src/identity_records/device_list/observation/codec_tests.rs`).
-  Closed in milestone M4 (the notice screen shows `ObservationFull`), before Gate M4; the cap itself is the
+  Built: the desktop client shows `ObservationFull` as a notice of its own. Open until milestone M4, before Gate M4: the
+  full screen with the history of the answered notices; the cap itself is the
   bound of 2.4.
   Accepted: 2026-11-14.
 
@@ -686,8 +691,9 @@ first listed below its floor, and its floor still revokes them. The observation 
   (2.5); `pigeon-core` is not involved.
 - Every own-account list path goes through one observation step, and the keep takes the intended change of its
   operation. The linking (A9), the revoke, the recovery and reconcile pass it; reconcile passes nothing.
-- The SDK gains two events, one query and one answer call; the CLI exposes them. The Node.js binding and the notice
-  screen follow (not built yet; planned for milestone M4).
+- The SDK gains two events, one query and one answer call; the CLI exposes them, and the desktop client shows each notice
+  until it is answered. The Node.js binding and the full notice screen, with the history of the answered notices, follow
+  (not built yet; planned for milestone M4).
 - ADR 0025 section 10 "After a link" points here, and a decision row records this ADR.
 - Threat model §2.6 is not contradicted; it can name the notice as the detection of the seed holder's actions there
   (follow-up of C2).

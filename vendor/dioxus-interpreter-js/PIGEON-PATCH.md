@@ -114,8 +114,9 @@ get the focus, and Escape was not heard. The page script gives the focus itself:
 - When no element asks, a second method, `focusAfter`, looks at the element that had the focus before
   the batch. When that element left the page and nothing has the focus now, the element whose id
   stands in its attribute `data-focus-after` gets the focus, unless it is under `inert`. The client
-  sets that attribute on the "Got it" buttons of a chat only, with a constant id (`focus_after` in
-  `apps/client/src/components/button.rs`).
+  sets that attribute on the "Got it" buttons of a chat, with a constant id, and on the element
+  around its message form, the field, Send, "Try again" and "Delete message", with an id that holds
+  the number of the opening of the chat.
 - A focused `input` or `textarea` that is not under `inert` keeps the focus, unless the element that
   asks is in another dialog. So no typed character goes on in another control.
 - The step makes no request, evaluates no text, adds no listener and reads no value of a field. The

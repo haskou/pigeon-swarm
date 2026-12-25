@@ -443,6 +443,12 @@ fn every_refusal_of_a_send_has_its_own_words() {
     use crate::port::chat::SendFault;
     let faults = [
         SendFault::Paused,
+        SendFault::KeysChanged,
+        SendFault::NoInbox,
+        SendFault::NotAccepted,
+        SendFault::NotAContact,
+        SendFault::NoDevice,
+        SendFault::StoreFailed,
         SendFault::RecordsDidNotCheck,
         SendFault::OwnAccount,
         SendFault::OutboxFull,
@@ -558,7 +564,7 @@ fn every_fault_of_a_page_has_its_notice() {
 fn the_texts_of_the_chat_design_are_kept_word_for_word() {
     assert_eq!(
         say(chat_keys::WAITING),
-        "Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked."
+        "Waiting to send. Pigeon Swarm keeps trying for some days while it is open and unlocked."
     );
     assert_eq!(say(chat_keys::SENT), "Sent");
     assert_eq!(

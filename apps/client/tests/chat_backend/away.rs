@@ -4,14 +4,16 @@
 use std::time::{Duration, Instant};
 
 use pigeon_client::port::chat::{
-    ChatEvent, ContactsPort, Delivery, Direction, RequestList, RequestsPort, SessionPort,
-    StartFault, StoredPort,
+    ChatEvent, ContactsPort, Delivery, Direction, MessageText, RequestList, RequestsPort,
+    SendFault, SessionPort, StartFault, StoredPort, TalkPort,
 };
 use pigeon_client::port::first_run::FirstRunBackend as _;
 
 use super::support::switch::Switch;
-use super::support::{block_on, block_on_for, node_address, opened, start, wait_for_message};
-use super::{acquainted, history, listed_name, sends, settled, unlocked_on};
+use super::support::{
+    Running, block_on, block_on_for, node_address, opened, start, wait_for_message,
+};
+use super::{acquainted, history, listed_name, own_states, sends, settled, unlocked_on};
 
 /// The longest the stored chats take to show, whatever the node does. When the
 /// library is asked first, a silent node holds them up until the dial ends: 9
@@ -70,18 +72,7 @@ fn an_app_opened_while_its_node_is_away_shows_what_it_keeps_and_comes_back_by_it
 
     // The node is back, and nobody presses anything.
     switch.restore();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match block_on_for(again.chat.next_event(), left) {
-            Some(Some(ChatEvent::Opened(answer))) => {
-                assert_eq!(answer, Ok(()));
-                break;
-            }
-            Some(Some(_)) => {}
-            Some(None) | None => panic!("the account was not opened by itself"),
-        }
-    }
+    until_it_opens_by_itself(&again);
     wait_for_message(&bruno, ada_key, Duration::from_secs(90));
     // Nothing can be sent again once the contact confirmed it, so a second copy
     // would be there now.
@@ -89,4 +80,86 @@ fn an_app_opened_while_its_node_is_away_shows_what_it_keeps_and_comes_back_by_it
     let received = (Direction::Received, "written offline".to_owned());
     let lines = history(&bruno, ada_key);
     assert_eq!(lines.iter().filter(|line| **line == received).count(), 1);
+}
+
+/// Waits until the account of `app` was opened by the runtime itself.
+fn until_it_opens_by_itself(app: &Running) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match block_on_for(app.chat.next_event(), left) {
+            Some(Some(ChatEvent::Opened(answer))) => {
+                assert_eq!(answer, Ok(()));
+                return;
+            }
+            Some(Some(_)) => {}
+            Some(None) | None => panic!("the account was not opened by itself"),
+        }
+    }
+}
+
+/// The app on the profile in `dir`, opened while its node at `node` does not answer,
+/// with its stored contacts read as the page of the app reads them.
+fn opened_away(dir: &std::path::Path, node: &str) -> Running {
+    let app = start(dir);
+    let _ = block_on(app.first_run.profile_start());
+    unlocked_on(&app, node);
+    let answer = block_on(app.chat.start()).map(|report| report.me.account);
+    assert_eq!(answer, Err(StartFault::Unreachable));
+    assert!(block_on(app.chat.contacts(None, 0)).is_ok());
+    app
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn texts_written_while_the_node_is_away_since_the_start_wait_and_go_out_first_and_once() {
+    let switch = Switch::to(&node_address());
+    let (dir_a, ada, _) = opened(switch.address(), "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(switch.address(), "Bruno Diaz");
+    let (ada_key, bruno_key) = acquainted(&ada, &bruno);
+    let before = history(&bruno, ada_key);
+    drop(ada);
+    switch.cut();
+
+    // The app has no inbox: each text is a message that waits, under the key it was
+    // stored with.
+    let ada = opened_away(dir_a.path(), switch.address());
+    let texts = ["written first", "written second", "written third"];
+    let kept = [texts[0], texts[1]].map(|text| {
+        let (row, state) = sends(&ada, bruno_key, text);
+        assert_eq!(state, Some(Delivery::Waiting), "{text}");
+        row
+    });
+    let waiting = kept.map(|row| (row, Some(Delivery::Waiting)));
+    let shows = |app: &Running| {
+        assert!(own_states(app, bruno_key).ends_with(&waiting));
+        let page = block_on(app.chat.page(bruno_key, None)).expect("the page");
+        let unsent = page.unsent.expect("the newest page says what was not sent");
+        assert_eq!((unsent.texts, unsent.unreadable), (vec![], 0));
+        history(app, bruno_key)
+    };
+    let lines = shows(&ada);
+
+    // A message of the history is not kept a second time.
+    let again = MessageText::new(texts[0].to_owned());
+    let again = block_on(ada.chat.send_again(bruno_key, again)).map(|sent| sent.row);
+    assert_eq!(again, Err(SendFault::Unreachable));
+    assert_eq!(shows(&ada), lines);
+
+    // The app is closed and opened, and the node is still away.
+    drop(ada);
+    let ada = opened_away(dir_a.path(), switch.address());
+    assert_eq!(shows(&ada), lines);
+
+    // The node is back. Nobody presses anything for the two texts, and a third one
+    // is written.
+    switch.restore();
+    until_it_opens_by_itself(&ada);
+    let (last, _) = sends(&ada, bruno_key, texts[2]);
+    for row in [kept[0], kept[1], last] {
+        assert_eq!(settled(&ada, bruno_key, row).state, Delivery::Sent);
+    }
+    let mut expected = before;
+    expected.extend(texts.map(|text| (Direction::Received, text.to_owned())));
+    assert_eq!(history(&bruno, ada_key), expected);
 }

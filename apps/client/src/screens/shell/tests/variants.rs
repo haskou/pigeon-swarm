@@ -50,6 +50,12 @@ every_variant!(pub(super) HISTORY_FAULTS: HistoryFault = [
 
 every_variant!(pub(super) SEND_FAULTS: SendFault = [
     SendFault::Paused,
+    SendFault::KeysChanged,
+    SendFault::NoInbox,
+    SendFault::NotAccepted,
+    SendFault::NotAContact,
+    SendFault::NoDevice,
+    SendFault::StoreFailed,
     SendFault::RecordsDidNotCheck,
     SendFault::OwnAccount,
     SendFault::OutboxFull,

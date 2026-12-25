@@ -21,9 +21,9 @@ pub trait TalkPort {
     ) -> PortFuture<Result<HistorySlice, HistoryFault>>;
 
     /// Writes `text`, which the person sends to the contact `account`, to the
-    /// profile, and sends it after that. The answer comes once the text is there
-    /// and waits for no node. The text of `replaces`, a message that was not sent,
-    /// goes in the same step.
+    /// profile, and sends it after that as [`TalkPort::send_unsent`] does. The answer
+    /// comes once the text is there and waits for no node. The text of `replaces`, a
+    /// message that was not sent, goes in the same step.
     ///
     /// # Errors
     /// [`StoreFault`]: the text is not in the profile and nothing is sent.
@@ -35,7 +35,9 @@ pub trait TalkPort {
     ) -> PortFuture<Result<StoredText, StoreFault>>;
 
     /// Sends the text of `row`, a message to the contact `account` that was not
-    /// sent.
+    /// sent. While the own node was not reached since the start, the text becomes a
+    /// message that waits instead, and the runtime sends it by itself once the node
+    /// is back.
     fn send_unsent(
         &self,
         account: AccountKey,
@@ -44,7 +46,8 @@ pub trait TalkPort {
 
     /// Sends `text`, the one of a message of the history that no device is known
     /// to have, to the contact `account` as a new message. The text is in the
-    /// history already, so nothing is written before the send.
+    /// history already, so nothing is written before the send, and nothing waits
+    /// while the own node was not reached.
     fn send_again(
         &self,
         account: AccountKey,

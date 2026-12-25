@@ -2470,7 +2470,12 @@ Apple has not signed it, and the app keeps its notice "Development build, test a
 Mac, because the `./dev` image carries no Apple SDK ("What is in the image"). What a Mac has proven so far, and what is still open, is in
 [the macOS part of the desktop client rules](security/desktop-client.md#1-scope-and-status).
 
-**Not opened yet.** On a Mac (macOS 27.3) the commands below made and signed the app, and its program started from a terminal and refused a wrong argument. Nobody has opened the app from the Finder yet. "Start" below says how it is built to behave, not what was seen.
+**Not opened from the Finder yet.** On a Mac (Apple silicon, macOS 27.3) the commands below made and signed the app, the last time on
+2026-12-24, and its program refused a wrong argument when it was started from a terminal. The build was then a block of its own: the one
+block under "Bundle and signature" has run only on Linux, with stand-ins for the build and for the tools of macOS. On 2026-12-23 and again on 2026-12-24
+the app was also started twice on an empty profile, with no account: the window came each time, the app quit when asked, and macOS
+wrote no crash report. What the page in the window showed was not checked. Not tried: a start from the Finder, an account in the window
+of this app, and any other version of macOS. For all of these, "Start" says how the app is built to behave, not what was seen.
 
 **Build it on the Mac that uses it, and never pass it on.** The signature names no author, so whoever receives a
 copy cannot tell who built it, and the program holds paths of the build account. A bundle that was made on the same Mac has no quarantine mark, so macOS is expected to open it. macOS puts that mark on a copy that arrives by download and is expected to stop it; that is the right
@@ -2497,25 +2502,22 @@ When somebody else named the commit to build, compare its tree hash first; the t
 git rev-parse 'HEAD^{tree}'
 ```
 
-From the root of the checkout, with `cargo` and `protoc` on the `PATH` and `PROTOC` set:
-
-```sh
-bash tools/dev/product-artifact-check.sh build --release -p pigeon-client
-```
-
-It ends with `product-artifact-check: ok: <n> artifacts, none with test-support, no marker name in a workspace file`.
+The build, the check of what was built and the bundle are one chain of commands, in the next part. It stops at the first failure.
 A plain `cargo build --release -p pigeon-client` is a compile error by design ("Product builds through clippy-driver").
 
 ### Bundle and signature
 
-Close the app first. The commands use only `cargo` and tools that ship with macOS, and download nothing
-([ADR 0020 section 4.1](adr/0020-distribution.md#41-macos) says why not `dx bundle`). They replace the app in the `Applications` folder
+Close the app first. Run the block from the root of the checkout, with `cargo` and `protoc` on the `PATH` and `PROTOC` set. Beside the
+build itself it uses only tools that ship with macOS
+([ADR 0020 section 4.1](adr/0020-distribution.md#41-macos) says why not `dx bundle`). It replaces the app in the `Applications` folder
 of the home; the signature is the last step, because any later change to a file breaks it.
 
 ```sh
 APP="$HOME/Applications/Pigeon Swarm.app"
 (
   set -euo pipefail
+  rm -f target/release/pigeon-client
+  bash tools/dev/product-artifact-check.sh build --release -p pigeon-client
   test -x target/release/pigeon-client
   version=$(cargo pkgid --locked -p pigeon-client | sed 's/.*[#@]//')
   work=$(mktemp -d)
@@ -2537,6 +2539,11 @@ APP="$HOME/Applications/Pigeon Swarm.app"
   codesign -f -s - -o runtime "$APP"
 )
 ```
+
+The build prints `product-artifact-check: ok: <n> artifacts, none with test-support, no marker name in a workspace file`. When the
+build or its check fails, the block ends there: no bundle is written, and an app of an earlier run stays as it was. The program of an
+earlier build is removed first, so it is never packed in place of the new one.
+After a failure do not go on to the checks below: they would look at the earlier app and could pass.
 
 The icon comes from `docs/assets/logo.png` and from no other picture. Apple silicon runs no unsigned code, so the bundle gets
 an ad-hoc signature (`-s -`), with the hardened runtime and no entitlement. The bundle has one program. If a framework or a second program
@@ -2608,7 +2615,9 @@ path. A start without the argument, such as a double click or the Dock, opens th
 in the home, and never the second one. While the app runs, a double click only brings a running window to the front, whichever
 profile it shows. A path with a typing error is not refused when its parent folder exists: the app makes a new, empty profile there.
 This follows from the code of the app (`apps/client/src/args.rs`, `apps/client/src/start_folder.rs`) and from the manual page of
-`open`; the command has not been run on a Mac yet.
+`open`. On 2026-12-23, on macOS 27.3, the app was started twice by `open` with `--args --profile-dir` and a folder of its own, with no
+account: the window came, the folder was closed to other users and held only the lock file of the app, and the default
+folder was not made. A second profile beside a running app (`-n`) and a double click were not tried.
 
 `--profile-dir` is the only argument of the app, and `--args` comes last, because everything after it goes to the app. The log goes to standard
 error only, which a start from the Finder does not keep; `open --stderr <file>`, before `--args`, keeps it.

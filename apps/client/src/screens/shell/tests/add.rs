@@ -850,7 +850,7 @@ fn every_account_the_flow_shows_has_the_colour_of_that_account() {
 
 /// The card of an account whose add was refused for changed keys, in each state
 /// until the add goes through, on both ways, with its name.
-fn comparing_states() -> Vec<(String, Shell)> {
+pub(super) fn comparing_states() -> Vec<(String, Shell)> {
     let numbers = [
         Number::Loading(Op::new(0)),
         Number::Shown(number()),

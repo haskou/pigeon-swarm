@@ -18,7 +18,7 @@ use crate::backend::chat::removal::forget;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
 use crate::backend::chat::talk::one_send;
 use crate::backend::chat::tick::PERIOD;
-use crate::backend::chat::timing::LONGEST_WAIT;
+use crate::backend::chat::timing::{LONGEST_WAIT, SILENT_AFTER};
 use crate::backend::chat::trust::trust_found;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{ChatEvent, Trust};
@@ -134,10 +134,24 @@ fn no_resend_runs_while_the_mailbox_cannot_be_read() {
     run(async {
         let rig = Rig::new(&[contact()]);
         // The read gives nothing, as an empty mailbox does.
-        rig.double.silence_the_mailbox(true);
+        rig.double.fail_the_mailbox(true);
         rig.ticks(3).await;
         assert_eq!(rig.double.resent(), []);
-        rig.double.silence_the_mailbox(false);
+        rig.double.fail_the_mailbox(false);
+        rig.ticks(1).await;
+        assert_eq!(rig.double.resent(), [key_of(&contact())]);
+    });
+}
+
+#[test]
+fn no_resend_runs_while_the_mailbox_is_silent_for_longer_than_one_request() {
+    run(async {
+        let rig = Rig::new(&[contact()]);
+        rig.double.silence_the_mailbox();
+        tokio::time::sleep(SILENT_AFTER + Duration::from_millis(1)).await;
+        rig.ticks(3).await;
+        assert_eq!(rig.double.resent(), []);
+        rig.double.fail_the_mailbox(false);
         rig.ticks(1).await;
         assert_eq!(rig.double.resent(), [key_of(&contact())]);
     });
@@ -387,7 +401,7 @@ fn a_changed_list_is_read_again_from_its_first_page() {
         let rig = Rig::new(&contacts());
         rig.double.change_the_list(1);
         // It stays unread, so the tick does nothing but the list and one try.
-        rig.double.silence_the_mailbox(true);
+        rig.double.fail_the_mailbox(true);
         rig.ticks(1).await;
         assert_eq!(rig.due(|due| due.keys()), all);
         // First page, a change on the second, then all three.
@@ -399,7 +413,7 @@ fn a_changed_list_is_read_again_from_its_first_page() {
         rig.ticks(1).await;
         assert_eq!(rig.due(|due| due.keys()), []);
         rig.double.change_the_list(0);
-        rig.double.silence_the_mailbox(true);
+        rig.double.fail_the_mailbox(true);
         rig.ticks(1).await;
         assert_eq!(rig.due(|due| due.keys()), all);
     });

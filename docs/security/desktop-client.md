@@ -24,8 +24,10 @@ A rule without its test is not met.
 landed code: the item rules of the macOS store, the owner-only checks with the extended access list (a file whose mode
 bits say owner-only but whose ACL has an allow entry, for any principal, is refused; deny entries pass), the no-follow and descriptor checks, and the
 negative cases of the data directory. The desktop client was also built there in release mode, and its
-local bundle was made and signed there, but no window of that bundle was opened; the windows of the client that were
-opened on a Mac belong to other test builds. What is not proven, and is closed in the platform release:
+local bundle was made and signed there. That bundle was opened on 2026-12-23, by the command `open`, and again on
+2026-12-24, each time on an empty profile with no account: the window came, and the app ended when asked. What the page
+in the window showed was not checked, nobody has opened the bundle from the Finder, and no account was opened in it. The
+other windows of the client that were opened on a Mac belong to other test builds. What is not proven, and is closed in the platform release:
 
 1. the unlock, lock and upgrade paths of the Keychain adapter against a real login Keychain;
 2. the command-line client running from a Mac;
@@ -715,11 +717,13 @@ folder without one.
     - It says that it holds none. Only then the node of the open session is asked, and the node the account keeps when
       it is another address. A record of the kept node that cannot be read names no node: the node of the session still
       counts. The session node counts as serving when its inbox was read last time, unless it says itself that it does
-      not hold the account; so a slow answer opens no way past the refusal. The other node counts as serving only on its
-      own word. While one of them serves, the save is refused, nothing is written and the page says why. While the
-      session is still opening, nothing is saved either. When none serves, the user decides in a question whose Cancel
-      button holds the focus, where Escape and closing mean Cancel, and whose "Use this node anyway" button is refused,
-      by the form and again by the model, unless its box is ticked.
+      not hold the account; so a slow answer to this question opens no way past the refusal. A node that failed the last
+      read of the mailbox, or gave no answer to those reads for 30 seconds (rule 35d), does not count as serving: then
+      the user decides in the question below. The other node counts as serving only on its own word. While one of them
+      serves, the save is refused, nothing is written and the page says why. While the session is still opening, nothing
+      is saved either. When none serves, the user decides in a question whose Cancel button holds the focus, where
+      Escape and closing mean Cancel, and whose "Use this node anyway" button is refused, by the form and again by the
+      model, unless its box is ticked.
     - There is no usable answer (silence, any refusal, a document that does not verify): nothing is saved, and one text
       for every cause says that the account could not be checked, never that the node does not hold it.
 
@@ -734,12 +738,12 @@ folder without one.
 
     After an open that worked, or that failed while the node answered, the node of the session is asked the same: once
     after the first open that failed, once when the inbox opens, and again at most once an hour after no usable answer
-    or when it begins to refuse the first messages of new people. Its word that it does not hold the account shows a
-    notice on every screen, with a button to the Nodes page and no close button, until it says otherwise or another node
-    is saved; the same node at a new address keeps it. One case shows another notice: when the open ended because the
-    node takes no new accounts, the notice about that stands alone, on the main page and not in the settings. The
-    refusal of the first messages alone never shows it, and a report of a node that is not the one saved last is
-    refused.
+    or when it stops handing over the first messages of new people (the partly state of rule 35d). Its word that it does
+    not hold the account shows a notice on every screen, with a button to the Nodes page and no close button, until it
+    says otherwise or another node is saved; the same node at a new address keeps it. One case shows another notice:
+    when the open ended because the node takes no new accounts, the notice about that stands alone, on the main page and
+    not in the settings. The refusal of the first messages alone never shows it, and a report of a node that is not the
+    one saved last is refused.
 
     **The removal of a saved node.** A saved node that is not the node of the account can be removed on the Nodes
     page, after a question; the next start does not check it. The node of the account is read from the profile at the
@@ -1520,6 +1524,22 @@ and in `apps/client/tests/sdk_backend.rs`
     contact or of message requests that still waited is not done: what it was to remove is still there after the
     unlock, and it can be deleted again.
 
+    **A message written while the node was not reached since the start.** The app has no open inbox then, and nothing can
+    be sent. The account library keeps the text: it becomes a message of the history that waits, also after the app was
+    closed and opened, and it goes out by itself, in the order it was written, once the account is open (rule 35c). The
+    client has no list of such texts. One rule in one place picks the call (`send_or_keep` in
+    `apps/client/src/backend/chat/talk.rs`): with an open inbox a text is sent, and with none it is kept. The other call
+    is made only when the library says that nothing was stored and that the other call is the one: an inbox opened
+    meanwhile, or the inbox is gone. Each call runs once at most for one press, and after any other end the other call is
+    never made, so no text is there twice. When it is not known whether a text was kept, the app reads the profile and
+    makes no call again.
+
+    A kept message goes with no press. So the library keeps none when the keys of the contact changed, because the
+    warning must be seen then. It also keeps none for a person who was not accepted on this device, and none while this
+    device knows of no inbox of its own. The text then stays in the profile as not sent, at the end of the chat, and the
+    chat says why. No text says that a message will be sent: one that waits ends after some days. "Try again" under a
+    message of the history keeps nothing: its text is in the history already.
+
     **What a lock and a quit wait for.** Lock and quit wait for no node. The screen of the account goes when Lock is
     pressed. The keys leave memory when the account is closed, at most 5 seconds later; until then the window says
     that it is locking. A contact that was being added is not added, unless one of its nodes had answered by then. A
@@ -1660,6 +1680,14 @@ and in `apps/client/tests/sdk_backend.rs`
     `a_message_behind_the_confirm_of_another_contact_is_not_lost_by_a_quit` and
     `a_message_behind_another_send_is_not_lost_by_a_quit` (each also from a copy of the profile as a crash leaves it),
     `a_quit_while_a_chat_waits_to_be_deleted_sends_nothing` and `an_unsent_text_leaves_no_trace_outside_the_profile`.
+
+    For a message written while the node was not reached: the tests of `apps/client/src/backend/chat/tests/kept.rs`, one
+    for each row of the rule (among them `after_any_other_end_of_one_call_the_other_call_is_never_made` and
+    `two_calls_that_name_each_other_for_ever_end_after_one_round_as_not_sent`);
+    `every_refusal_of_a_text_that_was_to_wait_has_its_fault` of the mapping;
+    `each_reason_for_which_a_text_was_not_kept_has_its_own_words_in_both_languages` of the page; and, on a real node,
+    `texts_written_while_the_node_is_away_since_the_start_wait_and_go_out_first_and_once`
+    (`apps/client/tests/chat_backend/away.rs`).
 
 31. **Closing the window quits the app, on every system.** The client has one window (rule 1). Closing it drops the
     page and ends the event loop, which is a quit under rule 30: both backends close the account they hold, and then the
@@ -1946,7 +1974,7 @@ and in `apps/client/tests/sdk_backend.rs`
     **Why:** an app that shows an empty list while its node is away looks as if every chat was lost. The library runs
     one call at a time, and the opening of an inbox lasts until a silent node times out: asked first, on a connection
     of its own, such a node holds up no read of the profile. What waits for a contact goes out only once the inbox is
-    open, in the order of rule 35a.
+    open, in the order of rule 35a. A message can be written meanwhile, and waits (rule 30).
 
     **Held by:** the tests of `apps/client/src/backend/chat/account/tests/reopen.rs` on a paused clock (among them
     `a_node_that_is_away_is_asked_after_growing_pauses_that_have_an_upper_bound`), for the message requests
@@ -1956,19 +1984,25 @@ and in `apps/client/tests/sdk_backend.rs`
     (`apps/client/tests/chat_backend/away.rs`).
 
 35d. **The bar says what the node hands over, and never why it holds something back.** An open account has one of five
-    states (`LinkState`, `apps/client/src/port/chat.rs`): connected; partly, when the last read of the mailbox worked and
-    the last read of the queue for first messages did not; the node cannot be reached, when the mailbox cannot be read;
-    this device was removed; and closed. The app asks the library which read failed, and asks the node nothing for it.
-    In the partly state it reads on with no pause and sends what waits, and a notice says that some messages cannot
-    arrive now. Neither text gives a reason, and the state holds none. A read that the node leaves without an answer
-    until the window of the app ends (2 seconds) records no error, so the state stays what it was: a node that never
-    answers for the queue of first messages shows as connected. This is closed in the milestone of the Mac client.
+    states (`LinkState`, `apps/client/src/port/chat.rs`): connected; partly, when the last read of the mailbox worked
+    and the last read of the queue for first messages did not; the node cannot be reached, when the mailbox cannot be
+    read; this device was removed; and closed. The app asks the library what the last reads came to, and asks the node
+    nothing for it. In the partly state it reads on with no pause and sends what waits, and a notice says that some
+    messages cannot arrive now. Neither text gives a reason, and the state holds none. A source from which no answer has
+    reached the app for 30 seconds counts as one that failed, whether the node is silent or too slow. Until then the
+    state stays what it was, and the first answer that reaches the app takes it back. The end of a window of the app (2
+    seconds) is not an answer. The time in which the computer slept counts too, so after a sleep the bar can say for one
+    window that a working node cannot be reached. Only the reads of the own node count: a message that waits because no
+    node of its sender gives the device list of the sender changes neither the state nor the time of the next read.
 
     **Why:** a person who is told "connected" does not know that nobody new can write to them, and one who is told that
     the node cannot be reached looks for a fault of the network. A refusal of the queue does not prove that the node
     does not have the account, so no text says so.
 
-    **Held by:** the tests of `apps/client/src/backend/chat/account/tests/partly.rs`, one for each way a read ends, and
+    **Held by:** `every_pair_of_the_two_sources_gives_one_state_and_the_mailbox_decides_first`
+    (`apps/client/src/backend/chat/inbox/sources/tests.rs`), the tests of
+    `apps/client/src/backend/chat/account/tests/partly.rs`, one for each way a read ends, those of `silent.rs` beside it
+    for a node that gives no answer, those of `held.rs` for a message that waits for a list, and
     `the_words_of_a_node_that_hands_over_only_a_part_give_no_reason_in_both_languages`
     (`apps/client/src/text/tests/spanish.rs`).
 
@@ -2167,11 +2201,15 @@ Every screen of the client meets all of these:
     to the process and reads no value of a field. It does not take the focus from a field in use, except when a dialog
     opens over it. A control that destroys something never has `autofocus`. Seen on WebKitGTK 2.54.4 and 2.50.6; not yet
     seen on WKWebView. When no element asks, and the control that had the focus left the page with that batch, the
-    script gives the focus to the element that this control names, unless it is inert; only "Got it" of rule 11 names
-    one. The shell model refuses a message, a retry and a change of chat while a dialog is open, so the
-    rule does not rest on the page alone (SEC-31). A dialog that waits for a call it cannot take back, such as an add or
-    the accept of a request, cannot be closed. It then has "Lock Pigeon Swarm" as the first control of its foot, for the
-    user menu behind it is inert
+    script gives the focus to the element that this control names, unless it is inert; "Got it" of rule 11 names one,
+    and so do the message box, its Send button, "Try again" and "Delete message" of a chat: they name the message box of
+    the same opening of that chat. While the box holds a text, or can hold one, the element around it is named instead,
+    where Enter does nothing. A text that was put back into the box never gets the focus by itself, because an engine
+    selects it whole and the next key replaces it. This was looked at with real keys on WebKitGTK under X11, and not yet
+    on WKWebView, on Wayland or with a screen reader. The shell model refuses a message, a retry and a change of chat
+    while a dialog is open, so the rule does not rest on the page alone (SEC-31). A dialog that waits for a call it
+    cannot take back, such as an add or the accept of a request, cannot be closed. It then has "Lock Pigeon Swarm" as
+    the first control of its foot, for the user menu behind it is inert
     (`a_dialog_that_cannot_be_closed_has_a_way_to_lock_and_no_other_dialog_has`). The press closes the dialog, and what
     was typed goes (rule 30).
 11. The conversation has one status region (`role="status"`, without `aria-live`), beside the list of messages and
@@ -2244,9 +2282,10 @@ Every screen of the client meets all of these:
     The lines about the devices of a contact have no region (`role="status"`) and are not read aloud when they come or
     change, because a contact can cause them. After a press on "Got it" the focus goes to a sentence and never to such a
     button: to the sentence that says that it was not saved, or that the changes could not be read, or to the first
-    sentence of the line that is left; with no line left it goes to the message box. The sentence is a new element.
-    Enter does nothing on it, and Space only scrolls the chat. It does not take the focus from a field in use. "Got it"
-    ends the only sign of a change, so a key that was meant for something else must not press it.
+    sentence of the line that is left; with no line left it goes to the message box (or to the element around it, when a
+    text was put back into the box). The sentence is a new element. Enter does nothing on it, and Space only scrolls the
+    chat. It does not take the focus from a field in use. "Got it" ends the only sign of a change, so a key that was
+    meant for something else must not press it.
 
     A press on "Got it" counts only 0.7 seconds after the line was drawn, after its number changed and after the last
     change that the app drew around it: a message, also one that was not sent, a line under a message, a notice, a note
@@ -2800,8 +2839,9 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
     fields are those of rule 37, its signature is ad-hoc with the hardened runtime and no entitlement, and
     [`docs/dev.md`](../dev.md#macos-app), "macOS app", makes and checks it. It is a local build, not a release (ADR 0004
     section 13.5). Checked by hand on a Mac (macOS 27.3): the release build, the files of the bundle, the fields of
-    `Info.plist` (rules 8 and 37), and the signature with no entitlement, whose check fails after one changed byte. Nobody
-    has opened that bundle from the Finder yet. Needs its start from the Finder, the capture of the window (rule 36) on
+    `Info.plist` (rules 8 and 37), and the signature with no entitlement, whose check fails after one changed byte. On
+    2026-12-23 and 2026-12-24 its window also came, on an empty profile with no account; what the page showed was not
+    checked. Nobody has opened that bundle from the Finder yet. Needs its start from the Finder, the capture of the window (rule 36) on
     that bundle and the release-binary tests of rules 25 and 26 on it, by hand on a Mac;
     the release bundle (ADR 0020 section 4.1, proposed) repeats them.
 22. **What the app shows outside its window.** Decided: the window title is one message of the client that

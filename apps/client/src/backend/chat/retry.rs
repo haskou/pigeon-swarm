@@ -31,14 +31,14 @@ use tokio::time::Instant;
 use super::super::connector;
 use super::account::Account;
 use super::calls::Contact;
-use super::inbox;
+use super::inbox::{self, Sources};
 use super::list::RESTARTS;
 use super::mapping::{InboxError, inbox_error};
 use super::session::{SharedState, key_of};
 use super::tick::PERIOD;
 use super::timing::LONGEST_WAIT;
 use super::trust::trust_found;
-use crate::port::chat::{AccountKey, ListFault, Trust};
+use crate::port::chat::{AccountKey, LinkState, ListFault, Trust};
 
 /// The calls of the retries on the open account.
 pub(super) trait Outbox: Account {
@@ -58,16 +58,9 @@ pub(super) trait Outbox: Account {
         inbox: Self::Inbox,
     ) -> impl Future<Output = Result<Option<InboxOutcome>, HandleError>>;
 
-    /// Whether the last read of the mailbox behind `inbox` failed.
-    fn mailbox_failed(&self, inbox: Self::Inbox)
-    -> impl Future<Output = Result<bool, HandleError>>;
-
-    /// Whether the last read of the queue for first messages behind `inbox`
-    /// failed. No node is asked, and no reason is given.
-    fn first_messages_failed(
-        &self,
-        inbox: Self::Inbox,
-    ) -> impl Future<Output = Result<bool, HandleError>>;
+    /// What the last reads of the two sources of `inbox` came to. No node is
+    /// asked.
+    fn sources(&self, inbox: Self::Inbox) -> impl Future<Output = Result<Sources, HandleError>>;
 
     /// Sends again what waits for `contact`, from `inbox`.
     fn resend(&self, inbox: Self::Inbox, contact: Contact) -> impl Future<Output = Resent>;
@@ -410,9 +403,11 @@ async fn read_to_empty<'gate, A: Outbox>(
             }
             Ok(None) => {
                 // An inbox that could not be read gives no message either.
-                return match open.account.mailbox_failed(open.inbox).await {
-                    Ok(false) => Ok(held),
-                    Ok(true) => Err(InboxError::Unreachable),
+                return match open.account.sources(open.inbox).await {
+                    Ok(sources) if sources.link() == LinkState::Unreachable => {
+                        Err(InboxError::Unreachable)
+                    }
+                    Ok(_) => Ok(held),
                     Err(error) => Err(inbox_error(&error)),
                 };
             }

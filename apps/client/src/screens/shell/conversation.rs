@@ -56,7 +56,7 @@ use crate::components::untrusted::{MessageBody, Untrusted, classes};
 use crate::components::user_colour::UserColour;
 use crate::model::shell::official::is_marked;
 use crate::model::shell::strings::chat::{HELD_NOTE, history_fault, readers_of, store_fault};
-use crate::model::shell::strings::trust::{HOLD_BAR, keys_changed};
+use crate::model::shell::strings::trust::{HOLD_BAR, KEYS_CHANGED_CANNOT_WAIT, keys_changed};
 use crate::model::shell::strings::unreadable;
 use crate::model::shell::time::{clock, day_line, day_number};
 use crate::model::shell::{
@@ -76,6 +76,53 @@ use crate::text::{Key, NoArgs, UserText};
 
 /// The id of the name in the head of a chat.
 const CHAT_NAME_ID: &str = "chat-name";
+
+/// What takes the keyboard of one opening of a chat when a control that had the
+/// focus leaves the page: its message box, or what stands in its place. An id
+/// holds the number of the opening and never the contact, so what leaves one chat
+/// names nothing in another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageBox(u64);
+
+impl MessageBox {
+    /// The one of `chat`.
+    #[must_use]
+    pub const fn of(chat: &Conversation) -> Self {
+        Self(chat.opening)
+    }
+
+    /// The id of the element.
+    #[must_use]
+    pub fn id(self) -> String {
+        format!("message-box-{}", self.0)
+    }
+}
+
+/// The element that has the id of a [`MessageBox`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeysGoTo {
+    /// The message field: it is empty, so a key replaces nothing and Enter sends
+    /// nothing.
+    Field,
+    /// The element around the form, where Enter does nothing: the field holds a
+    /// text, or can hold one.
+    AroundTheForm,
+    /// What stands there while there is no form.
+    InItsPlace,
+}
+
+impl KeysGoTo {
+    /// The one of `chat` with `composer`, which takes a message as `gate` says.
+    fn of(chat: &Conversation, composer: &Composer, gate: Gate) -> Self {
+        match gate {
+            Gate::Paused | Gate::Off => Self::InItsPlace,
+            Gate::Open if composer.refill.is_none() && chat.filled != Some(composer.form) => {
+                Self::Field
+            }
+            Gate::Open => Self::AroundTheForm,
+        }
+    }
+}
 
 /// One message as the view draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +229,12 @@ pub fn ConversationView(
     let readers = readers_of(added_by).filter(|_| !chat.keys_marked(row.trust));
     let unreadable_count = chat.unsent.unreadable;
     let empty = shown.is_empty() && unreadable_count == 0 && chat.is_known();
+    let cannot_wait = shown.iter().any(|one| {
+        matches!(
+            one.pending,
+            Some(PendingMark::Failed(SendFault::KeysChanged, _))
+        )
+    });
     let older = chat.older();
     let desk = use_context::<Desk>();
     let onmore = use_callback(move |message| desk.press(ShellControl::MoreText(message)));
@@ -221,7 +274,18 @@ pub fn ConversationView(
                         p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
                     }
                 }
-                Messages { shown, devices, me, own, name, colour, retry, app_retries, onmore }
+                Messages {
+                    shown,
+                    devices,
+                    me,
+                    own,
+                    name,
+                    colour,
+                    retry,
+                    app_retries,
+                    message_box: MessageBox::of(&chat),
+                    onmore,
+                }
                 UnreadableUnsent { count: unreadable_count }
                 for place in chat.end_place() {
                     EndOfChat { key: "{place.at.value()}-{place.press}-{place.release}", place }
@@ -238,7 +302,7 @@ pub fn ConversationView(
                     UnsavedNotice { kind }
                 }
             }
-            ComposerArea { chat, composer, row, gate, awaiting, shared, emptied: emptied && empty }
+            ComposerArea { chat, composer, row, gate, awaiting, shared, emptied: emptied && empty, cannot_wait }
         }
     }
 }
@@ -303,7 +367,8 @@ pub fn ChatHead(row: ContactLine, mark: Option<ShortNumber>, children: Element) 
 /// about the devices of the contact between them. `retry` says whether an
 /// own message that failed may offer "Try again", `app_retries` whether the app
 /// sends the ones that wait again by itself, and `sends` whether this device
-/// can ever send one again. `onmore` takes the press on "Show more of it".
+/// can ever send one again; `message_box` is the one of the chat, if it has
+/// one. `onmore` takes the press on "Show more of it".
 #[component]
 pub fn Messages(
     shown: Vec<Shown>,
@@ -315,6 +380,7 @@ pub fn Messages(
     retry: bool,
     app_retries: bool,
     #[props(default = true)] sends: bool,
+    #[props(default)] message_box: Option<MessageBox>,
     onmore: Callback<MessageKey>,
 ) -> Element {
     let words = texts();
@@ -338,6 +404,7 @@ pub fn Messages(
                 retry,
                 app_retries,
                 sends,
+                message_box,
                 onmore,
             }
         },
@@ -571,6 +638,7 @@ fn Message(
     retry: bool,
     app_retries: bool,
     sends: bool,
+    message_box: Option<MessageBox>,
     onmore: Callback<MessageKey>,
 ) -> Element {
     let own = one.direction == Direction::Sent;
@@ -616,10 +684,10 @@ fn Message(
                     p { class: "message-note", "{texts().plain(text::NOT_SAVED)}" }
                 }
                 if let Some(Mark::Under(state)) = one.mark {
-                    DeliveryLine { state, app_retries, newest_paused: one.paused == PausedPlace::Newest, beside: one.beside, retry: again, sends }
+                    DeliveryLine { state, app_retries, newest_paused: one.paused == PausedPlace::Newest, beside: one.beside, retry: again, sends, message_box }
                 }
                 if let Some(mark) = one.pending {
-                    PendingLine { mark, retry: retry && !one.retrying, delete: one.delete, sends }
+                    PendingLine { mark, retry: retry && !one.retrying, delete: one.delete, sends, message_box }
                 }
             }
         }
@@ -662,7 +730,8 @@ fn WriterName(writer: UserText, colour: Option<UserColour>) -> Element {
 
 /// The part under the messages: the composer, or why there is none. `shared` says
 /// that another contact has a name like this one: a contact that is not verified
-/// has a line about it over the composer.
+/// has a line about it over the composer. `cannot_wait` says that a message of the
+/// chat says that a new one cannot wait here.
 #[component]
 fn ComposerArea(
     chat: Conversation,
@@ -672,17 +741,24 @@ fn ComposerArea(
     awaiting: bool,
     shared: bool,
     emptied: bool,
+    cannot_wait: bool,
 ) -> Element {
     // After a press on the button over the end of the chat, and on the last "Got
     // it" of a chat, the focus goes to the message box, or to what stands in its
     // place.
     let focus = chat.takes_focus() || chat.contact_devices.focuses_the_message_box();
+    let message_box = MessageBox::of(&chat);
+    let keys = KeysGoTo::of(&chat, &composer, gate);
     match gate {
         Gate::Paused => rsx! {
             div { class: "composer-area",
                 div { class: "hold-bar", role: "note",
                     Icon { name: IconName::Alert, size: IconSize::Px22 }
-                    div { class: "hold-words", tabindex: "-1", autofocus: focus,
+                    div {
+                        class: "hold-words",
+                        id: message_box.id(),
+                        tabindex: "-1",
+                        autofocus: focus,
                         p { class: "hold-title", "{texts().plain(HOLD_BAR.title)}" }
                         p { class: "hold-text", "{texts().plain(HOLD_BAR.text)}" }
                     }
@@ -698,7 +774,7 @@ fn ComposerArea(
         },
         Gate::Off => rsx! {
             div { class: "composer-area",
-                ComposerOff { focus }
+                ComposerOff { message_box, focus }
             }
         },
         Gate::Open => rsx! {
@@ -710,7 +786,9 @@ fn ComposerArea(
                     NoticeBox { notice: HELD_NOTE }
                 }
                 if chat.keys_marked(row.trust) {
-                    if let Some(notice) = keys_changed(Trust::KeysChangedNotVerified) {
+                    if cannot_wait {
+                        NoticeBox { notice: KEYS_CHANGED_CANNOT_WAIT }
+                    } else if let Some(notice) = keys_changed(Trust::KeysChangedNotVerified) {
                         NoticeBox { notice }
                     }
                     // A box of its own keeps the button at its size, at the left.
@@ -747,7 +825,7 @@ fn ComposerArea(
                 if emptied {
                     DoneLine { line: texts().plain(erase::DELETED) }
                 }
-                ComposerForm { with: chat.with, composer, focus }
+                ComposerForm { with: chat.with, composer, message_box, keys, focus }
             }
         },
     }
@@ -756,11 +834,12 @@ fn ComposerArea(
 /// A composer that takes nothing: no form, no listener, and the Send mark
 /// drawn off, as a picture with no control in it. `focus` gives it the focus.
 #[component]
-fn ComposerOff(focus: bool) -> Element {
+fn ComposerOff(message_box: MessageBox, focus: bool) -> Element {
     let off = texts().plain(text::COMPOSER_OFF);
     rsx! {
         div {
             class: "composer off",
+            id: message_box.id(),
             role: "group",
             "aria-label": off.clone(),
             tabindex: "-1",
@@ -796,45 +875,67 @@ pub(super) const EMPTY_MARK: &str = "message-empty";
 /// model says so, and its submit names the contact it was drawn for. It takes
 /// the next message while a send runs, and holds the text, read only, while it is
 /// being stored. Its field is described by the name in the
-/// head of the chat. `focus` gives the field the focus, and what is typed in it
-/// stays. The mark after the field says when it stops being empty and when it is
-/// empty again, and never what is typed.
+/// head of the chat. `keys` says which element has the id of `message_box`. The
+/// form and what is in it name it, so a new form takes the keyboard from the one it
+/// replaces. `focus` gives the focus to the field, and to the element around the
+/// form while a text was put into it: an engine selects a text whole when its field
+/// takes the focus, and the next key would replace it. The mark after the field
+/// says when it stops being empty and when it is empty again, and never what is
+/// typed.
 #[component]
-fn ComposerForm(with: AccountKey, composer: Composer, focus: bool) -> Element {
+fn ComposerForm(
+    with: AccountKey,
+    composer: Composer,
+    message_box: MessageBox,
+    keys: KeysGoTo,
+    focus: bool,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let placeholder = words.plain(text::PLACEHOLDER);
     let form = FieldForm::Message(with);
     let generation = composer.form;
+    let id = |of| (keys == of).then(|| message_box.id());
+    let put_in = composer.refill.is_some();
     rsx! {
         for key in std::iter::once(form_key(with, generation)) {
-            form {
+            div {
                 key: "{key}",
-                id: form.form(),
-                class: "composer",
-                onsubmit: move |event: FormEvent| desk.submit(form, &event),
-                input {
-                    class: "composer-input",
-                    r#type: "text",
-                    name: form.field(),
-                    placeholder: placeholder.clone(),
-                    "aria-label": placeholder.clone(),
-                    "aria-describedby": CHAT_NAME_ID,
-                    initial_value: composer.refill.as_ref().map(MessageText::as_text),
-                    readonly: matches!(composer.phase, ComposerPhase::Storing(_)),
-                    autocomplete: "off",
-                    required: true,
-                    autofocus: focus,
-                }
-                EmptyMark {
-                    id: EMPTY_MARK,
-                    onempty: move |empty| desk.field_seen(with, generation, empty),
-                }
-                button {
-                    r#type: "submit",
-                    class: "send-button",
-                    "aria-label": words.plain(text::SEND),
-                    Icon { name: IconName::Send, size: IconSize::Px17 }
+                id: id(KeysGoTo::AroundTheForm),
+                class: "composer-box",
+                tabindex: "-1",
+                autofocus: focus && put_in,
+                "data-focus-after": message_box.id(),
+                form {
+                    id: form.form(),
+                    class: "composer",
+                    onsubmit: move |event: FormEvent| desk.submit(form, &event),
+                    input {
+                        id: id(KeysGoTo::Field),
+                        class: "composer-input",
+                        r#type: "text",
+                        name: form.field(),
+                        placeholder: placeholder.clone(),
+                        "aria-label": placeholder.clone(),
+                        "aria-describedby": CHAT_NAME_ID,
+                        initial_value: composer.refill.as_ref().map(MessageText::as_text),
+                        readonly: matches!(composer.phase, ComposerPhase::Storing(_)),
+                        autocomplete: "off",
+                        required: true,
+                        autofocus: focus && !put_in,
+                        "data-focus-after": message_box.id(),
+                    }
+                    EmptyMark {
+                        id: EMPTY_MARK,
+                        onempty: move |empty| desk.field_seen(with, generation, empty),
+                    }
+                    button {
+                        r#type: "submit",
+                        class: "send-button",
+                        "aria-label": words.plain(text::SEND),
+                        "data-focus-after": message_box.id(),
+                        Icon { name: IconName::Send, size: IconSize::Px17 }
+                    }
                 }
             }
         }

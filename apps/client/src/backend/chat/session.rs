@@ -332,8 +332,9 @@ impl<H: Account> ChatSession<H> {
         self.fetched.remove(&key);
     }
 
-    /// The inbox that an accept and a send go out of, or why no inbox opened.
-    /// The two ask here before any call of the library, so they say the same.
+    /// The inbox that an accept and a send go out of, or why no inbox opened. An
+    /// accept and a message sent again ask here before any call of the library, so
+    /// they say the same. A new text needs none: with no inbox it is kept.
     ///
     /// Most often the node is away. An open that was refused or that failed is
     /// named as what it was, and so is the account of a removed device, which

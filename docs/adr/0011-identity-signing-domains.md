@@ -342,9 +342,11 @@ what a device id proves outside first messages (receipts, read state):
    account, not only a reused one; this widens the exposure of the reply path (so the provenance rule matters for every
    id), but it is not a new attacker: it is the seed holder of reason 2.
 4. **What a client attributes.** The safety number, the conversation, the author line, delivery receipts and read state
-   are per account (not built yet); no screen of v1 shows the sending device of a message, and the device id on a receipt is
-   the same unauthenticated claim. A client must therefore never use the device id of a received message as an
-   authorization: those rest on the account or on signed records.
+   are per account. The desktop client has the safety number and the conversation; it shows an acknowledged message as
+   sent, and the place up to which a chat was read stays on the device. The author line is not built yet. No screen of v1
+   shows the sending device of a message, and the device id on a receipt is the same unauthenticated claim. A client must
+   therefore never use the device id of a received message as an authorization: those rest on the account or on signed
+   records.
 
 **The device bundle record is not signed by the identity key** (the *bundle list*). The bundle a device
 publishes in the swarms gets no Pigeon identity signature and no domain:

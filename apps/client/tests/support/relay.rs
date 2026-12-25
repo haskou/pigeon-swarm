@@ -2,13 +2,73 @@
 //! A relay in front of a node that carries a fixed number of connections and
 //! drops every later one, so a test loses a send at a point it chooses while
 //! everything it talks to stays real. It counts what it carried, so a test
-//! also sees whether a node was reached at this address.
+//! also sees whether a node was reached at this address, and a [`Tap`] hears
+//! each connection and the bytes it carries.
 
-use std::io;
+use std::io::{self, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
+
+/// Hears what a relay carries. The connections are numbered from 1.
+pub trait Tap: Send + Sync {
+    /// The relay began to carry the connection `number`.
+    fn opened(&self, number: usize);
+
+    /// The connection `number` carried `bytes`, to the node when `onward`, else
+    /// back from it.
+    fn carried(&self, number: usize, onward: bool, bytes: &[u8]);
+
+    /// The connection `number` ended both ways.
+    fn closed(&self, number: usize);
+}
+
+/// One connection a [`Tap`] hears. It is closed when its last holder is
+/// dropped.
+struct Heard {
+    tap: Arc<dyn Tap>,
+    number: usize,
+}
+
+impl Heard {
+    fn new(tap: &Arc<dyn Tap>, number: usize) -> Arc<Self> {
+        tap.opened(number);
+        Arc::new(Self {
+            tap: Arc::clone(tap),
+            number,
+        })
+    }
+}
+
+impl Drop for Heard {
+    fn drop(&mut self) {
+        self.tap.closed(self.number);
+    }
+}
+
+/// One way of a connection: what is written goes to the socket and then to the
+/// tap.
+struct Way {
+    to: TcpStream,
+    heard: Option<Arc<Heard>>,
+    onward: bool,
+}
+
+impl Write for Way {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.to.write(bytes)?;
+        if let Some(heard) = &self.heard {
+            let carried = bytes.get(..written).unwrap_or(bytes);
+            heard.tap.carried(heard.number, self.onward, carried);
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.to.flush()
+    }
+}
 
 /// A relay on a free port of this computer. Dropping it closes the port.
 pub struct Relay {
@@ -23,6 +83,11 @@ impl Relay {
     /// A relay to the node at `node` that carries the first `most`
     /// connections.
     pub fn to(node: &str, most: usize) -> Self {
+        Self::heard_by(node, most, None)
+    }
+
+    /// As [`Relay::to`], and `tap` hears what it carries.
+    pub fn heard_by(node: &str, most: usize, tap: Option<Arc<dyn Tap>>) -> Self {
         let (target, peer_id) = parts(node);
         let (listener, port) = free_port();
         let (carried, stopping) = (Arc::<AtomicUsize>::default(), Arc::<AtomicBool>::default());
@@ -33,8 +98,9 @@ impl Relay {
                     if stopping.load(Ordering::SeqCst) {
                         break;
                     }
-                    carried.fetch_add(1, Ordering::SeqCst);
-                    if carry(&connection, target).is_err() {
+                    let number = carried.fetch_add(1, Ordering::SeqCst) + 1;
+                    let heard = tap.as_ref().map(|tap| Heard::new(tap, number));
+                    if carry_heard(&connection, target, heard).is_err() {
                         close(&connection);
                     }
                 }
@@ -113,16 +179,38 @@ pub(super) fn parts(node: &str) -> (SocketAddr, &str) {
 /// Copies the bytes of `connection` to a new connection to `target` and back,
 /// on two threads that end with it. Gives the new connection.
 pub(super) fn carry(connection: &TcpStream, target: SocketAddr) -> io::Result<TcpStream> {
+    carry_heard(connection, target, None)
+}
+
+/// As [`carry`], and the tap of `heard` hears both ways. Each small frame goes
+/// out at once: held back, it waits 40 ms for the answer to the one before.
+fn carry_heard(
+    connection: &TcpStream,
+    target: SocketAddr,
+    heard: Option<Arc<Heard>>,
+) -> io::Result<TcpStream> {
     let onward = TcpStream::connect(target)?;
-    copy(connection.try_clone()?, onward.try_clone()?);
-    copy(onward.try_clone()?, connection.try_clone()?);
+    connection.set_nodelay(true)?;
+    onward.set_nodelay(true)?;
+    let to_node = Way {
+        to: onward.try_clone()?,
+        heard: heard.clone(),
+        onward: true,
+    };
+    let back = Way {
+        to: connection.try_clone()?,
+        heard,
+        onward: false,
+    };
+    copy(connection.try_clone()?, to_node);
+    copy(onward.try_clone()?, back);
     Ok(onward)
 }
 
-/// Copies `from` to `to` until `from` ends, then closes `to` for writing.
-fn copy(mut from: TcpStream, mut to: TcpStream) {
+/// Copies `from` to `way` until `from` ends, then closes `way` for writing.
+fn copy(mut from: TcpStream, mut way: Way) {
     std::thread::spawn(move || {
-        let _ = io::copy(&mut from, &mut to);
-        let _ = to.shutdown(Shutdown::Write);
+        let _ = io::copy(&mut from, &mut way);
+        let _ = way.to.shutdown(Shutdown::Write);
     });
 }

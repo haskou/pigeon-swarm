@@ -8,10 +8,10 @@ use std::future::Future;
 use std::rc::Rc;
 use std::time::Duration;
 
-use pigeon_sdk::error::SdkError;
+use pigeon_sdk::error::{SdkError, TransportError};
 use pigeon_sdk::{
     AccountId, HandleError, HistoryRowId, IdentityPqPublicKey, IdentityPublicKey, InboxOutcome,
-    NetworkId, NetworkNodes, NodeRoles, OutgoingText, RecheckSettings,
+    NetworkId, NetworkNodes, NodeRoles, OutgoingText, RecheckSettings, SourceRead,
 };
 use tokio::sync::Mutex;
 use tokio::time::Instant;
@@ -19,6 +19,7 @@ use tokio::time::Instant;
 use super::Account;
 use crate::backend::account_at::{ANSWER_LIMIT, NodeSays};
 use crate::backend::chat::calls::Contact;
+use crate::backend::chat::inbox::Sources;
 use crate::backend::chat::own_node::NotItself;
 use crate::backend::chat::reserved::{Own, Reserved};
 use crate::backend::chat::retry::{Outbox, Page, Resent};
@@ -34,7 +35,7 @@ use crate::port::username::{OwnName, UsernameWrite};
 /// The inbox the double opens.
 pub(in crate::backend::chat) const INBOX: u8 = 7;
 
-/// The row of every text the double stores.
+/// The row of the first text the double stores; each later one has the next.
 pub(in crate::backend::chat) const STORED: HistoryRowId = HistoryRowId::from_bytes([3; 16]);
 
 /// One call of the lifecycle.
@@ -62,6 +63,10 @@ pub(in crate::backend::chat) enum Call {
     /// A text to this contact was given to be written to the profile, in the place
     /// of that one.
     StoreUnsent(AccountKey, Option<HistoryRowId>),
+    /// This text was given to be sent.
+    SendUnsent(HistoryRowId),
+    /// This text to this contact was given to be kept until an inbox is open.
+    KeepText(AccountKey, HistoryRowId),
     /// A page of the contacts with something to send was read.
     ToSend,
     /// The inbox was read once.
@@ -83,6 +88,36 @@ pub(super) enum Leaves {
     Holds(OwnName),
     /// A store that cannot be read.
     Unreadable,
+}
+
+/// What the node does with the reads of one source of the inbox.
+#[derive(Debug, Clone, Copy, Default)]
+enum Node {
+    /// It answers them.
+    #[default]
+    Answers,
+    /// It leaves them without an answer since this instant.
+    IsSilentSince(Instant),
+    /// It fails them.
+    Fails,
+}
+
+impl Node {
+    /// It fails the reads when `fails`, and answers them if not.
+    const fn that(fails: bool) -> Self {
+        if fails { Self::Fails } else { Self::Answers }
+    }
+
+    /// What the library says of the source now.
+    fn read(self) -> SourceRead {
+        match self {
+            Self::Answers => SourceRead::Answered,
+            Self::IsSilentSince(began) => SourceRead::NoAnswer {
+                waited: began.elapsed(),
+            },
+            Self::Fails => SourceRead::Failed(TransportError::TimedOut),
+        }
+    }
 }
 
 /// What the double was told to do, and what it saw.
@@ -122,11 +157,17 @@ struct State {
     list_changes: Cell<usize>,
     /// The answers of the next polls; a poll after the last one finds nothing.
     polls: RefCell<VecDeque<Result<Option<InboxOutcome>, HandleError>>>,
-    /// The mailbox cannot be read.
-    mailbox_silent: Cell<bool>,
-    /// The queue for first messages cannot be read.
-    first_messages_silent: Cell<bool>,
-    /// The library is too busy to say which read failed.
+    /// What the reads of the mailbox come to.
+    mailbox: Cell<Node>,
+    /// What the reads of the queue for first messages come to.
+    first_messages: Cell<Node>,
+    /// The last read that ended gave an error of the script that is the one of the
+    /// mailbox.
+    mailbox_failed: Cell<bool>,
+    /// Why the device list of a contact cannot be fetched, while a message waits
+    /// for it.
+    no_list: RefCell<Option<TransportError>>,
+    /// The library is too busy to say what the reads came to.
     busy_with_questions: Cell<bool>,
     /// The time a poll takes when there is always another message; none when
     /// the polls follow their script.
@@ -143,6 +184,14 @@ struct State {
     store_silent: Cell<bool>,
     /// The error of the next text that is given to be stored, once.
     next_store: RefCell<Option<HandleError>>,
+    /// How many texts were stored.
+    stored: Cell<u8>,
+    /// The texts that were stored and not sent, and the messages of the history.
+    texts: RefCell<(Vec<HistoryRowId>, Vec<HistoryRowId>)>,
+    /// The errors of the next sends of a stored text; one after the last works.
+    sends: RefCell<VecDeque<HandleError>>,
+    /// The errors of the next keeps of a stored text; one after the last works.
+    keeps: RefCell<VecDeque<HandleError>>,
     /// Runs in the middle of the next resend.
     during_resend: RefCell<Option<Box<dyn FnOnce()>>>,
     /// The trust in every contact; none is one that was never compared.
@@ -272,6 +321,76 @@ impl Recording {
         *self.0.next_store.borrow_mut() = Some(error);
     }
 
+    /// The next sends of a stored text fail with `errors`, in order.
+    pub(in crate::backend::chat) fn fail_next_sends(&self, errors: Vec<HandleError>) {
+        *self.0.sends.borrow_mut() = errors.into();
+    }
+
+    /// The next keeps of a stored text fail with `errors`, in order.
+    pub(in crate::backend::chat) fn fail_next_keeps(&self, errors: Vec<HandleError>) {
+        *self.0.keeps.borrow_mut() = errors.into();
+    }
+
+    /// The texts that were stored and not sent.
+    pub(in crate::backend::chat) fn unsent(&self) -> Vec<HistoryRowId> {
+        self.0.texts.borrow().0.clone()
+    }
+
+    /// The messages of the history.
+    pub(in crate::backend::chat) fn history(&self) -> Vec<HistoryRowId> {
+        self.0.texts.borrow().1.clone()
+    }
+
+    /// What the send of the stored text `row` comes to.
+    pub(in crate::backend::chat) async fn answer_send(
+        &self,
+        row: HistoryRowId,
+    ) -> Result<HistoryRowId, HandleError> {
+        self.record(Call::SendUnsent(row));
+        let failure = self.0.sends.borrow_mut().pop_front();
+        self.become_a_message(row, failure).await
+    }
+
+    /// What the keep of the stored text `row` to `account` comes to.
+    pub(in crate::backend::chat) async fn answer_keep(
+        &self,
+        account: &AccountId,
+        row: HistoryRowId,
+    ) -> Result<HistoryRowId, HandleError> {
+        self.record(Call::KeepText(key_of(account), row));
+        let failure = self.0.keeps.borrow_mut().pop_front();
+        self.become_a_message(row, failure).await
+    }
+
+    /// The stored text `row` is a message of the history, unless the call fails
+    /// with `failure`.
+    async fn become_a_message(
+        &self,
+        row: HistoryRowId,
+        failure: Option<HandleError>,
+    ) -> Result<HistoryRowId, HandleError> {
+        tokio::task::yield_now().await;
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        let mut texts = self.0.texts.borrow_mut();
+        texts.0.retain(|text| *text != row);
+        texts.1.push(row);
+        Ok(row)
+    }
+
+    /// Stores a text in the place of the text `replaces`, and gives its row.
+    fn store(&self, replaces: Option<HistoryRowId>) -> HistoryRowId {
+        let count = self.0.stored.get();
+        self.0.stored.set(count + 1);
+        let [first, ..] = *STORED.as_bytes();
+        let row = HistoryRowId::from_bytes([first + count; 16]);
+        let mut texts = self.0.texts.borrow_mut();
+        texts.0.retain(|text| Some(*text) != replaces);
+        texts.0.push(row);
+        row
+    }
+
     /// The library lists `accounts` as the contacts with something to send.
     pub(in crate::backend::chat) fn has_to_send(&self, accounts: &[AccountId]) {
         *self.0.to_send.borrow_mut() = accounts.to_vec();
@@ -290,28 +409,65 @@ impl Recording {
         *self.0.polls.borrow_mut() = polls.into();
     }
 
-    /// The mailbox cannot be read from now on when `silent`.
-    pub(in crate::backend::chat) fn silence_the_mailbox(&self, silent: bool) {
-        self.0.mailbox_silent.set(silent);
+    /// The reads of the mailbox fail from now on when `fails`, and are answered
+    /// if not.
+    pub(in crate::backend::chat) fn fail_the_mailbox(&self, fails: bool) {
+        self.0.mailbox.set(Node::that(fails));
     }
 
-    /// The queue for first messages cannot be read from now on when `silent`.
-    pub(in crate::backend::chat) fn silence_the_first_messages(&self, silent: bool) {
-        self.0.first_messages_silent.set(silent);
+    /// As [`Self::fail_the_mailbox`], for the queue for first messages.
+    pub(in crate::backend::chat) fn fail_the_first_messages(&self, fails: bool) {
+        self.0.first_messages.set(Node::that(fails));
     }
 
-    /// From now on the library is too busy to say which read failed.
+    /// The node leaves the reads of the mailbox without an answer from now on.
+    pub(in crate::backend::chat) fn silence_the_mailbox(&self) {
+        self.0.mailbox.set(Node::IsSilentSince(Instant::now()));
+    }
+
+    /// As [`Self::silence_the_mailbox`], for the queue for first messages.
+    pub(in crate::backend::chat) fn silence_the_first_messages(&self) {
+        self.0
+            .first_messages
+            .set(Node::IsSilentSince(Instant::now()));
+    }
+
+    /// From now on a message waits for the device list of its sender, which cannot
+    /// be fetched because of `error`.
+    pub(in crate::backend::chat) fn hold_a_message(&self, error: TransportError) {
+        *self.0.no_list.borrow_mut() = Some(error);
+    }
+
+    /// The error of a window that ended with no message: the one of a source that
+    /// failed, else the one of the list that a held message waits for, else that
+    /// there was nothing. A silence gives none.
+    fn end_of_a_window(&self) -> HandleError {
+        let error = if self.a_source_fails() {
+            Some(TransportError::TimedOut)
+        } else {
+            self.0.no_list.borrow().clone()
+        };
+        HandleError::Sdk(error.map_or(SdkError::NothingReceived, SdkError::Transport))
+    }
+
+    /// Whether the double was told that a source fails.
+    fn a_source_fails(&self) -> bool {
+        let sources = [self.0.mailbox.get(), self.0.first_messages.get()];
+        sources.iter().any(|source| matches!(source, Node::Fails))
+    }
+
+    /// A read of the script ended with `error`, or with none. The error of a
+    /// connection is the one of the mailbox, unless a source was told to fail.
+    fn script_ended(&self, error: Option<&HandleError>) {
+        let connection = matches!(error, Some(HandleError::Sdk(SdkError::Transport(_))));
+        self.0
+            .mailbox_failed
+            .set(connection && !self.a_source_fails());
+    }
+
+    /// From now on the library is too busy to say what the reads came to.
     pub(in crate::backend::chat) fn answer_no_question(&self) {
         self.0.busy_with_questions.set(true);
-    }
-
-    /// Whether a read failed, unless the library is too busy to say it.
-    fn say_failed(&self, failed: &Cell<bool>) -> Result<bool, HandleError> {
-        if self.0.busy_with_questions.get() {
-            Err(HandleError::Busy)
-        } else {
-            Ok(failed.get())
-        }
     }
 
     /// From now on every poll finds a new message, after `each`.
@@ -552,10 +708,14 @@ impl Account for Recording {
         let _turn = self.0.owner.lock().await;
         let next = self.0.reads.borrow_mut().pop_front();
         match next {
-            Some(answer) => answer,
+            Some(answer) => {
+                self.script_ended(answer.as_ref().err());
+                answer
+            }
             None if self.0.quiet.get() => {
                 tokio::time::sleep(window).await;
-                Err(HandleError::Sdk(SdkError::NothingReceived))
+                self.script_ended(None);
+                Err(self.end_of_a_window())
             }
             None => std::future::pending().await,
         }
@@ -578,12 +738,13 @@ impl Account for Recording {
         self.record(Call::StoreUnsent(key_of(account), replaces));
         let silent = self.0.store_silent.get();
         let failure = self.0.next_store.borrow_mut().take();
+        let double = self.clone();
         async move {
             tokio::task::yield_now().await;
             if silent {
                 std::future::pending::<()>().await;
             }
-            failure.map_or(Ok(STORED), Err)
+            failure.map_or_else(|| Ok(double.store(replaces)), Err)
         }
     }
 
@@ -623,7 +784,9 @@ impl Outbox for Recording {
             tokio::time::sleep(each).await;
             return Ok(Some(InboxOutcome::Control));
         }
-        self.0.polls.borrow_mut().pop_front().unwrap_or(Ok(None))
+        let answer = self.0.polls.borrow_mut().pop_front().unwrap_or(Ok(None));
+        self.script_ended(answer.as_ref().err());
+        answer
     }
 
     async fn trust(&self, _contact: &AccountId) -> Result<Trust, ListFault> {
@@ -631,14 +794,20 @@ impl Outbox for Recording {
         Ok(self.0.trust.get().unwrap_or(Trust::NotVerified))
     }
 
-    async fn mailbox_failed(&self, _inbox: u8) -> Result<bool, HandleError> {
+    async fn sources(&self, _inbox: u8) -> Result<Sources, HandleError> {
         tokio::task::yield_now().await;
-        self.say_failed(&self.0.mailbox_silent)
-    }
-
-    async fn first_messages_failed(&self, _inbox: u8) -> Result<bool, HandleError> {
-        tokio::task::yield_now().await;
-        self.say_failed(&self.0.first_messages_silent)
+        if self.0.busy_with_questions.get() {
+            return Err(HandleError::Busy);
+        }
+        let mailbox = if self.0.mailbox_failed.get() {
+            Node::Fails
+        } else {
+            self.0.mailbox.get()
+        };
+        Ok(Sources {
+            mailbox: mailbox.read(),
+            first_messages: self.0.first_messages.get().read(),
+        })
     }
 
     async fn resend(&self, _inbox: u8, contact: Contact) -> Resent {

@@ -25,6 +25,12 @@ pub(super) const RECEIVE_WINDOW: Duration = Duration::from_secs(2);
 /// client). It is at least the floor of the library.
 pub(super) const FALLBACK_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
+/// The longest that a source of the inbox may leave the reads without an answer
+/// before the bar shows it as one that failed. It is the time the transport of
+/// the library gives one request (`OPERATION_TIMEOUT` of `pigeon-libp2p-client`),
+/// so a node is not called silent before one request to it would have failed.
+pub(super) const SILENT_AFTER: Duration = Duration::from_secs(30);
+
 /// The first pause after the node did not answer.
 pub(super) const BACKOFF_START: Duration = Duration::from_secs(1);
 
@@ -82,7 +88,7 @@ mod tests {
 
     use super::{
         BACKOFF_MAX, BACKOFF_START, BUSY_PAUSE, CONFIRM_WAIT_START, FALLBACK_POLL_INTERVAL,
-        LONGEST_WAIT, RECEIVE_WINDOW, next_backoff, next_confirm_wait, rest_after,
+        LONGEST_WAIT, RECEIVE_WINDOW, SILENT_AFTER, next_backoff, next_confirm_wait, rest_after,
     };
 
     #[test]
@@ -95,6 +101,12 @@ mod tests {
     fn the_read_asks_no_more_often_than_the_protocol_floor_and_within_its_window() {
         assert!(FALLBACK_POLL_INTERVAL >= MIN_RECEIVE_POLL_INTERVAL);
         assert!(FALLBACK_POLL_INTERVAL <= RECEIVE_WINDOW);
+    }
+
+    #[test]
+    fn a_silence_is_shown_only_after_many_windows_went_by() {
+        // One slow answer, or a few, must not look like a node that is gone.
+        assert!(SILENT_AFTER >= RECEIVE_WINDOW * 10);
     }
 
     #[test]

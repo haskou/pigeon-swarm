@@ -137,7 +137,7 @@ fn the_inbox_is_read_to_empty_and_then_quietly_after_a_command_that_ended_its_re
 fn a_mailbox_that_cannot_be_read_after_a_command_is_told_and_read_again_after_the_pause() {
     run(async {
         let mut rig = reading_since(Duration::from_millis(100)).await;
-        rig.double.silence_the_mailbox(true);
+        rig.double.fail_the_mailbox(true);
         rig.command().await;
         until("the read after the command", || rig.count(&Call::Poll) == 1).await;
         tokio::time::sleep(Duration::from_millis(1)).await;
@@ -149,7 +149,7 @@ fn a_mailbox_that_cannot_be_read_after_a_command_is_told_and_read_again_after_th
         let next = rig.double.times_of(&read())[1];
         assert_eq!(next - failed, RECEIVE_WINDOW + BACKOFF_START);
         // It can be read again: the read after the next command says so.
-        rig.double.silence_the_mailbox(false);
+        rig.double.fail_the_mailbox(false);
         rig.command().await;
         until("the second read after a command", || {
             rig.count(&Call::Poll) == 2

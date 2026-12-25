@@ -83,7 +83,7 @@ pub fn Button(
     #[props(default)] small: bool,
     #[props(default)] spoken: Option<Message>,
     #[props(default)] waiting: bool,
-    #[props(default)] focus_after: Option<&'static str>,
+    #[props(default)] focus_after: Option<String>,
 ) -> Element {
     let wide_class = if wide { " wide" } else { "" };
     let small_class = if small { " small" } else { "" };

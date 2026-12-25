@@ -6,7 +6,7 @@
   streams by the node (`pigeon-node`): the nonce, the subscribe check, the caps, the status bytes, the heartbeat and the
   dead-stream rule, the landings and the closes; and the client: the stream of a connection of `pigeon-libp2p-client` behind
   the `subscribe_mailbox`, `subscribe_intro` and `next_*_notice` methods of the node ports of `pigeon-sdk`, `CLIENT_STREAM_LIMIT`
-  of 5, and the wait of `Receiver::receive` with the state table of section 2.4; the command line: `receive` and the wait of
+  of 3, and the wait of `Receiver::receive` with the state table of section 2.4; the command line: `receive` and the wait of
   the existing device in `approve-link` (`Receiver::receive_linking`) read at a notice and poll at 1 s only as the fallback,
   and the wait of the new device keeps its interval by rule 8; the desktop client: its inbox loop reads through
   `Handle::receive`, which is the same wait, so it reads at a notice and polls at 1 s only as the fallback. Not made yet:

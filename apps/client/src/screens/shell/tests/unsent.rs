@@ -6,7 +6,8 @@
 use super::conversation::{ada, chatting, composing, pending, read, talking};
 use super::variants::STORE_FAULTS;
 use super::{Run, held, open_with, say};
-use crate::model::shell::strings::chat::{UNSENT, store_fault};
+use crate::model::first_run::strings::Tone;
+use crate::model::shell::strings::chat::{UNSENT, send_fault, store_fault};
 use crate::model::shell::{ComposerPhase, Conversation, SendTicket, Shell, UnsentDeletion};
 use crate::port::chat::{
     DeleteUnsentFault, MessageText, SendFault, StoreFault, Trust, UnsentText, UnsentTexts,
@@ -321,4 +322,205 @@ fn an_unsent_message_shows_a_payload_as_text() {
 fn a_message_that_was_not_sent_prints_no_text() {
     let chat = unsent(read(Vec::new()), &["planted secret"], 0);
     assert!(!format!("{chat:?}").contains("secret"));
+}
+
+/// Why a text was not kept while the own node was not reached, with how loud it is
+/// and what stands under it: the title and the text, in English and in Spanish.
+const NOT_KEPT: [(SendFault, Tone, [&str; 2], [&str; 2]); 13] = [
+    (
+        SendFault::KeysChanged,
+        Tone::Danger,
+        [
+            "The keys of this contact changed.",
+            "Nothing was sent. Compare the number, then try again. Until you do, a new message to this contact cannot wait here to be sent later.",
+        ],
+        [
+            "Las claves de este contacto cambiaron.",
+            "No se ha enviado nada. Compara el número y vuelve a intentarlo. Hasta que lo hagas, un mensaje nuevo para este contacto no puede esperar aquí para enviarse más tarde.",
+        ],
+    ),
+    (
+        SendFault::Paused,
+        Tone::Danger,
+        [
+            "Sending is paused.",
+            "The keys of this contact changed. Compare the number first.",
+        ],
+        [
+            "El envío está en pausa.",
+            "Las claves de este contacto cambiaron. Compara primero el número.",
+        ],
+    ),
+    (
+        SendFault::NoInbox,
+        Tone::Warn,
+        [
+            "Not sent.",
+            "As far as this device knows, it has no inbox at your node yet, so messages cannot wait here to go out. Try again when Pigeon Swarm is connected.",
+        ],
+        [
+            "No enviado.",
+            "Hasta donde sabe este dispositivo, aún no tiene una bandeja de entrada en tu nodo, así que los mensajes no pueden esperar aquí para salir. Inténtalo de nuevo cuando Pigeon Swarm esté conectado.",
+        ],
+    ),
+    (
+        SendFault::NotAccepted,
+        Tone::Warn,
+        [
+            "You have not accepted this person on this device.",
+            "Nothing was sent. Accept their request or add them as a contact, then try again.",
+        ],
+        [
+            "No has aceptado a esta persona en este dispositivo.",
+            "No se ha enviado nada. Acepta su solicitud o añádela como contacto y vuelve a intentarlo.",
+        ],
+    ),
+    (
+        SendFault::NotAContact,
+        Tone::Warn,
+        [
+            "This person is not in your contacts.",
+            "Nothing was sent. To write to this person, add them first.",
+        ],
+        [
+            "Esta persona no está en tus contactos.",
+            "No se ha enviado nada. Para escribir a esta persona, añádela primero.",
+        ],
+    ),
+    (
+        SendFault::NoDevice,
+        Tone::Warn,
+        [
+            "Not sent.",
+            "This device knows of no device of this person that can get messages now. Try again when Pigeon Swarm is connected.",
+        ],
+        [
+            "No enviado.",
+            "Este dispositivo no sabe de ningún dispositivo de esta persona que ahora pueda recibir mensajes. Inténtalo de nuevo cuando Pigeon Swarm esté conectado.",
+        ],
+    ),
+    (
+        SendFault::ConversationFull,
+        Tone::Warn,
+        ["This chat is full on this device", "Nothing was sent."],
+        [
+            "Este chat está lleno en este dispositivo",
+            "No se ha enviado nada.",
+        ],
+    ),
+    (
+        SendFault::HistoryFull,
+        Tone::Warn,
+        [
+            "The message history of this device is full",
+            "Nothing was sent.",
+        ],
+        [
+            "El historial de mensajes de este dispositivo está lleno",
+            "No se ha enviado nada.",
+        ],
+    ),
+    (
+        SendFault::OutboxFull,
+        Tone::Warn,
+        [
+            "Too many messages are waiting to send.",
+            "Wait until some are sent, then try again.",
+        ],
+        [
+            "Hay demasiados mensajes esperando para enviarse.",
+            "Espera a que se envíen algunos y vuelve a intentarlo.",
+        ],
+    ),
+    (
+        SendFault::DeviceRemoved,
+        Tone::Danger,
+        [
+            "This device was removed from your account.",
+            "Nothing can be sent from it any more.",
+        ],
+        [
+            "Este dispositivo se quitó de tu cuenta.",
+            "Ya no se puede enviar nada desde él.",
+        ],
+    ),
+    (
+        SendFault::Busy,
+        Tone::Warn,
+        ["Not sent yet.", "Pigeon Swarm was busy. Try again."],
+        [
+            "Aún no se ha enviado.",
+            "Pigeon Swarm estaba ocupado. Inténtalo de nuevo.",
+        ],
+    ),
+    (
+        SendFault::StoreFailed,
+        Tone::Danger,
+        [
+            "Not sent.",
+            "Pigeon Swarm could not read or write its data on this device. Check that the disk is not full, then try again. If this keeps happening, that data may be damaged.",
+        ],
+        [
+            "No enviado.",
+            "Pigeon Swarm no ha podido leer o escribir sus datos en este dispositivo. Comprueba que el disco no esté lleno y vuelve a intentarlo. Si sigue pasando, puede que esos datos estén dañados.",
+        ],
+    ),
+    (
+        SendFault::Unclassified,
+        Tone::Warn,
+        ["Not sent.", "Try again."],
+        ["No enviado.", "Inténtalo de nuevo."],
+    ),
+];
+
+/// What no text of a message that was not kept may say, in lower case: that it will
+/// be sent, that the person is offline, or what the person did.
+const NEVER_SAID: [&[&str]; 2] = [
+    &[
+        "will be sent",
+        "will send",
+        "will go",
+        "offline",
+        "has not accepted you",
+        "refused",
+        "ignored",
+        "blocked",
+    ],
+    &[
+        "se enviará",
+        "enviaremos",
+        "saldrá",
+        "sin conexión",
+        "no te ha aceptado",
+        "rechaz",
+        "ignorado",
+        "bloqueado",
+    ],
+];
+
+#[test]
+fn each_reason_for_which_a_text_was_not_kept_has_its_own_words_in_both_languages() {
+    for (fault, tone, english, spanish) in NOT_KEPT {
+        assert_eq!(send_fault(fault).tone, tone, "{fault:?}");
+        for (language, said, never) in [
+            (Language::ENGLISH, english, NEVER_SAID[0]),
+            (Language::SPANISH, spanish, NEVER_SAID[1]),
+        ] {
+            let refused = pending(talking(), 3, "hola", Some(fault));
+            let catalogue = crate::test_probes::catalogue().0;
+            let zone = pigeon_platform::utc_offset::UtcOffset::UTC;
+            let run = Run::in_language(refused, held(), None, zone, catalogue, language);
+            let html = run.html();
+            for words in said {
+                assert!(html.contains(&escaped(words)), "{fault:?} {words}: {html}");
+                let words = words.to_lowercase();
+                for claim in never {
+                    assert!(!words.contains(claim), "{fault:?} {claim}: {words}");
+                }
+            }
+            // The text can be tried again, but not from a removed device.
+            let again = run.page.shows_id(&retry_pending_form(SendTicket::new(3)));
+            assert_eq!(again, fault != SendFault::DeviceRemoved, "{fault:?}");
+        }
+    }
 }

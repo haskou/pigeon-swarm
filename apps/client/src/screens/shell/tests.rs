@@ -18,6 +18,7 @@ mod devices;
 mod dialogs;
 mod drafts;
 mod history;
+mod keyboard;
 mod language;
 mod language_page;
 mod listeners;

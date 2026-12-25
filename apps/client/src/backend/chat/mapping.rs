@@ -14,7 +14,7 @@ use pigeon_sdk::node_address::ConnectFailure;
 use pigeon_sdk::profile::{HistoryWriteError, username::UsernameError};
 use pigeon_sdk::{
     ContactCardError, ContactTrust, ContactTrustState, HandleError, KeptNodesChange, OutboxCap,
-    error::{SdkError, TransportError, TrustError},
+    error::{NotKept, SdkError, TransportError, TrustError},
 };
 
 use super::super::mapping::{Reach, reach};
@@ -45,8 +45,8 @@ pub(super) const fn start_reach(transport: &TransportError) -> StartFault {
     }
 }
 
-/// Why an accept and a send have no inbox to go out of: what the last open came
-/// to, `open`. With none, the account is still being opened. An account that is
+/// Why an accept and a message sent again have no inbox to go out of: what the last
+/// open came to, `open`. With none, the account is still being opened. An account that is
 /// not open any more answers as a runtime that holds none does.
 pub(super) const fn no_inbox_fault(open: Option<StartFault>) -> SendFault {
     match open {
@@ -337,6 +337,72 @@ const fn unsent_fault(error: &SdkError) -> SendFault {
         SdkError::UnsentRefused(_) => SendFault::NotThere,
         _ => SendFault::Unclassified,
     }
+}
+
+/// Why one of the two calls that send or keep a text gave no message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotDone {
+    /// Nothing was stored, and the other call is the one for this text.
+    OtherCall,
+    /// What the send comes to.
+    Ended(SendFault),
+}
+
+impl NotDone {
+    /// What the text comes to when no other call is made. A library that named the
+    /// other call gave no cause.
+    pub(super) const fn fault(self) -> SendFault {
+        match self {
+            Self::OtherCall => SendFault::Unclassified,
+            Self::Ended(fault) => fault,
+        }
+    }
+}
+
+impl From<SendFault> for NotDone {
+    fn from(fault: SendFault) -> Self {
+        Self::Ended(fault)
+    }
+}
+
+/// Why the library sent no text from an open inbox. One it does not know any more
+/// sends nothing: the text can be kept.
+pub(super) const fn not_sent(error: &HandleError) -> NotDone {
+    match error {
+        HandleError::UnknownReceiver => NotDone::OtherCall,
+        _ => NotDone::Ended(send_fault(error)),
+    }
+}
+
+/// Why the library kept no text while no inbox is open.
+///
+/// It has rows of its own, not the ones of [`send_fault`]: no node is asked and no
+/// copy is made before the text is stored, so an error of the history or of the
+/// store proves here that nothing was kept. Only a closed account does not say it.
+/// An error this client does not know kept nothing either.
+pub(super) const fn not_kept(error: &HandleError) -> NotDone {
+    NotDone::Ended(match error {
+        HandleError::ReceiverExists => return NotDone::OtherCall,
+        HandleError::Closed | HandleError::ActorPanicked => SendFault::Closed,
+        HandleError::Busy => SendFault::Busy,
+        HandleError::Sdk(SdkError::UnsentRefused(_)) => SendFault::NotThere,
+        HandleError::Sdk(SdkError::OwnDeviceRemoved) => SendFault::DeviceRemoved,
+        HandleError::Sdk(SdkError::VerifiedIdentityChanged) => SendFault::Paused,
+        HandleError::Sdk(SdkError::NotKept(NotKept::IdentityChanged)) => SendFault::KeysChanged,
+        HandleError::Sdk(SdkError::NotKept(NotKept::NoInbox)) => SendFault::NoInbox,
+        HandleError::Sdk(SdkError::NotKept(NotKept::NotAccepted)) => SendFault::NotAccepted,
+        HandleError::Sdk(SdkError::ProfileNotAContact) => SendFault::NotAContact,
+        HandleError::Sdk(SdkError::NoActiveDevice) => SendFault::NoDevice,
+        HandleError::Sdk(SdkError::OutboxFull(cap)) => outbox_fault(*cap),
+        HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ConversationFull)) => {
+            SendFault::ConversationFull
+        }
+        HandleError::Sdk(SdkError::HistoryWrite(HistoryWriteError::ProfileFull)) => {
+            SendFault::HistoryFull
+        }
+        HandleError::Sdk(SdkError::HistoryWrite(_) | SdkError::Store(_)) => SendFault::StoreFailed,
+        _ => SendFault::Unclassified,
+    })
 }
 
 /// Why a text was not written to the profile at the press of Send. Nothing was

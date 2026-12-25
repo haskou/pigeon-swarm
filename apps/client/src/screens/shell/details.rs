@@ -183,6 +183,7 @@ fn Body(details: Details, own: Option<UserText>, aliased: bool, trust: Trust) ->
                     Number::Hidden | Number::Loading(_) | Number::Failed(_) => None,
                 },
                 check: details.check,
+                takes_focus: true,
             }
         },
         Check::Idle | Check::Done => rsx! {

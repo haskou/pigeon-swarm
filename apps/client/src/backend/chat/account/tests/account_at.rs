@@ -10,7 +10,7 @@ use super::own_node::rig_on_stored;
 use super::*;
 use crate::backend::account_at::{ANSWER_LIMIT, NodeSays};
 use crate::backend::chat::account_at::{account_at, watch};
-use crate::backend::chat::timing::ACCOUNT_ASK_AGAIN;
+use crate::backend::chat::timing::{ACCOUNT_ASK_AGAIN, SILENT_AFTER};
 use crate::port::account_at::{AccountAt, Elsewhere, OwnNodeSays};
 use crate::port::chat::StartFault;
 use crate::port::doubles::{PLANTED_NODE_ID, node_address};
@@ -372,7 +372,7 @@ fn a_node_that_begins_to_refuse_the_first_messages_is_asked_and_the_refusal_says
         // The read after them never ends, so the link stays as it is.
         let mut rig = rig_on_stored(Recording::answering(vec![refused(), refused()]));
         rig.double.node_says(OWN, NodeSays::Held, NOW);
-        rig.double.silence_the_first_messages(true);
+        rig.double.fail_the_first_messages(true);
         assert!(rig.spawn(NO_TICK));
         watch(&rig.shared, &rig.double, None);
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -385,6 +385,35 @@ fn a_node_that_begins_to_refuse_the_first_messages_is_asked_and_the_refusal_says
         tokio::time::sleep(ACCOUNT_ASK_AGAIN / 2).await;
         assert_eq!(rig.asked(), [OWN, OWN]);
         assert_eq!(rig.words(), [OwnNodeSays::NotHeld]);
+    });
+}
+
+#[test]
+fn a_queue_that_goes_silent_again_and_again_has_the_own_node_asked_once_an_hour_at_most() {
+    run(async {
+        let double = Recording::default();
+        double.stay_quiet();
+        let mut rig = rig_on_stored(double);
+        rig.double.node_says(OWN, NodeSays::Held, NOW);
+        assert!(rig.spawn(NO_TICK));
+        watch(&rig.shared, &rig.double, None);
+        let began = Instant::now();
+        let mut partly = 0;
+        while began.elapsed() < ACCOUNT_ASK_AGAIN * 3 {
+            rig.double.silence_the_first_messages();
+            tokio::time::sleep(SILENT_AFTER + RECEIVE_WINDOW * 2).await;
+            rig.double.fail_the_first_messages(false);
+            tokio::time::sleep(RECEIVE_WINDOW * 2).await;
+            while let Ok(event) = rig.events.try_recv() {
+                partly += usize::from(event == ChatEvent::Link(LinkState::Partly));
+            }
+        }
+        assert!(partly > 200, "{partly}");
+        let asked = rig.double.asked_account();
+        assert!(asked.len() > 2, "{asked:?}");
+        for pair in asked.windows(2) {
+            assert!(pair[1].1 - pair[0].1 >= ACCOUNT_ASK_AGAIN, "{asked:?}");
+        }
     });
 }
 

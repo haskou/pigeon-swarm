@@ -56,6 +56,14 @@ pub const fn keys_changed(trust: Trust) -> Option<Notice> {
     }
 }
 
+/// The note of [`keys_changed`] for a contact that was not verified, in a chat
+/// with a message that says that a new one cannot wait here: it does not say that
+/// the person can still write.
+pub const KEYS_CHANGED_CANNOT_WAIT: Notice = Notice::warn(
+    keys::KEYS_CHANGED_TITLE,
+    keys::KEYS_CHANGED_CANNOT_WAIT_TEXT,
+);
+
 /// The hold bar of a paused conversation (`Chat / keys changed`): the
 /// sentence of the design, without the step the details add. Not in the
 /// design: no pronoun.

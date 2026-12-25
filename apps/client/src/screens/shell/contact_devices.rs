@@ -254,7 +254,7 @@ fn GotIt(line: DrawnLine, buttons: Buttons, described: String) -> Element {
                 described: described.clone(),
                 waiting: buttons == Buttons::NotReady,
                 busy: buttons == Buttons::Off,
-                focus_after: ids(line.line.kind).0,
+                focus_after: ids(line.line.kind).0.to_owned(),
             }
         }
         if buttons == Buttons::Ready {

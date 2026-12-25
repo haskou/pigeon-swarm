@@ -231,7 +231,7 @@ filter = """
     | test(/^profile::tests::key_protection::raise::/)
   ))
 | (package(pigeon-client) & binary(sdk_backend))
-| (package(pigeon-client) & binary(chat_backend))
+| (package(pigeon-client) & (binary(chat_backend) | binary(two_profiles)))
 | (package(pigeon-store) & binary(it) & test(/^production_cost::/))
 | (package(pigeon-key-protection) & binary(it) & test(/^raise::/))
 """

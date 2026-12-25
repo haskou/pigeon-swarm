@@ -15,7 +15,7 @@ fn failed(error: TransportError) -> Result<InboxOutcome, HandleError> {
 
 impl Rig {
     /// The next event, when it is one of the link.
-    fn link_told(&mut self) -> Option<LinkState> {
+    pub(super) fn link_told(&mut self) -> Option<LinkState> {
         match self.events.try_recv() {
             Ok(ChatEvent::Link(state)) => Some(state),
             Ok(_) | Err(_) => None,
@@ -37,7 +37,7 @@ fn a_window_that_failed_for_the_first_messages_alone_is_told_once_and_has_no_pau
     run(async {
         for error in ways_to_fail() {
             let mut rig = Rig::new(Recording::answering(vec![failed(error()), failed(error())]));
-            rig.double.silence_the_first_messages(true);
+            rig.double.fail_the_first_messages(true);
             assert!(rig.spawn(NO_TICK));
             until("the third read", || rig.count(&read()) == 3).await;
             let reads = rig.double.times_of(&read());
@@ -54,8 +54,8 @@ fn a_window_that_failed_for_the_mailbox_is_an_outage_whatever_the_first_messages
         for first_messages in [false, true] {
             let error = || failed(TransportError::TimedOut);
             let mut rig = Rig::new(Recording::answering(vec![error(), error()]));
-            rig.double.silence_the_mailbox(true);
-            rig.double.silence_the_first_messages(first_messages);
+            rig.double.fail_the_mailbox(true);
+            rig.double.fail_the_first_messages(first_messages);
             assert!(rig.spawn(NO_TICK));
             until("the third read", || rig.count(&read()) == 3).await;
             let reads = rig.double.times_of(&read());
@@ -72,7 +72,7 @@ fn a_message_that_arrives_does_not_hide_that_the_first_messages_do_not() {
     run(async {
         let message = InboxOutcome::UnconfirmedMessage(Zeroizing::new(b"hi".to_vec()));
         let mut rig = Rig::new(Recording::answering(vec![Ok(message)]));
-        rig.double.silence_the_first_messages(true);
+        rig.double.fail_the_first_messages(true);
         assert!(rig.spawn(NO_TICK));
         until("the second read", || rig.count(&read()) == 2).await;
         let reads = rig.double.times_of(&read());
@@ -101,8 +101,8 @@ fn an_empty_read_tells_the_part_and_a_mailbox_that_fails_later_is_an_outage() {
         ] {
             let polls = rig.count(&Call::Poll);
             let quiet = rig.count(&read());
-            rig.double.silence_the_mailbox(mailbox);
-            rig.double.silence_the_first_messages(first_messages);
+            rig.double.fail_the_mailbox(mailbox);
+            rig.double.fail_the_first_messages(first_messages);
             rig.command().await;
             until("the read after the command", || {
                 rig.count(&Call::Poll) == polls + 1
@@ -112,7 +112,7 @@ fn an_empty_read_tells_the_part_and_a_mailbox_that_fails_later_is_an_outage() {
             assert_eq!(rig.link_told(), Some(state));
             let polled = rig.double.times_of(&Call::Poll)[polls];
             // The quiet read that follows finds what the read before it found.
-            rig.double.silence_the_mailbox(false);
+            rig.double.fail_the_mailbox(false);
             until("the next quiet read", || rig.count(&read()) == quiet + 1).await;
             // Only an outage adds a pause, and it does not grow over a part.
             let pause = if state == LinkState::Unreachable {
@@ -133,8 +133,8 @@ fn a_message_that_arrives_while_the_mailbox_cannot_be_read_never_says_connected(
         for first_messages in [false, true] {
             let message = InboxOutcome::UnconfirmedMessage(Zeroizing::new(b"hi".to_vec()));
             let mut rig = Rig::new(Recording::answering(vec![Ok(message)]));
-            rig.double.silence_the_mailbox(true);
-            rig.double.silence_the_first_messages(first_messages);
+            rig.double.fail_the_mailbox(true);
+            rig.double.fail_the_first_messages(first_messages);
             assert!(rig.spawn(NO_TICK));
             until("the second read", || rig.count(&read()) == 2).await;
             // The next message may wait already: no pause.
@@ -155,7 +155,7 @@ fn a_message_that_arrives_while_the_mailbox_cannot_be_read_never_says_connected(
 fn a_library_too_busy_to_say_what_failed_changes_nothing_that_was_told() {
     run(async {
         let mut rig = reading_since(Duration::from_millis(100)).await;
-        rig.double.silence_the_first_messages(true);
+        rig.double.fail_the_first_messages(true);
         rig.command().await;
         until("the read after the command", || rig.count(&Call::Poll) == 1).await;
         tokio::time::sleep(Duration::from_millis(1)).await;

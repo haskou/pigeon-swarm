@@ -738,10 +738,30 @@ pub enum ShownFault {
 /// Why a send did not come to a [`SendOutcome`]. Nothing went out, except for
 /// [`SendFault::NotSaved`], [`SendFault::NotThere`] and [`SendFault::Closed`],
 /// which do not say.
+///
+/// [`SendFault::KeysChanged`], [`SendFault::NoInbox`], [`SendFault::NotAccepted`],
+/// [`SendFault::NotAContact`], [`SendFault::NoDevice`] and
+/// [`SendFault::StoreFailed`] come only of a text that was to wait on this device
+/// because the own node was not reached: it was not kept, and no node was asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendFault {
     /// A verified contact whose keys changed: sending is paused.
     Paused,
+    /// The keys of a contact who was never verified changed: a text cannot wait,
+    /// for it would go later with no warning.
+    KeysChanged,
+    /// This device knows of no inbox of its own at the node, so nothing would send a
+    /// text that waits.
+    NoInbox,
+    /// The person has not accepted this account on this device: it has an open
+    /// message request, or was only looked up.
+    NotAccepted,
+    /// The account is no contact.
+    NotAContact,
+    /// This device knows of no device of the contact that can get messages now.
+    NoDevice,
+    /// The profile could not be read or written.
+    StoreFailed,
     /// The records the node served for the contact do not check out.
     RecordsDidNotCheck,
     /// The account is the own one.

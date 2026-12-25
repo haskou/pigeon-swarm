@@ -819,13 +819,13 @@ reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix
 
 [[unreachable]]
 member = "pigeon-client"
-units = "bin:pigeon-client lib:pigeon_client test:chat_backend test:panic_hook test:process_guards test:sdk_backend test:start_refusal"
+units = "bin:pigeon-client lib:pigeon_client test:chat_backend test:panic_hook test:process_guards test:sdk_backend test:start_refusal test:two_profiles"
 path = "rustix::rand::getrandom"
 reason = "defined only with the feature rand of rustix, which no crate of the graph enables; the unit loads rustix without it"
 
 [[unreachable]]
 member = "pigeon-client"
-units = "bin:pigeon-client lib:pigeon_client test:chat_backend test:panic_hook test:process_guards test:sdk_backend test:start_refusal"
+units = "bin:pigeon-client lib:pigeon_client test:chat_backend test:panic_hook test:process_guards test:sdk_backend test:start_refusal test:two_profiles"
 path = "rustix::rand::getrandom_uninit"
 reason = "exists only in rustix 0.38 with feature rand; the unit loads no rustix 0.38 with it"
 

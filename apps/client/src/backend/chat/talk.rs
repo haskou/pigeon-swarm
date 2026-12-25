@@ -8,8 +8,9 @@
 //! contact, also after a restart, and the client neither keeps a target nor
 //! has a rule on nodes. The client builds no card itself.
 //!
-//! This file is the only one that calls `send`, `send_unsent` and
-//! `resend_queued`, and each takes a [`MessagingTarget`] made by [`target_for`].
+//! This file is the only one that calls `send`, `send_unsent`, `keep_text` and
+//! `resend_queued`. `keep_text` takes the account of the contact; the other three
+//! take a [`MessagingTarget`] made by [`target_for`].
 //!
 //! - The newest page of a chat comes with what the library says of its contact:
 //!   the row of a contact can be on a page of the list that nobody read.
@@ -20,6 +21,10 @@
 //!   send begins, and that write waits for no call that asks a node. So a quit, a
 //!   lock or a crash loses no message that the person sent. Such a text is sent by
 //!   a press only, never by the runtime.
+//! - A text goes by one of two calls, and [`send_or_keep`] is the one place that
+//!   picks it: with an open inbox it is sent; with none, for the own node was not
+//!   reached since the start, it is kept in the history of the library, which sends
+//!   it once the inbox is open. The client has no list of its own for it.
 //! - A send holds the gate of the inbox loop from the send to the page read
 //!   after it: the owner thread of the library runs one command at a time,
 //!   so a read of the inbox queued in between would hold the send's answer
@@ -56,10 +61,11 @@ use super::super::connector;
 use super::account::Account;
 use super::calls::{Contact, roles_of, stored};
 use super::delivery::states_of;
+use super::inbox::Sources;
 use super::list::{chat_contact, read_trust};
 use super::mapping::{
-    InboxError, delete_unsent_fault, history_fault, inbox_error, outgoing_fault, send_fault,
-    shown_fault, store_fault,
+    InboxError, NotDone, delete_unsent_fault, history_fault, inbox_error, not_kept, not_sent,
+    outgoing_fault, send_fault, shown_fault, store_fault,
 };
 use super::retry::{Outbox, Page, Resent};
 use super::session::{Sending, SharedState};
@@ -314,29 +320,42 @@ pub(super) async fn mark_shown(
         .map_err(|error| shown_fault(&error))
 }
 
-/// What a send needs, copied out of the session.
+/// What the calls for a text to a contact need, copied out of the session.
 pub(super) struct Talk<A: Account> {
     /// The open account.
-    handle: A,
-    /// The inbox the send writes from.
-    rid: A::Inbox,
+    pub(super) handle: A,
     /// The account of the contact.
-    account: AccountId,
+    pub(super) account: AccountId,
     /// The node of this account.
     node: String,
 }
 
-/// What a send to `key` needs, or why it cannot go: `key` is no contact any
-/// more, for one.
+/// What the calls for a text to `key` need, or why it cannot go: `key` is no
+/// contact any more, for one. Only the account of a removed device has no node.
 fn talk_of<A: Account>(shared: &SharedState<A>, key: AccountKey) -> Result<Talk<A>, SendFault> {
     let state = shared.borrow();
     let session = state.session.as_ref().ok_or(SendFault::Closed)?;
     Ok(Talk {
         handle: session.handle.clone(),
-        rid: session.inbox()?,
+        node: session.node.clone().ok_or(SendFault::DeviceRemoved)?,
         account: *session.accounts.get(&key).ok_or(SendFault::Unclassified)?,
-        node: session.node.clone().ok_or(SendFault::Unclassified)?,
     })
+}
+
+/// The inbox that is open now, or why none is.
+fn inbox_of<A: Account>(shared: &SharedState<A>) -> Result<A::Inbox, SendFault> {
+    let state = shared.borrow();
+    state.session.as_ref().ok_or(SendFault::Closed)?.inbox()
+}
+
+/// The inbox once the open that runs has ended, when it gave one.
+async fn inbox_after_the_open<A: Account>(shared: &SharedState<A>) -> Option<A::Inbox> {
+    let opening = {
+        let state = shared.borrow();
+        std::rc::Rc::clone(&state.session.as_ref()?.opening)
+    };
+    let _ended = opening.lock().await;
+    inbox_of(shared).ok()
 }
 
 /// Runs `step`, the calls of one send to `key`, in its turn ([`one_send`]),
@@ -374,6 +393,57 @@ pub(super) async fn one_send<T>(
     let _one_at_a_time = lock.lock().await;
     let _no_read = gate.lock().await;
     step.await
+}
+
+/// Runs `send` for a text to `key`, in its turn, with the inbox that is open. With
+/// none it runs nothing, and the answer is why none is open.
+pub(super) async fn send_from_the_inbox<A: Account, T>(
+    shared: &SharedState<A>,
+    key: AccountKey,
+    send: impl AsyncFnOnce(&Talk<A>, A::Inbox) -> Result<T, NotDone>,
+) -> Result<T, SendFault> {
+    send_in_turn(shared, key, async |talk| {
+        let rid = inbox_of(shared)?;
+        send(&talk, rid).await.map_err(NotDone::fault)
+    })
+    .await
+}
+
+/// Sends a text to `key` or keeps it, in its turn: the one place that picks the
+/// call.
+///
+/// - With an open inbox `send` runs, else `keep`.
+/// - The library refuses `keep` when an inbox is open: then the open that runs is
+///   waited for, and `send` runs.
+/// - It refuses `send` when the inbox is gone: then `keep` runs.
+/// - Any other end of one call is the end: the text can be stored or on its way.
+///
+/// Each call runs once at most, so a library that names the other call for ever
+/// ends as a text that was not sent.
+pub(super) async fn send_or_keep<A: Account, T>(
+    shared: &SharedState<A>,
+    key: AccountKey,
+    send: impl AsyncFnOnce(&Talk<A>, A::Inbox) -> Result<T, NotDone>,
+    keep: impl AsyncFnOnce(&Talk<A>) -> Result<T, NotDone>,
+) -> Result<T, SendFault> {
+    send_in_turn(shared, key, async |talk| {
+        let done = if let Ok(rid) = inbox_of(shared) {
+            match send(&talk, rid).await {
+                Err(NotDone::OtherCall) => keep(&talk).await,
+                done => done,
+            }
+        } else {
+            match keep(&talk).await {
+                Err(NotDone::OtherCall) => match inbox_after_the_open(shared).await {
+                    Some(rid) => send(&talk, rid).await,
+                    None => Err(NotDone::OtherCall),
+                },
+                done => done,
+            }
+        };
+        done.map_err(NotDone::fault)
+    })
+    .await
 }
 
 /// A text that the person sends.
@@ -462,23 +532,32 @@ fn ask_to_store<A: Account>(
         .store_unsent(account, &network, outgoing, replaces))
 }
 
-/// The port call `send_unsent`, and the send of a text that [`send`] stored.
+/// The port call `send_unsent`, and what comes after [`send`] stored a text: it is
+/// sent, or kept until the inbox is open ([`send_or_keep`]).
 pub(super) async fn send_unsent(
     shared: &SharedState,
     key: AccountKey,
     row: RowKey,
 ) -> Result<SendOutcome, SendFault> {
-    send_in_turn(shared, key, async |talk| {
-        send_held(shared, key, talk, async |talk, target| {
-            let send = talk.handle.send_unsent(talk.rid, target, id_of_row(row));
+    let send = async |talk: &Talk<Handle>, rid| {
+        send_held(shared, key, talk, async |target| {
+            let send = talk.handle.send_unsent(rid, target, id_of_row(row));
             send.await
         })
         .await
-    })
-    .await
+    };
+    let keep = async |talk: &Talk<Handle>| {
+        let call = talk.handle.keep_text(&talk.account, id_of_row(row));
+        let kept = marked(shared, key, talk, call).await;
+        let kept = kept.map_err(|error| not_kept(&error))?;
+        let row = key_of_row(kept.history_row());
+        Ok(outcome(shared, key, talk, row, false).await)
+    };
+    send_or_keep(shared, key, send, keep).await
 }
 
-/// The port call `send_again`.
+/// The port call `send_again`. Its text is a message of the history already, so
+/// without an open inbox nothing is kept: a second copy would stand beside it.
 pub(super) async fn send_again(
     shared: &SharedState,
     key: AccountKey,
@@ -487,9 +566,9 @@ pub(super) async fn send_again(
     let network = connector::public_network().ok_or(SendFault::Unclassified)?;
     let outgoing = OutgoingText::new(text.as_text().as_bytes().to_vec()).map_err(outgoing_fault)?;
     drop(text);
-    send_in_turn(shared, key, async |talk| {
-        send_held(shared, key, talk, async |talk, target| {
-            let send = talk.handle.send(talk.rid, target, &network, outgoing);
+    send_from_the_inbox(shared, key, async |talk, rid| {
+        send_held(shared, key, talk, async |target| {
+            let send = talk.handle.send(rid, target, &network, outgoing);
             send.await
         })
         .await
@@ -512,10 +591,9 @@ pub(super) async fn delete_unsent(
 async fn send_held(
     shared: &SharedState,
     key: AccountKey,
-    talk: Talk<Handle>,
-    call: impl AsyncFnOnce(&Talk<Handle>, &MessagingTarget) -> Result<SendReport, HandleError>,
-) -> Result<SendOutcome, SendFault> {
-    let size = page_size(shared);
+    talk: &Talk<Handle>,
+    call: impl AsyncFnOnce(&MessagingTarget) -> Result<SendReport, HandleError>,
+) -> Result<SendOutcome, NotDone> {
     let roles = roles_of(&talk.node).ok_or(SendFault::Unclassified)?;
     let target = target_for(&talk.handle, &talk.account, &roles)
         .await
@@ -523,19 +601,42 @@ async fn send_held(
     if let Some(session) = shared.borrow_mut().session.as_mut() {
         session.due.mark(talk.account);
     }
-    let sending = place_of_send(shared, key, &talk).await;
-    set_sending(shared, sending);
-    let sent = call(&talk, &target).await;
-    // It ended, whatever it came to: no message is being sent now.
-    set_sending(shared, None);
-    let report = sent.map_err(|error| send_fault(&error))?;
+    let sent = marked(shared, key, talk, call(&target)).await;
+    let report = sent.map_err(|error| not_sent(&error))?;
     let row = stored_as(
         report.history_row().map(key_of_row),
         !report.copies().is_empty(),
     )?;
-    let warned = report.identity_changed();
-    // The message is stored: a read that fails from here on never turns it
-    // into one not sent. The shell reads the page again when it is missing.
+    Ok(outcome(shared, key, talk, row, report.identity_changed()).await)
+}
+
+/// Runs `call`, which stores a message to `key`, while the pages mark its message
+/// as the one being sent.
+async fn marked<T>(
+    shared: &SharedState,
+    key: AccountKey,
+    talk: &Talk<Handle>,
+    call: impl Future<Output = T>,
+) -> T {
+    let sending = place_of_send(shared, key, talk).await;
+    set_sending(shared, sending);
+    let answer = call.await;
+    // It ended, whatever it came to: no message is being sent now.
+    set_sending(shared, None);
+    answer
+}
+
+/// The answer of a call that stored the message `row` to `key`, with the newest
+/// page. The message is stored: a read that fails here never turns it into one
+/// not sent. The shell reads the page again when it is missing.
+async fn outcome(
+    shared: &SharedState,
+    key: AccountKey,
+    talk: &Talk<Handle>,
+    row: RowKey,
+    warned: bool,
+) -> SendOutcome {
+    let size = page_size(shared);
     let mut slice = read_page(shared, &talk.handle, &talk.account, None, size)
         .await
         .unwrap_or_default();
@@ -543,7 +644,7 @@ async fn send_held(
     if !slice.lines.iter().any(|line| line.row == row) {
         states_of(shared, &talk.handle, key, &[row]).await;
     }
-    Ok(SendOutcome { row, warned, slice })
+    SendOutcome { row, warned, slice }
 }
 
 /// Where the message of the send of `talk` to `key` goes: after the newest one of
@@ -602,14 +703,12 @@ impl Outbox for Handle {
         Self::poll(self, inbox)
     }
 
-    async fn mailbox_failed(&self, inbox: ReceiverId) -> Result<bool, HandleError> {
-        let error = self.last_mailbox_error(inbox).await?;
-        Ok(error.is_some())
-    }
-
-    async fn first_messages_failed(&self, inbox: ReceiverId) -> Result<bool, HandleError> {
-        let error = self.last_intro_error(inbox).await?;
-        Ok(error.is_some())
+    async fn sources(&self, inbox: ReceiverId) -> Result<Sources, HandleError> {
+        let reads = self.inbox_reads(inbox).await?;
+        Ok(Sources {
+            mailbox: reads.mailbox().clone(),
+            first_messages: reads.intro_queue().clone(),
+        })
     }
 
     fn trust(&self, contact: &AccountId) -> impl Future<Output = Result<Trust, ListFault>> {

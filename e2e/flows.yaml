@@ -236,7 +236,7 @@ flows:
     card: PS-103
     test: f33_node_identity_restart
   - id: F34
-    title: "The desktop client's chat backend runs on a real node: the first run publishes an account, contacts are added by card and by name, aliased and deleted, safety numbers compare, and messages arrive after a reopen by password"
+    title: "The desktop client's chat backend runs on a real node: the first run publishes an account, contacts are added by card and by name, aliased and deleted, safety numbers compare, and messages arrive after a reopen by password; two people do the same through the drawn screens: each creates an account, one adds the other, they compare the number and chat 1:1"
     milestone: M2
     card: PS-2055
     test: f34_client_chat_backend

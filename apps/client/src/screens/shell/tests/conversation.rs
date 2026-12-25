@@ -615,16 +615,16 @@ const WAITING: [(Language, [&str; 2], [&str; 2]); 2] = [
     (
         Language::ENGLISH,
         [
-            "Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked.",
-            "The app keeps trying while it is open and unlocked.",
+            "Waiting to send. Pigeon Swarm keeps trying for some days while it is open and unlocked.",
+            "The app keeps trying for some days while it is open and unlocked.",
         ],
         [">Waiting to send<", ">Not sent everywhere<"],
     ),
     (
         Language::SPANISH,
         [
-            "Esperando para enviar. Pigeon Swarm sigue intentándolo mientras está abierto y desbloqueado.",
-            "La aplicación sigue intentándolo mientras está abierta y desbloqueada.",
+            "Esperando para enviar. Pigeon Swarm sigue intentándolo durante unos días mientras está abierto y desbloqueado.",
+            "La aplicación sigue intentándolo durante unos días mientras está abierta y desbloqueada.",
         ],
         [">Esperando para enviar<", ">No enviado a todos los sitios<"],
     ),
@@ -1731,7 +1731,7 @@ fn a_conversation_runs_from_edge_to_edge_of_the_main_pane() {
 fn the_composer_is_the_box_and_the_round_send_button_of_the_design() {
     let html = Run::at(talking()).html();
     let send = format!(
-        "<button type=\"submit\" class=\"send-button\" aria-label=\"{}\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg></button>",
+        "<button type=\"submit\" class=\"send-button\" aria-label=\"{}\" data-focus-after=\"message-box-0\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg></button>",
         say(chat::SEND),
         IconName::Send.path()
     );
@@ -1877,7 +1877,7 @@ fn try_again_is_a_small_neutral_button_with_the_retry_icon_beside_the_alert() {
     let html = Run::at(three_sends()).html();
     assert!(
         html.contains(&format!(
-            "<button type=\"submit\" class=\"button neutral small\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg>{}</button>",
+            "<button type=\"submit\" class=\"button neutral small\" data-focus-after=\"message-box-0\"><svg class=\"icon icon-17\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{}\"></path></svg>{}</button>",
             IconName::Retry.path(),
             say(crate::text::common::words::TRY_AGAIN)
         )),

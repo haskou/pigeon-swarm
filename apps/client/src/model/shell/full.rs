@@ -46,6 +46,12 @@ impl Full {
             SendFault::ConversationFull => Some(Self::Chat),
             SendFault::HistoryFull => Some(Self::Device),
             SendFault::Paused
+            | SendFault::KeysChanged
+            | SendFault::NoInbox
+            | SendFault::NotAccepted
+            | SendFault::NotAContact
+            | SendFault::NoDevice
+            | SendFault::StoreFailed
             | SendFault::RecordsDidNotCheck
             | SendFault::OwnAccount
             | SendFault::OutboxFull

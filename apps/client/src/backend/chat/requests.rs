@@ -500,7 +500,13 @@ const fn folded(fault: SendFault) -> AcceptFault {
         SendFault::ConversationFull | SendFault::HistoryFull => AcceptFault::HistoryFull,
         SendFault::Busy => AcceptFault::Busy,
         SendFault::Closed => AcceptFault::Closed,
-        SendFault::OwnAccount
+        SendFault::KeysChanged
+        | SendFault::NoInbox
+        | SendFault::NotAccepted
+        | SendFault::NotAContact
+        | SendFault::NoDevice
+        | SendFault::StoreFailed
+        | SendFault::OwnAccount
         | SendFault::OutboxFull
         | SendFault::TooManyUnconfirmed
         | SendFault::NotSent

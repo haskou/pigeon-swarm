@@ -20,11 +20,16 @@
 //!   one window after it began, and so does the read after an empty inbox.
 //!   Commands run in the pauses. The retries keep to the same clock
 //!   (`Shared::next_read`).
-//! - The node may serve the mailbox and not the queue for first messages. After
-//!   each read that worked, and after one that ended in a transport error, the
-//!   library is asked what failed last, which asks no node. While only that
-//!   queue fails the link is [`LinkState::Partly`], and the loop reads on with no
-//!   pause.
+//! - The node may serve the mailbox and not the queue for first messages, and it
+//!   may leave a read without an answer. So the end of a window says nothing of
+//!   the node by itself: after each read that ended the library is asked what the
+//!   reads of both came to, which asks no node, and [`Sources::link`] makes the
+//!   state of the link of it. A read that was cut asks nothing and changes
+//!   nothing. Only a mailbox that failed adds a pause: a silent node was waited for
+//!   already, one window long.
+//! - The error of a window can also be the one of a contact: a message waits for
+//!   the device list of its sender, and no node gives it. So the error alone says
+//!   nothing of the own node either.
 //! - A stored message is announced by its sender only: the history is the one
 //!   place a screen reads stored text from, so each row shows once and in
 //!   order. A message that could not be stored, and one from a sender this
@@ -61,6 +66,10 @@ use super::timing::{
 };
 use crate::port::chat::{AccountKey, ChatEvent, LinkState, MessageText, NodeAnswer, NotSavedWhy};
 
+mod sources;
+
+pub(super) use self::sources::Sources;
+
 /// What the loop reads with.
 pub(super) struct Reading<A: Account> {
     /// The state of the runtime.
@@ -95,13 +104,14 @@ impl Link {
         }
     }
 
-    /// A read worked: the own node answered. `state` says what it hands over,
-    /// when that is known.
-    fn answered<A: Account>(&mut self, shared: &SharedState<A>, state: Option<LinkState>) {
-        if let Some(state) = state {
-            self.set(shared, state);
-        }
-        if self.another {
+    /// A read ended, and the library says `sources` of the inbox. `None` when it
+    /// said nothing: the UI keeps what it was told.
+    fn read<A: Account>(&mut self, shared: &SharedState<A>, sources: Option<&Sources>) {
+        let Some(sources) = sources else {
+            return;
+        };
+        self.set(shared, sources.link());
+        if self.another && sources.mailbox_answered() {
             self.another = false;
             own_node::tell(shared, NodeAnswer::Itself);
         }
@@ -131,16 +141,16 @@ enum After {
 
 /// What one read came to.
 enum Read {
-    /// The library gave a message or an error; the end of a quiet window is one.
+    /// The library gave a message or an error.
     Ended(Result<InboxOutcome, HandleError>),
     /// A command of the person ended the quiet read, or runs already.
     Cut,
-    /// A window ended with the mailbox read and the queue for first messages
-    /// not.
-    Partly,
-    /// A read that waits for nothing found the inbox empty. The state of the
-    /// link after it, when it is known.
-    Empty(Option<LinkState>),
+    /// A window ended with no message, and the mailbox did not fail. What the
+    /// library says of the inbox after it, when it answered.
+    Quiet(Option<Sources>),
+    /// A read that waits for nothing found the inbox empty, and what the library
+    /// says of the inbox after it.
+    Empty(Sources),
     /// A read that waits for nothing could not read the mailbox.
     MailboxFailed,
     /// A read that waits for nothing had no answer for a whole window. That says
@@ -166,29 +176,29 @@ impl<A: Outbox> Reading<A> {
             ended = read => ended,
             () = commands.one_runs() => return Read::Cut,
         };
+        let Err(error) = &ended else {
+            return Read::Ended(ended);
+        };
         // Asked with the gate held, so no other read comes between.
-        if let Err(error) = &ended
-            && inbox_error(error) == InboxError::Unreachable
-            && self.link_now().await == Some(LinkState::Partly)
-        {
-            return Read::Partly;
+        match inbox_error(error) {
+            InboxError::Idle => Read::Quiet(self.sources().await),
+            InboxError::Unreachable => match self.account.sources(self.rid).await {
+                Ok(sources) if sources.mailbox_failed() => Read::Ended(ended),
+                // The error is an old one of the queue, or one of a contact.
+                Ok(sources) => Read::Quiet(Some(sources)),
+                Err(error) => Read::Ended(Err(error)),
+            },
+            InboxError::Other
+            | InboxError::Busy
+            | InboxError::DeviceRemoved
+            | InboxError::Closed => Read::Ended(ended),
         }
-        Read::Ended(ended)
     }
 
-    /// The link by the last reads of the two sources of the inbox. No node is
-    /// asked. None when the library did not answer: that says nothing of the
-    /// node, so the UI keeps what it was told.
-    async fn link_now(&self) -> Option<LinkState> {
-        if self.account.mailbox_failed(self.rid).await.ok()? {
-            return Some(LinkState::Unreachable);
-        }
-        let failed = self.account.first_messages_failed(self.rid).await.ok()?;
-        Some(if failed {
-            LinkState::Partly
-        } else {
-            LinkState::Connected
-        })
+    /// What the last reads of the inbox came to. No node is asked. `None` when
+    /// the library did not answer: that says nothing of the node.
+    async fn sources(&self) -> Option<Sources> {
+        self.account.sources(self.rid).await.ok()
     }
 
     /// Reads the inbox once and waits for no message. No command ends this
@@ -201,9 +211,9 @@ impl<A: Outbox> Reading<A> {
             match self.account.poll(self.rid).await {
                 Ok(Some(outcome)) => Read::Ended(Ok(outcome)),
                 // A mailbox that could not be read gives no message either.
-                Ok(None) => match self.account.mailbox_failed(self.rid).await {
-                    Ok(false) => Read::Empty(self.link_now().await),
-                    Ok(true) => Read::MailboxFailed,
+                Ok(None) => match self.account.sources(self.rid).await {
+                    Ok(sources) if sources.link() == LinkState::Unreachable => Read::MailboxFailed,
+                    Ok(sources) => Read::Empty(sources),
                     Err(error) => Read::Ended(Err(error)),
                 },
                 Err(error) => Read::Ended(Err(error)),
@@ -255,16 +265,16 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
                 reading.rest_of_the_window(asked).await;
                 After::Again
             }
-            Read::Partly => {
+            Read::Quiet(sources) => {
                 behind = false;
                 backoff = BACKOFF_START;
-                link.answered(&reading.shared, Some(LinkState::Partly));
+                link.read(&reading.shared, sources.as_ref());
                 After::Again
             }
-            Read::Empty(state) => {
+            Read::Empty(sources) => {
                 behind = false;
                 backoff = BACKOFF_START;
-                link.answered(&reading.shared, state);
+                link.read(&reading.shared, Some(&sources));
                 reading.rest_of_the_window(asked).await;
                 After::Again
             }
@@ -288,7 +298,7 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
                 // It can come from the queue for first messages while the mailbox
                 // cannot be read, so the link is asked for and not assumed.
                 deliver(&reading.shared, &reading.account, reading.rid, outcome).await;
-                link.answered(&reading.shared, reading.link_now().await);
+                link.read(&reading.shared, reading.sources().await.as_ref());
                 After::Again
             }
             Read::Ended(Err(error)) => {
@@ -329,11 +339,8 @@ fn on_error<A: Account>(
     error: InboxError,
 ) -> After {
     match error {
-        InboxError::Idle => {
-            *backoff = BACKOFF_START;
-            link.answered(shared, Some(LinkState::Connected));
-            After::Again
-        }
+        // The end of a quiet window, which is no error: see [`Read::Quiet`].
+        InboxError::Idle => After::Again,
         InboxError::Unreachable => {
             link.set(shared, LinkState::Unreachable);
             let pause = *backoff;

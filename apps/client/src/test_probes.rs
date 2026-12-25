@@ -10,17 +10,16 @@ use std::rc::Rc;
 use dioxus::core::{AttributeValue, ElementId, Mutation};
 use dioxus::html::geometry::PixelsRect;
 use dioxus::html::input_data::keyboard_types::{Code, Key, Location, Modifiers};
-use dioxus::html::{
-    PlatformEventData, SerializedFormData, SerializedFormObject, SerializedHtmlEventConverter,
-    SerializedKeyboardData, SerializedToggleData, SerializedVisibleData, set_event_converter,
-};
+use dioxus::html::{SerializedKeyboardData, SerializedToggleData, SerializedVisibleData};
 use dioxus::prelude::*;
 
 use crate::components::texts::{CatalogueHandle, provide_texts_in};
 use crate::text::{Catalogue, Language};
 
+mod events;
 mod regions;
 
+use events::{Elements, form_data, hand};
 pub(crate) use regions::{
     OTHER_LIVE_PARTS, Region, Regions, assert_only_texts, regions_of, texts_in,
 };
@@ -113,13 +112,11 @@ fn Stage(draw: Draw) -> Element {
 /// A page in a `VirtualDom`, as the window has it, without a webview.
 pub(crate) struct Page {
     dom: VirtualDom,
-    /// Every listener the page asked for since it was opened, in order.
-    listeners: Vec<(String, ElementId)>,
-    /// Those of them, by their place, whose element was made with an `id` set
-    /// from a value.
+    /// The listeners and the ids of the page.
+    elements: Elements,
+    /// Those of the listeners, by their place, whose element was made with an
+    /// `id` set from a value.
     named_listeners: BTreeSet<usize>,
-    /// The element that was last given each `id` the page set from a value.
-    ids: BTreeMap<String, ElementId>,
     /// The `details` element of each Show or Hide control, by the accessible
     /// name of its `summary`.
     reveals: BTreeMap<String, ElementId>,
@@ -199,9 +196,8 @@ impl Page {
         let edits = dom.rebuild_to_vec().edits;
         let mut page = Self {
             dom,
-            listeners: Vec::new(),
+            elements: Elements::default(),
             named_listeners: BTreeSet::new(),
-            ids: BTreeMap::new(),
             reveals: BTreeMap::new(),
             unnamed_reveal: None,
             inert_writes: Vec::new(),
@@ -228,13 +224,15 @@ impl Page {
                 _ => None,
             })
             .collect();
+        let mut place = self.elements.listeners().len();
+        self.elements.remember(edits);
         for edit in edits {
             match edit {
                 Mutation::NewEventListener { name, id } => {
                     if named.contains(&id.0) {
-                        self.named_listeners.insert(self.listeners.len());
+                        self.named_listeners.insert(place);
                     }
-                    self.listeners.push((name.clone(), *id));
+                    place += 1;
                     if name == "toggle" {
                         self.unnamed_reveal = Some(*id);
                     }
@@ -244,14 +242,6 @@ impl Page {
                     value,
                     ..
                 } => self.inert_writes.push(value.clone()),
-                Mutation::SetAttribute {
-                    name: "id",
-                    value: AttributeValue::Text(text),
-                    id,
-                    ..
-                } => {
-                    self.ids.insert(text.clone(), *id);
-                }
                 Mutation::SetAttribute {
                     name: "aria-label",
                     value: AttributeValue::Text(text),
@@ -310,7 +300,8 @@ impl Page {
 
     /// The kinds of event the page has asked to hear so far.
     pub(crate) fn listener_kinds(&self) -> BTreeSet<&str> {
-        self.listeners
+        self.elements
+            .listeners()
             .iter()
             .map(|(name, _)| name.as_str())
             .collect()
@@ -318,7 +309,8 @@ impl Page {
 
     /// How many listeners of one kind the page has asked for.
     pub(crate) fn listener_count(&self, kind: &str) -> usize {
-        self.listeners
+        self.elements
+            .listeners()
             .iter()
             .filter(|(name, _)| name == kind)
             .count()
@@ -329,7 +321,8 @@ impl Page {
     /// the default action of the webview.
     pub(crate) fn send(&mut self, kind: &str, nth: usize, data: impl Any) -> bool {
         let id = self
-            .listeners
+            .elements
+            .listeners()
             .iter()
             .filter(|(name, _)| name == kind)
             .map(|(_, id)| *id)
@@ -341,7 +334,8 @@ impl Page {
     /// As [`Page::send`], to the last listener of `kind` the page asked for:
     /// the one of the dialog, which is drawn after the screen it covers.
     pub(crate) fn send_last(&mut self, kind: &str, data: impl Any) -> bool {
-        let Some((_, id)) = self.listeners.iter().rev().find(|(name, _)| name == kind) else {
+        let listeners = self.elements.listeners();
+        let Some((_, id)) = listeners.iter().rev().find(|(name, _)| name == kind) else {
             panic!("the page has no listener of kind {kind}");
         };
         let id = *id;
@@ -353,7 +347,8 @@ impl Page {
     /// field, which has one.
     pub(crate) fn send_last_unnamed(&mut self, kind: &str, data: impl Any) -> bool {
         let last = self
-            .listeners
+            .elements
+            .listeners()
             .iter()
             .enumerate()
             .rev()
@@ -368,19 +363,9 @@ impl Page {
     /// Hands the element `id` a real event of `kind` and draws again. Returns
     /// `true` when a handler stopped the default action of the webview.
     fn dispatch(&mut self, kind: &str, id: ElementId, data: impl Any) -> bool {
-        let stopped = self.hand(kind, id, data);
+        let stopped = hand(&self.dom, kind, id, data);
         self.settle();
         stopped
-    }
-
-    /// Hands the element `id` a real event of `kind` and does no more: nothing
-    /// is drawn and no task runs. Returns as [`Page::dispatch`].
-    fn hand(&self, kind: &str, id: ElementId, data: impl Any) -> bool {
-        set_event_converter(Box::new(SerializedHtmlEventConverter));
-        let data: Rc<dyn Any> = Rc::new(PlatformEventData::new(Box::new(data)));
-        let event = Event::new(data, true);
-        self.dom.runtime().handle_event(kind, event.clone(), id);
-        !event.default_action_enabled()
     }
 
     /// Runs every task that is ready, and draws again.
@@ -411,10 +396,7 @@ impl Page {
     /// page set from a value, as every form of the client does.
     pub(crate) fn element(&self, id: &str) -> ElementId {
         assert!(self.shows_id(id), "the page shows no element {id}");
-        self.ids
-            .get(id)
-            .copied()
-            .unwrap_or_else(|| panic!("the page never set the id {id} from a value"))
+        self.elements.with_id(id)
     }
 
     /// Submits the form with the id `form`, as the window does when its button
@@ -430,7 +412,7 @@ impl Page {
     /// last one was handed over.
     pub(crate) fn submit_in_a_row(&mut self, forms: &[(&str, &[(&str, &str)])]) {
         for (form, fields) in forms {
-            self.hand("submit", self.element(form), form_data(fields));
+            hand(&self.dom, "submit", self.element(form), form_data(fields));
         }
         self.settle();
     }
@@ -459,19 +441,6 @@ impl Page {
             .unwrap_or_else(|| panic!("the page made no Show control named {name}"));
         self.dispatch("toggle", id, SerializedToggleData {});
     }
-}
-
-/// What a submit of a form with the named values `fields` carries.
-fn form_data(fields: &[(&str, &str)]) -> SerializedFormData {
-    let values = fields
-        .iter()
-        .map(|(key, text)| SerializedFormObject {
-            key: (*key).to_owned(),
-            text: Some((*text).to_owned()),
-            file: None,
-        })
-        .collect();
-    SerializedFormData::new(String::new(), values)
 }
 
 /// Draws a piece of UI once and returns its markup.

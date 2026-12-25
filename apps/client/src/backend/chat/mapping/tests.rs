@@ -468,7 +468,8 @@ mod talk {
     use pigeon_sdk::{HandleError, OutboxCap};
 
     use super::super::{
-        delete_unsent_fault, history_fault, outgoing_fault, send_fault, store_fault,
+        NotDone, delete_unsent_fault, history_fault, not_kept, not_sent, outgoing_fault,
+        send_fault, store_fault,
     };
     use super::{cause, transport, words};
     use crate::model::shell::strings::chat::send_fault as send_words;
@@ -599,6 +600,87 @@ mod talk {
             ),
         ] {
             assert_eq!(send_fault(&error), fault, "{error:?}");
+        }
+    }
+
+    /// The arm of a store that failed has no row of its own: the client cannot make
+    /// that error.
+    #[test]
+    fn every_refusal_of_a_text_that_was_to_wait_has_its_fault() {
+        use pigeon_sdk::error::{NotKept, UnsentRefused};
+        let history = |error| SdkError::HistoryWrite(error);
+        for (error, fault) in [
+            (SdkError::OwnDeviceRemoved, SendFault::DeviceRemoved),
+            (NotKept::NoInbox.into(), SendFault::NoInbox),
+            (NotKept::NotAccepted.into(), SendFault::NotAccepted),
+            (NotKept::IdentityChanged.into(), SendFault::KeysChanged),
+            (SdkError::VerifiedIdentityChanged, SendFault::Paused),
+            (SdkError::ProfileNotAContact, SendFault::NotAContact),
+            (SdkError::NoActiveDevice, SendFault::NoDevice),
+            (
+                history(HistoryWriteError::ConversationFull),
+                SendFault::ConversationFull,
+            ),
+            // The library says that the profile is full, the client the history.
+            (
+                history(HistoryWriteError::ProfileFull),
+                SendFault::HistoryFull,
+            ),
+            // After a send these two do not say whether a copy went out.
+            (history(HistoryWriteError::Damaged), SendFault::StoreFailed),
+            (
+                history(HistoryWriteError::Unavailable),
+                SendFault::StoreFailed,
+            ),
+            (
+                SdkError::OutboxFull(OutboxCap::Device),
+                SendFault::OutboxFull,
+            ),
+            (
+                SdkError::OutboxFull(OutboxCap::Account),
+                SendFault::OutboxFull,
+            ),
+            (
+                SdkError::OutboxFull(OutboxCap::Total),
+                SendFault::OutboxFull,
+            ),
+            (
+                SdkError::OutboxFull(OutboxCap::Bytes),
+                SendFault::OutboxFull,
+            ),
+            (UnsentRefused::NotThere.into(), SendFault::NotThere),
+            (UnsentRefused::OtherAccount.into(), SendFault::NotThere),
+            (UnsentRefused::AlreadyStored.into(), SendFault::NotThere),
+            // The wildcard: nothing was kept, in general words.
+            (SdkError::NothingReceived, SendFault::Unclassified),
+        ] {
+            let error = HandleError::Sdk(error);
+            assert_eq!(not_kept(&error), NotDone::Ended(fault), "{error:?}");
+        }
+        for (error, fault) in [
+            (HandleError::Closed, SendFault::Closed),
+            (HandleError::ActorPanicked, SendFault::Closed),
+            (HandleError::Busy, SendFault::Busy),
+            (HandleError::UnknownReceiver, SendFault::Unclassified),
+        ] {
+            assert_eq!(not_kept(&error), NotDone::Ended(fault), "{error:?}");
+        }
+        assert!(SendFault::Unclassified.nothing_went_out());
+    }
+
+    #[test]
+    fn one_error_of_each_call_names_the_other_call_and_no_more() {
+        assert_eq!(not_kept(&HandleError::ReceiverExists), NotDone::OtherCall);
+        assert_eq!(not_sent(&HandleError::UnknownReceiver), NotDone::OtherCall);
+        for error in [
+            HandleError::ReceiverExists,
+            HandleError::Closed,
+            HandleError::Busy,
+            transport(TransportError::TimedOut),
+            HandleError::Sdk(SdkError::NothingReceived),
+        ] {
+            let ended = NotDone::Ended(send_fault(&error));
+            assert_eq!(not_sent(&error), ended, "{error:?}");
         }
     }
 

@@ -442,7 +442,8 @@ file, a password file or a lock sidecar as protected.
   has not run from a Mac. A third is of the same kind: only parts of the repository
   have been built and run natively on a Mac (macOS 27.3): some tests of the platform crates and of the desktop client,
   and test builds of the client with their window open. A release build of the client and its local bundle with an
-  ad-hoc signature were also made there (Apple M5), but no window of that bundle was opened. The whole test suite has
+  ad-hoc signature were also made there (Apple M5). That bundle was opened on 2026-12-23 and 2026-12-24, on an empty
+  profile with no account and not from the Finder; what its page showed was not checked. The whole test suite has
   not been run there. Until
   the platform release adds the stronger key factor, a Mac has tier T1 only with a build that carries an Apple-issued
   signature: a login Keychain item whose access list admits any application of the user with no prompt (section 2.3,
@@ -1511,8 +1512,11 @@ that change, it raises a notice that stays until the user answers it
 notice and hands it out through `Profile::own_device_events` and `Profile::pending_own_device_notices`
 (`crates/sdk/src/profile/devices/own_observation/queries.rs`;
 [ADR 0027 §2.5](../adr/0027-own-device-list-change-notice.md#25-where-the-code-lives-and-the-event-every-front-end-gets)).
-The CLI prints every pending notice each time a command opens the profile (`crates/cli/src/notices.rs`). The owned handle lists the pending notices, grouped by change, with no node asked (`Handle::own_device_notices`), takes the answer "mine" or "not mine" for one change (`Handle::answer_own_device_change`: the identifier names the handle that listed it, an unknown or an already answered change is a typed error and the first answer stands; the answer signs, revokes, rotates and sends nothing) and gives a wake with no payload (`Handle::own_device_notice_wake`) that fires after a commit that raised notices and after an answer; it takes no event stream, so it has no queue. The notice
-screen of the client is not built yet: the notice screen in the client, milestone M4, before Gate M4
+The CLI prints every pending notice each time a command opens the profile (`crates/cli/src/notices.rs`). The owned handle lists the pending notices, grouped by change, with no node asked (`Handle::own_device_notices`), takes the answer "mine" or "not mine" for one change (`Handle::answer_own_device_change`: the identifier names the handle that listed it, an unknown or an already answered change is a typed error and the first answer stands; the answer signs, revokes, rotates and sends nothing) and gives a wake with no payload (`Handle::own_device_notice_wake`) that fires after a commit that raised notices and after an answer; it takes no event stream, so it has no queue. The desktop
+client shows each notice until it is answered with "mine" or "not mine": over the whole window at an unlock, and as a line
+at the top of every screen after "Decide later" and for a change that comes while the app is open. The notice leads to the
+guide for an exposed seed ([Security rules of the desktop client](desktop-client.md), rule 34b). The full screen, with the
+history of the answered notices, is planned for milestone M4, and so are the events for bots
 ([ADR 0027 §4, R1](../adr/0027-own-device-list-change-notice.md#4-residual-risks)).
 
 What none of these can do: the existing device cannot tell whose hands the new device is in. Every check above proves
@@ -2518,3 +2522,5 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-24 | [ADR 0021 §2.6.2](../adr/0021-mailbox-write-permission.md#262-durable-outbox-sender-side) | Section 2.1, row "Malicious node": a text written before the own node was reached since the start is kept on what the profile last knew and sealed only after the list, the identity mark and the standing of the own device were read again; the node sees how many texts waited, not when they were written. No other text changed |
 | 2026-12-24 | [ADR 0021 §2.13.1](../adr/0021-mailbox-write-permission.md#2131-connections-the-two-connection-rule-values-and-rules) | Section 2.9: a device holds 2 connections to a node at rest and at most 7, not at most 2; the sum of the client connections counts a waiting linking offer (260). No limit of the node changed. |
 | 2026-12-24 | [ADR 0021 §2.6.2](../adr/0021-mailbox-write-permission.md#262-durable-outbox-sender-side) | Section 2.1, row "Contact who sends a text, and the node of that contact's mailbox": a new session that the contact starts brings the waiting texts of this device at once, once each, and when no random delay holds them. Row "Contact the user deleted": when a text on the removed session comes back before the re-seal wait. No other text changed |
+| 2026-12-24 | [ADR 0027 §4](../adr/0027-own-device-list-change-notice.md#4-residual-risks) and [Security rules of the desktop client](desktop-client.md), rule 34b | Section 2.10, "After the link": the desktop client shows each own-device notice until it is answered; the full screen with the history of the answered notices, and the events for bots, stay planned for milestone M4 |
+| 2026-12-24 | [Desktop client, section 1](desktop-client.md#1-scope-and-status) | Section 2.2, "macOS state": the local bundle of the client was opened on a Mac, on an empty profile with no account and not from the Finder; what its page showed was not checked. No other text changed |

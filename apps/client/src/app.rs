@@ -139,6 +139,19 @@ pub fn config(texts: &Texts) -> Config {
 /// thread, after the process guards and the start arguments. It never returns: the event loop ends the
 /// process once the window is closed, and only after the page is dropped and
 /// with it both backends, so every open account is closed first.
+pub fn launch(
+    backends: Backends,
+    catalogue: Catalogue,
+    start: Language,
+    folder: ProfileFolder,
+) -> ! {
+    let catalogue = Rc::new(catalogue);
+    let texts = Texts::new(Rc::clone(&catalogue), start);
+    open_window(page(backends, catalogue, start, folder), &texts)
+}
+
+/// The page of the app over the two backends of `backends`, with the words of
+/// `catalogue` in the language `start`: what [`launch`] opens the window over.
 ///
 /// The backends are two values of the root context, the system source of the
 /// local UTC offset the third, the keys that copy on this system the fourth, the
@@ -150,12 +163,13 @@ pub fn config(texts: &Texts) -> Config {
 /// first-run backend, and the first-run flow and the shell the pasteboard; nothing else of the page reaches them. Closing the
 /// window drops the page, and with it both backends: the chat backend stops its
 /// runtime and closes the account it holds before its drop returns.
-pub fn launch(
+#[must_use]
+pub fn page(
     backends: Backends,
-    catalogue: Catalogue,
+    catalogue: Rc<Catalogue>,
     start: Language,
     folder: ProfileFolder,
-) -> ! {
+) -> VirtualDom {
     let Backends {
         first_run,
         chat,
@@ -163,9 +177,7 @@ pub fn launch(
         pasteboard,
         saved_nodes,
     } = backends;
-    let catalogue = Rc::new(catalogue);
-    let texts = Texts::new(Rc::clone(&catalogue), start);
-    let page = VirtualDom::new(Root)
+    VirtualDom::new(Root)
         .with_root_context(BackendHandle(Rc::new(first_run)))
         .with_root_context(ChatHandle(Rc::new(chat)))
         .with_root_context(OffsetHandle(Arc::new(SystemLocalOffset)))
@@ -176,8 +188,7 @@ pub fn launch(
         .with_root_context(LanguageHandle(Rc::new(language)))
         .with_root_context(PasteboardHandle(Rc::new(pasteboard)))
         .with_root_context(folder)
-        .with_root_context(SavedNodesHandle(Rc::new(saved_nodes)));
-    open_window(page, &texts)
+        .with_root_context(SavedNodesHandle(Rc::new(saved_nodes)))
 }
 
 /// Opens the one window over `page`, titled in the language of `texts`, and runs

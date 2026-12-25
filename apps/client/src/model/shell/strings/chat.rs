@@ -11,7 +11,7 @@ use crate::port::chat::{
     AddedBy, Delivery, HistoryFault, NotDeliveredWhy, Rest, SendFault, StoreFault,
 };
 use crate::text::history::full;
-use crate::text::shell::{chat, notice};
+use crate::text::shell::{chat, notice, trust};
 use crate::text::{Key, NoArgs};
 
 /// How loud the line under an own message is.
@@ -236,6 +236,21 @@ pub const fn send_fault(fault: SendFault) -> Notice {
             chat::SEND_DEVICE_REMOVED_TEXT,
         ),
         SendFault::Paused => Notice::danger(chat::SEND_PAUSED_TITLE, chat::SEND_PAUSED_TEXT),
+        SendFault::KeysChanged => {
+            Notice::danger(chat::SEND_KEYS_CHANGED_TITLE, chat::SEND_KEYS_CHANGED_TEXT)
+        }
+        SendFault::NoInbox => Notice::warn(chat::SEND_NOT_SENT_TITLE, chat::SEND_NO_INBOX_TEXT),
+        SendFault::NotAccepted => {
+            Notice::warn(chat::SEND_NOT_ACCEPTED_TITLE, chat::SEND_NOT_ACCEPTED_TEXT)
+        }
+        SendFault::NotAContact => {
+            Notice::warn(trust::NOT_A_CONTACT_TITLE, chat::SEND_NOT_A_CONTACT_TEXT)
+        }
+        SendFault::NoDevice => Notice::warn(chat::SEND_NOT_SENT_TITLE, chat::SEND_NO_DEVICE_TEXT),
+        // The text is in the profile still, so it says "not sent", not "not saved".
+        SendFault::StoreFailed => {
+            Notice::danger(chat::SEND_NOT_SENT_TITLE, chat::SEND_STORE_FAILED_TEXT)
+        }
         SendFault::TooLong => Notice::warn(chat::SEND_TOO_LONG_TITLE, chat::SEND_TOO_LONG_TEXT),
         SendFault::Empty => Notice::warn(chat::SEND_EMPTY_TITLE, chat::SEND_EMPTY_TEXT),
         SendFault::Busy => Notice::warn(chat::SEND_BUSY_TITLE, chat::SEND_BUSY_TEXT),

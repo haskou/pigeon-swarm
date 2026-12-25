@@ -10,7 +10,7 @@
 use dioxus::prelude::*;
 
 use super::Desk;
-use super::conversation::{PendingMark, UnsentDelete};
+use super::conversation::{MessageBox, PendingMark, UnsentDelete};
 use super::handlers::{
     ShellControl, UnsentPress, delete_pending_form, delete_unsent_form, retry_form,
     retry_pending_form, retry_unsent_form,
@@ -43,7 +43,8 @@ pub(super) const fn icon_of(state: Delivery, loudness: Loudness) -> IconName {
 /// the newest message of the chat that is paused, and `beside` what else the chat
 /// says of its place. `retry` is the message and its place when "Try again" may
 /// send it again; only one in a state of [`offers_again`] shows it. A device that
-/// never `sends` shows no words about a second send.
+/// never `sends` shows no words about a second send. `message_box` is the one of
+/// the chat, if it has one.
 #[component]
 pub fn DeliveryLine(
     state: Delivery,
@@ -52,6 +53,7 @@ pub fn DeliveryLine(
     beside: Beside,
     retry: Option<(HistoryPosition, RowKey)>,
     sends: bool,
+    message_box: Option<MessageBox>,
 ) -> Element {
     let words = delivery_words(state, app_retries, newest_paused);
     let retry = retry.filter(|_| offers_again(state));
@@ -73,7 +75,7 @@ pub fn DeliveryLine(
                 }
             }
             if let Some((at, row)) = retry {
-                RetryForm { id: retry_form(at), control: ShellControl::Retry(row) }
+                RetryForm { id: retry_form(at), control: ShellControl::Retry(row), message_box }
             }
         }
     }
@@ -91,9 +93,10 @@ pub fn NotKnownAbove() -> Element {
 
 /// The "Try again" form of an own message: its button presses `control` and
 /// the page itself goes nowhere. `id` is the form id the tests and the page
-/// script address it by.
+/// script address it by. When the button leaves the page with the focus,
+/// `message_box` takes it.
 #[component]
-fn RetryForm(id: String, control: ShellControl) -> Element {
+fn RetryForm(id: String, control: ShellControl, message_box: Option<MessageBox>) -> Element {
     let desk = use_context::<Desk>();
     rsx! {
         form {
@@ -108,6 +111,7 @@ fn RetryForm(id: String, control: ShellControl) -> Element {
                 label: texts().plain(common::TRY_AGAIN),
                 small: true,
                 icon: IconName::Retry,
+                focus_after: message_box.map(MessageBox::id),
             }
         }
     }
@@ -116,7 +120,7 @@ fn RetryForm(id: String, control: ShellControl) -> Element {
 /// The "Delete message" form of an own message that was not sent, as
 /// [`RetryForm`]. `failed` says that a deletion of it did not work.
 #[component]
-fn DeleteForm(id: String, row: RowKey, failed: bool) -> Element {
+fn DeleteForm(id: String, row: RowKey, failed: bool, message_box: Option<MessageBox>) -> Element {
     let desk = use_context::<Desk>();
     rsx! {
         form {
@@ -130,6 +134,7 @@ fn DeleteForm(id: String, row: RowKey, failed: bool) -> Element {
                 kind: ButtonKind::Neutral,
                 label: texts().plain(text::UNSENT_DELETE),
                 small: true,
+                focus_after: message_box.map(MessageBox::id),
             }
         }
         if failed {
@@ -143,13 +148,14 @@ fn DeleteForm(id: String, row: RowKey, failed: bool) -> Element {
 /// failed and nothing went out; or that it was not sent, for one of an earlier
 /// run. `delete` is the message when its text is on this device only: it can be
 /// deleted. A device that never `sends` says that it was not sent, and offers
-/// nothing.
+/// nothing. `message_box` is the one of the chat, if it has one.
 #[component]
 pub fn PendingLine(
     mark: PendingMark,
     retry: bool,
     #[props(default)] delete: Option<UnsentDelete>,
     #[props(default = true)] sends: bool,
+    message_box: Option<MessageBox>,
 ) -> Element {
     match mark {
         PendingMark::Left(..) if !sends => rsx! {
@@ -164,10 +170,10 @@ pub fn PendingLine(
             div { class: "delivery failed",
                 NoticeBox { notice: UNSENT }
                 if retry {
-                    RetryForm { id: retry_unsent_form(place), control: ShellControl::Unsent(UnsentPress::Retry(row)) }
+                    RetryForm { id: retry_unsent_form(place), control: ShellControl::Unsent(UnsentPress::Retry(row)), message_box }
                 }
                 if let Some(delete) = delete {
-                    DeleteForm { id: delete_unsent_form(place), row: delete.row, failed: delete.failed }
+                    DeleteForm { id: delete_unsent_form(place), row: delete.row, failed: delete.failed, message_box }
                 }
             }
         },
@@ -184,10 +190,11 @@ pub fn PendingLine(
                     RetryForm {
                         id: retry_pending_form(ticket),
                         control: ShellControl::Unsent(UnsentPress::RetryPending(ticket)),
+                        message_box,
                     }
                 }
                 if let Some(delete) = delete {
-                    DeleteForm { id: delete_pending_form(ticket), row: delete.row, failed: delete.failed }
+                    DeleteForm { id: delete_pending_form(ticket), row: delete.row, failed: delete.failed, message_box }
                 }
             }
         },

@@ -486,7 +486,7 @@ fn delete_all_requests_names_nobody_and_is_never_held() {
     assert_eq!(shell.name_note, None);
     let effect = moved(&mut shell, user(UserEvent::RequestConfirmed));
     assert!(
-        matches!(effect, ShellEffect::DeleteAllRequests { .. }),
+        matches!(effect, ShellEffect::DeleteRequests { .. }),
         "{effect:?}"
     );
 }

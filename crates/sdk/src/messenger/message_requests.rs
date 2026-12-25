@@ -15,7 +15,7 @@
 
 use pigeon_core::message_requests::AccountBytes;
 use pigeon_crypto::account::AccountId;
-use pigeon_store::contacts::ContactIdentity;
+use pigeon_store::{contacts::ContactIdentity, message_requests::RequestName};
 
 use super::{Messenger, contact_list::of_one_contact, contact_profile::verified_again};
 use crate::{
@@ -29,6 +29,8 @@ use crate::{
 /// held and verified profile and the trust state its trust record stores. It names a stranger of
 /// the user, so it has no `Debug`, `Clone`, `Display` or `Serialize`.
 pub(crate) struct ListedMessageRequest {
+    /// What a delete of many calls the request.
+    pub(crate) request: RequestName,
     /// The account, as the stored contact of the request names it.
     pub(crate) account_id: AccountId,
     /// The unix seconds the request was first seen at.
@@ -51,9 +53,14 @@ pub(crate) struct MessageRequestListing {
     /// The requests of the page that have a place in the order and no entry in `requests`,
     /// because their contact or their trust record does not read back.
     pub(crate) left_out: usize,
+    /// The requests among `left_out` that a delete can remove: their trust record alone is damaged.
+    pub(crate) left_out_names: Vec<RequestName>,
     /// The heads of the whole list that have no place in the order, because the head or the
     /// correspondent record does not read back.
     pub(crate) unreadable: usize,
+    /// The requests among `unreadable` that a delete can be asked for: a damaged head of an account
+    /// with no correspondent record.
+    pub(crate) unreadable_names: Vec<RequestName>,
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
@@ -72,15 +79,19 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ) -> Result<MessageRequestListing, SdkError> {
         let page = self.profile.request_page(start, size)?;
         let (mut left_out, unreadable) = (page.left_out(), page.unreadable());
+        let unreadable_names = page.damaged_heads().to_vec();
+        let mut left_out_names = Vec::new();
         let mut requests = Vec::with_capacity(page.rows().len());
         for row in page.rows() {
             let account_id = *row.contact().account_id();
             let Some(trust) = of_one_contact(self.profile.contact_trust_crypto(&account_id))?
             else {
                 left_out += 1;
+                left_out_names.push(row.name());
                 continue;
             };
             requests.push(ListedMessageRequest {
+                request: row.name(),
                 account_id,
                 first_seen: row.head().first_seen(),
                 display_name: of_one_contact(self.requested_name(row.contact()))?.flatten(),
@@ -91,7 +102,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             order: page.into_order(),
             requests,
             left_out,
+            left_out_names,
             unreadable,
+            unreadable_names,
         })
     }
 

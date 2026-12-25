@@ -193,12 +193,15 @@ async fn a_deleted_request_is_forgotten_by_the_fetched_lists_and_the_answers_of_
 }
 
 #[tokio::test]
-async fn delete_all_forgets_every_deleted_request_and_no_contact() {
+async fn a_delete_of_many_forgets_every_deleted_request_and_no_contact() {
     let (alice, bob, carol, dave) = bob_holding_two_requests_and_a_contact().await;
 
     let deleted = bob
         .profile
-        .delete_all_message_requests(&Closing::never())
+        .delete_message_requests(
+            &bob.profile.listed_request_names_for_a_test(),
+            &Closing::never(),
+        )
         .unwrap();
 
     assert_eq!(deleted.removed().len(), 2);
@@ -212,12 +215,41 @@ async fn delete_all_forgets_every_deleted_request_and_no_contact() {
 }
 
 #[tokio::test]
+async fn a_delete_of_many_forgets_no_request_that_was_not_named() {
+    let (alice, bob, carol, _dave) = bob_holding_two_requests_and_a_contact().await;
+    let named = bob.profile.listed_request_names_for_a_test();
+    bob.profile
+        .delete_message_request(&carol.account_id())
+        .unwrap();
+    // The request of Carol is a newer one now, which the names do not mean.
+    learn(&bob, &carol, &carol.device_list).unwrap();
+    bob.profile
+        .write_request_head_for_a_test(&carol.account_id(), 101)
+        .unwrap();
+    fetched_and_answered(&bob, &carol);
+
+    let deleted = bob
+        .profile
+        .delete_message_requests(&named, &Closing::never())
+        .unwrap();
+
+    assert_eq!(deleted.removed(), [alice.account_id()]);
+    assert_eq!(deleted.gone(), 1);
+    assert_eq!(remembers(&bob, &alice), (false, false));
+    assert_eq!(remembers(&bob, &carol), (true, true), "it was not deleted");
+    assert!(holds_request_of(&bob, &carol));
+}
+
+#[tokio::test]
 async fn a_request_delete_that_rolls_back_forgets_nothing() {
     let (alice, bob, carol, _dave) = bob_holding_two_requests_and_a_contact().await;
+    let named = bob.profile.listed_request_names_for_a_test();
     let fault = fault_hook::set(|| Err(pigeon_store::error::StoreError::BackendFault(None)));
 
     let one = bob.profile.delete_message_request(&alice.account_id());
-    let all = bob.profile.delete_all_message_requests(&Closing::never());
+    let all = bob
+        .profile
+        .delete_message_requests(&named, &Closing::never());
 
     assert!(one.is_err() && all.is_err());
     assert_eq!(remembers(&bob, &alice), (true, true));
@@ -226,15 +258,16 @@ async fn a_request_delete_that_rolls_back_forgets_nothing() {
 }
 
 #[tokio::test]
-async fn a_delete_of_all_that_the_close_stops_deletes_and_forgets_nothing() {
+async fn a_delete_of_many_that_the_close_stops_deletes_and_forgets_nothing() {
     let (alice, bob, carol, dave) = bob_holding_two_requests_and_a_contact().await;
     let before = every_row_of(&bob);
+    let named = bob.profile.listed_request_names_for_a_test();
     let close = watch::Sender::new(true);
     let asked = Closing::of(close.subscribe());
     let last_handle_gone = Closing::of(watch::Sender::new(false).subscribe());
 
     for (how, closing) in [("asked", asked), ("last handle gone", last_handle_gone)] {
-        let stopped = bob.profile.delete_all_message_requests(&closing);
+        let stopped = bob.profile.delete_message_requests(&named, &closing);
 
         assert_eq!(stopped, Err(DeleteAllError::Stopped), "{how}");
         assert_eq!(every_row_of(&bob), before, "{how}");
@@ -245,8 +278,9 @@ async fn a_delete_of_all_that_the_close_stops_deletes_and_forgets_nothing() {
 }
 
 #[tokio::test]
-async fn a_close_after_the_last_request_was_removed_does_not_take_the_delete_of_all_back() {
+async fn a_close_after_the_last_request_was_removed_does_not_take_the_delete_of_many_back() {
     let (alice, bob, carol, _dave) = bob_holding_two_requests_and_a_contact().await;
+    let named = bob.profile.listed_request_names_for_a_test();
     let close = watch::Sender::new(false);
     let closing = Closing::of(close.subscribe());
     // The hook runs inside the transaction, after the last removal and before the commit.
@@ -255,7 +289,7 @@ async fn a_close_after_the_last_request_was_removed_does_not_take_the_delete_of_
         Ok(())
     });
 
-    let deleted = bob.profile.delete_all_message_requests(&closing);
+    let deleted = bob.profile.delete_message_requests(&named, &closing);
 
     assert!(closing.is_requested(), "the close came before the commit");
     assert_eq!(deleted.unwrap().removed().len(), 2);

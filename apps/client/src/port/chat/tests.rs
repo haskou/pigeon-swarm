@@ -5,7 +5,7 @@
 use super::{
     AccountHex, AccountKey, CardText, ChatEvent, ContactName, Findable, GROUP_DIGITS, Me,
     MessageText, NUMBER_GROUPS, PastedCard, RequestLine, RequestList, RequestTrust, RowKey,
-    SafetyNumber, SearchText, Trust, TypedNumber, signed_name,
+    SafetyNumber, SearchText, Trust, TypedNumber, UnreadableKey, signed_name,
 };
 use crate::port::doubles::account_number;
 use crate::port::doubles::chat::own_name;
@@ -99,6 +99,7 @@ fn the_debug_of_a_request_prints_no_name_no_number_and_no_account() {
     let list = RequestList {
         rows: vec![line.clone()],
         unreadable: 1,
+        deletable: vec![UnreadableKey::unique()],
     };
     for shown in [format!("{line:?}"), format!("{list:?}")] {
         assert!(!shown.contains(PLANTED), "{shown}");

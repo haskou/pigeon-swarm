@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands on the message requests and on the setting that refuses strangers: one read or one
 //! transaction of the profile in the owner thread, with no await and no node, so none is cut short
-//! half way and none sends anything. The delete of all asks for the close before each request and
-//! rolls back whole.
+//! half way and none sends anything. The delete of many asks for the close before each stored head
+//! and rolls back whole.
 
 use super::Session;
 use crate::{
     MessageRequestTexts,
     error::{SdkError, StoreCause},
     handle::{
-        DeletedMessageRequests, HandleError, MessageRequestCursor, MessageRequestPage,
-        MessageRequestPageSize, command::Reply, wire::Slot,
+        DeletedMessageRequests, HandleError, MessageRequestCursor, MessageRequestName,
+        MessageRequestPage, MessageRequestPageSize, command::Reply, wire::Slot,
     },
     identifiers::AccountId,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
@@ -54,9 +54,9 @@ pub(super) fn acceptance_error(error: SdkError) -> HandleError {
     }
 }
 
-/// The error of the delete of all as the caller sees it: only the stop that the close asked for is
+/// The error of the delete of many as the caller sees it: only the stop that the close asked for is
 /// `Closed`. A failure of the store stays one, also while the handle closes.
-fn delete_all_error(error: DeleteAllError) -> HandleError {
+fn delete_many_error(error: DeleteAllError) -> HandleError {
     match error {
         DeleteAllError::Stopped => HandleError::Closed,
         DeleteAllError::Store(error) => HandleError::Sdk(SdkError::from(error)),
@@ -111,16 +111,23 @@ where
         );
     }
 
-    /// Deletes every request that can be deleted, in one transaction, or none when the handle
-    /// closes before the last one is reached.
-    pub(super) fn delete_all_message_requests(&mut self, reply: Reply<DeletedMessageRequests>) {
+    /// Deletes the named `requests` that are still there, in one transaction, or none when the
+    /// handle closes before the last stored head is reached.
+    pub(super) fn delete_message_requests(
+        &mut self,
+        requests: Slot<Vec<MessageRequestName>>,
+        reply: Reply<DeletedMessageRequests>,
+    ) {
+        let named = requests
+            .into_inner()
+            .iter()
+            .map(MessageRequestName::stored)
+            .collect();
         reply.send(
             self.profile
-                .delete_all_message_requests(&self.interrupts.shutdown)
-                .map(|deleted| {
-                    DeletedMessageRequests::new(deleted.removed().len(), deleted.unreadable())
-                })
-                .map_err(delete_all_error),
+                .delete_message_requests(&named, &self.interrupts.shutdown)
+                .map(|deleted| DeletedMessageRequests::of(&deleted))
+                .map_err(delete_many_error),
         );
     }
 

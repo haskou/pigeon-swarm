@@ -50,6 +50,15 @@ pub enum StrangersPress {
     Off,
 }
 
+/// A control that asks to delete many message requests at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteManyPress {
+    /// "Delete all" over the requests.
+    All,
+    /// "Delete what cannot be read" under them.
+    Unreadable,
+}
+
 /// A control of an own message that was not sent, by the key of its text or by
 /// the ticket of its send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,8 +161,8 @@ pub enum ShellControl {
     RequestDelete,
     /// "Try again" after the messages of a request could not be read.
     RequestTextsRetry,
-    /// "Delete all" over the requests: its confirmation.
-    RequestDeleteAll,
+    /// One that deletes many requests: its confirmation.
+    RequestDeleteMany(DeleteManyPress),
     /// The cross, the backdrop and "Cancel" of a dialog of the requests.
     RequestCancel,
     /// The button that does what a dialog of the requests asks.
@@ -290,7 +299,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 102] = [
+    pub const FIXED: [Self; 103] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -323,7 +332,8 @@ impl ShellControl {
         Self::RequestDelete,
         Self::RequestTextsRetry,
         Self::Strangers(StrangersPress::Open),
-        Self::RequestDeleteAll,
+        Self::RequestDeleteMany(DeleteManyPress::All),
+        Self::RequestDeleteMany(DeleteManyPress::Unreadable),
         Self::RequestCancel,
         Self::RequestConfirm,
         Self::ChatDetails,
@@ -432,7 +442,7 @@ impl ShellControl {
             Self::RequestAccept => Some("shell-request-accept"),
             Self::RequestDelete => Some("shell-request-delete"),
             Self::RequestTextsRetry => Some("shell-request-texts-retry"),
-            Self::RequestDeleteAll => Some("shell-request-delete-all"),
+            Self::RequestDeleteMany(press) => Some(delete_many_form(press)),
             Self::RequestCancel => Some("shell-request-cancel"),
             Self::RequestConfirm => Some("shell-request-confirm"),
             Self::ChatDetails => Some("shell-chat-details"),
@@ -500,6 +510,14 @@ impl ShellControl {
             | Self::Unsent(_)
             | Self::EraseChat(_) => None,
         }
+    }
+}
+
+/// The id of the form of `press`.
+const fn delete_many_form(press: DeleteManyPress) -> &'static str {
+    match press {
+        DeleteManyPress::All => "shell-request-delete-all",
+        DeleteManyPress::Unreadable => "shell-request-delete-unreadable",
     }
 }
 
@@ -716,6 +734,14 @@ const fn unsent_event(press: UnsentPress) -> UserEvent {
     }
 }
 
+/// The event of the model for `press`.
+const fn delete_many_event(press: DeleteManyPress) -> UserEvent {
+    match press {
+        DeleteManyPress::All => UserEvent::RequestDeleteAllPressed,
+        DeleteManyPress::Unreadable => UserEvent::RequestDeleteUnreadablePressed,
+    }
+}
+
 /// The event of the model for `press`. The setting is on the page that the
 /// "User settings" row opens.
 const fn strangers_event(press: StrangersPress) -> UserEvent {
@@ -766,7 +792,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::RequestAccept => UserEvent::RequestAcceptPressed,
         ShellControl::RequestDelete => UserEvent::RequestDeletePressed,
         ShellControl::RequestTextsRetry => UserEvent::RequestTextsRetryPressed,
-        ShellControl::RequestDeleteAll => UserEvent::RequestDeleteAllPressed,
+        ShellControl::RequestDeleteMany(press) => delete_many_event(press),
         ShellControl::RequestCancel => UserEvent::RequestCancelled,
         ShellControl::RequestConfirm => UserEvent::RequestConfirmed,
         ShellControl::ChatDetails => UserEvent::DetailsPressed,

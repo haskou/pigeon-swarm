@@ -47,8 +47,9 @@ pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
 pub use history::HistoryPort;
 pub use names::{KnownNames, NameTexts, NamedAccount};
 pub use requests::{
-    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestText,
-    RequestTexts, RequestTrust, RequestsPort, StrangersFault, TextsFault,
+    AcceptFault, Accepted, RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestSet,
+    RequestText, RequestTexts, RequestTrust, RequestsDeleted, RequestsPort, StrangersFault,
+    TextsFault, UnreadableKey,
 };
 pub use session::SessionPort;
 pub use stored::{StoredChats, StoredPort, StoredRequests};

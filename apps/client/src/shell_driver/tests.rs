@@ -968,11 +968,16 @@ fn a_node_is_reached_with_the_one_the_account_keeps_beside_it() {
 
 #[test]
 fn each_call_on_the_requests_goes_to_the_port_once_and_comes_back_with_its_operation() {
-    use crate::port::chat::{AcceptFault, RequestDeleteFault};
+    use crate::port::chat::{AcceptFault, RequestDeleteFault, RequestSet, RequestsDeleted};
     use crate::port::doubles::chat::{request, request_list};
     let line = request(11, Some("Marta"), 5);
     let (op, with, request) = (Op::new(6), key(11), line.key());
     let list = request_list(vec![line]);
+    let requests = RequestSet::Listed(vec![request]);
+    let done = RequestsDeleted {
+        deleted: 1,
+        ..RequestsDeleted::default()
+    };
     for (effect, call, answer) in [
         (
             ShellEffect::LoadRequests { op },
@@ -1001,9 +1006,15 @@ fn each_call_on_the_requests_goes_to_the_port_once_and_comes_back_with_its_opera
             },
         ),
         (
-            ShellEffect::DeleteAllRequests { op },
-            ChatCall::DeleteAllRequests,
-            PortAnswer::AllRequestsDeleted { op, answer: Ok(2) },
+            ShellEffect::DeleteRequests {
+                op,
+                requests: requests.clone(),
+            },
+            ChatCall::DeleteRequests(requests),
+            PortAnswer::RequestsDeleted {
+                op,
+                answer: Ok(done),
+            },
         ),
     ] {
         let double = Rc::new(ChatDouble::opened());
@@ -1011,7 +1022,7 @@ fn each_call_on_the_requests_goes_to_the_port_once_and_comes_back_with_its_opera
             script.requests = Ok(list.clone());
             script.accept = Err(AcceptFault::Busy);
             script.delete_request = Err(RequestDeleteFault::Store);
-            script.delete_requests = Ok(2);
+            script.delete_requests = Ok(done);
         });
         let seen = RefCell::new(Vec::new());
         block_on(run(scripted(&seen, vec![]), port(&double), nodes(), effect));

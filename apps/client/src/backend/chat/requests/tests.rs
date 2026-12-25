@@ -14,9 +14,9 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::LocalSet;
 
 use super::{
-    accept_checked, accept_fault, accept_one, accept_roles, delete, delete_all, delete_checked,
-    delete_fault, is_replaced, listed_trust, milliseconds, name_of, refuses_strangers, requests,
-    set_refuse_strangers, strangers_fault, texts, texts_fault,
+    accept_checked, accept_fault, accept_one, accept_roles, came_to, delete, delete_checked,
+    delete_fault, delete_many, is_replaced, listed_trust, milliseconds, name_of, refuses_strangers,
+    requests, set_refuse_strangers, strangers_fault, texts, texts_fault,
 };
 use crate::backend::chat::account::recording::{account, own};
 use crate::backend::chat::session::{Shared, SharedState};
@@ -24,7 +24,7 @@ use crate::backend::chat::thread::{RequestsCommand, serve_requests};
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, ContactName, ListFault, RequestDeleteFault, RequestKey,
-    RequestTrust, StrangersFault, TextsFault,
+    RequestSet, RequestTrust, RequestsDeleted, StrangersFault, TextsFault,
 };
 use crate::port::doubles::block_on;
 use crate::port::doubles::chat::request;
@@ -183,7 +183,8 @@ fn every_call_on_the_requests_ends_a_quiet_read_of_the_inbox() {
         counted(RequestsCommand::List).await;
         counted(|reply| RequestsCommand::Accept(ASKED, reply)).await;
         counted(|reply| RequestsCommand::Delete(ASKED, reply)).await;
-        counted(RequestsCommand::DeleteAll).await;
+        let asked = RequestSet::Listed(vec![ASKED]);
+        counted(|reply| RequestsCommand::DeleteMany(asked, reply)).await;
         counted(|reply| RequestsCommand::Texts(ASKED, reply)).await;
         counted(RequestsCommand::RefusesStrangers).await;
         counted(|reply| RequestsCommand::SetRefuseStrangers(true, reply)).await;
@@ -205,7 +206,7 @@ fn with_no_account_open_every_call_is_closed() {
         Err(RequestDeleteFault::Closed)
     );
     assert_eq!(
-        block_on(delete_all(&shared)),
+        block_on(delete_many(&shared, RequestSet::Listed(vec![ASKED]))),
         Err(RequestDeleteFault::Closed)
     );
     assert_eq!(block_on(texts(&shared, ASKED)), Err(TextsFault::Closed));
@@ -314,6 +315,18 @@ fn every_refusal_of_a_deletion_has_its_fault() {
         (HandleError::Busy, RequestDeleteFault::Unclassified),
     ] {
         assert_eq!(delete_fault(&error), fault, "{error}");
+    }
+}
+
+#[test]
+fn what_was_neither_deleted_nor_left_of_the_requests_asked_for_is_gone() {
+    for (deleted, unreadable, gone) in [(3, 0, 0), (1, 1, 1), (0, 0, 3), (0, 2, 1)] {
+        let done = RequestsDeleted {
+            deleted,
+            unreadable,
+            gone,
+        };
+        assert_eq!(came_to(3, deleted, unreadable), done);
     }
 }
 

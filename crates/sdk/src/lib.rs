@@ -131,9 +131,10 @@ pub use handle::{
     ContactNames, ContactRow, ContactTrustState, DeletedMessageRequests, GatePassword,
     GatePasswordError, Handle, HandleError, HandleLimits, LinkConfirmation, LinkedView,
     LinkingCodeText, LinkingCodeTextError, LinkingStatus, LocalContactName, LocalContactNameError,
-    MessageRequestCursor, MessageRequestPage, MessageRequestPageSize, MessageRequestPageSizeError,
-    MessageRequestRow, NewPassword, OfferId, OfferStarted, OutgoingText, OutgoingTextError,
-    ReceiverId, StoredUnsentText, TypedSafetyNumber, UnsentText, UnsentTextList, draws_nothing,
+    MessageRequestCursor, MessageRequestName, MessageRequestPage, MessageRequestPageSize,
+    MessageRequestPageSizeError, MessageRequestRow, NewPassword, OfferId, OfferStarted,
+    OutgoingText, OutgoingTextError, ReceiverId, StoredUnsentText, TypedSafetyNumber, UnsentText,
+    UnsentTextList, draws_nothing,
 };
 pub use identifiers::{
     AccountId, AccountKeys, DeviceAuthPublicKey, DeviceFingerprint, DeviceId, DeviceSet,

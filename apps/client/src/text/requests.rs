@@ -26,6 +26,7 @@ pub mod list {
         FAILED_TITLE = "requests-list-failed-title";
         FAILED_TEXT = "requests-list-failed-text";
         NOT_READABLE(Counted) = "requests-not-readable";
+        DELETE_UNREADABLE = "requests-delete-unreadable";
         EMPTY_TITLE = "requests-empty-title";
         EMPTY_TEXT = "requests-empty-text";
         EMPTY_REFUSING = "requests-empty-refusing";
@@ -107,7 +108,7 @@ pub mod accept {
     }
 }
 
-/// The texts of deleting one request, or all of them.
+/// The texts of deleting one request, or many.
 pub mod delete {
     use crate::text::key::group;
 
@@ -116,8 +117,10 @@ pub mod delete {
         BODY = "requests-delete-body";
         ALL_TITLE(Counted) = "requests-delete-all-title";
         ALL_BODY(Counted) = "requests-delete-all-body";
+        UNREADABLE_TITLE(Counted) = "requests-delete-unreadable-title";
+        UNREADABLE_BODY(Counted) = "requests-delete-unreadable-body";
         DELETED = "requests-deleted";
-        DELETED_ALL = "requests-deleted-all";
+        DELETED_MANY(Counted) = "requests-deleted-many";
         REST_TITLE(Counted) = "requests-delete-rest-title";
         REST_TEXT(Counted) = "requests-delete-rest-text";
         FAILED_TITLE = "requests-delete-failed-title";

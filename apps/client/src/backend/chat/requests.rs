@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The calls of the chat port on the message requests: the list, the texts of
-//! one, the accept, the deletion of one or of all, and the setting that refuses
+//! one, the accept, the deletion of one or of many, and the setting that refuses
 //! strangers.
 //!
 //! The account library decides who is a stranger, how many requests are kept
@@ -18,14 +18,15 @@
 //! A text of a request is text of a stranger: it goes to the UI and nowhere
 //! else.
 
-use std::collections::HashMap;
+mod names;
+
 use std::rc::Rc;
 
 use pigeon_sdk::error::{DeleteRequestError, SdkError, TrustError};
 use pigeon_sdk::handle::MAX_MESSAGE_REQUEST_PAGE_SIZE;
 use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::{
-    AccountId, ContactTrustState, Handle, HandleError, MessageRequestCursor,
+    AccountId, ContactTrustState, Handle, HandleError, MessageRequestCursor, MessageRequestName,
     MessageRequestPageSize, MessageRequestRow, MessageRequestText, NetworkId, NodeRoles,
     ReceiverId,
 };
@@ -43,48 +44,79 @@ use super::talk::{one_send, target_for};
 use super::thread::Answer;
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, ChatEvent, ContactName, ListFault, RequestDeleteFault,
-    RequestKey, RequestLine, RequestList, RequestText, RequestTexts, RequestTrust, SendFault,
-    StrangersFault, TextsFault, signed_name,
+    RequestKey, RequestLine, RequestList, RequestSet, RequestText, RequestTexts, RequestTrust,
+    RequestsDeleted, SendFault, StrangersFault, TextsFault, signed_name,
 };
+pub(super) use names::RequestNames;
+use names::Unlisted;
 
-/// A request read from the library: its account and the row the client shows.
-type Read = (AccountId, RequestLine);
+/// A request read from the library.
+struct Read {
+    /// Its account.
+    account: AccountId,
+    /// What the library calls it.
+    name: MessageRequestName,
+    /// The row the client shows.
+    line: RequestLine,
+}
 
 /// The port call `requests`: every page of the list.
 pub(super) async fn requests(shared: &SharedState) -> Result<RequestList, ListFault> {
     let handle = stored(shared).ok_or(ListFault::Closed)?;
     let reserved = reserved(shared).ok_or(ListFault::Closed)?;
     let read = held(&handle, &reserved).await?;
-    let accounts: HashMap<AccountKey, AccountId> = read
-        .rows
-        .iter()
-        .map(|(account, line)| (line.account, *account))
-        .collect();
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        session.requests = accounts;
-    }
-    let named = read.rows.iter();
     alike::requests_are(
         shared,
-        named.map(|(account, line)| (*account, line.name.clone())),
+        read.rows
+            .iter()
+            .map(|one| (one.account, one.line.name.clone())),
     );
-    Ok(RequestList {
-        rows: read.rows.into_iter().map(|(_, line)| line).collect(),
-        unreadable: read.unreadable + read.left_out,
-    })
+    let accounts = read
+        .rows
+        .iter()
+        .map(|one| (one.line.account, one.account))
+        .collect();
+    let (names, rows): (Vec<_>, Vec<_>) = read
+        .rows
+        .into_iter()
+        .map(|one| ((one.line.key(), one.name), one.line))
+        .unzip();
+    let mut list = RequestList {
+        rows,
+        unreadable: read.unreadable,
+        deletable: Vec::new(),
+    };
+    if let Some(session) = shared.borrow_mut().session.as_mut() {
+        session.requests = accounts;
+        list.deletable = session.request_names.keep(names, read.deletable);
+    }
+    Ok(list)
 }
 
 /// Every request the store holds.
-async fn held(
-    handle: &Handle,
-    reserved: &Reserved,
-) -> Result<Pages<MessageRequestCursor, Read>, ListFault> {
+struct AllHeld {
+    /// Those with a row.
+    rows: Vec<Read>,
+    /// How many have none.
+    unreadable: usize,
+    /// What the library calls those of them that a deletion can be asked for.
+    deletable: Vec<MessageRequestName>,
+}
+
+/// Every request the store holds, from the first page to the last.
+async fn held(handle: &Handle, reserved: &Reserved) -> Result<AllHeld, ListFault> {
     let size = MessageRequestPageSize::new(MAX_MESSAGE_REQUEST_PAGE_SIZE)
         .map_err(|_| ListFault::Unclassified)?;
-    walk_from_start(usize::MAX, async |cursor| {
-        page_of(handle, reserved, cursor, size).await
+    let mut unlisted = Unlisted::default();
+    let read = walk_from_start(usize::MAX, async |cursor| {
+        page_of(handle, reserved, cursor, size, &mut unlisted).await
     })
-    .await
+    .await?;
+    Ok(AllHeld {
+        rows: read.rows,
+        unreadable: read.unreadable + read.left_out,
+        deletable: unlisted.into_names(),
+    })
 }
 
 /// Whether the store holds a newer request of the account of `asked`.
@@ -94,7 +126,7 @@ async fn replaced(
     asked: RequestKey,
 ) -> Result<bool, ListFault> {
     let read = held(handle, reserved).await?;
-    Ok(is_replaced(read.rows.iter().map(|(_, line)| line), asked))
+    Ok(is_replaced(read.rows.iter().map(|one| &one.line), asked))
 }
 
 /// Whether one of `lines` is another request of the account of `asked`. With no
@@ -103,18 +135,25 @@ fn is_replaced<'a>(mut lines: impl Iterator<Item = &'a RequestLine>, asked: Requ
     lines.any(|line| line.account == asked.account && line.key() != asked)
 }
 
-/// The page of the library at `cursor`, as rows of the client.
+/// The page of the library at `cursor`, as rows of the client. `unlisted` gets
+/// the names of the requests that have none.
 async fn page_of(
     handle: &Handle,
     reserved: &Reserved,
     cursor: Option<MessageRequestCursor>,
     size: MessageRequestPageSize,
+    unlisted: &mut Unlisted<MessageRequestName>,
 ) -> Result<Pages<MessageRequestCursor, Read>, ListFault> {
     let page = handle
         .message_requests(cursor, size)
         .await
         .map_err(|error| list_fault(&error))?;
     let (unreadable, left_out) = (page.unreadable(), page.left_out());
+    unlisted.add(
+        cursor.is_none(),
+        page.left_out_names(),
+        page.unreadable_names(),
+    );
     let next = page.next_cursor();
     Ok(Pages {
         rows: page
@@ -138,7 +177,11 @@ fn read_of(row: &MessageRequestRow, reserved: &Reserved) -> Read {
         first_seen_ms: milliseconds(row.first_seen()),
         trust: listed_trust(row.trust()),
     };
-    (account, line)
+    Read {
+        account,
+        name: row.request_name(),
+        line,
+    }
 }
 
 /// The name of a request, or `None` for one that is not shown ([`signed_name`]).
@@ -437,26 +480,43 @@ async fn delete_checked(
     delete().await
 }
 
-/// The port call `delete_all_requests`: how many the library left because it
-/// cannot read them.
-pub(super) async fn delete_all(shared: &SharedState) -> Result<usize, RequestDeleteFault> {
-    let (handle, lock, gate) = {
-        let state = shared.borrow();
-        let session = state.session.as_ref().ok_or(RequestDeleteFault::Closed)?;
+/// The port call `delete_requests`: hands the names behind `asked` to the
+/// library, which compares when each request was first seen inside its own
+/// transaction. No list is read before it.
+pub(super) async fn delete_many(
+    shared: &SharedState,
+    asked: RequestSet,
+) -> Result<RequestsDeleted, RequestDeleteFault> {
+    let (handle, named, lock, gate) = {
+        let mut state = shared.borrow_mut();
+        let session = state.session.as_mut().ok_or(RequestDeleteFault::Closed)?;
         (
             session.handle.clone(),
+            session.request_names.take(&asked),
             Rc::clone(&session.send_lock),
             Rc::clone(&session.loop_gate),
         )
     };
-    let step = async { handle.delete_all_message_requests().await };
-    let done = one_send(&lock, &gate, step)
-        .await
-        .map_err(|error| delete_fault(&error))?;
-    if let Some(session) = shared.borrow_mut().session.as_mut() {
-        session.requests.clear();
+    let step = async { handle.delete_message_requests(&named.1).await };
+    match one_send(&lock, &gate, step).await {
+        Ok(done) => Ok(came_to(asked.count(), done.deleted(), done.unreadable())),
+        Err(error) => {
+            if let Some(session) = shared.borrow_mut().session.as_mut() {
+                session.request_names.put_back(named);
+            }
+            Err(delete_fault(&error))
+        }
     }
-    Ok(done.unreadable())
+}
+
+/// What the deletion of `asked` requests came to. What was neither deleted nor
+/// left is gone: the library did not find it, or it left the list before.
+const fn came_to(asked: usize, deleted: usize, unreadable: usize) -> RequestsDeleted {
+    RequestsDeleted {
+        deleted,
+        unreadable,
+        gone: asked.saturating_sub(deleted + unreadable),
+    }
 }
 
 /// Why the texts of a request were not read.
@@ -518,7 +578,7 @@ const fn folded(fault: SendFault) -> AcceptFault {
     }
 }
 
-/// Why a request, or all of them, was not deleted.
+/// Why a request, or the requests of a set, was not deleted.
 const fn delete_fault(error: &HandleError) -> RequestDeleteFault {
     match error {
         HandleError::Closed | HandleError::ActorPanicked => RequestDeleteFault::Closed,

@@ -230,7 +230,9 @@ where
             Command::DeleteMessageRequest { account, reply } => {
                 self.delete_message_request(account, reply);
             }
-            Command::DeleteAllMessageRequests { reply } => self.delete_all_message_requests(reply),
+            Command::DeleteMessageRequests { requests, reply } => {
+                self.delete_message_requests(requests, reply);
+            }
             Command::RefusesStrangers { reply } => self.refuses_strangers(reply),
             Command::SetRefuseStrangers { refuse, reply } => {
                 self.set_refuse_strangers(refuse, reply);

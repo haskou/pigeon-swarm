@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The confirmations of the message requests: accept one, delete one, delete
-//! all.
+//! many.
 //!
 //! - Nothing is accepted and nothing is deleted before the second button.
 //!   "Cancel" comes first and has the focus; Escape, the backdrop and the cross
@@ -8,7 +8,8 @@
 //!   locked from the dialog then.
 //! - The name the sender chose is in no title, button or sentence. A question
 //!   about one request shows it in a box of its own, with the account number and
-//!   how far it was compared; "Delete all" names nobody.
+//!   how far it was compared; one about many names nobody. Its title says how
+//!   many, and the dialog is described by its body.
 //! - A refusal stays on the confirmation with its reason. The button is off
 //!   when trying again cannot help.
 
@@ -30,16 +31,18 @@ use crate::model::shell::requests::may_accept;
 use crate::model::shell::strings::add::PERSON_NODE;
 use crate::model::shell::strings::requests::{accept_body, accept_fault, counted, delete_fault};
 use crate::model::shell::{NoteSays, RequestAsk};
-use crate::port::chat::RequestLine;
+use crate::port::chat::{RequestLine, RequestSet};
 use crate::text::Message;
-use crate::text::requests::{accept, delete, list, request};
+use crate::text::requests::{accept, delete, request};
 use crate::text::shell::nodes;
 
-/// The dialog in its state `ask`. `count` is how many requests the list holds
-/// now: the title of "Delete all" says it. `says` is the note on the name of the
-/// request.
+/// The id of the body of a question about many requests: a dialog about nobody
+/// is described by it.
+const BODY_ID: &str = "dialog-requests-body";
+
+/// The dialog in its state `ask`. `says` is the note on the name of the request.
 #[component]
-pub fn RequestModal(ask: RequestAsk, count: usize, says: NoteSays) -> Element {
+pub fn RequestModal(ask: RequestAsk, says: NoteSays) -> Element {
     match ask {
         RequestAsk::Accept { line, fault } => {
             let press = Press::offered(may_accept(line.trust, fault));
@@ -53,12 +56,12 @@ pub fn RequestModal(ask: RequestAsk, count: usize, says: NoteSays) -> Element {
             Press::offered(may_delete(fault)),
         ),
         RequestAsk::Deleting { line, .. } => delete_box(line, says, None, Press::Runs),
-        RequestAsk::DeleteAll { fault } => delete_all_box(
-            count,
+        RequestAsk::DeleteAll { requests, fault } => delete_many_box(
+            &requests,
             fault.map(delete_fault),
             Press::offered(may_delete(fault)),
         ),
-        RequestAsk::DeletingAll { count, .. } => delete_all_box(count, None, Press::Runs),
+        RequestAsk::DeletingAll { requests, .. } => delete_many_box(&requests, None, Press::Runs),
     }
 }
 
@@ -119,14 +122,19 @@ fn delete_box(line: RequestLine, says: NoteSays, notice: Option<Notice>, press: 
     }
 }
 
-/// "Delete all {count} requests?".
-fn delete_all_box(count: usize, notice: Option<Notice>, press: Press) -> Element {
+/// "Delete {count} requests?", of the list or of those that cannot be read.
+fn delete_many_box(requests: &RequestSet, notice: Option<Notice>, press: Press) -> Element {
     let words = texts();
+    let count = counted(requests.count());
+    let (title, body) = match requests {
+        RequestSet::Listed(_) => (delete::ALL_TITLE, delete::ALL_BODY),
+        RequestSet::Unreadable(_) => (delete::UNREADABLE_TITLE, delete::UNREADABLE_BODY),
+    };
     rsx! {
         Ask {
-            title: words.words(delete::ALL_TITLE, &counted(count)),
-            body: words.words(delete::ALL_BODY, &counted(count)),
-            confirm: words.plain(list::DELETE_ALL),
+            title: words.words(title, &count),
+            body: words.words(body, &count),
+            confirm: words.plain(request::DELETE),
             kind: ButtonKind::Danger,
             notice,
             press,
@@ -155,6 +163,11 @@ fn Ask(
     let desk = use_context::<Desk>();
     let cancel = ShellControl::RequestCancel.form().unwrap_or_default();
     let one = who.is_some();
+    let about = match (one, nodes.is_some()) {
+        (true, true) => WHO_AND_NODES,
+        (true, false) => WHO_ID,
+        (false, _) => BODY_ID,
+    };
     let now = if press == Press::Runs {
         work
     } else {
@@ -167,7 +180,7 @@ fn Ask(
             dismiss: cancel,
             on_escape: move |()| desk.press(ShellControl::RequestCancel),
             step: press as u8,
-            about: who.as_ref().map(|_| if nodes.is_some() { WHO_AND_NODES } else { WHO_ID }),
+            about,
             actions: rsx! {
                 LockWhile { waiting: press == Press::Runs }
                 ActionButton {
@@ -183,7 +196,7 @@ fn Ask(
                     busy: press != Press::Offered,
                 }
             },
-            p { "{body}" }
+            p { id: (!one).then_some(BODY_ID), "{body}" }
             if let Some(line) = who {
                 SenderWho { line }
                 NameNoteBox { says }

@@ -47,15 +47,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use pigeon_client::backend::Backends;
 use pigeon_client::backend::sdk_first_run::{PROFILE_DATABASE_FILE, stored_node};
+use pigeon_client::model::shell::{Outcome, PortAnswer, Shell, ShellEffect, ShellEvent, UserEvent};
 use pigeon_client::port::account_at::OwnNodeSays;
 use pigeon_client::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, Added, AddedBy, AliasFault, ChatEvent,
     ChatPage, ContactFacts, ContactsPort, DeleteFault, Delivery, Direction, FindFault, Findable,
     Found, HasWritten, HistoryPort, LinkState, ListFault, LocalNameText, MessageText, NodeAnswer,
-    NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestTrust,
-    RequestsPort, RowKey, SearchText, SendFault, SendOutcome, SessionPort, StartFault, StartReport,
-    StoreFault, StoredPort, StoredRequests, StrangersFault, TalkPort, TextsFault, Told, Trust,
-    TypedNumber,
+    NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestSet, RequestTrust,
+    RequestsDeleted, RequestsPort, RowKey, SearchText, SendFault, SendOutcome, SessionPort,
+    StartFault, StartReport, StoreFault, StoredPort, StoredRequests, StrangersFault, TalkPort,
+    TextsFault, Told, Trust, TypedNumber,
 };
 use pigeon_client::port::devices::{DeviceState, OwnDevices};
 use pigeon_client::port::first_run::{
@@ -2337,7 +2338,15 @@ fn a_deleted_request_is_gone_for_good_and_the_person_can_write_again() {
         block_on(ada.chat.delete_request(bruno_first)),
         Err(RequestDeleteFault::NotARequest)
     );
-    assert_eq!(block_on(ada.chat.delete_all_requests()), Ok(0));
+    let rest = RequestSet::Listed(vec![bruno_first, left[0].key()]);
+    assert_eq!(
+        block_on(ada.chat.delete_requests(rest)),
+        Ok(RequestsDeleted {
+            deleted: 1,
+            unreadable: 0,
+            gone: 1,
+        })
+    );
     assert_eq!(wait_for_requests(&ada, 0, REQUEST_WAIT), []);
 
     // A call on the requests ends the quiet read of the inbox: a few in a row do not each wait
@@ -2379,6 +2388,92 @@ fn a_deleted_request_is_gone_for_good_and_the_person_can_write_again() {
     assert_eq!(listed(&ada), []);
     // The control: asked about the new one, it is deleted.
     assert_eq!(block_on(ada.chat.delete_request(again[0].key())), Ok(()));
+}
+
+/// What `shell` asks for after `event`, which it takes.
+#[track_caller]
+fn moved(shell: &mut Shell, event: ShellEvent) -> ShellEffect {
+    match shell.apply(event) {
+        Outcome::Moved(effect) => effect,
+        Outcome::Refused(refusal) => panic!("refused: {refusal:?}"),
+    }
+}
+
+/// Gives `shell` the requests of `backends`, which `effect` asks for.
+#[track_caller]
+fn read_requests(shell: &mut Shell, effect: &ShellEffect, backends: &Backends) {
+    let ShellEffect::LoadRequests { op } = *effect else {
+        panic!("the requests are not read: {effect:?}");
+    };
+    let answer = block_on(backends.chat.requests());
+    let answer = PortAnswer::RequestsLoaded { op, answer };
+    moved(shell, ShellEvent::Port(answer));
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn delete_all_leaves_a_request_that_came_while_its_question_was_open() {
+    // A node of its own: the shared one has no room for four accounts more.
+    let (_node, node) = NodeProcess::busy_identities_and_mailboxes();
+    let (_dir_a, ada, ada_name) = opened(&node, "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&node, "Bruno Diaz");
+    let (_dir_c, cy, _) = opened(&node, "Cy Young");
+    let (_dir_d, dee, _) = opened(&node, "Dee Moss");
+    write_by_name(&bruno, &ada_name, "first of bruno");
+    write_by_name(&cy, &ada_name, "first of cy");
+    let both = wait_for_requests(&ada, 2, REQUEST_WAIT);
+
+    // The question is open over the two of them.
+    let mut shell = Shell::new();
+    let report = locked_and_opened_again(&ada, &node);
+    let started = ShellEvent::Port(PortAnswer::Started(Ok(report)));
+    let effect = moved(&mut shell, started);
+    read_requests(&mut shell, &effect, &ada);
+    for press in [
+        UserEvent::RequestsPressed,
+        UserEvent::RequestDeleteAllPressed,
+    ] {
+        moved(&mut shell, ShellEvent::User(press));
+    }
+
+    // A third one arrives, and the list under the question shows it.
+    write_by_name(&dee, &ada_name, "first of dee");
+    let three = wait_for_requests(&ada, 3, REQUEST_WAIT);
+    let changed = ChatEvent::RequestsChanged { from: None };
+    let effect = moved(&mut shell, ShellEvent::Runtime(changed));
+    read_requests(&mut shell, &effect, &ada);
+    assert_eq!(shell.requests.rows(), three);
+    let third: Vec<_> = three
+        .into_iter()
+        .filter(|row| !both.contains(row))
+        .collect();
+    assert_eq!(third.len(), 1);
+
+    // The person confirms: the two of the question go.
+    let effect = moved(&mut shell, ShellEvent::User(UserEvent::RequestConfirmed));
+    let ShellEffect::DeleteRequests { op, requests } = effect else {
+        panic!("nothing is deleted: {effect:?}");
+    };
+    let answer = block_on(ada.chat.delete_requests(requests));
+    assert_eq!(
+        answer,
+        Ok(RequestsDeleted {
+            deleted: 2,
+            unreadable: 0,
+            gone: 0,
+        })
+    );
+    let answer = PortAnswer::RequestsDeleted { op, answer };
+    let effect = moved(&mut shell, ShellEvent::Port(answer));
+    assert_eq!(shell.requests.rows(), third);
+    read_requests(&mut shell, &effect, &ada);
+    assert_eq!(shell.requests.rows(), third);
+    assert_eq!(texts_of(&ada, third[0].key()), ["first of dee"]);
+
+    // The same after the account was closed and opened again.
+    locked_and_opened_again(&ada, &node);
+    assert_eq!(wait_for_requests(&ada, 1, REQUEST_WAIT), third);
+    assert_eq!(texts_of(&ada, third[0].key()), ["first of dee"]);
 }
 
 #[test]

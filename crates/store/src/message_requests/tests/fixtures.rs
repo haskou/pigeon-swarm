@@ -3,6 +3,8 @@
 //! signed identity documents (the store derives the account of a contact from its document), the
 //! records of every family that an account has, and the rows that name them.
 
+use std::collections::BTreeSet;
+
 use pigeon_core::base_key_list::{AccountBaseKeyCap, REQUEST_BASE_KEY_CAP, base_key_room};
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::history::settings::HistorySettings;
@@ -27,7 +29,7 @@ use pigeon_store_charter::StoreCharter;
 use crate::contacts::{ContactRecord, SignedRecord};
 use crate::database::{Database, RawRecords};
 use crate::kept_nodes::{self, KeptNodes};
-use crate::message_requests::{self, ArrivedText, RequestHead, keep_text_in};
+use crate::message_requests::{self, ArrivedText, RequestHead, RequestName, keep_text_in, names};
 use crate::outbox::{NewUnsentText, QueuedCopy, Route, SealedBlob, enqueue_in, store_unsent_in};
 use crate::seen_base_keys::{self, BaseKeyEntry, KeyList, insert_listed_in, read_list_in};
 use crate::seen_messages::{self, Insert, OwedAck, Seen};
@@ -382,6 +384,25 @@ pub(super) fn seen_entry(database: &Database, stranger: &Stranger, number: u8) -
             seen_messages::lookup_in(transaction, &stranger.account, &message_id(number))
         })
         .unwrap()
+}
+
+/// The name of the request of `stranger`, by the head that is stored now.
+pub(super) fn request_name(database: &Database, stranger: &Stranger) -> RequestName {
+    let head = database.get(&names::head(&stranger.bytes())).unwrap();
+    RequestName::of_stored(stranger.bytes(), &head.expect("the account has a head"))
+}
+
+/// The names of all the requests that are stored now, a damaged one included.
+pub(crate) fn every_request_name(database: &Database) -> BTreeSet<RequestName> {
+    database
+        .names_with_prefix(names::HEAD_PREFIX)
+        .unwrap()
+        .into_iter()
+        .filter_map(|name| {
+            let head = database.get(&name).unwrap().unwrap();
+            Some(RequestName::of_stored(names::parse_head(&name)?, &head))
+        })
+        .collect()
 }
 
 /// Every row of the database whose name holds `digits`, with its value, whatever its family.

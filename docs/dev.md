@@ -2471,11 +2471,14 @@ Mac, because the `./dev` image carries no Apple SDK ("What is in the image"). Wh
 [the macOS part of the desktop client rules](security/desktop-client.md#1-scope-and-status).
 
 **Not opened from the Finder yet.** On a Mac (Apple silicon, macOS 27.3) the commands below made and signed the app, the last time on
-2026-12-24, and its program refused a wrong argument when it was started from a terminal. The build was then a block of its own: the one
-block under "Bundle and signature" has run only on Linux, with stand-ins for the build and for the tools of macOS. On 2026-12-23 and again on 2026-12-24
-the app was also started twice on an empty profile, with no account: the window came each time, the app quit when asked, and macOS
-wrote no crash report. What the page in the window showed was not checked. Not tried: a start from the Finder, an account in the window
-of this app, and any other version of macOS. For all of these, "Start" says how the app is built to behave, not what was seen.
+2026-12-25. The program of an earlier build refused a wrong argument when it was started from a terminal. On 2026-12-25 the one block
+under "Bundle and signature" ran whole on a Mac and ended with exit 0. Its last line, the `echo`, was added after that and has run only
+on Linux, with stand-ins for the build and for the tools of macOS. On the Mac the block ran as a zsh script, with a scratch folder as
+the home, and used dependencies of an earlier build: it has not run from zero, and nobody has pasted it by hand. On each of the days
+2026-12-23, 2026-12-24 and 2026-12-25 the app was also started twice on an empty profile, with no account: the window came each time,
+the app quit when asked, and macOS wrote no crash report. What the page in the window showed was not checked. Not tried: a start from
+the Finder, an account in the window of this app, and any other version of macOS. For all of these, "Start" says how the app is built
+to behave, not what was seen.
 
 **Build it on the Mac that uses it, and never pass it on.** The signature names no author, so whoever receives a
 copy cannot tell who built it, and the program holds paths of the build account. A bundle that was made on the same Mac has no quarantine mark, so macOS is expected to open it. macOS puts that mark on a copy that arrives by download and is expected to stop it; that is the right
@@ -2510,7 +2513,7 @@ A plain `cargo build --release -p pigeon-client` is a compile error by design ("
 Close the app first. Run the block from the root of the checkout, with `cargo` and `protoc` on the `PATH` and `PROTOC` set. Beside the
 build itself it uses only tools that ship with macOS
 ([ADR 0020 section 4.1](adr/0020-distribution.md#41-macos) says why not `dx bundle`). It replaces the app in the `Applications` folder
-of the home; the signature is the last step, because any later change to a file breaks it.
+of the home; the signature is the last change, because any later change to a file breaks it.
 
 ```sh
 APP="$HOME/Applications/Pigeon Swarm.app"
@@ -2537,6 +2540,7 @@ APP="$HOME/Applications/Pigeon Swarm.app"
   iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$work/AppIcon.iconset"
   rm -r "$work"
   codesign -f -s - -o runtime "$APP"
+  echo "Done, the app is built and signed: $APP"
 )
 ```
 
@@ -2544,6 +2548,13 @@ The build prints `product-artifact-check: ok: <n> artifacts, none with test-supp
 build or its check fails, the block ends there: no bundle is written, and an app of an earlier run stays as it was. The program of an
 earlier build is removed first, so it is never packed in place of the new one.
 After a failure do not go on to the checks below: they would look at the earlier app and could pass.
+
+Only the last line, `Done, the app is built and signed:` and the path of the app, means that the block worked. The block
+prints it only when every step before it went well. These lines before it are normal and are no failure:
+
+- warnings of the compiler during the build; one of them says that a package has code that a future version of Rust will reject;
+- lines of the icon tool, `sips`, after the `product-artifact-check: ok` line;
+- `replacing existing signature`, from `codesign`.
 
 The icon comes from `docs/assets/logo.png` and from no other picture. Apple silicon runs no unsigned code, so the bundle gets
 an ad-hoc signature (`-s -`), with the hardened runtime and no entitlement. The bundle has one program. If a framework or a second program

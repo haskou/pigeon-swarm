@@ -21,7 +21,9 @@ use super::{
     },
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     local_contact_name::LocalContactName,
-    message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
+    message_requests::{
+        DeletedMessageRequests, MessageRequestCursor, MessageRequestName, MessageRequestPage,
+    },
     new_password::NewPassword,
     outbox::{ToSendCursor, ToSendPage},
     own_device_notices::{OwnDeviceChange, OwnDeviceChangeId},
@@ -131,7 +133,8 @@ wire_public!(bool);
 // contacts of the user (a page of the contact list, the row of one, or all of them), the names the
 // user gave them, the contacts that have something to send, the contacts with a part of their newest
 // message (a page of the conversation list), the strangers that wrote to the user (a page of the
-// message requests), the texts that no send took yet and the contacts that have one.
+// message requests, or the name of one), the texts that no send took yet and the contacts that have
+// one.
 // None has `Debug` or `Display`, which `wire_secret!` asserts.
 wire_secret!(AccountsWithUnsent);
 wire_secret!(ClaimedAccount);
@@ -145,6 +148,7 @@ wire_secret!(HistoryPage);
 wire_secret!(InboxOutcome);
 wire_secret!(LinkingCodeText);
 wire_secret!(LocalContactName);
+wire_secret!(MessageRequestName);
 wire_secret!(MessageRequestPage);
 wire_secret!(MessageRequestTexts);
 wire_secret!(NewPassword);

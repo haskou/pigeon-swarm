@@ -37,9 +37,9 @@ use crate::port::chat::{
     DeleteUnsentFault, DeviceLine, DeviceLineId, DeviceLinesFault, FindFault, Findable, Found,
     HistoryFault, HistoryPosition, HistorySlice, KnownNames, ListFault, LocalNameText, Me,
     MessageText, NotEnded, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey,
-    RequestList, RequestTexts, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome,
-    ShownFault, StartFault, StartReport, StoreFault, StrangersFault, TextsFault, Told, Trust,
-    TypedNumber,
+    RequestList, RequestSet, RequestTexts, RequestsDeleted, RowKey, SafetyNumber, SearchText,
+    SendFault, SendOutcome, ShownFault, StartFault, StartReport, StoreFault, StrangersFault,
+    TextsFault, Told, Trust, TypedNumber,
 };
 use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{
@@ -424,6 +424,8 @@ pub enum UserEvent {
     RequestTextsRetryPressed,
     /// "Delete all" over the requests: its confirmation.
     RequestDeleteAllPressed,
+    /// "Delete what cannot be read" under the requests: its confirmation.
+    RequestDeleteUnreadablePressed,
     /// "Cancel", the cross, the backdrop or Escape of a dialog of the requests.
     RequestCancelled,
     /// The button that accepts or deletes what the dialog asks about.
@@ -742,12 +744,12 @@ pub enum PortAnswer {
         /// Done, or why nothing was removed.
         answer: Result<(), RequestDeleteFault>,
     },
-    /// The answer of `delete_all_requests` of the operation `op`.
-    AllRequestsDeleted {
+    /// The answer of `delete_requests` of the operation `op`.
+    RequestsDeleted {
         /// The operation that asked.
         op: Op,
-        /// How many stay, or why nothing was removed.
-        answer: Result<usize, RequestDeleteFault>,
+        /// What it came to, or why nothing was removed.
+        answer: Result<RequestsDeleted, RequestDeleteFault>,
     },
     /// The answer of `request_texts` of the operation `op`.
     RequestTextsLoaded {
@@ -1101,11 +1103,13 @@ pub enum ShellEffect {
         /// The request the person was asked about.
         request: RequestKey,
     },
-    /// Delete every request: the port call `delete_all_requests`. The answer
-    /// comes back with `op`.
-    DeleteAllRequests {
+    /// Delete many requests: the port call `delete_requests`. The answer comes
+    /// back with `op`.
+    DeleteRequests {
         /// The operation.
         op: Op,
+        /// The requests the person was asked about.
+        requests: RequestSet,
     },
     /// Read the messages of a request: the port call `request_texts`. The
     /// answer comes back with `op`.
@@ -1506,6 +1510,7 @@ impl Shell {
             UserEvent::RequestDeletePressed => requests::ask_delete(self),
             UserEvent::RequestTextsRetryPressed => requests::texts::retry(self),
             UserEvent::RequestDeleteAllPressed => requests::ask_delete_all(self),
+            UserEvent::RequestDeleteUnreadablePressed => requests::ask_delete_unreadable(self),
             UserEvent::RequestCancelled => requests::cancel(self),
             UserEvent::RequestConfirmed => name_note::pressed(self, requests::confirm(self)),
             UserEvent::AliasPressed => alias::ask(self),
@@ -1632,9 +1637,7 @@ impl Shell {
             PortAnswer::RequestDeleted { op, with, answer } => {
                 requests::deleted(self, op, with, answer)
             }
-            PortAnswer::AllRequestsDeleted { op, answer } => {
-                requests::all_deleted(self, op, answer)
-            }
+            PortAnswer::RequestsDeleted { op, answer } => requests::many_deleted(self, op, answer),
             PortAnswer::RequestTextsLoaded { op, answer } => {
                 requests::texts::loaded(self, op, answer)
             }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A close while the delete of all message requests runs (ADR 0028 section 2.9, "Caller cancels"):
-//! the delete asks for it before each request and is taken back whole.
+//! A close while the delete of many message requests runs (ADR 0028 section 2.9, "Caller cancels"):
+//! the delete asks for it before each stored head and is taken back whole.
 
 use std::{
     sync::{Arc, Condvar, Mutex},
@@ -15,7 +15,7 @@ use super::super::{
     fixture::{runtime, until, within},
     net::{Net, Script},
 };
-use super::{FIRST_SEEN, accounts, requested, size};
+use super::{FIRST_SEEN, accounts, listed_names, requested, size};
 use crate::{
     MessageRequestText,
     handle::{Handle, HandleError, HandleLimits},
@@ -96,7 +96,7 @@ async fn texts_of(handle: &Handle, accounts: &[AccountId]) -> Vec<Vec<Vec<u8>>> 
 }
 
 #[tokio::test]
-async fn a_close_takes_a_running_delete_of_all_back_whole_and_the_next_open_can_delete_them() {
+async fn a_close_takes_a_running_delete_of_many_back_whole_and_the_next_open_can_delete_them() {
     within(async {
         let mut requests = Vec::new();
         let home = home_with(|profile| {
@@ -127,10 +127,11 @@ async fn a_close_takes_a_running_delete_of_all_back_whole_and_the_next_open_can_
         )
         .await
         .unwrap();
+        let named = listed_names(&handle).await;
         // The delete reads the time once, before its transaction.
         clock.set(Reads::HoldNext);
 
-        let delete = handle.delete_all_message_requests();
+        let delete = handle.delete_message_requests(&named);
         until(|| clock.holds()).await;
         let close = handle.close();
         clock.set(Reads::Pass);
@@ -144,7 +145,7 @@ async fn a_close_takes_a_running_delete_of_all_back_whole_and_the_next_open_can_
             texts_of(&reopened, &requests).await,
             [[b"one".to_vec()], [b"two".to_vec()], [b"three".to_vec()]]
         );
-        let deleted = reopened.delete_all_message_requests().await.unwrap();
+        let deleted = reopened.delete_message_requests(&named).await.unwrap();
         assert_eq!((deleted.deleted(), deleted.unreadable()), (3, 0));
     })
     .await;

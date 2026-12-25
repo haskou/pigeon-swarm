@@ -12,6 +12,7 @@
 //! the account library too: what the client shows is what the library answers.
 
 use std::fmt;
+use std::sync::Arc;
 
 use super::{AccountKey, ContactName, ListFault, MessageText, PortFuture, Trust};
 use crate::port::first_run::AccountNumber;
@@ -46,7 +47,7 @@ impl RequestTrust {
 /// library counts the time in seconds, so two requests of one account in the
 /// same second look the same. An accept or a deletion then still acts on the
 /// account the person was asked about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RequestKey {
     /// The account that wrote.
     pub account: AccountKey,
@@ -101,6 +102,42 @@ impl fmt::Debug for RequestLine {
     }
 }
 
+/// A request that this device cannot read and that a deletion can be asked for.
+/// A list makes a new key for each of them, and one key is equal to its clones
+/// alone: nothing says whether two lists mean the same request. `Debug` prints
+/// nothing of it.
+#[derive(Clone)]
+pub struct UnreadableKey(Arc<()>);
+
+impl UnreadableKey {
+    /// A key that no other request has.
+    #[must_use]
+    pub(crate) fn unique() -> Self {
+        Self(Arc::new(()))
+    }
+
+    /// Whether this is the last clone of the key: nobody can ask for its
+    /// request any more.
+    #[must_use]
+    pub(crate) fn is_last(&self) -> bool {
+        Arc::strong_count(&self.0) == 1
+    }
+}
+
+impl PartialEq for UnreadableKey {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for UnreadableKey {}
+
+impl fmt::Debug for UnreadableKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("UnreadableKey(..)")
+    }
+}
+
 /// Every request the store holds, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RequestList {
@@ -108,6 +145,41 @@ pub struct RequestList {
     pub rows: Vec<RequestLine>,
     /// How many requests the store holds and this device cannot read.
     pub unreadable: usize,
+    /// Those of them that a deletion can be asked for. The others stay in the count.
+    pub deletable: Vec<UnreadableKey>,
+}
+
+/// The requests that one deletion of many is about, taken when the person was
+/// asked. A request that came later is never one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestSet {
+    /// Rows of the list.
+    Listed(Vec<RequestKey>),
+    /// Requests that this device cannot read.
+    Unreadable(Vec<UnreadableKey>),
+}
+
+impl RequestSet {
+    /// How many requests they are.
+    #[must_use]
+    pub const fn count(&self) -> usize {
+        match self {
+            Self::Listed(keys) => keys.len(),
+            Self::Unreadable(keys) => keys.len(),
+        }
+    }
+}
+
+/// What a deletion of many requests came to. Together the counts are the
+/// requests that were asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RequestsDeleted {
+    /// How many were deleted.
+    pub deleted: usize,
+    /// How many are still there because this device cannot read them.
+    pub unreadable: usize,
+    /// How many were not there any more.
+    pub gone: usize,
 }
 
 /// One message that came with a request. Untrusted when shown.
@@ -211,7 +283,8 @@ pub enum AcceptFault {
     Unclassified,
 }
 
-/// Why a request, or all of them, was not deleted. Nothing was removed.
+/// Why a request, or the requests of a set, was not deleted. Nothing was
+/// removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestDeleteFault {
     /// The account library holds no such request.
@@ -258,7 +331,10 @@ pub trait RequestsPort {
     /// touched ([`RequestDeleteFault::NotARequest`]).
     fn delete_request(&self, request: RequestKey) -> PortFuture<Result<(), RequestDeleteFault>>;
 
-    /// Deletes every request the store holds, in one step. The answer is how
-    /// many stay because this device cannot read them.
-    fn delete_all_requests(&self) -> PortFuture<Result<usize, RequestDeleteFault>>;
+    /// Deletes `requests` and no other, in one step. A newer request of an
+    /// account is not touched: the older one counts as gone.
+    fn delete_requests(
+        &self,
+        requests: RequestSet,
+    ) -> PortFuture<Result<RequestsDeleted, RequestDeleteFault>>;
 }

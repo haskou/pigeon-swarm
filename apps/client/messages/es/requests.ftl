@@ -25,6 +25,7 @@ requests-not-readable =
         [one] 1 solicitud no se puede leer en este dispositivo
        *[other] { $count } solicitudes no se pueden leer en este dispositivo
     }
+requests-delete-unreadable = Eliminar lo que no se puede leer
 requests-empty-title = No hay solicitudes de mensaje
 requests-empty-text = Cuando alguien a quien no has añadido te escriba primero, puede aparecer aquí una solicitud. No recibes ningún aviso.
 requests-empty-refusing = Rechazas las solicitudes de personas que no has añadido. Puedes cambiarlo en los ajustes de privacidad.
@@ -93,22 +94,36 @@ requests-accept-failed-records = Los registros de esta cuenta no superaron la co
 requests-accept-failed-keys = La clave de esta cuenta puede haber sido robada o estar rota. Cancela y compara el número.
 requests-accept-failed-other = Inténtalo de nuevo. Si sigue pasando, cierra Pigeon Swarm y vuelve a abrirlo.
 
-## Eliminar una solicitud o todas
+## Eliminar una solicitud o varias
 
 requests-delete-title = ¿Eliminar esta solicitud?
 requests-delete-body = Se borra la solicitud y lo que este dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a escribir y es posible que aparezca una solicitud nueva.
 requests-delete-all-title =
     { $count ->
-        [one] ¿Eliminar la solicitud?
-       *[other] ¿Eliminar las { $count } solicitudes?
+        [one] ¿Eliminar 1 solicitud?
+       *[other] ¿Eliminar { $count } solicitudes?
     }
 requests-delete-all-body =
     { $count ->
-        [one] Se borra la solicitud de la lista y lo que este dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a escribir y es posible que aparezca una solicitud nueva.
-       *[other] Se borran todas las solicitudes de la lista y lo que este dispositivo guardó de ellas. No se lo decimos a nadie. Esas personas pueden volver a escribir y es posible que aparezcan solicitudes nuevas.
+        [one] Se borra la solicitud y lo que este dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a escribir y es posible que aparezca una solicitud nueva. Una solicitud que llegue mientras decides no se elimina.
+       *[other] Se borran las solicitudes y lo que este dispositivo guardó de ellas. No se lo decimos a nadie. Esas personas pueden volver a escribir y es posible que aparezcan solicitudes nuevas. Una solicitud que llegue mientras decides no se elimina.
+    }
+requests-delete-unreadable-title =
+    { $count ->
+        [one] ¿Eliminar 1 solicitud que no se puede leer?
+       *[other] ¿Eliminar { $count } solicitudes que no se pueden leer?
+    }
+requests-delete-unreadable-body =
+    { $count ->
+        [one] Aquí no puedes ver quién la envió. Se borra la solicitud y lo que este dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a escribir y es posible que aparezca una solicitud nueva.
+       *[other] Aquí no puedes ver quién las envió. Se borran las solicitudes y lo que este dispositivo guardó de ellas. No se lo decimos a nadie. Esas personas pueden volver a escribir y es posible que aparezcan solicitudes nuevas.
     }
 requests-deleted = Solicitud eliminada.
-requests-deleted-all = Se han eliminado todas las solicitudes.
+requests-deleted-many =
+    { $count ->
+        [one] Se ha eliminado 1 solicitud.
+       *[other] Se han eliminado { $count } solicitudes.
+    }
 requests-delete-rest-title =
     { $count ->
         [one] Queda 1 sin eliminar

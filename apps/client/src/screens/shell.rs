@@ -655,7 +655,7 @@ pub fn ShellView(
                     alias_modal::AliasModal { alias, rows: held.clone() }
                 }
                 if let Some(ask) = state.request_ask.clone() {
-                    request_modal::RequestModal { ask, count: state.requests.rows().len(), says }
+                    request_modal::RequestModal { ask, says }
                 }
                 if let Some(removal) = state.removal.clone() {
                     delete_modal::DeleteModal { removal, rows: held.clone(), says }

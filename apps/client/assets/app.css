@@ -3710,6 +3710,19 @@ input {
   color: var(--text-2);
 }
 
+.requests-unreadable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+/* In a narrow column the label takes two lines. */
+.requests-unreadable .button {
+  padding-block: 7px;
+}
+
 .requests-list {
   display: flex;
   flex-direction: column;

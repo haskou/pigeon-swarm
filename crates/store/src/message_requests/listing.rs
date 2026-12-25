@@ -8,6 +8,9 @@
 //! other, and no device key of it is checked. A record that does not read back is counted, never
 //! read as "no request": a damaged head or correspondent record has no place in the order and is
 //! counted for the whole list, and a damaged contact keeps its place and is counted on its page.
+//!
+//! Every request that a delete can be asked for has a [`RequestName`], which only this list makes: a
+//! row gives the one of its request, and the page gives the ones of the damaged heads.
 
 use std::cmp::Ordering;
 
@@ -23,6 +26,26 @@ use crate::error::{ContactError, MessageRequestError, StoreError};
 /// 2.10).
 pub const REQUEST_PAGE_ROWS: usize = 16;
 
+/// What the list calls one request, so that a delete removes that one and no other: its account and
+/// the time it was first seen, or that its head did not read back. A request of the account
+/// first seen in another second has another name. No `Debug`: it names a stranger of the user.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RequestName {
+    account: AccountBytes,
+    /// The unix seconds of the head; `None` for a head that does not read back.
+    first_seen: Option<u64>,
+}
+
+impl RequestName {
+    /// The name of the request of `account` whose head is stored as `head`.
+    pub(super) fn of_stored(account: AccountBytes, head: &[u8]) -> Self {
+        Self {
+            account,
+            first_seen: RequestHead::decode(head).ok().map(|head| head.first_seen()),
+        }
+    }
+}
+
 /// One open request of a page: its head and who its contact is. No `Debug`: it names a stranger
 /// of the user.
 pub struct RequestRow {
@@ -31,6 +54,15 @@ pub struct RequestRow {
 }
 
 impl RequestRow {
+    /// The name of the request.
+    #[must_use]
+    pub fn name(&self) -> RequestName {
+        RequestName {
+            account: *self.contact.account_id().as_bytes(),
+            first_seen: Some(self.head.first_seen()),
+        }
+    }
+
     /// The head of the request.
     #[must_use]
     pub const fn head(&self) -> &RequestHead {
@@ -51,6 +83,7 @@ pub struct RequestPage {
     rows: Vec<RequestRow>,
     left_out: usize,
     unreadable: usize,
+    damaged_heads: Vec<RequestName>,
 }
 
 impl RequestPage {
@@ -75,6 +108,14 @@ impl RequestPage {
         self.unreadable
     }
 
+    /// The requests of the whole list whose head does not read back, of the accounts that have no
+    /// correspondent record: the ones among [`RequestPage::unreadable`] that a delete can be asked
+    /// for. Their contacts are not read, so the delete finds out whether each can be removed.
+    #[must_use]
+    pub fn damaged_heads(&self) -> &[RequestName] {
+        &self.damaged_heads
+    }
+
     /// The accounts of every open request, in the order of the list, moved out: what tells a
     /// caller that two reads saw one order.
     #[must_use]
@@ -83,19 +124,22 @@ impl RequestPage {
     }
 }
 
-/// The heads of the open requests and how many heads did not read back: what both the list of
-/// requests and the order of the conversations start from. No contact is read.
+/// The heads of the open requests, how many heads did not read back and which of those are
+/// requests: what both the list of requests and the order of the conversations start from. No
+/// contact is read.
 struct OpenHeads {
     heads: Vec<(AccountBytes, RequestHead)>,
     unreadable: usize,
+    damaged: Vec<RequestName>,
 }
 
 /// Reads every head name inside `transaction`: an account with a correspondent record is left out
 /// (it is accepted), and a name, a head or a correspondent record that does not read back is
-/// counted.
+/// counted. A damaged head is a request only when its account has no correspondent record at all.
 fn open_heads_in(transaction: &Transaction<'_>) -> Result<OpenHeads, StoreError> {
     let mut heads = Vec::new();
     let mut unreadable = 0;
+    let mut damaged = Vec::new();
     for name in transaction.names_with_prefix(names::HEAD_PREFIX)? {
         let Some(account) = names::parse_head(&name) else {
             unreadable += 1;
@@ -104,18 +148,29 @@ fn open_heads_in(transaction: &Transaction<'_>) -> Result<OpenHeads, StoreError>
         let Some(stored) = transaction.get(&name)? else {
             continue;
         };
-        let Ok(head) = RequestHead::decode(&stored) else {
-            unreadable += 1;
-            continue;
-        };
-        match correspondents::contains_bytes_in(transaction, &account) {
-            Ok(false) => heads.push((account, head)),
-            Ok(true) => {}
-            Err(StoreError::Contact(ContactError::CorrespondentMalformed)) => unreadable += 1,
+        let accepted = match correspondents::contains_bytes_in(transaction, &account) {
+            Ok(accepted) => Some(accepted),
+            Err(StoreError::Contact(ContactError::CorrespondentMalformed)) => None,
             Err(other) => return Err(other),
+        };
+        match (RequestHead::decode(&stored), accepted) {
+            (Ok(head), Some(false)) => heads.push((account, head)),
+            (Ok(_), Some(true)) => {}
+            (Err(_), Some(false)) => {
+                unreadable += 1;
+                damaged.push(RequestName {
+                    account,
+                    first_seen: None,
+                });
+            }
+            (Ok(_), None) | (Err(_), Some(true) | None) => unreadable += 1,
         }
     }
-    Ok(OpenHeads { heads, unreadable })
+    Ok(OpenHeads {
+        heads,
+        unreadable,
+        damaged,
+    })
 }
 
 /// The accounts of the open requests, as their head names give them, ascending, with no contact
@@ -165,6 +220,7 @@ pub fn page_in(
     let OpenHeads {
         mut heads,
         unreadable,
+        damaged,
     } = open_heads_in(transaction)?;
     heads.sort_unstable_by(by_newest_first);
     let mut rows = Vec::new();
@@ -187,5 +243,6 @@ pub fn page_in(
         rows,
         left_out,
         unreadable,
+        damaged_heads: damaged,
     })
 }

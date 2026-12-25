@@ -11,11 +11,12 @@ use crate::model::shell::{
 };
 use crate::port::chat::{
     AcceptFault, Accepted, ChatEvent, ChatPage, ContactPage, Direction, ListFault, MessageText,
-    NumberFault, RequestDeleteFault, RequestLine, RequestList, RequestTrust, Trust, TypedNumber,
+    NumberFault, RequestDeleteFault, RequestLine, RequestList, RequestSet, RequestTrust,
+    RequestsDeleted, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
     ACCEPT_FAULTS, REQUEST_DELETE_FAULTS, added, chat_row, contact, key, number, request,
-    request_list,
+    request_list, unreadable_list,
 };
 use crate::test_probes::english;
 
@@ -80,6 +81,8 @@ pub(super) fn after(mut shell: Shell, event: UserEvent) -> Shell {
 /// Each question of the requests, open over the page.
 pub(super) fn each_question() -> Vec<(&'static str, Shell)> {
     let chosen = on_marta(RequestTrust::NotCompared);
+    let mut beside = chosen.clone();
+    beside.requests.list = Some(unreadable_list(vec![marta(), nobody()], 2, 2));
     vec![
         (
             "accept a request",
@@ -92,6 +95,10 @@ pub(super) fn each_question() -> Vec<(&'static str, Shell)> {
         (
             "delete all requests",
             after(chosen, UserEvent::RequestDeleteAllPressed),
+        ),
+        (
+            "delete the requests that cannot be read",
+            after(beside, UserEvent::RequestDeleteUnreadablePressed),
         ),
     ]
 }
@@ -117,7 +124,7 @@ pub(super) fn confirmed(shell: &mut Shell) -> Op {
     let effect = moved(shell, user(UserEvent::RequestConfirmed));
     let (ShellEffect::AcceptRequest { op, .. }
     | ShellEffect::DeleteRequest { op, .. }
-    | ShellEffect::DeleteAllRequests { op }) = effect
+    | ShellEffect::DeleteRequests { op, .. }) = effect
     else {
         panic!("no call: {effect:?}")
     };
@@ -144,7 +151,7 @@ fn deleting() -> (Shell, Op) {
     (shell, op)
 }
 
-/// The deletion of every request running, and its operation.
+/// The deletion of both requests of the list running, and its operation.
 fn deleting_all() -> (Shell, Op) {
     let mut shell = after(
         on_page(vec![marta(), nobody()]),
@@ -178,8 +185,34 @@ fn deleted(op: Op, byte: u8, answer: Result<(), RequestDeleteFault>) -> ShellEve
     })
 }
 
-fn all_deleted(op: Op, answer: Result<usize, RequestDeleteFault>) -> ShellEvent {
-    port(PortAnswer::AllRequestsDeleted { op, answer })
+fn many_deleted(op: Op, answer: Result<RequestsDeleted, RequestDeleteFault>) -> ShellEvent {
+    port(PortAnswer::RequestsDeleted { op, answer })
+}
+
+/// What a deletion of many came to: the three counts.
+const fn counts(deleted: usize, unreadable: usize, gone: usize) -> RequestsDeleted {
+    RequestsDeleted {
+        deleted,
+        unreadable,
+        gone,
+    }
+}
+
+/// `shell` after a message made its runtime read the list, which is `list` now.
+fn relisted(mut shell: Shell, list: RequestList) -> Shell {
+    moved(&mut shell, changed());
+    answered(&mut shell, Ok(list));
+    shell
+}
+
+/// Confirms the open question about many and gives what its call is asked for.
+#[track_caller]
+fn confirmed_many(shell: &mut Shell) -> (Op, RequestSet) {
+    let effect = moved(shell, user(UserEvent::RequestConfirmed));
+    let ShellEffect::DeleteRequests { op, requests } = effect else {
+        panic!("no deletion of many: {effect:?}");
+    };
+    (op, requests)
 }
 
 // ---- the list -------------------------------------------------------------
@@ -203,13 +236,7 @@ fn an_entry_says_none_only_when_the_store_holds_no_request() {
     assert_eq!(holding(vec![]).requests.waiting(), Some(0));
     let mut shell = holding(vec![]);
     moved(&mut shell, changed());
-    answered(
-        &mut shell,
-        Ok(RequestList {
-            rows: vec![],
-            unreadable: 2,
-        }),
-    );
+    answered(&mut shell, Ok(unreadable_list(vec![], 2, 1)));
     assert_eq!(shell.requests.waiting(), None);
     assert_eq!(shell.requests.unreadable(), 2);
 }
@@ -318,14 +345,10 @@ fn an_act_of_this_app_during_a_read_drops_its_answer_so_no_row_comes_back() {
     let op = reading(&shell);
     assert_eq!(effect, ShellEffect::LoadRequests { op });
     assert_eq!(shell.requests.rows(), [nobody()]);
-    // The same for a deletion of all that ended after nobody waited for it.
+    // The same for a deletion of many that ended after nobody waited for it.
     let mut shell = on_page(vec![marta(), nobody()]);
     moved(&mut shell, changed());
-    let late = PortAnswer::AllRequestsDeleted {
-        op: super::op(99),
-        answer: Ok(0),
-    };
-    moved(&mut shell, port(late));
+    moved(&mut shell, many_deleted(super::op(99), Ok(counts(2, 0, 0))));
     answered(&mut shell, Ok(request_list(vec![nobody()])));
     assert_eq!(shell.requests.rows(), [marta(), nobody()]);
     answered(&mut shell, Ok(request_list(vec![])));
@@ -432,6 +455,7 @@ fn a_press_on_a_request_away_from_the_page_is_refused() {
         UserEvent::RequestAcceptPressed,
         UserEvent::RequestDeletePressed,
         UserEvent::RequestDeleteAllPressed,
+        UserEvent::RequestDeleteUnreadablePressed,
         UserEvent::RequestConfirmed,
         UserEvent::RequestCancelled,
     ] {
@@ -537,38 +561,44 @@ fn an_open_question_closes_when_a_newer_request_of_the_account_took_its_place() 
 }
 
 #[test]
-fn the_question_about_all_closes_when_no_request_is_left() {
-    let ask = |rows| {
-        let mut shell = after(
-            on_page(vec![marta(), nobody()]),
-            UserEvent::RequestDeleteAllPressed,
-        );
-        moved(&mut shell, changed());
-        answered(&mut shell, Ok(request_list(rows)));
-        shell
+fn a_question_about_many_closes_when_none_of_its_requests_is_left() {
+    let open = |event| after(on_page(vec![marta(), nobody()]), event);
+    let gone = |shell: &Shell| {
+        assert_eq!(shell.request_ask, None);
+        assert_eq!(pane(shell).said, Some(Said::Gone));
     };
-    assert_eq!(ask(vec![]).request_ask, None);
-    assert_eq!(
-        ask(vec![marta()]).request_ask,
-        Some(RequestAsk::DeleteAll { fault: None })
-    );
+    let all = open(UserEvent::RequestDeleteAllPressed);
+    gone(&relisted(all.clone(), request_list(vec![])));
+    // A newer request of the same account is another one.
+    let newer = request(11, Some("Marta"), 2000);
+    gone(&relisted(all.clone(), request_list(vec![newer])));
+    // The control: one of them is left.
+    let left = relisted(all.clone(), request_list(vec![marta()]));
+    assert_eq!(left.request_ask, all.request_ask);
+
+    let mut beside = on_page(vec![marta()]);
+    beside = relisted(beside, unreadable_list(vec![marta()], 2, 1));
+    let asked = after(beside, UserEvent::RequestDeleteUnreadablePressed);
+    gone(&relisted(
+        asked.clone(),
+        unreadable_list(vec![marta()], 1, 0),
+    ));
+    let left = relisted(asked.clone(), unreadable_list(vec![marta()], 2, 1));
+    assert_eq!(left.request_ask, asked.request_ask);
 }
 
 #[test]
-fn delete_all_with_no_row_is_refused() {
+fn a_question_about_many_with_nothing_to_delete_is_refused() {
     let mut shell = on_page(vec![]);
-    assert_eq!(
-        refused(&mut shell, user(UserEvent::RequestDeleteAllPressed)),
-        Refusal::Unexpected
-    );
-    shell.requests.list = Some(RequestList {
-        rows: vec![],
-        unreadable: 3,
-    });
-    assert_eq!(
-        refused(&mut shell, user(UserEvent::RequestDeleteAllPressed)),
-        Refusal::Unexpected
-    );
+    for list in [request_list(vec![]), unreadable_list(vec![], 3, 0)] {
+        shell.requests.list = Some(list);
+        for event in [
+            UserEvent::RequestDeleteAllPressed,
+            UserEvent::RequestDeleteUnreadablePressed,
+        ] {
+            assert_eq!(refused(&mut shell, user(event)), Refusal::Unexpected);
+        }
+    }
 }
 
 // ---- the comparison and the accept ------------------------------------------
@@ -927,8 +957,11 @@ fn a_refused_deletion_stays_in_the_question_with_its_reason() {
         };
         assert_eq!(one.request_ask, Some(ask), "{fault:?}");
         let (mut all, op) = deleting_all();
-        moved(&mut all, all_deleted(op, Err(fault)));
-        let ask = RequestAsk::DeleteAll { fault: Some(fault) };
+        moved(&mut all, many_deleted(op, Err(fault)));
+        let ask = RequestAsk::DeleteAll {
+            requests: RequestSet::Listed(vec![marta().key(), nobody().key()]),
+            fault: Some(fault),
+        };
         assert_eq!(all.request_ask, Some(ask), "{fault:?}");
         for mut shell in [one, all] {
             assert_eq!(shell.requests.rows().len(), 2, "{fault:?}");
@@ -943,50 +976,106 @@ fn a_refused_deletion_stays_in_the_question_with_its_reason() {
 }
 
 #[test]
-fn delete_all_with_a_rest_never_says_all() {
-    let (mut shell, op) = deleting_all();
-    let effect = moved(&mut shell, all_deleted(op, Ok(2)));
+fn delete_all_deletes_the_requests_of_its_question_whatever_the_list_shows_by_then() {
+    let evicted = request(13, Some("Cy"), 800);
+    let rows = vec![marta(), nobody(), evicted.clone()];
+    let of_the_press = RequestSet::Listed(rows.iter().map(RequestLine::key).collect());
+    let shell = after(on_page(rows), UserEvent::RequestDeleteAllPressed);
+    let question = shell.request_ask.clone();
+    // One arrives, one is evicted, and a newer one of Marta takes the place of hers.
+    let newer = request(11, Some("Marta"), 2000);
+    let third = request(14, Some("Dee"), 2100);
+    let later = vec![third.clone(), newer.clone(), nobody()];
+    let mut shell = relisted(shell, request_list(later));
+    assert_eq!(shell.request_ask, question);
+    let (op, requests) = confirmed_many(&mut shell);
+    assert_eq!(requests, of_the_press);
+    assert_eq!(requests.count(), 3);
+    // Before the list is read again: the new ones stay.
+    let effect = moved(&mut shell, many_deleted(op, Ok(counts(1, 0, 2))));
+    let left = [third, newer];
+    assert_eq!(shell.requests.rows(), left);
     let read = reading(&shell);
     assert_eq!(effect, ShellEffect::LoadRequests { op: read });
-    assert_eq!(pane(&shell).said, Some(Said::Rest(2)));
-    assert_eq!(shell.requests.rows(), []);
-    // The control: with no rest, all of them are deleted.
-    let (mut shell, op) = deleting_all();
-    moved(&mut shell, all_deleted(op, Ok(0)));
-    assert_eq!(pane(&shell).said, Some(Said::DeletedAll));
-    answered(&mut shell, Ok(request_list(vec![])));
-    assert_eq!(pane(&shell).said, Some(Said::DeletedAll));
+    answered(&mut shell, Ok(request_list(left.to_vec())));
+    assert_eq!(shell.requests.rows(), left);
+    assert_eq!(pane(&shell).said, Some(Said::DeletedMany(counts(1, 0, 2))));
 }
 
 #[test]
-fn all_deleted_is_never_said_beside_a_request_that_cannot_be_read() {
-    let unreadable = |unreadable| RequestList {
-        rows: vec![],
-        unreadable,
-    };
-    // The deletion counted nothing left, and the list that lands counts one.
-    let (mut shell, op) = deleting_all();
-    moved(&mut shell, all_deleted(op, Ok(0)));
-    answered(&mut shell, Ok(unreadable(1)));
-    assert_eq!(pane(&shell).said, Some(Said::Rest(1)));
-    // The list on the page counted one already.
-    let (mut shell, op) = deleting_all();
-    if let Some(list) = &mut shell.requests.list {
-        list.unreadable = 1;
+fn what_cannot_be_read_is_deleted_by_a_question_of_its_own() {
+    for rows in [vec![], vec![marta(), nobody()]] {
+        for deletable in [1, 2] {
+            let list = unreadable_list(rows.clone(), 3, deletable);
+            let keys = RequestSet::Unreadable(list.deletable.clone());
+            let shell = relisted(on_page(rows.clone()), list);
+            let mut shell = after(shell, UserEvent::RequestDeleteUnreadablePressed);
+            let (op, requests) = confirmed_many(&mut shell);
+            assert_eq!(requests, keys);
+            assert_eq!(requests.count(), deletable);
+            moved(&mut shell, many_deleted(op, Ok(counts(deletable, 0, 0))));
+            // No row of the list went, and nothing that is left can be deleted.
+            assert_eq!(shell.requests.rows(), rows);
+            assert_eq!(shell.requests.deletable(), []);
+            assert_eq!(shell.requests.unreadable(), 3 - deletable);
+        }
     }
-    moved(&mut shell, all_deleted(op, Ok(0)));
-    assert_eq!(pane(&shell).said, Some(Said::Rest(1)));
-    // The control: the list says that nothing is left.
-    answered(&mut shell, Ok(unreadable(0)));
-    assert_eq!(pane(&shell).said, Some(Said::DeletedAll));
 }
 
 #[test]
-fn all_deleted_is_no_longer_said_once_the_list_holds_a_request() {
-    let (mut shell, op) = deleting_all();
-    moved(&mut shell, all_deleted(op, Ok(0)));
-    answered(&mut shell, Ok(request_list(vec![nobody()])));
-    assert_eq!(pane(&shell).said, None);
+fn delete_all_takes_nothing_of_what_cannot_be_read() {
+    let list = unreadable_list(vec![marta(), nobody()], 2, 1);
+    let keys = list.deletable.clone();
+    let shell = relisted(on_page(vec![marta()]), list);
+    let mut shell = after(shell, UserEvent::RequestDeleteAllPressed);
+    let (op, requests) = confirmed_many(&mut shell);
+    assert_eq!(
+        requests,
+        RequestSet::Listed(vec![marta().key(), nobody().key()])
+    );
+    moved(&mut shell, many_deleted(op, Ok(counts(2, 0, 0))));
+    assert_eq!(shell.requests.rows(), []);
+    assert_eq!(shell.requests.deletable(), keys);
+    assert_eq!(shell.requests.unreadable(), 2);
+}
+
+#[test]
+fn a_list_read_while_the_question_is_open_leaves_its_keys_of_what_cannot_be_read() {
+    let list = unreadable_list(vec![marta()], 2, 2);
+    let keys = RequestSet::Unreadable(list.deletable.clone());
+    let shell = relisted(on_page(vec![marta()]), list);
+    let shell = after(shell, UserEvent::RequestDeleteUnreadablePressed);
+    let mut shell = relisted(shell, unreadable_list(vec![marta()], 3, 3));
+    let (op, requests) = confirmed_many(&mut shell);
+    assert_eq!(requests, keys);
+    moved(&mut shell, many_deleted(op, Ok(counts(2, 0, 0))));
+    assert_eq!(shell.requests.unreadable(), 1);
+}
+
+#[test]
+fn a_deletion_of_many_says_what_its_answer_counted_whatever_the_list_holds() {
+    for (done, said) in [
+        (counts(2, 0, 0), Said::DeletedMany(counts(2, 0, 0))),
+        (counts(1, 1, 0), Said::DeletedMany(counts(1, 1, 0))),
+        (counts(1, 0, 1), Said::DeletedMany(counts(1, 0, 1))),
+        (counts(0, 2, 0), Said::DeletedMany(counts(0, 2, 0))),
+        (counts(0, 1, 1), Said::DeletedMany(counts(0, 1, 1))),
+        (counts(0, 0, 2), Said::Gone),
+    ] {
+        for list in [
+            request_list(vec![]),
+            request_list(vec![marta()]),
+            unreadable_list(vec![], 1, 1),
+        ] {
+            let (mut shell, op) = deleting_all();
+            moved(&mut shell, many_deleted(op, Ok(done)));
+            assert_eq!(shell.request_ask, None, "{done:?}");
+            assert_eq!(pane(&shell).said, Some(said), "{done:?}");
+            assert_eq!(shell.requests.unreadable(), done.unreadable, "{done:?}");
+            answered(&mut shell, Ok(list));
+            assert_eq!(pane(&shell).said, Some(said), "{done:?}");
+        }
+    }
 }
 
 // ---- late answers and the lock ------------------------------------------------
@@ -999,7 +1088,7 @@ fn a_late_answer_of_another_request_changes_nothing() {
         accepted(op(99), 11, failed),
         accepted(right, 12, failed),
         deleted(right, 11, Err(RequestDeleteFault::Store)),
-        all_deleted(right, Err(RequestDeleteFault::Store)),
+        many_deleted(right, Err(RequestDeleteFault::Store)),
         port(PortAnswer::RequestsLoaded {
             op: op(99),
             answer: Ok(request_list(vec![])),
@@ -1042,7 +1131,7 @@ fn a_late_success_reads_the_lists_again_and_claims_nothing() {
     for (event, contacts) in [
         (accepted(op(99), 11, Ok(Accepted::default())), true),
         (deleted(op(99), 11, Ok(())), false),
-        (all_deleted(op(99), Ok(0)), false),
+        (many_deleted(op(99), Ok(counts(2, 0, 0))), false),
     ] {
         let mut shell = on_page(vec![marta(), nobody()]);
         let effect = moved(&mut shell, event);
@@ -1063,7 +1152,7 @@ fn lock_drops_the_requests_and_an_answer_after_it_is_refused() {
     for event in [
         accepted(op, 11, Ok(Accepted::default())),
         deleted(op, 11, Ok(())),
-        all_deleted(op, Ok(0)),
+        many_deleted(op, Ok(counts(2, 0, 0))),
         port(PortAnswer::RequestsLoaded {
             op,
             answer: Ok(request_list(vec![marta()])),

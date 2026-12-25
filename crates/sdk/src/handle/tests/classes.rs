@@ -19,9 +19,9 @@ use crate::{
         ContactRow, ContactTrustState, ConversationListCursor, ConversationListPageSize,
         ConversationPage, ConversationRow, DeletedMessageRequests, GatePassword, HandleError,
         HistoryMessage, HistoryPage, LinkingCodeText, LocalContactName, MessagePlace,
-        MessageRequestCursor, MessageRequestPage, MessageRequestPageSize, MessageRequestRow,
-        NewPassword, OutgoingText, OwnDeviceChange, OwnDeviceChangeId, PaperSeedCheck,
-        PreviewLength, StoredUnsentText, ToSendPage, ToSendRow, TypedSafetyNumber,
+        MessageRequestCursor, MessageRequestName, MessageRequestPage, MessageRequestPageSize,
+        MessageRequestRow, NewPassword, OutgoingText, OwnDeviceChange, OwnDeviceChangeId,
+        PaperSeedCheck, PreviewLength, StoredUnsentText, ToSendPage, ToSendRow, TypedSafetyNumber,
         TypedSafetyNumberError, TypedSeed, TypedSeedError, UnsentTextList,
         typed_text::bounded_wiping_copy,
     },
@@ -250,12 +250,17 @@ fn the_names_of_all_contacts_and_the_key_of_a_name_are_not_debug_display_clone_o
 }
 
 #[test]
-fn a_message_request_page_and_row_are_not_debug_display_clone_or_serde() {
+fn a_message_request_page_name_and_row_are_not_debug_display_clone_or_serde() {
     assert!(!implements!(MessageRequestPage: Debug));
     assert!(!implements!(MessageRequestPage: Display));
     assert!(!implements!(MessageRequestPage: Clone));
     assert!(!implements!(MessageRequestPage: Serialize));
     assert!(!implements!(MessageRequestPage: DeserializeOwned));
+    assert!(!implements!(MessageRequestName: Debug));
+    assert!(!implements!(MessageRequestName: Display));
+    assert!(!implements!(MessageRequestName: Clone));
+    assert!(!implements!(MessageRequestName: Serialize));
+    assert!(!implements!(MessageRequestName: DeserializeOwned));
     assert!(!implements!(MessageRequestRow: Debug));
     assert!(!implements!(MessageRequestRow: Display));
     assert!(!implements!(MessageRequestRow: Clone));

@@ -14,7 +14,8 @@ pub mod texts;
 
 pub use ask::RequestAsk;
 pub(super) use ask::{
-    accepted, all_deleted, ask_accept, ask_delete, ask_delete_all, cancel, confirm, deleted,
+    accepted, ask_accept, ask_delete, ask_delete_all, ask_delete_unreadable, cancel, confirm,
+    deleted, many_deleted,
 };
 pub use texts::{First, Texts};
 
@@ -23,7 +24,8 @@ use super::verify::Check;
 use super::{Cuts, Full, Main, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, ListFault, MessageText, NumberFault, RequestKey,
-    RequestLine, RequestList, RequestTrust, SafetyNumber, Trust,
+    RequestLine, RequestList, RequestSet, RequestTrust, RequestsDeleted, SafetyNumber, Trust,
+    UnreadableKey,
 };
 
 /// What overtook a read that runs. The list is read once more in both cases.
@@ -79,6 +81,12 @@ impl Requests {
         self.list.as_ref().map_or(0, |list| list.unreadable)
     }
 
+    /// Those of them that a deletion can be asked for.
+    #[must_use]
+    pub fn deletable(&self) -> &[UnreadableKey] {
+        self.list.as_ref().map_or(&[], |list| &list.deletable)
+    }
+
     /// The first list, as the store gave it.
     pub(super) fn first(answer: Result<RequestList, ListFault>) -> Self {
         let (list, fault) = match answer {
@@ -124,14 +132,30 @@ impl Requests {
             .any(|row| row.trust == RequestTrust::Compared)
     }
 
-    /// What the page says after "Delete all", by what the list holds now: never
-    /// that all of them went while one is left or cannot be read.
-    fn after_delete_all(&self) -> Option<Said> {
-        match self.unreadable() {
-            0 if self.rows().is_empty() => Some(Said::DeletedAll),
-            0 => None,
-            left => Some(Said::Rest(left)),
+    /// Whether one of `requests` can still be on the list. A key of a request
+    /// that cannot be read says nothing about a later list, so then it is
+    /// whether the list has any that can be deleted.
+    fn may_hold(&self, requests: &RequestSet) -> bool {
+        match requests {
+            RequestSet::Listed(keys) => self.rows().iter().any(|row| keys.contains(&row.key())),
+            RequestSet::Unreadable(_) => !self.deletable().is_empty(),
         }
+    }
+
+    /// Drops `requests` after their deletion came to `done`. A row that is none
+    /// of them stays.
+    fn forget_many(&mut self, requests: &RequestSet, done: RequestsDeleted) {
+        let Some(list) = &mut self.list else {
+            return;
+        };
+        match requests {
+            RequestSet::Listed(keys) => list.rows.retain(|row| !keys.contains(&row.key())),
+            RequestSet::Unreadable(keys) => {
+                list.deletable.retain(|key| !keys.contains(key));
+                list.unreadable = list.unreadable.saturating_sub(done.deleted);
+            }
+        }
+        list.unreadable = list.unreadable.max(done.unreadable);
     }
 
     /// The request of `account`.
@@ -150,8 +174,9 @@ impl Requests {
 /// The page of the message requests, in the main pane.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RequestsPane {
-    /// The request the person chose.
-    pub chosen: Option<Chosen>,
+    /// The request the person chose. In a box: most states of the shell have
+    /// none.
+    pub chosen: Option<Box<Chosen>>,
     /// What the last action came to, until the next choice.
     pub said: Option<Said>,
     /// An accept found no room in the history: the page says so, until there is
@@ -278,12 +303,22 @@ pub enum Said {
     Accepted(Accepted),
     /// The request was deleted.
     Deleted,
-    /// Every request was deleted.
-    DeletedAll,
-    /// Every request but these was deleted: this device cannot read them.
-    Rest(usize),
-    /// The request on the page is not in the list any more.
+    /// A deletion of many that found at least one of them.
+    DeletedMany(RequestsDeleted),
+    /// The request on the page, or each one a question was about, is not in the
+    /// list any more.
     Gone,
+}
+
+impl Said {
+    /// What the page says after a deletion of many that came to `done`.
+    const fn of(done: RequestsDeleted) -> Self {
+        if done.deleted == 0 && done.unreadable == 0 {
+            Self::Gone
+        } else {
+            Self::DeletedMany(done)
+        }
+    }
 }
 
 impl Shell {
@@ -297,7 +332,7 @@ impl Shell {
 
     /// The request the page shows.
     pub(super) fn chosen_request(&self) -> Option<&Chosen> {
-        self.requests_pane()?.chosen.as_ref()
+        self.requests_pane()?.chosen.as_deref()
     }
 
     /// Changes the request the page shows, when it shows one.
@@ -349,7 +384,9 @@ impl Shell {
     /// This shell after the list of requests or the dialog over it changed: the
     /// chosen request and the dialog say what the list says now. A chosen
     /// request that left the list goes, unless its dialog is open. A question
-    /// about a request whose place a newer one of the account took closes.
+    /// about a request whose place a newer one of the account took closes, and so
+    /// does one about many of which none is left. One about many never takes
+    /// another request.
     fn settled(mut self) -> Self {
         let requests = &self.requests;
         let replaced = self
@@ -361,10 +398,15 @@ impl Shell {
                     .row(line.account)
                     .is_some_and(|row| !row.same_request(line))
             });
-        if replaced {
+        let none_left = matches!(
+            &self.request_ask,
+            Some(RequestAsk::DeleteAll { requests: asked, .. }) if !requests.may_hold(asked)
+        );
+        if replaced || none_left {
             self.request_ask = None;
-            return self.saying(Said::Gone);
+            self = self.saying(Said::Gone);
         }
+        let requests = &self.requests;
         if let Some(line) = self.request_ask.as_mut().and_then(RequestAsk::line_mut)
             && let Some(row) = requests.row(line.account)
             && row.same_request(line)
@@ -377,18 +419,11 @@ impl Shell {
                 ..row.clone()
             };
         }
-        let none_left = requests.rows().is_empty();
-        if none_left && matches!(self.request_ask, Some(RequestAsk::DeleteAll { .. })) {
-            self.request_ask = None;
-        }
         let Main::Requests(pane) = &mut self.main else {
             return self;
         };
         pane.firsts
             .retain(|first| requests.rows().iter().any(|row| row.key() == first.key));
-        if matches!(pane.said, Some(Said::DeletedAll | Said::Rest(_))) {
-            pane.said = requests.after_delete_all();
-        }
         let Some(chosen) = &mut pane.chosen else {
             return self;
         };
@@ -457,7 +492,7 @@ pub(super) fn choose(shell: &Shell, account: AccountKey) -> Step {
         return Ok((shell.clone(), ShellEffect::None));
     }
     let pane = RequestsPane {
-        chosen: Some(Chosen::of(line.clone())),
+        chosen: Some(Box::new(Chosen::of(line.clone()))),
         ..pane.without_choice(None)
     };
     Ok((

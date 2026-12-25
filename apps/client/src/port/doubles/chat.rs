@@ -34,8 +34,8 @@ use std::time::Duration;
 use crate::port::account_at::AccountAt;
 use crate::port::chat::{
     AcceptFault, Accepted, DeviceLine, DeviceLineId, DeviceLinesFault, NotEnded,
-    RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestText, RequestTexts,
-    RequestTrust, StrangersFault, TextsFault,
+    RequestDeleteFault, RequestKey, RequestLine, RequestList, RequestSet, RequestText,
+    RequestTexts, RequestTrust, RequestsDeleted, StrangersFault, TextsFault, UnreadableKey,
 };
 use crate::port::chat::{
     AccountHex, AccountKey, AddAnswer, AddFault, Added, AddedBy, AliasFault, CardFault, CardFound,
@@ -163,6 +163,23 @@ pub(crate) const fn request_list(rows: Vec<RequestLine>) -> RequestList {
     RequestList {
         rows,
         unreadable: 0,
+        deletable: Vec::new(),
+    }
+}
+
+/// The list with the requests `rows` and `unreadable` more that cannot be read,
+/// of which `deletable` can be deleted.
+pub(crate) fn unreadable_list(
+    rows: Vec<RequestLine>,
+    unreadable: usize,
+    deletable: usize,
+) -> RequestList {
+    RequestList {
+        rows,
+        unreadable,
+        deletable: std::iter::repeat_with(UnreadableKey::unique)
+            .take(deletable)
+            .collect(),
     }
 }
 
@@ -454,8 +471,8 @@ pub(crate) struct ChatScript {
     pub(crate) accept: Result<Accepted, AcceptFault>,
     /// The answer of `delete_request`.
     pub(crate) delete_request: Result<(), RequestDeleteFault>,
-    /// The answer of `delete_all_requests`.
-    pub(crate) delete_requests: Result<usize, RequestDeleteFault>,
+    /// The answer of `delete_requests`.
+    pub(crate) delete_requests: Result<RequestsDeleted, RequestDeleteFault>,
     /// The answer of `request_texts` for each account; an account with none
     /// has a request with no message.
     pub(crate) request_texts: HashMap<AccountKey, Result<RequestTexts, TextsFault>>,
@@ -539,7 +556,7 @@ impl ChatScript {
             requests: Ok(RequestList::default()),
             accept: Ok(Accepted::default()),
             delete_request: Ok(()),
-            delete_requests: Ok(0),
+            delete_requests: Ok(RequestsDeleted::default()),
             request_texts: HashMap::new(),
             refuses_strangers: Ok(false),
             set_refuse_strangers: Ok(()),
@@ -630,8 +647,8 @@ pub(crate) enum ChatCall {
     AcceptRequest(RequestKey),
     /// `delete_request`, with the request.
     DeleteRequest(RequestKey),
-    /// `delete_all_requests`.
-    DeleteAllRequests,
+    /// `delete_requests`, with the requests.
+    DeleteRequests(RequestSet),
     /// `request_texts`, with the request.
     RequestTexts(RequestKey),
     /// `refuses_strangers`.

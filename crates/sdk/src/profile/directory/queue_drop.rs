@@ -5,13 +5,15 @@
 //! called from `directory` and `devices` and must end the copies of the rows it deletes in the
 //! same transaction (ADR 0028 section 2.5.8).
 
+use std::collections::BTreeSet;
+
 use pigeon_core::outbox::{settings::OutboxSettings, state::DropReason};
 use pigeon_crypto::{account::AccountId, clock::Clock, device_auth::DeviceAuthPublicKey};
 use pigeon_store::{
     contact_removal,
     database::Transaction,
     error::StoreError,
-    message_requests::{self, DeleteAllError, DeletedRequests},
+    message_requests::{self, DeleteAllError, DeletedRequests, RequestName},
     outbox, revoked_keys,
 };
 
@@ -58,15 +60,16 @@ impl QueueDrop {
         message_requests::delete_in(transaction, &self.settings, account.as_bytes(), self.now)
     }
 
-    /// Deletes every message request the profile holds that can be deleted, in the caller's
+    /// Deletes the message requests `named` that are still there and no other, in the caller's
     /// transaction, as [`QueueDrop::deleted_request`] deletes one. `stops` is asked before each
-    /// request: a stop is an error, so the caller's transaction rolls back.
+    /// stored head: a stop is an error, so the caller's transaction rolls back.
     pub(in crate::profile) fn deleted_requests(
         &self,
         transaction: &Transaction<'_>,
+        named: &BTreeSet<RequestName>,
         stops: impl FnMut() -> bool,
     ) -> Result<DeletedRequests, DeleteAllError> {
-        message_requests::delete_all_in(transaction, &self.settings, self.now, stops)
+        message_requests::delete_named_in(transaction, &self.settings, named, self.now, stops)
     }
 
     /// Deletes every session, received grant and unfinished copy of each of

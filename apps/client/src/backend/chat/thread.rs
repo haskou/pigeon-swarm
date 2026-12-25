@@ -42,9 +42,10 @@ use crate::port::chat::{
     CardText, ChatEvent, ChatPage, ContactPage, ContactsCursor, DeleteFault, DeleteUnsentFault,
     DeviceLine, DeviceLineId, DeviceLinesFault, FindFault, Found, HistoryFault, HistoryPosition,
     HistorySlice, KnownNames, ListFault, LocalNameText, Me, MessageText, NotEnded, NumberFault,
-    PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestTexts, RowKey,
-    SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault, StartFault, StartReport,
-    StoreFault, StoredRequests, StrangersFault, TextsFault, Told, Trust, TypedNumber,
+    PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestSet, RequestTexts,
+    RequestsDeleted, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome, ShownFault,
+    StartFault, StartReport, StoreFault, StoredRequests, StrangersFault, TextsFault, Told, Trust,
+    TypedNumber,
 };
 use crate::port::deletion::DeletionFault;
 use crate::port::devices::{DevicesFault, OwnDevices};
@@ -210,8 +211,11 @@ pub(super) enum RequestsCommand {
     Accept(RequestKey, Reply<Result<Accepted, AcceptFault>>),
     /// The port call `delete_request`.
     Delete(RequestKey, Reply<Result<(), RequestDeleteFault>>),
-    /// The port call `delete_all_requests`.
-    DeleteAll(Reply<Result<usize, RequestDeleteFault>>),
+    /// The port call `delete_requests`.
+    DeleteMany(
+        RequestSet,
+        Reply<Result<RequestsDeleted, RequestDeleteFault>>,
+    ),
     /// The port call `request_texts`.
     Texts(RequestKey, Reply<Result<RequestTexts, TextsFault>>),
     /// The port call `refuses_strangers`.
@@ -499,8 +503,8 @@ pub(super) fn serve_requests(shared: &SharedState, command: RequestsCommand) {
         RequestsCommand::Delete(request, reply) => spawn(shared, reply, |state| async move {
             requests::delete(&state, request).await
         }),
-        RequestsCommand::DeleteAll(reply) => spawn(shared, reply, |state| async move {
-            requests::delete_all(&state).await
+        RequestsCommand::DeleteMany(asked, reply) => spawn(shared, reply, |state| async move {
+            requests::delete_many(&state, asked).await
         }),
         RequestsCommand::Texts(request, reply) => spawn(shared, reply, |state| async move {
             requests::texts(&state, request).await

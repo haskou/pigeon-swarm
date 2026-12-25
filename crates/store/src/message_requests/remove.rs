@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The removal of message requests: the one body that an eviction and the delete the user asks
-//! for share, and the delete of one request or of all of them (ADR 0021 section 2.7, ADR 0028
-//! section 2.6).
+//! for share, and the delete of one request or of many (ADR 0021 section 2.7, ADR 0028 section 2.6).
 //!
 //! A request is removed by [`remove_checked_in`]: it reads the contact and the history counter of
 //! the account before the first write, so a request without them is refused with nothing removed,
@@ -10,16 +9,19 @@
 //! comes back only where the head says the request removed one, and the seen message ids stay.
 //! The difference is a head or a list of seen base keys that does not read back: an eviction never
 //! takes such a request, and the user can still delete it ([`remove_chosen_in`]).
-//! The delete of all requests runs in the caller's transaction, so the removal of every request
-//! and the skip of the ones that cannot be removed are one commit. Before each request it asks the
-//! caller whether to stop; a stop is an error of its own ([`DeleteAllError::Stopped`]), so the
+//! The delete of many ([`delete_named_in`]) removes the requests that the caller names as the list
+//! named them, and no other. It runs in the caller's transaction, so the removals and the skip of
+//! the ones that cannot be removed are one commit. Before each stored head it asks the caller
+//! whether to stop; a stop is an error of its own ([`DeleteAllError::Stopped`]), so the
 //! transaction rolls back and every request stays.
+
+use std::collections::BTreeSet;
 
 use pigeon_core::message_requests::AccountBytes;
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::account::AccountId;
 
-use super::{RequestHead, names};
+use super::{RequestHead, RequestName, names};
 use crate::contact_removal::{Removal, remove_account_in};
 use crate::database::{RawRecords, Transaction};
 use crate::error::{ContactError, HistoryError, MessageRequestError, SessionError, StoreError};
@@ -30,12 +32,13 @@ const fn refused(error: MessageRequestError) -> StoreError {
     StoreError::MessageRequest(error)
 }
 
-/// What a delete of every request removed and skipped. Public data: it names accounts, so it has
-/// no `Display`, and its accounts are what the caller forgets from memory after the commit.
+/// What became of the requests a delete of many was asked for. Public data: it names accounts, so
+/// it has no `Display`, and its accounts are what the caller forgets from memory after the commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletedRequests {
     removed: Vec<AccountId>,
     unreadable: usize,
+    gone: usize,
 }
 
 impl DeletedRequests {
@@ -45,23 +48,30 @@ impl DeletedRequests {
         &self.removed
     }
 
-    /// How many requests were skipped because a record of theirs does not read back. A request
-    /// that turned out to be accepted is not counted: it is no request.
+    /// How many named requests are there and were left because their contact or their own history
+    /// counter does not read back.
     #[must_use]
     pub const fn unreadable(&self) -> usize {
         self.unreadable
     }
+
+    /// How many named requests are not there any more: evicted, deleted, accepted or replaced by a
+    /// newer request of the account.
+    #[must_use]
+    pub const fn gone(&self) -> usize {
+        self.gone
+    }
 }
 
-/// Why a delete of every request removed none.
+/// Why a delete of many requests removed none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[expect(
     clippy::exhaustive_enums,
     reason = "a stop the caller asked for and a failure of the store, which the caller must tell apart"
 )]
 pub enum DeleteAllError {
-    /// The caller asked for the stop before the last request was reached.
-    #[error("the delete of all message requests was stopped")]
+    /// The caller asked for the stop before the last stored head was reached.
+    #[error("the delete of the message requests was stopped")]
     Stopped,
     /// The store failed.
     #[error(transparent)]
@@ -116,13 +126,15 @@ fn remove_chosen_in(
     remove_checked_in(transaction, settings, account, now, &removal)
 }
 
-/// Removes every request the profile holds, inside `transaction`, as [`delete_in`] removes one.
-/// A request that is accepted is skipped; one that [`delete_in`] refuses as unreadable is skipped
-/// and counted. The profile holds at most `pigeon_core::message_requests::REQUEST_CAP` heads, so
-/// the walk is bounded by it.
+/// Removes the requests `named` that are still there, inside `transaction`, each as [`delete_in`]
+/// removes one, and no other. A request that nobody named stays whole: one that arrived later, one
+/// that took the place of a named one, and one whose head reads back where its name says that it
+/// did not, or the other way round. A named one that is accepted by now is no request any more; one
+/// that [`delete_in`] refuses as unreadable stays and is counted.
 ///
-/// `stops` is asked before each head, one that is then skipped included, and not after the last
-/// one: from the last request on, the delete goes to its commit.
+/// The walk is over the stored heads, at most `pigeon_core::message_requests::REQUEST_CAP`, so the
+/// number of names costs no read. `stops` is asked before each head, one that is then passed over
+/// included, and not after the last one: from there on, the delete goes to its commit.
 ///
 /// # Errors
 ///
@@ -131,34 +143,44 @@ fn remove_chosen_in(
 /// another conversation, a skipped request included, does not read back;
 /// [`StoreError::BackendFault`] and the authentication errors of a row: the caller's transaction
 /// then rolls back, so no request is removed.
-pub fn delete_all_in(
+pub fn delete_named_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
+    named: &BTreeSet<RequestName>,
     now: u64,
     mut stops: impl FnMut() -> bool,
 ) -> Result<DeletedRequests, DeleteAllError> {
-    let mut report = DeletedRequests {
-        removed: Vec::new(),
-        unreadable: 0,
-    };
+    let mut removed = Vec::new();
+    let mut unreadable = 0;
     for name in transaction.names_with_prefix(names::HEAD_PREFIX)? {
         if stops() {
             return Err(DeleteAllError::Stopped);
         }
         let Some(account) = names::parse_head(&name) else {
-            report.unreadable += 1;
             continue;
         };
+        let Some(head) = transaction.get(&name)? else {
+            continue;
+        };
+        if !named.contains(&RequestName::of_stored(account, &head)) {
+            continue;
+        }
         match remove_chosen_in(transaction, settings, &account, now) {
-            Ok(removed) => report.removed.push(removed),
+            Ok(account) => removed.push(account),
             Err(StoreError::MessageRequest(MessageRequestError::RequestAccepted)) => {}
             Err(StoreError::MessageRequest(MessageRequestError::RequestUnreadable)) => {
-                report.unreadable += 1;
+                unreadable += 1;
             }
             Err(other) => return Err(other.into()),
         }
     }
-    Ok(report)
+    // Each name fits at most one stored head, so the rest of the names fit none.
+    let gone = named.len() - removed.len() - unreadable;
+    Ok(DeletedRequests {
+        removed,
+        unreadable,
+        gone,
+    })
 }
 
 /// Removes the request to evict, whose head holds `head_bytes`, and gives its account: the reads

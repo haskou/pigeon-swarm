@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The delete of a message request by the user, of one and of all (ADR 0021 section 2.7, ADR 0028
+//! The delete of a message request by the user, of one and of many (ADR 0021 section 2.7, ADR 0028
 //! section 2.6): one store transaction removes what the profile kept for the request through the
 //! body that an eviction uses, and writes a tombstone only where the request had removed one. An
 //! accepted account is never deleted. A request with a damaged head is deleted as a contact is, and
 //! one with a damaged list of seen base keys is deleted without the rows the list named; one whose
 //! contact does not read back is refused or skipped. A malformed history counter is a fault of the
 //! whole profile: every delete that removes another account fails with the error of the store.
-//! A close of the handle ends the delete of all before its next request: the transaction rolls
+//! The delete of many takes the requests the list named and no other (`RequestName`).
+//! A close of the handle ends the delete of many before its next head: the transaction rolls
 //! back, so every request stays, and nothing is forgotten.
 //!
 //! The rows are `pigeon_store::message_requests`; this module joins them to the profile: the
@@ -15,10 +16,12 @@
 //! forgotten, as for a deleted contact. Nothing is sent: the sender is told nothing, and the write
 //! grant it holds at the node stays until the next rotation of the write key.
 
+use std::collections::BTreeSet;
+
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
     error::{MessageRequestError, StoreError},
-    message_requests::{self, DeleteAllError, DeletedRequests, RequestPage},
+    message_requests::{self, DeleteAllError, DeletedRequests, RequestName, RequestPage},
 };
 
 use super::Profile;
@@ -101,23 +104,24 @@ impl Profile {
         Ok(())
     }
 
-    /// Deletes every message request the profile holds, in one transaction. An accepted account
-    /// is skipped, and a request that the delete of one refuses as unreadable is skipped and
-    /// counted in the result. Before each request it asks `closing`, with no await, whether the
-    /// handle closes; from the last request on, the delete goes to its commit.
+    /// Deletes the message requests `named` that are still there and no other, in one transaction.
+    /// A named one that is gone, accepted ones included, and one that the delete of one refuses as
+    /// unreadable are counted in the result. Before each stored head it asks `closing`, with no
+    /// await, whether the handle closes; from the last head on, the delete goes to its commit.
     ///
     /// # Errors
-    /// [`DeleteAllError::Stopped`] when the handle closes before the last request is reached.
+    /// [`DeleteAllError::Stopped`] when the handle closes before the last stored head is reached.
     /// [`DeleteAllError::Store`] for a failure of the database, and for a malformed history
     /// counter of any conversation when another request is to be removed. No request is deleted in
     /// any of these, and nothing is forgotten.
-    pub(crate) fn delete_all_message_requests(
+    pub(crate) fn delete_message_requests(
         &self,
+        named: &BTreeSet<RequestName>,
         closing: &Closing,
     ) -> Result<DeletedRequests, DeleteAllError> {
         let drop = self.queue_drop();
         let deleted = self.transact_with::<_, DeleteAllError>(|transaction| {
-            let deleted = drop.deleted_requests(transaction, || closing.is_requested())?;
+            let deleted = drop.deleted_requests(transaction, named, || closing.is_requested())?;
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
             Ok(deleted)
@@ -166,6 +170,17 @@ impl Profile {
                 &message_requests::RequestHead::new(first_seen, false),
             )
         })
+    }
+
+    /// The names of the requests on the first page of the list.
+    pub(crate) fn listed_request_names_for_a_test(&self) -> BTreeSet<RequestName> {
+        let page = self
+            .request_page(0, message_requests::REQUEST_PAGE_ROWS)
+            .unwrap();
+        page.rows()
+            .iter()
+            .map(message_requests::RequestRow::name)
+            .collect()
     }
 
     /// Keeps `text` with the open request of `account` as the receive does: from its first device

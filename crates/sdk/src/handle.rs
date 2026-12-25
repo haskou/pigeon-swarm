@@ -89,7 +89,8 @@ pub use self::linking::{
 };
 pub use self::local_contact_name::{LocalContactName, LocalContactNameError};
 pub use self::message_requests::{
-    DeletedMessageRequests, MessageRequestCursor, MessageRequestPage, MessageRequestRow,
+    DeletedMessageRequests, MessageRequestCursor, MessageRequestName, MessageRequestPage,
+    MessageRequestRow,
 };
 pub use self::new_password::NewPassword;
 pub use self::outbox::{ToSendCursor, ToSendPage, ToSendRow};
@@ -318,7 +319,7 @@ impl Handle {
     /// when the answer of the send says so
     /// ([`Delivery::Queued`](crate::messenger::Delivery::Queued)); a send that answers an error
     /// stored no text. A queued command never runs. A request to store or delete an unsent text
-    /// that is waiting still runs. A running delete of all message requests is taken back whole,
+    /// that is waiting still runs. A running delete of many message requests is taken back whole,
     /// unless it had reached its last request.
     ///
     /// What remains is work on this device, a running change of the password with its two key

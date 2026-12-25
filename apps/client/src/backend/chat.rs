@@ -68,10 +68,10 @@ use crate::port::chat::{
     DeleteFault, DeleteUnsentFault, DeviceLine, DeviceLineId, DeviceLinesFault, FindFault, Found,
     HistoryFault, HistoryPort, HistoryPosition, HistorySlice, KnownNames, ListFault, LocalNameText,
     Me, MessageText, NotEnded, NumberFault, PasteFault, PastedCard, PortFuture, RequestDeleteFault,
-    RequestKey, RequestList, RequestTexts, RequestsPort, RowKey, SafetyNumber, SearchText,
-    SendFault, SendOutcome, SessionPort, ShownFault, StartFault, StartReport, StoreFault,
-    StoredPort, StoredRequests, StoredText, StrangersFault, TalkPort, TextsFault, Told, Trust,
-    TypedNumber,
+    RequestKey, RequestList, RequestSet, RequestTexts, RequestsDeleted, RequestsPort, RowKey,
+    SafetyNumber, SearchText, SendFault, SendOutcome, SessionPort, ShownFault, StartFault,
+    StartReport, StoreFault, StoredPort, StoredRequests, StoredText, StrangersFault, TalkPort,
+    TextsFault, Told, Trust, TypedNumber,
 };
 use crate::port::deletion::{DeletionEnd, DeletionFault};
 use crate::port::devices::{DevicesFault, OwnDevices};
@@ -524,9 +524,12 @@ impl RequestsPort for SdkChatBackend {
         )
     }
 
-    fn delete_all_requests(&self) -> PortFuture<Result<usize, RequestDeleteFault>> {
+    fn delete_requests(
+        &self,
+        requests: RequestSet,
+    ) -> PortFuture<Result<RequestsDeleted, RequestDeleteFault>> {
         self.ask(
-            |reply| ChatCommand::Requests(RequestsCommand::DeleteAll(reply)),
+            |reply| ChatCommand::Requests(RequestsCommand::DeleteMany(requests, reply)),
             Err(RequestDeleteFault::Closed),
         )
     }

@@ -5,7 +5,7 @@
 use super::{ChatCall, ChatDouble};
 use crate::port::chat::{
     AcceptFault, Accepted, ListFault, PortFuture, RequestDeleteFault, RequestKey, RequestList,
-    RequestTexts, RequestsPort, StrangersFault, TextsFault,
+    RequestSet, RequestTexts, RequestsDeleted, RequestsPort, StrangersFault, TextsFault,
 };
 
 every_variant!(pub(crate) ACCEPT_FAULTS: AcceptFault = [
@@ -63,8 +63,11 @@ impl RequestsPort for ChatDouble {
         Box::pin(std::future::ready(answer))
     }
 
-    fn delete_all_requests(&self) -> PortFuture<Result<usize, RequestDeleteFault>> {
-        self.record(ChatCall::DeleteAllRequests);
+    fn delete_requests(
+        &self,
+        requests: RequestSet,
+    ) -> PortFuture<Result<RequestsDeleted, RequestDeleteFault>> {
+        self.record(ChatCall::DeleteRequests(requests));
         let answer = self.script.borrow().delete_requests;
         Box::pin(std::future::ready(answer))
     }

@@ -25,7 +25,7 @@ pub(super) enum Care {
     /// The command runs to its end, also when its caller left: a half-sent message whose outcome
     /// nobody can learn is worse than a late reply. A close does not cut it: it ends the node
     /// requests of the command, which then ends as it does with a node that is gone. The delete of
-    /// all message requests asks for the close itself and rolls back. While the handle runs it is
+    /// many message requests asks for the close itself and rolls back. While the handle runs it is
     /// bounded by the timeout of each dial and request, times the dials
     /// and requests it makes, for `link_send` by the retries of the send (nine puts, 20 s
     /// apart), and for `send`, `accept`, `resend_queued`, the publication, withdrawal, rename and

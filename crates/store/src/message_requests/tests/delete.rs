@@ -1,21 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The delete of a request the user chose, of one and of all (ADR 0021 section 2.7): it runs the
+//! The delete of a request the user chose, of one and of many (ADR 0021 section 2.7): it runs the
 //! body of the eviction, so every family of the account goes in one transaction and a tombstone
 //! comes back only where the head says the request removed one. What it refuses removes nothing,
-//! and the acknowledgements owed for the account are settled by the three removals alike.
+//! and the acknowledgements owed for the account are settled by the three removals alike. Which
+//! requests a delete of many takes is in `named`.
 
+mod named;
+
+use std::collections::BTreeSet;
+
+use pigeon_core::message_requests::{AccountBytes, Admission, RequestCap, admit};
 use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::work_count;
 
 use super::fixtures::{
-    NOW, Stranger, accepted_with_its_head_kept, entry, every_row_naming, message_id,
-    plant_bad_device_key, plant_other_families, plant_owed, plant_request, plant_revoked_keys,
-    revoked_key, seen_entry,
+    NOW, Stranger, accepted_with_its_head_kept, entry, every_request_name, every_row_naming,
+    message_id, plant_bad_device_key, plant_other_families, plant_owed, plant_request,
+    plant_revoked_keys, revoked_key, seen_entry,
 };
 use crate::contact_removal::delete_contact_in;
 use crate::database::{Database, RawRecords};
 use crate::error::{HistoryError, MessageRequestError, StoreError};
-use crate::message_requests::{DeleteAllError, DeletedRequests, delete_all_in, delete_in, names};
+use crate::message_requests::{
+    DeleteAllError, DeletedRequests, RequestName, count_in, delete_in, delete_named_in, evict_in,
+    heads_in, names,
+};
 use crate::seen_messages::Seen;
 use crate::test_fixture::Profile;
 use crate::{contacts, seen_messages};
@@ -33,26 +42,49 @@ fn delete(database: &Database, account: &Stranger) -> Result<(), StoreError> {
     })
 }
 
+/// The delete of many requests that names all of them.
 fn delete_all(database: &Database) -> Result<DeletedRequests, StoreError> {
-    match delete_all_asking(database, |_| false) {
+    delete_named(database, &every_request_name(database))
+}
+
+fn delete_named(
+    database: &Database,
+    named: &BTreeSet<RequestName>,
+) -> Result<DeletedRequests, StoreError> {
+    match delete_asking(database, named, |_| false) {
         (Ok(report), _) => Ok(report),
         (Err(DeleteAllError::Store(error)), _) => Err(error),
         (Err(DeleteAllError::Stopped), _) => panic!("nothing asked for a stop"),
     }
 }
 
-/// The delete of all requests that stops when `stops` says so of the number of the question, from
-/// 1 on: what it came to, and how many questions it asked.
+/// [`delete_asking`] that names every request.
 fn delete_all_asking(
     database: &Database,
+    stops: impl FnMut(usize) -> bool,
+) -> (Result<DeletedRequests, DeleteAllError>, usize) {
+    delete_asking(database, &every_request_name(database), stops)
+}
+
+/// The delete of the requests `named` that stops when `stops` says so of the number of the
+/// question, from 1 on: what it came to, and how many questions it asked.
+fn delete_asking(
+    database: &Database,
+    named: &BTreeSet<RequestName>,
     mut stops: impl FnMut(usize) -> bool,
 ) -> (Result<DeletedRequests, DeleteAllError>, usize) {
     let mut asked = 0;
     let result = database.transaction(|transaction| {
-        delete_all_in(transaction, &OutboxSettings::default(), LATER, || {
-            asked += 1;
-            stops(asked)
-        })
+        delete_named_in(
+            transaction,
+            &OutboxSettings::default(),
+            named,
+            LATER,
+            || {
+                asked += 1;
+                stops(asked)
+            },
+        )
     });
     (result, asked)
 }
@@ -495,6 +527,7 @@ fn delete_all_removes_every_request_in_one_transaction_and_a_second_call_finds_n
 fn delete_all_skips_an_accepted_account_and_counts_each_request_that_does_not_read_back() {
     let (profile, strangers) = requests(&[1, 2, 3]);
     let database = &profile.database;
+    let named = every_request_name(database);
     let (good, accepted, contact_missing) = (&strangers[0], &strangers[1], &strangers[2]);
     accepted_with_its_head_kept(database, accepted);
     database
@@ -503,7 +536,7 @@ fn delete_all_skips_an_accepted_account_and_counts_each_request_that_does_not_re
                 transaction,
                 &format!("contact.v1.{}", contact_missing.digits()),
             )?;
-            // A head name that is not the one computed from an account has no account to remove.
+            // A head name that is not the one computed from an account is the name of no request.
             RawRecords::put(transaction, "message-request.v1.a.NOT-AN-ACCOUNT", &[1; 10])
         })
         .unwrap();
@@ -511,10 +544,14 @@ fn delete_all_skips_an_accepted_account_and_counts_each_request_that_does_not_re
         .map(|stranger| every_row_naming(database, &stranger.digits()))
         .into();
 
-    let report = delete_all(database).unwrap();
+    let report = delete_named(database, &named).unwrap();
 
     assert_eq!(report.removed(), [good.account]);
-    assert_eq!(report.unreadable(), 2, "no contact, bad name");
+    assert_eq!(
+        (report.unreadable(), report.gone()),
+        (1, 1),
+        "no contact, accepted"
+    );
     let skipped_after: Vec<_> = [accepted, contact_missing]
         .map(|stranger| every_row_naming(database, &stranger.digits()))
         .into();
@@ -528,9 +565,11 @@ fn a_failure_after_delete_all_rolls_every_removal_back() {
     let (profile, _strangers) = requests(&[1, 2]);
     let database = &profile.database;
     let before = everything(database);
+    let named = every_request_name(database);
 
     let failed: Result<(), DeleteAllError> = database.transaction(|transaction| {
-        let report = delete_all_in(transaction, &OutboxSettings::default(), LATER, || false)?;
+        let settings = OutboxSettings::default();
+        let report = delete_named_in(transaction, &settings, &named, LATER, || false)?;
         assert_eq!(report.removed().len(), 2);
         Err(StoreError::ReservedRecordName.into())
     });
@@ -576,8 +615,25 @@ fn delete_all_asks_before_a_request_that_it_skips_too() {
     let (deleted, asked) = delete_all_asking(database, |_| false);
 
     let deleted = deleted.unwrap();
-    assert_eq!((deleted.removed().len(), deleted.unreadable()), (1, 1));
+    assert_eq!((deleted.removed().len(), deleted.gone()), (1, 1));
     assert_eq!(asked, 3, "the accepted one, the bad name and the request");
+}
+
+/// Evicts the request first seen longest ago, as the arrival of a stranger does at the cap, and
+/// gives its account.
+fn evict_oldest(database: &Database) -> Result<AccountBytes, StoreError> {
+    let (count, heads) = database.transaction(|transaction| {
+        Ok::<_, StoreError>((count_in(transaction)?, heads_in(transaction)?))
+    })?;
+    let cap = RequestCap::lowered(count).unwrap();
+    let Ok(Admission::Evict(token)) = admit(cap, &[0xEE; 32], count, &heads) else {
+        panic!("a victim was expected");
+    };
+    let victim = *token.victim();
+    database.transaction(|transaction| {
+        evict_in(transaction, &OutboxSettings::default(), token, LATER)
+    })?;
+    Ok(victim)
 }
 
 /// The three removals of an account, by the body each one runs.
@@ -598,28 +654,8 @@ fn each_removal_settles_the_owed_acknowledgements_of_its_account_and_of_no_other
             })
         }),
         ("eviction", |database, account| {
-            use pigeon_core::message_requests::{Admission, RequestCap, admit};
-            let (count, heads) = database
-                .transaction(|transaction| {
-                    Ok::<_, StoreError>((
-                        crate::message_requests::count_in(transaction)?,
-                        crate::message_requests::heads_in(transaction)?,
-                    ))
-                })
-                .unwrap();
-            let cap = RequestCap::lowered(count).unwrap();
-            let Ok(Admission::Evict(token)) = admit(cap, &[0xEE; 32], count, &heads) else {
-                panic!("a victim was expected");
-            };
-            assert_eq!(*token.victim(), account.bytes(), "the oldest is evicted");
-            database.transaction(|transaction| {
-                crate::message_requests::evict_in(
-                    transaction,
-                    &OutboxSettings::default(),
-                    token,
-                    LATER,
-                )
-            })
+            assert_eq!(evict_oldest(database)?, account.bytes());
+            Ok(())
         }),
     ];
     for (path, remove) in removals {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The message requests through the owned handle: the accounts that wrote a first message and that
 //! the user did not accept, apart from the contacts, newest first and read page by page, and the
-//! delete of one request or of all of them (ADR 0021 section 2.7, ADR 0028 section 2.9), and the
+//! delete of one request or of many (ADR 0021 section 2.7, ADR 0028 section 2.9), and the
 //! setting that refuses the first messages of strangers (ADR 0021 section 2.7.1).
 //!
 //! The types are the sdk's own. A page names strangers, so it is classed secret: no `Debug`,
@@ -13,6 +13,8 @@
 //! one of `pigeon_store::message_requests::page_in`, which reads the contacts of one page only.
 
 use std::future::Future;
+
+use pigeon_store::message_requests::{DeletedRequests, RequestName};
 
 use super::{
     Handle, HandleError, MessageRequestPageSize,
@@ -46,10 +48,26 @@ impl MessageRequestCursor {
     }
 }
 
+/// The name of one message request, as a page of the list gave it: what
+/// [`Handle::delete_message_requests`] takes. It means that request and none of the same account
+/// first seen in another second, because it holds the account and the time the request was first
+/// seen, or that its head did not read back; one that did not read back is never taken for one that
+/// does. Only a page makes it, and it holds after the list changed: what it names is then gone. No
+/// `Debug`, `Display`, `Clone` or `Serialize`: it names a stranger of the user.
+pub struct MessageRequestName(RequestName);
+
+impl MessageRequestName {
+    /// The name as the store reads it.
+    pub(super) const fn stored(&self) -> RequestName {
+        self.0
+    }
+}
+
 /// One open request: the account, when it was first seen, its trust state and the name it chose,
 /// if a profile held for it verifies. No `Debug`, `Display`, `Clone` or `Serialize`: it names a
 /// stranger of the user.
 pub struct MessageRequestRow {
+    request: RequestName,
     account_id: AccountId,
     first_seen: u64,
     trust: ContactTrustState,
@@ -61,6 +79,12 @@ impl MessageRequestRow {
     #[must_use]
     pub const fn account_id(&self) -> AccountId {
         self.account_id
+    }
+
+    /// The name of this request for [`Handle::delete_message_requests`].
+    #[must_use]
+    pub const fn request_name(&self) -> MessageRequestName {
+        MessageRequestName(self.request)
     }
 
     /// The account number of the account, made as the one of a contact is
@@ -96,6 +120,7 @@ impl MessageRequestRow {
     /// The row of a listed request.
     fn of(listed: ListedMessageRequest) -> Self {
         Self {
+            request: listed.request,
             account_id: AccountId::from_crypto(listed.account_id),
             first_seen: listed.first_seen,
             trust: ContactTrustState::of(listed.trust),
@@ -113,7 +138,9 @@ pub struct MessageRequestPage {
     next: Option<MessageRequestCursor>,
     total: usize,
     left_out: usize,
+    left_out_names: Vec<RequestName>,
     unreadable: usize,
+    unreadable_names: Vec<RequestName>,
 }
 
 impl MessageRequestPage {
@@ -152,14 +179,30 @@ impl MessageRequestPage {
         self.left_out
     }
 
+    /// The names of the requests among [`MessageRequestPage::left_out`] that a delete can remove:
+    /// those whose trust record alone does not read back. One whose contact is the reason has no
+    /// name, because no delete removes it.
+    #[must_use]
+    pub fn left_out_names(&self) -> Vec<MessageRequestName> {
+        named(&self.left_out_names)
+    }
+
     /// How many requests of the whole list have no place in it, because their head or their
-    /// correspondent record does not read back, when this page was made. This count is the list's
-    /// own and differs from the one of [`Handle::delete_all_message_requests`], which deletes a
-    /// request with a damaged head and does not count an account whose correspondent record is
-    /// damaged.
+    /// correspondent record does not read back, when this page was made.
     #[must_use]
     pub const fn unreadable(&self) -> usize {
         self.unreadable
+    }
+
+    /// The names of the requests among [`MessageRequestPage::unreadable`] that a delete can be asked
+    /// for: those with a damaged head. They are of the whole list, so every page gives the same
+    /// ones. An account that has a correspondent record, damaged or not, is no request and has no
+    /// name, and neither has a head that names no account. The contact of such a request is not read
+    /// here: when it is damaged too, the delete leaves the request and counts it
+    /// ([`DeletedMessageRequests::unreadable`]).
+    #[must_use]
+    pub fn unreadable_names(&self) -> Vec<MessageRequestName> {
+        named(&self.unreadable_names)
     }
 
     /// The page that `listing` holds, read at the position `cursor` names (`None`: the start) for
@@ -194,25 +237,35 @@ impl MessageRequestPage {
                 .map(|(revision, position)| MessageRequestCursor { revision, position }),
             total,
             left_out: listing.left_out,
+            left_out_names: listing.left_out_names,
             unreadable: listing.unreadable,
+            unreadable_names: listing.unreadable_names,
         })
     }
 }
 
-/// What a delete of every message request did: how many were deleted and how many were skipped
-/// because a record of theirs does not read back. Public data: two counts.
+/// The names a caller gets for `requests`.
+fn named(requests: &[RequestName]) -> Vec<MessageRequestName> {
+    requests.iter().copied().map(MessageRequestName).collect()
+}
+
+/// What became of the requests a delete of many was asked for: how many were deleted, how many stay
+/// because a record of theirs does not read back, and how many were not there any more. Together
+/// they are the names that were given, each counted once. Public data: three counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeletedMessageRequests {
     deleted: usize,
     unreadable: usize,
+    gone: usize,
 }
 
 impl DeletedMessageRequests {
-    /// The counts of a delete of every request.
-    pub(super) const fn new(deleted: usize, unreadable: usize) -> Self {
+    /// The counts of what the store did.
+    pub(super) fn of(deleted: &DeletedRequests) -> Self {
         Self {
-            deleted,
-            unreadable,
+            deleted: deleted.removed().len(),
+            unreadable: deleted.unreadable(),
+            gone: deleted.gone(),
         }
     }
 
@@ -222,17 +275,19 @@ impl DeletedMessageRequests {
         self.deleted
     }
 
-    /// How many requests were skipped because their contact record does not read back, or their
-    /// history counter when the call had no other request to delete; they are not deleted. A
-    /// request with a damaged head or list of base keys is deleted. The list of requests counts a
-    /// damaged head or correspondent record in [`MessageRequestPage::unreadable`] and a damaged
-    /// contact or trust record in [`MessageRequestPage::left_out`], and not the other two: a
-    /// request with a damaged list of base keys or history counter still shows there as open. An
-    /// account that has a correspondent record, damaged or not, is no request: it is skipped and
-    /// not counted here.
+    /// How many named requests are still there because their contact record does not read back, or
+    /// their history counter when the call had no other request to delete. A request with a damaged
+    /// head, trust record or list of base keys is deleted.
     #[must_use]
     pub const fn unreadable(&self) -> usize {
         self.unreadable
+    }
+
+    /// How many named requests were not there any more: evicted, deleted, accepted, or replaced by a
+    /// newer request of the same account, which stays.
+    #[must_use]
+    pub const fn gone(&self) -> usize {
+        self.gone
     }
 }
 
@@ -341,21 +396,36 @@ impl Handle {
         })
     }
 
-    /// Deletes every message request, each as [`Handle::delete_message_request`] deletes one, in
-    /// one transaction: all of them go or none does. An accepted account is skipped, and a request
-    /// that the delete of one refuses as unreadable is skipped and counted
-    /// ([`DeletedMessageRequests::unreadable`]). A request that arrives while the call runs is a
-    /// new request after it, never part of it. Nothing is sent.
+    /// Deletes the message requests that `requests` names, each as
+    /// [`Handle::delete_message_request`] deletes one, in one transaction, and no other: a request
+    /// that arrived after the list was read stays, and so does one that does not read back, unless
+    /// it is named. The names come from the list the person saw
+    /// ([`MessageRequestRow::request_name`], [`MessageRequestPage::left_out_names`],
+    /// [`MessageRequestPage::unreadable_names`]).
+    ///
+    /// A named request that is not there any more changes nothing, does not stop the others and is
+    /// counted ([`DeletedMessageRequests::gone`]); one that the delete of one refuses as unreadable
+    /// stays and is counted ([`DeletedMessageRequests::unreadable`]). An accepted account is never
+    /// deleted. A text that a named request got after the list was read goes with it. A name given
+    /// twice counts once. Nothing is sent.
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] when the database fails, and when a request is to be
     /// deleted while the history counter of any other conversation does not read back; no request
-    /// is deleted then. [`HandleError::Closed`] when a close came before the last request was
-    /// reached: no request is deleted then either.
-    pub fn delete_all_message_requests(
+    /// is deleted then. [`HandleError::Closed`] when a close came before the last stored request
+    /// was reached: no request is deleted then either.
+    pub fn delete_message_requests(
         &self,
+        requests: &[MessageRequestName],
     ) -> impl Future<Output = Result<DeletedMessageRequests, HandleError>> + Send + use<> {
-        self.call(|reply| Command::DeleteAllMessageRequests { reply })
+        let requests = requests
+            .iter()
+            .map(|request| MessageRequestName(request.stored()))
+            .collect();
+        self.call(|reply| Command::DeleteMessageRequests {
+            requests: Slot::new(requests),
+            reply,
+        })
     }
 
     /// Whether this device refuses the first messages of strangers. Off unless

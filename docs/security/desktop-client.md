@@ -2409,19 +2409,32 @@ Every screen of the client meets all of these:
     `src/model/shell/requests.rs`), and the backend compares when the request was first seen right before the accept
     or the deletion (`replaced` in `src/backend/chat/requests.rs`). An answer that comes late, or after a lock, claims
     nothing: the lists are read again from the store. A message that arrives during a read of the list never drops
-    the answer of that read, so messages from outside cannot keep the list away. "All requests deleted" is not said
-    while a request is left or cannot be read. A lock or a quit while "Delete all" runs can take it back: then
-    nothing was deleted, and the list shows every request after the next unlock.
-    The comparison of the number names the sender nowhere. Its note says where they find the number in their app, and
-    that the place is there once they added the user or accepted a request; it shows the user's own name.
-    With no open inbox (rule 35c) the stored requests show, and comparing a number and deleting work, because they ask
-    no node. An accept is then refused before any call of the library, with nothing sent, and says why the inbox did
-    not open, as a send does (`inbox` in `src/backend/chat/session.rs`).
-    Deleting removes the request and its session on this device. The sender is not told. A message that the sender
-    goes on writing on the removed session is refused by the library: usually no new request appears and this device
-    shows nothing. A new request appears when the sender starts a new session (`Handle::delete_message_request`).
-    Deleting is not a block.
-    **Held by:** `a_request_marked_changed_after_the_list_was_read_is_not_accepted`,
+    the answer of that read, so messages from outside cannot keep the list away.
+    "Delete all" removes the requests that its question counted: those on the list when the person pressed it. A request
+    that comes later stays, also while the question is open or the deletion runs, and so does a newer request of an
+    account whose older one was counted (`ask_delete_set` in `src/model/shell/requests/ask.rs`). A message that a
+    counted request got while the question was open goes with that request, also when the page never showed it. The
+    account library compares when each request was first seen, in seconds, in the transaction that deletes
+    (`Handle::delete_message_requests`): two requests of one account within the same second count as one. A request that
+    cannot be read is in no such question. The line that counts those has a button of its own, "Delete what cannot be
+    read", when the library names at least one of them for a deletion; its question counts the named ones, takes no row
+    of the list, and says that nobody can see here who sent them. A named one whose contact record or history counter
+    does not read back either is not deleted, and the page counts it as one that could not be deleted. One whose contact
+    record is damaged, one that is stored as an accepted person, and one that names no account cannot be deleted: it
+    stays in the count. Neither question names anybody. After the answer the page says how many were deleted and how
+    many of the confirmed ones this device could not delete, by the counts of the library (`Said::DeletedMany`), and
+    never that all requests are gone. When each confirmed one had left the list already, it says only that the request
+    is no longer in the list (`Said::Gone`). A lock or a quit while such a deletion runs can take it back: then nothing
+    was deleted, and the list shows every request after the next unlock. The comparison of the number names the sender
+    nowhere. Its note says where they find the number in their app, and that the place is there once they added the user
+    or accepted a request; it shows the user's own name. With no open inbox (rule 35c) the stored requests show, and
+    comparing a number and deleting work, because they ask no node. An accept is then refused before any call of the
+    library, with nothing sent, and says why the inbox did not open, as a send does (`inbox` in
+    `src/backend/chat/session.rs`). Deleting removes the request and its session on this device. The sender is not told.
+    A message that the sender goes on writing on the removed session is refused by the library: usually no new request
+    appears and this device shows nothing. A new request appears when the sender starts a new session
+    (`Handle::delete_message_request`). Deleting is not a block. **Held by:**
+    `a_request_marked_changed_after_the_list_was_read_is_not_accepted`,
     `an_accept_with_changed_keys_is_refused_at_button_and_confirm`,
     `no_text_calls_a_compared_sender_unconfirmed_and_none_says_verified_before_the_accept`,
     `a_name_is_never_in_a_button_a_title_or_a_sentence`,
@@ -2430,7 +2443,12 @@ Every screen of the client meets all of these:
     `an_open_question_closes_when_a_newer_request_of_the_account_took_its_place`,
     `a_request_whose_place_a_newer_one_took_is_not_accepted_and_not_deleted`,
     `a_read_overtaken_by_messages_again_and_again_still_shows_the_list_and_its_actions`,
-    `all_deleted_is_never_said_beside_a_request_that_cannot_be_read`,
+    `delete_all_deletes_the_requests_of_its_question_whatever_the_list_shows_by_then`,
+    `delete_all_leaves_the_requests_that_came_while_its_question_was_open`,
+    `what_cannot_be_read_is_deleted_by_a_question_of_its_own`,
+    `delete_what_cannot_be_read_is_offered_when_one_of_them_can_be_deleted`,
+    `after_a_deletion_of_many_the_page_says_the_counts_of_the_answer_and_never_all`,
+    `a_question_about_many_reads_its_number_and_its_body_and_names_nobody`,
     `lock_drops_the_requests_and_an_answer_after_it_is_refused`,
     `a_message_of_a_request_shows_a_payload_as_text_in_the_row_and_the_panel`,
     `a_text_of_a_stranger_is_never_in_a_button_a_title_or_a_status`,
@@ -2444,7 +2462,8 @@ Every screen of the client meets all of these:
     `an_accept_refused_for_changed_keys_shows_the_screen_of_the_changed_keys`,
     `a_first_send_refused_for_changed_keys_leads_to_the_comparison_and_then_goes_on`,
     `an_add_refused_for_changed_keys_leads_to_the_comparison_and_then_goes_on` and
-    `with_no_inbox_an_accept_and_a_send_say_why_it_did_not_open_and_call_no_library`.
+    `with_no_inbox_an_accept_and_a_send_say_why_it_did_not_open_and_call_no_library`, and, on a real node,
+    `delete_all_leaves_a_request_that_came_while_its_question_was_open`.
 13. Where the person decides about another account, its whole account number (16 symbols) stands with the name: in the
     results of a search and the card before an add, in the contact just added, in the questions that accept or delete a
     request, delete a contact or delete the history of a chat, in the dialog of an alias, and in the details. A dialog

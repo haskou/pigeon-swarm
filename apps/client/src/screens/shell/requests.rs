@@ -16,7 +16,7 @@
 use dioxus::prelude::*;
 
 use super::conversation::offset_at;
-use super::handlers::{ShellControl, StrangersPress, request_form};
+use super::handlers::{DeleteManyPress, ShellControl, StrangersPress, request_form};
 use super::parts::{AccountLine, NotOfficialChip, SpokenAccount, Who};
 use super::request_panel::Panel;
 use super::{Desk, Fixed, OffsetHandle};
@@ -109,12 +109,12 @@ pub fn RequestsView(
                     // A list with no row holds nothing that "Delete all" could delete.
                     if !rows.is_empty() {
                         Opener {
-                            form: ShellControl::RequestDeleteAll.form().unwrap_or_default(),
+                            form: ShellControl::RequestDeleteMany(DeleteManyPress::All).form().unwrap_or_default(),
                             kind: ButtonKind::Neutral,
                             label: words.plain(list::DELETE_ALL),
                             small: true,
                         }
-                        Fixed { control: ShellControl::RequestDeleteAll }
+                        Fixed { control: ShellControl::RequestDeleteMany(DeleteManyPress::All) }
                     }
                 }
                 p { class: "requests-intro", "{words.plain(intro(requests.any_compared()))}" }
@@ -160,8 +160,18 @@ pub fn RequestsView(
                     }
                 }
                 if requests.unreadable() > 0 {
-                    p { class: "requests-unreadable",
-                        "{words.words(list::NOT_READABLE, &counted(requests.unreadable()))}"
+                    div { class: "requests-unreadable",
+                        span { "{words.words(list::NOT_READABLE, &counted(requests.unreadable()))}" }
+                        // Some of them no deletion can remove: they stay in the count.
+                        if !requests.deletable().is_empty() {
+                            Opener {
+                                form: ShellControl::RequestDeleteMany(DeleteManyPress::Unreadable).form().unwrap_or_default(),
+                                kind: ButtonKind::Neutral,
+                                label: words.plain(list::DELETE_UNREADABLE),
+                                small: true,
+                            }
+                            Fixed { control: ShellControl::RequestDeleteMany(DeleteManyPress::Unreadable) }
+                        }
                     }
                 }
                 footer { class: "requests-privacy",
@@ -175,7 +185,7 @@ pub fn RequestsView(
                 }
             }
             if let Some(chosen) = pane.chosen {
-                Panel { chosen, full, deletable, covered, speaks, today, own, shared }
+                Panel { chosen: *chosen, full, deletable, covered, speaks, today, own, shared }
             }
         }
     }
@@ -219,15 +229,19 @@ fn SaidLine(said: Said) -> Element {
             };
         }
         Said::Deleted => delete::DELETED,
-        Said::DeletedAll => delete::DELETED_ALL,
         Said::Gone => {
             return rsx! {
                 NoticeBox { notice: GONE }
             };
         }
-        Said::Rest(count) => {
+        Said::DeletedMany(done) => {
             return rsx! {
-                RestNote { count }
+                if done.deleted > 0 {
+                    DoneLine { line: words.words(delete::DELETED_MANY, &counted(done.deleted)) }
+                }
+                if done.unreadable > 0 {
+                    RestNote { count: done.unreadable }
+                }
             };
         }
     };
@@ -278,7 +292,7 @@ pub(super) fn BesideLine(line: Message) -> Element {
     }
 }
 
-/// The requests that "Delete all" left: this device cannot read them.
+/// The requests that a deletion of many left: this device cannot read them.
 #[component]
 fn RestNote(count: usize) -> Element {
     let words = texts();

@@ -34,7 +34,7 @@
 mod contact_reads;
 mod own_reads;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -98,7 +98,7 @@ use pigeon_store::history::{self, CONVERSATION_PAGE_ROWS};
 use pigeon_store::key_files::KeyFile;
 use pigeon_store::message_requests::{
     self, ArrivedText, DeleteAllError, DeletedRequests, REQUEST_PAGE_ROWS, RequestHead,
-    keep_text_in, write_head_in,
+    RequestName, keep_text_in, write_head_in,
 };
 use pigeon_store::outbox::{
     NewUnsentText, PendingCopy, QueuedCopy, Route, SealedBlob, check_room, enqueue_in, finish_in,
@@ -1973,13 +1973,15 @@ fn measure_the_open_cost_of_the_texts_of_the_message_requests() {
              {without:?}; with {with:?}; delta of the medians {delta:.3} ms",
             texts.len()
         );
+        let named = every_request_name(&profile.database);
         let (deleted, elapsed) = timed(|| {
             profile
                 .database
                 .transaction(|transaction| {
-                    message_requests::delete_all_in(
+                    message_requests::delete_named_in(
                         transaction,
                         &OutboxSettings::default(),
+                        &named,
                         NOW,
                         || false,
                     )
@@ -2002,18 +2004,46 @@ struct DeleteTimes {
     after_last: Duration,
 }
 
+/// The names of all the requests, read page by page as a front end reads them.
+fn every_request_name(database: &Database) -> BTreeSet<RequestName> {
+    let page = |start| {
+        database
+            .transaction(|transaction| {
+                message_requests::page_in(transaction, start, REQUEST_PAGE_ROWS)
+            })
+            .unwrap()
+    };
+    (0..REQUEST_CAP)
+        .step_by(REQUEST_PAGE_ROWS)
+        .flat_map(|start| {
+            let page = page(start);
+            page.rows()
+                .iter()
+                .map(message_requests::RequestRow::name)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// Deletes every request of `database`, or stops at question number `stop_at`.
 fn timed_delete_of_all(
     database: &Database,
     stop_at: Option<usize>,
 ) -> (Result<DeletedRequests, DeleteAllError>, DeleteTimes) {
+    let named = every_request_name(database);
     let mut asked = Vec::with_capacity(REQUEST_CAP);
     let started = Instant::now();
     let result = database.transaction(|transaction| {
-        message_requests::delete_all_in(transaction, &OutboxSettings::default(), NOW, || {
-            asked.push(started.elapsed());
-            stop_at == Some(asked.len())
-        })
+        message_requests::delete_named_in(
+            transaction,
+            &OutboxSettings::default(),
+            &named,
+            NOW,
+            || {
+                asked.push(started.elapsed());
+                stop_at == Some(asked.len())
+            },
+        )
     });
     let whole = started.elapsed();
     let between = asked.windows(2).map(|pair| pair[1].abs_diff(pair[0])).max();

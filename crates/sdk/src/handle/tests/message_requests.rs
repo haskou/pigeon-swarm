@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The message requests through the owned handle: the list apart from the contacts, newest first
-//! and page by page, the delete of one request and of all of them, and the setting that refuses the
+//! and page by page, the delete of one request and of many, and the setting that refuses the
 //! first messages of strangers. The accounts, their records
 //! and their profiles are really signed, the requests are the rows a first message leaves (a
 //! contact record and a head, no correspondent record), and the node is the connector double, which
@@ -9,6 +9,7 @@
 
 mod close;
 mod cost;
+mod named;
 mod pages;
 
 use pigeon_crypto::mothers;
@@ -23,8 +24,9 @@ use crate::{
     ContactTrustState, Profile,
     error::DeleteRequestError,
     handle::{
-        ContactListPageSize, ContactRow, Handle, HandleError, MAX_MESSAGE_REQUEST_PAGE_SIZE,
-        MessageRequestPage, MessageRequestPageSize, MessageRequestPageSizeError, MessageRequestRow,
+        ContactListPageSize, ContactRow, DeletedMessageRequests, Handle, HandleError,
+        MAX_MESSAGE_REQUEST_PAGE_SIZE, MessageRequestName, MessageRequestPage,
+        MessageRequestPageSize, MessageRequestPageSizeError, MessageRequestRow,
     },
     identifiers::AccountId,
     test_profile_net::Peer,
@@ -99,6 +101,16 @@ async fn walk(handle: &Handle, rows: usize) -> Vec<MessageRequestPage> {
             return pages;
         }
     }
+}
+
+/// The names of the requests that have a row, of the whole list.
+async fn listed_names(handle: &Handle) -> Vec<MessageRequestName> {
+    walk(handle, 16)
+        .await
+        .iter()
+        .flat_map(MessageRequestPage::rows)
+        .map(MessageRequestRow::request_name)
+        .collect()
 }
 
 /// Whether `result` is the refusal of a delete that the typed error `expected` names.
@@ -402,10 +414,15 @@ async fn a_request_whose_record_does_not_read_back_is_counted_and_not_listed() {
         let mut damaged = None;
         let home = home_with(|profile| {
             requested(profile, mothers::provisioning_b(), 1);
-            let peer = requested(profile, mothers::provisioning_c(), 2);
-            profile.damage_request_contact_for_a_test(&peer.account_id());
-            damaged = Some(peer);
+            damaged = Some(requested(profile, mothers::provisioning_c(), 2));
         });
+        let (earlier, _script) = running(&home).await;
+        let named = listed_names(&earlier).await;
+        earlier.close().await.unwrap();
+        let damaged = damaged.unwrap();
+        home.reopened()
+            .await
+            .damage_request_contact_for_a_test(&damaged.account_id());
         let (handle, _script) = running(&home).await;
 
         let page = handle.message_requests(None, size(10)).await.unwrap();
@@ -415,9 +432,13 @@ async fn a_request_whose_record_does_not_read_back_is_counted_and_not_listed() {
             (page.total(), page.left_out(), page.unreadable()),
             (2, 1, 0)
         );
-        let skipped = handle.delete_all_message_requests().await.unwrap();
-        assert_eq!((skipped.deleted(), skipped.unreadable()), (1, 1));
-        let account = of(&damaged.unwrap());
+        assert!(page.left_out_names().is_empty(), "no delete removes it");
+        let skipped = handle.delete_message_requests(&named).await.unwrap();
+        assert_eq!(
+            (skipped.deleted(), skipped.unreadable(), skipped.gone()),
+            (1, 1, 0)
+        );
+        let account = of(&damaged);
         let one = handle.delete_message_request(&account).await;
         assert!(refused_as(&one, &DeleteRequestError::Unreadable));
     })
@@ -510,7 +531,7 @@ async fn deleting_what_is_no_request_or_not_readable_is_refused_with_a_typed_err
 }
 
 #[tokio::test]
-async fn delete_all_removes_every_request_keeps_the_contacts_and_a_second_call_finds_none() {
+async fn naming_every_request_removes_all_keeps_the_contacts_and_a_second_call_finds_none() {
     within(async {
         let mut contact = None;
         let home = home_with(|profile| {
@@ -522,11 +543,14 @@ async fn delete_all_removes_every_request_keeps_the_contacts_and_a_second_call_f
         let contact = of(&contact.unwrap());
         let (handle, _script) = running(&home).await;
 
-        let deleted = handle.delete_all_message_requests().await.unwrap();
-        let again = handle.delete_all_message_requests().await.unwrap();
+        let named = listed_names(&handle).await;
+        let deleted = handle.delete_message_requests(&named).await.unwrap();
+        let again = handle.delete_message_requests(&named).await.unwrap();
 
-        assert_eq!((deleted.deleted(), deleted.unreadable()), (3, 0));
-        assert_eq!((again.deleted(), again.unreadable()), (0, 0));
+        let counts =
+            |done: DeletedMessageRequests| (done.deleted(), done.unreadable(), done.gone());
+        assert_eq!(counts(deleted), (3, 0, 0));
+        assert_eq!(counts(again), (0, 0, 3));
         let page = handle.message_requests(None, size(10)).await.unwrap();
         assert!(page.rows().is_empty());
         let contacts = handle
@@ -550,25 +574,32 @@ async fn an_accepted_contact_is_deleted_by_neither_call() {
     within(async {
         let mut left_behind = None;
         let home = home_with(|profile| {
-            let peer = requested(profile, mothers::provisioning_b(), 1);
+            left_behind = Some(requested(profile, mothers::provisioning_b(), 1));
+        });
+        let peer = left_behind.unwrap();
+        let account = of(&peer);
+        let (earlier, _script) = running(&home).await;
+        let named = listed_names(&earlier).await;
+        assert_eq!(named.len(), 1);
+        earlier.close().await.unwrap();
+        {
             // A racing write left the head beside the correspondent record.
+            let profile = home.reopened().await;
             profile
                 .add_correspondent_crypto(&peer.account_id())
                 .unwrap();
             profile
                 .write_request_head_for_a_test(&peer.account_id(), 1)
                 .unwrap();
-            left_behind = Some(peer);
-        });
-        let account = of(&left_behind.unwrap());
+        }
         let (handle, _script) = running(&home).await;
 
         let one = handle.delete_message_request(&account).await;
-        let all = handle.delete_all_message_requests().await.unwrap();
+        let all = handle.delete_message_requests(&named).await.unwrap();
         let page = handle.message_requests(None, size(10)).await.unwrap();
 
         assert!(refused_as(&one, &DeleteRequestError::Accepted));
-        assert_eq!((all.deleted(), all.unreadable()), (0, 0));
+        assert_eq!((all.deleted(), all.unreadable(), all.gone()), (0, 0, 1));
         assert!(page.rows().is_empty(), "an accepted account is no request");
         let contacts = handle
             .contact_list(None, ContactListPageSize::default())
@@ -590,9 +621,10 @@ async fn the_list_and_both_deletes_make_no_request_to_any_node() {
         let (handle, script) = running(&home).await;
         let page = handle.message_requests(None, size(1)).await.unwrap();
         let first = page.rows()[0].account_id();
+        let named = listed_names(&handle).await;
 
         handle.delete_message_request(&first).await.unwrap();
-        handle.delete_all_message_requests().await.unwrap();
+        handle.delete_message_requests(&named).await.unwrap();
 
         assert!(
             handle
@@ -625,7 +657,7 @@ async fn a_closed_handle_answers_closed_to_the_three_calls() {
         let one = handle
             .delete_message_request(&AccountId::from_crypto(Peer::new(SEED_G).account_id()))
             .await;
-        let all = handle.delete_all_message_requests().await;
+        let all = handle.delete_message_requests(&[]).await;
 
         assert!(matches!(list, Err(HandleError::Closed)));
         assert!(matches!(one, Err(HandleError::Closed)));

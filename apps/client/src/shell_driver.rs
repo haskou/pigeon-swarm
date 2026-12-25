@@ -352,9 +352,9 @@ async fn requests_answer(
             with: request.account,
             answer: backend.delete_request(request).await,
         }),
-        ShellEffect::DeleteAllRequests { op } => Ok(PortAnswer::AllRequestsDeleted {
+        ShellEffect::DeleteRequests { op, requests } => Ok(PortAnswer::RequestsDeleted {
             op,
-            answer: backend.delete_all_requests().await,
+            answer: backend.delete_requests(requests).await,
         }),
         ShellEffect::LoadRequestTexts { op, request } => Ok(PortAnswer::RequestTextsLoaded {
             op,
@@ -516,7 +516,7 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
         | ShellEffect::LoadRequests { .. }
         | ShellEffect::AcceptRequest { .. }
         | ShellEffect::DeleteRequest { .. }
-        | ShellEffect::DeleteAllRequests { .. }
+        | ShellEffect::DeleteRequests { .. }
         | ShellEffect::LoadRequestTexts { .. }
         | ShellEffect::ReadStrangers { .. }
         | ShellEffect::SetStrangers { .. }

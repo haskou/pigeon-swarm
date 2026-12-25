@@ -185,19 +185,22 @@ fn a_replay_after_the_delete_of_a_contact_is_refused_at_the_open_and_keeps_its_t
 }
 
 #[test]
-fn a_fault_inside_the_delete_of_one_or_of_all_leaves_every_row_and_the_next_delete_succeeds() {
+fn a_fault_inside_the_delete_of_one_or_of_many_leaves_every_row_and_the_next_delete_succeeds() {
     let bob = bob(0);
     let (first, second) = (stranger(0), stranger(1));
     arrives(&bob, &first, 0, 10);
     arrives(&bob, &second, 0, 20);
     let before = every_row(&bob);
+    let named = bob.profile.listed_request_names_for_a_test();
     {
         let _armed = crate::profile::contact_deletion::fault_hook::set(|| {
             Err(pigeon_store::error::StoreError::ReservedRecordName)
         });
 
         let one = bob.profile.delete_message_request(&first.account_id());
-        let all = bob.profile.delete_all_message_requests(&Closing::never());
+        let all = bob
+            .profile
+            .delete_message_requests(&named, &Closing::never());
 
         assert!(matches!(one, Err(crate::error::DeleteRequestError::Sdk(_))));
         assert!(all.is_err());
@@ -206,7 +209,7 @@ fn a_fault_inside_the_delete_of_one_or_of_all_leaves_every_row_and_the_next_dele
 
     let deleted = bob
         .profile
-        .delete_all_message_requests(&Closing::never())
+        .delete_message_requests(&named, &Closing::never())
         .unwrap();
 
     assert_eq!(deleted.removed().len(), 2);

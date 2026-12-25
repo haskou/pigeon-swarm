@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The questions about the message requests and what their answers do: accept
-//! one, delete one, delete all.
+//! one, delete one, delete many.
 //!
 //! Nothing is accepted or deleted before the confirmation, and a call that runs
 //! is neither repeated nor cancelled. A refusal stays in the question with its
 //! reason; only a full history is said on the page, beside the two ways to make
 //! room. An answer of another operation changes nothing, with one exception:
 //! an accept or a deletion that succeeded reads the lists again, whoever waits.
+//!
+//! The question about many keeps the requests it was opened over, whatever the
+//! list shows meanwhile: its number, its call and the rows that go are those.
+//! "Delete all" and "Delete what cannot be read" are this one question over two
+//! sets.
 
 use super::{Chosen, Said, Texts, may_accept};
 use crate::model::shell::{Link, Op, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
-    AcceptFault, Accepted, AccountKey, RequestDeleteFault, RequestLine, TextsFault,
+    AcceptFault, Accepted, AccountKey, RequestDeleteFault, RequestLine, RequestSet,
+    RequestsDeleted, TextsFault,
 };
 
 /// Whether a deletion can be tried again after one that failed with `fault`.
@@ -56,16 +62,18 @@ pub enum RequestAsk {
         /// The operation that asked.
         op: Op,
     },
-    /// "Delete all requests?". Its title counts the rows of the list as it is
-    /// now.
+    /// "Delete these requests?", asked by "Delete all" and by "Delete what
+    /// cannot be read".
     DeleteAll {
+        /// The requests of the moment of the press: the title counts them.
+        requests: RequestSet,
         /// Why the last deletion failed.
         fault: Option<RequestDeleteFault>,
     },
-    /// The deletion of every request runs, for the operation `op`.
+    /// The deletion of the requests runs, for the operation `op`.
     DeletingAll {
-        /// The count the person confirmed.
-        count: usize,
+        /// The requests the person confirmed.
+        requests: RequestSet,
         /// The operation that asked.
         op: Op,
     },
@@ -83,7 +91,7 @@ impl RequestAsk {
         }
     }
 
-    /// The request the dialog is about; `None` for all of them.
+    /// The request the dialog is about; `None` when it is about many.
     pub(super) const fn line_mut(&mut self) -> Option<&mut RequestLine> {
         match self {
             Self::Accept { line, .. }
@@ -134,14 +142,26 @@ pub(in crate::model::shell) fn ask_delete(shell: &Shell) -> Step {
     Ok(asking(shell, RequestAsk::Delete { line, fault: None }))
 }
 
-/// "Delete all" over the list: its confirmation. A list with no row has
-/// nothing it could delete.
+/// "Delete all" over the list: the confirmation for the rows it has now.
 pub(in crate::model::shell) fn ask_delete_all(shell: &Shell) -> Step {
-    let shown = shell.requests_pane().is_some();
-    if !shell.uncovered() || !shown || shell.requests.rows().is_empty() {
+    let keys = shell.requests.rows().iter().map(RequestLine::key);
+    ask_delete_set(shell, RequestSet::Listed(keys.collect()))
+}
+
+/// "Delete what cannot be read": the confirmation for the requests with no row
+/// that can be deleted now.
+pub(in crate::model::shell) fn ask_delete_unreadable(shell: &Shell) -> Step {
+    let keys = shell.requests.deletable().to_vec();
+    ask_delete_set(shell, RequestSet::Unreadable(keys))
+}
+
+/// The confirmation for `requests`. With none there is nothing to delete.
+fn ask_delete_set(shell: &Shell, requests: RequestSet) -> Step {
+    if !shell.uncovered() || shell.requests_pane().is_none() || requests.count() == 0 {
         return Err(Refusal::Unexpected);
     }
-    Ok(asking(shell, RequestAsk::DeleteAll { fault: None }))
+    let fault = None;
+    Ok(asking(shell, RequestAsk::DeleteAll { requests, fault }))
 }
 
 /// "Cancel", the cross, the backdrop or Escape: nothing is accepted and
@@ -189,13 +209,16 @@ pub(in crate::model::shell) fn confirm(shell: &Shell) -> Step {
                 ShellEffect::DeleteRequest { op, request },
             )
         }
-        RequestAsk::DeleteAll { fault } if may_delete(fault) => (
-            RequestAsk::DeletingAll {
-                count: shell.requests.rows().len(),
-                op,
-            },
-            ShellEffect::DeleteAllRequests { op },
-        ),
+        RequestAsk::DeleteAll { requests, fault } if may_delete(fault) => {
+            let asked = requests.clone();
+            (
+                RequestAsk::DeletingAll { requests, op },
+                ShellEffect::DeleteRequests {
+                    op,
+                    requests: asked,
+                },
+            )
+        }
         RequestAsk::Delete { .. } | RequestAsk::DeleteAll { .. } => {
             return Err(Refusal::Unexpected);
         }
@@ -320,40 +343,46 @@ pub(in crate::model::shell) fn deleted(
     })
 }
 
-/// The answer of `delete_all_requests` of the operation `op`: how many stay
-/// because this device cannot read them.
-pub(in crate::model::shell) fn all_deleted(
+/// The answer of `delete_requests` of the operation `op`. The rows that were
+/// asked about go and no other does; the page says what the answer counts.
+pub(in crate::model::shell) fn many_deleted(
     shell: &Shell,
     op: Op,
-    answer: Result<usize, RequestDeleteFault>,
+    answer: Result<RequestsDeleted, RequestDeleteFault>,
 ) -> Step {
-    let waited = matches!(
-        shell.request_ask,
-        Some(RequestAsk::DeletingAll { op: asked, .. }) if asked == op
-    );
-    match answer {
-        Ok(rest) => {
-            if !waited {
-                if !matches!(shell.link, Link::Open(_)) {
-                    return Err(Refusal::Unexpected);
-                }
-                return Ok(shell.clone().reading_requests());
+    let requests = match &shell.request_ask {
+        Some(RequestAsk::DeletingAll {
+            requests,
+            op: asked,
+        }) if *asked == op => requests.clone(),
+        Some(
+            RequestAsk::Accept { .. }
+            | RequestAsk::Accepting { .. }
+            | RequestAsk::Delete { .. }
+            | RequestAsk::Deleting { .. }
+            | RequestAsk::DeleteAll { .. }
+            | RequestAsk::DeletingAll { .. },
+        )
+        | None => {
+            if answer.is_err() || !matches!(shell.link, Link::Open(_)) {
+                return Err(Refusal::Unexpected);
             }
+            return Ok(shell.clone().reading_requests());
+        }
+    };
+    Ok(match answer {
+        Ok(done) => {
             let mut next = Shell {
                 request_ask: None,
                 ..shell.clone()
             };
-            if let Some(list) = &mut next.requests.list {
-                list.rows.clear();
-                list.unreadable = list.unreadable.max(rest);
-            }
-            // Settled by what is left, so it says "all" only when nothing is.
-            Ok(next.saying(Said::DeletedAll).settled().reading_requests())
+            next.requests.forget_many(&requests, done);
+            next.saying(Said::of(done)).settled().reading_requests()
         }
-        Err(fault) if waited => {
+        Err(fault) => {
             let fault = Some(fault);
-            Ok(asking(shell, RequestAsk::DeleteAll { fault }))
+            let (next, effect) = asking(shell, RequestAsk::DeleteAll { requests, fault });
+            (next.settled(), effect)
         }
-        Err(_) => Err(Refusal::Unexpected),
-    }
+    })
 }

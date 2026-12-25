@@ -9,8 +9,10 @@ use pigeon_core::history::settings::MIN_CONVERSATION_BYTES;
 use super::*;
 use crate::error::ContactError;
 use crate::heard_from::{contains, plant_row_for_a_test};
-use crate::message_requests::tests::fixtures::{Stranger, plant_request, plant_text};
-use crate::message_requests::{delete_all_in, move_texts_in};
+use crate::message_requests::tests::fixtures::{
+    Stranger, every_request_name, plant_request, plant_text,
+};
+use crate::message_requests::{delete_named_in, move_texts_in};
 use crate::outbox::PruneRun;
 use crate::{contact_removal, contacts};
 
@@ -106,10 +108,17 @@ fn a_deleted_request_leaves_no_mark() {
     let person = Stranger::new(1);
     plant_request(database, &person, 10, false, &[]);
     plant_text(database, &person);
+    let named = every_request_name(database);
 
     database
         .transaction(|transaction| {
-            delete_all_in(transaction, &OutboxSettings::default(), 5_000, || false)
+            delete_named_in(
+                transaction,
+                &OutboxSettings::default(),
+                &named,
+                5_000,
+                || false,
+            )
         })
         .unwrap();
 

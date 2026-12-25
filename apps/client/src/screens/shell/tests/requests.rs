@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The message requests in a page: the entry, the list, the panel, the three
+//! The message requests in a page: the entry, the list, the panel, the four
 //! questions, and the words about the sender in each state.
 
 use pigeon_platform::utc_offset::UtcOffset;
@@ -16,16 +16,16 @@ use crate::model::shell::{
 };
 use crate::port::chat::{
     AcceptFault, Accepted, ChatEvent, ContactLine, ContactPage, ListFault, MessageText,
-    NumberFault, RequestDeleteFault, RequestLine, RequestList, RequestTexts, RequestTrust,
-    StrangersFault, TextsFault, Trust, TypedNumber,
+    NumberFault, RequestDeleteFault, RequestLine, RequestList, RequestSet, RequestTexts,
+    RequestTrust, RequestsDeleted, StrangersFault, TextsFault, Trust, TypedNumber,
 };
 use crate::port::doubles::chat::{
     ChatCall, ChatScript, TEXTS_FAULTS, account_number, card_found, contact, key, number, request,
-    request_list, request_texts,
+    request_list, request_texts, unreadable_list,
 };
 use crate::port::first_run::Tier;
 use crate::screens::shell::handlers::{
-    FieldForm, ShellControl, StrangersPress, erase_chat_form, request_form,
+    DeleteManyPress, FieldForm, ShellControl, StrangersPress, erase_chat_form, request_form,
 };
 use crate::test_probes::{
     assert_line_shows_text, assert_only_user_colours, assert_slot_shows_text,
@@ -157,8 +157,38 @@ pub(super) fn each_question() -> Vec<(&'static str, Shell)> {
         ),
         (
             "delete all requests",
-            pressed(start, UserEvent::RequestDeleteAllPressed),
+            pressed(start.clone(), UserEvent::RequestDeleteAllPressed),
         ),
+        (
+            "delete the requests that cannot be read",
+            pressed(beside(start, 2), UserEvent::RequestDeleteUnreadablePressed),
+        ),
+    ]
+}
+
+/// `shell` with three requests more that cannot be read, of which `deletable` can
+/// be deleted.
+fn beside(mut shell: Shell, deletable: usize) -> Shell {
+    let rows = shell.requests.rows().to_vec();
+    shell.requests.list = Some(unreadable_list(rows, 3, deletable));
+    shell
+}
+
+/// What a deletion of many came to: the three counts.
+const fn counts(deleted: usize, unreadable: usize, gone: usize) -> RequestsDeleted {
+    RequestsDeleted {
+        deleted,
+        unreadable,
+        gone,
+    }
+}
+
+/// `count` requests of the list, or of those that cannot be read.
+fn sets(count: usize) -> [RequestSet; 2] {
+    let rows = (0..count).map(|_| request(12, None, SEEN_MS).key());
+    [
+        RequestSet::Listed(rows.collect()),
+        RequestSet::Unreadable(unreadable_list(vec![], count, count).deletable),
     ]
 }
 
@@ -278,6 +308,14 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
         "unreadable and a row".to_owned(),
         page_of(unreadable(vec![request(12, None, SEEN_MS)])),
     ));
+    states.push((
+        "unreadable alone that can be deleted".to_owned(),
+        beside(page(vec![]), 1),
+    ));
+    states.push((
+        "unreadable that can be deleted and a row".to_owned(),
+        beside(page(vec![named(11, RequestTrust::NotCompared)]), 3),
+    ));
     let mut first = open_with_two();
     first.requests.loading = Some(Op::new(3));
     states.push((
@@ -301,6 +339,13 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
             states.push((name, comparing(shown, check)));
         }
     }
+    states.extend(ends_and_deletions());
+    states
+}
+
+/// What the page says after an answer, and each question about a deletion.
+fn ends_and_deletions() -> Vec<(String, Shell)> {
+    let mut states = Vec::new();
     for said in [
         Said::Accepted(Accepted::default()),
         Said::Accepted(Accepted {
@@ -316,9 +361,9 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
             not_kept: false,
         }),
         Said::Deleted,
-        Said::DeletedAll,
-        Said::Rest(1),
-        Said::Rest(2),
+        Said::DeletedMany(counts(1, 0, 1)),
+        Said::DeletedMany(counts(2, 1, 0)),
+        Said::DeletedMany(counts(0, 2, 0)),
         Said::Gone,
     ] {
         states.push((format!("said {said:?}"), saying(said)));
@@ -332,20 +377,32 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
                 fault,
             }),
         ));
+        for requests in sets(3) {
+            states.push((
+                format!("delete {requests:?} {fault:?}"),
+                asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteAll {
+                    requests,
+                    fault,
+                }),
+            ));
+        }
+    }
+    for requests in [sets(1), sets(3)].concat() {
         states.push((
-            format!("delete all {fault:?}"),
+            format!("delete {requests:?}"),
             asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteAll {
-                fault,
+                requests: requests.clone(),
+                fault: None,
+            }),
+        ));
+        states.push((
+            format!("deleting {requests:?}"),
+            asked(RequestTrust::NotCompared, |_| RequestAsk::DeletingAll {
+                requests,
+                op: Op::new(9),
             }),
         ));
     }
-    states.push((
-        "deleting all".to_owned(),
-        asked(RequestTrust::NotCompared, |_| RequestAsk::DeletingAll {
-            count: 3,
-            op: Op::new(9),
-        }),
-    ));
     states
 }
 
@@ -401,12 +458,10 @@ fn texts_states() -> Vec<(String, Shell)> {
     states
 }
 
-/// The list `rows` with two requests this device cannot read.
+/// The list `rows` with two requests this device cannot read and no deletion
+/// removes.
 fn unreadable(rows: Vec<RequestLine>) -> RequestList {
-    RequestList {
-        rows,
-        unreadable: 2,
-    }
+    unreadable_list(rows, 2, 0)
 }
 
 /// The opening tag of the text button that submits the form of `control`.
@@ -537,7 +592,7 @@ fn a_list_that_is_read_once_more_stays_with_its_actions() {
     for control in [
         ShellControl::RequestAccept,
         ShellControl::RequestDelete,
-        ShellControl::RequestDeleteAll,
+        ShellControl::RequestDeleteMany(DeleteManyPress::All),
     ] {
         assert!(offers(&run, control), "{control:?}");
     }
@@ -546,11 +601,57 @@ fn a_list_that_is_read_once_more_stays_with_its_actions() {
 #[test]
 fn delete_all_is_offered_only_over_a_row() {
     let run = Run::at(page(vec![named(11, RequestTrust::NotCompared)]));
-    assert!(offers(&run, ShellControl::RequestDeleteAll));
+    assert!(offers(
+        &run,
+        ShellControl::RequestDeleteMany(DeleteManyPress::All)
+    ));
     for shell in [page(vec![]), page_of(unreadable(vec![]))] {
         let run = Run::at(shell);
-        assert!(!offers(&run, ShellControl::RequestDeleteAll));
+        assert!(!offers(
+            &run,
+            ShellControl::RequestDeleteMany(DeleteManyPress::All)
+        ));
         assert!(!run.html().contains(&say(list::DELETE_ALL)));
+    }
+}
+
+#[test]
+fn delete_what_cannot_be_read_is_offered_when_one_of_them_can_be_deleted() {
+    let row = || vec![named(11, RequestTrust::NotCompared)];
+    for rows in [vec![], row()] {
+        for deletable in [0, 1, 2] {
+            let start = beside(page(rows.clone()), deletable);
+            let asked = RequestSet::Unreadable(start.requests.deletable().to_vec());
+            let runtime = ChatScript {
+                delete_requests: Ok(counts(deletable, 0, 0)),
+                ..script(rows.clone())
+            };
+            let mut run = over(start, runtime);
+            let html = run.html();
+            let (_, line) = html
+                .split_once("<div class=\"requests-unreadable\">")
+                .expect("the line that counts them");
+            let (line, _) = line.split_once("</div>").expect("its end");
+            assert!(line.contains("3 requests cannot be read on this device"));
+            let button = "Delete what cannot be read";
+            assert_eq!(line.contains(button), deletable > 0, "{line}");
+            assert_eq!(html.matches(button).count(), usize::from(deletable > 0));
+            let control = ShellControl::RequestDeleteMany(DeleteManyPress::Unreadable);
+            assert_eq!(offers(&run, control), deletable > 0);
+            if deletable == 0 {
+                continue;
+            }
+            assert!(run.press(control));
+            let title = match deletable {
+                1 => "Delete 1 request that cannot be read?",
+                _ => "Delete 2 requests that cannot be read?",
+            };
+            assert!(run.html().contains(title), "{}", run.html());
+            assert!(run.press(ShellControl::RequestConfirm));
+            assert!(run.chat.calls().contains(&ChatCall::DeleteRequests(asked)));
+            // No row went before the list was read again, and none after it.
+            assert_eq!(run.model().requests.rows(), rows);
+        }
     }
 }
 
@@ -1306,51 +1407,237 @@ fn delete_asks_first_then_deletes_that_request() {
     assert!(!html.contains(NAME), "{html}");
 }
 
+/// Hands `run` a list read because of a message: `list`.
+fn relist(run: &mut Run, list: RequestList) {
+    run.apply(ShellEvent::Runtime(ChatEvent::RequestsChanged {
+        from: None,
+    }));
+    let op = run.model().requests.loading.expect("a read runs");
+    run.apply(ShellEvent::Port(PortAnswer::RequestsLoaded {
+        op,
+        answer: Ok(list),
+    }));
+}
+
 #[test]
-fn delete_all_names_the_count_and_says_what_it_left() {
-    let rows = || {
-        vec![
-            named(11, RequestTrust::NotCompared),
-            request(12, None, SEEN_MS),
-        ]
+fn delete_all_leaves_the_requests_that_came_while_its_question_was_open() {
+    let rows = vec![
+        named(11, RequestTrust::NotCompared),
+        request(12, None, SEEN_MS),
+        request(13, None, SEEN_MS),
+    ];
+    let keys = rows.iter().map(RequestLine::key).collect();
+    // One arrives, one is evicted, and a newer one of the first account comes.
+    let third = request(14, Some("Lince"), SEEN_MS + 60_000);
+    let newer = request(11, Some("Vega"), SEEN_MS + 60_000);
+    let left = vec![third, newer];
+    let runtime = ChatScript {
+        delete_requests: Ok(counts(1, 0, 2)),
+        ..script(left.clone())
     };
-    for (left, line) in [
-        (0, say(delete::DELETED_ALL)),
-        (1, "1 could not be deleted".to_owned()),
-    ] {
-        let runtime = ChatScript {
-            delete_requests: Ok(left),
-            requests: Ok(RequestList {
-                rows: vec![],
-                unreadable: left,
-            }),
-            ..held()
-        };
-        let mut run = over(page(rows()), runtime);
-        assert!(run.press(ShellControl::RequestDeleteAll));
-        assert!(run.html().contains("Delete all 2 requests?"));
-        assert!(run.press(ShellControl::RequestConfirm));
-        assert!(run.chat.calls().contains(&ChatCall::DeleteAllRequests));
-        let html = run.html();
-        assert!(html.contains(&line), "{html}");
-        assert_eq!(html.contains(&say(delete::DELETED_ALL)), left == 0);
+    let mut run = over(page(rows.clone()), runtime);
+    assert!(run.press(ShellControl::RequestDeleteMany(DeleteManyPress::All)));
+    assert!(run.html().contains("Delete 3 requests?"));
+    relist(
+        &mut run,
+        request_list([left.clone(), vec![rows[1].clone()]].concat()),
+    );
+    assert!(run.html().contains("Delete 3 requests?"));
+    assert!(run.press(ShellControl::RequestConfirm));
+    let call = ChatCall::DeleteRequests(RequestSet::Listed(keys));
+    assert!(run.chat.calls().contains(&call), "{:?}", run.chat.calls());
+    assert_eq!(run.model().requests.rows(), left);
+    let html = run.html();
+    assert!(html.contains("1 request deleted."), "{html}");
+    for name in ["Lince", "Vega"] {
+        assert!(html.contains(&format!("<bdi>{name}</bdi>")), "{html}");
+    }
+}
+
+/// What the page says after a deletion of many in each language: for one and for
+/// many that were deleted, and for one and for many that were not.
+const AFTER_MANY: [(Language, [&str; 4]); 2] = [
+    (
+        Language::ENGLISH,
+        [
+            "1 request deleted.",
+            "3 requests deleted.",
+            "1 could not be deleted",
+            "3 could not be deleted",
+        ],
+    ),
+    (
+        Language::SPANISH,
+        [
+            "Se ha eliminado 1 solicitud.",
+            "Se han eliminado 3 solicitudes.",
+            "Queda 1 sin eliminar",
+            "Quedan 3 sin eliminar",
+        ],
+    ),
+];
+
+#[test]
+fn after_a_deletion_of_many_the_page_says_the_counts_of_the_answer_and_never_all() {
+    for (language, words) in AFTER_MANY {
+        for (done, told) in [
+            (counts(1, 0, 0), vec![0]),
+            (counts(3, 0, 0), vec![1]),
+            (counts(1, 0, 2), vec![0]),
+            (counts(1, 3, 0), vec![0, 3]),
+            (counts(3, 1, 1), vec![1, 2]),
+            (counts(0, 1, 0), vec![2]),
+            (counts(0, 3, 1), vec![3]),
+            (counts(0, 0, 3), vec![]),
+        ] {
+            let mut shell = asked(RequestTrust::NotCompared, |_| RequestAsk::DeletingAll {
+                requests: sets(done.deleted + done.unreadable + done.gone)[0].clone(),
+                op: Op::new(9),
+            });
+            let answer = PortAnswer::RequestsDeleted {
+                op: Op::new(9),
+                answer: Ok(done),
+            };
+            shell = after(shell, ShellEvent::Port(answer));
+            let html = Run::speaking(shell, language).html();
+            for (place, line) in words.iter().enumerate() {
+                assert_eq!(
+                    html.contains(line),
+                    told.contains(&place),
+                    "{done:?} {line}"
+                );
+            }
+            let gone = english().in_language(language).plain(one::GONE_TITLE);
+            assert_eq!(
+                html.contains(&gone.to_string()),
+                told.is_empty(),
+                "{done:?}: {html}"
+            );
+            for all in ["All requests deleted", "todas las solicitudes"] {
+                assert!(!html.contains(all), "{done:?}: {html}");
+            }
+        }
+    }
+}
+
+/// The title and the body of a question about one request and about three.
+type ForOneAndThree = [(&'static str, &'static str); 2];
+
+/// The words of the two questions about many in each language: the title and the
+/// body for one and for three, first of the list and then of what cannot be read.
+const ABOUT_MANY: [(Language, [ForOneAndThree; 2]); 2] = [
+    (
+        Language::ENGLISH,
+        [
+            [
+                (
+                    "Delete 1 request?",
+                    "This removes the request and what this device kept of it. We do not tell the \
+                     person. They can write again, and a new request may appear. A request that \
+                     arrives while you decide is not deleted.",
+                ),
+                (
+                    "Delete 3 requests?",
+                    "This removes the requests and what this device kept of them. We do not tell \
+                     anyone. Those people can write again, and new requests may appear. A request \
+                     that arrives while you decide is not deleted.",
+                ),
+            ],
+            [
+                (
+                    "Delete 1 request that cannot be read?",
+                    "You cannot see here who sent it. This removes the request and what this \
+                     device kept of it. We do not tell the person. They can write again, and a new \
+                     request may appear.",
+                ),
+                (
+                    "Delete 3 requests that cannot be read?",
+                    "You cannot see here who sent them. This removes the requests and what this \
+                     device kept of them. We do not tell anyone. Those people can write again, and \
+                     new requests may appear.",
+                ),
+            ],
+        ],
+    ),
+    (
+        Language::SPANISH,
+        [
+            [
+                (
+                    "¿Eliminar 1 solicitud?",
+                    "Se borra la solicitud y lo que este dispositivo guardó de ella. No se lo \
+                     decimos a la persona. Puede volver a escribir y es posible que aparezca una \
+                     solicitud nueva. Una solicitud que llegue mientras decides no se elimina.",
+                ),
+                (
+                    "¿Eliminar 3 solicitudes?",
+                    "Se borran las solicitudes y lo que este dispositivo guardó de ellas. No se lo \
+                     decimos a nadie. Esas personas pueden volver a escribir y es posible que \
+                     aparezcan solicitudes nuevas. Una solicitud que llegue mientras decides no se \
+                     elimina.",
+                ),
+            ],
+            [
+                (
+                    "¿Eliminar 1 solicitud que no se puede leer?",
+                    "Aquí no puedes ver quién la envió. Se borra la solicitud y lo que este \
+                     dispositivo guardó de ella. No se lo decimos a la persona. Puede volver a \
+                     escribir y es posible que aparezca una solicitud nueva.",
+                ),
+                (
+                    "¿Eliminar 3 solicitudes que no se pueden leer?",
+                    "Aquí no puedes ver quién las envió. Se borran las solicitudes y lo que este \
+                     dispositivo guardó de ellas. No se lo decimos a nadie. Esas personas pueden \
+                     volver a escribir y es posible que aparezcan solicitudes nuevas.",
+                ),
+            ],
+        ],
+    ),
+];
+
+#[test]
+fn a_question_about_many_reads_its_number_and_its_body_and_names_nobody() {
+    for (language, words) in ABOUT_MANY {
+        for (place, count) in [1, 3].into_iter().enumerate() {
+            for (requests, of_set) in sets(count).into_iter().zip(words) {
+                let (title, body) = of_set[place];
+                let shell = asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteAll {
+                    requests,
+                    fault: None,
+                });
+                let html = Run::speaking(shell, language).html();
+                let (_, dialog) = html.split_once("role=\"dialog\"").expect("a dialog");
+                let (tag, inside) = dialog.split_once('>').expect("its tag");
+                // A screen reader says the title and the body with the dialog.
+                assert!(tag.contains("aria-labelledby=\"dialog-title\""), "{tag}");
+                assert!(
+                    tag.contains("aria-describedby=\"dialog-requests-body\""),
+                    "{tag}"
+                );
+                assert!(inside.contains(&format!(">{title}</h2>")), "{inside}");
+                let said = format!("<p id=\"dialog-requests-body\">{body}</p>");
+                assert!(inside.contains(&said), "{inside}");
+                assert!(!inside.contains(NAME), "{inside}");
+                assert!(!inside.contains("who-box"), "{inside}");
+                let cancel = button_of(&html, ShellControl::RequestCancel);
+                assert!(cancel.contains("autofocus"), "{cancel}");
+                let delete = english().in_language(language).plain(one::DELETE);
+                let foot = inside.split_once("<footer").expect("the foot").1;
+                assert!(foot.contains(&format!(">{delete}<")), "{foot}");
+            }
+        }
     }
 }
 
 #[test]
-fn all_deleted_is_not_drawn_beside_a_request_that_cannot_be_read() {
-    let runtime = ChatScript {
-        delete_requests: Ok(0),
-        requests: Ok(unreadable(vec![])),
-        ..held()
-    };
-    let mut run = over(chosen(RequestTrust::NotCompared), runtime);
-    assert!(run.press(ShellControl::RequestDeleteAll));
-    assert!(run.press(ShellControl::RequestConfirm));
-    let html = run.html();
-    assert!(html.contains("cannot be read on this device"), "{html}");
-    assert!(html.contains("could not be deleted"), "{html}");
-    assert!(!html.contains(&say(delete::DELETED_ALL)), "{html}");
+fn the_button_for_what_cannot_be_read_has_its_words_in_each_language() {
+    for (language, label) in [
+        (Language::ENGLISH, "Delete what cannot be read"),
+        (Language::SPANISH, "Eliminar lo que no se puede leer"),
+    ] {
+        let html = Run::speaking(beside(page(vec![]), 1), language).html();
+        assert!(html.contains(label), "{html}");
+    }
 }
 
 #[test]
@@ -1400,7 +1687,14 @@ fn cancel_comes_first_with_the_focus_and_a_call_that_runs_turns_the_button_off()
     for shell in [
         asked(trust, |line| RequestAsk::Accepting { line, op }),
         asked(trust, |line| RequestAsk::Deleting { line, op }),
-        asked(trust, |_| RequestAsk::DeletingAll { count: 2, op }),
+        asked(trust, |_| RequestAsk::DeletingAll {
+            requests: sets(2)[0].clone(),
+            op,
+        }),
+        asked(trust, |_| RequestAsk::DeletingAll {
+            requests: sets(2)[1].clone(),
+            op,
+        }),
     ] {
         let html = Run::at(shell).html();
         assert!(button_of(&html, ShellControl::RequestConfirm).contains("disabled"));

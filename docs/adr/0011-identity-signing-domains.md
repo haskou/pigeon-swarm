@@ -1314,8 +1314,8 @@ a deleted one gets back exactly the one its return replaced. The delete and the 
 correspondent removes the head, refuses (`RequestTextsLeft`) while a text of the request is left, and keeps the list, which belongs to the account and outlives the acceptance; only the delete and the
 eviction remove the account. An account holds the correspondent record or the head, never both.
 
-**The delete of a message request** (`message_requests/remove.rs`, `delete_in` and `delete_all_in`) is the eviction
-without the token: the user names the request, or asks for all of them, and the same function removes it
+**The delete of a message request** (`message_requests/remove.rs`, `delete_in` and `delete_named_in`) is the eviction
+without the token: the user names one request, or many that the list named, and the same function removes each
 (`remove_checked_in`, then `remove_account_in`), so there is one removal body for the delete of a contact, the eviction and
 the delete of a request. It refuses an account that has a correspondent record (a record that does not read back counts as
 one), so no call of it ever deletes an accepted contact, and it refuses an account without a head (`NotARequest`). It removes
@@ -1329,11 +1329,11 @@ a request with a damaged head or list, and no network input can damage a head, s
 write that tombstone. A request whose contact does not read back is refused (`RequestUnreadable`): the contact holds the floors
 that a tombstone needs. Where the removal writes the tombstone, the whole contact record is read before the first write, its
 device keys and the absence of a tombstone beside it included; where it writes none, nothing reads those keys, so a request
-whose only fault is a device key that is not canonical is removed. `delete_all_in` runs the one-request body for each head in one
-transaction: a request that the delete of one refuses as unreadable is skipped and counted in the answer (`unreadable`), an
-accepted account is skipped, and any other failure rolls back the whole call, as a close of the handle does, which is asked for before each request. A malformed history counter is such a failure, a
+whose only fault is a device key that is not canonical is removed. `delete_named_in` runs the one-request body for each stored head that a name fits (the account and the time first seen, or that the head does not read back, ADR 0028 section 2.9) in one
+transaction: a request that nobody named stays whole, a named one that the delete of one refuses as unreadable is skipped and counted in the answer (`unreadable`), an
+accepted account is never deleted, a named request that is gone is counted (`gone`), and any other failure rolls back the whole call, as a close of the handle does, which is asked for before each stored head. A malformed history counter is such a failure, a
 fault of the whole profile and not of one request: every removal reads the counter of every conversation to rebuild the total
-(ADR 0028 section 2.10), so while one is malformed the delete of any other request, and the delete of all when it has another
+(ADR 0028 section 2.10), so while one is malformed the delete of any other request, and the delete of many when it has another
 request to remove, fails with `HistoryMalformed` and removes nothing. The request that owns the counter is refused as unreadable. Every removal of an account (the delete of a contact, the eviction and
 the delete of a request) ends, in the same transaction, with the settling of the acknowledgements owed to that account
 (`seen_messages::settle_account_in`, one scan and a swap of each owed entry without a second look-up, so an id held in both forms

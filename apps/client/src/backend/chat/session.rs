@@ -14,7 +14,7 @@ use std::time::Duration;
 use pigeon_sdk::handle::{ConversationListCursor, MessagePlace};
 use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::profile::username::AccountHandle;
-use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle};
+use pigeon_sdk::{AccountId, ContactCard, ContactListCursor, Handle, MessageRequestName};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex, Notify};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -29,6 +29,7 @@ use super::commands::Commands;
 use super::contact_devices::Listed;
 use super::delivery::Follow;
 use super::mapping::no_inbox_fault;
+use super::requests::RequestNames;
 use super::reserved::{Own, Reserved};
 use super::retry::Due;
 use super::timing::{CONFIRM_WAIT_START, next_confirm_wait};
@@ -188,6 +189,9 @@ pub(super) struct ChatSession<H: Account = Handle> {
     /// key. A key here opens no chat and sends nothing: it moves to
     /// `accounts` when the request is accepted.
     pub(super) requests: HashMap<AccountKey, AccountId>,
+    /// What the library calls each request the page can ask to delete with
+    /// others. In memory only.
+    pub(super) request_names: RequestNames<MessageRequestName>,
     /// The start of the next page of the contact list.
     pub(super) list_cursors: ListCursors<ContactListCursor>,
     /// The start of the next page of the chats.
@@ -285,6 +289,7 @@ impl<H: Account> ChatSession<H> {
             loop_ended: false,
             accounts: Held::default(),
             requests: HashMap::new(),
+            request_names: RequestNames::default(),
             list_cursors: ListCursors::default(),
             chat_cursors: ListCursors::default(),
             usernames: HashMap::new(),

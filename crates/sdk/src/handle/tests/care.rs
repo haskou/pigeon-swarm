@@ -479,8 +479,9 @@ fn message_request_rows(account: &AccountId) -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "DeleteAllMessageRequests",
-            Command::DeleteAllMessageRequests {
+            "DeleteMessageRequests",
+            Command::DeleteMessageRequests {
+                requests: Slot::new(Vec::new()),
                 reply: Reply::channel().0,
             },
             Care::Whole,

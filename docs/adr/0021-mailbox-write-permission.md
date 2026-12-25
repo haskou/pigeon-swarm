@@ -2597,7 +2597,7 @@ The queue, its storage, the ticket, the limiter, the three requests, the padding
   most `REQUEST_CAP` requests (a contact written by a first message of an account that is no correspondent): at the cap
   the commit of a new request evicts the one first seen longest ago, with everything kept for the request, its texts included, and never refuses
   the new one, so a flood of strangers costs unread requests and never locks a new stranger out. The user can delete one
-  request or all of them: the same removal body as the eviction, a local change with no network request that is not
+  request, or many that the list named: the same removal body as the eviction, a local change with no network request that is not
   synchronised to the linked devices of the account. A text already shown builds no request again when it arrives again
   (the seen message ids stay), and a fresh text of the same sender on a new session is a new request. One request holds at most
   262 144 bytes of session rows and 64 live base keys, each refused for good above (ADR 0014 section 2.6.2). The node cannot enforce a
@@ -2912,8 +2912,10 @@ texts of one request in one answer, oldest first.
   is never acknowledged, and is counted in the answer: a removed device may be in the hands of a thief, whose text must not enter
   the chat as the contact's. The store refuses to write a correspondent record while a text of the request is left, so no path
   accepts an account and forgets its texts.
-- **Removed.** The delete of one request or of all, an eviction and the delete of a contact remove the texts by name, in the one
-  removal body, so a damaged text never blocks the delete. A request with a damaged head is deleted as a contact is, with a
+- **Removed.** The delete of one request or of many, an eviction and the delete of a contact remove the texts by name, in the one
+  removal body, so a damaged text never blocks the delete. The delete of many takes the requests the user confirmed, each named by its
+  account and the time it was first seen, and no other: a request that arrived later stays, also one of the same account in the place of
+  a named one. A text that a named request got after the user saw the list goes with it (ADR 0028 section 2.9). A request with a damaged head is deleted as a contact is, with a
   tombstone, and a damaged list of base keys does not stop the user's delete (ADR 0011 section 2.6.7). An acceptance asks for the head by name only, so sound texts are not lost with it.
 - **Each device of its own.** The texts are not in the provisioning of a linking and are not synchronised: a request accepted or
   deleted on one device stays on the others.

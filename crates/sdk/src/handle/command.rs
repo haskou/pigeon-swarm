@@ -23,7 +23,9 @@ use super::{
     },
     linking::{GatePassword, LinkConfirmation, LinkedView, LinkingCodeText, OfferId, OfferStarted},
     local_contact_name::LocalContactName,
-    message_requests::{DeletedMessageRequests, MessageRequestCursor, MessageRequestPage},
+    message_requests::{
+        DeletedMessageRequests, MessageRequestCursor, MessageRequestName, MessageRequestPage,
+    },
     new_password::NewPassword,
     outbox::{ToSendCursor, ToSendPage},
     own_device_notices::{OwnDeviceChange, OwnDeviceChangeId},
@@ -166,7 +168,7 @@ commands! {
         } -> MessageRequestPage,
         MessageRequestTexts { account: AccountId } -> MessageRequestTexts,
         DeleteMessageRequest { account: AccountId } -> (),
-        DeleteAllMessageRequests {} -> DeletedMessageRequests,
+        DeleteMessageRequests { requests: Vec<MessageRequestName> } -> DeletedMessageRequests,
         RefusesStrangers {} -> bool,
         SetRefuseStrangers { refuse: bool } -> (),
         HeldAccountOfClaim { claim: ClaimedAccount } -> Option<AccountId>,
@@ -273,7 +275,7 @@ impl Command {
             | Self::MessageRequests { .. }
             | Self::MessageRequestTexts { .. }
             | Self::DeleteMessageRequest { .. }
-            | Self::DeleteAllMessageRequests { .. }
+            | Self::DeleteMessageRequests { .. }
             | Self::RefusesStrangers { .. }
             | Self::SetRefuseStrangers { .. }
             | Self::HeldAccountOfClaim { .. }

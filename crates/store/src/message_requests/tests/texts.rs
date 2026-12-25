@@ -11,14 +11,14 @@ use pigeon_crypto::device::DeviceId;
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 
 use super::super::texts::HEADER_LEN;
-use super::fixtures::{NOW, Stranger, every_row_naming, plant_request};
+use super::fixtures::{NOW, Stranger, every_request_name, every_row_naming, plant_request};
 use crate::contact_removal::delete_contact_in;
 use crate::correspondents;
 use crate::database::{Database, RawRecords, Transaction};
 use crate::error::{HistoryError, MessageRequestError, StoreError};
 use crate::history::{self, Direction};
 use crate::message_requests::{
-    ArrivedText, RequestText, count_in, delete_all_in, delete_in, evict_in, head_in, heads_in,
+    ArrivedText, RequestText, count_in, delete_in, delete_named_in, evict_in, head_in, heads_in,
     keep_text_in, move_texts_in, names, room, texts,
 };
 use crate::test_fixture::Profile;
@@ -365,7 +365,7 @@ fn every_removal_of_a_request_leaves_no_text_in_any_row_and_the_other_request_wh
 }
 
 #[test]
-fn the_delete_of_all_requests_takes_every_text_also_one_that_does_not_read_back() {
+fn the_delete_of_many_requests_takes_every_text_also_one_that_does_not_read_back() {
     let profile = Profile::new();
     let database = &profile.database;
     let (sound, damaged) = (requested(database, 1), requested(database, 2));
@@ -375,10 +375,13 @@ fn the_delete_of_all_requests_takes_every_text_also_one_that_does_not_read_back(
             RawRecords::put(transaction, &names::text(&damaged.bytes(), 7), b"gone")
         })
         .unwrap();
+    let named = every_request_name(database);
 
     let deleted = database
         .transaction(|transaction| {
-            delete_all_in(transaction, &OutboxSettings::default(), NOW, || false)
+            delete_named_in(transaction, &OutboxSettings::default(), &named, NOW, || {
+                false
+            })
         })
         .unwrap();
 

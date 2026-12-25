@@ -24,6 +24,7 @@ requests-not-readable =
         [one] 1 request cannot be read on this device
        *[other] { $count } requests cannot be read on this device
     }
+requests-delete-unreadable = Delete what cannot be read
 requests-empty-title = No message requests
 requests-empty-text = When someone you have not added writes to you first, a request may appear here. You get no notification.
 requests-empty-refusing = You refuse requests from people you have not added. You can change that in the privacy settings.
@@ -92,22 +93,36 @@ requests-accept-failed-records = The records of this account did not check out. 
 requests-accept-failed-keys = The key of this account may have been stolen or broken. Cancel, then compare the number.
 requests-accept-failed-other = Try again. If this keeps happening, close Pigeon Swarm and start it again.
 
-## Deleting one request, or all of them
+## Deleting one request, or many
 
 requests-delete-title = Delete this request?
 requests-delete-body = This removes the request and what this device kept of it. We do not tell the person. They can write again, and a new request may appear.
 requests-delete-all-title =
     { $count ->
-        [one] Delete the request?
-       *[other] Delete all { $count } requests?
+        [one] Delete 1 request?
+       *[other] Delete { $count } requests?
     }
 requests-delete-all-body =
     { $count ->
-        [one] This removes the request in the list and what this device kept of it. We do not tell the person. They can write again, and a new request may appear.
-       *[other] This removes every request in the list and what this device kept of them. We do not tell anyone. Those people can write again, and new requests may appear.
+        [one] This removes the request and what this device kept of it. We do not tell the person. They can write again, and a new request may appear. A request that arrives while you decide is not deleted.
+       *[other] This removes the requests and what this device kept of them. We do not tell anyone. Those people can write again, and new requests may appear. A request that arrives while you decide is not deleted.
+    }
+requests-delete-unreadable-title =
+    { $count ->
+        [one] Delete 1 request that cannot be read?
+       *[other] Delete { $count } requests that cannot be read?
+    }
+requests-delete-unreadable-body =
+    { $count ->
+        [one] You cannot see here who sent it. This removes the request and what this device kept of it. We do not tell the person. They can write again, and a new request may appear.
+       *[other] You cannot see here who sent them. This removes the requests and what this device kept of them. We do not tell anyone. Those people can write again, and new requests may appear.
     }
 requests-deleted = Request deleted.
-requests-deleted-all = All requests deleted.
+requests-deleted-many =
+    { $count ->
+        [one] 1 request deleted.
+       *[other] { $count } requests deleted.
+    }
 requests-delete-rest-title =
     { $count ->
         [one] 1 could not be deleted

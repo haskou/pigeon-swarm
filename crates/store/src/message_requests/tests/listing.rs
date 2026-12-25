@@ -2,9 +2,10 @@
 //! The list of the open requests: the order of the heads that read back, apart from the accepted
 //! accounts and from the accounts that hold a contact and no head, and the page that reads its own
 //! contacts and no other. What does not read back is counted: a head for the whole list, a contact
-//! on its page.
+//! on its page. Each request that a delete can be asked for has a name, and no other.
 
 use pigeon_core::message_requests::AccountBytes;
+use pigeon_core::outbox::settings::OutboxSettings;
 use pigeon_crypto::work_count;
 
 use super::fixtures::{
@@ -15,7 +16,8 @@ use crate::contacts;
 use crate::database::{Database, RawRecords};
 use crate::error::{MessageRequestError, StoreError};
 use crate::message_requests::{
-    REQUEST_PAGE_ROWS, RequestPage, names, open_accounts_in, page_in, set_refuses_strangers_in,
+    REQUEST_PAGE_ROWS, RequestName, RequestPage, delete_named_in, names, open_accounts_in, page_in,
+    set_refuses_strangers_in,
 };
 use crate::test_fixture::Profile;
 
@@ -370,4 +372,131 @@ fn a_profile_with_no_request_lists_nothing() {
         seen(whole(&profile.database)),
         (Vec::new(), 0, 0, Vec::new())
     );
+}
+
+/// The delete of the requests `named`: how many went, stay unreadable and are gone.
+fn deleted(database: &Database, named: &[RequestName]) -> (usize, usize, usize) {
+    let named = named.iter().copied().collect();
+    let settings = OutboxSettings::default();
+    let report = database
+        .transaction(|transaction| delete_named_in(transaction, &settings, &named, NOW, || false))
+        .unwrap();
+    (report.removed().len(), report.unreadable(), report.gone())
+}
+
+#[test]
+fn a_row_gives_the_name_that_deletes_its_request_and_no_other() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let strangers = planted(database, 1..=3);
+    let page = whole(database);
+    let [_, middle, _] = page.rows() else {
+        panic!("three rows");
+    };
+
+    assert_eq!(deleted(database, &[middle.name()]), (1, 0, 0));
+
+    let left = [&strangers[2], &strangers[0]].map(Stranger::bytes);
+    assert_eq!(accounts(&whole(database)), left);
+}
+
+#[test]
+fn every_page_names_each_damaged_head_of_a_request_and_its_name_deletes_it() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let strangers = planted(database, 1..=4);
+    for damaged in &strangers[..2] {
+        overwrite(database, &names::head(&damaged.bytes()), &[0xFF; 3]);
+    }
+
+    for (start, size) in [(0, 1), (1, 1), (9, 1)] {
+        let page = page(database, start, size);
+        assert_eq!((page.unreadable(), page.damaged_heads().len()), (2, 2));
+    }
+    let named = whole(database).damaged_heads().to_vec();
+
+    assert_eq!(deleted(database, &named), (2, 0, 0));
+    let left = [&strangers[3], &strangers[2]].map(Stranger::bytes);
+    assert_eq!(
+        seen(whole(database)),
+        (left.to_vec(), 0, 0, left.to_vec()),
+        "nothing is unreadable any more"
+    );
+}
+
+#[test]
+fn what_no_delete_removes_has_no_name() {
+    type Damage = fn(&Database, &Stranger);
+    let damage_correspondent: Damage = |database, stranger| {
+        let record = crate::correspondents::record_name(&stranger.account);
+        overwrite(database, &record, &[0xFF; 3]);
+    };
+    let damage_head: Damage =
+        |database, stranger| overwrite(database, &names::head(&stranger.bytes()), &[0xFF; 3]);
+    let cases: [(&str, &[Damage], (usize, usize)); 6] = [
+        ("damaged contact", &[delete_contact_row], (1, 0)),
+        (
+            "accepted, head left",
+            &[accepted_with_its_head_kept],
+            (0, 0),
+        ),
+        (
+            "accepted, head damaged",
+            &[accepted_with_its_head_kept, damage_head],
+            (0, 1),
+        ),
+        ("damaged correspondent", &[damage_correspondent], (0, 1)),
+        (
+            "damaged correspondent and head",
+            &[damage_correspondent, damage_head],
+            (0, 1),
+        ),
+        (
+            "a head that names no account",
+            &[|database, stranger| {
+                database
+                    .transaction(|transaction| {
+                        RawRecords::delete(transaction, &names::head(&stranger.bytes()))
+                    })
+                    .unwrap();
+                overwrite(database, "message-request.v1.a.NOT-AN-ACCOUNT", &[0xFF; 3]);
+            }],
+            (0, 1),
+        ),
+    ];
+    for (what, damages, counted) in cases {
+        let profile = Profile::new();
+        let database = &profile.database;
+        let strangers = planted(database, 1..=1);
+        for damage in damages {
+            damage(database, &strangers[0]);
+        }
+
+        let page = whole(database);
+
+        assert_eq!((page.left_out(), page.unreadable()), counted, "{what}");
+        assert_eq!(page.rows().len(), 0, "{what}");
+        assert!(page.damaged_heads().is_empty(), "{what}");
+    }
+}
+
+/// The page reads no contact outside its rows, so only the delete finds that this one is damaged.
+#[test]
+fn a_damaged_head_over_a_damaged_contact_is_named_and_its_delete_leaves_and_counts_it() {
+    let profile = Profile::new();
+    let database = &profile.database;
+    let strangers = planted(database, 1..=1);
+    overwrite(database, &names::head(&strangers[0].bytes()), &[0xFF; 3]);
+    delete_contact_row(database, &strangers[0]);
+    work_count::reset();
+    let named = whole(database).damaged_heads().to_vec();
+    assert_eq!(
+        work_count::take().canonical_key_checks,
+        0,
+        "no contact read"
+    );
+
+    assert_eq!(deleted(database, &named), (0, 1, 0));
+
+    assert_eq!(whole(database).damaged_heads().len(), 1);
 }

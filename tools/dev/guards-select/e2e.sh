@@ -160,8 +160,8 @@ gs_e2e_client_only ()
 
 # gs_e2e_runner_order <runner path>...: prints the runners given, one per line, each once, in the order given except that the runner
 # of the folder `f06_link_device` comes last. The scope is the variable GS_E2E_SCOPE, never an argument (the caller of the base commit passes
-# runners only): `client` keeps only GS_E2E_CLIENT_RUNNER (none when it is not given), unset or any other value keeps every runner. Why: F06 builds on the group volume, so it waits until the gate run has left it, and every other runner
-# runs while the gate run is still going. The runner set is the caller's glob (`e2e/harness/run.sh e2e/flows/*/run.sh`,
+# runners only): `client` keeps only GS_E2E_CLIENT_RUNNER (none when it is not given), unset or any other value keeps every runner. Why: F06 comes last, when the
+# gate run beside it is most often over; its bound is 720 s. The runner set is the caller's glob (`e2e/harness/run.sh e2e/flows/*/run.sh`,
 # docs/dev.md "The e2e host step"): there is no name list and no skip list here, and a set without an F06 runner is not an error. Pure.
 gs_e2e_runner_order () 
 { 

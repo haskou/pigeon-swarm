@@ -369,7 +369,7 @@ source tools/refactor/public-api.sh
 tag=$(refactor_image "$root")
 entry=run_graphs
 [ "$mode" = selftest ] && entry=selftest
-exec docker run --rm --name "pigeon-${CENSUS_NAME:-census}-$mode" --security-opt no-new-privileges -i \
+exec docker run --rm --cpu-shares 64 --name "pigeon-${CENSUS_NAME:-census}-$mode" --security-opt no-new-privileges -i \
   -e DEV_UID="$(id -u)" -e DEV_GID="$(id -g)" \
   -v "$root":/w:ro \
   -v "${DEV_VOL_REGISTRY:-pigeon-cargo-registry}":/usr/local/cargo/registry \

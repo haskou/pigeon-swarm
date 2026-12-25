@@ -317,7 +317,7 @@ joined() {
 case_join() {
     local lib=$1 got j=$work/join; rm -rf "$j" "$(dirname "$lib")/__pycache__"
     local killed='a.rs:1:1: replace f with 0=CaughtMutant=fail' missed='b.rs:2:2: replace g with 1=MissedMutant=none'
-    # One pass: a kill is a caught row with a FAIL line and no TIMEOUT line; everything else is red.
+    # One pass: a kill is a caught row that the shared kill rule accepts; everything else is red.
     mk_pass "$j/a/default" "$killed" 'u.rs:3:3: replace h with 2=Unviable=none'
     got=$(joined "$lib" "$j/a/default"); expect_status 0 "$got" "" "ms5 join: a pass of kills and an unviable mutant" || return 1
     # Importing the kill rule must leave no bytecode in the tree (a gate run checks the hash of the tree at its end).
@@ -338,12 +338,6 @@ case_join() {
     mk_pass "$j/h/default" "$missed"; mk_pass "$j/h/daemon" "$missed"
     got=$(joined "$lib" "$j/h/default" "$j/h/daemon")
     expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant; daemon=MissedMutant" "ms5 join: a mutant missed by both passes" || return 1
-    mk_pass "$j/i/default" "$missed"; mk_pass "$j/i/daemon" 'b.rs:2:2: replace g with 1=CaughtMutant=none'
-    got=$(joined "$lib" "$j/i/default" "$j/i/daemon")
-    expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant; daemon=caught with no FAIL line" "ms5 join: a no-FAIL row beside a missed row" || return 1
-    mk_pass "$j/k/default" 'b.rs:2:2: replace g with 1=Timeout=timeout'; mk_pass "$j/k/daemon" 'b.rs:2:2: replace g with 1=CaughtMutant=failtimeout'
-    got=$(joined "$lib" "$j/k/default" "$j/k/daemon")
-    expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=Timeout; daemon=caught with a TIMEOUT line" "ms5 join: two rows that hung" || return 1
     # Unviable: no row when every pass says so; a pass that could not build is no kill, and the other pass decides.
     mk_pass "$j/l/default" 'u.rs:3:3: replace h with 2=Unviable=none'; mk_pass "$j/l/daemon" 'u.rs:3:3: replace h with 2=Unviable=none'
     got=$(joined "$lib" "$j/l/default" "$j/l/daemon"); expect_status 0 "$got" "" "ms5 join: a mutant unviable in every pass is a row" || return 1
@@ -353,6 +347,8 @@ case_join() {
     # The summary of cargo-mutants counts: a missed row whose log holds a FAIL line is no kill.
     mk_pass "$j/q/default" 'q.rs:1:1: x=MissedMutant=fail'
     got=$(joined "$lib" "$j/q/default"); expect_status 1 "$got" "q.rs:1:1: x: default=MissedMutant" "ms5 join: a missed row whose log holds a FAIL line is red" || return 1
+    mk_pass "$j/t/default" 't.rs:1:1: x=Timeout=fail'
+    got=$(joined "$lib" "$j/t/default"); expect_status 1 "$got" "t.rs:1:1: x: default=Timeout" "ms5 join: a Timeout row whose log holds a FAIL line is red" || return 1
     # The same name twice in a pass is two rows, in order.
     mk_pass "$j/n/default" "$missed" 'b.rs:2:2: replace g with 1=CaughtMutant=fail'
     got=$(joined "$lib" "$j/n/default"); expect_status 1 "$got" "b.rs:2:2: replace g with 1: default=MissedMutant" "ms5 join: a repeated name is one row" || return 1
@@ -653,9 +649,8 @@ daemon-filter-substitution-left	ms6: a filter with another command substitution 
 daemon-filter-not-expanded	ms6: the real daemon filter is refused	filter=${filter//'$(ss_cross_ns_module)'/$(ss_cross_ns_module)}	true
 join-one-kill-is-not-enough	ms5 join: a mutant killed by the daemon pass only is red	if any(row[0] for _label, row in held) or	if all(row[0] for _label, row in held) or
 survivors-ignore-compiling	ms5 survivors: a caught row with no Compiling line	 and (evidence.COMPILING_MARK in text or not NAMES_ONLY)	
-join-no-fail-line-is-a-kill	ms5 join: a caught row with no FAIL line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = summary == evidence.CAUGHT and not has_timeout
-join-timeout-line-is-a-kill	ms5 join: a caught row with a TIMEOUT line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = summary == evidence.CAUGHT and has_fail
-join-summary-ignored	ms5 join: a missed row whose log holds a FAIL line is red	killed = summary == evidence.CAUGHT and has_fail and not has_timeout	killed = has_fail and not has_timeout
+join-summary-ignored	ms5 join: a missed row whose log holds a FAIL line is red	evidence.not_a_kill(summary, text)	evidence.not_a_kill(evidence.CAUGHT if evidence.FAIL_LINE.search(text) else summary, text)
+join-rule-of-its-own	ms5 join: a caught row with a TIMEOUT line is red	evidence.not_a_kill(summary, text)	None if summary == evidence.CAUGHT and evidence.FAIL_LINE.search(text) else evidence.NO_FAIL if summary == evidence.CAUGHT else summary
 join-unviable-is-red	ms5 join: a pass of kills and an unviable mutant	or all(row[1] for _label, row in held)	or False
 join-one-unviable-hides-a-row	ms5 join: a missed mutant is hidden by an unviable one	or all(row[1] for _label, row in held)	or any(row[1] for _label, row in held)
 join-repeated-name-merged	ms5 join: a repeated name is one row	seen[name] = seen.get(name, 0) + 1	seen[name] = 1
@@ -818,7 +813,7 @@ mapfile -t wiring_rows <<'ROWS'
 1	[[ $code -eq 0 ]] || record mutant "${running[$pid]}:process" 1 0
 ROWS
 # Flags and words that would shrink the scope, set a timeout or mark a row as killed by inspection: no live line holds one (`--config-file` would replace `.config/nextest.toml`; `--tool-config-file` is the layered one).
-forbidden_re='--test-workspace|--test-package|--minimum-test-timeout|--no-config|--config-file|--exclude( |=|-re|-globs)|--examine-(re|globs)|--shard|--iterate|--in-place|--timeout|--build-timeout|--baseline|--skip-calls|--re |--file |waive|by inspection|benign|equivalent'
+forbidden_re='--test-workspace|--test-package|--minimum-test-timeout|--no-config|--config-file|--exclude( |=|-re|-globs)|--examine-(re|globs)|--shard|--iterate|--in-place|--max-fail|--timeout|--build-timeout|--baseline|--skip-calls|--re |--file |waive|by inspection|benign|equivalent'
 # wiring_problems <justfile>: what the live text lacks or holds too much of (a comment never counts).
 wiring_problems() {
     local live row count needle
@@ -904,6 +899,7 @@ done
 # The recipe without the priority override, the copy flag, the one job, the no-test rule or the one test package; with the config file of the repository replaced: each must be named.
 # shellcheck disable=SC2016 # sed programs, nothing expands
 text_plants wiring_problems "$JUSTFILE_UNDER_TEST" 's/ "\${order_args\[@\]}" --no-tests=fail --fail-fast/ --no-tests=fail --fail-fast/' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ --copy-vcs=false//' 's/ -j 1 / -j 2 /' \
+    's/ --fail-fast "\${extra/ --max-fail=1:immediate "${extra/' 's/ --fail-fast "\${extra\[@\]}"/& --max-fail=1:immediate/' 's/extra=(--run-ignored only)/extra=(--run-ignored only --max-fail=1:immediate)/' \
     's/(--tool-config-file "pigeon-mutants:\$priority_file")/(--config-file "$priority_file")/'
 # The short and the new long forms, on the call line of cargo-mutants and on its flag array; -E after the `--` is nextest's and passes.
 for flag in '-e foo' '-f x.rs' '-F foo' '-E foo' '-t 9' '-C x' '-d x' '--shard 1/2' '--iterate' '--examine-re foo' '--examine-globs x' '--exclude-globs x' '--test-workspace' '--workspace' '--check' \
@@ -1094,8 +1090,10 @@ if [[ -z ${STUB_NO_OUT:-} ]]; then
     full) log="${head}No space left on device (os error 28)"; summary=Unviable ;;
     *) log="${head}${STUB_LINE- FAIL [   0.1s] t::a}"; summary=CaughtMutant ;;
     esac
-    printf '%s\n' "$log" >"$out/mutants.out/log/m0.log"
-    printf '{"outcomes":[{"scenario":{"Mutant":{"name":"m"}},"summary":"%s","log_path":"log/m0.log"}]}' "$summary" >"$out/mutants.out/outcomes.json"
+    for ((i = 0; i < ${STUB_COUNT:-3} - ${STUB_SHORT:-0}; i++)); do
+        printf '%s\n' "$log" >"$out/mutants.out/log/m$i.log"
+        printf '%s{"scenario":{"Mutant":{"name":"mutant %d"}},"summary":"%s","log_path":"log/m%d.log"}' "${rows:+,}" "$i" "$summary" "$i"; rows=1
+    done | { printf '{"outcomes":['; cat; printf ']}'; } >"$out/mutants.out/outcomes.json"
 fi
 case ${STUB_OOM:-} in rise) printf 'oom_kill 8\n' >"$STUB_MEMEVENTS" ;; gone) rm -f "$STUB_MEMEVENTS" ;; esac
 [[ -z ${STUB_LEAK:-} ]] || head -c 4096 /dev/zero >"$TMPDIR/leak.bin"
@@ -1131,9 +1129,9 @@ sys.stdout.write(text + "\n")
 PY
 }
 # stub_run <recipe file> <package> <NAME=value>...: one run of the recipe in the repository root; output in $stub/out, status in $stub/status, the stubs' calls in $stub/calls (NO_TMPFS=1: no tmpfs folder; MODE=daemon;
-# DEFAULT=<kill|miss|nocompile|unviable|signal>,...: the finished default pass of run1 on this diff, one mutant per word; STAMP=<text>: its stamp file instead, none: no stamp).
+# OLD_CLEAN=1: the earlier pass of `iterate` holds kills only; DEFAULT=<kill|miss|nocompile|unviable|signal>,...: the finished default pass of run1 on this diff, one mutant per word; STAMP=<text>: its stamp file instead, none: no stamp).
 stub_run() {
-    local recipe=$1 package=$2 status=0 mode=default option="" assignment default="" stamp="" kind rows=() n=0; shift 2
+    local recipe=$1 package=$2 status=0 mode=default option="" assignment default="" stamp="" kind rows=() old=() n=0; shift 2
     local -A row=([kill]=CaughtMutant=built [miss]=MissedMutant=none [nocompile]=CaughtMutant=fail [unviable]=Unviable=none [signal]=Unviable=sigkill)
     for assignment in "$@"; do
         [[ $assignment != MODE=* ]] || mode=${assignment#MODE=}; [[ $assignment != OPTION=* ]] || option=${assignment#OPTION=}
@@ -1152,7 +1150,7 @@ stub_run() {
         mk_pass "$stub/target/mut/$package/default" "${rows[@]}"; printf 'mutant %s\n' $(seq 0 $((n - 1))) >"$stub/target/mut/$package.list"
         [[ $stamp == none ]] || printf '%s\n' "${stamp:-run1 $(sha256sum <"$stub/target/mut/$package.diff" | cut -d' ' -f1)}" >"$stub/target/mut/$package/default/stamp"
     fi
-    if [[ $option == iterate ]]; then env STUB_CALLS=/dev/null "$@" "$stub/bin/cargo-mutants" mutants --output "$stub/target/mut/$package/$mode" || true; fi
+    if [[ $option == iterate ]]; then [[ " $* " == *" OLD_CLEAN=1 "* ]] || old=("$@"); env STUB_CALLS=/dev/null "${old[@]}" "$stub/bin/cargo-mutants" mutants --output "$stub/target/mut/$package/$mode" || true; fi
     # The cgroup file holds oom_kill 7 among lines that must not count; NO_COUNTER=1: no counter, NO_CGROUP=1: no file.
     printf 'oom 0\nx_oom_kill 5\noom_kill 7\noom_group_kill 3\n' >"$stub/memory.events"
     [[ " $* " != *" NO_COUNTER=1 "* ]] || printf 'oom 0\noom_group_kill 3\n' >"$stub/memory.events"
@@ -1176,7 +1174,8 @@ expect_stub() {
     done
 }
 recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
-    local r=$1 assignments dir=$stub/tmp-tests prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line assignment
+    local r=$1 assignments dir=$stub/tmp-tests prio=$stub/target/mut/pigeon-crypto/default/priority.toml cm line assignment kind text
+    local -A owner=([none]=STUB_LINE= [hung]=$'STUB_LINE= TIMEOUT [  20s] t::b\n FAIL [  0.1s] t::a' [stale]=STUB_COMP= [full]=STUB_SIGNAL=full [short]=STUB_SHORT=1)
     # A pass: the mutated package only (no test package, no timeout flag, no recipe baseline), the copy without .git, the order and node-set filter after the `--` (as for the baseline of cargo-mutants), TMPDIR, the priority file.
     stub_run "$r" pigeon-crypto
     expect_stub "a pass" 0 "mutants: before cargo-mutants:" "mutants: after cargo-mutants:" "--package pigeon-crypto" "--copy-vcs=false" "--tool-config-file pigeon-mutants:$prio" \
@@ -1200,7 +1199,23 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     for assignment in "STAMP=run1 $(printf x | sha256sum | cut -d' ' -f1)" MUTANTS_RUN_ID=run2 STAMP=none; do stub_run "$r" pigeon-crypto "${survivors[@]}" DEFAULT=kill,miss "$assignment"; expect_stub "a default pass of another diff or run, or with no stamp ($assignment)" 2 "not written by this run on this diff" "!cargo-mutants mutants"; done
     for assignment in MUTANTS_RUN_ID= MODE=default; do stub_run "$r" pigeon-crypto "${survivors[@]}" DEFAULT=kill,miss "$assignment"; expect_stub "survivors outside the daemon pass of a gate run ($assignment)" 2 "survivors is the daemon pass of a gate run" "!cargo-mutants mutants"; done
     stub_run "$r" pigeon-crypto "${survivors[@]}" DEFAULT=kill,signal; expect_stub "a default pass with a build that a signal ended" 2 "a signal ended" "!cargo-mutants mutants"
-    for assignment in STUB_SIGNAL=cargo STUB_LINE= STUB_LINE=$' FAIL [  0.1s] t::a\n TIMEOUT [  20s] t::b' STUB_SIGNAL=full STUB_COMP= STUB_NO_OUT=1; do stub_run "$r" pigeon-crypto OPTION=iterate "$assignment"; expect_stub "iterate after $assignment" 2 "run the full scope" "!cargo-mutants mutants"; done
+    for assignment in STUB_SIGNAL=cargo STUB_LINE= STUB_LINE=$' TIMEOUT [  20s] t::b\n FAIL [  0.1s] t::a' STUB_SIGNAL=full STUB_COMP= STUB_NO_OUT=1; do stub_run "$r" pigeon-crypto OPTION=iterate "$assignment"; expect_stub "iterate after $assignment" 2 "run the full scope" "!cargo-mutants mutants"; done
+    # The owner's call (no run id) ends with the verdict of the gate on its new folder, whatever the earlier folder of `iterate` held; with a run id the status of cargo-mutants stays.
+    while IFS='|' read -r -u 3 line assignment kind text; do
+        stub_run "$r" pigeon-crypto OLD_CLEAN=1 "$assignment" "${owner[$kind]}"
+        expect_stub "the owner's check ($assignment $kind)" "$line" "cargo-mutants mutants" "!run the full scope" "$text"
+    done 3<<'OWNER'
+2|OPTION=|none|mutant 0: default=caught with no FAIL line
+2|OPTION=|hung|mutant 2: default=caught with a TIMEOUT line
+2|OPTION=iterate|none|no FAIL: ['log/m0.log'
+2|OPTION=iterate|hung|TIMEOUT: ['log/m0.log'
+2|OPTION=iterate|stale|/log/m0.log
+28|OPTION=|full|DISK-FULL
+28|OPTION=iterate|full|DISK-FULL
+1|OPTION=|short|holds 2 mutant outcomes, the list file 3
+1|STUB_CM_EXIT=3|short|holds 2 mutant outcomes, the list file 3
+OWNER
+    for kind in "${!owner[@]}"; do stub_run "$r" pigeon-crypto MUTANTS_RUN_ID=run1 "${owner[$kind]}"; expect_stub "the same rows with a run id ($kind)" 0 "cargo-mutants mutants"; done
     stub_run "$r" pigeon-crypto CARGO_INCREMENTAL=0; expect_stub "CARGO_INCREMENTAL=0 in the environment (every pass builds incrementally)" 0 "CARGO_INCREMENTAL=1" "!CARGO_INCREMENTAL=0"
     # Scopes beside each other share the test mount: with MUTANTS_TMP_SHARED=1 the recipe keeps TMPDIR=/tmp-tests but neither empties it nor counts its bytes (the gate run does, once); any other value is refused.
     stub_run "$r" pigeon-crypto MUTANTS_TMP_SHARED=1 STALE=1; expect_stub "a shared test mount" 0 "tmpdir at start: .hidden-stale stale.bin" "env TMPDIR=$dir" "!bytes in the files of" "!DISK-FULL-RISK"; [[ -e $dir/stale.bin ]] || echo "recipe, a shared test mount: the recipe emptied it"
@@ -1254,8 +1269,9 @@ recipe_problems() { # <rendered recipe>: what a run of the recipe does wrong
     expect_stub "an unviable mutant that does not compile" 0 "!SIGNAL-DEATH"
     stub_run "$r" pigeon-crypto STUB_SIGNAL=caught
     expect_stub "a kill whose test output names a signal" 0 "!SIGNAL-DEATH"
-    stub_run "$r" pigeon-crypto STUB_NO_OUT=1
-    expect_stub "no outcomes after a finished cargo-mutants" 1 "cannot read the outcomes"
+    for assignment in OPTION= MUTANTS_RUN_ID=run1; do
+        stub_run "$r" pigeon-crypto STUB_NO_OUT=1 "$assignment"; expect_stub "no outcomes after a finished cargo-mutants ($assignment)" 1 "cannot read the outcomes"
+    done
     # A scope that keeps the prebuilt node proves it unchanged before and after cargo-mutants (67 above every other status) and leaves out the compile-fail tests only.
     stub_run "$r" pigeon-store
     expect_stub "a scope that keeps the node" 0 "unchanged after the node step" "unchanged after cargo-mutants" "-- -E not (binary(/_ui\$/)) --tool-config-file" "compile-fail tests left out: "
@@ -1267,7 +1283,8 @@ problems=$(recipe_problems "$stub/recipe.sh")
 [[ -z $problems ]] || fail "recipe mutants with stubbed tools: $problems"
 # One change of the recipe at a time (the rule it breaks is named): every one must make a row above red.
 # shellcheck disable=SC2016 # sed programs, nothing expands
-text_plants recipe_problems "$stub/recipe.sh" 's/== "logs without a Compiling line: "\$'"'"'\\n/== *$'"'"'\\n/' '/^ *\[\[ \$evidence == /d' '/^ *dead=\$(ms_signal_deaths /d' 's/"\$previous") || fail "cannot read/"$previous") || echo "cannot read/' 's/ "\${iterate\[@\]}"//' 's/\[\[ \$option != iterate \]\] ||/true ||/' '/^ *\[\[ -f \$first\/stamp && /d' 's/ \&\& -n \${MUTANTS_RUN_ID:-} \]\]/ ]]/' '/^ *dead=\$(ms_signal_deaths "\$first/d' '/^ *printf .%s %s\\n. "\${MUTANTS_RUN_ID:-}"/d' 's/grep -vxFf <(printf .%s\\n. "\$survivors") /cat /' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
+text_plants recipe_problems "$stub/recipe.sh" 's/ \&\& \$mode == default \]\]; then$/ \&\& $mode == none ]]; then/' '/^ *kill_rule_read .* || rule=/d' 's/\$rule -ne 28 /0 -ne 28 /' 's/ || mutants_status=2$/ || true/' 's/if \[\[ \$option != iterate \]\]; then/if true; then/' 's/\[\[ -z \${MUTANTS_RUN_ID:-} && \$mode/[[ $mode/' 's/status == 28 ? 28 : 1/1/' 's/^ *\[\[ \$rule -ne 2 \]\] || exit 1$/true/' \
+    's/== "logs without a Compiling line: "\$'"'"'\\n/== *$'"'"'\\n/' '/^ *\[\[ \$evidence == /d' '/^ *dead=\$(ms_signal_deaths /d' 's/ || fail "\$previous holds a row/ || echo "$previous holds a row/' 's/ "\${iterate\[@\]}"//' 's/\[\[ \$option != iterate \]\] ||/true ||/' '/^ *\[\[ -f \$first\/stamp && /d' 's/ \&\& -n \${MUTANTS_RUN_ID:-} \]\]/ ]]/' '/^ *dead=\$(ms_signal_deaths "\$first/d' '/^ *printf .%s %s\\n. "\${MUTANTS_RUN_ID:-}"/d' 's/grep -vxFf <(printf .%s\\n. "\$survivors") /cat /' 's/ --no-tests=fail --fail-fast/ --fail-fast/' 's/ "\${order_args\[@\]}" --no-tests=fail/ --no-tests=fail/' 's/ --copy-vcs=false//' '/^ *export TMPDIR=\$tmpdir$/d' \
     's/^packages=(--package "\$package")$/packages=(--package "$package" --test-package pigeon-sdk)/' 's/ "\${filter_args\[@\]}" "\${order_args\[@\]}"/ "${order_args[@]}"/' \
     's/\[\[ \$tmp_used -gt \$tmp_before \]\]/[[ 0 -gt 1 ]]/' 's/|| exit 28$/|| exit 1/' 's/\[\[ \$mutants_status -ne 0 \]\] || exit 28/exit 28/' \
     "/^\[\[ -z \$(compgen -e | grep -E '\^CARGO_MUTANTS_' || true) \]\]/d" 's/\[\[ \$count -gt 0 \]\]/[[ $count -ge 0 ]]/' \
@@ -1278,20 +1295,6 @@ text_plants recipe_problems "$stub/recipe.sh" 's/== "logs without a Compiling li
     '/^ *oom_before=/d' 's/ || { echo "mutants: the OOM-kill counter[^}]*exit 28; }/ || oom_before=0/' 's/no pass without it" >&2; exit 28; }/no pass without it" >\&2; exit 2; }/' 's/\[\[ \$oom_after -eq \$oom_before \]\]/true/' 's/oom_after=\$(ms_oom_kills \([^)]*\)) || exit 28/oom_after=$(ms_oom_kills \1) || oom_after=$oom_before/' 's/run again" >&2; exit 28; }$/run again" >\&2; exit 1; }/' \
     '/^ *export CARGO_INCREMENTAL=1$/d' 's/export CARGO_INCREMENTAL=1/export CARGO_INCREMENTAL=0/' 's/MUTANTS_TMP_SHARED:-} == 1 \]\]; then/MUTANTS_TMP_SHARED:-} == 2 ]]; then/' '/MUTANTS_TMP_SHARED == 1 \]\] || fail/d' \
     's/ || signal_status=\$?$/ || true/' 's/mutants_status -eq 0 || \$mutants_status -eq 2 || \$mutants_status -eq 3/mutants_status -eq 0/' 's/exit 28 ;;$/exit 1 ;;/' 's/; exit 1 ;;$/ ;;/'
-# A commented copy of a needle beside a removed live line does not stand in for it (a comment never counts).
-python3 -I - "$JUSTFILE_UNDER_TEST" "$work/comment-copy.justfile" <<'PY'
-import sys
-
-text = open(sys.argv[1], encoding="utf-8").read().split("\n")
-needle = 'run_stage mutant "mutants-$package" -- bash -c "$join_script"'
-out = []
-for line in text:
-    out.append("    # " + line.strip() if needle in line else line)
-    if needle in line:
-        out.append("    # " + line.strip())
-open(sys.argv[2], "w", encoding="utf-8").write("\n".join(out))
-PY
-[[ -n $(wiring_problems "$work/comment-copy.justfile") ]] || fail "a commented copy of the join line passes the wiring check"
 # A live line that takes the scope from a card argument again.
 # shellcheck disable=SC2016 # the planted line is text of the justfile, not expanded here
 [[ -n $(added_line_problems '    run_stage gate x -- just mutants-diff "$card" crates/core') ]] || fail "a live line that takes the scope from a card passes the wiring check"

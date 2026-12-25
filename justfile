@@ -332,6 +332,10 @@ _card-test-rows kind: (_filter-rows-check (card_always_on_rows + if kind == "rde
 # listing of every row as stages of their own (docs/dev.md "Order, gates and the mutants"), and this is its test pass.
 # `--no-tests=pass` is for the `package` kind only (owner mode of `ci-crate`): a card may name a package that has no test. Every other kind
 # fails on an empty selection.
+# With `pigeon-client` among the packages (a change of the client, or of `vendor/`, which selects every member) the unit tests of the
+# patched copy `vendor/dioxus-desktop` run first: the copy is no workspace member, so `--workspace` never holds it. `--lib` leaves out
+# the headless tests of its authors. A copy that does not build (any code but 100, nextest's code for a failed test) ends the recipe
+# before the workspace run: without a test line in the log a red stage counts for every card of the run.
 _card-test-run kind +packages:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -339,7 +343,13 @@ _card-test-run kind +packages:
     # The test threads are the one default of the table tools/dev/nextest-threads.conf.
     threads=$(bash tools/dev/nextest-threads.sh default)
     echo "card-test: nextest --test-threads $threads (tools/dev/nextest-threads.conf)"
-    cargo nextest run --locked --test-threads "$threads" --workspace {{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', trim_end_match(kind, "-crypto-ui") + "($1)"), " ", " | ") + " | " + card_always_on + if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }) }}
+    code=0
+    if [[ " "{{ quote(packages) }}" " == *" pigeon-client "* ]]; then
+        cargo nextest run --locked --test-threads "$threads" --no-fail-fast --no-tests=fail -p dioxus-desktop --lib || code=$?
+        [[ $code -eq 0 || $code -eq 100 ]] || exit "$code"
+    fi
+    cargo nextest run --locked --test-threads "$threads" --workspace {{ if kind == "package" { "--no-tests=pass" } else { "--no-fail-fast --no-tests=fail" } }} -E {{ quote(replace(replace_regex(packages, '([^ ]+)', trim_end_match(kind, "-crypto-ui") + "($1)"), " ", " | ") + " | " + card_always_on + if kind == "rdeps-crypto-ui" { " | " + card_crypto_ui } else { "" }) }} || code=$?
+    exit "$code"
 
 # The always-on union alone (`card_always_on`), for a group whose diff touches no crate and is not documents only (a `tools/` or
 # `fuzz/` group). Used by `just group-run`; same flags as the review mode, every row listed first.
@@ -538,14 +548,16 @@ mutants-diff package:
 # cargo-mutants, in its copy, with the arguments of every mutant run (exit 4 when it fails); the test timeout is its own (the greater of 20 s and 5 times the baseline), no timeout flag is passed.
 # With /tmp-tests (the tmpfs of every ./dev container, refused unless root 1777) `TMPDIR` is /tmp-tests, emptied before and after cargo-mutants; bytes left after a green one are exit 28.
 # `mode` is the pass: `default` (every other non-ignored test) or `daemon` (`MUTANTS_RUN_IGNORED=only` and `--run-ignored only` with the filter of `ms_daemon_filter`); a gate run joins the passes per mutant (`ms_join`).
-# Verdicts are the files of /target/mut/<package>/<mode>/mutants.out; the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline failed); 28 test files kept, a mutant
+# Verdicts are the files of /target/mut/<package>/<mode>/mutants.out; with `MUTANTS_RUN_ID` and in the daemon mode the exit code of cargo-mutants passes through (0 all caught, 2 missed, 3 timeout, 4 baseline
+# failed). A default call without a run id is the owner's check and ends with the verdict of the gate on its new folder: also 2 for a caught row that the kill rule refuses (printed), 28 for a disk-full mark, 1 when
+# the folder cannot be read or, for the full call, does not match the list. In every call: 28 test files kept, a mutant
 # build ended by a signal (`ms_signal_deaths`) or an `oom_kill` rise (`ms_oom_kills`); 1 outcomes that cannot be read; 65 a scope with 0 mutants; 66 and 67 the prebuilt node (tools/dev/prebuilt-node.sh).
 # A compiler wrapper or a set `CARGO_MUTANTS_*` variable is exit 2. The binary is off PATH: this absolute path is its only caller. Every pass builds with CARGO_INCREMENTAL=1, set here.
 # `MUTANTS_TMP_SHARED=1` is set by the gate run for scopes that run beside each other: they share /tmp-tests, so this call neither empties it nor counts its bytes. Every rule: docs/dev.md, "Group-run mutants".
 # The third argument is empty, `list`, `iterate` or `survivors` (else exit 2). `list` lists the mutants into `/target/mut/<package>.list`, prints the count and its sha256 and stops: no baseline, no build,
 # no test-set environment (a count of 0 is a plain line, the gate run drops such a package; a run with 0 mutants is exit 65). `iterate` and `survivors` add `--iterate` to the one cargo-mutants call.
 # `iterate` skips the mutants that the earlier mutants.out of this package and pass caught or found unviable, after the kill rule has read that folder (`mutants-evidence.py`,
-# `ms_signal_deaths`; any row it does not count is exit 2, run the full scope). It is the owner's second round of the pre-check, never evidence: `group-run` never passes it.
+# `ms_signal_deaths`; any row it does not count is exit 2, run the full scope); the kill rule reads the new folder at the end too. It is the owner's second round of the pre-check, never evidence: `group-run` never passes it.
 # `survivors` is the daemon pass of `group-run` only (`MUTANTS_RUN_ID` set): it tests the mutants that `MS_SURVIVORS=1 ms_join` finds in the default pass of the same run on the same diff
 # (the `stamp` file of that pass holds the run and the diff sha256; anything else is exit 2) and none when it finds none (`skipped` file, exit 0). The list and the count stay the full scope.
 mutants package mode option='':
@@ -563,6 +575,13 @@ mutants package mode option='':
     [[ -z ${MUTANTS_TMP_SHARED:-} || $MUTANTS_TMP_SHARED == 1 ]] || fail "MUTANTS_TMP_SHARED is empty or 1"
     ms_config_check tools/dev/mutants.toml || fail "tools/dev/mutants.toml is refused"
     diff_sha=$(sha256sum <"/target/mut/$package.diff" | cut -d' ' -f1)
+    # What the kill rule says of a mutants.out folder: 0 every row counts, 2 a row that no kill rule counts (the lines of mutants-evidence.py are printed), 28 a disk-full mark, 1 it cannot be read.
+    kill_rule_read() {
+        local evidence status=0
+        evidence=$(python3 -I -B tools/dev/mutants-evidence.py "$1") || status=$?
+        [[ $status -eq 0 ]] || return $((status == 28 ? 28 : 1))
+        [[ $evidence == "logs without a Compiling line: "$'\ncaught logs with no FAIL line, then logs with a TIMEOUT line:\n  no FAIL: []\n  TIMEOUT: []\n'* ]] || { printf '%s\n' "$evidence" >&2; return 2; }
+    }
     iterate=()
     if [[ $option == survivors ]]; then
         first=/target/mut/$package/default daemon_dir=/target/mut/$package/daemon
@@ -578,8 +597,7 @@ mutants package mode option='':
     fi
     if [[ $option == iterate ]]; then
         previous=/target/mut/$package/$mode/mutants.out
-        evidence=$(python3 -I -B tools/dev/mutants-evidence.py "$previous") || fail "cannot read $previous or it holds a disk-full mark: run the full scope"
-        [[ $evidence == "logs without a Compiling line: "$'\ncaught logs with no FAIL line, then logs with a TIMEOUT line:\n  no FAIL: []\n  TIMEOUT: []\n'* ]] || fail "$previous holds a row that no kill rule counts: run the full scope"
+        kill_rule_read "$previous" || fail "$previous holds a row that no kill rule counts or a disk-full mark, or it cannot be read: run the full scope"
         dead=$(ms_signal_deaths "$previous") || fail "$previous holds an unviable row that a signal ended, or cannot be read: run the full scope (${dead//$'\n'/ })"
     fi
     export CARGO_INCREMENTAL=1
@@ -693,6 +711,19 @@ mutants package mode option='':
             1) echo "mutants: SIGNAL-DEATH: the build of a mutant ended by a signal (out of memory?) or crashed the compiler (internal compiler error): no verdict; run again. Logs of mutants.out:" >&2; sed 's/^/  /' <<<"$signal_logs" >&2; exit 28 ;;
             *) echo "mutants: cannot read the outcomes of /target/mut/$package/$mode/mutants.out" >&2; exit 1 ;;
         esac
+        # The owner's own call (no run id) ends with the verdict of the gate, so a row that the gate refuses is seen here first. An `iterate` folder holds fewer mutants than
+        # the list, so only the kill rule reads it; a full pass is joined like the pass of a gate run.
+        if [[ -z ${MUTANTS_RUN_ID:-} && $mode == default ]]; then
+            rule=0
+            kill_rule_read "/target/mut/$package/$mode/mutants.out" || rule=$?
+            [[ $rule -ne 28 ]] || { echo "mutants: DISK-FULL: a log holds a disk-full mark: no verdict; run again after a cleanup" >&2; exit 28; }
+            [[ $rule -ne 1 ]] || { echo "mutants: cannot read the logs of /target/mut/$package/$mode/mutants.out" >&2; exit 1; }
+            if [[ $option != iterate ]]; then
+                rule=0; ms_join "/target/mut/$package.list" "/target/mut/$package/$mode/mutants.out" || rule=$?
+                [[ $rule -ne 2 ]] || exit 1
+            fi
+            [[ $rule -eq 0 || $mutants_status -ne 0 ]] || mutants_status=2
+        fi
     fi
     exit "$mutants_status"
 

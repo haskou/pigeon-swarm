@@ -12,11 +12,11 @@
 #      (read from the base);
 #   4. runs the two host steps of docs/dev.md "Group run" with their fixed call line (advisory fetch, then
 #      `just group-run` in the network-less container);
-#   5. runs the host steps that the summary names (e2e, cross-namespace) on the same tree hash: the e2e step beside
-#      the gate run once the card tier is green, else after it (when the gate run ends red, no further runner starts
-#      and the job waits, bounded, for the running one to end with its teardown), and the cross-namespace step after the
-#      gate run; then the census step and the public-API rows of the key adapter, each when its triggers differ from the
-#      merge base;
+#   5. runs the host steps on the same tree hash. Beside the gate run once its `fast-clippy` stage is green, else after it:
+#      the census step and then the public-API rows of the key adapter, each when its triggers differ from the merge base
+#      (stopped at once when the gate run ends red), and the e2e step when the summary names it (when the gate run ends red,
+#      no further runner starts and the job waits, bounded, for the running one to end with its teardown). After the gate
+#      run: the cross-namespace step when the summary names it;
 #   6. exits 0 only when the run is green and nothing is pending. A gate change still exits 0 when green: the board
 #      reads the changed files from Forgejo itself and then asks for a gate approve that names those files.
 #
@@ -83,10 +83,16 @@ host_env=()
 
 # The cross-namespace host step (docs/dev.md "Group run", host steps). $1 run name, $2 target volume, $3 log file.
 run_cross_ns() {
-    "${host_env[@]}" env "DEV_VOL_TARGET=$2" bash tools/dev/secret-service/cross-ns.sh --prefix "pigeon-$1" >"$3" 2>&1
+    "${host_env[@]}" env "DEV_VOL_TARGET=$2" DEV_SCCACHE=0 bash tools/dev/secret-service/cross-ns.sh --prefix "pigeon-$1" >"$3" 2>&1
     local code=$?
     say "cross-ns: $(tail -n 1 "$3")"
     return $code
+}
+
+# Before each container of a host check: while less than 4 GB of memory is available it waits, at the latest until the gate run
+# ($run_pid of the group mode; the milestone mode has none beside it) has ended. Memory that cannot be read counts as none.
+wait_for_memory() {
+    while [[ -n ${run_pid:-} && $(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo) -lt $((4 * 1024 * 1024)) ]] && kill -0 "$run_pid" 2>/dev/null; do sleep 10; done
 }
 
 # A host check of the tree (justfile `census`, `public-api-keys`): `due` asks whether a path that the check reads differs from the
@@ -111,6 +117,7 @@ run_host_check() {
     fi
     for mode; do
         log=$prefix-$mode.log
+        wait_for_memory
         "${host_env[@]}" env "$name_var=$run-$label" ${vol:+"$vol_var=$vol"} "${check[@]}" "$mode" >"$log" 2>&1 \
             || { say "$label: $mode is red, last line: $(tail -n 1 "$log")"; return 1; }
         say "$label: $mode is green${vol:+, target volume $vol}"
@@ -125,15 +132,43 @@ run_public_api_keys() {
     run_host_check public-api-keys public_api_keys PUBLIC_API_NAME "$1" "$2" "$3" REFACTOR_VOL_TARGET rows plants
 }
 
+# Both of them, one after the other, each on the tree that the gate run tested: $1 run name, $2 its tree hash, $3 merge base. A job
+# that was killed leaves its container behind, so the containers of the run are removed first.
+host_checks() {
+    local check now rc=0
+    remove_check_containers "$1"
+    for check in census public-api-keys; do
+        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$1-tree-$check.txt")
+        if [[ $now != "$2" ]]; then say "$check: VOID, the tree is not the one the gate run tested"; rc=1; continue; fi
+        "run_${check//-/_}" "$3" "$1" "$scratch/ci-$1-$check" || rc=1
+        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$1-tree-$check-end.txt")
+        [[ $now == "$2" ]] || { say "$check: VOID, the tree changed during the step"; rc=1; }
+    done
+    return "$rc"
+}
+remove_check_containers() {
+    docker rm -f -v "pigeon-$1-census-run" "pigeon-$1-census-selftest" "pigeon-$1-public-api-keys-rows" "pigeon-$1-public-api-keys-plants" >/dev/null 2>&1
+}
+
+# Process $1 and every process below it (breadth first), one id per line.
+process_tree() {
+    local i=0
+    local -a ids=("$1")
+    while [[ $i -lt ${#ids[@]} ]]; do
+        mapfile -t -O "${#ids[@]}" ids < <(pgrep -P "${ids[$i]}")
+        i=$((i + 1))
+    done
+    printf '%s\n' "${ids[@]}"
+}
+
 # The e2e host step. Its command is written only here; docs/dev.md "Group run", "The e2e host step", says what it does and why.
 # $1 run name, $2 tree hash, $3 scope (`client`: only the client flow; anything else, or none: every runner, the gate of a milestone included).
 run_e2e_host_step() {
-    local lock rc=0 container script scope=${3:-all}
+    local lock script scope=${3:-all}
     lock=$(git rev-parse --path-format=absolute --git-common-dir)/pigeon-e2e-host-step.lock || return 1
-    # The body runs once under the lock for every runner but F06 (phase main) and once more for F06 (phase f06); between them the step holds no lock.
     # shellcheck disable=SC2016 # the body is expanded by its own bash
     script='
-ps=$1 hash=$2 phase=$3 scope=$4 rc=0
+ps=$1 hash=$2 scope=$3 rc=0
 scratch=$(cd ../scratch && pwd) || { echo "e2e host step: refused, there is no ../scratch folder"; exit 1; }
 out=$scratch/e2e-$ps
 mkdir -p "$out" || { echo "e2e host step: refused, cannot make $out"; exit 1; }
@@ -149,11 +184,6 @@ echo "e2e host step: scope $scope, runners ${#runners[@]}:$names"
 for run in "${runners[@]}"; do
   name=$(basename "$(dirname "$run")")
   vol=pigeon-$ps-e2e-other
-  if [ "$name" = f06_link_device ]; then
-    [ "$phase" = f06 ] || continue
-    vol=pigeon-target-$ps
-  else [ "$phase" = main ] || continue
-  fi
   env -i "${keep[@]}" \
     E2E_IMAGE=pigeon-node:$ps-e2e E2E_CLI_IMAGE=pigeon-cli:$ps-e2e E2E_KEYRING_IMAGE=pigeon-secret-service:$ps-e2e \
     E2E_F01_PREFIX=pigeon-$ps-f01 E2E_F04_PREFIX=pigeon-$ps-f04 E2E_F05_PREFIX=pigeon-$ps-f05 E2E_F08_PREFIX=pigeon-$ps-f08 E2E_F09_PREFIX=pigeon-$ps-f09 E2E_F26_PREFIX=pigeon-$ps-f26 \
@@ -164,13 +194,7 @@ for run in "${runners[@]}"; do
 done
 tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }
 echo "e2e host step: exit $rc"; exit $rc'
-    "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" main "$scope" || rc=1
-    # F06 builds on the volume of this run, which its mutant container uses for hours: it waits for that container with no lock held, so the e2e step of another run never waits behind it.
-    if [[ $scope != client && -f e2e/flows/f06_link_device/run.sh ]]; then
-        for container in $("${host_env[@]}" docker ps -q --filter "volume=pigeon-target-$1"); do "${host_env[@]}" docker wait "$container" >/dev/null; done
-        "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" f06 "$scope" || rc=1
-    fi
-    return "$rc"
+    "${host_env[@]}" flock "$lock" bash -c "$script" _ "$1" "$2" "$scope"
 }
 
 # The scope of the e2e step that a summary asks for: `client` only when exactly one select line exists and it holds the exact `runners=client` word,
@@ -231,25 +255,32 @@ group_run() {
       ./dev just group-run "${cards[@]}"; } >"$log" 2>&1 &
     run_pid=$!
 
-    # The e2e host step runs beside the gate run, as the summary asks ("start it now, beside this run"): its F06 runner
-    # comes last and waits for the group volume by itself (tools/dev/guards-select/e2e.sh). It starts once the summary
-    # shows the card tier green, so a run that is red in its first minutes starts no e2e step. When the gate run ends
-    # red (exit not 0 and not a pending-only run: a `group-run: RED` line, a crash, a missing summary), the runner loop is stopped: TERM to the step's subshell, its flock and
-    # the loop shell only, never to a runner, so no further runner starts and the running one ends with its own
-    # teardown and leak check. The job waits for that runner (bounded, 15 min) and for the step before any verdict;
-    # the step's result counts only when the summary ends with the e2e step pending.
-    local e2e_pid="" e2e_rc=0 e2e_hash="" e2e_log=$scratch/ci-$ps-e2e-host.log
+    # The host checks, and the e2e host step when the summary asks for it ("start it now, beside this run"), run beside the
+    # gate run. They start once the summary shows `fast-clippy` green, so a run that is red in its first minutes starts
+    # neither. The gate run is red when it exits not 0 and is not pending-only (a `group-run: RED` line, a crash, a missing
+    # summary). Then the host checks are stopped at once: their processes first, so no further container starts, then the
+    # container by its exact name, and once more after the wait for one that was just being created. The e2e runner loop
+    # is stopped too: TERM to the step's subshell, its flock and the loop shell only, never to a runner, so no further
+    # runner starts and the running one ends with its own teardown and leak check. The job waits for that runner
+    # (bounded, 15 min) and for both parts before any verdict; the result of the e2e step counts only when the summary
+    # ends with that step pending. The result of the host checks is red until the wait has read it.
+    local e2e_pid="" e2e_rc=0 e2e_log=$scratch/ci-$ps-e2e-host.log start_hash="" red=0
+    local checks_pid="" checks_rc=1 checks_log=$scratch/ci-$ps-host-checks.log
     while kill -0 "$run_pid" 2>/dev/null; do
-        if [[ -z $e2e_pid ]]; then
+        if [[ -z $start_hash ]]; then
             run_dir=$(grep -oE 'run directory /runs/[^ ;]+' "$log" 2>/dev/null | head -n 1 | sed 's|run directory /runs/||')
             summary=$scratch/group-runs/$run_dir/summary.txt
-            if [[ -n $run_dir && -f $summary ]] && grep -q '^select: the e2e host step is required' "$summary" \
-                && grep -qE '^PASS +card-tier ' "$summary"; then
-                hash=$(grep -oE '^tree hash at start: [0-9a-f]{64}' "$summary" | awk '{print $5}')
-                if [[ -n $hash ]]; then
+            if [[ -n $run_dir && -f $summary ]] && grep -qE '^PASS +fast-clippy ' "$summary"; then
+                start_hash=$(grep -oE '^tree hash at start: [0-9a-f]{64}' "$summary" | awk '{print $5}')
+            fi
+            if [[ -n $start_hash ]]; then
+                say "the host checks start beside the gate run, log $checks_log"
+                host_checks "$ps" "$start_hash" "$merge_base" >"$checks_log" 2>&1 &
+                checks_pid=$!
+                if grep -q '^select: the e2e host step is required' "$summary"; then
                     say "e2e host step starts beside the gate run, log $e2e_log"
-                    run_e2e_host_step "$ps" "$hash" "$(e2e_scope_of "$summary")" >"$e2e_log" 2>&1 &
-                    e2e_pid=$! e2e_hash=$hash
+                    run_e2e_host_step "$ps" "$start_hash" "$(e2e_scope_of "$summary")" >"$e2e_log" 2>&1 &
+                    e2e_pid=$!
                 fi
             fi
         fi
@@ -258,18 +289,28 @@ group_run() {
     wait "$run_pid"
     code=$?
     tail -n 60 "$log"
+    if [[ $code -ne 0 ]] && ! summary_is_pending_only "${summary:-}" "${cards[@]}"; then red=1; fi
+    if [[ -n $checks_pid ]]; then
+        if [[ $red -eq 1 ]]; then
+            if kill -0 "$checks_pid" 2>/dev/null; then
+                say "the gate run is red (exit $code): the host checks are stopped"
+                local -a checks_tree=()
+                mapfile -t checks_tree < <(process_tree "$checks_pid")
+                kill -TERM "${checks_tree[@]}" 2>/dev/null
+            fi
+            remove_check_containers "$ps"
+        fi
+        wait "$checks_pid"; checks_rc=$?
+        [[ $red -eq 0 ]] || remove_check_containers "$ps"
+        cat "$checks_log"
+    fi
     if [[ -n $e2e_pid ]]; then
         local stopped=0
         local -a e2e_tree=() e2e_loop=()
-        if [[ $code -ne 0 ]] && kill -0 "$e2e_pid" 2>/dev/null && ! summary_is_pending_only "${summary:-}" "${cards[@]}"; then
+        if [[ $red -eq 1 ]] && kill -0 "$e2e_pid" 2>/dev/null; then
             say "the gate run is red (exit $code): the e2e runner loop is stopped, the running runner ends with its teardown"
-            # Every process of the step, for the wait below (breadth first).
-            e2e_tree=("$e2e_pid")
-            local i=0
-            while [[ $i -lt ${#e2e_tree[@]} ]]; do
-                mapfile -t -O "${#e2e_tree[@]}" e2e_tree < <(pgrep -P "${e2e_tree[$i]}")
-                i=$((i + 1))
-            done
+            # Every process of the step, for the wait below.
+            mapfile -t e2e_tree < <(process_tree "$e2e_pid")
             # Chosen by identity, not by depth: bash may exec the flock of run_e2e_host_step in place of the subshell, so
             # the flock is either $e2e_pid itself or its child named flock. Its children are the loop shell; the runners
             # are the loop shell's children and get no signal.
@@ -317,22 +358,15 @@ group_run() {
         fi
     fi
     if grep -q '^HOST-STEP-PENDING: e2e' "$summary"; then
-        if [[ -n $e2e_pid ]]; then [[ $e2e_rc -eq 0 && $e2e_hash == "$hash" ]] || host_rc=1
+        if [[ -n $e2e_pid ]]; then [[ $e2e_rc -eq 0 && $start_hash == "$hash" ]] || host_rc=1
         else run_e2e_host_step "$ps" "$hash" "$(e2e_scope_of "$summary")" || host_rc=1
         fi
     fi
 
-    # The census step and the public-API rows of the key adapter, each on the tree that the gate run tested.
-    local host_check
-    for host_check in census public-api-keys; do
-        now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-$host_check.txt")
-        if [[ $now != "$hash" ]]; then say "$host_check: VOID, the tree is not the one the gate run tested"; host_rc=1
-        else
-            "run_${host_check//-/_}" "$merge_base" "$ps" "$scratch/ci-$ps-$host_check" || host_rc=1
-            now=$(python3 -I tools/dev/tree-hash.py "$PWD" "$scratch/ci-$ps-tree-$host_check-end.txt")
-            [[ $now == "$hash" ]] || { say "$host_check: VOID, the tree changed during the step"; host_rc=1; }
-        fi
-    done
+    # A run with no `fast-clippy` stage (no crate in the diff) has not started the host checks.
+    if [[ -n $checks_pid ]]; then [[ $checks_rc -eq 0 && $start_hash == "$hash" ]] || host_rc=1
+    else host_checks "$ps" "$hash" "$merge_base" || host_rc=1
+    fi
 
     [[ $host_rc -eq 0 ]] || verdict RED "a host step failed"
     if [[ $code -ne 0 ]] && ! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED "the gate run exited $code without a pending host step and a green line for every card"; fi

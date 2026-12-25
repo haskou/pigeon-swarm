@@ -1263,6 +1263,7 @@ for argument in "$@"; do
     previous=$argument
 done
 case "$1 ${2:-}" in
+    'nextest run') if [[ $* == *dioxus-desktop* ]]; then exit "${FAKE_CARGO_COPY:-0}"; fi ;;
     'nextest list') if [[ $expression != "${FAKE_CARGO_EMPTY_ROW:-}" ]]; then echo "pigeon-x x::a_test"; fi ;;
     'build -'*) mkdir -p "$CARGO_TARGET_DIR/debug" && : >"$CARGO_TARGET_DIR/debug/pigeon-node" ;;
     'tree --locked') printf '%s\n' "${FAKE_CARGO_TREE:-}" ;;
@@ -1308,8 +1309,7 @@ expect_red_before_the_run() {
     return 0
 }
 case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
-    local tree=$work/fake-cargo doc_rows always_rows always_on packages row flags
-    local -a list
+    local tree=$work/fake-cargo doc_rows always_rows always_on packages row flags list
     fake_cargo_tree "$tree"
     doc_rows=$(just --justfile "$tree/justfile" --evaluate card_doc_readers)
     always_rows=$(just --justfile "$tree/justfile" --evaluate card_always_on_rows)
@@ -1327,8 +1327,7 @@ case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
     # card-doc-readers: each row listed under the -p flags, then the union; never --workspace, never the node build.
     run_fake_recipe "$tree" card-doc-readers
     expect_rows_listed_then_run "n7 control: card-doc-readers" "$tree" "$doc_rows" "$flags" "${doc_rows//;/ | }"
-    grep -q -- '--workspace' "$tree/cargo.log" && fail "n7: card-doc-readers called cargo with --workspace"
-    grep -q "^build"$'\x1f' "$tree/cargo.log" && fail "n7: card-doc-readers built the node"
+    grep -qE -- "--workspace|^build"$'\x1f' "$tree/cargo.log" && fail "n7: card-doc-readers called cargo with --workspace or built the node"
     for row in "${list[@]}"; do
         FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-doc-readers
         expect_red_before_the_run "n7: card-doc-readers with the row $row empty" "$tree"
@@ -1337,13 +1336,15 @@ case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red() {
     # card-always-on and card-test: the same per-row check over the always-on rows, under --workspace.
     run_fake_recipe "$tree" card-always-on
     expect_rows_listed_then_run "n7 control: card-always-on" "$tree" "$always_rows" "--workspace" "$always_on"
-    run_fake_recipe "$tree" card-test package pigeon-sdk
-    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | $always_on" "--test-threads 16 --workspace"
-    # The thread count is the one default of the table (8), whatever the crates and the kind.
     run_fake_recipe "$tree" card-test package pigeon-sdk pigeon-cli
-    expect_rows_listed_then_run "n7: card-test with two crates" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 16 --workspace"
+    expect_rows_listed_then_run "n7 control: card-test" "$tree" "$always_rows" "--workspace" "package(pigeon-sdk) | package(pigeon-cli) | $always_on" "--test-threads 16 --workspace"
     run_fake_recipe "$tree" card-test rdeps pigeon-sdk
     expect_rows_listed_then_run "n7: card-test rdeps" "$tree" "$always_rows" "--workspace" "rdeps(pigeon-sdk) | $always_on" "--test-threads 16 --workspace"
+    # With the client, the patched copy runs first: its failed test stays red under a green workspace run, a failed build stops there.
+    for row in 100:2 101:1; do
+        FAKE_CARGO_COPY=${row%:*} run_fake_recipe "$tree" card-test rdeps pigeon-client
+        [[ $RC:$(grep -c '^nextest.run' "$tree/cargo.log") == "$row" && $(grep -m1 '^nextest.run' "$tree/cargo.log") == *"-p"$'\x1f'"dioxus-desktop"$'\x1f'"--lib" ]] || fail "n7: the copy with exit ${row%:*}: exit $RC: $OUT"
+    done
     IFS=';' read -r -a list <<<"$always_rows"
     for row in "${list[@]}"; do
         FAKE_CARGO_EMPTY_ROW=$row run_fake_recipe "$tree" card-always-on
@@ -1685,19 +1686,16 @@ case_gr1_the_group_run_refuses_every_bad_call_before_a_stage() {
 }
 
 # --- case hs1: the e2e host step ---------------------------------------------------------------
-# hs1 (N8): the host-step command of ci-job.sh (`run_e2e_host_step`), run on a temp tree with stub runners and a stub docker: a green step runs each globbed runner once, F06 last and alone on the group volume,
-# after a `docker wait` that holds no lock; a red runner or a tree that changed exits non-zero.
+# hs1 (N8): the host-step command of ci-job.sh (`run_e2e_host_step`), run on a temp tree with stub runners: a green step runs each globbed runner once, F06 last, in one lock hold,
+# none on the volume of the gate run; a red runner or a tree that changed exits non-zero.
 # n8_run <scenario ok|red|void>: builds a tree, runs the command, leaves its status in N8_STATUS, its output in N8_OUT, the tree in N8_DIR.
 n8_run() { # <ok|red|void|nof34> [client]
     local dir=$work/n8 wt flow stub
     rm -rf "$dir"
     wt=$dir/wt
-    mkdir -p "$wt/tools/dev" "$wt/e2e/harness" "$dir/scratch/group-runs" "$dir/bin"
+    mkdir -p "$wt/tools/dev" "$wt/e2e/harness" "$dir/scratch/group-runs"
     cp "$here/tree-hash.py" "$wt/tools/dev/"
     install_selector "$wt/tools/dev" "$here/guards-select.sh"
-    # The stub docker lists one container and notes whether the step lock is free while `docker wait` runs.
-    # shellcheck disable=SC2016 # the stub's own variables: nothing may expand here
-    printf '%s\n' '#!/bin/sh' 'case $1 in ps) echo c1 ;; wait) flock -n "$(git rev-parse --path-format=absolute --git-common-dir)/pigeon-e2e-host-step.lock" true && echo free >>"$N8_WAIT_LOG" || echo held >>"$N8_WAIT_LOG" ;; esac' >"$dir/bin/docker"; chmod +x "$dir/bin/docker"
     # shellcheck disable=SC2016 # the stub runner prints its own variable: nothing may expand here
     stub='echo "volume=$DEV_VOL_TARGET"'
     printf '%s\n' "$stub" >"$wt/e2e/harness/run.sh"
@@ -1719,26 +1717,23 @@ n8_run() { # <ok|red|void|nof34> [client]
     sed -n '/^run_e2e_host_step() {/,/^}/p' "$CIJOB_UNDER_TEST" >"$dir/command.txt"
     N8_STATUS=0
     # shellcheck disable=SC2016 # the function and its arguments expand in the inner bash
-    N8_OUT=$(cd "$wt" && env -i PATH="$dir/bin:$PATH" HOME="$HOME" N8_WAIT_LOG="$dir/wait.log" bash -c 'host_env=(); source "$1"; run_e2e_host_step "$2" "$3" $4' _ "$dir/command.txt" ps1398 "$N8_HASH" "${2:-}" 2>&1) || N8_STATUS=$?
+    N8_OUT=$(cd "$wt" && env -i PATH="$PATH" HOME="$HOME" bash -c 'host_env=(); source "$1"; run_e2e_host_step "$2" "$3" $4' _ "$dir/command.txt" ps1398 "$N8_HASH" "${2:-}" 2>&1) || N8_STATUS=$?
 }
-case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume() {
+case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_no_runner_the_group_volume() {
     local log name
     n8_run ok
     [[ $N8_STATUS -eq 0 ]] || fail "hs1: a green step exits $N8_STATUS: $N8_OUT"
     [[ $N8_OUT == *"e2e host step: scope all, runners 5: harness f01_x f10_planted f34_client_chat_backend f06_link_device"* ]] || fail "hs1: the runner line is wrong: $N8_OUT"
     [[ $(grep -oE 'e2e host step: [a-z0-9_]+ exit' <<<"$N8_OUT" | awk '{ printf "%s ", $4 }') == "harness f01_x f10_planted f34_client_chat_backend f06_link_device " ]] || fail "hs1: the runners do not run once each in the order of the glob with F06 last: $N8_OUT"
-    [[ $(cat "$N8_DIR/wait.log" 2>/dev/null) == free ]] || fail "hs1 L1: the step waits for the container of the gate run once, with no lock held: $(cat "$N8_DIR/wait.log" 2>/dev/null)"
+    # shellcheck disable=SC2016 # the text of the script
+    [[ $(grep -c 'flock "$lock"' "$N8_DIR/command.txt") -eq 1 && $(grep -c 'docker ' "$N8_DIR/command.txt") -eq 0 ]] || fail "hs1: the step takes the lock more than once or waits for a container"
     for name in harness f01_x f10_planted f34_client_chat_backend f06_link_device; do
         [[ $(grep -c "e2e host step: $name exit" <<<"$N8_OUT") -eq 1 ]] || fail "hs1: $name does not run exactly once: $N8_OUT"
         log=$N8_DIR/scratch/e2e-ps1398/$name.log
-        if [[ $name == f06_link_device ]]; then
-            [[ $(cat "$log" 2>/dev/null) == "volume=pigeon-target-ps1398" ]] || fail "hs1 F1: F06 does not get the group volume: $(cat "$log" 2>/dev/null)"
-        else
-            [[ $(cat "$log" 2>/dev/null) == "volume=pigeon-ps1398-e2e-other" ]] || fail "hs1 F1: $name does not get the throwaway volume: $(cat "$log" 2>/dev/null)"
-        fi
+        [[ $(cat "$log" 2>/dev/null) == "volume=pigeon-ps1398-e2e-other" ]] || fail "hs1 F1: $name does not get the throwaway volume: $(cat "$log" 2>/dev/null)"
     done
-    n8_run ok client # the client runner alone: no F06, no wait for the container of the gate run
-    [[ $N8_STATUS -eq 0 && $N8_OUT == *"scope client, runners 1: f34_client_chat_backend"* && $N8_OUT != *f06_link_device* && ! -e $N8_DIR/wait.log ]] || fail "hs1: the client scope is not the client runner alone: $N8_OUT"
+    n8_run ok client # the client runner alone
+    [[ $N8_STATUS -eq 0 && $N8_OUT == *"scope client, runners 1: f34_client_chat_backend"* && $N8_OUT != *f06_link_device* ]] || fail "hs1: the client scope is not the client runner alone: $N8_OUT"
     n8_run nof34 client
     [[ $N8_STATUS -ne 0 && $N8_OUT == *"selects no runner"* ]] || fail "hs1: the client scope without a client runner is not refused: $N8_OUT"
     # The scope comes from the exact word of the select line of the summary; anything else is every runner.
@@ -1912,11 +1907,11 @@ case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_w
 }
 # A host-check wiring of ci-job.sh on a fake script (<function> <script array> <mode 1> <mode 2>): no trigger runs nothing, a due error is red, a trigger or no base runs both modes in order, a red mode is red and stops the next.
 cv6_wiring() {
-    local fn=$1 arr=$2 fake=$work/cv6.recipe calls=$work/cv6.calls got want env base a=$3 b=$4 vol=${5:-} vol_var=${6:-}; eval "$(sed -n "/^run_host_check() {/,/^}/p;/^$fn() {/,/^}/p" "$CIJOB_UNDER_TEST")"; : >"$calls.vol"
+    local fn=$1 arr=$2 fake=$work/cv6.recipe calls=$work/cv6.calls got want env base a="wait $3" b="wait $4" vol=${5:-} vol_var=${6:-}; eval "$(sed -n "/^run_host_check() {/,/^}/p;/^$fn() {/,/^}/p" "$CIJOB_UNDER_TEST")"; : >"$calls.vol"
     printf "#!/usr/bin/env bash\necho \"\$1\" >>%q\n[ \"\$1\" = due ] && exit \"\${FAKE_DUE:-0}\"\necho \"\${%s-}\" >>%q.vol\n[ \"\$1\" != \"\${FAKE_RED:-}\" ]\n" "$calls" "$vol_var" "$calls" >"$fake"
     # shellcheck disable=SC2034,SC2329 # read by the eval'd function
     while IFS='|' read -r env base want; do
-        got=$( : >"$calls"; declare -x "$env"; host_env=(); declare -n wired=$arr; wired=(bash "$fake"); say() { :; }; "$fn" "$base" ps "$work/cv6" vol; echo "$? $(paste -sd' ' "$calls")"); [[ $got == "$want" ]] || fail "cv6 $fn: $env, base $base: '$got'"
+        got=$( : >"$calls"; declare -x "$env"; host_env=(); declare -n wired=$arr; wired=(bash "$fake"); say() { :; }; wait_for_memory() { echo wait >>"$calls"; }; "$fn" "$base" ps "$work/cv6" vol; echo "$? $(paste -sd' ' "$calls")"); [[ $got == "$want" ]] || fail "cv6 $fn: $env, base $base: '$got'"
     done < <(printf '%s\n' "FAKE_DUE=1|base|0 due" "FAKE_DUE=2|base|1 due" "X=|base|0 due $a $b" "X=|-|0 $a $b" "FAKE_RED=$4|base|1 due $a $b" "FAKE_RED=$3|base|1 due $a")
     [[ $(sort -u "$calls.vol") == "$vol" ]] || fail "cv6 $fn: the check runs on the volume '$(sort -u "$calls.vol")', not '$vol'"
 }
@@ -2076,6 +2071,68 @@ case_cj1_a_run_is_valid_only_when_pending_only_with_every_card_line_and_no_red_l
         || fail "cj1: ci-job.sh does not stop the e2e loop and end the run through the one check"
 }
 
+# ch_run <ci-job.sh> <stage> <pending|red|red-late: once the checks are over> <census command> <keys command>: the live text of the gate job from the variables of its background parts to the verdict, with a stub gate run that shows
+# the green stage, ends (exit 1) once the census and the e2e step have started, and leaves a pending-only or a red summary. CH_OUT: the output and the steps in order, each `beside` the gate run or `after` it.
+ch_run() {
+    local dir=$work/ch1
+    rm -rf "$dir"; mkdir -p "$dir/group-runs/r1"
+    {
+        printf 'scratch=%q stage=%q gate=%q census=%q keys=%q h=%q\n' "$dir" "$2" "$3" "$4" "$5" "$(printf 'a%.0s' {1..64})"
+        cat <<'SH'
+say() { echo "$*"; }; verdict() { echo "verdict $1"; exit 0; }; sleep() { command sleep 0.05; }; docker() { echo "$*" >>"$scratch/docker"; }
+mkdir "$scratch/bin"; printf '#!%s\n%s\n' "$BASH" 'if [[ -e $scratch/edited ]]; then echo other; else echo "$h"; fi' >"$scratch/bin/python3"
+chmod +x "$scratch/bin/python3"; export scratch h PATH=$scratch/bin:$PATH
+step() { if [[ -e $scratch/ended ]]; then echo "$1 after"; else echo "$1 beside"; fi >>"$scratch/order"; }
+run_census() { step census; eval "$census"; }; run_public_api_keys() { step keys; eval "$keys"; }; run_e2e_host_step() { step e2e; }
+ps=ps1 merge_base=base gate_change="" cards=(PS-1) log=$scratch/log run_dir="" summary=$scratch/group-runs/r1/summary.txt hash=""
+echo 'run directory /runs/r1;' >"$log"; : >"$scratch/order"
+printf '%s\n' "tree hash at start: $h" 'select: the e2e host step is required (runners=all): x' "PASS    $stage 10s" >"$summary"
+{ for ((n = 0; n < 100; n++)); do [[ $stage == fast-clippy && $(grep -c '^[ce]' "$scratch/order") -lt 2 ]] || break; command sleep 0.05; done
+  [[ $gate != red-late ]] || { for ((n = 0; n < 100; n++)); do ! grep -q keys "$scratch/order" || break; command sleep 0.05; done; command sleep 0.5; }
+  if [[ $gate == red* ]]; then echo 'group-run: RED: x'; else printf '%s\n' 'HOST-STEP-PENDING: e2e' 'card PS-1: GREEN in every stage'; fi >>"$summary"; : >"$scratch/ended"; exit 1; } &
+run_pid=$!
+SH
+        sed -n '/^\(summary_is_pending_only\|e2e_scope_of\|host_checks\|remove_check_containers\|process_tree\)() {/,/^}/p' "$1"
+        echo 'job() {'; sed -n '/^    local e2e_pid=/,/^}/p' "$1"; echo job
+    } >"$dir/script"
+    CH_OUT=$(timeout 60 bash "$dir/script" 2>&1; paste -sd' ' "$dir/order")
+}
+# shellcheck disable=SC2016 # the commands and the pattern expand in the script under test
+case_ch1_the_host_checks_run_beside_the_gate_run_and_a_red_lost_late_killed_or_void_one_is_a_red_verdict() {
+    local stage gate census keys want label late='until [[ -e $scratch/ended ]]; do command sleep 0.05; done'
+    while IFS='|' read -r label stage gate census keys want; do
+        ch_run "$CIJOB_UNDER_TEST" "$stage" "$gate" "$census" "$keys"
+        # shellcheck disable=SC2053 # the wanted text is a pattern
+        [[ $CH_OUT == $want ]] || fail "ch1: $label: $CH_OUT"
+    done < <(printf '%s\n' 'both green|fast-clippy|pending|:|:|*verdict GREEN*census beside*' 'the census red|fast-clippy|pending|false|:|*verdict RED*keys*' 'the keys red|fast-clippy|pending|:|false|*verdict RED*' \
+        "late and green|fast-clippy|pending|$late|:|*verdict GREEN*keys after*" "late and red|fast-clippy|pending|$late; false|:|*verdict RED*keys after*" 'killed|fast-clippy|pending|kill -KILL $BASHPID|:|*verdict RED*' \
+        'the tree changes during the last check|fast-clippy|pending|:|: >"$scratch/edited"|*public-api-keys: VOID, the tree changed*verdict RED*' 'no fast-clippy stage|deny|pending|:|:|*verdict GREEN*e2e after census after keys after' \
+        'no fast-clippy stage and a red census|deny|pending|false|:|*verdict RED*census after*' 'both parts start together|fast-clippy|pending|:|:|*e2e beside*' 'a red gate run after the checks have ended|fast-clippy|red-late|:|:|!(*are stopped*)' \
+        'a red gate run stops the census|fast-clippy|red|command sleep 5|:|*host checks are stopped*verdict RED*')
+    [[ $CH_OUT != *keys* && $(grep -c '^rm -f -v pigeon-ps1-census-run pigeon-ps1-census-selftest pigeon-ps1-public-api-keys-rows pigeon-ps1-public-api-keys-plants$' "$work/ch1/docker") -eq 3 ]] \
+        || fail "ch1: after a red gate run the next check starts, or the containers are not removed at the start, at the stop and after the wait: $CH_OUT"
+    sed '/^ *wait "\$checks_pid"; checks_rc=\$?$/d' "$CIJOB_UNDER_TEST" >"$work/ch1.lost"
+    ch_run "$work/ch1.lost" fast-clippy pending : :
+    [[ $CH_OUT == *"verdict RED"* ]] || fail "ch1: a job that lost the wait for the host checks is not red: $CH_OUT"
+    [[ $(grep -cF "grep -qE '^PASS +fast-clippy '" "$CIJOB_UNDER_TEST") -eq 1 ]] || fail "ch1: the poll loop does not hold the start stage exactly once"
+}
+# ch2 (ci-job.sh): a host-check container waits while less than 4 GB is available and the gate run goes on; the cross-namespace step uses no compiler cache.
+case_ch2_a_host_check_waits_for_memory_until_the_gate_run_ends_and_the_cross_ns_step_has_no_cache() {
+    local memory pid want got
+    eval "$(sed -n '/^wait_for_memory() {/,/^}/p;/^run_cross_ns() {/,/^}/p' "$CIJOB_UNDER_TEST")"
+    while IFS='|' read -r memory pid want; do
+        # shellcheck disable=SC2034,SC2329 # read and called by the eval'd function
+        got=$(n=0 run_pid=$pid; awk() { echo "$memory"; }; sleep() { n=$((n + 1)); [[ $n -lt 9 ]] || exit 0; }; kill() { [[ $n -lt 2 ]]; }; wait_for_memory; echo "$n")
+        [[ $got == "$want" ]] || fail "ch2: $memory kB available, gate run '$pid': ${got:-no end of the} waits, want $want"
+    done < <(printf '%s\n' '4194303|7|2' '4194304|7|0' '|7|2' '1||0')
+    mkdir -p "$work/ch2/tools/dev/secret-service"
+    # shellcheck disable=SC2016 # the text of a script
+    echo 'echo "cache $DEV_SCCACHE volume $DEV_VOL_TARGET"' >"$work/ch2/tools/dev/secret-service/cross-ns.sh"
+    # shellcheck disable=SC2034,SC2329 # read and called by the eval'd function
+    (cd "$work/ch2" && export DEV_SCCACHE=1 && host_env=() && say() { :; } && run_cross_ns ps vol "$work/ch2/log")
+    [[ $(<"$work/ch2/log") == "cache 0 volume vol" ]] || fail "ch2: the cross-namespace step runs with '$(<"$work/ch2/log")'"
+}
+
 # fake_plan_tree <tree>: a copy of the justfile under test (JUSTFILE_UNDER_TEST) whose `cargo` answers `_card-tier`:
 # `cargo tree --depth 0` lists the members; a tree with `-i pigeon-store` prints pigeon-store and, for each flag of the
 # call, the dependent that only that flag reaches: pigeon-sdk (a normal dependent, always), pigeon-core (a dev-dependency,
@@ -2165,90 +2222,9 @@ run_case() {
     if [[ $failures -eq $before ]]; then pass "$name"; fi
 }
 
-cases=(
-    case_01_a_member_source_selects_scan
-    case_02_a_docs_path_selects_scan_only
-    case_03_the_crate_graph_adr_selects_self_tests
-    case_04_deny_toml_selects_self_tests
-    case_05_a_guard_path_selects_self_tests_and_scan
-    case_07_a_crypto_source_selects_self_tests_and_scan
-    case_08_the_lock_selects_every_family
-    case_09_a_clippy_configuration_selects_every_family
-    case_10_a_manifest_script_or_toolchain_file_selects_every_family
-    case_11_an_unknown_path_selects_every_family
-    case_12_an_odd_file_name_matches_its_row
-    case_13_two_rows_select_the_union_in_any_order
-    case_48_every_crate_a_clippy_toml_names_selects_self_tests_and_a_crate_none_names_does_not
-    case_49_the_owner_and_member_lists_match_the_files_in_both_directions
-    case_15_unstaged_staged_and_committed_edits_are_each_listed
-    case_16_an_untracked_file_is_listed
-    case_17_info_exclude_and_the_global_excludes_file_cannot_hide_an_untracked_file
-    case_18_an_ignored_file_in_source_selects_every_family
-    case_19_a_rename_lists_both_paths
-    case_20_a_deleted_file_is_listed
-    case_21_a_change_on_main_after_the_cut_does_not_select_families
-    case_22_an_assume_unchanged_or_skip_worktree_entry_selects_every_family
-    case_23_repository_configuration_does_not_change_the_changed_set
-    case_24_neither_the_main_branch_nor_a_tag_named_main_replaces_the_card_base
-    case_25_a_nested_repository_or_a_gitlink_selects_every_family
-    case_extra_a_file_named_with_a_leading_colon_is_a_path_not_a_record_header
-    case_26_a_tree_without_git_metadata_selects_every_family
-    case_27_a_machine_without_git_selects_every_family
-    case_28_a_failing_git_call_selects_every_family_at_each_call
-    case_29_a_git_call_that_prints_a_list_and_then_fails_selects_every_family
-    case_30_the_card_base_needs_no_main_branch
-    case_31_a_card_base_of_an_unrelated_history_selects_every_family
-    case_32_a_shallow_clone_selects_every_family
-    case_33_an_unborn_head_selects_every_family
-    case_34_an_empty_changed_set_selects_every_family
-    case_35_a_tree_nested_in_another_repository_selects_every_family
-    case_36_a_git_refusal_for_ownership_selects_every_family_and_prints_no_git_text
-    case_37_each_git_location_variable_selects_every_family
-    case_38_any_argument_is_a_usage_error
-    case_39_planted_environment_names_change_nothing
-    case_40_the_guards_recipe_is_the_clean_line_the_oracle_line_then_the_five_command_lines_in_order_without_a_selector
-    case_41_the_ci_stage_list_keeps_guards_and_ci_reaches_it
-    case_50_the_studio_links_are_not_listed_and_look_alikes_select_every_family
-    case_42_a_docs_only_card_runs_only_scan_and_prints_the_skips
-    case_43_a_red_family_stops_the_later_ones
-    case_44_a_red_selector_self_test_turns_guards_card_red
-    case_51_the_cross_ns_table_lists_the_manifests_the_lock_and_the_bus_adapter
-    case_55_the_recipes_that_build_the_guard_tool_depend_on_the_clean_recipe
-    case_n1_a_changed_path_outside_the_card_paths_refuses_the_tree
-    case_n2_a_paths_list_outside_its_grammar_is_refused
-    case_n3_a_card_base_that_is_unset_malformed_or_not_an_ancestor_refuses_the_tree
-    case_n4_an_index_flag_a_gitlink_or_an_ignored_source_file_refuses_the_tree
-    case_n5_an_empty_diff_refuses_the_tree
-    case_n6_the_group_run_table_classes_each_path
-    case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red
-    case_n8_guards_card_reads_the_card_base_never_main
-    case_n9_the_fuzz_stage_follows_the_harness_the_platform_the_manifests_and_every_unknown_path
-    case_n10_the_crypto_ui_row_follows_the_crate_its_closure_the_manifests_and_every_unknown_path
-    case_n11_the_e2e_host_step_follows_the_closure_the_image_inputs_the_runners_and_every_unknown_path
-    case_n12_the_group_verdict_is_green_only_with_no_red_stage_and_no_pending_host_step
-    case_n13_a_diff_that_reaches_only_the_client_closure_runs_only_the_client_flow
-    case_ev1_a_run_directory_is_evidence_only_when_finished_read_only_and_green
-    case_ev2_the_run_directory_name_is_the_cards_and_the_stamp
-    case_gr1_the_group_run_refuses_every_bad_call_before_a_stage
-    case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume
-    case_go1_the_e2e_runner_order_keeps_every_globbed_runner_once_and_puts_f06_last
-    case_go4_the_scope_check_runs_once_after_card_review_and_before_the_mutant_decision
-    case_go5_every_lane_is_started_named_waited_for_and_the_guards_lane_has_its_own_target_folder
-    case_f1_a_red_deny_stops_the_run_and_every_later_stage_is_skipped_and_red
-    case_cj1_a_run_is_valid_only_when_pending_only_with_every_card_line_and_no_red_line
-    case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines
-    case_hi1_a_hand_list_a_daemon_hand_list_and_a_patches_folder_are_each_refused_with_the_message_and_a_clean_folder_is_not
-    case_hi2_the_recipe_refuses_a_hand_input_through_bad_once_and_holds_no_hand_stage
-    case_cv1_a_red_stage_belongs_to_the_card_it_names_the_test_pass_to_the_cards_it_implicates_and_any_other_stage_to_all
-    case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none
-    case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure
-    case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and_any_doubt_implicates_all
-    case_cv5_the_job_prints_one_ci_card_line_per_card_line_of_the_summary_and_none_without
-    case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode
-    case_cv6_the_key_adapter_rows_run_on_a_trigger_and_are_red_with_a_red_mode
-    case_p2_the_crate_plan_is_the_reverse_closure_over_every_edge_target_and_feature
-    case_sp1_the_selector_parts_are_the_sourced_parts_hold_definitions_only_and_a_missing_part_fails_closed
-)
+# Every case function of this file, in the order of the file: a case cannot be written and left out of a list.
+mapfile -t cases < <(sed -n 's/^\(case_[a-z0-9_]*\)() {.*/\1/p' "${BASH_SOURCE[0]}")
+[[ ${#cases[@]} -gt 0 ]] || fail "no case was found in this file"
 for name in "${cases[@]}"; do
     run_case "$name"
 done
@@ -2266,8 +2242,19 @@ if text.count(old) != 1:
 open(target, "w", encoding="utf-8", newline="").write(text.replace(old, new))
 PY
 }
+# plant_judged <label> <case>: the named case, run on the planted copy that the caller has put in place, must fail.
+plant_judged() {
+    local before=$failures
+    "$2" >/dev/null 2>&1
+    if [[ $failures -eq $before ]]; then
+        fail "the planted bug '$1' was NOT caught by $2 (the case is vacuous)"
+    else
+        failures=$before
+        pass "planted bug caught: $1"
+    fi
+}
 planted() { # <label> <case> <old text> <new text>
-    local label=$1 case_name=$2 old=$3 new=$4 before
+    local label=$1 old=$3 new=$4
     # A copy of the selector (selector_files: the entry and its parts) in $work/planted/<label>/, with the old text replaced in the one file that holds it (exactly once over all the files).
     mkdir -p "$work/planted/$label"
     python3 -I - "$here" "$work/planted/$label" "$old" "$new" "$(selector_files "$here/guards-select.sh")" <<'PY'
@@ -2285,48 +2272,25 @@ for name in names:
     open(path, "w", encoding="utf-8", newline="").write(texts[name].replace(old, new))
 PY
     SELECTOR=$work/planted/$label/guards-select.sh
-    before=$failures
-    "$case_name" >/dev/null 2>&1
+    plant_judged "$1" "$2"
     SELECTOR=$here/guards-select.sh
     # shellcheck source=tools/dev/guards-select.sh
     source "$SELECTOR"
-    if [[ $failures -eq $before ]]; then
-        fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
-    else
-        failures=$before
-        pass "planted bug caught: $label"
-    fi
 }
 # planted_justfile <label> <case> <old text> <new text>: the same control for a planted copy of the justfile, which the
 # fake-cargo cases copy (JUSTFILE_UNDER_TEST).
 planted_justfile() {
-    local label=$1 case_name=$2 before
-    plant_copy "$root/justfile" "$work/planted/$label.justfile" "$3" "$4"
-    JUSTFILE_UNDER_TEST=$work/planted/$label.justfile
-    before=$failures
-    "$case_name" >/dev/null 2>&1
+    plant_copy "$root/justfile" "$work/planted/$1.justfile" "$3" "$4"
+    JUSTFILE_UNDER_TEST=$work/planted/$1.justfile
+    plant_judged "$1" "$2"
     JUSTFILE_UNDER_TEST=$root/justfile
-    if [[ $failures -eq $before ]]; then
-        fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
-    else
-        failures=$before
-        pass "planted bug caught: $label"
-    fi
 }
 # planted_cijob <label> <case> <old text> <new text>: the same control for a planted copy of ci-job.sh, read by the case.
 planted_cijob() {
-    local label=$1 case_name=$2 before
-    plant_copy "$root/.forgejo/scripts/ci-job.sh" "$work/planted/$label.ci-job.sh" "$3" "$4"
-    CIJOB_UNDER_TEST=$work/planted/$label.ci-job.sh
-    before=$failures
-    "$case_name" >/dev/null 2>&1
+    plant_copy "$root/.forgejo/scripts/ci-job.sh" "$work/planted/$1.ci-job.sh" "$3" "$4"
+    CIJOB_UNDER_TEST=$work/planted/$1.ci-job.sh
+    plant_judged "$1" "$2"
     CIJOB_UNDER_TEST=$root/.forgejo/scripts/ci-job.sh
-    if [[ $failures -eq $before ]]; then
-        fail "the planted bug '$label' was NOT caught by $case_name (the case is vacuous)"
-    else
-        failures=$before
-        pass "planted bug caught: $label"
-    fi
 }
 planted empty-set-skips case_34_an_empty_changed_set_selects_every_family \
     'gs_fail_closed "the changed set is empty"' ':'
@@ -2556,23 +2520,18 @@ planted_run_evidence_controls
 # The mutation controls of the e2e host step command: each is broken in turn in a copy of ci-job.sh; case hs1 must fail.
 # shellcheck disable=SC2016
 planted_host_step_controls() {
-    local hs1=case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_only_f06_the_group_volume
+    local hs1=case_hs1_the_host_step_fails_on_a_red_runner_or_a_changed_tree_and_gives_no_runner_the_group_volume
     planted_cijob red-runner-ignored "$hs1" '  [ "$code" -eq 0 ] || rc=1' '  :'
     planted_cijob void-tree-end-ignored "$hs1" 'tree end || { echo "e2e host step: VOID, the tree changed during the step"; rc=1; }' 'tree end || echo void'
     planted_cijob every-runner-gets-the-group-volume "$hs1" '  vol=pigeon-$ps-e2e-other' '  vol=pigeon-target-$ps'
-    planted_cijob f06-gets-no-group-volume "$hs1" $'    vol=pigeon-target-$ps\n  else' $'  else'
-    planted_cijob f06-waits-under-the-lock "$hs1" 'do "${host_env[@]}" docker wait' 'do "${host_env[@]}" flock "$lock" docker wait'
-    planted_cijob f06-runs-in-the-main-phase "$hs1" '    [ "$phase" = f06 ] || continue' '    :'
-    planted_cijob main-runner-runs-in-both-phases "$hs1" '  else [ "$phase" = main ] || continue' '  else :'
     planted_cijob host-step-runner-list-typed "$hs1" 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/*/run.sh)' 'gs_e2e_runner_order e2e/harness/run.sh e2e/flows/f01_x/run.sh e2e/flows/f06_link_device/run.sh e2e/flows/skeleton_x/run.sh)'
+    planted_cijob lock-taken-a-second-time "$hs1" '    "${host_env[@]}" flock "$lock" bash -c' $'    flock "$lock" true\n    "${host_env[@]}" flock "$lock" bash -c'
     planted_cijob scope-not-passed-to-the-order "$hs1" 'GS_E2E_SCOPE=$scope gs_e2e_runner_order' 'gs_e2e_runner_order'
     planted_cijob scope-defaults-to-client "$hs1" 'scope=${3:-all}' 'scope=${3:-client}'
-    planted_cijob client-scope-waits-for-f06 "$hs1" '[[ $scope != client && -f e2e/flows/f06_link_device/run.sh ]]' '[[ -f e2e/flows/f06_link_device/run.sh ]]'
     planted_cijob step-without-runners-passes "$hs1" $'[ "${#runners[@]}" -gt 0 ] || { echo "e2e host step: refused, scope $scope selects no runner"; exit 1; }\n' ''
     planted_cijob scope-word-read-loosely "$hs1" "grep -qE '^select: the e2e host step is required \\(runners=client\\)'" "grep -q 'runners=client'"
     planted_cijob scope-count-dropped "$hs1" $'[[ $(grep -c \'^select: the e2e host step is required\' "$1") -eq 1 ]] && ' ''
     planted_cijob scope-default-is-client "$hs1" 'then echo client; else echo all; fi' 'then echo all; else echo client; fi'
-    planted_cijob wait-for-the-gate-run-dropped "$hs1" 'for container in $("${host_env[@]}" docker ps -q --filter "volume=pigeon-target-$1"); do "${host_env[@]}" docker wait "$container" >/dev/null; done' ':'
 }
 planted_host_step_controls
 
@@ -2593,7 +2552,7 @@ planted_go_controls() {
     local cv2=case_cv2_the_card_lines_name_the_red_stages_of_each_card_and_say_green_only_for_a_card_with_none
     local cv3=case_cv3_the_closure_of_a_card_with_no_package_or_no_plan_is_star_so_that_it_is_implicated_by_any_failure
     local cv4=case_cv4_a_failing_test_implicates_the_cards_whose_closure_holds_its_package_and_any_doubt_implicates_all
-    local go6=case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines
+    local n7=case_n7_a_reader_row_that_lists_no_test_turns_its_stage_red go6=case_go6_the_recipe_calls_the_closure_the_review_attribution_and_the_card_lines
     planted card-id-of-a-stage-ignored "$cv1" $'        echo "${BASH_REMATCH[2]}";' $'        echo all;'
     planted red-test-pass-owned-by-nobody "$cv1" $'            echo "$implicated";' $'            echo all;'
     planted skipped-stage-is-not-red "$cv2" $'        [[ $code != 0 ]] || continue;' $'        [[ $code != 0 && $code != SKIPPED ]] || continue;'
@@ -2639,12 +2598,30 @@ planted_go_controls() {
     planted_justfile lane-not-waited-for "$go5" $'        wait "${wave[$index]}" || record gate "${wave_names[$index]%% *}:process" 1 0' $'        wait "${wave[$index]}" || true'
     planted_justfile guards-lane-in-the-chain-folder "$go5" $'        run_stage gate guards CARGO_TARGET_DIR=$guards_target -- ' $'        run_stage gate guards -- '
     planted_justfile groups-check-not-waited-for "$go5" $'    if [[ -n $groups_pid ]]; then wait "$groups_pid" || record gate "groups-check:process" 1 0; fi' $'    :'
+    planted_justfile copy-tests-dropped "$n7" ' -p dioxus-desktop --lib ||' ' --workspace ||'
+    planted_justfile copy-red-dropped "$n7" '--lib || code=$?' '--lib || true'
+    planted_justfile copy-build-red-goes-on "$n7" '[[ $code -eq 0 || $code -eq 100 ]] || exit "$code"' ':'
     planted_justfile deny-not-followed-by-fast-stop case_f1_a_red_deny_stops_the_run_and_every_later_stage_is_skipped_and_red $'    fast_stop deny\n' ''
     local cj1=case_cj1_a_run_is_valid_only_when_pending_only_with_every_card_line_and_no_red_line
     planted_cijob e2e-stop-on-absent-pending "$cj1" '! summary_is_pending_only "${summary:-}" "${cards[@]}"; then' '! grep -q "^HOST-STEP-PENDING" "${summary:-}"; then'
     planted_cijob pending-with-a-red-line-is-valid "$cj1" $' && ! grep -q \'^group-run: RED\' "$file"' ''
     planted_cijob verdict-on-absent-pending "$cj1" '! summary_is_pending_only "$summary" "${cards[@]}"; then verdict RED' '! grep -q "^HOST-STEP-PENDING" "$summary"; then verdict RED'
     planted_cijob pending-without-card-lines-is-valid "$cj1" 'for card; do grep -q "^card $card: GREEN" "$file" || return 1; done' ':'
+    local ch1=case_ch1_the_host_checks_run_beside_the_gate_run_and_a_red_lost_late_killed_or_void_one_is_a_red_verdict ch2=case_ch2_a_host_check_waits_for_memory_until_the_gate_run_ends_and_the_cross_ns_step_has_no_cache
+    planted_cijob host-check-red-ignored "$ch1" '"$scratch/ci-$1-$check" || rc=1' '"$scratch/ci-$1-$check"'
+    planted_cijob host-check-end-hash-dropped "$ch1" '[[ $now == "$2" ]] || { say "$check: VOID, the tree changed during the step"; rc=1; }' ':'
+    planted_cijob host-check-result-ignored "$ch1" '[[ $checks_rc -eq 0 && $start_hash == "$hash" ]] || host_rc=1' ':'
+    planted_cijob host-check-wait-dropped "$ch1" 'wait "$checks_pid"; checks_rc=$?' ':'
+    planted_cijob host-check-result-starts-green "$ch1" 'checks_rc=1' 'checks_rc=0'
+    planted_cijob host-check-starts-late "$ch1" "'^PASS +fast-clippy '" "'^PASS +card-tier '"
+    planted_cijob host-check-not-run-after-the-gate-run "$ch1" 'else host_checks "$ps" "$hash" "$merge_base" || host_rc=1' 'else :'
+    planted_cijob host-check-not-stopped "$ch1" 'kill -TERM "${checks_tree[@]}" 2>/dev/null' ':'
+    planted_cijob ended-host-checks-get-a-signal "$ch1" 'if kill -0 "$checks_pid" 2>/dev/null; then' 'if :; then'
+    planted_cijob host-check-second-removal-dropped "$ch1" '[[ $red -eq 0 ]] || remove_check_containers "$ps"' ':'
+    planted_cijob memory-wait-dropped case_cv6_the_census_step_runs_on_a_trigger_and_is_red_with_a_red_mode $'        wait_for_memory\n' ''
+    planted_cijob memory-wait-outlives-the-gate-run "$ch2" ' ]] && kill -0 "$run_pid" 2>/dev/null; do sleep 10' ' ]]; do sleep 10'
+    planted_cijob memory-floor-lowered "$ch2" '$((4 * 1024 * 1024))' '$((2 * 1024 * 1024))'
+    planted_cijob cross-ns-with-the-cache "$ch2" '"DEV_VOL_TARGET=$2" DEV_SCCACHE=0 bash' '"DEV_VOL_TARGET=$2" bash'
     planted_justfile scope-check-dropped "$go4" 'run_stage gate "scope-check-$package" HOST_ONLY=' 'run_stage gate "scope-chk-$package" HOST_ONLY='
     planted_justfile scope-check-before-card-review "$go4" $'            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run' $'            run_stage gate "scope-check-$package" -- true\n            run_stage gate card-review -- "${just_cmd[@]}" _card-test-run'
     planted_justfile scope-check-after-the-mutant-decision "$go4" $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi' $'    if [[ -n $mutants_blocked ]]; then say "mutants: skipped (red): $mutants_blocked"; fi\n    run_stage gate "scope-check-$package" -- true'

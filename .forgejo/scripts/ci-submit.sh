@@ -14,6 +14,8 @@
 #    the files under it that the snapshot changed; an exact entry stays. It refuses, before any push and before
 #    any write, a card with no record or a record that names a path outside the worktree, and a changed or new
 #    file that lies outside the union of the records. card.list is not touched.
+#    Then it refuses, before the push, a worktree whose own tools/dev/product-artifact-check.sh is missing or whose
+#    subcommand `sync` is red (a gated item that its marker list does not name).
 # 3. Pushes the base branch (fast-forward only) and the snapshot as refs/heads/run/<group> to the Forgejo remote.
 # 4. Opens the pull request `group-run <cards>` from run/<group> into the base branch, or reuses the open one
 #    (a new push re-runs it). It prints the pull request URL.
@@ -167,6 +169,9 @@ main() {
         echo "ci-submit: $dest/paths.list from the board record: $(wc -l <"$dest/paths.list") files, sha256 $(sha256sum <"$dest/paths.list" | cut -d' ' -f1)"
     done
     [[ -z ${STUDIO_CI_PATHS_ONLY:-} ]] || { echo "ci-submit: STUDIO_CI_PATHS_ONLY set, nothing pushed"; exit 0; }
+    local sync_check=$wt/tools/dev/product-artifact-check.sh sync_out
+    [[ -f $sync_check ]] || die "the worktree has no tools/dev/product-artifact-check.sh"
+    sync_out=$(bash "$sync_check" sync "$wt" 2>&1) || die "the marker list of the worktree is not in step with its gated items: $sync_out"
 
     # The token never travels on a command line (every user of the host can read /proc/<pid>/cmdline; /proc/<pid>/environ
     # only this user, who can also read the token file): git gets it in the environment of that one process, the way

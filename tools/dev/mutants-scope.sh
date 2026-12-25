@@ -138,16 +138,9 @@ def pass_rows(out):
         seen[name] = seen.get(name, 0) + 1
         summary = item["summary"]
         text = texts.get(item.get("log_path"), "")
-        has_fail = bool(evidence.FAIL_LINE.search(text))
-        has_timeout = bool(evidence.TIMEOUT_LINE.search(text))
-        killed = summary == evidence.CAUGHT and has_fail and not has_timeout and (evidence.COMPILING_MARK in text or not NAMES_ONLY)
-        if summary == evidence.CAUGHT and not has_fail:
-            what = "caught with no FAIL line"
-        elif summary == evidence.CAUGHT and has_timeout:
-            what = "caught with a TIMEOUT line"
-        else:
-            what = summary
-        rows[(name, seen[name])] = (killed, summary == "Unviable", what)
+        reason = evidence.not_a_kill(summary, text)
+        killed = reason is None and (evidence.COMPILING_MARK in text or not NAMES_ONLY)
+        rows[(name, seen[name])] = (killed, summary == "Unviable", reason)
     return rows
 
 

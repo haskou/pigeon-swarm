@@ -28,6 +28,7 @@ use super::{
     delivery::Returned,
     error::HandleError,
     interrupts::Interrupts,
+    local_read::LocalRead,
     session::Session,
     shared::SharedConnector,
     unsent::{UnsentRequest, UnsentServer},
@@ -63,6 +64,8 @@ pub(super) struct OwnerParts<C> {
     pub(super) deletions: mpsc::Receiver<DeletionRequest>,
     /// The requests to store and to delete an unsent text, which wait behind no command.
     pub(super) unsent: mpsc::Receiver<UnsentRequest>,
+    /// The reads of the profile, which wait behind no command that waits for a node.
+    pub(super) reads: mpsc::Receiver<LocalRead>,
     /// Told once whether the profile opened.
     pub(super) opened: oneshot::Sender<Result<Signals, HandleError>>,
     /// The username configuration of the username commands, validated at spawn.
@@ -83,6 +86,7 @@ where
         shutdown,
         deletions,
         unsent,
+        reads,
         opened,
         usernames,
     } = parts;
@@ -106,6 +110,7 @@ where
         shutdown,
         deletions,
         unsent,
+        reads,
         usernames,
     };
     let allowed = runtime.block_on(serve(&profile, connector, clock, serving, opened));
@@ -145,6 +150,7 @@ struct Serving {
     shutdown: Closing,
     deletions: mpsc::Receiver<DeletionRequest>,
     unsent: mpsc::Receiver<UnsentRequest>,
+    reads: mpsc::Receiver<LocalRead>,
     usernames: UsernameConfig,
 }
 
@@ -183,6 +189,7 @@ where
         shutdown,
         deletions,
         unsent,
+        reads,
         usernames,
     } = serving;
     let interrupts = Interrupts::new(
@@ -190,7 +197,9 @@ where
         Deletions::new(deletions, profile),
         UnsentServer::new(unsent, profile),
     );
-    Session::new(&messenger, profile, connector, interrupts, usernames)
-        .run(commands, returned)
-        .await
+    Session::new(
+        &messenger, profile, connector, interrupts, &usernames, reads,
+    )
+    .run(commands, returned)
+    .await
 }

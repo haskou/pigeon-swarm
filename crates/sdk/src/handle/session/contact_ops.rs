@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands on one held contact that touch the profile file only: the delete, and the set,
-//! clear and read of its local name. Each is one call of the profile in the owner thread, with no
+//! The commands on one held contact that touch the profile file only: the delete, and the set
+//! and the clear of its local name. Each is one call of the profile in the owner thread, with no
 //! await, so none is cut short half way.
 
 use super::Session;
@@ -36,19 +36,5 @@ where
                 .set_contact_local_name(account, &name.into_store()),
             None => self.profile.clear_contact_local_name(account),
         });
-    }
-
-    /// The local name of the contact `account`.
-    pub(super) fn contact_local_name(
-        &mut self,
-        account: Slot<AccountId>,
-        reply: Reply<Option<LocalContactName>>,
-    ) {
-        let account = account.into_inner();
-        reply.send_sdk(
-            self.profile
-                .contact_local_name(account.as_crypto())
-                .map(|name| name.map(LocalContactName::of_store)),
-        );
     }
 }

@@ -10,8 +10,8 @@ use crate::profile::username::UsernameConfig;
 pub const DEFAULT_QUEUE_DEPTH: usize = 32;
 
 /// The longest wait a call of [`Handle::receive`](super::Handle::receive) may ask for: 60 s. A
-/// longer wait holds the one owner thread, and with it the write-key rotation and the close of the
-/// profile (a bot that wants more calls `receive` again, or `poll` on its own timer).
+/// longer wait holds up the commands behind it, and with them the write-key rotation (a bot that
+/// wants more calls `receive` again, or `poll` on its own timer).
 pub const MAX_RECEIVE_WAIT: Duration = Duration::from_secs(60);
 
 /// The smallest queue depth a [`HandleLimits`] accepts: `tokio`'s bounded channel panics at 0.
@@ -99,7 +99,7 @@ pub struct HandleLimits {
 }
 
 impl HandleLimits {
-    /// Limits with a command queue of `queue_depth`.
+    /// Limits with a command queue of `queue_depth`, and a queue of the reads as deep.
     ///
     /// # Errors
     /// [`HandleLimitsError::QueueDepthOutOfRange`] outside `1..=256`.
@@ -138,8 +138,8 @@ impl HandleLimits {
         }
     }
 
-    /// How many commands may wait for the owner thread; a call that finds the queue full gets
-    /// [`HandleError::Busy`](super::HandleError::Busy).
+    /// How many commands may wait for the owner thread, and how many reads of the profile beside
+    /// them; a call that finds its queue full gets [`HandleError::Busy`](super::HandleError::Busy).
     #[must_use]
     pub const fn queue_depth(&self) -> usize {
         self.queue_depth

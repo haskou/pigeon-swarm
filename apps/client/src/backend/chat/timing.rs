@@ -10,7 +10,8 @@ use std::time::Duration;
 /// The longest wait of one read of the inbox. A read returns at once on a
 /// notice of a new message while the notify stream of the node is up, so this
 /// is the longest a quiet read holds the loop gate and the owner thread of the
-/// library, which runs one call at a time. The ticks wait for it. A command of
+/// library, which runs one command at a time and answers a read of the profile
+/// beside it. The ticks wait for it. A command of
 /// the person does not: it ends the quiet read at once. The next read starts
 /// when the window would have ended, so the node does not see the command in
 /// the times of the reads. That read waits for no message and no command ends
@@ -57,9 +58,10 @@ pub(super) const LONGEST_WAIT: Duration = Duration::from_mins(16);
 pub(super) const CONFIRM_WAIT_START: Duration = Duration::from_secs(30);
 
 /// How many times as long as a confirm that failed took all new tries rest.
-/// The library runs one call at a time, and silent nodes of a contact can hold a
-/// confirm for minutes: with this rest the new tries take a fifth of the time
-/// at most, and the rest is free for the person.
+/// The library runs one command at a time and answers a read of the profile
+/// beside it, and silent nodes of a contact can hold a confirm for minutes, with
+/// every other command behind it: with this rest the new tries take a fifth of
+/// the time at most, and the rest is free for the person.
 const CONFIRM_REST: u32 = 4;
 
 /// The rest after a confirm that took `took` and failed: [`CONFIRM_REST`] times

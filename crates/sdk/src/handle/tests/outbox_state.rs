@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `Handle::outbox_state` reads a copy by its id alone: the state stays readable when the account
-//! the copy was queued for is no contact of the profile, which is where the read by the holder of
-//! the device id of today found nothing (the same read after a revocation is in `pigeon-store` and
-//! in the sessions tests of the profile).
+//! `Handle::outbox_state` and `outbox_states` read a copy by its id alone: the state stays readable
+//! when the account the copy was queued for is no contact of the profile, which is where the read
+//! by the holder of the device id of today found nothing (the same read after a revocation is in
+//! `pigeon-store` and in the sessions tests of the profile).
 
 use std::sync::Arc;
 
@@ -59,14 +59,16 @@ async fn a_dropped_copy_of_an_account_that_is_no_contact_reads_as_dropped_not_as
         .await
         .unwrap();
 
+        let unknown = MessageId::from_bytes([7; 16]);
         let state = handle.outbox_state(id).await.unwrap();
+        let states = handle.outbox_states(vec![unknown, id, unknown]).await;
 
-        assert_eq!(
-            state,
-            Some(DeliveryState::from_core(CoreState::Dropped(
-                DropReason::Revoked
-            )))
-        );
+        let dropped = Some(DeliveryState::from_core(CoreState::Dropped(
+            DropReason::Revoked,
+        )));
+        assert_eq!(state, dropped);
+        let states: Vec<_> = states.unwrap().into_iter().map(Result::unwrap).collect();
+        assert_eq!(states, [None, dropped, None], "in the order asked");
     })
     .await;
 }

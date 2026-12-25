@@ -55,6 +55,20 @@ impl Home {
         self.directory.path().join("profile.db")
     }
 
+    /// This home, whose profile nothing holds open, moved to the disk of the folder of the test
+    /// program: a measurement fills a profile in memory and pays for its commits on a disk.
+    pub(super) fn moved_to_the_disk(self) -> Self {
+        let program = std::env::current_exe().unwrap();
+        let directory = tempfile::tempdir_in(program.parent().unwrap()).unwrap();
+        for entry in std::fs::read_dir(self.directory.path()).unwrap() {
+            let entry = entry.unwrap();
+            let copy = directory.path().join(entry.file_name());
+            pigeon_test_support::files::copy(entry.path(), &copy).unwrap();
+            std::fs::File::open(&copy).unwrap().sync_all().unwrap();
+        }
+        Self { directory }
+    }
+
     /// The opener that creates the profile of the account of mother A, or opens it again, inside
     /// the owner thread.
     pub(super) fn opener(&self) -> impl FnOnce() -> Result<Profile, ProfileError> + Send + 'static {

@@ -11,7 +11,7 @@ use std::future::Future;
 
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
-use super::{ContactRow, Handle, HandleError, command::Command};
+use super::{ContactRow, Handle, HandleError, local_read::LocalRead};
 use crate::{identifiers::AccountId, messenger::ContactListing};
 
 /// Every contact of the profile, each as a row of the contact list. No `Debug`, `Display`, `Clone`
@@ -122,7 +122,7 @@ impl Handle {
     pub fn contact_names(
         &self,
     ) -> impl Future<Output = Result<ContactNames, HandleError>> + Send + use<> {
-        self.call(|reply| Command::ContactNames { reply })
+        self.read(|reply| LocalRead::ContactNames { reply })
     }
 
     /// Tells which names of contacts to read again, from now on: after every commit that added or
@@ -131,7 +131,7 @@ impl Handle {
     /// The names of one account are read with [`Handle::contact_profile`], which refuses an
     /// account that is no contact, [`Handle::contact_local_name`] and
     /// [`Handle::contact_row`]. The changes come beside a long receive; the reads wait for
-    /// the command that runs.
+    /// no node.
     #[must_use]
     pub fn contact_name_changes(&self) -> ContactNameChanges {
         ContactNameChanges::from_now_on(&self.name_changes)

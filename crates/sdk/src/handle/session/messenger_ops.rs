@@ -2,13 +2,13 @@
 //! The commands that run on the messenger of the owner thread and name no receiver: each calls the
 //! one method of [`Messenger`](crate::Messenger) it stands for, and nothing else.
 
-use super::{Session, message_request_ops::acceptance_error};
+use super::Session;
 use crate::{
     ContactCard, ContactProfileFetch, MessagingTarget, NetworkId, NodeRoles, OwnProfile,
-    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, StoredNode,
+    PendingRotation, ProfileEdit, RecheckSettings,
     handle::{
-        command::Reply, error::HandleError, interrupts::Care, payload::LinkingStatus,
-        receivers::ReceiverId, wire::Slot,
+        command::Reply, error::HandleError, interrupts::Care, message_requests::acceptance_error,
+        payload::LinkingStatus, receivers::ReceiverId, wire::Slot,
     },
     identifiers::AccountId,
     messenger::{AddedContact, HistoryRowId, KeptText, RotationRunReport},
@@ -95,18 +95,6 @@ where
         reply.conclude(driven);
     }
 
-    /// Makes the target of the held contact `account`; reads the store only, so it cannot be cut
-    /// short.
-    pub(super) fn target_of_contact(
-        &mut self,
-        account: Slot<AccountId>,
-        roles: Slot<NodeRoles>,
-        reply: Reply<MessagingTarget>,
-    ) {
-        let (account, roles) = (account.into_inner(), roles.into_inner());
-        reply.send_sdk(self.messenger.target_of_contact(&account, &roles));
-    }
-
     /// Keeps the unsent text `row` of `account`, unless a receiver of its network is live: a text
     /// then goes out by a send. It has no await, so it asks no node and nothing cuts it.
     pub(super) fn keep_text(
@@ -127,14 +115,6 @@ where
             return reply.send(Err(HandleError::ReceiverExists));
         }
         reply.send_sdk(self.messenger.keep_text(account.as_crypto(), &unsent));
-    }
-
-    pub(super) fn own_profile(&mut self, reply: Reply<Option<OwnProfile>>) {
-        reply.send_sdk(self.messenger.own_profile());
-    }
-
-    pub(super) fn stored_node(&mut self, reply: Reply<Option<StoredNode>>) {
-        reply.send_sdk(self.messenger.stored_node());
     }
 
     pub(super) fn keep_node(&mut self, node: Slot<KnownNode>, reply: Reply<()>) {
@@ -172,14 +152,6 @@ where
             .drive(mode, &mut reply, messenger.fetch_contact_profile(&target))
             .await;
         reply.conclude(driven);
-    }
-
-    pub(super) fn contact_profile(
-        &mut self,
-        account: Slot<AccountId>,
-        reply: Reply<Option<PublicProfile>>,
-    ) {
-        reply.send_sdk(self.messenger.contact_profile(&account.into_inner()));
     }
 
     /// Runs the due rounds and the messages that tell of the grant. A run that shutdown or the

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The loop of the owner thread: one command at a time, in arrival order, over the messenger and
-//! the receivers that this thread owns (ADR 0028 section 2.9, "Thread").
+//! The loop of the owner thread: one command at a time, in arrival order, and the reads of the
+//! profile beside it (ADR 0028 section 2.9, "Thread" and "Reads beside every command").
 //!
-//! Serial on purpose: one reader and one cursor of the own mailbox (rule A1 of ADR 0025 section
-//! 2.8.4), one database connection, and `&mut` receivers. The fields drop in declaration order,
-//! which is the order the claims need: receivers, re-check, the messenger of the caller.
+//! The commands are serial on purpose: one reader and one cursor of the own mailbox (rule A1 of ADR
+//! 0025 section 2.8.4), one database connection, and `&mut` receivers. The fields drop in
+//! declaration order, which is the order the claims need: receivers, re-check, the messenger of the
+//! caller.
 
 use std::{future::Future, pin::Pin};
 
@@ -14,11 +15,11 @@ use tokio::sync::mpsc;
 use super::{
     command::Command,
     contact_list::Revisions,
-    conversations::Order,
     deletion::AllowedDeletion,
     delivery::Returned,
     interrupts::Interrupts,
     linking::offers::Offers,
+    local_read::{LocalRead, LocalReads, Reader},
     receivers::{ReceiverIds, Receivers},
 };
 use crate::{
@@ -28,7 +29,6 @@ use crate::{
 };
 
 mod contact_device_ops;
-mod contact_list_ops;
 mod contact_ops;
 mod history_ops;
 mod linking_ops;
@@ -36,11 +36,9 @@ mod message_request_ops;
 mod messenger_ops;
 mod outbox_ops;
 mod own_device_ops;
-mod paper_check_ops;
 mod password_ops;
 mod receiver_ops;
 mod trust_ops;
-mod unsent_ops;
 mod username_ops;
 
 /// What the owner thread holds while it serves commands. `C` is the connector the messenger holds
@@ -58,16 +56,10 @@ where
     /// The one live offer of the existing-device linking and the id of the one sent.
     offers: Offers<<C as LinkingConnector>::Node>,
     /// The username configuration of the username commands, given at spawn.
-    usernames: UsernameConfig,
-    /// The order of the contact list this thread read last: what tells a cursor that still holds
-    /// from one whose position would skip a contact.
-    contact_list: Revisions,
-    /// The same for the list of message requests.
-    message_requests: Revisions<Order>,
-    /// The same for the list of contacts that have something to send.
+    usernames: &'messenger UsernameConfig,
+    /// The order of the list of contacts that have something to send this thread read last: what
+    /// tells a cursor that still holds from one whose position would skip a contact.
     to_send: Revisions,
-    /// The same for the list of conversations, whose order is the account bytes of the counters.
-    conversations: Revisions<Order>,
     /// The number of this owner thread: the first half of the id of an own-device change.
     owner: u64,
     /// Whether contacts may be left whose rows of revoked keys this open did not sweep yet.
@@ -80,27 +72,30 @@ where
 {
     /// A session over `messenger` and its `profile`, ending when the shutdown of `interrupts` fires
     /// or when one of its deletions is allowed. `connector` is the one `messenger` was built with.
+    /// The reads that arrive in `reads` are answered beside every command.
     pub(super) fn new(
         messenger: &'messenger Messenger<'profile, C>,
         profile: &'profile Profile,
         connector: C,
         interrupts: Interrupts<'messenger>,
-        usernames: UsernameConfig,
+        usernames: &'messenger UsernameConfig,
+        reads: mpsc::Receiver<LocalRead>,
     ) -> Self {
         let ids = ReceiverIds::of_a_new_owner();
         let owner = ids.owner();
+        // The number of this session: an answer to an own-device change compares it with the one
+        // in the id that a read gave.
+        let mut reader = Reader::new(messenger, profile, usernames, owner);
+        let reads = LocalReads::new(reads, move |read| reader.serve(read));
         Self {
             receivers: Receivers::new(ids),
-            interrupts,
+            interrupts: interrupts.answering(reads),
             messenger,
             profile,
             connector,
             offers: Offers::new(owner),
             usernames,
-            contact_list: Revisions::new(owner),
-            message_requests: Revisions::new(owner),
             to_send: Revisions::new(owner),
-            conversations: Revisions::new(owner),
             owner,
             contacts_to_sweep: true,
         }
@@ -108,7 +103,8 @@ where
 
     /// Serves `commands` until shutdown is requested, every handle is gone or a deletion of the
     /// profile was allowed, which it returns for the owner thread to run. A command that is still
-    /// queued then never runs: its caller gets `Closed` as its reply drops with it. A request on an
+    /// queued then never runs: its caller gets `Closed` as its reply drops with it, and so does the
+    /// caller of a read that waits. After each command one waiting read is answered. A request on an
     /// unsent text that is in its channel at a shutdown is served before this returns; after an
     /// allowed deletion it is dropped as a command is, for the profile goes.
     pub(super) async fn run(
@@ -118,6 +114,7 @@ where
     ) -> Option<AllowedDeletion> {
         while let Some(command) = self.next_command(&mut commands, &mut returned).await {
             self.execute(command).await;
+            self.interrupts.serve_a_waiting_read().await;
         }
         drop(commands);
         let allowed = self.interrupts.deletions.take_allowed();
@@ -131,8 +128,9 @@ where
     /// first in the order of the branches, then a request on an unsent text, and a request to
     /// delete the profile comes before the queue, so a queued command never starts once a shutdown
     /// or such a request was seen. What callers left unread comes before the next command, so a
-    /// call that read its answer has said so before its next call runs. With nothing to do, the
-    /// rows that revoked keys of contacts left are swept, one contact at a time.
+    /// call that read its answer has said so before its next command runs. A waiting command goes
+    /// before a waiting read. With nothing to do, the rows that revoked keys of contacts left are
+    /// swept, one contact at a time.
     async fn next_command(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
@@ -150,6 +148,7 @@ where
                 Some(told) = returned.recv() => self.take_back(told),
                 command = commands.recv() => return command,
                 () = tokio::task::yield_now(), if self.contacts_to_sweep => self.sweep_one_contact(),
+                Some(read) = self.interrupts.reads.asked() => self.interrupts.serve(read).await,
             }
         }
         None
@@ -183,19 +182,12 @@ where
             Command::AddContact { card, reply } => {
                 apart(|| self.add_contact(mode, card, reply)).await;
             }
-            Command::OwnProfile { reply } => self.own_profile(reply),
-            Command::StoredNode { reply } => self.stored_node(reply),
             Command::KeepNode { node, reply } => self.keep_node(node, reply),
-            Command::OwnDevices { reply } => self.own_devices(reply),
-            Command::OwnDeviceNotices { reply } => self.own_device_notices(reply),
             Command::AnswerOwnDeviceChange {
                 change,
                 answer,
                 reply,
             } => self.answer_own_device_change(change, answer, reply),
-            Command::ContactDeviceChanges { account, reply } => {
-                self.contact_device_changes(account, reply);
-            }
             Command::AcknowledgeContactDeviceChange { change, reply } => {
                 self.acknowledge_contact_device_change(change, reply);
             }
@@ -205,46 +197,18 @@ where
             Command::FetchContactProfile { target, reply } => {
                 apart(|| self.fetch_contact_profile(mode, target, reply)).await;
             }
-            Command::ContactProfile { account, reply } => self.contact_profile(account, reply),
             Command::Username(command) => apart(|| self.username(mode, command)).await,
-            Command::ContactList {
-                cursor,
-                size,
-                reply,
-            } => self.contact_list(cursor, size, reply),
-            Command::ContactNames { reply } => self.contact_names(reply),
-            Command::Conversations {
-                cursor,
-                size,
-                preview,
-                reply,
-            } => self.conversations(cursor, size, preview, reply),
-            Command::MessageRequests {
-                cursor,
-                size,
-                reply,
-            } => self.message_requests(cursor, size, reply),
-            Command::MessageRequestTexts { account, reply } => {
-                self.message_request_texts(account, reply);
-            }
             Command::DeleteMessageRequest { account, reply } => {
                 self.delete_message_request(account, reply);
             }
             Command::DeleteMessageRequests { requests, reply } => {
                 self.delete_message_requests(requests, reply);
             }
-            Command::RefusesStrangers { reply } => self.refuses_strangers(reply),
             Command::SetRefuseStrangers { refuse, reply } => {
                 self.set_refuse_strangers(refuse, reply);
             }
-            Command::HeldAccountOfClaim { claim, reply } => {
-                self.held_account_of_claim(claim, reply);
-            }
-            Command::ContactTrust { peer, reply } => self.contact_trust(peer, reply),
-            Command::ContactSafetyNumber { peer, reply } => self.safety_number(peer, reply),
             Command::VerifyContact { peer, typed, reply } => self.verify(peer, typed, reply),
             Command::ReconfirmContact { peer, typed, reply } => self.reconfirm(peer, typed, reply),
-            Command::CheckPaperSeed { typed, reply } => self.check_paper_seed(typed, reply),
             Command::ChangePassword {
                 current,
                 new,
@@ -279,11 +243,6 @@ where
             Command::ConfirmSenders { target, reply } => {
                 apart(|| self.confirm_senders(mode, target, reply)).await;
             }
-            Command::TargetOfContact {
-                account,
-                roles,
-                reply,
-            } => self.target_of_contact(account, roles, reply),
             Command::RunDueRotations {
                 network,
                 roles,
@@ -338,22 +297,12 @@ where
             Command::LastIntroError { receiver, reply } => self.last_intro_error(receiver, reply),
             Command::InboxReads { receiver, reply } => self.inbox_reads(receiver, reply),
             Command::CloseReceiver { receiver, reply } => self.close_receiver(receiver, reply),
-            Command::HistoryPage {
-                account,
-                cursor,
-                size,
-                reply,
-            } => self.history_page(account, cursor, size, reply),
             Command::DeleteContact { account, reply } => self.delete_contact(account, reply),
             Command::SetContactLocalName {
                 account,
                 name,
                 reply,
             } => self.set_contact_local_name(account, name, reply),
-            Command::ContactLocalName { account, reply } => {
-                self.contact_local_name(account, reply);
-            }
-            Command::ContactRow { account, reply } => self.contact_row(account, reply),
             Command::MarkConversationRead {
                 account,
                 place,
@@ -362,21 +311,14 @@ where
             Command::DeleteConversation { account, reply } => {
                 self.delete_conversation(account, reply);
             }
-            Command::HistoryUsage { account, reply } => self.history_usage(account, reply),
             Command::SetHistoryRetention { retention, reply } => {
                 self.set_history_retention(retention, reply);
             }
-            Command::HistoryRetention { reply } => self.history_retention(reply),
-            Command::OutboxState { id, reply } => self.outbox_state(id, reply),
-            Command::OutboxStates { ids, reply } => self.outbox_states(ids, reply),
-            Command::DeliveryOfRows { ids, reply } => self.delivery_of_rows(ids, reply),
             Command::ContactsToSend {
                 cursor,
                 size,
                 reply,
             } => self.contacts_to_send(cursor, size, reply),
-            Command::UnsentTexts { account, reply } => self.unsent_texts(account, reply),
-            Command::AccountsWithUnsent { reply } => self.accounts_with_unsent(reply),
             Command::ResendQueued {
                 receiver,
                 account,

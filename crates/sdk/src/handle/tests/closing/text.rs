@@ -69,7 +69,7 @@ fn bob_at(mesh: &Mesh, count: u8) -> (CryptoAccountId, Vec<u8>, Vec<u8>) {
 }
 
 /// The own records a first message carries.
-fn keep_own_records(profile: &Profile) {
+pub(in crate::handle::tests) fn keep_own_records(profile: &Profile) {
     let account = profile.account(mothers::provisioning_a()).unwrap();
     let records = signing::first_records(
         &account,
@@ -89,18 +89,19 @@ fn keep_own_records(profile: &Profile) {
 }
 
 /// A home that accepted Bob, and the node that takes copies for him.
-struct Conversation {
-    home: Home,
-    mesh: Mesh,
-    bob: CryptoAccountId,
+pub(in crate::handle::tests) struct Conversation {
+    pub(in crate::handle::tests) home: Home,
+    pub(in crate::handle::tests) mesh: Mesh,
+    pub(in crate::handle::tests) bob: CryptoAccountId,
 }
 
 impl Conversation {
-    fn new() -> Self {
+    /// Bob has two devices.
+    pub(in crate::handle::tests) fn new() -> Self {
         Self::with_devices(2)
     }
 
-    fn with_devices(count: u8) -> Self {
+    pub(in crate::handle::tests) fn with_devices(count: u8) -> Self {
         let mesh = Mesh::default();
         let (bob, doc, list) = bob_at(&mesh, count);
         let home = home_with(|profile| {
@@ -112,7 +113,7 @@ impl Conversation {
         Self { home, mesh, bob }
     }
 
-    async fn handle(&self, holds: &Arc<Holds>) -> Handle {
+    pub(in crate::handle::tests) async fn handle(&self, holds: &Arc<Holds>) -> Handle {
         handle_over(&self.home, &self.mesh, holds).await
     }
 

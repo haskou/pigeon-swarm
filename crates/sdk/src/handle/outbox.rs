@@ -7,7 +7,10 @@ mod to_send;
 use std::future::Future;
 
 pub use self::to_send::{ToSendCursor, ToSendPage, ToSendRow};
-use super::{ContactListPageSize, Handle, HandleError, ReceiverId, command::Command, wire::Slot};
+use super::{
+    ContactListPageSize, Handle, HandleError, ReceiverId, command::Command, local_read::LocalRead,
+    wire::Slot,
+};
 use crate::{
     AsMessagingTarget, NetworkId,
     identifiers::AccountId,
@@ -26,7 +29,7 @@ impl Handle {
         &self,
         id: MessageId,
     ) -> impl Future<Output = Result<Option<DeliveryState>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::OutboxState {
+        self.read(|reply| LocalRead::OutboxState {
             id: Slot::new(id),
             reply,
         })
@@ -48,7 +51,7 @@ impl Handle {
     ) -> impl Future<Output = Result<Vec<Result<Option<DeliveryState>, HandleError>>, HandleError>>
     + Send
     + use<> {
-        self.call(|reply| Command::OutboxStates {
+        self.read(|reply| LocalRead::OutboxStates {
             ids: Slot::new(ids),
             reply,
         })
@@ -74,7 +77,7 @@ impl Handle {
         ids: Vec<HistoryRowId>,
     ) -> impl Future<Output = Result<Vec<Result<RowDelivery, HandleError>>, HandleError>> + Send + use<>
     {
-        self.call(|reply| Command::DeliveryOfRows {
+        self.read(|reply| LocalRead::DeliveryOfRows {
             ids: Slot::new(ids),
             reply,
         })

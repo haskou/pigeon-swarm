@@ -33,12 +33,14 @@ async fn kinds_raised_by(serve: impl FnOnce(&OwnDeviceScene)) -> Vec<OwnDeviceNo
         .await
         .unwrap();
     // The owner polls the re-check before it reads the next command: the first check ran, and
-    // found no list.
+    // found no list. A read of the profile waits for neither.
+    handle.rotation_status().await.unwrap();
     assert_eq!(kinds(&handle).await, []);
     let mut wake = handle.own_device_notice_wake();
     assert_eq!(wake.next().await, Some(()), "a new wake is ready at once");
 
     serve(&scene);
+    handle.rotation_status().await.unwrap();
     assert_eq!(kinds(&handle).await, [], "no check was due");
     scene.advance_recheck();
 

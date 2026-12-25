@@ -14,16 +14,14 @@ use super::{
 use crate::{
     ContactCard, MessagingTarget,
     handle::{
-        ContactListPageSize, ConversationListPageSize, GatePassword, HistoryPageSize,
-        LinkConfirmation, LinkingCodeText, MessageRequestPageSize, NewPassword, OutgoingText,
-        OwnDeviceChangeId, PreviewLength, TypedSafetyNumber, TypedSeed,
+        ContactListPageSize, GatePassword, LinkConfirmation, LinkingCodeText, NewPassword,
+        OutgoingText, OwnDeviceChangeId, TypedSafetyNumber,
         command::{Command, Reply},
         deletion::{self, DeletionRequest, Deletions},
         interrupts::{Care, Interrupts},
         lifecycle::lifecycle,
         linking::OfferId,
         receivers::{ReceiverId, ReceiverIds, Receivers},
-        trust_calls::ClaimedAccount,
         username_command::UsernameCommand,
         wire::Slot,
     },
@@ -116,19 +114,6 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "TargetOfContact",
-            Command::TargetOfContact {
-                account: Slot::new(AccountId::from_crypto(
-                    *pigeon_crypto::mothers::account_keys_b()
-                        .unwrap()
-                        .account_id(),
-                )),
-                roles: Slot::new(roles.clone()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "RunDueRotations",
             Command::RunDueRotations {
                 network: Slot::new(network),
@@ -144,20 +129,6 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
 fn profile_rows(card: &ContactCard) -> Vec<Row> {
     let card = || card.clone();
     vec![
-        (
-            "OwnProfile",
-            Command::OwnProfile {
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "StoredNode",
-            Command::StoredNode {
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
         (
             "KeepNode",
             Command::KeepNode {
@@ -188,26 +159,6 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
             Command::ChangePassword {
                 current: Slot::new(GatePassword::new("password").unwrap()),
                 new: Slot::new(NewPassword::new("a different long passphrase 42").unwrap()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "CheckPaperSeed",
-            Command::CheckPaperSeed {
-                typed: Slot::new(TypedSeed::new("0").unwrap()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "ContactProfile",
-            Command::ContactProfile {
-                account: Slot::new(crate::identifiers::AccountId::from_crypto(
-                    *pigeon_crypto::mothers::account_keys_b()
-                        .unwrap()
-                        .account_id(),
-                )),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -279,14 +230,6 @@ fn username_rows() -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "UsernameStatus",
-            Command::Username(UsernameCommand::Status {
-                network: Slot::new(network.clone()),
-                reply: Reply::channel().0,
-            }),
-            Care::Whole,
-        ),
-        (
             "FindUsername",
             Command::Username(UsernameCommand::Find {
                 network: Slot::new(network.clone()),
@@ -324,30 +267,6 @@ fn trust_rows() -> Vec<Row> {
     let typed = || Slot::new(TypedSafetyNumber::new("0").unwrap());
     vec![
         (
-            "HeldAccountOfClaim",
-            Command::HeldAccountOfClaim {
-                claim: Slot::new(ClaimedAccount::new(&[7; 32])),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "ContactTrust",
-            Command::ContactTrust {
-                peer: account(),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "ContactSafetyNumber",
-            Command::ContactSafetyNumber {
-                peer: account(),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "VerifyContact",
             Command::VerifyContact {
                 peer: account(),
@@ -374,14 +293,6 @@ fn trust_rows() -> Vec<Row> {
 fn contact_rows(account: &AccountId) -> Vec<Row> {
     vec![
         (
-            "ContactDeviceChanges",
-            Command::ContactDeviceChanges {
-                account: Slot::new(*account),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "AcknowledgeContactDeviceChange",
             Command::AcknowledgeContactDeviceChange {
                 change: Slot::new(super::contact_device_notices::a_line()),
@@ -406,70 +317,14 @@ fn contact_rows(account: &AccountId) -> Vec<Row> {
             },
             Care::Whole,
         ),
-        (
-            "ContactLocalName",
-            Command::ContactLocalName {
-                account: Slot::new(*account),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "ContactRow",
-            Command::ContactRow {
-                account: Slot::new(*account),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
     ]
 }
 
-/// The reads of the contact list: store reads and signature checks on the owner thread, with no
-/// await and no node, so nothing could cut it.
-fn contact_list_rows() -> Vec<Row> {
-    vec![
-        (
-            "ContactList",
-            Command::ContactList {
-                cursor: Slot::new(None),
-                size: Slot::new(ContactListPageSize::default()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "ContactNames",
-            Command::ContactNames {
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-    ]
-}
-
-/// The commands of the message requests: two reads, two deletes and the setting that refuses
+/// The commands of the message requests: the two deletes and the setting that refuses
 /// strangers, each one store call or transaction on the owner thread with no await and no node, so
 /// nothing could cut them.
 fn message_request_rows(account: &AccountId) -> Vec<Row> {
     vec![
-        (
-            "MessageRequests",
-            Command::MessageRequests {
-                cursor: Slot::new(None),
-                size: Slot::new(MessageRequestPageSize::new(1).unwrap()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "MessageRequestTexts",
-            Command::MessageRequestTexts {
-                account: Slot::new(*account),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
         (
             "DeleteMessageRequest",
             Command::DeleteMessageRequest {
@@ -482,13 +337,6 @@ fn message_request_rows(account: &AccountId) -> Vec<Row> {
             "DeleteMessageRequests",
             Command::DeleteMessageRequests {
                 requests: Slot::new(Vec::new()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "RefusesStrangers",
-            Command::RefusesStrangers {
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -508,26 +356,6 @@ fn message_request_rows(account: &AccountId) -> Vec<Row> {
 fn history_rows(account: &AccountId) -> Vec<Row> {
     vec![
         (
-            "HistoryPage",
-            Command::HistoryPage {
-                account: Slot::new(*account),
-                cursor: Slot::new(None),
-                size: Slot::new(HistoryPageSize::default()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "Conversations",
-            Command::Conversations {
-                cursor: Slot::new(None),
-                size: Slot::new(ConversationListPageSize::default()),
-                preview: Slot::new(PreviewLength::default()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "MarkConversationRead",
             Command::MarkConversationRead {
                 account: Slot::new(*account),
@@ -545,24 +373,9 @@ fn history_rows(account: &AccountId) -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "HistoryUsage",
-            Command::HistoryUsage {
-                account: Slot::new(*account),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "SetHistoryRetention",
             Command::SetHistoryRetention {
                 retention: Slot::new(None),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "HistoryRetention",
-            Command::HistoryRetention {
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -584,49 +397,10 @@ fn outbox_rows(account: &AccountId, card: &ContactCard) -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "OutboxState",
-            Command::OutboxState {
-                id: Slot::new(MessageId::from_bytes([7; 16])),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "OutboxStates",
-            Command::OutboxStates {
-                ids: Slot::new(vec![MessageId::from_bytes([7; 16])]),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "DeliveryOfRows",
-            Command::DeliveryOfRows {
-                ids: Slot::new(Vec::new()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "ContactsToSend",
             Command::ContactsToSend {
                 cursor: Slot::new(None),
                 size: Slot::new(ContactListPageSize::default()),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "UnsentTexts",
-            Command::UnsentTexts {
-                account: Slot::new(*account),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "AccountsWithUnsent",
-            Command::AccountsWithUnsent {
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -667,20 +441,6 @@ fn state_rows() -> Vec<Row> {
         (
             "StopRecheck",
             Command::StopRecheck {
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "OwnDevices",
-            Command::OwnDevices {
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "OwnDeviceNotices",
-            Command::OwnDeviceNotices {
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -841,7 +601,6 @@ fn every_command(account: pigeon_crypto::account::AccountId, card: &ContactCard)
     rows.extend(username_rows());
     rows.extend(trust_rows());
     rows.extend(contact_rows(&AccountId::from_crypto(account)));
-    rows.extend(contact_list_rows());
     rows.extend(message_request_rows(&AccountId::from_crypto(account)));
     rows.extend(history_rows(&AccountId::from_crypto(account)));
     rows.extend(outbox_rows(&AccountId::from_crypto(account), card));
@@ -858,7 +617,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 80, "one row per command");
+    assert_eq!(table.len(), 52, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

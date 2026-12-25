@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The calls of the handle that read and write the trust of a contact: each queues the command of
-//! the same name and gives what the call of the [`Profile`](crate::Profile) gives.
+//! The calls of the handle that read and write the trust of a contact: each queues the read or the
+//! command of the same name and gives what the call of the [`Profile`](crate::Profile) gives.
 
 use std::future::Future;
 
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 
-use super::{Handle, HandleError, TypedSafetyNumber, command::Command, wire::Slot};
-use crate::{ContactTrust, SafetyNumber, identifiers::AccountId};
+use super::{
+    Handle, HandleError, TypedSafetyNumber, command::Command, local_read::LocalRead, wire::Slot,
+};
+use crate::{
+    ContactTrust, Profile, SafetyNumber,
+    device_account::DeviceAccount,
+    error::{SdkError, TrustError},
+    identifiers::AccountId,
+};
 
 /// The account bytes that a card or an entry of a username lookup claims, on their way to the
 /// owner thread. Whoever wrote the card or the entry chose them, so they are not an account: only
@@ -25,6 +32,13 @@ impl ClaimedAccount {
     pub(super) const fn as_bytes(&self) -> &[u8; ACCOUNT_ID_BYTES] {
         &self.0
     }
+}
+
+/// The account of this device, unsealed for one read or command: as the messenger opens it.
+pub(super) fn own_account(profile: &Profile) -> Result<DeviceAccount, TrustError> {
+    profile
+        .device_account()
+        .map_err(|_| TrustError::Sdk(SdkError::SeedUnreadable))
 }
 
 impl Handle {
@@ -51,7 +65,7 @@ impl Handle {
         &self,
         claim: &[u8; ACCOUNT_ID_BYTES],
     ) -> impl Future<Output = Result<Option<AccountId>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::HeldAccountOfClaim {
+        self.read(|reply| LocalRead::HeldAccountOfClaim {
             claim: Slot::new(ClaimedAccount::new(claim)),
             reply,
         })
@@ -65,7 +79,7 @@ impl Handle {
         &self,
         account: &AccountId,
     ) -> impl Future<Output = Result<ContactTrust, HandleError>> + Send + use<> {
-        self.call(|reply| Command::ContactTrust {
+        self.read(|reply| LocalRead::ContactTrust {
             peer: Slot::new(*account),
             reply,
         })
@@ -80,7 +94,7 @@ impl Handle {
         &self,
         account: &AccountId,
     ) -> impl Future<Output = Result<SafetyNumber, HandleError>> + Send + use<> {
-        self.call(|reply| Command::ContactSafetyNumber {
+        self.read(|reply| LocalRead::ContactSafetyNumber {
             peer: Slot::new(*account),
             reply,
         })

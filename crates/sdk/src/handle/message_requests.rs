@@ -14,16 +14,21 @@
 
 use std::future::Future;
 
-use pigeon_store::message_requests::{DeletedRequests, RequestName};
+use pigeon_store::{
+    error::{MessageRequestError, StoreError},
+    message_requests::{DeletedRequests, RequestName},
+};
 
 use super::{
     Handle, HandleError, MessageRequestPageSize,
     command::Command,
     contact_list::{ContactTrustState, Revision, Revisions, chosen_name, cut_page},
     conversations::Order,
+    local_read::LocalRead,
     wire::Slot,
 };
 use crate::{
+    error::{SdkError, StoreCause},
     identifiers::AccountId,
     linking_code::CheckCode,
     messenger::{ListedMessageRequest, MessageRequestListing, MessageRequestTexts},
@@ -291,6 +296,39 @@ impl DeletedMessageRequests {
     }
 }
 
+/// The error of the setting as the caller sees it: a damaged record has a name of its own.
+pub(super) fn setting_error(error: StoreError) -> HandleError {
+    match error {
+        StoreError::MessageRequest(MessageRequestError::StrangerSettingMalformed) => {
+            HandleError::StrangerSettingDamaged
+        }
+        other => HandleError::Sdk(SdkError::from(other)),
+    }
+}
+
+/// The error of a read of the texts of one request as the caller sees it: an account with no
+/// request and a request that does not read back have a name of their own.
+pub(super) fn texts_error(error: SdkError) -> HandleError {
+    match error {
+        SdkError::Store(StoreCause(StoreError::MessageRequest(
+            MessageRequestError::NotARequest,
+        ))) => HandleError::NoMessageRequest,
+        other => acceptance_error(other),
+    }
+}
+
+/// The error of an operation that accepts an account (an accept, a send, an add) as the caller sees
+/// it: a request that does not read back has a name of its own, because deleting the request is the
+/// only way out. Every other error comes through unchanged.
+pub(super) fn acceptance_error(error: SdkError) -> HandleError {
+    match error {
+        SdkError::Store(StoreCause(StoreError::MessageRequest(
+            MessageRequestError::RequestMalformed,
+        ))) => HandleError::MessageRequestDamaged,
+        other => HandleError::Sdk(other),
+    }
+}
+
 impl Handle {
     /// One page of the message requests: at most `size` rows from `cursor` on, or from the first
     /// row when there is none. A profile with no request gives an empty page with no cursor.
@@ -326,7 +364,7 @@ impl Handle {
         cursor: Option<MessageRequestCursor>,
         size: MessageRequestPageSize,
     ) -> impl Future<Output = Result<MessageRequestPage, HandleError>> + Send + use<> {
-        self.call(|reply| Command::MessageRequests {
+        self.read(|reply| LocalRead::MessageRequests {
             cursor: Slot::new(cursor),
             size: Slot::new(size),
             reply,
@@ -350,7 +388,7 @@ impl Handle {
         &self,
         account: &AccountId,
     ) -> impl Future<Output = Result<MessageRequestTexts, HandleError>> + Send + use<> {
-        self.call(|reply| Command::MessageRequestTexts {
+        self.read(|reply| LocalRead::MessageRequestTexts {
             account: Slot::new(*account),
             reply,
         })
@@ -438,7 +476,7 @@ impl Handle {
     pub fn refuses_strangers(
         &self,
     ) -> impl Future<Output = Result<bool, HandleError>> + Send + use<> {
-        self.call(|reply| Command::RefusesStrangers { reply })
+        self.read(|reply| LocalRead::RefusesStrangers { reply })
     }
 
     /// Turns the refusal of the first messages of strangers on or off. While it is on, a message

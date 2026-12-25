@@ -66,10 +66,11 @@ impl NotItself {
 /// Asks the node `node` for its id, on a connection of its own that names no
 /// account, and closes it.
 ///
-/// The library runs one call at a time and the opening of an inbox to its end,
-/// for as long as a silent node takes to time out. Asked first, a node that is
-/// away holds up no read of the store. An address in another form than the one
-/// of a saved node names no id to compare: it is left to the opening.
+/// The library runs one command at a time, beside which it answers a read of the
+/// profile, and the opening of an inbox to its end, for as long as a silent node
+/// takes to time out. Asked first, a node that is away holds up no command. An
+/// address in another form than the one of a saved node names no id to compare:
+/// it is left to the opening.
 pub(super) async fn ask(node: &str) -> Result<(), NotItself> {
     ask_on(&connector::probe(), node).await
 }

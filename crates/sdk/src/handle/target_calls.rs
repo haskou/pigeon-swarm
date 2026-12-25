@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The call of the handle that makes the messaging target of a held contact: it queues the command
+//! The call of the handle that makes the messaging target of a held contact: it queues the read
 //! of the same name and gives what the call of the [`Messenger`](crate::Messenger) gives.
 
 use std::future::Future;
 
-use super::{Handle, HandleError, command::Command, wire::Slot};
+use super::{Handle, HandleError, local_read::LocalRead, wire::Slot};
 use crate::{MessagingTarget, NodeRoles, identifiers::AccountId};
 
 impl Handle {
@@ -20,7 +20,7 @@ impl Handle {
         account: &AccountId,
         roles: &NodeRoles,
     ) -> impl Future<Output = Result<MessagingTarget, HandleError>> + Send + use<> {
-        self.call(|reply| Command::TargetOfContact {
+        self.read(|reply| LocalRead::TargetOfContact {
             account: Slot::new(*account),
             roles: Slot::new(roles.clone()),
             reply,

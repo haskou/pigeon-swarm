@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands of the person that run now, so the inbox loop can end a quiet
-//! read for them: the library runs one call at a time, and such a read holds it
-//! for its whole window.
+//! read for them: the library runs one command at a time (it answers a read of
+//! the profile beside it), and such a read of the inbox holds it for its whole
+//! window.
 //!
 //! Every port call is counted from the moment it is taken until its answer is
 //! sent, in the one place that starts them (`thread::spawn_answering`). The

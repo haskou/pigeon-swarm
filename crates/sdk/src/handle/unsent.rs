@@ -6,7 +6,8 @@
 //! command that runs. They have a channel of their own, of one place, and the owner thread answers
 //! each with no await while it drives a command, between two commands, and after the last one: a
 //! request that is in the channel when the handle ends is served before the profile closes. The
-//! send of an unsent text and the two reads are ordinary commands.
+//! send of an unsent text is an ordinary command, and the two reads are reads of the profile like
+//! the others (module `local_read`).
 
 use std::future::Future;
 
@@ -18,6 +19,7 @@ use super::{
     Handle, HandleError, OutgoingText, ReceiverId,
     call::Call,
     command::{Command, Reply},
+    local_read::LocalRead,
     wire::{Slot, commands},
 };
 use crate::{
@@ -79,6 +81,13 @@ impl<'profile> UnsentServer<'profile> {
     pub(super) async fn serve_one(&self, request: UnsentRequest) {
         self.serve(request);
         tokio::task::yield_now().await;
+    }
+
+    /// Serves the request that waits now, if any, with no await.
+    pub(super) fn serve_a_waiting_request(&mut self) {
+        if let Ok(request) = self.requests.try_recv() {
+            self.serve(request);
+        }
     }
 
     /// Takes no request more and serves the ones whose call was made before: a later call gets
@@ -318,9 +327,11 @@ impl Handle {
     /// row of the unsent text, and it waits behind the commands as that one does. The time of the
     /// message is the time of the send.
     ///
-    /// The unsent text ends in the step that stores its message. So after any answer, and after
-    /// none, [`Handle::unsent_texts`] says where the text is: a row that is still there was not
-    /// sent, and one that is gone has its message in the history or was deleted.
+    /// The unsent text ends in the step that stores its message. So after any answer
+    /// [`Handle::unsent_texts`] says where the text is: a row that is still there was not sent, and
+    /// one that is gone has its message in the history or was deleted. A call that is dropped can
+    /// still send the text, also after a read showed it as unsent: call again with the same `row`,
+    /// which is sent once, and never store the text as a new one.
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] with
@@ -353,7 +364,7 @@ impl Handle {
         &self,
         account: &AccountId,
     ) -> impl Future<Output = Result<UnsentTextList, HandleError>> + Send + use<> {
-        self.call(|reply| Command::UnsentTexts {
+        self.read(|reply| LocalRead::UnsentTexts {
             account: Slot::new(*account),
             reply,
         })
@@ -368,6 +379,6 @@ impl Handle {
     pub fn accounts_with_unsent(
         &self,
     ) -> impl Future<Output = Result<AccountsWithUnsent, HandleError>> + Send + use<> {
-        self.call(|reply| Command::AccountsWithUnsent { reply })
+        self.read(|reply| LocalRead::AccountsWithUnsent { reply })
     }
 }

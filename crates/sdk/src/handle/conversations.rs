@@ -21,8 +21,8 @@ use zeroize::Zeroizing;
 
 use super::{
     ConversationListPageSize, Handle, HandleError, HistoryDirection, PreviewLength,
-    command::Command,
     contact_list::{ContactTrustState, PageCut, Revision, Revisions, cut_page},
+    local_read::LocalRead,
     wire::Slot,
 };
 use crate::{error::SdkError, identifiers::AccountId, messenger::RowDelivery};
@@ -325,7 +325,7 @@ impl Handle {
         size: ConversationListPageSize,
         preview: PreviewLength,
     ) -> impl Future<Output = Result<ConversationPage, HandleError>> + Send + use<> {
-        self.call(|reply| Command::Conversations {
+        self.read(|reply| LocalRead::Conversations {
             cursor: Slot::new(cursor),
             size: Slot::new(size),
             preview: Slot::new(preview),

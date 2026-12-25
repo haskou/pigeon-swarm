@@ -24,14 +24,14 @@ use pigeon_proto::{
 };
 use tokio::sync::watch;
 
-use super::names_node::{Directory, Names};
+use super::{
+    held_linking::HeldLinking,
+    names_node::{Directory, Names},
+};
 
 use crate::{
     error::{IntroSendError, TransportError},
-    linking::{
-        ListNode,
-        test_support::{ScriptedConnector, ScriptedNode},
-    },
+    linking::{ListNode, test_support::ScriptedConnector},
     port::{
         DirectoryConnector, IntroNode, IntroSigner, LinkingConnector, NodeConnector, OutboundNode,
         OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
@@ -154,6 +154,11 @@ pub(super) struct Script {
     /// A directory connect waits at this gate when [`Script::hold_directory`] was called.
     pub(super) directory_gate: Gate,
     holds_directory: AtomicBool,
+    /// Reservations for the send of a linking.
+    pub(super) linking_reserves: AtomicUsize,
+    /// Such a reservation waits at this gate when [`Script::hold_linking`] was called.
+    pub(super) linking_gate: Gate,
+    holds_linking: AtomicBool,
     /// The blobs the own mailbox serves until a confirm names them.
     served_blobs: Mutex<Vec<Vec<u8>>>,
     holds_connects: AtomicBool,
@@ -194,6 +199,9 @@ impl Script {
             fetch_gate: Gate::closed(),
             directory_gate: Gate::closed(),
             holds_directory: AtomicBool::new(false),
+            linking_reserves: AtomicUsize::new(0),
+            linking_gate: Gate::closed(),
+            holds_linking: AtomicBool::new(false),
             served_blobs: Mutex::new(Vec::new()),
             holds_connects: AtomicBool::new(false),
             holds_fetches: AtomicBool::new(false),
@@ -243,6 +251,17 @@ impl Script {
     /// Every directory connect waits at [`Script::directory_gate`].
     pub(super) fn hold_directory(&self) {
         self.holds_directory.store(true, Ordering::SeqCst);
+    }
+
+    /// Every reservation of a linking send waits at [`Script::linking_gate`].
+    pub(super) fn hold_linking(&self) {
+        self.holds_linking.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) async fn pass_the_linking_gate(&self) {
+        if self.holds_linking.load(Ordering::SeqCst) {
+            self.linking_gate.pass().await;
+        }
     }
 
     /// The own mailbox serves `blob` until a confirm names its digest.
@@ -486,12 +505,12 @@ impl DirectoryConnector for Net {
 
 /// Linking connections reach the node a test served, or are refused.
 impl LinkingConnector for Net {
-    type Node = ScriptedNode;
+    type Node = HeldLinking;
 
     fn connect_linking(
         &self,
         address: &str,
-    ) -> impl Future<Output = Result<ScriptedNode, TransportError>> + Send {
+    ) -> impl Future<Output = Result<HeldLinking, TransportError>> + Send {
         self.0.linking_connects.fetch_add(1, Ordering::SeqCst);
         let node = self
             .0
@@ -500,10 +519,13 @@ impl LinkingConnector for Net {
             .unwrap()
             .as_ref()
             .map(ScriptedConnector::sibling);
-        let address = address.to_owned();
+        let (address, script) = (address.to_owned(), Arc::clone(&self.0));
         async move {
             match node {
-                Some(node) => node.connect_linking(&address).await,
+                Some(node) => {
+                    let node = node.connect_linking(&address).await?;
+                    Ok(HeldLinking { node, script })
+                }
                 None => Err(TransportError::Rejected(ErrorCode::Denied)),
             }
         }

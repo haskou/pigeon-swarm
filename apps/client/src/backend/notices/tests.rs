@@ -350,9 +350,37 @@ fn only_what_the_person_asks_for_ends_a_quiet_read_of_the_inbox() {
         assert!(answer.as_mut().poll(&mut context).is_pending());
         assert!(commands.any_runs(), "an answer was not counted");
         drop(turn);
-        assert!(by_itself.await.is_some());
-        assert_eq!(answer.await, Err(AnswerFault::Gone));
+        // Either can get the turn first, so both run.
+        let (told, answered) = tokio::join!(by_itself, answer.as_mut());
+        assert!(told.is_some());
+        assert_eq!(answered, Err(AnswerFault::Gone));
         assert!(!commands.any_runs());
+    });
+}
+
+#[test]
+fn a_removal_is_told_while_an_answer_still_waits() {
+    with_scene(async |scene| {
+        let (handle, notices) = opened(scene).await;
+        let held = notices.held().expect("the account is held");
+        // An answer holds the turn for as long as the command before it runs.
+        let turn = held.turn.lock().await;
+        let mut told = pin!(notices.next());
+        let early = tokio::time::timeout(QUIET, told.as_mut()).await;
+        assert!(early.is_err(), "the list was read beside an answer");
+        change(
+            &handle,
+            scene,
+            OwnDeviceScene::serve_list_that_removes_this_device,
+        )
+        .await;
+        let read = tokio::time::timeout(Duration::from_secs(5), told)
+            .await
+            .expect("the removal waited for the answer")
+            .expect("the account is open");
+        assert_eq!(read.this_device, Ok(ThisDevice::Removed));
+        assert_eq!(read.changes, Err(NotRead));
+        drop(turn);
     });
 }
 

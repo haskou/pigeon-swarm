@@ -23,6 +23,7 @@ use pigeon_sdk::{
 mod gated;
 mod kept_offline;
 mod linking;
+mod local_reads;
 mod lock_bound;
 mod owner_stack;
 mod silent_node;

@@ -26,9 +26,7 @@ use pigeon_proto::{
 };
 
 use super::{
-    fixture::{
-        Home, PASSWORD, network, no_deletions, no_unsent, roles, runtime, start, start_with, within,
-    },
+    fixture::{Home, PASSWORD, network, roles, runtime, start, start_with, within},
     link_scene::{Device, LinkScene},
     net::{Net, Script},
 };
@@ -37,8 +35,8 @@ use crate::{
     closing::Closing,
     error::SdkError,
     handle::{
-        Handle, HandleError, HandleLimits, UsernameStatus, interrupts::Interrupts,
-        lifecycle::lifecycle, session::Session, shared::SharedConnector,
+        Handle, HandleError, HandleLimits, UsernameStatus, local_read::Reader,
+        shared::SharedConnector,
     },
     identifiers::AccountId,
     new_device_draft::ProfileEnvironment,
@@ -486,18 +484,12 @@ async fn the_status_is_read_when_the_sealed_seed_does_not_open() {
         let profile = home.reopened().await;
         let connector = SharedConnector::new(Net(Arc::clone(&script)), Closing::never());
         let messenger = Messenger::new(connector.clone(), &profile, Arc::new(SystemClock)).unwrap();
-        let (_shared, shutdown, _end) = lifecycle();
-        let session = Session::new(
-            &messenger,
-            &profile,
-            connector,
-            Interrupts::new(shutdown, no_deletions(&profile), no_unsent(&profile)),
-            UsernameConfig::standard().unwrap(),
-        );
+        let usernames = UsernameConfig::standard().unwrap();
+        let reader = Reader::new(&messenger, &profile, &usernames, 0);
 
         damage_the_stored_seed(&profile);
-        let status = session
-            .read_username_status(&network(b"public"))
+        let status = reader
+            .username_status(&network(b"public"))
             .unwrap()
             .expect("a name is published");
 

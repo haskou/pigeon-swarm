@@ -8,7 +8,6 @@
 use pigeon_core::handle_publication::Published as WantedUsername;
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
-use super::username_status::UsernameStatus;
 use super::{command::Reply, interrupts::Care, wire::commands};
 use crate::{
     NetworkId, NodeRoles,
@@ -27,7 +26,6 @@ commands! {
         Withdraw { network: NetworkId, roles: NodeRoles } -> UsernameOutcome,
         Rename { network: NetworkId, roles: NodeRoles, name: HandleName } -> UsernameOutcome,
         Renew { network: NetworkId, roles: NodeRoles } -> UsernameOutcome,
-        Status { network: NetworkId } -> Option<UsernameStatus>,
         Find {
             network: NetworkId,
             roles: NodeRoles,
@@ -46,8 +44,8 @@ commands! {
 impl UsernameCommand {
     /// How far this command may be cut short once it runs, as `Command::care` says it for the
     /// others: a lookup and a search are reads and leave nothing half done; a publication signs
-    /// and keeps its steps and sends them, the add stores a contact and the status asks no node,
-    /// so none of them stops half way. No wildcard: a new command must be classed here.
+    /// and keeps its steps and sends them and the add stores a contact, so none of them stops half
+    /// way. No wildcard: a new command must be classed here.
     pub(super) const fn care(&self) -> Care {
         match self {
             Self::Find { .. } | Self::Search { .. } => Care::Interruptible,
@@ -55,7 +53,6 @@ impl UsernameCommand {
             | Self::Withdraw { .. }
             | Self::Rename { .. }
             | Self::Renew { .. }
-            | Self::Status { .. }
             | Self::AddFound { .. } => Care::Whole,
         }
     }

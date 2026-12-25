@@ -8,11 +8,12 @@
 //! account; a session that the runtime closed or lost it closes at the latest
 //! when it looks at the folder for the next unlock.
 //!
-//! No call here asks a node. The library runs one call at a time: a call of the
-//! person ends a quiet read of the inbox ([`Commands`]), and the read that
-//! follows a change by itself waits for its end. A read and an answer never
-//! overlap ([`Held::turn`]), so a list that still holds a change was read
-//! before its answer was asked for, and never reaches the screen after it.
+//! No call here asks a node. The library runs one command at a time and answers
+//! a read of the profile beside it: an answer of the person ends a quiet read of
+//! the inbox ([`Commands`]), and the read that follows a change waits for no
+//! node. A read of the list and an answer never overlap ([`Held::turn`]), so a
+//! list that still holds a change was read before its answer was asked for, and
+//! never reaches the screen after it.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -40,7 +41,7 @@ struct Held {
     /// Fires after every change of the list. It is taken before the first
     /// read, and its first wait ends at once, so no change is missed between.
     wake: Arc<TurnMutex<OwnDeviceNoticeWake>>,
-    /// Held for a whole read and for a whole answer.
+    /// Held for a whole read of the list and for a whole answer.
     turn: Arc<TurnMutex<()>>,
 }
 
@@ -147,8 +148,23 @@ impl OwnNotices {
     /// unlock reads them.
     pub(super) async fn next(&self) -> Option<OwnChanges> {
         let held = self.held()?;
-        held.wake.lock().await.next().await?;
-        let _turn = held.turn.lock().await;
+        let mut wake = held.wake.lock().await;
+        wake.next().await?;
+        // An answer holds the turn while it waits for the command that runs,
+        // and a node that says nothing makes that long. So a removal is looked
+        // for before the turn, and again at each change that comes meanwhile.
+        let _turn = loop {
+            if state_of(&held).await.ok()? == Ok(ThisDevice::Removed) {
+                return Some(OwnChanges {
+                    this_device: Ok(ThisDevice::Removed),
+                    changes: Err(NotRead),
+                });
+            }
+            tokio::select! {
+                turn = held.turn.lock() => break turn,
+                changed = wake.next() => changed?,
+            }
+        };
         let this_device = state_of(&held).await.ok()?;
         let changes = if this_device == Ok(ThisDevice::Removed) {
             Err(NotRead)

@@ -236,7 +236,7 @@ fn a_node_that_never_answers_does_not_hide_a_pending_notice() {
     // The dial stands: the node took the connection and says nothing.
     let dialled = taken_by(&place);
     // The answer is asked for while the app waits for its node. The library
-    // serves one call at a time, so it can come after the call to the node.
+    // runs one command at a time, so it can come after the call to the node.
     let change = unlocked.changes[0].id();
     let mut answer = first_run.answer_change(change, OwnAnswer::Mine);
     let mut node_side = Some((place, dialled));

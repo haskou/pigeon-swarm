@@ -328,7 +328,7 @@ canonical bytes. A removal therefore refuses every send also when the key of ano
 in the set is damaged, and a set whose only fault is such a key stops no send; only a writer that holds the database key can
 make one, and that writer could as well store the state it wants.
 
-**In the desktop client.** The commit of a removal locks the app, as soon as the calls asked before have ended: the
+**In the desktop client.** The commit of a removal locks the app: the read that finds it waits for no node, the
 session closes, nothing is wiped, and the notice is the first screen after the next unlock. Waiting for the answer would
 leave the account open for whoever holds a device that the owner removed because it was lost. The unlock of a removed
 device starts no session with a node. It shows its pending notices and then a screen that says the device was removed.

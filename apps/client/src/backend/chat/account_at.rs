@@ -78,8 +78,7 @@ impl<H: Account> ChatSession<H> {
 /// when `node` said that it does not have it.
 ///
 /// The read of the kept node and the first ask have one limit together: the
-/// read waits behind every other call of the library, and one of those can take
-/// as long as a node that does not answer.
+/// read waits for no call that asks a node.
 pub(super) async fn account_at<A: Account>(
     shared: &SharedState<A>,
     node: &ReachedNode,

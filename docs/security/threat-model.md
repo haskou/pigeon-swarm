@@ -151,6 +151,13 @@ which asks the own directory node and the kept nodes at the same time. The node 
 contact. Rules and pins: [ADR 0021
 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules), item 4.
 
+**Residual, new messages wait behind a confirm at silent nodes.** The library runs one command at a time, and the read
+of the inbox is a command. While a confirm waits for the nodes of a card that take the connection and never answer, the
+new messages of every contact wait too: 210 seconds for one try, and a fifth of the time at most, because the client
+rests four times as long as a failed try took. The first new try can follow the confirm of the add at once. Nothing is
+lost, because the node keeps the messages, and the reads of the profile, such as the list and an open chat, do not
+wait. *Closes it:* a bound of one request for that wait, planned for milestone M4.
+
 A card is a claim, so it never names the node of a `Put`: the sealed write grant carries the node of the grantor's mailbox
 inside the end-to-end encrypted payload, and a `Put` (the mailbox id and a write proof) goes only to the node of the grant
 held ([ADR 0021 §2.16.1](../adr/0021-mailbox-write-permission.md#2161-where-a-put-goes-values-and-rules)). The node is a
@@ -837,7 +844,7 @@ signed residual "Reading history with the seed after a revoke", below.
     key of its own (first bullet above). **Detection:** every own `DeviceList` that reaches a device goes through one
     observation step, and a key added, a sibling or this device removed, or this device's place taken by a change that
     the device did not make through its own gated operation raises an own-device notice that stays pending, with no
-    dismiss, until the user answers it, is reported again at every unlock and reaches the CLI and a bot as an event; the desktop client shows each notice until it is answered and locks when it reads that this device was removed; the library runs one call at a time, so that read, and the lock with it, waits for the calls asked before it, a call to a silent node included (the full screen is planned for milestone M4); the owned handle lists the pending changes, takes the answer of the user and wakes the app when a commit raises one, also when the stored notices cannot be read back for an event
+    dismiss, until the user answers it, is reported again at every unlock and reaches the CLI and a bot as an event; the desktop client shows each notice until it is answered and locks when it reads that this device was removed; that read waits for no node, because the library answers reads of the profile while another call waits for one (the full screen is planned for milestone M4); the owned handle lists the pending changes, takes the answer of the user and wakes the app when a commit raises one, also when the stored notices cannot be read back for an event
     ([ADR 0027](../adr/0027-own-device-list-change-notice.md), [ADR 0028 §2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread), `pigeon-sdk` `Profile::own_device_events`, `Handle::own_device_notices`; while
     unlocked the own list is also re-checked at a random interval of 15 to 45 minutes, drawn from the hedge key of the
     profile, and once at the unlock, before the first message goes out when the node asked in that network answers
@@ -2539,3 +2546,4 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-24 | [ADR 0011 §2.6](../adr/0011-identity-signing-domains.md#264-identity-records-values-and-rules), point 6.5, and [ADR 0028 §2.10](../adr/0028-where-rules-and-ports-live.md#210-the-local-chat-history) | Section 2.1, row "A contact or stranger who fills the profile to slow the unlock": the deletion of the rows of revoked keys costs by the rows held and no longer by the length of the list, with its measured cost, its caps and what still grows; the largest page of the message requests is measured with the session rows and the notices in the fill (120 ms). No other text changed |
 | 2026-12-24 | [ADR 0021 §2.6.1 and §2.15](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules) | Section 2.6: a rotation round ends when a node accepted the new key, and the contacts and the other devices are told afterwards from stored records; a sibling that no node took the message for is asked for again. Section 2.1, another address of the same node: who is told is every active device of a contact with a session, a held grant or a removed device, and what a contact with no trace here learns and when. No other text changed |
 | 2026-12-22 | [ADR 0021 §2.6.1](../adr/0021-mailbox-write-permission.md#261-revocation-of-the-permission-blocking-own-device-revoke-the-rotation-values-and-rules) | Section 2.6: the fallback of a sibling whose grant was lost comes with the first design that lets a device write into a sibling's mailbox (not built). No other text changed |
+| 2026-12-24 | [ADR 0028 §2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread) | Section 2.1, new residual "New messages wait behind a confirm at silent nodes", and section 2.6: the read that finds that this device was removed waits for no node, because the library answers reads of the profile while another call waits for one |

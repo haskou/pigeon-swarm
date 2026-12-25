@@ -4,11 +4,11 @@
 //! one starts, and the command then runs to its end as it does with a node that is gone. The gate
 //! of the double is never opened before the close ended: a node that answered would prove nothing.
 
-mod held_mesh;
+pub(super) mod held_mesh;
 mod reads;
 mod requests;
 mod rotation;
-mod text;
+pub(super) mod text;
 
 use pigeon_core::outbox::{MessageId as CoreMessageId, state::DeliveryState as CoreState};
 use pigeon_crypto::{clock::timeout, mothers};

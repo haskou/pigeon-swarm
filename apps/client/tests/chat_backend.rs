@@ -1679,8 +1679,9 @@ fn on_the_library<T>(
 /// the reads after it give, in order; `None` for one with no text.
 fn read_after_a_cut(dir: &Path, node: &str) -> Result<Vec<Option<String>>, Box<dyn Error>> {
     on_the_library(dir, node, &environment(), async |handle, inbox| {
-        // The library runs one call at a time: the answer of the second call
-        // says that the read ended, so its message is open and nobody has it.
+        // The library runs one command at a time, and `last_mailbox_error` is a
+        // command: its answer says that the read ended, so its message is open
+        // and nobody has it.
         let read = handle.receive(inbox, Duration::from_secs(20), FALLBACK_POLL_INTERVAL);
         let asked = Instant::now();
         let mailbox_error = handle.last_mailbox_error(inbox).await?;

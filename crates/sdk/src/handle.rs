@@ -4,13 +4,16 @@
 //!
 //! [`Profile`] is not `Sync` and a [`Messenger`](crate::Messenger) borrows it, so one dedicated
 //! thread owns the profile, the messenger and every [`Receiver`](crate::Receiver) as locals and
-//! serves a closed set of commands over a bounded queue (ADR 0028 section 2.9). The handle holds
-//! no key, offers no accessor to the profile and no closure to run on it. Only types classed in
-//! `wire.rs` cross the queue, and message plaintext is classed secret: it has no `Debug`, `Display`
-//! or `Serialize`.
+//! serves a closed set of commands and a closed set of reads, each over a bounded queue of its own
+//! (ADR 0028 section 2.9). The handle holds no key, offers no accessor to the profile and no closure
+//! to run on it. Only types classed in `wire.rs` cross a queue, and message plaintext is classed
+//! secret: it has no `Debug`, `Display` or `Serialize`.
 //!
 //! A call queues its command when it is made, not when its future is first polled; a full queue
-//! answers [`HandleError::Busy`] and queues nothing. [`Handle::close`] has its own signal and never
+//! answers [`HandleError::Busy`] and queues nothing. A read that asks no node has a queue of its own
+//! and is answered also while a command waits for a node. It shows what the commands that answered
+//! have stored; a command that has not answered yet may come after it, and the state of a message is
+//! final only after its send answered. [`Handle::close`] has its own signal and never
 //! waits behind the queue; dropping the last clone does the same without waiting for the end.
 
 mod call;
@@ -31,6 +34,7 @@ mod limits;
 mod linking;
 mod local_contact_name;
 mod local_name_calls;
+mod local_read;
 mod message_requests;
 mod new_password;
 mod outbox;
@@ -108,6 +112,7 @@ use self::{
     deletion::DeletionRequest,
     delivery::{Handed, Returned, unnamed, unnamed_offer},
     lifecycle::{Shared, lifecycle},
+    local_read::LocalRead,
     owner::{OwnerParts, Signals},
     unsent::UnsentRequest,
     wire::{Slot, Wire},
@@ -137,7 +142,7 @@ pub use pigeon_proto::directory::{HandlePublishOutcome, HandleRefusedStep};
 /// The name of the owner thread: fixed, so no profile detail shows in a process listing.
 const OWNER_THREAD_NAME: &str = "pigeon-sdk-owner";
 
-/// The stack of the owner thread: 2.7 times the 1140 KiB that the deepest command, the first text to
+/// The stack of the owner thread: 2.7 times the 1127 KiB that the deepest command, the first text to
 /// a contact, takes over a real connection in a build without optimisation.
 const OWNER_STACK_BYTES: usize = 3 * 1024 * 1024;
 
@@ -158,6 +163,8 @@ pub struct Handle {
     deletions: mpsc::Sender<DeletionRequest>,
     /// The requests to store and to delete an unsent text, which wait behind no command.
     unsent: mpsc::Sender<UnsentRequest>,
+    /// The reads of the profile, which wait behind no command that waits for a node.
+    reads: mpsc::Sender<LocalRead>,
     shared: Arc<Shared>,
     /// The wake of the own-device notices (module `own_device_notices`): it holds no part of the
     /// owner thread, which it outlives only as a closed signal.
@@ -252,6 +259,7 @@ impl Handle {
         let (returns, returned) = mpsc::unbounded_channel();
         let (deletions, asked) = deletion::requests();
         let (unsent, unsent_requests) = unsent::requests();
+        let (reads, waiting_reads) = local_read::queue(&limits);
         let (shared, shutdown, end) = lifecycle();
         // A test of this crate waits, at the end of its `within`, until every owner thread it
         // started was joined, the thread of a spawn it dropped before the answer included.
@@ -266,6 +274,7 @@ impl Handle {
             shutdown,
             deletions: asked,
             unsent: unsent_requests,
+            reads: waiting_reads,
             opened,
             usernames,
         };
@@ -289,6 +298,7 @@ impl Handle {
                 returns,
                 deletions,
                 unsent,
+                reads,
                 shared,
                 wake: own_device_notices,
                 contact_wake: contact_device_notices,
@@ -337,6 +347,13 @@ impl Handle {
     /// Queues the command `build` makes for a reply, or refuses at once.
     fn call<T: Wire>(&self, build: impl FnOnce(Reply<T>) -> Command) -> Call<T> {
         self.call_back(build, None)
+    }
+
+    /// Queues the read `build` makes for a reply, or refuses at once. The reads have places of
+    /// their own, so neither queue fills the other.
+    fn read<T: Wire>(&self, build: impl FnOnce(Reply<T>) -> LocalRead) -> Call<T> {
+        let (reply, answer) = Reply::channel();
+        Call::queue(&self.reads, build(reply), answer, None)
     }
 
     /// [`Handle::call`] for an answer that must reach the owner again when the caller never reads
@@ -445,7 +462,9 @@ impl Handle {
     /// node and seals nothing. The text and its network come from the unsent text, and the time of
     /// the message is the time of this call.
     ///
-    /// A call that is dropped can still keep the text: read the unsent texts before you call again.
+    /// A call that is dropped can still keep the text, also after a read showed it as unsent. Call
+    /// again with the same `row`, which is kept once and is then refused as not there; never store
+    /// the text as a new one.
     ///
     /// # Errors
     /// After every error but [`HandleError::Closed`] and [`HandleError::ActorPanicked`] the unsent
@@ -688,8 +707,8 @@ impl Handle {
     ///
     /// # Errors
     /// The future gives [`HandleError::ReceiveWaitTooLong`] for a `timeout` above
-    /// [`MAX_RECEIVE_WAIT`] (60 s): a longer wait would hold the owner thread, and with it the
-    /// rotation of the write keys. Nothing is queued then.
+    /// [`MAX_RECEIVE_WAIT`] (60 s): a longer wait would hold up the commands behind it, and with
+    /// them the rotation of the write keys. Nothing is queued then.
     ///
     /// [`Receiver::receive`]: crate::Receiver::receive
     pub fn receive(
@@ -783,4 +802,5 @@ const _: () = {
     const fn rides_the_queue<T: Send + 'static>() {}
     handle_is_send_sync_clone_static::<Handle>();
     rides_the_queue::<Command>();
+    rides_the_queue::<LocalRead>();
 };

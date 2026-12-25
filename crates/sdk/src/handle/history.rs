@@ -17,7 +17,9 @@ use pigeon_store::{
 };
 use zeroize::Zeroizing;
 
-use super::{Handle, HandleError, HistoryPageSize, command::Command, wire::Slot};
+use super::{
+    Handle, HandleError, HistoryPageSize, command::Command, local_read::LocalRead, wire::Slot,
+};
 use crate::{
     error::SdkError,
     identifiers::AccountId,
@@ -213,7 +215,7 @@ impl Handle {
         cursor: Option<HistoryCursor>,
         size: HistoryPageSize,
     ) -> impl Future<Output = Result<HistoryPage, HandleError>> + Send + use<> {
-        self.call(|reply| Command::HistoryPage {
+        self.read(|reply| LocalRead::HistoryPage {
             account: Slot::new(*account),
             cursor: Slot::new(cursor),
             size: Slot::new(size),
@@ -257,7 +259,7 @@ impl Handle {
         &self,
         account: &AccountId,
     ) -> impl Future<Output = Result<HistoryUsage, HandleError>> + Send + use<> {
-        self.call(|reply| Command::HistoryUsage {
+        self.read(|reply| LocalRead::HistoryUsage {
             account: Slot::new(*account),
             reply,
         })
@@ -290,7 +292,7 @@ impl Handle {
     pub fn history_retention(
         &self,
     ) -> impl Future<Output = Result<Option<RetentionSetting>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::HistoryRetention { reply })
+        self.read(|reply| LocalRead::HistoryRetention { reply })
     }
 
     /// Deletes the whole conversation with `account` from the history, in one transaction, and with

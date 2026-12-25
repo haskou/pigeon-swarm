@@ -11,7 +11,7 @@ use std::future::Future;
 
 use tokio::sync::watch;
 
-use super::{Handle, HandleError, command::Command, wire::Slot};
+use super::{Handle, HandleError, command::Command, local_read::LocalRead, wire::Slot};
 use crate::{ContactDeviceChange, identifiers::AccountId};
 
 /// Tells a front end that the lines about the devices of some contact changed: list those of the
@@ -37,7 +37,7 @@ impl Handle {
     /// The lines about the devices of the contact `account` that the user has not seen, at most one
     /// for each kind and the removed devices first, as
     /// [`Profile::contact_device_changes`](crate::Profile::contact_device_changes) lists them: read
-    /// from the profile file, with no node asked. It waits for the command that runs.
+    /// from the profile file, with no node asked. It waits for no command that waits for a node.
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] for a stored record that does not decode: never an
@@ -46,7 +46,7 @@ impl Handle {
         &self,
         account: AccountId,
     ) -> impl Future<Output = Result<Vec<ContactDeviceChange>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::ContactDeviceChanges {
+        self.read(|reply| LocalRead::ContactDeviceChanges {
             account: Slot::new(account),
             reply,
         })

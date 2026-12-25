@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the history holds against its bounds, in charged bytes: the answer of the handle command
+//! What the history holds against its bounds, in charged bytes: the answer of the read
 //! `history_usage`. Public data: the reply names no account and no message.
 
 use pigeon_crypto::account::AccountId;

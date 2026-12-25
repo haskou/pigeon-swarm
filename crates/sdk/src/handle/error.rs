@@ -31,7 +31,8 @@ pub enum HandleError {
     /// The owner thread has ended or is ending: nothing was run, or the answer was never given.
     #[error("the owner thread of the handle is closed")]
     Closed,
-    /// The command queue is full: nothing was queued and the payload was dropped.
+    /// The queue of the call is full, the one of the commands or of the reads: nothing was queued
+    /// and the payload was dropped.
     #[error("the command queue of the handle is full")]
     Busy,
     /// The owner thread or its runtime could not be started; nothing was opened.

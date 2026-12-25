@@ -237,6 +237,12 @@ impl Profile {
         self.database.put(name, value).unwrap();
     }
 
+    /// Plants `value` under `name` also where only the table of that name may write.
+    #[cfg(test)]
+    pub(crate) fn plant_table_row(&self, name: &str, value: &[u8]) {
+        pigeon_store::sessions::plant_row_for_a_test(&self.database, name, value).unwrap();
+    }
+
     /// Removes the record under `name`, as a profile that never kept it lacks it.
     #[cfg(test)]
     pub(crate) fn forget_record(&self, name: &str) {

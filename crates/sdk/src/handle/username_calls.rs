@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The calls of the handle on usernames: each queues the command of the same name and gives what
-//! the call of the library gives. A name the user typed is made canonical here, before anything
-//! is queued: a name that breaks a rule of spec 3.6.3 is refused at the call, with the rule it
-//! breaks and no character of the name.
+//! The calls of the handle on usernames: each queues the read or the command of the same name and
+//! gives what the call of the library gives. A name the user typed is made canonical here, before
+//! anything is queued: a name that breaks a rule of spec 3.6.3 is refused at the call, with the
+//! rule it breaks and no character of the name.
 
 use std::future::Future;
 
@@ -16,6 +16,7 @@ use super::{
     Handle, HandleError, UsernameStatus,
     call::Call,
     command::{Command, Reply},
+    local_read::LocalRead,
     username_command::UsernameCommand,
     wire::{Slot, Wire},
 };
@@ -143,18 +144,16 @@ impl Handle {
     /// no status is given, because a step that the removal stopped would read as one that still
     /// goes on. [`HandleError::Sdk`] with another error
     /// when the store cannot be read, [`HandleError::Username`] when the clock is before 1970, and
-    /// [`HandleError::Busy`] or [`HandleError::Closed`] when the command did not run.
+    /// [`HandleError::Busy`] or [`HandleError::Closed`] when the read did not run.
     ///
     /// [`Profile::own_username`]: crate::Profile::own_username
     pub fn username_status(
         &self,
         network: &NetworkId,
     ) -> impl Future<Output = Result<Option<UsernameStatus>, HandleError>> + Send + use<> {
-        self.call(|reply| {
-            Command::Username(UsernameCommand::Status {
-                network: Slot::new(network.clone()),
-                reply,
-            })
+        self.read(|reply| LocalRead::UsernameStatus {
+            network: Slot::new(network.clone()),
+            reply,
         })
     }
 

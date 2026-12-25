@@ -1155,6 +1155,7 @@ backends is closed").
 | A generic `execute(FnOnce(&Profile))` on the handle | Gives every caller the profile and voids the claims of `Vault` and `DeviceSigner` (section 2.5); the command set is closed on purpose. |
 | A multi-thread runtime, or a thread per operation | Two readers of one mailbox break rule A1 (one cursor, one linking state). |
 | An awaited send on the command queue | Every waiter holds its plaintext outside the bound; `try_send` and `Busy` make the bound hard (section 2.9). |
+| Reads only between two node requests of a command, or a confirm that the caller drives node by node | Each read still waits up to 30 s for a silent node, and a page of chats is many reads one after another. |
 | The re-check only between commands | A long `receive` starves it and a removed device keeps sending past the schedule of ADR 0027 open point O1. |
 
 ### 2.9 The owned handle: the owner thread
@@ -1174,21 +1175,23 @@ a local of one function and keeps every `Receiver` in a `Session` that borrows i
 drops and no `unsafe` and no self-referential type is needed. `Handle::spawn_confirmed` is the start of a front end: it
 takes a `ConfirmedProfile` that was opened elsewhere (see "The start of a session"), which moves into the thread once
 inside the same `spawn` body. The thread has a stack of 3 MiB, and of 1.5 MiB in the unit tests of `pigeon-sdk`: the
-deepest command, the first text to a contact, takes 1140 KiB over a real connection in a build without optimisation, and
-a send behind a queued acknowledgement 1136 KiB, so a change that makes a command deeper ends those tests before it can
+deepest command, the first text to a contact, takes 1127 KiB over a real connection in a build without optimisation, and
+a send behind a queued acknowledgement 1006 KiB, so a change that makes a command deeper ends those tests before it can
 end a program. The future of each command is on the heap, so a new command does not add its size to the stack of every
 other one.
 
 **Commands.** The `Handle` holds a bounded `mpsc::Sender` of a closed `Command` enum, and each command carries a oneshot
 for its reply. There is no accessor for the profile, the messenger or a receiver and no closure that runs on them, so the
-set of things a caller can do is the set of variants of `Command`, `UsernameCommand`, `DeletionRequest` and
-`UnsentRequest`. Commands run one at a time, in arrival order; a request to store or delete an unsent text does not wait
-for them. The order of the commands has a reason: rule A1 of ADR 0025 section
-2.8.4 (one reader, one cursor, one linking state), one `SQLCipher` connection and the `&mut Receiver` borrow all need it.
-Every `Messenger` operation is a command that calls the same method with the same arguments, so `refuse_when_removed`
-and the send permit are the ones of the messenger, and the error is the one it returns inside `HandleError::Sdk`:
+set of things a caller can do is the set of variants of `Command`, `UsernameCommand`, `LocalRead`, `DeletionRequest` and
+`UnsentRequest`. Commands run one at a time, in arrival order: rule A1 of ADR 0025 section 2.8.4 (one reader, one cursor,
+one linking state), one `SQLCipher` connection and the `&mut Receiver` borrow all need it. A request to store or delete an
+unsent text does not wait for them. The reads of the profile that ask no node are not commands: they are the closed enum
+`LocalRead`, on a queue of their own, and the owner thread answers them also while a command waits for a node (see "Reads
+beside every command"). Every `Messenger` operation is a command or such a read, and calls the same method with the
+same arguments, so `refuse_when_removed` and the send permit are the ones of the messenger, and the error is the one it
+returns inside `HandleError::Sdk`:
 
-| Command | Calls |
+| Call | Calls |
 |---|---|
 | `contact_card`, `add_contact`, `confirm_senders`, `rotation_status` | the `Messenger` method of that name; `confirm_senders` takes a card the contact issued or a target (`MessagingTarget`, ADR 0021 section 2.16). `add_contact` refuses an account marked changed that was never accepted (`SdkError::ChangedIdentityNotAccepted`, the rule of `pigeon_core::contacts::trust::accept_gate`; ADR 0021 section 2.5) |
 | `target_of_contact` | `Messenger::target_of_contact`: the target of a contact this profile holds, for the calls that take a card or a target; it reads the store only and dials no node, names the nodes kept with the contact or, when it has none, `roles.named()`, and no mailbox node (a send to it `Put`s only at the node of a held grant, ADR 0021 section 2.16.1), and refuses an account the profile holds no contact for with `ProfileNotAContact` inside `HandleError::Sdk`. The target is public data with no `encode` |
@@ -1244,7 +1247,7 @@ and the send permit are the ones of the messenger, and the error is the one it r
 | `unsent_texts`, `accounts_with_unsent` | `Profile::unsent_texts` and `Profile::accounts_with_unsent` over `pigeon_store::outbox` (ADR 0021 section 2.6.2, "Unsent"): the unsent texts of one account in the order of the calls that stored them, each with its row id, the time of the press and the text, and the accounts that have one. Both ask no node and write nothing, and a row that does not read back is counted in the answer (`unreadable`). The answers are `wire_secret`: one holds texts, the other names contacts |
 | `store_unsent`, `delete_unsent` | `Profile::store_unsent` and `Profile::delete_unsent`, beside the queue and not commands of it ("Shutdown and drop order"): one local transaction that seals and signs nothing. With `replaces` the old text goes and the new one comes in one commit |
 | `send_unsent` | `Messenger::send_unsent` on the receiver the id names: `send` with the text, the network and the row id of an unsent text, at the time of the call. The text is read before the first wait, so one that is not there or belongs to another account is `SdkError::UnsentRefused` with no node asked. The transaction that writes the history row ends the unsent text; one that was deleted or replaced while the send ran ends the whole send, and nothing of it leaves |
-| `keep_text` | `Messenger::keep_text`: moves an unsent text to the pending rows until an inbox of its network is open (ADR 0021 section 2.6.2, "Pending"). It reads and writes the profile only, asks no node and does not wait for the first check of the own device list, because nothing leaves the device. The handle refuses it with `ReceiverExists` while a receiver of the network is live: a text then goes by `send_unsent`. The answer is a `KeptText` with the id of the history row; every error but `Closed` and `ActorPanicked` leaves the unsent text as it was. After those two, and after a call the caller dropped, the unsent texts say whether it was not kept |
+| `keep_text` | `Messenger::keep_text`: moves an unsent text to the pending rows until an inbox of its network is open (ADR 0021 section 2.6.2, "Pending"). It reads and writes the profile only, asks no node and does not wait for the first check of the own device list, because nothing leaves the device. The handle refuses it with `ReceiverExists` while a receiver of the network is live: a text then goes by `send_unsent`. The answer is a `KeptText` with the id of the history row; every error but `Closed` and `ActorPanicked` leaves the unsent text as it was. After those two the unsent texts say whether it was not kept. After a call that the caller dropped they can still show a text whose keep waits, so the caller gives the same row again, which is kept once, and never stores the text as a new one |
 | `resend_queued` | `Messenger::resend_queued` on the receiver the id names, to a card or a target: the queued copies of one account are sent again in queue order; a `Whole` command, so a copy never stops half way between the node taking it and its row saying so |
 
 The rotation driver that takes a future (`run_with_rotation`) is not a command:
@@ -1336,6 +1339,7 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 | Requests to store or delete an unsent text | 1 place, beside the queue; a second while one waits is `HandleError::Busy`; at most one text of 60 000 bytes |
 | Unsent texts of one account | one answer, at most 256 texts and 16 MiB at the default caps |
 | Command queue | 32 by default, `HandleLimits` accepts 1 to 256 and refuses the rest; `mpsc::channel(0)` would panic, and 256 bounds the plaintext in flight at about 15 MB |
+| Queue of the reads | as deep as the command queue (`HandleLimits`), with places of its own; full is `HandleError::Busy`, and neither queue fills the other |
 | A full queue | `HandleError::Busy`; the call enqueues when it is made (`try_send`), so nothing is queued and the payload is dropped, which zeroizes it |
 | Worst case in the queue | 32 commands of at most 60 000 bytes (the largest text) is about 1.9 MB |
 | Receivers per network | 1, not configurable: it is rule A1, enforced by `ReceiverExists` |
@@ -1343,7 +1347,7 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 | Largest text | `MAX_TEXT_BYTES` of `pigeon_proto::payload_envelope` (60 000 bytes, a limit that every kind of send can carry; ADR 0021 section 2.5.3, "Text body", derives it): `OutgoingText::new` refuses more with `OutgoingTextError::TooLong`, an empty text with `Empty` and bytes that are not strict UTF-8 with `NotUtf8`, after wrapping the buffer in `Zeroizing`, so the queue bound above holds |
 | Largest linking code, check code, typed seed or typed safety number text | `MAX_CODE_INPUT_BYTES` of `linking_code` (1 024 bytes): `LinkingCodeText::new`, `CheckCodeText::new`, `TypedSeed::new` and `TypedSafetyNumber::new` refuse more, so 32 queued commands hold at most 32 KiB of them |
 | Live offers per handle | 1, not configurable; a second is `LinkingInProgress` |
-| Longest `receive` | `MAX_RECEIVE_WAIT`, 60 s: a longer wait is refused with `HandleError::ReceiveWaitTooLong` at the call, before it is queued, because a receive holds the one owner thread (a bot that wants a longer wait calls `receive` again, or `poll` on its own timer) |
+| Longest `receive` | `MAX_RECEIVE_WAIT`, 60 s: a longer wait is refused with `HandleError::ReceiveWaitTooLong` at the call, before it is queued, because the commands behind a receive wait for it (a bot that wants a longer wait calls `receive` again, or `poll` on its own timer) |
 | History page | `HistoryPageSize`: 50 messages by default, `HistoryPageSize::new` accepts 1 to 100 and refuses the rest with `HistoryPageSizeError::OutOfRange` at the call, before it is queued; the worst page is 100 messages of 60 000 bytes of text, about 6.0 MB (section 2.10) |
 | History delete chunk | 100 rows per `delete_name_range` (the page maximum), so a delete never loads more than 100 values at once (section 2.10) |
 | Contact list page | `ContactListPageSize`: 50 contacts by default, `ContactListPageSize::new` accepts 1 to 100 and refuses the rest with `ContactListPageSizeError::OutOfRange` at the call, before it is queued; a row holds an account id, a name of at most 128 bytes and a username of at most 24 bytes, so the names of the worst page are 12.8 kB and its usernames 2.4 kB. Every call reads the whole list, whatever the page: each contact with a held profile costs the signature checks of its two stored records and of that profile on the owner thread, a contact with none costs no signature check. So a walk of a list of N contacts in pages of P costs N / P times one read, and no verified name is kept between two calls. Measured for one read of 40 contacts (the test profile: dependencies at `opt-level` 2, `pigeon-crypto` at 1; `./dev` on an Apple silicon Mac, 2026-12): about 1.2 ms a contact with a held profile and about 0.3 ms a contact with none. Those figures were measured before the username was read: every listed row now also reads and decodes its contact record once more, with a held profile or not, with no signature check and no node. The enumeration inside the 0.3 ms already reads and decodes the same record, so the new read adds at most about 0.3 ms a contact (computed, not measured): about 1.5 ms a contact with a held profile and about 0.6 ms a contact with none. The read is one pass over the contacts, so 1000 contacts with profiles come to about 1.5 s a call (1.2 s before the username read), and a walk of them in pages of 50 to about 30 s (24 s before the username read) of the owner thread in 20 calls (computed from the 40, not measured). The two reads that say how a contact was added and whether it wrote are not in these figures. Measured apart, 40 contacts with no held profile, the same read with and without them, eight runs in the test profile on an x86-64 Linux machine that was busy with other builds, 2026-12: 0.01 to 0.37 ms more a contact, median 0.17 ms. With held profiles the difference was smaller than the noise of that machine (it came out with both signs), so no figure is given for them; the signature checks are the same count with and without. No limit is derived from it. Besides the profile the thread keeps the order of the accounts of the last read, 32 bytes a contact |
@@ -1354,7 +1358,8 @@ the direct API and once through the handle, in `crates/libp2p-client/tests/it/ha
 | Username configuration | `UsernameConfig` (the reserved names, the clock skew and the renewal age; values in ADR 0030 sections 1 to 3), set with `HandleLimits::with_usernames`; without it `UsernameConfig::standard` applies. It is built once, at spawn, and a standard configuration that is not valid is `HandleError::UsernameConfig` |
 
 An awaited send would let every waiter hold its command outside the bound, and the Node binding turns each JavaScript call
-into a waiter; `try_send` is what makes the bound hard. A deeper queue adds no throughput because execution is serial.
+into a waiter; `try_send` is what makes the bound hard. A deeper queue adds no throughput, because one thread serves both
+queues.
 
 **Caller cancels.** Each command is `Whole` or `Interruptible`, and the one function `Command::care` says which (its table
 is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `fetch_contact_profile`, `link_offer`: 6 in
@@ -1363,15 +1368,17 @@ the caller drops
 its future or when the handle shuts down. A rotation run that is cut resumes at the next run
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
-`confirm_senders`, `confirm_delivered`, `contact_card`, `own_profile`, `stored_node`, `keep_node`, `own_devices`, `own_device_notices`, `answer_own_device_change`, `contact_device_changes`, `acknowledge_contact_device_change`, `publish_own_profile`, `contact_profile`, `contact_trust`,
-`contact_safety_number`, `verify_contact`, `reconfirm_contact`, `held_account_of_claim`, `check_paper_seed`, `change_password`, `rotation_status`, `start_own_list_recheck`,
-`stop_own_list_recheck`, `link_confirm`, `link_send`, `link_confirm_account_number`, `link_apply_reply`,
-`linking_status`, `cancel_linking`, `last_mailbox_error`, `last_intro_error`, `inbox_reads`, `close_receiver`, `history_page`,
-`mark_conversation_read`, `delete_conversation`, `history_usage`, `set_history_retention`, `history_retention`, `delete_contact`, `set_contact_local_name`, `contact_local_name`, `contact_row`, `contact_list`, `contact_names`, `conversations`, `message_requests`, `message_request_texts`, `delete_message_request`, `delete_message_requests`, `refuses_strangers`, `set_refuse_strangers`, `outbox_state`, `outbox_states`, `delivery_of_rows`, `contacts_to_send`, `unsent_texts`, `accounts_with_unsent`, `send_unsent`, `keep_text`, `resend_queued` and `target_of_contact`: 66, as the
-`match` of `Command::care` in `handle/command.rs` lists them; and `publish_username`, `withdraw_username`,
-`rename_username`, `renew_username_if_due`, `username_status` and `add_contact_from_entry`: 6, as the `match` of `UsernameCommand::care` in
-`handle/username_command.rs` lists them; `Command::care` passes that group on) run to the end whether or not anyone waits, and their
-reply is discarded when nobody waits (a `publish_inbox` whose caller left closes its
+`confirm_senders`, `confirm_delivered`, `contact_card`, `keep_node`, `answer_own_device_change`,
+`acknowledge_contact_device_change`, `publish_own_profile`, `verify_contact`, `reconfirm_contact`, `change_password`,
+`rotation_status`, `start_own_list_recheck`, `stop_own_list_recheck`, `link_confirm`, `link_send`,
+`link_confirm_account_number`, `link_apply_reply`, `linking_status`, `cancel_linking`, `last_mailbox_error`,
+`last_intro_error`, `inbox_reads`, `close_receiver`, `mark_conversation_read`, `delete_conversation`, `set_history_retention`,
+`delete_contact`, `set_contact_local_name`, `delete_message_request`, `delete_message_requests`,
+`set_refuse_strangers`, `contacts_to_send`, `send_unsent`, `keep_text` and `resend_queued`: 39, as the `match` of `Command::care` in
+`handle/command.rs` lists them; and `publish_username`, `withdraw_username`, `rename_username`, `renew_username_if_due`
+and `add_contact_from_entry`: 5, as the `match` of `UsernameCommand::care` in `handle/username_command.rs` lists them;
+`Command::care` passes that group on) run to the end whether or not anyone waits, and their reply is discarded when
+nobody waits (a `publish_inbox` whose caller left closes its
 receiver, see "Receiver ids"): a message half sent whose outcome nobody can learn is worse than a finished one. Two
 `Whole` commands ask once whether they may still go on: `link_send`, after the gate and before anything is put (see
 "Linking"), and `change_password`, before it reads or writes anything. Each dial and each request of
@@ -1384,7 +1391,7 @@ that has something to send, and `publish_own_profile` also wait at most 10 s for
 (see "Re-check beside every command"); and `link_send` also waits between the puts of its send: at most
 nine puts, 20 s apart, each with a reservation and a request of up to 30 s (about 12 minutes in all, see "Linking"); a
 close ends its requests and waits at most for one pause of 20 s. "Accepted" means started: a command still in the queue at shutdown
-gets `Closed` and never runs.
+gets `Closed` and never runs. A `LocalRead` has no class: it runs in one step that nothing can cut.
 
 A close cuts no `Whole` command. It ends the requests: from the shutdown on, every dial and request of the owner thread
 that waits for a node ends as a failure of the wire, and no new one starts (`handle/shared.rs`). The command then runs to
@@ -1411,8 +1418,8 @@ quiet machine):
 
 A figure for 127 devices is not measured: each run computes it from its one sample with 1 device and its one with 10.
 The 4 095 entries that a replaced device of one contact leaves behind are settled in one transaction, 766 ms. One long read of the
-own store is not cut, and these figures do not hold it: `contact_list` with many contacts, which was not measured, and the
-listing of the expired entries that starts a sweep, about 0.23 s at the cap (ADR 0021 section 2.6.2, "Expiry and sweep").
+own store is not cut, and these figures do not hold it: `contact_list` with many contacts ("The read bound, measured",
+below), and the listing of the expired entries that starts a sweep, about 0.23 s at the cap (ADR 0021 section 2.6.2, "Expiry and sweep").
 
 A cut read must not lose a message: a blob that opens moves the ratchet, so its plaintext is the only copy. The receiver
 therefore parks every outcome in `opened_early` before the first await that follows the open (the answer of an intro, the
@@ -1457,7 +1464,7 @@ before the messenger drops: one local transaction, and no node is asked. After a
 not run and its caller gets `Closed`.
 
 The thread
-drops, in this order: the queue of commands (a command still in it gets `Closed`), what callers left unread, the
+drops, in this order: the queue of commands and, with the session, the queue of the reads (a command or a read still in one gets `Closed`), what callers left unread, the
 receivers, the re-check and the shutdown wait, the connector clone of the session, the live offer (its nonce and its
 node connection), the messenger (and with it the last connector clone and the connections), the profile (database
 closed, root key zeroized, then the file lock released: the field order of `Profile`), and the runtime. The runtime ends
@@ -1522,7 +1529,67 @@ the write keys has no such loop: the front end calls `run_due_rotations` on its 
 most its 60 s. The re-check has no thread of its own. A send, an acceptance, a resend, a username command that has
 something to sign or send and a publication of the own profile wait through `Messenger` for the first check of their
 network, the own profile for the one of each network (at most 10 s from its start, ADR 0027 section 10), and the re-check
-goes on beside them; the commands queued behind such a send wait with it.
+goes on beside them; the commands queued behind such a send wait with it, the reads of the profile do not.
+
+**Reads beside every command.** A command can wait for a node that a stranger's contact card names, for minutes when
+the node is silent. A read of the profile does not wait for it. `LocalRead` (`handle/local_read.rs`) is the closed set
+of the 28 reads that ask no node, write no row and take no async lock: `contact_list`, `contact_row`, `contact_names`,
+`contact_profile`, `contact_local_name`, `contact_trust`, `contact_safety_number`, `contact_device_changes`,
+`held_account_of_claim`, `target_of_contact`, `conversations`, `history_page`, `history_usage`, `history_retention`,
+`message_requests`, `message_request_texts`, `refuses_strangers`, `outbox_state`, `outbox_states`, `delivery_of_rows`,
+`unsent_texts`, `accounts_with_unsent`, `own_profile`, `stored_node`, `own_devices`, `own_device_notices`,
+`check_paper_seed` and `username_status`. They are polled in the same `select!` as the command in flight, as its last
+arm: after the re-check, the cut-short signals, the command itself, a request on an unsent text and a request to delete
+the profile, so one read at most runs between two polls of the command. The server of the reads is a synchronous
+function, so a read that awaits does not compile, and a command cannot reach it because it has another type and another
+queue.
+
+No store transaction can be open at an await (`Database::transaction` takes a synchronous closure), so a read shows
+committed rows only, the ones a reopen after a crash at that point would show. It can show a step of a running command:
+an own message is in the history before its send answers, a message that is still being sealed has fewer copies than
+the contact has devices, and a copy that one node refused reads as failed while the next node is asked. A front end
+calls the state of a message final only after its send answered. The records of a contact and its identity mark are
+stored together, so no read shows new keys with an old mark.
+
+**Order of the reads.** A read given after the answer of a command shows what the command stored. A read given while a
+command has no answer yet may be answered before it. Every write waits behind a running command, except the store and
+the deletion of an unsent text. A request on an unsent text goes before a read given after it. After a shutdown was
+requested or a deletion of the profile was allowed no read starts, and its caller gets `Closed` at once, also while a
+`Whole` command still runs. A read whose caller left is not run.
+After each read the owner yields once to its runtime, so many reads do not hold up the connections; while no command
+runs, a waiting command goes before a waiting read and one waiting read is answered after each command.
+
+**The read bound.** A read waits for no node. For each read given before it and for itself it waits at most for one
+step of the re-check, one step of the command that runs, one request on an unsent text, one password check of a request
+to delete the profile and, while no command waits for a node, one command that asks no node. The longest such command
+that a stranger can lengthen is the delete of the most message requests, 3.5 to 6.6 s with all 64 named, each of the
+largest size (section 2.10):
+a read given during it waits for its end or for its rollback. A loop over stored rows ends its step between two rows, the point at which a close
+leaves it. `contacts_to_send` is a command, because it deletes a malformed queue name; `linking_status` is one, because
+it waits for the linking state, which a linking command holds across its requests; `rotation_status`,
+`last_mailbox_error`, `last_intro_error` and `inbox_reads` are, because they read the memory of a running command.
+
+*The read bound, measured* (one run of each, no other read waiting, the profile on a disk, a machine with no other job:
+one-minute load average 0.8 to 2.3; release build, but for the first row, which is a development build over the real
+connector; the tests are in `handle/tests/local_reads/cost.rs` and, for the first row,
+`crates/libp2p-client/tests/it/handle/local_reads.rs`; the steps of a poll were timed with a test that is not kept):
+
+| What runs or is read | Time |
+| --- | --- |
+| `contact_list` beside a confirm at 4 nodes that accept the connection and never answer | 0.73 ms; 30.0 s when reads waited behind the commands |
+| the longest wait of one read beside a resend with 4 096 copies whose confirmation is late | 477 ms, of 5 501 reads |
+| the longest step of a poll that takes a grant with 4 096 owed acknowledgements of one contact | 142 ms; 517 ms when all but one are of a replaced device |
+| the longest wait beside a page of 64 introductions that do not open | 8.7 ms sealed for another device, 0.9 ms noise; the longest step 203 ms when sealed for this device |
+| `contact_list`, 100 of 101 contacts; `contact_names`, 101 | 340 ms; 343 ms |
+| `conversations`, 16 rows; `history_page`, 100 of the largest texts | 36 ms; 20 ms |
+| `delivery_of_rows`, 100; `outbox_states`, 100 | 78 ms; 1.3 ms |
+| `unsent_texts`, 256 of the largest; `accounts_with_unsent` | 53 ms; 1.8 ms |
+| a retention prune of 15 716 texts of one byte to 100; of 540 of the largest | 3.7 s; 0.95 s |
+| the delete of a conversation of 15 716 texts of one byte; of 540 of the largest | 0.54 s; 1.04 s |
+
+A page of the message requests is in section 2.10, "Cost of the request list". The figures of the steps that write
+depend on the disk: beside other builds, where one synced write took up to 2.9 s, the longest wait beside the same resend
+was 3.0 to 10.7 s and the prune took 10.9 to 13.2 s. No bound is claimed for a disk that is that busy.
 
 **What may cross.** `handle/wire.rs` holds the sealed trait `Wire`, `Slot<T: Wire>` and the three macros `wire_public!`,
 `wire_secret!` and
@@ -1569,7 +1636,7 @@ What it does not find: names that are only similar, and that is also an accent, 
 
 **Changes of names.** `contact_name_changes` gives a `ContactNameChanges` with an async `next`: a `broadcast` of account ids that the profile tells after the commit of every write that can change the name of a contact: an account that becomes a contact, a deletion, a local name set or removed, a newer held profile and a contact record with other bytes. The first answer is `Every`, at once, so a front end takes the changes, reads `contact_names`, and misses nothing in between; a reader that fell behind gets `Every` again; `next` gives `None` when the owner thread ends. It carries no name, and an account it names may show the name it had. It does not keep the thread alive.
 
-**Own-device notices.** The handle takes no payload stream of the profile. It lists the stored notices (`own_device_notices`) and takes a wake (`own_device_notice_wake`, an `OwnDeviceNoticeWake` with an async `next`): a `watch` with no payload that the profile fires right after a commit that raised notices and after a taken answer. The wake fires before the profile reads the notices back for an event, so a read-back that fails cannot keep the app from being told; and it fires whether or not any stream exists. Several firings before a read are one wake, so it needs no bound; a new wake is ready at once, so a front end lists when it starts; it ends, after an unseen wake is given first, when the owner thread ends, and it holds no clone of the shared state of the handle, so it does not keep the thread alive. The profile makes an event stream only when a front end takes it (ADR 0027 section 2.5), so a handle has no queue that grows while the app is open. The list is a command like the others: it waits for the command in flight (a `receive` up to its 60 s, a `link_send` up to about twelve minutes), and the wake is how the app learns that something came during that wait. The detection delay is the one of the re-check: the first check of a network runs when the re-check starts, the next ones 15 to 45 minutes apart, or 5 minutes after a check that failed while none has worked (ADR 0027 section 10). A removed device still lists, answers and shows its history, and the re-check stops there, but every send is refused. A removal that the device made through its own gated operation raises no notice. A request whose permit was taken before a commit may finish after it; nothing in this section claims that nothing leaves after the commit.
+**Own-device notices.** The handle takes no payload stream of the profile. It lists the stored notices (`own_device_notices`) and takes a wake (`own_device_notice_wake`, an `OwnDeviceNoticeWake` with an async `next`): a `watch` with no payload that the profile fires right after a commit that raised notices and after a taken answer. The wake fires before the profile reads the notices back for an event, so a read-back that fails cannot keep the app from being told; and it fires whether or not any stream exists. Several firings before a read are one wake, so it needs no bound; a new wake is ready at once, so a front end lists when it starts; it ends, after an unseen wake is given first, when the owner thread ends, and it holds no clone of the shared state of the handle, so it does not keep the thread alive. The profile makes an event stream only when a front end takes it (ADR 0027 section 2.5), so a handle has no queue that grows while the app is open. The list is a read of the profile, so it does not wait for the command in flight, and the wake is how the app learns that something came while one ran; an answer is a command and waits for it. The detection delay is the one of the re-check: the first check of a network runs when the re-check starts, the next ones 15 to 45 minutes apart, or 5 minutes after a check that failed while none has worked (ADR 0027 section 10). A removed device still lists, answers and shows its history, and the re-check stops there, but every send is refused. A removal that the device made through its own gated operation raises no notice. A request whose permit was taken before a commit may finish after it; nothing in this section claims that nothing leaves after the commit.
 
 **Notices about the devices of a contact.** The same shape with one rule of its own. The front end lists the lines of one contact (`contact_device_changes`: at most one for the removed devices and one for the added ones), shows them, and gives a line back when the user says so (`acknowledge_contact_device_change`); being shown is no acknowledgement. The wake (`contact_device_notice_wake`, a `ContactDeviceNoticeWake`) is a `watch` with no payload that the profile fires after each commit that raised a notice and after each line taken back; it names no contact, so a front end lists the contact it shows again, and it lists again after a failure too. A line is taken by value and is not `Clone`, so one list gives one acknowledgement. `Profile` has the two calls with the same bodies for a program without a handle, so the number a line carries is the one of the open of the profile, which a handle has exactly one of.
 

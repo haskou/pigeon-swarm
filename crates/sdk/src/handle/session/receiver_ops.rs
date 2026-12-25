@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pigeon_crypto::clock;
 
-use super::{Session, message_request_ops::acceptance_error};
+use super::Session;
 use crate::{
     InboxOutcome, InboxReads, MessagingTarget, NetworkId, Receiver,
     error::{SdkError, TransportError},
@@ -15,6 +15,7 @@ use crate::{
         delivery::{Handed, Returned, Ticket},
         error::HandleError,
         interrupts::Care,
+        message_requests::acceptance_error,
         payload::OutgoingText,
         receivers::ReceiverId,
         wire::Slot,

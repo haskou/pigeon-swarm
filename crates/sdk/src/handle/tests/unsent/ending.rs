@@ -45,8 +45,11 @@ async fn run_a_session(profile: &Profile, interrupts: Interrupts<'_>) -> bool {
     let connector = SharedConnector::new(Net(Script::new()), closing);
     let messenger = Messenger::new(connector.clone(), profile, Arc::new(SystemClock)).unwrap();
     let usernames = UsernameConfig::standard().unwrap();
-    let session = Session::new(&messenger, profile, connector, interrupts, usernames);
     let (_commands, queue) = mpsc::channel(1);
+    let (_reads, reads) = mpsc::channel(1);
+    let session = Session::new(
+        &messenger, profile, connector, interrupts, &usernames, reads,
+    );
     let (_returns, returned) = mpsc::unbounded_channel();
     Box::pin(session.run(queue, returned)).await.is_some()
 }

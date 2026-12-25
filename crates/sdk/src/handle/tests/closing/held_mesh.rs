@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The in-memory network of `test_support::mesh`, which takes copies, with a gate a test closes in
-//! front of the directory dials or of the intro sends: the request a close overtakes is one that a
-//! node would have answered.
+//! front of the directory dials, of the fetch of one device list or bundle or of the intro sends:
+//! the request that is held is one that a node would have answered.
 
 use std::sync::{
     Arc,
@@ -10,7 +10,11 @@ use std::sync::{
 
 use pigeon_crypto::{identity_records::device_list::RemoteDevice, mailbox_write_proof::PutSigner};
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::{mailbox_id::MailboxId, mailbox_v1::IntroBlobNames};
+use pigeon_proto::{
+    directory::{DirectoryRequest, DirectoryResponse, RecordKind},
+    mailbox_id::MailboxId,
+    mailbox_v1::IntroBlobNames,
+};
 
 use super::super::{
     fixture::{Home, runtime},
@@ -20,33 +24,37 @@ use crate::{
     error::{IntroSendError, TransportError},
     handle::{Handle, HandleLimits},
     port::{
-        DirectoryConnector, IntroNode, IntroSigner, LinkingConnector, NodeConnector, OutboundNode,
-        OwnIntroQueue, PutPermit, SendPermit,
+        DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, LinkingConnector, NodeConnector,
+        OutboundNode, OwnIntroQueue, PutPermit, SendPermit, ViaClient,
     },
     test_support::mesh::{Mesh, MeshDirectory, MeshOutbound, MeshOwn},
 };
 
 /// What waits at the gate of a [`HeldMesh`].
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Held {
+pub(in crate::handle::tests) enum Held {
     Nothing,
     DirectoryDials,
     /// The directory dials to this address only.
     DirectoryDialsTo(&'static str),
+    /// The fetches of the device list of this account.
+    ListOf([u8; 32]),
+    /// The fetch of the bundle of the device with this number.
+    BundleOf(u8),
     IntroSends,
 }
 
 /// The gate, shared by the test and the connections. It starts open to everything: nothing is held
 /// before [`Holds::hold`].
-pub(super) struct Holds {
+pub(in crate::handle::tests) struct Holds {
     what: Held,
     on: AtomicBool,
-    pub(super) gate: Gate,
+    pub(in crate::handle::tests) gate: Gate,
     waiting: AtomicUsize,
 }
 
 impl Holds {
-    pub(super) fn of(what: Held) -> Arc<Self> {
+    pub(in crate::handle::tests) fn of(what: Held) -> Arc<Self> {
         Arc::new(Self {
             what,
             on: AtomicBool::new(false),
@@ -56,12 +64,12 @@ impl Holds {
     }
 
     /// Holds what this value names from now on.
-    pub(super) fn hold(&self) {
+    pub(in crate::handle::tests) fn hold(&self) {
         self.on.store(true, Ordering::SeqCst);
     }
 
     /// How many requests came to the gate.
-    pub(super) fn waiting(&self) -> usize {
+    pub(in crate::handle::tests) fn waiting(&self) -> usize {
         self.waiting.load(Ordering::SeqCst)
     }
 
@@ -79,7 +87,11 @@ struct HeldMesh {
 }
 
 /// A handle of the profile of `home` whose nodes are the ones of `mesh`, with the gate of `holds`.
-pub(super) async fn handle_over(home: &Home, mesh: &Mesh, holds: &Arc<Holds>) -> Handle {
+pub(in crate::handle::tests) async fn handle_over(
+    home: &Home,
+    mesh: &Mesh,
+    holds: &Arc<Holds>,
+) -> Handle {
     let net = HeldMesh {
         mesh: mesh.clone(),
         holds: Arc::clone(holds),
@@ -97,7 +109,7 @@ pub(super) async fn handle_over(home: &Home, mesh: &Mesh, holds: &Arc<Holds>) ->
 }
 
 /// A class N connection whose intro sends may wait at the gate.
-pub(super) struct HeldOutbound {
+pub(in crate::handle::tests) struct HeldOutbound {
     inner: MeshOutbound,
     holds: Arc<Holds>,
 }
@@ -164,16 +176,49 @@ impl NodeConnector for HeldMesh {
     }
 }
 
-impl DirectoryConnector for HeldMesh {
-    type Node = MeshDirectory;
+/// A directory connection whose fetch of one device list or bundle may wait at the gate.
+pub(in crate::handle::tests) struct HeldDirectory {
+    inner: MeshDirectory,
+    holds: Arc<Holds>,
+}
 
-    async fn connect_directory(&self, address: &str) -> Result<MeshDirectory, TransportError> {
+impl DirectoryNode for HeldDirectory {
+    fn node_peer_id(&self) -> Vec<u8> {
+        self.inner.node_peer_id()
+    }
+
+    async fn request(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> Result<DirectoryResponse, TransportError> {
+        match &request {
+            DirectoryRequest::FetchRecord {
+                kind: RecordKind::DeviceList,
+                account_id,
+            } => self.holds.pass(Held::ListOf(*account_id)).await,
+            DirectoryRequest::FetchBundle { device_id, .. } => {
+                self.holds.pass(Held::BundleOf(*device_id)).await;
+            }
+            _ => {}
+        }
+        self.inner.request(request, via).await
+    }
+}
+
+impl DirectoryConnector for HeldMesh {
+    type Node = HeldDirectory;
+
+    async fn connect_directory(&self, address: &str) -> Result<HeldDirectory, TransportError> {
         let dial = match self.holds.what {
             to @ Held::DirectoryDialsTo(held) if held == address => to,
             _ => Held::DirectoryDials,
         };
         self.holds.pass(dial).await;
-        self.mesh.connect_directory(address).await
+        Ok(HeldDirectory {
+            inner: self.mesh.connect_directory(address).await?,
+            holds: Arc::clone(&self.holds),
+        })
     }
 }
 

@@ -2,8 +2,9 @@
 //! What can happen to the owner thread while a command runs: the shutdown request, the request to
 //! delete the profile, the caller who stopped waiting, the re-check of the own device list,
 //! which runs beside every command and never waits behind one, and the store or the deletion of an
-//! unsent text, which waits behind no command and cuts none (ADR 0028 section 2.9, "Caller
-//! cancels", "Shutdown and drop order" and "Re-check beside every command").
+//! unsent text and the reads of the profile, which wait behind no command and cut none (ADR 0028
+//! section 2.9, "Caller cancels", "Shutdown and drop order", "Re-check beside every command" and
+//! "Reads beside every command").
 
 use std::{
     convert::Infallible,
@@ -11,9 +12,12 @@ use std::{
     pin::{Pin, pin},
 };
 
+use tokio::task::yield_now;
+
 use super::{
     command::Reply,
     deletion::{DeletionRequest, Deletions},
+    local_read::{LocalRead, LocalReads},
     unsent::UnsentServer,
     wire::Wire,
 };
@@ -80,6 +84,7 @@ pub(super) struct Interrupts<'messenger> {
     pub(super) shutdown: Closing,
     pub(super) deletions: Deletions<'messenger>,
     pub(super) unsent: UnsentServer<'messenger>,
+    pub(super) reads: LocalReads<'messenger>,
 }
 
 /// What a command that runs does with a request to delete the profile.
@@ -94,8 +99,8 @@ enum OnDeletion {
 }
 
 impl<'messenger> Interrupts<'messenger> {
-    /// The signals of a session, with no re-check running.
-    pub(super) const fn new(
+    /// The signals of a session, with no re-check running and no reads.
+    pub(super) fn new(
         shutdown: Closing,
         deletions: Deletions<'messenger>,
         unsent: UnsentServer<'messenger>,
@@ -105,6 +110,37 @@ impl<'messenger> Interrupts<'messenger> {
             shutdown,
             deletions,
             unsent,
+            reads: LocalReads::none(),
+        }
+    }
+
+    /// These signals with `reads` answered beside every command.
+    pub(super) fn answering(self, reads: LocalReads<'messenger>) -> Self {
+        Self { reads, ..self }
+    }
+
+    /// The one door to the server of the reads. Once the handle ends or a deletion of the profile
+    /// was allowed `read` drops here unread, so its caller gets `Closed`: asked for each read after
+    /// it left the queue, because a [`Care::Whole`] command does not wake at a shutdown.
+    ///
+    /// Else a request on an unsent text that waits runs first: its channel has one place, so one
+    /// that was asked before `read` was served already or waits there now. Then `read` runs, and the
+    /// owner thread yields once to its runtime, so many waiting reads never hold up a task that the
+    /// running command waits for.
+    pub(super) async fn serve(&mut self, read: LocalRead) {
+        if self.shutdown.is_requested() || self.deletions.is_allowed() {
+            return;
+        }
+        self.unsent.serve_a_waiting_request();
+        self.reads.run(read);
+        yield_now().await;
+    }
+
+    /// Answers one read that waits now, if any: what the session does after each command, so
+    /// commands that follow one another never keep the reads waiting.
+    pub(super) async fn serve_a_waiting_read(&mut self) {
+        if let Some(read) = self.reads.waiting() {
+            self.serve(read).await;
         }
     }
 
@@ -123,8 +159,8 @@ impl<'messenger> Interrupts<'messenger> {
 
     /// Runs `operation` while the re-check advances, until it ends or, when `care` allows it, until
     /// shutdown is requested, a deletion of the profile is allowed or `reply` has no caller left.
-    /// `None` when it was cut short. A request on an unsent text is served meanwhile, whatever
-    /// `care` is, and changes nothing of the operation.
+    /// `None` when it was cut short. A request on an unsent text and a read of the profile are
+    /// served meanwhile, whatever `care` is, and change nothing of the operation.
     pub(super) async fn drive<T: Wire, Output>(
         &mut self,
         care: Care,
@@ -171,6 +207,12 @@ impl<'messenger> Interrupts<'messenger> {
                     continue;
                 }
                 request = self.deletions.asked(), if on_deletion != OnDeletion::Wait => request,
+                // Last, so the operation is polled between two reads. The branch is off once every
+                // handle is gone: the queue then gives `None` at once, for ever.
+                Some(read) = self.reads.asked() => {
+                    self.serve(read).await;
+                    continue;
+                }
             };
             if on_deletion == OnDeletion::Refuse {
                 request.refuse_during_a_linking_send();

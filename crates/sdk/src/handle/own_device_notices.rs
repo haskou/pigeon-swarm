@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, future::Future};
 
 use tokio::sync::watch;
 
-use super::{Handle, HandleError, command::Command, wire::Slot};
+use super::{Handle, HandleError, command::Command, local_read::LocalRead, wire::Slot};
 use crate::{ChangeId, NoticeAnswer, StoredNotice};
 
 /// The name of one change of the own device list, as a front end gives it back with an answer. The
@@ -105,7 +105,7 @@ impl Handle {
     /// The pending own-device notices grouped by change, in ascending change order, read from the
     /// profile file with no network request and no node dialled. A device that was removed lists
     /// them too. The list is a full read of the stored notices, at most 3 199 (ADR 0027 section
-    /// 2.4); it waits for the command that runs.
+    /// 2.4); it waits for no command that waits for a node.
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] with `OwnRecordInvalid` for a stored record that does
@@ -113,7 +113,7 @@ impl Handle {
     pub fn own_device_notices(
         &self,
     ) -> impl Future<Output = Result<Vec<OwnDeviceChange>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::OwnDeviceNotices { reply })
+        self.read(|reply| LocalRead::OwnDeviceNotices { reply })
     }
 
     /// Answers the change `change` names, every notice of it, as `answer` says: "this was me"
@@ -146,7 +146,7 @@ impl Handle {
     /// The wake is no clock: a change reaches it when the re-check or another fetch commits it. The
     /// first check of a network runs when the re-check starts, the later ones 15 to 45 minutes apart
     /// (ADR 0027 section 10). The commit and the wake come beside a long receive or a `link_send`,
-    /// but the list command waits for the command that runs.
+    /// and the list is a read of the profile, which waits for no node.
     #[must_use]
     pub fn own_device_notice_wake(&self) -> OwnDeviceNoticeWake {
         let mut receiver = self.wake.clone();

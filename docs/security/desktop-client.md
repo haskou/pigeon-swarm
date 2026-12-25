@@ -1573,9 +1573,11 @@ and in `apps/client/tests/sdk_backend.rs`
     text says that it is not known whether the contact was added. When the library did store the contact and only its
     answer cannot be read, the confirm and the fetch follow whatever that read says, and no text says that the contact
     was not added.
-    Until the confirm and the fetch ended, every other step that needs the library, such as opening a chat, reading the
-    list or a second add, waits for the call that runs: up to 210 seconds for the confirm and up to 180 seconds for the
-    fetch, when the nodes of the contact are silent.
+    Until the confirm and the fetch ended, a step that writes or asks a node, such as a send, a delete or a second add,
+    and the arrival of new messages wait for the call that runs: up to 210 seconds for the confirm and up to 180
+    seconds for the fetch, when the nodes of the contact are silent. Opening a chat, reading the list and every other
+    read of the profile wait for no node. No new message is lost by the wait, because the node keeps it until the app
+    took it. A bound of one request for the wait of new messages is planned for milestone M4.
 
     **Which nodes of a contact are asked, and when.** The library keeps the nodes of a contact's card that answered at
     the add, and makes the target of each call from the stored contact
@@ -1605,9 +1607,10 @@ and in `apps/client/tests/sdk_backend.rs`
 
     A confirm that failed is tried again by itself until the app is locked or closed, one contact at a time. Each
     contact waits 30 seconds after its first failure and twice as long after each later one, 16 minutes at most. After a
-    failed try the client also waits four times as long as the try took, 16 minutes at most, so silent nodes hold the
-    library for a fifth of the time at most. Deleting the contact ends its tries. Nothing marks the contact meanwhile: its
-    messages come with no name, never under a wrong one. After the next unlock it is a contact of an earlier run, which
+    failed try the client also waits four times as long as the try took, 16 minutes at most, so silent nodes hold up
+    those steps for a fifth of the time at most. The first new try can follow the confirm of the add at once. Deleting
+    the contact ends its tries. Nothing marks the contact meanwhile: its messages come with no name, never under a wrong
+    one. After the next unlock it is a contact of an earlier run, which
     a send confirms. When a confirm proves another account, the client lets go of the account it held in memory for the
     contact.
 
@@ -1832,7 +1835,7 @@ and in `apps/client/tests/sdk_backend.rs`
     the wake of `Handle::own_device_notice_wake`, which is held before the first list is read. An account that the setup
     or a repeated first send opened shows a change as that line too, and not over the window; no call between that open
     and the start of the app asks a node for the own list, so no removal comes there. A read or an answer that meets a
-    full command queue is asked again.
+    full queue is asked again.
 
     When a read finds that this device was removed, every notice leaves the window, no answer is taken any more, and the
     client locks, over a dialog, a settings page or a send that runs. Until the account is closed no message says that
@@ -1849,12 +1852,11 @@ and in `apps/client/tests/sdk_backend.rs`
     of a double click, answer nothing. Enter does nothing on the heading, which takes the focus; Escape does nothing on a
     notice. An answer needs its own button.
 
-    The library serves one call at a time. An answer ends a quiet read of the inbox, as every step of the person does
-    (rule 35b), and the notice says that the answer is being saved until it is. The read that finds a change or a removal
-    is no step of the person and waits for the end of a quiet read, which takes two seconds at most. An answer, and the
-    read that finds a change or a removal, also wait for the calls asked before them. A call to a silent node can take
-    longer, and a removal locks the app only when those calls have ended. A press of "Lock" does not wait for them
-    (rule 30).
+    The library runs one command at a time and answers a read of the profile beside it. So the read that finds a change
+    or a removal waits for no node and for no read of the inbox. An answer is a command: it ends a quiet read of the
+    inbox, as every step of the person does (rule 35b), and it waits for the command that runs, which a silent node can
+    make long. The notice says that the answer is being saved until it is. How long the close of the account waits is
+    in rule 30.
 
     **Why:** a node that is down must not hide a removal, a removed device may be in other hands, and an answer is
     final, so it must belong to the change the person read.
@@ -1987,8 +1989,8 @@ and in `apps/client/tests/sdk_backend.rs`
     the node and a full queue of the library included. Then only the person asks again.
 
     **Why:** an app that shows an empty list while its node is away looks as if every chat was lost. The library runs
-    one call at a time, and the opening of an inbox lasts until a silent node times out: asked first, on a connection
-    of its own, such a node holds up no read of the profile. What waits for a contact goes out only once the inbox is
+    one command at a time, and the opening of an inbox lasts until a silent node times out: asked first, on a connection
+    of its own, such a node holds up no command. What waits for a contact goes out only once the inbox is
     open, in the order of rule 35a. A message can be written meanwhile, and waits (rule 30).
 
     **Held by:** the tests of `apps/client/src/backend/chat/account/tests/reopen.rs` on a paused clock (among them

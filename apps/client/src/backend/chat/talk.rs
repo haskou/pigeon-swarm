@@ -26,10 +26,11 @@
 //!   reached since the start, it is kept in the history of the library, which sends
 //!   it once the inbox is open. The client has no list of its own for it.
 //! - A send holds the gate of the inbox loop from the send to the page read
-//!   after it: the owner thread of the library runs one command at a time,
-//!   so a read of the inbox queued in between would hold the send's answer
-//!   back by a whole receive window. The send waits at most for the one read
-//!   in flight; the loop reads again once the send let go.
+//!   after it: the owner thread of the library runs one command at a time
+//!   (and answers a read of the profile beside it), so a read of the inbox
+//!   queued in between would hold the send's answer back by a whole receive
+//!   window. The send waits at most for the one read of the inbox in flight;
+//!   the loop reads again once the send let go.
 //! - One send at a time, so the messages are stored in the order they were
 //!   sent. A send takes what it needs of the session in its turn and not
 //!   before: a contact deleted while the send waited gets nothing. The answer

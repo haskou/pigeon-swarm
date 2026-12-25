@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands on usernames (spec 3.6.4 and 3.6.5): each calls the one method of the library it
-//! stands for. The publication and the reads are the calls of the [`Profile`](crate::Profile)
+//! stands for. The publication and the lookups are the calls of the [`Profile`](crate::Profile)
 //! over the directory node of the roles (`roles.named()`, class N, ADR 0021 section 2.13). Only
 //! the publication and the renewal sign, so only they unseal the account of this device, for the
-//! call, and never hand it out; the find, the search and the status read the store or a node and
-//! unseal nothing. The add of a contact from an entry is the call of the
-//! [`Messenger`](crate::Messenger).
+//! call, and never hand it out; the find and the search ask a node and unseal nothing. The add of a
+//! contact from an entry is the call of the [`Messenger`](crate::Messenger).
 //!
 //! A command carries a network, roles, a canonical name and what the user wants, and answers with
 //! the typed outcome of the library: no key, signer or account crosses the queue, and an error
@@ -14,7 +13,7 @@
 use pigeon_core::handle_publication::{PublicationState, Published as WantedUsername};
 use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 
-use super::{Session, message_request_ops::acceptance_error};
+use super::Session;
 use crate::{
     NetworkId, NodeRoles,
     directory::DirectoryClient,
@@ -23,8 +22,8 @@ use crate::{
         command::Reply,
         error::HandleError,
         interrupts::Care,
+        message_requests::acceptance_error,
         username_command::UsernameCommand,
-        username_status::UsernameStatus,
         wire::{Slot, Wire},
     },
     mailbox_vault::MailboxVault as _,
@@ -153,9 +152,6 @@ where
                 roles,
                 reply,
             } => self.renew_username(mode, network, roles, reply).await,
-            UsernameCommand::Status { network, reply } => {
-                self.username_status(network, reply);
-            }
             UsernameCommand::Find {
                 network,
                 roles,
@@ -199,7 +195,7 @@ where
         let operation = call(UsernameCall {
             profile: self.profile,
             messenger: self.messenger,
-            usernames: &self.usernames,
+            usernames: self.usernames,
             connector: &self.connector,
             roles,
         });
@@ -299,42 +295,6 @@ where
             Ok(renewed)
         })
         .await;
-    }
-
-    /// The view of the username of this device in `network`: reads the store, asks no node.
-    pub(super) fn username_status(
-        &mut self,
-        network: Slot<NetworkId>,
-        reply: Reply<Option<UsernameStatus>>,
-    ) {
-        let network = network.into_inner();
-        reply.send(self.read_username_status(&network));
-    }
-
-    /// The store record of `network` as a view, with the rename time that
-    /// [`Profile::publish_username`] enforces ([`Profile::rename_available_at`]) and the time
-    /// from which the name is renewed ([`Profile::renewal_due_at`]). A removed device is told so: a
-    /// step that its removal stopped would read as one that still goes on.
-    pub(in crate::handle) fn read_username_status(
-        &self,
-        network: &NetworkId,
-    ) -> Result<Option<UsernameStatus>, HandleError> {
-        let _ = self.profile.refuse_when_removed()?;
-        let Some(own) = self
-            .profile
-            .own_username(network.as_proto())
-            .map_err(SdkError::from)?
-        else {
-            return Ok(None);
-        };
-        let rename_at = self.profile.rename_available_at(&own, &self.usernames)?;
-        let renewal_at = self.profile.renewal_due_at(&own, &self.usernames)?;
-        Ok(UsernameStatus::of(
-            &own,
-            self.profile.account_id(),
-            rename_at,
-            renewal_at,
-        ))
     }
 
     /// Looks up `name#suffix`: [`Profile::lookup_handle`].

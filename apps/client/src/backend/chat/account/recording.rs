@@ -175,8 +175,9 @@ struct State {
     /// What the next resends to a contact come to; the ones after the last
     /// leave nothing.
     resends: RefCell<BTreeMap<AccountKey, VecDeque<Resent>>>,
-    /// The thread of the library, which runs one call at a time: held by each
-    /// read of the inbox and each call of a command.
+    /// The thread of the library, which runs one command at a time and answers a
+    /// read of the profile beside it: held by each read of the inbox and each
+    /// call of a command.
     owner: Mutex<()>,
     /// A read after the last scripted one ends with nothing after its window.
     quiet: Cell<bool>,
@@ -229,8 +230,8 @@ impl Recording {
         self.0.quiet.set(true);
     }
 
-    /// One call of the library that answers at once when its turn comes: it
-    /// waits for the call that runs.
+    /// One command of the library that answers at once when its turn comes: it
+    /// waits for the command that runs, as a read of the profile does not.
     pub(in crate::backend::chat) async fn ask(&self) {
         let _turn = self.0.owner.lock().await;
     }

@@ -444,9 +444,11 @@ receives borrows it, so no async task of a Node.js binding or a desktop client c
 thread opens the profile, so the profile never leaves it, and keeps the messenger and every
 receiver. The caller sends one command of a closed list over a bounded queue and waits for the
 reply. The handle gives out no profile, no key and no closure to run on the profile, so what a
-caller can do is the list of commands. Commands run one at a time, in the order they arrive. A
-text that the person sent is stored beside the running command, so a silent node does not hold it
-up. A full queue answers `Busy` and queues nothing. A caller that stops waiting cancels a read, but not
+caller can do is the list of commands and reads. Commands run one at a time, in the order they
+arrive. Reads of the profile that ask no node have a queue of their own and are answered also while
+a command waits for a node, so a silent node does not hold up a list or a chat. A text that the
+person sent is stored beside the running command, so a silent node does not hold it up either. A
+full queue answers `Busy` and queues nothing. A caller that stops waiting cancels a read, but not
 a send: a message that was read is confirmed to the node only after the caller has it. The
 desktop client uses the handle for every open account; `pigeon-cli` calls the messenger itself, and
 the Node.js binding, the other front end that needs the handle, is not built (section 8).

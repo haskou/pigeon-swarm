@@ -28,7 +28,7 @@ use pigeon_core::contacts::trust::TrustRead;
 use pigeon_store::correspondents::AcceptedBy;
 
 pub(super) use self::revision::{Revision, Revisions};
-use super::{ContactListPageSize, Handle, HandleError, command::Command, wire::Slot};
+use super::{ContactListPageSize, Handle, HandleError, local_read::LocalRead, wire::Slot};
 use crate::{
     ContactTrust,
     identifiers::AccountId,
@@ -529,7 +529,7 @@ impl Handle {
         cursor: Option<ContactListCursor>,
         size: ContactListPageSize,
     ) -> impl Future<Output = Result<ContactListPage, HandleError>> + Send + use<> {
-        self.call(|reply| Command::ContactList {
+        self.read(|reply| LocalRead::ContactList {
             cursor: Slot::new(cursor),
             size: Slot::new(size),
             reply,
@@ -557,7 +557,7 @@ impl Handle {
         &self,
         account: &AccountId,
     ) -> impl Future<Output = Result<Option<ContactRow>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::ContactRow {
+        self.read(|reply| LocalRead::ContactRow {
             account: Slot::new(*account),
             reply,
         })

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The paper-copy check of the seed on the handle (ADR 0001 section 2.5.2,
-//! "Check my paper copy"): the call queues the command, and the owner thread
+//! "Check my paper copy"): the call queues the read, and the owner thread
 //! asks `pigeon_crypto` to compare the typed seed with the account of the open
 //! profile. Nothing is changed or sent.
 
@@ -8,7 +8,7 @@ use std::future::Future;
 
 use pigeon_crypto::{error::SeedError, seed::paper_check::PaperCheck};
 
-use super::{Handle, HandleError, TypedSeed, command::Command, wire::Slot};
+use super::{Handle, HandleError, TypedSeed, local_read::LocalRead, wire::Slot};
 use crate::error::SeedCause;
 
 /// The answer of a paper-copy check. No variant carries a character of the
@@ -53,7 +53,7 @@ impl Handle {
         &self,
         typed: TypedSeed,
     ) -> impl Future<Output = Result<PaperSeedCheck, HandleError>> + Send + use<> {
-        self.call(|reply| Command::CheckPaperSeed {
+        self.read(|reply| LocalRead::CheckPaperSeed {
             typed: Slot::new(typed),
             reply,
         })

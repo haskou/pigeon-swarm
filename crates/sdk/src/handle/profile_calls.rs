@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The calls of the handle that edit, publish and read a profile: each queues the command of the
-//! same name and gives what the call of the [`Messenger`](crate::Messenger) gives.
+//! The calls of the handle that edit, publish and read a profile: each queues the read or the
+//! command of the same name and gives what the call of the [`Messenger`](crate::Messenger) gives.
 
 use std::future::Future;
 
-use super::{Handle, HandleError, command::Command, wire::Slot};
+use super::{Handle, HandleError, command::Command, local_read::LocalRead, wire::Slot};
 use crate::{
     AsMessagingTarget, ContactProfileFetch, NodeRoles, OwnDeviceRow, OwnProfile, ProfileEdit,
     PublicProfile, StoredNode, identifiers::AccountId, node_address::KnownNode,
@@ -17,7 +17,7 @@ impl Handle {
     pub fn own_profile(
         &self,
     ) -> impl Future<Output = Result<Option<OwnProfile>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::OwnProfile { reply })
+        self.read(|reply| LocalRead::OwnProfile { reply })
     }
 
     /// The node of the account, or `None` when the profile kept none yet:
@@ -27,7 +27,7 @@ impl Handle {
     pub fn stored_node(
         &self,
     ) -> impl Future<Output = Result<Option<StoredNode>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::StoredNode { reply })
+        self.read(|reply| LocalRead::StoredNode { reply })
     }
 
     /// Keeps `node` as the node of the account, in place of the kept one: [`Messenger::keep_node`].
@@ -54,7 +54,7 @@ impl Handle {
     pub fn own_devices(
         &self,
     ) -> impl Future<Output = Result<Vec<OwnDeviceRow>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::OwnDevices { reply })
+        self.read(|reply| LocalRead::OwnDevices { reply })
     }
 
     /// Signs `edit` as the next version of the own profile and publishes it at the directory node
@@ -95,7 +95,7 @@ impl Handle {
         &self,
         account: &AccountId,
     ) -> impl Future<Output = Result<Option<PublicProfile>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::ContactProfile {
+        self.read(|reply| LocalRead::ContactProfile {
             account: Slot::new(*account),
             reply,
         })

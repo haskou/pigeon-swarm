@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The calls of the handle that give a held contact a name of the user's own, remove it and read
-//! it: each queues the command of the same name. Nothing is sent to a node or to the contact.
+//! it: each queues the read or the command of the same name. Nothing is sent to a node or to the
+//! contact.
 
 use std::future::Future;
 
-use super::{Handle, HandleError, LocalContactName, command::Command, wire::Slot};
+use super::{
+    Handle, HandleError, LocalContactName, command::Command, local_read::LocalRead, wire::Slot,
+};
 use crate::identifiers::AccountId;
 
 impl Handle {
@@ -60,7 +63,7 @@ impl Handle {
         &self,
         account: &AccountId,
     ) -> impl Future<Output = Result<Option<LocalContactName>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::ContactLocalName {
+        self.read(|reply| LocalRead::ContactLocalName {
             account: Slot::new(*account),
             reply,
         })

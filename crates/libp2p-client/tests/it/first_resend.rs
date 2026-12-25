@@ -202,13 +202,7 @@ async fn a_node_closed_to_new_accounts_refuses_the_first_publication_and_the_res
 /// refused by name at both sends, and its records stay kept for when a place comes free.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_at_its_account_limit_refuses_the_next_first_publication_and_the_resend_by_name() {
-    let node = NodeProcess::spawn_with(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "1",
-        "--served-network",
-        "7075626c6963",
-    ]);
+    let node = NodeProcess::spawn_with(&["--allow-new-identities", "--max-identities", "1"]);
     let address = node.address();
     let connector = support::connector();
     let directory = tempfile::tempdir().unwrap();

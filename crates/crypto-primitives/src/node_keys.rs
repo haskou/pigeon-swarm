@@ -187,19 +187,41 @@ impl OperatorKey {
         Ok(node_secret)
     }
 
-    /// Opens the body of an identity seed file under `aad` into `out`, the
-    /// locked block of the seed in `pigeon-crypto`.
+    /// Opens the body of an identity seed file or of a `pnet` key file under
+    /// `aad`, which separates the kinds, into `out`, the locked block of the
+    /// value in `pigeon-crypto`.
     ///
     /// # Errors
     ///
     /// As [`OperatorKey::open_node_secret`]; `out` is all zero after an error.
-    pub fn open_identity_seed_into(
+    pub fn open_block_into(
         &self,
         aad: &[u8],
         body: &[u8; BODY_LEN],
         out: &mut [u8; KEY_LEN],
     ) -> Result<(), OpenError> {
         self.open_into(aad, body, out)
+    }
+
+    /// Seals the `pnet` key of a private network under `aad` (row 38), for the
+    /// tests: the only sealer of that kind, and no product build compiles it
+    /// (ADR 0031 section 5.8).
+    ///
+    /// # Errors
+    ///
+    /// [`ShapeError`] for an AAD over 283 bytes, before `R` is drawn, and for
+    /// the unreachable refusal of the AEAD.
+    #[cfg(feature = "test-support")]
+    #[inline(never)]
+    pub fn seal_network_key_for_tests(
+        &self,
+        aad: &[u8],
+        pnet_key: &[u8; KEY_LEN],
+    ) -> Result<[u8; BODY_LEN], ShapeError> {
+        check_aad_len(aad)?;
+        let mut plaintext = Secret::<[u8; KEY_LEN]>::zeroed();
+        plaintext.fill_in_place().copy_from_slice(pnet_key);
+        self.seal(&self.operator_hedge_key(), aad, &plaintext)
     }
 
     /// `OHK` (ADR 0013 row 37): plain HKDF of this key, made for one seal.
@@ -344,12 +366,18 @@ fn drawn_value_info(
     context: &[u8; PROCESS_CONTEXT_LEN],
     network_id: &[u8],
 ) -> Result<Vec<u8>, ShapeError> {
-    if aad.len() > MAX_AAD_LEN {
-        return Err(ShapeError);
-    }
+    check_aad_len(aad)?;
     // The one-byte length refuses a network id over 255 bytes.
     let network_id_len = u8::try_from(network_id.len()).map_err(|_| ShapeError)?;
     Ok([label, &[0x00], context, &[network_id_len], network_id].concat())
+}
+
+/// Refuses an AAD that no slot of a sealed node key file has.
+const fn check_aad_len(aad: &[u8]) -> Result<(), ShapeError> {
+    if aad.len() > MAX_AAD_LEN {
+        return Err(ShapeError);
+    }
+    Ok(())
 }
 
 /// `info` of row 38: `label ‖ 0x00 ‖ u16 BE len(AAD) ‖ AAD`.

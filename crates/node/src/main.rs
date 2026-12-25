@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `pigeon-node`: runs a node of the public network.
+//! `pigeon-node`: runs a node of the public network and of the private networks
+//! its owner lists.
 //!
 //! Prints one `LISTEN <multiaddr>` line on stdout per active listen address
 //! (the harness and the tests read them); everything else goes to the log on
@@ -41,14 +42,17 @@ use pigeon_node::{
     intro::sweep::run_expiry_sweep,
     invitation_cli::{self, InvitationRequest},
     invitation_input::refuse_invitation_in_input,
-    invitation_intake, logging, mailbox_v1,
+    invitation_intake, logging,
+    mailbox_v1::wiring::{NodeShared, build_public},
+    networks::open_networks,
     node::{Node, NodeEvent},
     nonce_source::{NonceSource, SystemNonceSource},
     peer_cache::{self, PeerCache},
+    private_network::{PrivateInstance, RunningNetworks, open_private_networks},
     status::unix_now,
     status_file::remove_status,
     status_publisher::StatusPublisher,
-    store::SqliteMailboxStore,
+    store::{MAILBOX_DB_FILE, SqliteMailboxStore},
 };
 use pigeon_node_charter::NodeCharter;
 use pigeon_platform::{
@@ -63,8 +67,6 @@ use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
 };
-
-const DB_FILE: &str = "mailboxes.db";
 
 /// The status file of a previous run could not be removed.
 #[derive(Debug, thiserror::Error)]
@@ -158,7 +160,7 @@ fn run_admission_token(config: &Config, command: &AdmissionCommand) -> ExitCode 
         Ok(out) => out,
         Err(code) => return code,
     };
-    let outcome = admission_cli::run(command, config, DB_FILE, &SystemClock, &mut out);
+    let outcome = admission_cli::run(command, config, MAILBOX_DB_FILE, &SystemClock, &mut out);
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -180,7 +182,7 @@ fn run_invitation_create(config: &Config, request: &InvitationRequest) -> ExitCo
         Ok(out) => out,
         Err(code) => return code,
     };
-    let outcome = invitation_cli::run(request, config, DB_FILE, &SystemClock, &mut out);
+    let outcome = invitation_cli::run(request, config, MAILBOX_DB_FILE, &SystemClock, &mut out);
     match outcome {
         Ok(made) => {
             eprintln!("expires_at_ms {}", made.expires_at_ms);
@@ -269,6 +271,22 @@ fn read_invitation(config: &Config) -> Result<Vec<libp2p::Multiaddr>, Box<dyn st
     Ok(entries)
 }
 
+/// The limits that no flag gives as they are, for the operator to read in the log.
+fn log_derived_limits(config: &Config, store: &SqliteMailboxStore) {
+    // The share of one mailbox follows from the total, the mailboxes held and
+    // `--max-mailboxes` (spec section 4.5): the reason of a Put refused for it.
+    tracing::info!(
+        mailbox_byte_cap = store.mailbox_byte_cap(),
+        "bytes one mailbox may hold at most"
+    );
+    if let Some(intro_budget_bytes) = config.raised_intro_budget() {
+        tracing::info!(
+            intro_budget_bytes,
+            "the default intro budget is raised for the private networks"
+        );
+    }
+}
+
 async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     config.validate()?;
     // Before anything is created: a refused invitation makes no data directory.
@@ -290,16 +308,16 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // any store: the stores bind data to this node's peer id (ADR 0014 section
     // 2.6), and the first start stores its files, mailboxes.db included, only
     // after the identity exists. A refused file leaves no store behind.
-    let identity = open_identity(
-        &mut KeyFiles {
-            charter: &charter,
-            operator_key: &operator_key,
-            lock: &mut data_dir_lock,
-            directory: &config.data_dir,
-            clock: &SystemClock,
-        },
-        &NodeInstance::Public,
-    )?;
+    let mut key_files = KeyFiles {
+        charter: &charter,
+        operator_key: &operator_key,
+        lock: &mut data_dir_lock,
+        directory: &config.data_dir,
+        clock: &SystemClock,
+    };
+    let identity = open_identity(&mut key_files, &NodeInstance::Public)?;
+    // The networks with a key file; one that does not open stops the node here.
+    let mut private_networks = open_private_networks(&mut key_files, &config.private_networks()?)?;
     // The operator key is held only while the files are opened or sealed.
     drop(operator_key);
     // The node hedge key of the network is derived once, here, from its node
@@ -328,16 +346,10 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         "the proof of work of the node key is ready"
     );
     let store: Arc<SqliteMailboxStore> = Arc::new(SqliteMailboxStore::open(
-        &config.data_dir.join(DB_FILE),
+        &config.data_dir.join(MAILBOX_DB_FILE),
         config.store_limits(),
     )?);
-    // The share of one mailbox follows from the total, the mailboxes held and
-    // `--max-mailboxes` (spec section 4.5); an operator who sees a Put refused
-    // for it can read the figure here.
-    tracing::info!(
-        mailbox_byte_cap = store.mailbox_byte_cap(),
-        "bytes one mailbox may hold at most"
-    );
+    log_derived_limits(&config, &store);
     let publisher = StatusPublisher::new(
         config.data_dir.clone(),
         store.clone(),
@@ -350,26 +362,29 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // or an unusable database file stops the node here.
     let node_peer_id = identity.peer_id();
     let directory = DirectoryStores::open_for(&config, &node_peer_id)?;
-    let mailbox_v1 = mailbox_v1::wiring::build(
-        &config,
-        &store,
-        &directory,
-        &node_peer_id,
-        &clock,
-        nonce_source,
-    )?;
+    let shared = NodeShared::new(&config, &node_peer_id, &clock, nonce_source)?;
+    let mailbox_v1 = build_public(&config, &shared, &store, &directory)?;
+    // The stores of the other networks. One whose files cannot be trusted is left
+    // out here, so neither its instance nor its clients are served.
+    let networks: Vec<_> = private_networks
+        .iter()
+        .map(|opened| &opened.network)
+        .collect();
+    let networks = open_networks(&config, &shared, &directory, &networks)?;
+    private_networks.retain(|opened| networks.served(opened.network.id()).is_some());
     let cache_file = config.data_dir.join(peer_cache::FILE_NAME);
     let cache = PeerCache::load(&cache_file, config.peer_cache_cap()?, config.dial_policy());
+    let sweep_interval = config.intro_expiry_sweep_interval()?.get();
+    let sweeping_networks = tokio::spawn(networks.expiry_sweeps(sweep_interval));
     let node = Node::with_identity(&config, &identity, &own_proof)?
         .starting_from(cache, cache_file, invitation_entries)
         .serving_directory(directory.service())
-        .serving_mailbox_v1(mailbox_v1.service);
+        .serving_mailbox_v1(mailbox_v1.service)
+        .serving_networks(networks);
+    let private_instances = PrivateInstance::build_all(&config, private_networks)?;
     // Frees the budget of expired intro blobs in queues nobody writes to or
     // reads; an expired blob is never served whether or not this ran.
-    let sweeping = tokio::spawn(run_expiry_sweep(
-        mailbox_v1.intro,
-        config.intro_expiry_sweep_interval()?.get(),
-    ));
+    let sweeping = tokio::spawn(run_expiry_sweep(mailbox_v1.intro, sweep_interval));
 
     let (events, report) = mpsc::unbounded_channel();
     let publishing = tokio::spawn(publisher.run(report, |event| {
@@ -379,17 +394,25 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     }));
 
     let mut terminate = signal(SignalKind::terminate())?;
+    let mut private_networks = RunningNetworks::start(private_instances);
+    tracing::info!(
+        networks = private_networks.networks().len(),
+        "private networks running"
+    );
+    let mut failed = None;
     let shutdown = async {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
             _ = terminate.recv() => {}
+            ended = private_networks.ended() => failed = Some(ended),
         }
     };
     node.run(shutdown, events).await;
     sweeping.abort();
+    sweeping_networks.abort();
     // The node dropped its sender: the publisher removes the status file and ends.
     publishing.await?;
-    Ok(())
+    failed.map_or(Ok(()), |ended| Err(ended.into()))
 }
 
 #[cfg(test)]

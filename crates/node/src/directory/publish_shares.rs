@@ -171,6 +171,8 @@ impl PublishShares {
             | DirectoryRequest::FetchBundle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => ShareHold { place: None },
         };
         // The request carries a second handle to the same counted place, so the

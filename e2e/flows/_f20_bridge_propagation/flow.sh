@@ -84,9 +84,9 @@ f20_env() {
 # with the pair (the value of PIGEON_BRIDGE_PAIR) or with no bridge variable.
 f20_restart_bridge() {
   if [ "$1" = none ]; then
-    m2_start_nodes F20 "$F01_SERVED_HEX,$F20_Y_HEX" both
+    m2_start_nodes F20 both -e PIGEON_PRIVATE_NETWORKS="$F20_Y_HEX"
   else
-    m2_start_nodes F20 "$F01_SERVED_HEX,$F20_Y_HEX" both -e PIGEON_BRIDGE_PAIR="$1"
+    m2_start_nodes F20 both -e PIGEON_PRIVATE_NETWORKS="$F20_Y_HEX" -e PIGEON_BRIDGE_PAIR="$1"
   fi
 }
 
@@ -118,7 +118,7 @@ f20_run() {
   m2_assert_node_has F20 --bridge-pair "the node has no '--bridge-pair' option yet: no node can bridge two networks"
   # S2
   m2_topology_up
-  m2_start_nodes F20 "$F20_Y_HEX" pub3
+  m2_start_nodes F20 pub3 -e PIGEON_PRIVATE_NETWORKS="$F20_Y_HEX"
   f20_restart_bridge "$F01_SERVED_HEX,$F20_Y_HEX"
   m2_volume_create F20 "$F20_SHARE_VOLUME"
   # S3

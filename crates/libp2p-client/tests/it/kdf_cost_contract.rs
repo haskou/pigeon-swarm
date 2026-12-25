@@ -249,8 +249,7 @@ fn is_malformed_key_file<T>(result: &Result<T, ProfileError>) -> bool {
     )
 }
 
-/// The network the node of the recovery canaries serves, and its hexadecimal
-/// for the node's `--served-network` flag.
+/// The network the node of the recovery canaries serves.
 const NETWORK: &[u8] = b"public";
 /// One-time prekeys a recovery of these tests publishes.
 const RECOVERY_PREKEYS: usize = 1;

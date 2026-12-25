@@ -35,8 +35,8 @@ const CLIENT_REQUEST_STREAMS: usize = 2;
 /// gate of the node opens no stream on a client-class connection (ADR 0034
 /// section 2.4: the outbound requests of `identify` are dropped there) and a
 /// client runs no `identify`, so the node has no stream to open to a client. An
-/// instance whose node opens streams to a client (a private network, not built)
-/// restates this value and [`CLIENT_STREAM_LIMIT`].
+/// instance whose node opens streams to a client restates this value and
+/// [`CLIENT_STREAM_LIMIT`]; a private instance does not, for it has no clients.
 const CLIENT_NODE_STREAMS: usize = 0;
 
 /// `Vc`: the most streams one client connection holds, `Oc + Ic + Nc` = 2 + 0 + 1

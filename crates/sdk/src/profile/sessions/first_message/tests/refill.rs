@@ -54,6 +54,8 @@ impl DirectoryNode for StoringNode {
             | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Err(TransportError::UnexpectedResponse),
         };
         std::future::ready(result)

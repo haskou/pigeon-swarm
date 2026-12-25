@@ -217,16 +217,6 @@ checksum = "60e5315abe2b0a5bf459c327d45939eaced52d53774396bd524186051f5357c6"
 start = "// Copyright"
 end = "// DEALINGS IN THE SOFTWARE."
 
-[libp2p-noise.clarify]
-license = "MIT"
-
-[[libp2p-noise.clarify.files]]
-path = "src/lib.rs"
-license = "MIT"
-checksum = "fd5da204d0eaebf63476816b03e62d03f59c8dbfbc02ec30574dddb914460fdb"
-start = "// Copyright"
-end = "// DEALINGS IN THE SOFTWARE."
-
 [libp2p-ping.clarify]
 license = "MIT"
 

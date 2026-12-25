@@ -63,6 +63,10 @@ pub use text_rules::is_control_character;
 /// signing domains below (spec §3.10.3, §3.12.2 V5).
 pub const RECORD_FORMAT: u32 = 2;
 
+/// The id of the public network. One network has one spelling: a connection to a
+/// node is in it when it opens no other (ADR 0038 section 2.1).
+pub const PUBLIC_NETWORK_ID: &[u8] = b"public";
+
 /// Signing domain of [`IdentityDoc`] (ADR 0011 §2.2, ADR 0001 §2.3.1 \[A34\]).
 pub const IDENTITY_DOC_DOMAIN: &[u8] = b"pigeon.identity-doc.v2";
 /// Signing domain of [`DeviceList`] (ADR 0011 §2.2, ADR 0001 §2.3.1 \[A34\]).

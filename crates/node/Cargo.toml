@@ -30,7 +30,9 @@ path = "src/main.rs"
 # `SSLKEYLOGFILE` refusal run first in `main` (ADR 0001 section 2.7.2 item 4).
 [dependencies]
 clap = { workspace = true }
-libp2p = { workspace = true }
+# `pnet` is on here only: no other crate holds the key of a private network
+# (ADR 0003 section 3.1).
+libp2p = { workspace = true, features = ["pnet"] }
 pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }
 pigeon-node-charter = { workspace = true }
@@ -51,6 +53,8 @@ pigeon-crypto = { workspace = true, features = ["test-support"] }
 # `test-support` exposes the platform clock doubles (`ManualClock`) to the tests.
 pigeon-platform = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
+# `test-util` gives the tests of the refusal floor a clock that they step.
+tokio = { workspace = true, features = ["test-util"] }
 # `tests/ui/fail/keypair_holder_serialize.rs` needs a `Serialize` bound to fail
 # against: the compile-fail case of the key holder (ADR 0031 section 5.6 item 1).
 serde = { workspace = true }

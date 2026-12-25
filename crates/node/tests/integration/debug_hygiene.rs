@@ -20,7 +20,7 @@ use pigeon_node::{
     intro::{IntroBlob, IntroBlobId, StoredIntroBlob},
     records::{
         RecordPublishOutcome,
-        identity_doc::{IdentityDocStore as _, SqliteIdentityDocStore},
+        identity_doc::{IdentityDocStore as _, NetworkAdmission, SqliteIdentityDocStore},
     },
     store::ProvenBlob,
 };
@@ -233,8 +233,6 @@ fn config_over(data: &Path) -> Config {
         "--allow-new-identities",
         "--max-identities",
         "10",
-        "--served-network",
-        crate::common::records::SERVED_NETWORK_HEX,
     ])
     .unwrap()
 }
@@ -254,7 +252,7 @@ fn debug_of_the_directory_stores_prints_only_its_name() {
     // A real identity is in the file before the stores open on it.
     let docs = SqliteIdentityDocStore::open_with_admission(
         &path,
-        config.identity_admission.policy().unwrap(),
+        NetworkAdmission::public(config.identity_admission.policy().unwrap()),
         gate,
     )
     .unwrap();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The two confirms of the adapter (the own mailbox, ADR 0021 section 2.11, and
 //! the own intro queue, section 2.7) against a node that denies them, on a real
-//! libp2p connection (TCP, Noise, Yamux). The responder is the one of the
+//! libp2p connection (TCP, TLS, Yamux). The responder is the one of the
 //! integration tests (`tests/support/raw_mailbox_responder.rs`, shared by
 //! path): it answers every request but a challenge and an intro read with
 //! `DENIED`, so a confirm that really sends its request comes back with the

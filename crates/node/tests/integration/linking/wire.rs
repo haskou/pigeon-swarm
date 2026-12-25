@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The linking requests as bytes on `/pigeon/mailbox/1`: the exact field lengths, malformed
-//! requests and the stream caps, against a real node over TCP, Noise and Yamux.
+//! requests and the stream caps, against a real node over TCP, TLS and Yamux.
 //!
 //! Sections, in order: `wire`, `caps`.
 
@@ -172,7 +172,7 @@ fn assert_refusal(outcome: Result<Response, OutboundFailure>, what: &str) {
 // challenge purpose the node does not know.
 //
 // A typed client cannot build these requests, so they are written as bytes to
-// a real node over TCP, Noise and Yamux; the node answers with its own codec.
+// a real node over TCP, TLS and Yamux; the node answers with its own codec.
 // Every malformed request is `INVALID` and leaves no state. The cap on how
 // much of a stream the reader takes before it decodes is tested below.
 // ----------------------------------------------------------------------
@@ -313,7 +313,7 @@ async fn a_challenge_purpose_the_node_does_not_know_is_invalid() {
 // The reader of `pigeon-net` takes the cap of a request from its first byte, so
 // a publish stream of 300 KiB is read for 1 906 bytes and not 256 KiB. How many
 // bytes it takes is proved byte by byte in `pigeon-net`
-// (`mailbox_v1::caps_tests`); here the requests go through TCP, Noise and
+// (`mailbox_v1::caps_tests`); here the requests go through TCP, TLS and
 // Yamux into the real codec and service, and what must hold at the node is the
 // answer and the state. Each refused request is `INVALID`, or the stream fails
 // because the node stopped reading while the client was still writing; in both

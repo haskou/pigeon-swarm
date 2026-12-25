@@ -8,7 +8,10 @@
 use pigeon_net::notify::{NotifyEvent, NotifyStream};
 
 use super::Node;
-use crate::notify::serve;
+use crate::{
+    networks::{Route, Scope},
+    notify::serve,
+};
 
 impl Node {
     /// An event of the notify behaviour. The node opens no notify stream, and a
@@ -22,15 +25,22 @@ impl Node {
         }
     }
 
-    /// Takes the stream into a task when the node serves notices, the connection
-    /// may hold this protocol (rule 1), the connection has a source prefix to
-    /// count it under (rule 5), and its request bucket has a token (rule 3, item
-    /// 3 (b)). Otherwise the stream is dropped here, unread and unanswered.
+    /// Takes the stream into a task when the node serves notices in the network of the
+    /// connection, the connection may hold this protocol (rule 1), it has a source prefix
+    /// to count it under (rule 5), and its request bucket has a token (rule 3, item 3 (b)).
+    /// Otherwise the stream is dropped here, unread and unanswered.
     fn accept_notify_stream(&mut self, stream: NotifyStream) {
-        let Some(serving) = self.notify.clone() else {
+        let connection = stream.connection_id();
+        let route = match (self.scopes.of(connection), &self.networks) {
+            (Scope::Public, _) => self.notify.clone().map(|serving| (serving, None)),
+            (Scope::Named(network), Some(networks)) if self.notify.is_some() => networks
+                .notify(&network, stream.kind())
+                .map(|Route { service, floor }| (service, Some(floor))),
+            (Scope::Named(_) | Scope::Closing, _) => None,
+        };
+        let Some((serving, floor)) = route else {
             return;
         };
-        let connection = stream.connection_id();
         if !self.classes.allows(connection, stream.kind()) {
             return;
         }
@@ -41,6 +51,6 @@ impl Node {
         if !self.request_policy.spend(&stream.peer(), connection, class) {
             return;
         }
-        tokio::spawn(serve(serving, stream, source));
+        tokio::spawn(serve(serving, stream, source, floor));
     }
 }

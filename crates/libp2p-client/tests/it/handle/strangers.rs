@@ -113,8 +113,6 @@ const ROOMY_NODE: &[&str] = &[
     "--allow-new-identities",
     "--max-identities",
     "80",
-    "--served-network",
-    "7075626c6963",
     "--requests-per-second",
     "200",
     "--request-burst",

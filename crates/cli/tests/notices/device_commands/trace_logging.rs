@@ -4,7 +4,7 @@
 //!
 //! The command writes its questions to standard error and runs the transport
 //! while it still holds that stream. The log writes to the same stream from the
-//! tasks of the transport (the dial, the noise handshake), so a command that
+//! tasks of the transport (the dial, the TLS handshake), so a command that
 //! keeps standard error locked stops at the first of those events and never
 //! ends. The tests of `publish-device-list` at `trace` (`kept.rs`) prove the
 //! same for the commands that run inside `NoticeReporter::around`.

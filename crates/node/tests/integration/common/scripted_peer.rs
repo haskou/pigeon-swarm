@@ -3,7 +3,7 @@
 //! says: the node under test is the dialer, so this is the one that can answer
 //! with nothing, with a short or a wrong proof, or open a client stream of its
 //! own on the connection the node opened. The peer speaks multistream-select
-//! by hand over Noise and `yamux` on TCP.
+//! by hand over TLS and `yamux` on TCP.
 
 use std::{future::poll_fn, io, pin::Pin, task::Poll, time::Duration};
 
@@ -16,7 +16,7 @@ use libp2p::{
     },
     futures::{AsyncReadExt as _, AsyncWriteExt as _},
     identity::Keypair,
-    noise, tcp, yamux,
+    tcp, tls, yamux,
 };
 use tokio::sync::watch;
 
@@ -57,7 +57,7 @@ impl ScriptedPeer {
     pub async fn listen(key: &Keypair, answer: ScriptedAnswer) -> Self {
         let mut transport = tcp::tokio::Transport::new(tcp::Config::default())
             .upgrade(Version::V1Lazy)
-            .authenticate(noise::Config::new(key).unwrap())
+            .authenticate(tls::Config::new(key).unwrap())
             .multiplex(yamux::Config::default())
             .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
             .boxed();

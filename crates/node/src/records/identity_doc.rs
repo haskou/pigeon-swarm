@@ -43,7 +43,7 @@ use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, Signed};
 use super::RecordStoreError;
 use super::versioned::{Header, RecordPublishOutcome};
 
-pub use admission::{AdmissionRefusal, IdentityAdmission, NoServedNetwork, ServedNetworks};
+pub use admission::{AdmissionRefusal, IdentityAdmission, NetworkAdmission};
 pub(super) use admitted::create_table as create_admitted_table;
 use pinned::refusal_before_a_signature;
 pub(super) use pinned::{KeyCheck, check_keys};
@@ -61,9 +61,9 @@ pub trait IdentityDocStore: Send + Sync {
 
     /// As [`publish`](Self::publish), for a document that **a client submitted
     /// to this node**: a first document is also subject to the node's
-    /// [`IdentityAdmission`] (`REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the
-    /// networks this node serves; ADR 0014 section 2.4). An account that holds a
-    /// place by a username record needs the served network only.
+    /// [`NetworkAdmission`] (`REGISTRATION_CLOSED`, `QUOTA_EXCEEDED`, the
+    /// network of the set; ADR 0014 section 2.4). An account that holds a place
+    /// needs the listed network only.
     /// An update of a known account is taken whatever networks it lists, so that
     /// a leave is learned. The policy is the store's own, never an argument: no
     /// request can choose the intake that skips it.

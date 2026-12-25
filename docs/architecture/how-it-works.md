@@ -520,7 +520,7 @@ depends on the part. This table says what the code does; the roadmap is
 | The `AccountId` | Commits to both identity public keys | Yes: the ML-DSA-87 key cannot be swapped under the same account |
 | Who is on the other end of a session | The classical identity key, prekey signatures and the `XEdDSA` session binding | **No**: an attacker with a quantum computer who derives a listed device's key from its public key can open a session as that device |
 | Mailbox, intro and device proofs | `XEdDSA` | No |
-| The `libp2p` connection between client and node | Noise and TLS with X25519 | No: it protects metadata only |
+| The `libp2p` connection between client and node, and between nodes | TLS 1.3 with the hybrid X25519MLKEM768 key exchange and no other group; classical signatures | Yes, against recorded traffic. It protects metadata only |
 | Community (group) messages | Not built | Not applicable |
 
 Source: [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) sections 2.5, 2.6, 2.8 and 2.10
@@ -614,11 +614,12 @@ Source: `pigeon-core` `padding` (`PADDED_PLAINTEXT_BYTES`, `BUCKET_BYTES`);
 [ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 2.5 names the stages. Q0, the
 confidentiality of 1:1 chats, and Q2, the dual signatures on the records, are built and are
 described above. Q1, post-quantum community messages, is not built: OpenMLS is not a dependency
-yet (section 8). A hybrid post-quantum key exchange for the `libp2p` connection (X25519MLKEM768
-on the TLS handshake, classical-only peers refused) is decided and not built (ADR 0012 section 7,
-item 9, and residual R5 in section 8); it covers QUIC, and TCP only if TCP moves from Noise to
-`libp2p` TLS. Post-quantum authentication inside libsignal and of the connection is not planned;
-the roadmap's review at each stage gate (PQ-16) watches the libraries for it. Pigeon's own session
+yet (section 8). The hybrid post-quantum key exchange of the `libp2p` connection is built, over TCP
+and over QUIC: the TLS handshake offers X25519MLKEM768 and nothing else, so a peer without that
+group gets no connection (ADR 0012 section 7, item 9, and residual R5 in section 8). Post-quantum
+authentication of the connection is planned for the nodes of a private network only (milestone M3,
+not built yet), and inside libsignal it is not planned; the roadmap's review at each stage gate
+(PQ-16) watches the libraries for it. Pigeon's own session
 binding gets a second, post-quantum signature by a per-device ML-DSA-87 key in milestone M2
 (planned, not built; ADR 0012 residual R3). Until then the classical authentication of sessions
 stays the residual of section 2's table, and the safety number does not show an attacker with a
@@ -1569,19 +1570,25 @@ Source: `pigeon-store` `history`; `pigeon-sdk` `profile::history`, `handle::hist
 
 ### 6.1 Transport
 
-A node is one `libp2p` 0.57 swarm. It listens on TCP with Noise (which authenticates the peer
+A node is one `libp2p` 0.57 swarm. It listens on TCP with TLS 1.3 (which authenticates the peer
 id) and Yamux. QUIC is built in, but the node listens on QUIC only on an address its owner
 passes to `--listen`, and warns once at start, because nothing limits QUIC handshakes yet. The
 behaviours are `identify` (protocol version string `/pigeon/0`), `ping` and the two
-request-response protocols. A client must dial an address that ends in `/p2p/<peer-id>`, so the Noise
+request-response protocols. A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
 handshake proves it reached the right node.
+
+For each private network that its owner lists, the node runs one more swarm, with an identity, a port and
+connections of its own: TCP with the key of the network (`pnet`), TLS and Yamux, for other nodes only. It
+serves `identify` and nothing else; clients of every network use the swarm above
+([ADR 0003](../adr/0003-private-network-transport.md) section 4,
+[ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md)).
 
 The node identity is an Ed25519 key built at every start from the identity seed that the node keeps
 sealed in its data directory ([ADR 0031](../adr/0031-node-key-at-rest.md)): the peer id and
 therefore the address stay the same across restarts. Peers come only from `--peer`; there is no discovery, no DHT and no
 replication. The node forwards nothing.
 
-Source: `pigeon-node` `node`, `node::swarm`, `main`; `pigeon-libp2p-client` `transport`.
+Source: `pigeon-node` `node`, `node::swarm`, `private_network`, `networks`, `main`; `pigeon-libp2p-client` `transport`.
 
 #### What a client dials
 
@@ -1684,7 +1691,7 @@ flowchart TD
     G --> H["Open mailboxes.db (refuse a schema it does not know), compute the mailbox share"]
     H --> I["Open directory.db, bound to the peer id"]
     I --> J["Open intro.db and the mailbox service"]
-    J --> K["Build the swarm: TCP, QUIC if listed, Noise, Yamux"]
+    J --> K["Build the swarm: TCP with TLS and Yamux, QUIC if listed"]
     K --> L["Start the intro expiry sweep"]
     L --> M["Listen, print one LISTEN line per address, dial the --peer nodes"]
     M --> N["Serve until Ctrl-C or SIGTERM, then remove the status file"]
@@ -1712,6 +1719,9 @@ defaults and ranges. The main groups:
 - **Connections.** The connection gate is the first behaviour, so a refused connection costs no
   stream: 118 established and 128 in handshake by default, 4 per peer, 16 per source prefix
   (IPv4 /32, IPv6 /56), 4 streams per connection per protocol, an idle timeout of 60 s.
+  The established limit is the total of the node: each private network takes a fixed share of it
+  (16 by default) and the public instance keeps the rest, at least half. Each instance counts its
+  own connections, so a flood on one never takes a slot of another.
 - **Request rate.** Mailbox and directory requests spend tokens from one bucket per connection
   ([ADR 0014](../adr/0014-identity-record-transport.md#211-values-and-rules) section 2.1.1); the
   rate and the burst are node settings, with their defaults in the node guide. A request over
@@ -2029,15 +2039,20 @@ Each item is one line; the guides list the details of what the binaries cannot d
   there; the local chat history of a device is built ([section 5.7](#57-local-chat-history)).
 - A `Profile` command in the CLI and the full-size avatar and banner (their references stay in
   the record; the bytes need the swarm storage). The SDK signs, publishes and reads the profile.
-- The hybrid post-quantum key exchange for the `libp2p` connection: decided, not built
-  ([ADR 0012](../adr/0012-crypto-agility-and-pq-roadmap.md) section 7, item 9, and section 8, R5).
-  A second, post-quantum signature on the session binding is planned for milestone M2, and
-  post-quantum authentication inside libsignal is not planned (section 2.5).
+- Post-quantum authentication: a second, post-quantum signature on the session binding is planned for
+  milestone M2, that of the `libp2p` connection for the nodes of a private network only (milestone
+  M3), and inside libsignal it is not planned (section 2.5). The key exchange of the connection is
+  hybrid already.
 - The measurements of the new-message notice: the command line and the desktop client read at a
   notice and poll only while no stream is up ([section 6.6](#66-the-new-message-notice)), but the
   time from a send to its display and the requests of an idle client are not measured yet.
 - Discovery beyond the peer cache and invitations (mDNS, the public DHT, peer exchange), replication and swarm storage.
-- Private networks, governance and administration.
+- Private networks for clients: a node runs one instance for each private network and keeps stores of
+  its own for it ([ADR 0003](../adr/0003-private-network-transport.md) section 4,
+  [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md)), but no client opens a private
+  network yet, a connection cannot prove its account, and the certificate half of the membership gate
+  is not built.
+- Governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The web client and the Node.js binding (section 1).
 - Adding a device and revoking one in the desktop client; the command line does both.

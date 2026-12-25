@@ -49,6 +49,8 @@ mod vector_files {
         include_str!("../vectors/ml_dsa_87/openssl_frozen.txt");
     /// `tests/vectors/node_key_file.txt`.
     pub const NODE_KEY_FILE: &str = include_str!("../vectors/node_key_file.txt");
+    /// `tests/vectors/pnet_key_file.txt`.
+    pub const PNET_KEY_FILE: &str = include_str!("../vectors/pnet_key_file.txt");
     /// `tests/vectors/safety_number_v1.txt`.
     pub const SAFETY_NUMBER_V1: &str = include_str!("../vectors/safety_number_v1.txt");
     /// `tests/vectors/seed_check_letters.txt`.
@@ -92,6 +94,7 @@ mod listing_grant;
 mod mailbox_keys;
 mod mailbox_proof_vectors;
 mod mailbox_vectors;
+mod network_key;
 mod node_keys;
 mod notify_proof_vectors;
 mod prekey_removal;

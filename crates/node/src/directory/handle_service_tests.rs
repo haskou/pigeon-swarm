@@ -79,7 +79,6 @@ fn publish(kind: HandleIndexKind, signed: &Signed) -> DirectoryRequest {
 fn publish_under(kind: HandleIndexKind, key: [u8; 32], record: &[u8]) -> DirectoryRequest {
     DirectoryRequest::PublishHandle {
         index_kind: kind,
-        network_id: network(SERVED),
         index_key: key,
         record: record.to_vec(),
     }
@@ -113,7 +112,6 @@ fn a_published_record_is_looked_up_by_its_full_handle_key() {
     );
     assert_eq!(
         node.send(DirectoryRequest::LookupHandle {
-            network_id: network(SERVED),
             index_key: record.full_key,
         }),
         found(vec![record.full_record])
@@ -131,7 +129,6 @@ fn a_published_record_is_found_by_a_search_of_its_name_key_and_the_cursor_contin
         DirectoryResponse::PublishHandle(HandlePublishOutcome::Stored { version: 1 })
     );
     let search = |after| DirectoryRequest::SearchHandles {
-        network_id: network(SERVED),
         name_key: record.name_key,
         after_account_id: after,
     };
@@ -149,10 +146,7 @@ fn a_published_record_is_found_by_a_search_of_its_name_key_and_the_cursor_contin
 fn a_lookup_of_a_key_nobody_holds_is_an_empty_page_not_an_error() {
     let node = Fixture::new(open_admission(10));
     assert_eq!(
-        node.send(DirectoryRequest::LookupHandle {
-            network_id: network(SERVED),
-            index_key: [7; 32],
-        }),
+        node.send(DirectoryRequest::LookupHandle { index_key: [7; 32] }),
         found(Vec::new())
     );
 }

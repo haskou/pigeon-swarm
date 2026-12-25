@@ -132,8 +132,7 @@ PAC_MARKERS=(
     plant_row_for_a_test
     # The raw-bytes writer and remover of contact rows, the row type of the planter above, and the
     # acceptance of an account that reads no trust record (`pigeon-store`).
-    plant_bytes_for_a_test remove_row_for_a_test add_for_a_test
-    PlantedRow
+    plant_bytes_for_a_test remove_row_for_a_test add_for_a_test PlantedRow
     # The reader of a test double of the session store; the product makes one per read
     # inside `pigeon-crypto`.
     for_a_store_double
@@ -194,6 +193,7 @@ PAC_MARKERS=(
     scratch_database_key_for_tests keep_prekeys_for_tests password_only_for_tests for_a_test
     # The unlocks of the tests of `pigeon-store`, which bans the product functions (`pigeon-crypto`).
     unlock_password_only_for_tests unlock_with_factor_for_tests create_password_only_for_tests
+    seal_network_key_for_tests # the one sealer of a private network key, in both crypto layers
     # The reader of the held admission token of a profile for the CLI and SDK tests (`pigeon-sdk`): a
     # non-generic function, so its symbol carries the name; the product reads it only through the vault.
     admission_held_for_test

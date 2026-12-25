@@ -45,6 +45,14 @@ fn the_blocking_threads_follow_every_bound_of_another_set() {
 }
 
 #[test]
+fn each_private_network_adds_the_blocking_thread_of_its_own_sweep() {
+    for (networks, threads) in [("0a", 594), ("0a,0b,0c", 596)] {
+        let config = parse(&["--private-network", networks]);
+        assert_eq!(config.blocking_threads().unwrap(), threads, "{networks}");
+    }
+}
+
+#[test]
 fn a_mailbox_bound_that_is_out_of_range_stops_the_runtime_from_being_sized() {
     let message = parse(&["--max-mailbox-read-jobs", "0"])
         .blocking_threads()

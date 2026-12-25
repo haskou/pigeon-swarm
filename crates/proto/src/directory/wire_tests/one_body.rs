@@ -71,17 +71,17 @@ fn foreign_first_byte_then_empty_entries(leading: &[u8]) -> (Vec<u8>, usize) {
 const FOREIGN_LEADING_FIELDS: [&[u8]; 4] = [
     // A varint field 10 (a tag no message of the protocol has).
     &[0x50, 0x00],
-    // A length-delimited field 9, empty.
-    &[0x4a, 0x00],
-    // A varint field 9.
-    &[0x48, 0x01],
+    // A length-delimited field 12, empty.
+    &[0x62, 0x00],
+    // A varint field 11.
+    &[0x58, 0x01],
     // A length-delimited field 11, empty.
     &[0x5a, 0x00],
 ];
 
-/// Leading bytes that protobuf itself refuses for a request: field 1 as a
-/// varint (the body is length-delimited) and field number zero.
-const REFUSED_LEADING_FIELDS: [&[u8]; 2] = [&[0x08, 0x01], &[0x00, 0x00]];
+/// Leading bytes that protobuf itself refuses for a request: fields 1 and 9 as
+/// a varint (their bodies are length-delimited) and field number zero.
+const REFUSED_LEADING_FIELDS: [&[u8]; 3] = [&[0x08, 0x01], &[0x48, 0x01], &[0x00, 0x00]];
 
 #[test]
 fn a_short_body_followed_by_a_body_of_any_kind_is_refused_before_protobuf_reads_it() {

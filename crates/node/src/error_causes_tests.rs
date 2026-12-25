@@ -10,7 +10,7 @@ use pigeon_platform::error_chain::chain_text;
 use crate::store::{Corruption, StoreError, mailbox_byte_cap};
 use crate::{
     challenge::ChallengeSetupError,
-    config::IdentityAdmissionError,
+    config::{IdentityAdmissionError, SetLimitsError},
     connection_gate::PrefixLengthError,
     directory::{DirectoryOpenError, PublishShareError},
     health::Unhealthy,
@@ -239,9 +239,9 @@ fn wiring_cases() -> Vec<Case> {
             None,
         ),
         Case::new(
-            format!("{mailbox_wiring}: intro limits"),
-            MailboxV1WiringError::from(IntroLimitsError::BudgetBelowFloor),
-            "invalid intro limits",
+            format!("{mailbox_wiring}: limits of the stores"),
+            MailboxV1WiringError::from(SetLimitsError::from(IntroLimitsError::BudgetBelowFloor)),
+            "invalid limits of the stores",
             Some(IntroLimitsError::BudgetBelowFloor.to_string()),
         ),
         Case::new(

@@ -2,6 +2,13 @@
 //! The handle calls of a [`DirectoryClient`]: publish an entry under a key, look
 //! up a full-handle key and read a page of a name key (spec 3.6.4). A descendant of
 //! `directory`, so it reaches the one `send` that makes a `ViaClient`.
+//!
+//! The requests name no network: the connection does (ADR 0038 section 2.1), and
+//! this one opened none, so it is in the public network. Until a client opens
+//! networks, the `network` of the three calls does not reach the node: for another
+//! network than `public` a read returns what the public directory holds under the
+//! key, none of it signed for that network, and a publish is refused, because the
+//! entry is signed for the other one.
 
 use pigeon_crypto::handle::index_key::IndexKind;
 use pigeon_proto::directory::handle_limits::HANDLE_INDEX_KEY_BYTES;
@@ -14,17 +21,18 @@ use crate::port::{DirectoryNode, SendPermit};
 use crate::profile::username::{HandlesPage, UsernameNode};
 
 impl<N: DirectoryNode> UsernameNode for DirectoryClient<N> {
+    /// Publishes in the public network. The node refuses a `record` that is signed for
+    /// another one, whatever `_network` says.
     async fn publish_handle(
         &mut self,
         kind: IndexKind,
-        network: &NetworkId,
+        _network: &NetworkId,
         index_key: [u8; HANDLE_INDEX_KEY_BYTES],
         record: &[u8],
         _permit: SendPermit<'_>,
     ) -> Result<HandlePublishOutcome, TransportError> {
         let request = DirectoryRequest::PublishHandle {
             index_kind: kind.into(),
-            network_id: network.clone(),
             index_key,
             record: record.to_vec(),
         };
@@ -34,29 +42,29 @@ impl<N: DirectoryNode> UsernameNode for DirectoryClient<N> {
         }
     }
 
+    /// Reads the public network, whatever `_network` says: the caller checks the network of each
+    /// record.
     async fn lookup_handle(
         &mut self,
-        network: &NetworkId,
+        _network: &NetworkId,
         index_key: [u8; HANDLE_INDEX_KEY_BYTES],
     ) -> Result<Vec<Vec<u8>>, TransportError> {
-        let request = DirectoryRequest::LookupHandle {
-            network_id: network.clone(),
-            index_key,
-        };
+        let request = DirectoryRequest::LookupHandle { index_key };
         match self.send(request).await? {
             DirectoryResponse::FetchHandles { records, .. } => Ok(records),
             _ => Err(TransportError::UnexpectedResponse),
         }
     }
 
+    /// Reads the public network, whatever `_network` says: the caller checks the network of each
+    /// record.
     async fn search_handles(
         &mut self,
-        network: &NetworkId,
+        _network: &NetworkId,
         name_key: [u8; HANDLE_INDEX_KEY_BYTES],
         after: Option<[u8; ACCOUNT_ID_BYTES]>,
     ) -> Result<HandlesPage, TransportError> {
         let request = DirectoryRequest::SearchHandles {
-            network_id: network.clone(),
             name_key,
             after_account_id: after,
         };

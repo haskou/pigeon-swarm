@@ -168,6 +168,18 @@ c09c3daf3627c539d78ae4fe4ee127b6c2571027e51281bcb480498b1b7772dc  src/unified_bi
 e7bfd7a2775c60dad2e1eff068fe0f91299906cd0226d025335c704c6c5b728f  tests/e2e.rs
 e8d9542903ae1455ec5830ad544e04445255054014b5123ecd3914004c8b5317  tests/serialize.rs
 0415d1b0f52628f81e3cf1c878558ee2c5d5127f1740650be5fac27866c91482  tsconfig.json"""},
+                     {"name": "libp2p-tls", "version": "0.7.0", "directory": "vendor/libp2p-tls", "files": """
+23ac32aed9f645ecbac9a9a394042fb183ef8ca97256823fe8332caa5e660665  .cargo_vcs_info.json
+fb6c43a99e1d66fd66068cd557a11740244ff445fba558f96c18189c22be8d64  CHANGELOG.md
+74863b48bb549fd4d8dede15ac635b971243cf994b4cd42a6795567663561614  Cargo.lock
+8e3e3ad665d7ba37f0220a94479c6533cc61de5c277bde68c7b647d26f76d28b  Cargo.toml
+77204142398fa0fe5f0259ed2dac23e8213ac40e4b8556a3629d9ea319c5d887  Cargo.toml.orig
+8451d7252243de6f055dcd9eb01b149f6b5d030b21349c505cb5b9b13d410108  PIGEON-PATCH.md
+cc2235283eaffd86d75b302f568d08045e32b218a8fb9f7da418cc636bec5c0d  src/certificate.rs
+8c5e2c041e87aa40448a119d2315bba4fa599a609d90fa241abe5aa32de80d2c  src/lib.rs
+d8d907df516b2c1de1c8131abbfc13083b2b95adee4edc2f48056145f57a9325  src/upgrade.rs
+18f4313e6de34a84153ef9b064dee3df6e5f116663bf2bc32d73d499a63ae860  src/verifier.rs
+c153e9c186c845b45865be9c3221eba3506ed02c001ac618a612515f5eb5365d  tests/smoke.rs"""},
                      {"name": "muda", "version": "0.17.2", "directory": "vendor/muda", "files": """
 8ccc16664ff875fd079b6c44852dc2d4fd2d334565094da9ffe0e84825dbfb54  Cargo.lock
 6b4ad53d6b8765cfce7c1def79dadca27eb1048e1d916f09e4a5dc6dad59d199  Cargo.toml

@@ -14,7 +14,7 @@ use super::wire;
 use super::{DirectoryRequest, DirectoryResponse, DirectoryWireError, WireField};
 pub use crate::handle_entry::HandleIndexKind;
 use crate::handle_entry::MAX_HANDLE_ENTRY_ENCODED;
-use crate::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
+use crate::identity_records::ACCOUNT_ID_BYTES;
 
 impl HandleIndexKind {
     /// The protobuf value.
@@ -136,11 +136,6 @@ impl HandlePublishOutcome {
     }
 }
 
-fn network_id(bytes: &[u8]) -> Result<NetworkId, DirectoryWireError> {
-    NetworkId::new(bytes.to_vec())
-        .map_err(|_| DirectoryWireError::InvalidField(WireField::NetworkId))
-}
-
 fn index_key(bytes: &[u8]) -> Result<[u8; HANDLE_INDEX_KEY_BYTES], DirectoryWireError> {
     bytes
         .try_into()
@@ -172,7 +167,6 @@ pub(super) fn publish_handle_request(
     Ok(DirectoryRequest::PublishHandle {
         index_kind: HandleIndexKind::from_wire(request.index_kind)
             .ok_or(DirectoryWireError::InvalidField(WireField::HandleIndexKind))?,
-        network_id: network_id(&request.network_id)?,
         index_key: index_key(&request.index_key)?,
         record: request.record.clone(),
     })
@@ -182,7 +176,6 @@ pub(super) fn lookup_handle_request(
     request: &wire::LookupHandleRequest,
 ) -> Result<DirectoryRequest, DirectoryWireError> {
     Ok(DirectoryRequest::LookupHandle {
-        network_id: network_id(&request.network_id)?,
         index_key: index_key(&request.index_key)?,
     })
 }
@@ -191,7 +184,6 @@ pub(super) fn search_handles_request(
     request: &wire::SearchHandlesRequest,
 ) -> Result<DirectoryRequest, DirectoryWireError> {
     Ok(DirectoryRequest::SearchHandles {
-        network_id: network_id(&request.network_id)?,
         name_key: index_key(&request.name_key)?,
         after_account_id: after_account_id(&request.after_account_id)?,
     })
@@ -201,36 +193,30 @@ pub(super) fn search_handles_request(
 /// record can break a rule.
 pub(super) fn publish_handle_message(
     index_kind: HandleIndexKind,
-    network_id: &NetworkId,
     index_key: &[u8; HANDLE_INDEX_KEY_BYTES],
     record_bytes: &[u8],
 ) -> Result<wire::PublishHandleRequest, DirectoryWireError> {
     record(record_bytes)?;
     Ok(wire::PublishHandleRequest {
         index_kind: index_kind.to_wire().into(),
-        network_id: network_id.as_bytes().to_vec(),
         index_key: index_key.to_vec(),
         record: record_bytes.to_vec(),
     })
 }
 
 pub(super) fn lookup_handle_message(
-    network_id: &NetworkId,
     index_key: &[u8; HANDLE_INDEX_KEY_BYTES],
 ) -> wire::LookupHandleRequest {
     wire::LookupHandleRequest {
-        network_id: network_id.as_bytes().to_vec(),
         index_key: index_key.to_vec(),
     }
 }
 
 pub(super) fn search_handles_message(
-    network_id: &NetworkId,
     name_key: &[u8; HANDLE_INDEX_KEY_BYTES],
     after_account_id: Option<&[u8; ACCOUNT_ID_BYTES]>,
 ) -> wire::SearchHandlesRequest {
     wire::SearchHandlesRequest {
-        network_id: network_id.as_bytes().to_vec(),
         name_key: name_key.to_vec(),
         after_account_id: after_account_id.map(|id| id.to_vec()).unwrap_or_default(),
     }

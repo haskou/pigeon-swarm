@@ -318,14 +318,19 @@ const ALLOWED_PARAMETERS: &[Allowed] = &[
         shape: "body:&[u8;BODY_LEN]",
         only_in: Some(&[
             "node_keys::OperatorKey::open_node_secret",
-            "node_keys::OperatorKey::open_identity_seed_into",
+            "node_keys::OperatorKey::open_block_into",
         ]),
         reason: "the 60 bytes of nonce, ciphertext and tag of a sealed node key file",
     },
     Allowed {
         shape: "out:&mut[u8;KEY_LEN]",
-        only_in: Some(&["node_keys::OperatorKey::open_identity_seed_into"]),
-        reason: "the locked block of the identity seed of `pigeon-crypto`, zeroed again on a tag failure",
+        only_in: Some(&["node_keys::OperatorKey::open_block_into"]),
+        reason: "the locked block of the identity seed or of the network key of `pigeon-crypto`, zeroed again on a tag failure",
+    },
+    Allowed {
+        shape: "pnet_key:&[u8;KEY_LEN]",
+        only_in: Some(&["node_keys::OperatorKey::seal_network_key_for_tests"]),
+        reason: "the bytes of a test `pnet` key, behind the `test-support` feature",
     },
     Allowed {
         shape: "out:&mut[u8;KEY_LEN]",
@@ -352,11 +357,12 @@ const HEDGED_DERIVES: [&str; 4] = [
 ];
 
 /// The seals and opens of the operator key, which take the AAD of the slot.
-const NODE_KEY_SEALS_AND_OPENS: [&str; 4] = [
+const NODE_KEY_SEALS_AND_OPENS: [&str; 5] = [
     "node_keys::OperatorKey::seal_new_node_secret",
     "node_keys::OperatorKey::seal_new_identity_seed",
     "node_keys::OperatorKey::open_node_secret",
-    "node_keys::OperatorKey::open_identity_seed_into",
+    "node_keys::OperatorKey::open_block_into",
+    "node_keys::OperatorKey::seal_network_key_for_tests",
 ];
 
 /// The public functions of `node_keys` (ADR 0031 sections 5.1 and 5.2, ADR
@@ -364,25 +370,26 @@ const NODE_KEY_SEALS_AND_OPENS: [&str; 4] = [
 /// the file bytes only, a generated node secret or seed leaves only sealed, a
 /// node secret only by its open, the node hedge key hedges the two values of
 /// the node (rows 12 and 45) and hands out nothing, and no function returns a
-/// key, a hedge key or the bytes of one. The one exception is the pair of
-/// byte readers of the key canary (`canary_bytes` of `pigeon-crypto`), behind
-/// the `test-support` feature, last in the list.
-const NODE_KEY_FUNCTIONS: [&str; 10] = [
+/// key, a hedge key or the bytes of one. The exceptions are behind the
+/// `test-support` feature, last in the list: the pair of byte readers of the key
+/// canary (`canary_bytes` of `pigeon-crypto`) and the sealer of a `pnet` key.
+const NODE_KEY_FUNCTIONS: [&str; 11] = [
     "fn node_keys::NodeHedgeKey::admission_token_into(&self,context:&[u8;PROCESS_CONTEXT_LEN],out:&mut[u8;KEY_LEN])",
     "fn node_keys::NodeHedgeKey::challenge_nonce(&self,context:&[u8;PROCESS_CONTEXT_LEN])->[u8;KEY_LEN]",
     "fn node_keys::NodeHedgeKey::derive(node_secret:&NodeSecret)->Self",
     "fn node_keys::OperatorKey::from_file_bytes(bytes:&[u8;KEY_LEN])->Result<Self,AllZeroKey>",
-    "fn node_keys::OperatorKey::open_identity_seed_into(&self,aad:&[u8],body:&[u8;BODY_LEN],out:&mut[u8;KEY_LEN])->Result<(),OpenError>",
+    "fn node_keys::OperatorKey::open_block_into(&self,aad:&[u8],body:&[u8;BODY_LEN],out:&mut[u8;KEY_LEN])->Result<(),OpenError>",
     "fn node_keys::OperatorKey::open_node_secret(&self,aad:&[u8],body:&[u8;BODY_LEN])->Result<NodeSecret,OpenError>",
     "fn node_keys::OperatorKey::seal_new_identity_seed(&self,node_secret:&NodeSecret,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>",
     "fn node_keys::OperatorKey::seal_new_node_secret(&self,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>",
     "test-support fn node_keys::NodeHedgeKey::test_bytes(&self)->&[u8;KEY_LEN]",
     "test-support fn node_keys::NodeSecret::test_bytes(&self)->&[u8;KEY_LEN]",
+    "test-support fn node_keys::OperatorKey::seal_network_key_for_tests(&self,aad:&[u8],pnet_key:&[u8;KEY_LEN])->Result<[u8;BODY_LEN],ShapeError>",
 ];
 
 /// The function lines of `node_keys` in `lines` that are not the agreed ones
 /// (a `test-support` line included: the node keys have no test door but the
-/// two readers of the key canary).
+/// two readers of the key canary and the sealer of a `pnet` key).
 fn unagreed_node_key_functions<'a>(lines: &[&'a str]) -> Vec<&'a str> {
     lines
         .iter()

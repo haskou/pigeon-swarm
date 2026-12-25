@@ -35,6 +35,7 @@ warm, plus the flows.
 | F31 | `flows/f31_publish_handle_states/run.sh` | the SDK test `crates/libp2p-client/tests/it/f31_publish_handle_states.rs` against a real node: the three publication states and what a lookup by full handle and a search by name find in each; a full name key refuses a third account; no CLI step; not part of `harness/run.sh` |
 | F33 | `flows/f33_node_identity_restart/run.sh` | the node image on its own (Docker only, nothing else of the harness): a node keeps its PeerId across a restart on the same data volume, and a start with another operator key refuses, changes nothing and names the node secret file; the operator keys are made by `pigeon-node operator-key create` in a one-off container as the node's user, in a volume of their own, and each node mounts one of them read-only as a single file at `/run/secrets/pigeon-operator-key`; the node container has exactly two mounts, the data volume read-write and that file; not part of `harness/run.sh` |
 | F34 | `flows/f34_client_chat_backend/run.sh` | the `#[ignore]` tests of `apps/client/tests/chat_backend.rs` against a real node that the runner starts: the real first-run backend publishes an account, the chat runtime opens it, contacts are added by card and by name, aliased, deleted and listed, safety numbers compare through the account library, messages go through the node, and an account closed and opened again by its password reads its history; then the `#[ignore]` tests of `apps/client/tests/two_profiles.rs` against a second node: two people create an account, meet, compare the safety number, talk and read the history after a restart through the drawn screens, with a canary scan of the profiles, the client log and the bytes on the wire, and a contact outlives a restart of the node; the last line names the exit code of both parts; no CLI step; not part of `harness/run.sh` |
+| F35 | `flows/f35_hybrid_key_exchange/run.sh` | the node image against `pq-peer` of `e2e/kad-dht`, a go-libp2p peer that offers TLS alone (Docker only): over TCP and over QUIC, with the node as listener and as dialer, the peer without the hybrid group (`GODEBUG=tlsmlkem=0`) is refused with the handshake failure alert, and the same peer, key and address with the default groups of Go connects; eight cases, one line of result each; a timeout or a closed port is a failed case, never a refusal; `E2E_F35_PREFIX` (default `pigeon-f35`) names what the run makes; not part of `harness/run.sh` |
 
 `harness/run.sh` runs the skeleton, F01 and F08a. F08a reuses F01's functions under its own prefix
 (`E2E_F08_PREFIX`, default `pigeon-f08`) and runs after F01 has been cleaned up;
@@ -84,6 +85,7 @@ either fails (see "Flows F06 and F07 through the CLI").
 | F32 | Seal an account: nodes and clients that have seen the seal refuse every later record of it, every contact and device is told, and the sealing device ends in the closing state |
 | F33 | A node keeps its PeerId across a restart; a start with another operator key refuses |
 | F34 | The desktop client's chat backend runs on a real node: the first run publishes an account, contacts are added by card and by name, aliased and deleted, safety numbers compare, and messages arrive after a reopen by password; two people do the same through the drawn screens: each creates an account, one adds the other, they compare the number and chat 1:1 |
+| F35 | A peer without the hybrid key exchange is refused |
 
 CI fails if a flow has no test or if a test does not correspond to any flow.
 
@@ -523,7 +525,7 @@ least 2 nodes. The nodes of `compose.yml` accept new mailboxes
    grep failure). Its docker-free cases, and the buggy twins that the cases must
    catch, are in `selftest.sh` and `checks-buggy.sh` like every other matcher.
 
-What the canary cannot say: the transport is Noise-encrypted, so the pcap scan
+What the canary cannot say: the transport is TLS-encrypted, so the pcap scan
 is a cheap guard against a plaintext regression, not proof by itself; the
 disk, log and control checks are what carry the claim. The private identity and
 mailbox keys never exist outside the CLI process, so only the seeds (their
@@ -714,7 +716,7 @@ within one minute from one address pass by count (one Register each); start the 
 has left its publishing step and run no third client in parallel.
 
 **Residual.** An IP allowlist, not authentication; a LAN host taking the client address passes; bound: throwaway nodes
-and seed, run window only. The relay carries only Noise ciphertext between the client and a node, so a LAN host that
+and seed, run window only. The relay carries only TLS ciphertext between the client and a node, so a LAN host that
 passes the allowlist reaches throwaway nodes and nothing else. The host firewall is not edited by any of this.
 
 **Environment.**

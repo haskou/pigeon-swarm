@@ -83,10 +83,8 @@ pub fn sdk_device(id: pigeon_crypto::device::DeviceId) -> pigeon_sdk::DeviceId {
     pigeon_sdk::DeviceId::new(id.get()).unwrap()
 }
 
-/// The network the node serves and the first device enters.
+/// The public network, which the node serves and the first device enters.
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
-const NETWORK_HEX: &str = "7075626c6963";
 /// One-time prekeys each device publishes.
 const PREKEYS: usize = 3;
 
@@ -152,8 +150,6 @@ pub fn identity_node_with(extra: &[&str]) -> (NodeProcess, String) {
         "--allow-new-identities",
         "--max-identities",
         "10",
-        "--served-network",
-        NETWORK_HEX,
     ];
     flags.extend_from_slice(extra);
     let node = NodeProcess::spawn_with(&flags);

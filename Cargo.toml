@@ -49,6 +49,10 @@ exclude = ["spikes", "tools", "vendor"]
 # `libp2p-yamux` reaches the crate through this entry, so every transport shares
 # the one patched copy.
 #
+# `libp2p-tls` 0.7.0 is vendored with three changes: X25519MLKEM768 is the only key
+# exchange group, no key log is installed and no session is kept to resume (ADR 0004
+# section 6 item 8): see `vendor/libp2p-tls/PIGEON-PATCH.md`. TCP and QUIC share it.
+#
 # `dioxus-desktop` 0.7.10 is vendored with code removed and its page closed (no
 # socket for the UI, own-page checks, a content security policy, a closed list of
 # files, no data on disk): see `vendor/dioxus-desktop/PIGEON-PATCH.md` and ADR
@@ -64,6 +68,7 @@ exclude = ["spikes", "tools", "vendor"]
 # section 7): see `vendor/muda/PIGEON-PATCH.md`.
 [patch.crates-io]
 yamux = { path = "vendor/yamux" }
+libp2p-tls = { path = "vendor/libp2p-tls" }
 dioxus-desktop = { path = "vendor/dioxus-desktop" }
 dioxus-interpreter-js = { path = "vendor/dioxus-interpreter-js" }
 muda = { path = "vendor/muda" }
@@ -120,7 +125,7 @@ js-sys = "0.3.85"
 # `localtime_r`, safe in a multi-threaded process); 0.2.46 is the version in the lockfile.
 jiff = { version = "0.2.46", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 libp2p = { version = "=0.57.1", default-features = false, features = [
-    "tokio", "tcp", "quic", "noise", "yamux", "request-response", "identify",
+    "tokio", "tcp", "quic", "tls", "yamux", "request-response", "identify",
     "ping", "macros", "ed25519",
 ] }
 # `PeerId` and `Multiaddr` for the domain code of `pigeon-sdk`, which names no `libp2p` facade (ADR

@@ -67,8 +67,8 @@ work is planned for milestone M2.
   connection per replica** with several streams each. The block size, the range size and the number of streams are
   the configuration S7 measured, **not** decided values (not built yet).
 - It runs on whatever transport the network has (not built yet): QUIC where the node's QUIC listener is on, and
-  TCP with Noise and Yamux otherwise, which is the default `--listen` until the distributed DoS run of
-  milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); in private networks by default, TCP with `pnet`, Noise and Yamux. One stack, one
+  TCP with TLS and Yamux otherwise, which is the default `--listen` until the distributed DoS run of
+  milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); in private networks by default, TCP with `pnet`, TLS and Yamux. One stack, one
   node identity, and the membership gate (ADR 0003 section 3.3) covers it by construction because it runs inside the gated swarm.
 - The same protocol carries the mailbox blobs above 64 KiB (section 2.7).
 
@@ -76,13 +76,13 @@ work is planned for milestone M2.
 
 The transport of each network (public, private by default, private with QUIC on by the network's policy, client to
 gateway node) is the transport matrix of ADR 0003 section 3.1 (not built yet). In short: the public network and
-the native client use QUIC where the node's QUIC listener is on, and TCP + Noise + Yamux otherwise, which is the
+the native client use QUIC where the node's QUIC listener is on, and TCP + TLS + Yamux otherwise, which is the
 default `--listen` until the distributed DoS run of milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); a
-private network uses TCP + `pnet` + Noise + Yamux, and QUIC only by the network's policy, an opt-in accepted on
+private network uses TCP + `pnet` + TLS + Yamux, and QUIC only by the network's policy, an opt-in accepted on
 2026-10-23 (ADR 0003 section 6, question 1); a browser client reaches its gateway node by WebRTC-direct (not built yet, ADR 0005).
 
-S7 measured the public pass on QUIC only. The default public surface (libp2p TCP + Noise + Yamux, no `pnet`)
-measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x
+S7 measured the public pass on QUIC only. The default public surface (libp2p TCP + Yamux, no `pnet`; S7 ran it with
+Noise, before TCP moved to TLS) measured 3.7 Mbit/s, 1.2x the baseline, in the 60 s windows, with no complete 1 GiB run, which is below the 2x
 criterion of section 1 (S7 report 2.2). It is a known gap, to be measured with 2 to 4 connections per peer in milestone M2.3b; if it still misses 2x, a decision row of ADR 0003 or ADR 0009 settles it before Gate M2.
 
 ### 2.3 Candidates not adopted

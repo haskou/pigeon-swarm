@@ -101,7 +101,7 @@ use support::networks::network;
 use support::node_process::NodeProcess;
 
 const NETWORK: &[u8] = b"public";
-/// `NETWORK` as the hexadecimal the node's `--served-network` flag takes.
+/// `NETWORK` in hexadecimal.
 const NETWORK_HEX: &str = "7075626c6963";
 const EXISTING_PASSWORD: &str = "f06 existing device password";
 const NEW_DEVICE_PASSWORD: &str = "f06 new device password";

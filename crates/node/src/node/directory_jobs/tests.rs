@@ -17,6 +17,7 @@ use crate::directory::{Admitted, PublishShares};
 use crate::records::gate_tests::support::{Saturated, gate_of};
 
 mod budget_tests;
+mod floor_tests;
 
 /// A job bound small enough to fill in a test.
 const BOUND: usize = 3;

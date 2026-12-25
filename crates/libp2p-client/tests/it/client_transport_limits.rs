@@ -25,7 +25,7 @@ use libp2p::{
     futures::{AsyncReadExt as _, AsyncWriteExt as _, future::poll_fn},
     identity::Keypair,
     multiaddr::Multiaddr,
-    noise, quic, tcp, yamux,
+    quic, tcp, tls, yamux,
 };
 use pigeon_crypto::clock::timeout as bounded;
 use pigeon_platform::timer::TokioTimer;
@@ -134,7 +134,7 @@ async fn client_answers(stream: &mut SubstreamBox, wait: Duration) -> bool {
 fn tcp_transport(keypair: &Keypair) -> Boxed<(PeerId, StreamMuxerBox)> {
     tcp::tokio::Transport::new(tcp::Config::default())
         .upgrade(Version::V1)
-        .authenticate(noise::Config::new(keypair).unwrap())
+        .authenticate(tls::Config::new(keypair).unwrap())
         .multiplex(yamux::Config::default())
         .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
         .boxed()

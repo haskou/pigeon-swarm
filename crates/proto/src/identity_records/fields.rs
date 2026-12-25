@@ -11,7 +11,6 @@
 
 use std::fmt;
 
-use super::IDENTITY_DOC_DOMAIN;
 use super::error::{RecordEncodingError, RecordField};
 use super::extensions::{KNOWN_IDENTITY_DOC_EXTENSIONS, RecordExtras};
 use super::field_checks::{check_count, check_strictly_ascending, exact};
@@ -20,6 +19,7 @@ use super::limits::{
     ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
     IDENTITY_PUBLIC_KEY_BYTES, MAX_NETWORK_ID_BYTES, MAX_NETWORKS, POST_QUANTUM_SIGNATURE_BYTES,
 };
+use super::{IDENTITY_DOC_DOMAIN, PUBLIC_NETWORK_ID};
 
 /// What the three records have in common: a signing domain, the account and
 /// version they are bound to (ADR 0011 §2.1), the structural rules and the
@@ -157,6 +157,18 @@ impl NetworkId {
             });
         }
         Ok(Self(bytes))
+    }
+
+    /// The public network, [`PUBLIC_NETWORK_ID`].
+    #[must_use]
+    pub fn public() -> Self {
+        Self(PUBLIC_NETWORK_ID.to_vec())
+    }
+
+    /// Whether this is the public network.
+    #[must_use]
+    pub fn is_public(&self) -> bool {
+        self.0 == PUBLIC_NETWORK_ID
     }
 
     /// The id bytes.

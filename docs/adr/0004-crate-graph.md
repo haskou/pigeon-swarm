@@ -281,22 +281,22 @@ Section 13.3, "The `Clock` trait", holds the layout. The reasons:
 direct dependencies (`[crypto]` of `metadata_check.py`, `CRYPTO_PATTERNS`), and it names `rusqlite` as not cryptographic. The gap: a
 crate can enable a feature that pulls a native cryptographic toolkit below it, and no rule would notice. `crates/sqlcipher`
 does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys` depend on `openssl-sys` and
-`openssl-src`. The `libp2p` facade brings `ring` (through `libp2p-noise` -> `snow`, and `libp2p-quic`) and
-`aws-lc-rs` / `aws-lc-sys` (through `libp2p-quic` -> `quinn-proto`) below `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`.
+`openssl-src`. The `libp2p` facade brings `ring` (through `libp2p-tls` and `libp2p-quic`) and
+`aws-lc-rs` / `aws-lc-sys` (through `rustls`, below both) below `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`.
 
 **Decision.** The values are in section 13.3, "Cryptographic toolkits below other crates". The reasons:
 
 1. **Two groups of exceptions, nothing else.** SQLCipher needs a crypto provider for page encryption of the database
    at rest (ADR 0001 section 2.7.2); the vendored build keeps it reproducible and independent of a system
-   OpenSSL. It is not a protocol primitive of Pigeon Swarm. The `libp2p` toolkits are what Noise and QUIC/TLS pull
-   in under the facade rule. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a native C
+   OpenSSL. It is not a protocol primitive of Pigeon Swarm. The `libp2p` toolkits are what TLS over TCP and over QUIC
+   pulls in under the facade rule. `ring` is not pure Rust (it has a C and assembly core) and `aws-lc` is a native C
    library; both are listed, not waved through.
 2. **Store code never calls OpenSSL directly.** The direct-dependency rule and `unsafe_code = "forbid"` keep any
    store source from naming `openssl` or writing FFI to libcrypto; the database key reaches SQLCipher only through
    `pigeon-crypto`.
 3. **The closure is checked, not only the direct dependencies** (`[transitive-crypto]` of `metadata_check.py`), because a wrapper crate
-   could add the same kind of dependency below any other crate. The RustCrypto crates and the Rust TLS and Noise
-   stacks are not on the list: the facade rule accepts them and they are not a second native implementation.
+   could add the same kind of dependency below any other crate. The RustCrypto crates and the Rust TLS
+   stack are not on the list: the facade rule accepts them and they are not a second native implementation.
 4. **The allow-list is explicit and bound to a gateway.** An entry excuses a package only below its gateway, the
    crates.io package named by the member's own lock entry, so a git or path package with the same name excuses
    nothing. The lock is unified over the workspace and cannot say which crate enabled a feature, so a second check
@@ -392,10 +392,10 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    The UI runtime draws no random number at run time and holds no key: the copy has no socket to protect.
 7. **Security advisories cover the patched copies too.** `cargo-deny` matches an advisory only against a package that
    comes from a registry, and Cargo gives a path package no source, so its run over the product graph passes over
-   `vendor/yamux`, `vendor/dioxus-desktop`, `vendor/dioxus-interpreter-js` and `vendor/muda`. `vendor/released.json`
+   `vendor/yamux`, `vendor/libp2p-tls`, `vendor/dioxus-desktop`, `vendor/dioxus-interpreter-js` and `vendor/muda`. `vendor/released.json`
    names the crates.io release that each copy is made from, and `just deny` checks those releases in a run of its
    own, with the `[advisories]` section of `deny.toml` and without a network. The file is a `cargo metadata` document
-   written by hand: it adds nothing to `Cargo.lock`, and the check downloads none of the four crates. The recipe is
+   written by hand: it adds nothing to `Cargo.lock`, and the check downloads none of the five crates. The recipe is
    red when a release has a published advisory (a vulnerability, unsound code or an unmaintained crate), when the
    version in the file differs from the manifest of the copy, and when a copy is missing from the file. An advisory
    names the release, not the copy, so a copy that already carries the fix is red as well until it moves to the fixed
@@ -403,6 +403,26 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    nothing in the product graph, and an unused entry fails there. The database is RustSec, as for every
    other package: an advisory published only elsewhere is not seen (GitHub's database holds three for `yamux`
    releases before 0.13.10 that RustSec does not have).
+8. **The TLS provider of `libp2p`.** Every TCP and QUIC connection between Pigeon peers runs TLS 1.3 with one key
+   exchange group, X25519MLKEM768. `aws-lc-rs` and `aws-lc-sys` provide it and run on every handshake; `ring` stays
+   below `libp2p-tls`, `libp2p-quic`, `rcgen` and `rustls-webpki`. They leave when a `ring` or pure-Rust provider of
+   `rustls` ships the group. `libp2p-tls` 0.7.0 has no setting for the groups, so `vendor/libp2p-tls` is that release
+   with three changes: the group list holds X25519MLKEM768 alone, no key log is installed, and no session is kept to
+   resume, because a ticket holds a certificate of up to 64 KiB that the peer chose (`PIGEON-PATCH.md`). No parameter,
+   feature or environment variable brings another group, the key log or the tickets back.
+
+   How it is tested. No crate outside `pigeon-crypto` names a TLS library, in tests too. The group list and the
+   resumption settings of the two configuration functions, which TCP and QUIC share, and the group negotiated on a TCP connection are read through
+   the `libp2p` facade. The peer without the hybrid group is `go-libp2p` with `GODEBUG=tlsmlkem=0`, over TCP and
+   QUIC, as dialer and as listener; the same peer with its default groups connects, which shows that the group alone
+   is refused (`e2e/flows/f35_hybrid_key_exchange`).
+9. **The cipher of `pnet`.** `pigeon-node` alone turns on the `pnet` feature of `libp2p`, in its own manifest. It adds two
+   packages to the lock, both pinned by version in `deny.toml`: `libp2p-pnet` 0.27.0, unmodified, and `salsa20` 0.11.0, the
+   RustCrypto XSalsa20 it puts under every byte of a private connection. `salsa20` is pure Rust and stays below the `libp2p`
+   facade, so it needs no exception. `libp2p-pnet` draws the nonce of each connection from `rand` and is therefore in the
+   list of the parents of `rand` (ADR 0013 row 18). Cargo unifies features over the workspace, so a build of the whole
+   workspace compiles `pnet` below the other users of `libp2p` too; none of them can hold a network key, which only
+   `pigeon-node` opens.
 
 **Consequences.** Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an
 amendment adds an entry, reviewed as a security change. The feature-unification effect on `Cargo.lock` and the
@@ -414,7 +434,7 @@ hand-written fixtures.
 | Topic | Decision |
 |---|---|
 | The UI runtime of the desktop client (section 6 items 5 and 6, section 7; 2026-12-05; built; it runs on Linux and macOS) | No toolkit exception for `pigeon-client`. Dioxus 0.7.10 enters through `dioxus` (`default-features = false`; `macro`, `html`, `signals`, `hooks`) and `dioxus-desktop` (`default-features = false`; `tokio_runtime`), both pinned exactly; `dioxus-desktop` is the copy `vendor/dioxus-desktop`, because the crates.io release brings `native-tls`, `ring`, `aws-lc-rs` and the `image` codecs behind no Cargo feature and sends every change of the page over a WebSocket on a loopback TCP listener. The copy removes code (no `image`, `infer`, `rfd`, `tray-icon`, `global-hotkey`, `webbrowser`, `dioxus-devtools`), denies navigation outside the app by default, and sends the changes of the page over the app's own custom protocol, so the client process opens no socket for its UI (no `tungstenite`, `rand` 0.9 or `subtle`). Two more copies with one change each: `vendor/dioxus-interpreter-js` wipes the buffers of the edit channel on reset (`vendor/dioxus-interpreter-js/PIGEON-PATCH.md`), and `vendor/muda` builds the macOS menu icon without `png`, so no codec is in the closure and there is no codec exception. The copy goes away when a Dioxus release puts those dependencies behind Cargo features and offers an edit transport without a listener |
-| Crypto-library exceptions (section 6; 2026-10-23) | section 13.2 "only `crypto` depends on cryptographic libraries" has two recorded exceptions, nothing else: OpenSSL, vendored by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-sqlcipher` alone (the `SQLCipher` backend of `pigeon-store`, section 14 item 1), for SQLCipher page encryption (no code of either crate calls OpenSSL directly; the SQLCipher and SQLite C sources come from the crate `sqlcipher-src` 420.0.0, which also carries libtomcrypt sources that the native build does not compile, and no new toolkit is linked; the `wasm32` SQLCipher route would compile libtomcrypt and is not built in v1); and the `libp2p` transport toolkits `ring` and `aws-lc-rs` / `aws-lc-sys`, accepted below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`, which records what Noise and QUIC/TLS pull in under the existing facade rule (`ring` is not pure Rust; `aws-lc` is not removed: there is no ring-only TLS provider, and `aws-lc-rs` stays as the only `X25519MLKEM768` source). The guard (`just guards`) walks the dependency closure of every crate but `pigeon-crypto` for cryptographic toolkits (`openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`) and allows only the entries of an explicit allow-list (`tools/guards/crypto-exceptions.txt`) |
+| Crypto-library exceptions (section 6; 2026-10-23) | section 13.2 "only `crypto` depends on cryptographic libraries" has two recorded exceptions, nothing else: OpenSSL, vendored by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-sqlcipher` alone (the `SQLCipher` backend of `pigeon-store`, section 14 item 1), for SQLCipher page encryption (no code of either crate calls OpenSSL directly; the SQLCipher and SQLite C sources come from the crate `sqlcipher-src` 420.0.0, which also carries libtomcrypt sources that the native build does not compile, and no new toolkit is linked; the `wasm32` SQLCipher route would compile libtomcrypt and is not built in v1); and the `libp2p` transport toolkits `ring` and `aws-lc-rs` / `aws-lc-sys`, accepted below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`, which records what TLS over TCP and over QUIC pulls in under the existing facade rule (`ring` is not pure Rust; `aws-lc-rs` and `aws-lc-sys` stay as the only `X25519MLKEM768` provider and run on every handshake, section 6 item 8). The guard (`just guards`) walks the dependency closure of every crate but `pigeon-crypto` for cryptographic toolkits (`openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`) and allows only the entries of an explicit allow-list (`tools/guards/crypto-exceptions.txt`) |
 | Apple Security framework bindings (section 6; 2026-12-17) | `core-foundation` 0.9.4 and `core-foundation-sys` 0.8.7, and an `extern "C"` block of Security framework functions declared in the macOS leaf `pigeon-macos` (section 15), bind an operating-system service: they hold no algorithm of their own (the Security framework and `securityd` do the work), the class of `windows-sys` in the Win32 leaf (section 11). They are not cryptographic libraries under this section, and no toolkit pattern names them. They are allowed only in the macOS leaf, under `cfg(target_os = "macos")`, with exact pins; the leaf declares only the keychain functions that the design of the macOS T1 store lists and the three that check the signature of the running program (section 15, item 10), so no other Security function can be called, and it never derives, encrypts, signs or draws randomness. `security-framework-sys` is not used. The wrapper crate `security-framework` is banned for this use: it frees the password buffers it returns without wiping them (ADR 0008 section 2.7 rule 1) and compiles its TLS, random and key wrappers with no feature gate; the Secure Enclave route B, if chosen, lifts the ban in its own design |
 
 ## 7. The image codec crate `pigeon-image`
@@ -812,10 +832,10 @@ The values and rules of this ADR follow; sections 1 to 12 hold the reasons. The 
 
 1. The only cryptographic libraries allowed in the dependency closure of a crate other than `pigeon-crypto` are two groups:
    - OpenSSL, as built by `openssl-src` and linked by `openssl-sys`, below `rusqlite` with the feature `bundled-sqlcipher-vendored-openssl`, enabled by `pigeon-sqlcipher` alone; `pigeon-store` reaches it only through `pigeon-sqlcipher` and names no `SQLite` or OpenSSL item. It is SQLCipher page encryption of the database at rest (ADR 0001 section 2.7.2), not a protocol primitive of Pigeon Swarm.
-   - The `libp2p` transport toolkits, `ring` and `aws-lc-rs` / `aws-lc-sys`, below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`. They reach `node`, `libp2p-client` and `net` only: `cli` gets them through `libp2p-client`, and the walk does not enter another member. `aws-lc-rs` stays in the tree: there is no ring-only TLS provider, and `aws-lc-rs` is the only `X25519MLKEM768` source.
+   - The `libp2p` transport toolkits, `ring` and `aws-lc-rs` / `aws-lc-sys`, below the `libp2p` facade of `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net`. They reach `node`, `libp2p-client` and `net` only: `cli` gets them through `libp2p-client`, and the walk does not enter another member. `aws-lc-rs` stays in the tree: it is the only `X25519MLKEM768` provider of `rustls` and runs on every TCP and QUIC handshake (section 6 item 8).
 2. No crate named `openssl*` (or any other entry of `CRYPTO_PATTERNS`) is a direct dependency of `pigeon-sqlcipher`, of `pigeon-store` or of any crate but `pigeon-crypto` (`[crypto]`). The workspace lint `unsafe_code = "forbid"` blocks hand-written FFI to libcrypto. The database key reaches SQLCipher only through `pigeon-crypto` (`DatabaseKey::with_sqlcipher_key_statement`, ADR 0002 section 2.1.1), as a `PRAGMA key` statement.
-3. `[transitive-crypto]` walks the resolved graph of `Cargo.lock` from every workspace member except `pigeon-crypto` (never into another member, which is walked on its own) and refuses a package of `TRANSITIVE_CRYPTO_PATTERNS`, reporting the path that reaches it: `openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`. Each is also in `CRYPTO_PATTERNS` (a test checks it). The RustCrypto crates and the Rust TLS and Noise stacks (`sha2`, `rustls`, `snow`, …) are not on the list: the facade rule accepts them and they are not a second native implementation.
-4. The allow-list is `tools/guards/crypto-exceptions.txt`, one line per member, gateway and feature: `pigeon-sqlcipher` / `rusqlite` / `bundled-sqlcipher-vendored-openssl` (`openssl-src`, `openssl-sys`), and `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net` / `libp2p` / `noise` (`ring`) and `quic` (`aws-lc-rs`, `aws-lc-sys`). An entry excuses its packages only below its gateway, the crates.io package that the member's own lock entry names (a git or path package with the same name is not the gateway); the same packages reached any other way are reported. Several entries may share a gateway (two members on `libp2p`): a package is excused when any entry of a gateway on its path lists it.
+3. `[transitive-crypto]` walks the resolved graph of `Cargo.lock` from every workspace member except `pigeon-crypto` (never into another member, which is walked on its own) and refuses a package of `TRANSITIVE_CRYPTO_PATTERNS`, reporting the path that reaches it: `openssl*`, `boring*`, `aws-lc*`, `ring`, `wolfssl*`, `mbedtls*`, `botan*`, `nettle*`, `gnutls*`, `bssl*`, `s2n-tls*`, `pqcrypto*`, `oqs*`, `secp256k1-sys`, `blst`, `native-tls`, `libsodium-sys*`, `sodiumoxide`. Each is also in `CRYPTO_PATTERNS` (a test checks it). The RustCrypto crates and the Rust TLS stack (`sha2`, `rustls`, …) are not on the list: the facade rule accepts them and they are not a second native implementation.
+4. The allow-list is `tools/guards/crypto-exceptions.txt`, one line per member, gateway and feature: `pigeon-sqlcipher` / `rusqlite` / `bundled-sqlcipher-vendored-openssl` (`openssl-src`, `openssl-sys`), and `pigeon-node`, `pigeon-libp2p-client` and `pigeon-net` / `libp2p` / `tls` (`ring`, `aws-lc-rs`, `aws-lc-sys`) and `quic` (`aws-lc-rs`, `aws-lc-sys`). An entry excuses its packages only below its gateway, the crates.io package that the member's own lock entry names (a git or path package with the same name is not the gateway); the same packages reached any other way are reported. Several entries may share a gateway (two members on `libp2p`): a package is excused when any entry of a gateway on its path lists it.
 5. The lock is unified over the whole workspace, so it cannot say which crate enabled a feature. A second check closes that: a member with no entry of its own for a gateway and feature that enables the feature on the gateway, in a dependency entry or in its `[features]` table (`<key>/<feature>` and `<key>?/<feature>`), is a violation.
 6. A malformed entry, an entry for a crate, dependency, feature or package the workspace does not have, a feature the member enables only as a dev or build dependency, a gateway that is not a crates.io package, a package not reached below the gateway from the entry's own member (a stale entry) or a duplicate stops the guard with an error (exit 2), never a pass. A missing file is an empty list.
 7. Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an amendment of this ADR adds an entry, reviewed as a security change.
@@ -955,7 +975,7 @@ DACLs of Windows are not in `st_mode`).
 
 Start-up refusal of `SSLKEYLOGFILE`.
 
-`rustls` (used by libp2p QUIC and by every TLS connection) writes the TLS
+`rustls` (used by libp2p over TCP and over QUIC) writes the TLS
 session secrets of each handshake to the file named by `SSLKEYLOGFILE`
 when a `KeyLogFile` is configured. Anyone who reads that file can decrypt
 the recorded transport traffic. No Pigeon process configures a key log on
@@ -963,13 +983,14 @@ purpose, but a dependency or a future change could; refusing to start while
 the variable is present closes that path for every binary through one
 implementation (this module), before any transport exists.
 
-The dependency is not hypothetical: `libp2p-tls` (0.7.0) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
+The dependency is not hypothetical: the release of `libp2p-tls` (0.7.0) always sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())`
 in both its client and server configuration builders, with no option to
-turn it off. So every libp2p TLS or QUIC handshake would write its secrets
-to `SSLKEYLOGFILE` if the variable were set; this guard exists because of
-that. The test `libp2p_tls_is_the_reviewed_version` fails when the locked
-`libp2p-tls` version changes, so that an upgrade forces a re-read of its
-key log use (and of this guard) before the expected version is updated.
+turn it off. The copy that Pigeon builds, `vendor/libp2p-tls`, sets no key
+log (section 6 item 8); the refusal stays as the second lock. The test
+`libp2p_tls_is_the_reviewed_version` fails when the locked `libp2p-tls`
+version changes, and when its `Cargo.lock` entry has a `source`, which means
+that the build took a release and not the copy. An upgrade therefore forces
+a re-read of its key log use (and of this guard).
 
 The variable counts as present when it is set at all, even to an empty
 string. Its value is never read into a message: it is a file path and is

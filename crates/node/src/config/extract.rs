@@ -28,6 +28,7 @@ use super::{
     notify_limits::NotifyArgs,
     peer_cache::PeerCacheArgs,
     port_range::PortRangeArgs,
+    private_networks::PrivateNetworkArgs,
     verification_limits::VerificationArgs,
     write::WriteArgs,
 };
@@ -108,6 +109,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         mailbox_budgets: MailboxBudgetArgs::from_matches(matches)?,
         directory_budgets: DirectoryBudgetArgs::from_matches(matches)?,
         port_range: PortRangeArgs::from_matches(matches)?,
+        private: PrivateNetworkArgs::from_matches(matches)?,
         notify: NotifyArgs::from_matches(matches)?,
         node_proof: NodeProofArgs::from_matches(matches)?,
         peer_cache: PeerCacheArgs::from_matches(matches)?,

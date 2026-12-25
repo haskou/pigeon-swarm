@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The rule "negotiation only inside the authenticated channel" (ADR 0012 section 10.3, Wire
 //! protocols (V10); rule AG5): a protocol id proposed in `multistream-select` on the bare TCP
-//! connection, before the secure-channel handshake (Noise now, TLS after the move of TCP to TLS),
-//! is not accepted, and no Pigeon protocol handler runs.
+//! connection, before the secure-channel handshake (libp2p TLS), is not accepted, and no Pigeon
+//! protocol handler runs. The same holds for `/noise`: TLS is the one secure channel of a node.
 //!
 //! The node is the real one: the swarm of `node_swarm` with the defaults of `Config`. The client
 //! is a raw TCP stream that writes the opening line of `multistream-select` and one proposal. The
@@ -28,12 +28,14 @@ const MULTISTREAM_HEADER: &[u8] = b"\x13/multistream/1.0.0\n";
 /// How long the node is driven after the proposal: well past the time it needs to answer on the
 /// loopback, well under the handshake timeout.
 const LISTEN: Duration = Duration::from_millis(1_500);
-/// The security protocol of the TCP transport today.
+/// The security protocol of the TCP transport.
+const TLS_ID: &str = "/tls/1.0.0";
+/// The secure channel of `libp2p` that no Pigeon peer offers: its key exchange is classical.
 const NOISE_ID: &str = "/noise";
 
 /// The swarm of `node_swarm` with the defaults of `Config`, listening on the loopback; its TCP
 /// address.
-async fn start_node_swarm() -> (NodeSwarm, SocketAddr) {
+pub async fn start_node_swarm() -> (NodeSwarm, SocketAddr) {
     let config = Config::try_parse_from(["pigeon-node"]).unwrap();
     let mut node = node_swarm(
         &next_node_identity(),
@@ -155,14 +157,19 @@ async fn the_directory_id_proposed_before_the_secure_handshake_is_not_accepted()
 }
 
 #[tokio::test]
+async fn the_noise_id_is_not_accepted() {
+    assert_not_accepted(NOISE_ID).await;
+}
+
+#[tokio::test]
 async fn the_security_protocol_proposed_the_same_way_is_accepted_which_shows_the_test_can_fail() {
     let (mut node, target) = start_node_swarm().await;
 
-    let outcome = propose_on_bare_tcp(&mut node, target, NOISE_ID).await;
+    let outcome = propose_on_bare_tcp(&mut node, target, TLS_ID).await;
 
     assert!(
-        contains(&outcome.answer, NOISE_ID),
-        "the node did not accept {NOISE_ID}: {:?}",
+        contains(&outcome.answer, TLS_ID),
+        "the node did not accept {TLS_ID}: {:?}",
         String::from_utf8_lossy(&outcome.answer)
     );
 }

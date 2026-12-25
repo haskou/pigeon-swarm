@@ -42,6 +42,8 @@ pub(super) const fn answer_reserve(request: &DirectoryRequest) -> usize {
         | DirectoryRequest::PublishBundle(_)
         | DirectoryRequest::PublishPrekeys(_)
         | DirectoryRequest::PublishHandle { .. }
+        | DirectoryRequest::OpenNetwork { .. }
+        | DirectoryRequest::UnreadableOpenNetwork(_)
         | DirectoryRequest::Unreadable(_) => MAX_SMALL_RESPONSE_BYTES,
     }
 }
@@ -101,29 +103,19 @@ impl DirectoryResponseBudget {
 #[cfg(test)]
 mod tests {
     use pigeon_proto::directory::HandleIndexKind;
-    use pigeon_proto::identity_records::NetworkId;
 
     use super::*;
-
-    fn network() -> NetworkId {
-        NetworkId::new(b"net".to_vec()).unwrap()
-    }
 
     #[test]
     fn a_handle_read_reserves_a_page_of_records_and_a_handle_publish_a_small_answer() {
         let page = MAX_FETCH_HANDLES_RESPONSE_BYTES + ENVELOPE_FRAMING_BYTES;
-        let lookup = DirectoryRequest::LookupHandle {
-            network_id: network(),
-            index_key: [1; 32],
-        };
+        let lookup = DirectoryRequest::LookupHandle { index_key: [1; 32] };
         let search = DirectoryRequest::SearchHandles {
-            network_id: network(),
             name_key: [2; 32],
             after_account_id: None,
         };
         let publish = DirectoryRequest::PublishHandle {
             index_kind: HandleIndexKind::Name,
-            network_id: network(),
             index_key: [3; 32],
             record: vec![0; 1],
         };

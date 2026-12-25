@@ -14,7 +14,7 @@
 #
 # Networks and nodes on the M2 topology: network X is "public" (7075626c6963), served
 # by pub1, pub2 and both; network Y is "other" (6f74686572), served by pub3, which the
-# flow starts again with PIGEON_SERVED_NETWORKS=<Y> and the options of the F09 nodes. No
+# flow starts again with PIGEON_PRIVATE_NETWORKS=<Y> and the options of the F09 nodes. No
 # node is configured to bridge X and Y: no PIGEON_BRIDGE... variable is set (deny by
 # default). alice is an identity in X and Y; bob is the reader, a second
 # account that fetches alice's records without being a device of hers.

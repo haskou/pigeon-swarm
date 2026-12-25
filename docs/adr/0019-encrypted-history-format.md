@@ -798,7 +798,7 @@ fixed 35-byte header, the length-prefixed `X`, the fixed 19-byte `context`).
 | Alternative | Why not |
 |---|---|
 | One long-lived AEAD key per key version, a random 96-bit nonce per chunk | SP 800-38D §8.3 caps random-nonce invocations at 2^32 per key, counted over every chunk an account writes for life; no key separation between objects; a header change would not change the key |
-| XChaCha20-Poly1305 with random 192-bit nonces | Needs `chacha20poly1305`, which no ADR fixes for Pigeon (it is in the lockfile only through other crates); the crate already has AES-256-GCM through libsignal, and ADR 0012 F13 assumes it |
+| XChaCha20-Poly1305 with random 192-bit nonces | Needs `chacha20poly1305`, which no ADR fixes for Pigeon (it is not in the lockfile); the crate already has AES-256-GCM through libsignal, and ADR 0012 F13 assumes it |
 | AES-256-GCM-SIV | Not fixed by an ADR for Pigeon use; two passes per chunk; the per-object key plus the hedged, plaintext-bound object id already gives the misuse behaviour ADR 0013 G2 asks for, at object granularity |
 | Per-epoch keys (time-based subkeys) | Every epoch key is derivable from the seed by every device (property 2): no forward secrecy, no exclusion, more state (section 2.3 rule 5) |
 | A deterministic object id (a logical name, a hash of the content) | A rewrite of the same logical object with other content would reuse key and nonces (catastrophic for GCM); a content hash would also let a node confirm a guessed plaintext |

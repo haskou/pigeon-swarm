@@ -14,8 +14,8 @@
 #
 # Networks and nodes on the M2 topology: network X is "public" (7075626c6963), served
 # by pub1 and pub2; network Y is "other" (6f74686572), served by pub3, which the flow
-# starts again with PIGEON_SERVED_NETWORKS=<Y> (the options of the F09 nodes). The
-# bridge is `both`, started again with PIGEON_SERVED_NETWORKS=<X>,<Y>: in phase 1 with
+# starts again with PIGEON_PRIVATE_NETWORKS=<Y> (the options of the F09 nodes). The
+# bridge is `both`, started again with PIGEON_PRIVATE_NETWORKS=<Y>: in phase 1 with
 # PIGEON_BRIDGE_PAIR=<X>,<Y> (the node option --bridge-pair: one pair of
 # networks, deny by default), in phase 2 with no PIGEON_BRIDGE variable. pub3 is the
 # node of Y other than the bridge.

@@ -52,13 +52,12 @@ pub enum DirectoryRequest {
         /// The device, in `1..=127`.
         device_id: u8,
     },
-    /// `PublishHandle`: a `HandleEntry` under one index key of a network (spec
-    /// 3.6.4). The node recomputes the key from the entry and compares.
+    /// `PublishHandle`: a `HandleEntry` under one index key of the network of the
+    /// connection (spec 3.6.4). The node recomputes the key from the entry and
+    /// compares.
     PublishHandle {
         /// Which index the key belongs to.
         index_kind: HandleIndexKind,
-        /// The network the entry is stored in.
-        network_id: NetworkId,
         /// The key the entry is sent under (32 bytes).
         index_key: [u8; HANDLE_INDEX_KEY_BYTES],
         /// The record bytes, at most the cap of a `HandleEntry`.
@@ -66,20 +65,23 @@ pub enum DirectoryRequest {
     },
     /// `LookupHandle`: every record under one full-handle key (at most 8).
     LookupHandle {
-        /// The network read.
-        network_id: NetworkId,
         /// The full-handle key (32 bytes).
         index_key: [u8; HANDLE_INDEX_KEY_BYTES],
     },
     /// `SearchHandles`: one page of the records under a name key, in order of
     /// account id.
     SearchHandles {
-        /// The network read.
-        network_id: NetworkId,
         /// The name key (32 bytes).
         name_key: [u8; HANDLE_INDEX_KEY_BYTES],
         /// Start after this account; `None` for the first page.
         after_account_id: Option<[u8; ACCOUNT_ID_BYTES]>,
+    },
+    /// `OpenNetwork`: every later request and stream of this connection is for
+    /// this network (ADR 0038 section 2.1). Never the public network, which is
+    /// the network of a connection that opens none.
+    OpenNetwork {
+        /// The network, compared byte for byte.
+        network_id: NetworkId,
     },
     /// Bytes that fit the stream cap but are not a valid request. **Produced
     /// only by [`DirectoryRequest::decode`], never sent** ([`encode`]
@@ -88,6 +90,10 @@ pub enum DirectoryRequest {
     ///
     /// [`encode`]: DirectoryRequest::encode
     Unreadable(DirectoryWireError),
+    /// An `OpenNetwork` that breaks a rule, its size included. Like
+    /// [`DirectoryRequest::Unreadable`] it is only decoded and never sent; it is
+    /// kept apart because the node also closes the connection it came on.
+    UnreadableOpenNetwork(DirectoryWireError),
 }
 
 impl DirectoryRequest {
@@ -124,17 +130,24 @@ impl DirectoryRequest {
             Body::PublishHandle(request) => handles::publish_handle_request(&request),
             Body::LookupHandle(request) => handles::lookup_handle_request(&request),
             Body::SearchHandles(request) => handles::search_handles_request(&request),
+            Body::OpenNetwork(request) => open_network(request),
         }
     }
 
     /// As [`decode`](Self::decode), with a request that fits the stream cap but
     /// is not valid kept as [`DirectoryRequest::Unreadable`]. Only a message
-    /// over a cap is an error: the rest of its stream was not read.
+    /// over a cap is an error: the rest of its stream was not read. An
+    /// `OpenNetwork` that is refused for any reason, its cap included, is
+    /// [`DirectoryRequest::UnreadableOpenNetwork`]: a client that named a
+    /// network must not go on in the public one.
     ///
     /// # Errors
     /// [`DirectoryWireError::TooLarge`].
     pub fn decode_or_unreadable(bytes: &[u8]) -> Result<Self, DirectoryWireError> {
         match Self::decode(bytes) {
+            Err(error) if bytes.first() == Some(&caps::TAG_OPEN_NETWORK) => {
+                Ok(Self::UnreadableOpenNetwork(error))
+            }
             Err(error @ DirectoryWireError::TooLarge { .. }) => Err(error),
             Err(error) => Ok(Self::Unreadable(error)),
             Ok(request) => Ok(request),
@@ -145,7 +158,7 @@ impl DirectoryRequest {
     ///
     /// # Errors
     /// [`DirectoryWireError`] for a value that breaks a rule or a cap, and for
-    /// [`DirectoryRequest::Unreadable`].
+    /// the two forms that are only decoded.
     pub fn encode(&self) -> Result<Vec<u8>, DirectoryWireError> {
         let body = match self {
             Self::PublishRecord { kind, record } => {
@@ -172,29 +185,32 @@ impl DirectoryRequest {
             }),
             Self::PublishHandle {
                 index_kind,
-                network_id,
                 index_key,
                 record,
             } => Body::PublishHandle(handles::publish_handle_message(
                 *index_kind,
-                network_id,
                 index_key,
                 record,
             )?),
-            Self::LookupHandle {
-                network_id,
-                index_key,
-            } => Body::LookupHandle(handles::lookup_handle_message(network_id, index_key)),
+            Self::LookupHandle { index_key } => {
+                Body::LookupHandle(handles::lookup_handle_message(index_key))
+            }
             Self::SearchHandles {
-                network_id,
                 name_key,
                 after_account_id,
             } => Body::SearchHandles(handles::search_handles_message(
-                network_id,
                 name_key,
                 after_account_id.as_ref(),
             )),
-            Self::Unreadable(_) => return Err(DirectoryWireError::NotSendable),
+            Self::OpenNetwork { network_id } => {
+                check_not_public(network_id)?;
+                Body::OpenNetwork(wire::OpenNetworkRequest {
+                    network_id: network_id.as_bytes().to_vec(),
+                })
+            }
+            Self::Unreadable(_) | Self::UnreadableOpenNetwork(_) => {
+                return Err(DirectoryWireError::NotSendable);
+            }
         };
         let bytes = wire::DirectoryRequest { body: Some(body) }.encode_to_vec();
         caps::check(&bytes, caps::request_cap)?;
@@ -319,4 +335,20 @@ fn fetch_bundle(
         account_id: account_id(&request.account_id)?,
         device_id: device_id(request.device_id)?,
     })
+}
+
+/// The public network has one spelling: a connection that opens none. An
+/// `OpenNetwork` that names it is refused, sent or received.
+fn check_not_public(network_id: &NetworkId) -> Result<(), DirectoryWireError> {
+    if network_id.is_public() {
+        return Err(DirectoryWireError::InvalidField(WireField::NetworkId));
+    }
+    Ok(())
+}
+
+fn open_network(request: wire::OpenNetworkRequest) -> Result<DirectoryRequest, DirectoryWireError> {
+    let network_id = NetworkId::new(request.network_id)
+        .map_err(|_| DirectoryWireError::InvalidField(WireField::NetworkId))?;
+    check_not_public(&network_id)?;
+    Ok(DirectoryRequest::OpenNetwork { network_id })
 }

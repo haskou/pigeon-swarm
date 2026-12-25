@@ -155,7 +155,7 @@ fn parser_refusals() -> Vec<Case> {
 
 /// Every flag that reads an environment variable: the variable and a value
 /// that the parser or the start-up validation refuses.
-const ENVIRONMENT_REFUSALS: [(&str, &str); 83] = [
+const ENVIRONMENT_REFUSALS: [(&str, &str); 87] = [
     ("PIGEON_LISTEN", "not-an-address"),
     ("PIGEON_MAX_CLOCK_SKEW_SECS", "59"),
     ("PIGEON_MAX_HANDLE_ACCOUNTS_PER_FULL_HANDLE_KEY", "0"),
@@ -166,6 +166,10 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 83] = [
     ("PIGEON_PEERS", "/ip4/10.0.0.1/tcp/1"),
     ("PIGEON_MAX_TOTAL_BYTES", "0"),
     ("PIGEON_MAX_BLOBS_PER_MAILBOX", "0"),
+    ("PIGEON_PRIVATE_NETWORKS", "0A"),
+    ("PIGEON_PRIVATE_LISTEN", "0a=/ip4/127.0.0.1/tcp/1"),
+    ("PIGEON_PRIVATE_PEERS", "0a=/ip4/127.0.0.1/tcp/1"),
+    ("PIGEON_PRIVATE_MAX_INCOMING_CONNECTIONS", "-1"),
     ("PIGEON_REDIAL_SECS", "0"),
     ("PIGEON_REQUEST_TIMEOUT_SECS", "0"),
     ("PIGEON_IDLE_TIMEOUT_SECS", "0"),
@@ -190,7 +194,7 @@ const ENVIRONMENT_REFUSALS: [(&str, &str); 83] = [
     ("PIGEON_MAX_MAILBOXES", "5"),
     ("PIGEON_ALLOW_NEW_IDENTITIES", "true"),
     ("PIGEON_MAX_IDENTITIES", "5"),
-    ("PIGEON_SERVED_NETWORKS", "zz"),
+    ("PIGEON_PRIVATE_MAX_MAILBOXES", "zz"),
     ("PIGEON_PREKEY_REQUESTER_PER_HOUR", "0"),
     ("PIGEON_PREKEY_REQUESTER_BURST", "0"),
     ("PIGEON_PREKEY_TARGET_PER_HOUR", "0"),
@@ -272,8 +276,8 @@ fn environment_cases() -> Vec<Case> {
         vec!["health"],
     ));
     cases.push((
-        vec![("PIGEON_SERVED_NETWORKS", "70,zz")],
-        vec!["--allow-new-identities", "health"],
+        vec![("PIGEON_PRIVATE_MAX_MAILBOXES", "70=1,zz")],
+        vec!["--private-network", "70", "health"],
     ));
     cases.push((
         vec![("PIGEON_MAX_TOTAL_BYTES", "0")],

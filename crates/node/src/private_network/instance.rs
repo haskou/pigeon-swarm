@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The `libp2p` instance of one private network, and the tasks that run them.
+//!
+//! Each network has its own swarm, `PeerId`, key, port and connection counts;
+//! nothing is shared with the public instance or with another network (ADR 0003
+//! section 3.1). An instance dials only the peers its owner lists: it joins no
+//! DHT, keeps no peer cache and forwards nothing.
+
+use std::{
+    collections::{HashMap, HashSet},
+    future::pending,
+    time::Duration,
+};
+
+use libp2p::{
+    Multiaddr, PeerId, Swarm, SwarmBuilder,
+    futures::StreamExt as _,
+    swarm::{DialError, SwarmEvent, dial_opts::DialOpts},
+    tls,
+};
+use pigeon_net::transport::{TransportWindows, transport_stream_limit};
+use pigeon_platform::key_files::NodeInstanceName;
+use pigeon_proto::identity_records::NetworkId;
+use tokio::task::{Id, JoinError, JoinSet};
+
+use super::{OpenedNetwork, PrivateBehaviour, PrivateBehaviourEvent, transport::private_transport};
+use crate::{
+    config::{Config, PeerAddr},
+    node::{NodeError, reserve_listen_port},
+    port_registry::{PortLease, PortRegistry},
+};
+
+/// Why an instance ended. An instance never ends while its node runs, so the
+/// node stops.
+#[derive(Debug, thiserror::Error)]
+pub enum InstanceEnded {
+    /// The listener closed: no member could reach the instance any more.
+    #[error("the listener of the private network {} closed", .network.as_str())]
+    ListenerClosed {
+        /// The name of the instance.
+        network: NodeInstanceName,
+        /// Why the transport closed it, when it gave a reason.
+        #[source]
+        reason: Option<std::io::Error>,
+    },
+    /// The task of an instance panicked.
+    #[error(
+        "the task of the private network {} failed",
+        .network.as_ref().map_or("?", NodeInstanceName::as_str)
+    )]
+    Task {
+        /// The name of the instance.
+        network: Option<NodeInstanceName>,
+        /// The panic of the task.
+        #[source]
+        reason: JoinError,
+    },
+}
+
+/// The instance of one private network, listening and not yet running.
+pub struct PrivateInstance {
+    id: NetworkId,
+    name: NodeInstanceName,
+    swarm: Swarm<PrivateBehaviour>,
+    peers: Vec<PeerAddr>,
+    redial_interval: Duration,
+    connected: HashSet<PeerId>,
+    /// The port of the listener, held in the registry while the instance lives.
+    _port: Option<PortLease>,
+}
+
+impl PrivateInstance {
+    /// Builds the swarm of `opened` and starts listening on the address of the
+    /// network, with its port held in `registry`. The `pnet` key is used up here.
+    ///
+    /// # Errors
+    /// [`NodeError`] when the swarm cannot be built or the address cannot be
+    /// used, among them a port that `registry` refuses.
+    pub fn new(
+        config: &Config,
+        opened: OpenedNetwork,
+        registry: &PortRegistry,
+    ) -> Result<Self, NodeError> {
+        let OpenedNetwork {
+            network,
+            keypair,
+            key,
+        } = opened;
+        let gate = config
+            .private_gate_config(&network)
+            .map_err(NodeError::build)?;
+        let port_range = config.port_range().map_err(NodeError::build)?;
+        let handshake_timeout = gate.limits.handshake_timeout;
+        let streams = config.streams_per_connection_cap();
+        let windows = TransportWindows::node(streams);
+        let mut swarm = SwarmBuilder::with_existing_identity(keypair.for_swarm())
+            .with_tokio()
+            .with_other_transport(|keypair| {
+                Ok(private_transport(key, tls::Config::new(keypair)?, windows))
+            })
+            .map_err(NodeError::build)?
+            .with_behaviour(|keypair| PrivateBehaviour::new(keypair.public(), gate))
+            .map_err(NodeError::build)?
+            .with_swarm_config(|swarm| {
+                swarm
+                    .with_idle_connection_timeout(config.idle_connection_timeout())
+                    .with_max_negotiating_inbound_streams(transport_stream_limit(streams))
+            })
+            // It covers the whole setup, the 24 bytes that `pnet` waits for included.
+            .with_connection_timeout(handshake_timeout)
+            .build();
+        let (addr, port) = reserve_listen_port(registry, port_range, network.listen())?;
+        swarm
+            .listen_on(addr.clone())
+            .map_err(|reason| NodeError::Listen { addr, reason })?;
+        Ok(Self {
+            id: network.id().clone(),
+            name: network.instance_name().clone(),
+            swarm,
+            peers: network.peers().to_vec(),
+            redial_interval: config.redial_interval(),
+            connected: HashSet::new(),
+            _port: port,
+        })
+    }
+
+    /// The instances of `opened`, in their order, with their ports held in the
+    /// registry of the process, which the public instance shares.
+    ///
+    /// # Errors
+    /// The [`NodeError`] of the first one that cannot start.
+    pub fn build_all(config: &Config, opened: Vec<OpenedNetwork>) -> Result<Vec<Self>, NodeError> {
+        let registry = PortRegistry::process();
+        opened
+            .into_iter()
+            .map(|network| Self::new(config, network, &registry))
+            .collect()
+    }
+
+    /// The identity of this instance, which no other network has.
+    #[must_use]
+    pub fn local_peer_id(&self) -> PeerId {
+        *self.swarm.local_peer_id()
+    }
+
+    /// Serves until the listener closes and says why it ended.
+    async fn run(mut self) -> InstanceEnded {
+        let mut redial = tokio::time::interval(self.redial_interval);
+        redial.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = redial.tick() => self.dial_missing_peers(),
+                event = self.swarm.select_next_some() => {
+                    if let Some(ended) = self.on_event(event) {
+                        return ended;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Dials every listed peer that holds no connection. A peer has at most one
+    /// dial in progress, so the dials never exceed the slots set aside for them.
+    fn dial_missing_peers(&mut self) {
+        for peer in &self.peers {
+            if self.connected.contains(&peer.peer_id) {
+                continue;
+            }
+            let dial = DialOpts::peer_id(peer.peer_id)
+                .addresses(vec![peer.addr.clone()])
+                .build();
+            if let Err(err) = self.swarm.dial(dial) {
+                // Includes a dial already in progress; the next tick retries.
+                tracing::debug!(peer_id = %peer.peer_id, %err, "private dial not started");
+            }
+        }
+    }
+
+    /// Takes one event of the swarm; `Some` when the instance cannot go on.
+    fn on_event(&mut self, event: SwarmEvent<PrivateBehaviourEvent>) -> Option<InstanceEnded> {
+        match event {
+            SwarmEvent::NewListenAddr { address, .. } => self.report_address(address),
+            SwarmEvent::ListenerClosed { reason, .. } => {
+                return Some(InstanceEnded::ListenerClosed {
+                    network: self.name.clone(),
+                    reason: reason.err(),
+                });
+            }
+            SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                if self.connected.insert(peer_id) {
+                    self.report_peer(peer_id, "private peer connected");
+                }
+            }
+            SwarmEvent::ConnectionClosed {
+                peer_id,
+                num_established: 0,
+                ..
+            } => {
+                self.connected.remove(&peer_id);
+                self.report_peer(peer_id, "private peer disconnected");
+            }
+            SwarmEvent::OutgoingConnectionError {
+                peer_id: Some(peer_id),
+                error,
+                ..
+            } => self.report_failed_dial(peer_id, &error),
+            // Any host can make an incoming handshake fail: it writes no line.
+            _ => {}
+        }
+        None
+    }
+
+    fn report_address(&self, address: Multiaddr) {
+        let addr = self.with_local_peer_id(address);
+        tracing::info!(network = self.name.as_str(), %addr, "private network listening");
+    }
+
+    fn report_peer(&self, peer_id: PeerId, change: &'static str) {
+        tracing::info!(network = self.name.as_str(), %peer_id, "{change}");
+    }
+
+    /// The redial interval bounds these lines. A peer with another network key
+    /// looks like a peer that does not answer: `pnet` has no refusal.
+    fn report_failed_dial(&self, peer_id: PeerId, error: &DialError) {
+        tracing::debug!(network = self.name.as_str(), %peer_id, %error, "private dial failed");
+    }
+
+    /// `address` in the form a peer dials: ending in `/p2p/<own peer id>`.
+    fn with_local_peer_id(&self, address: Multiaddr) -> Multiaddr {
+        address
+            .clone()
+            .with_p2p(self.local_peer_id())
+            .unwrap_or(address)
+    }
+}
+
+/// The running instances, one task each. Dropping it stops them all.
+pub struct RunningNetworks {
+    networks: Vec<NetworkId>,
+    tasks: JoinSet<InstanceEnded>,
+    /// The name of the instance that each task runs, for a task that fails.
+    names: HashMap<Id, NodeInstanceName>,
+}
+
+impl RunningNetworks {
+    /// Runs every instance on its own task.
+    #[must_use]
+    pub fn start(instances: Vec<PrivateInstance>) -> Self {
+        let networks = instances
+            .iter()
+            .map(|instance| instance.id.clone())
+            .collect();
+        let mut tasks = JoinSet::new();
+        let mut names = HashMap::new();
+        for instance in instances {
+            let name = instance.name.clone();
+            names.insert(tasks.spawn(instance.run()).id(), name);
+        }
+        Self {
+            networks,
+            tasks,
+            names,
+        }
+    }
+
+    /// The networks that run: those of the configuration whose key file exists.
+    #[must_use]
+    pub fn networks(&self) -> &[NetworkId] {
+        &self.networks
+    }
+
+    /// Waits until an instance ends, which is a fault. Never completes on a node
+    /// with no private network.
+    pub async fn ended(&mut self) -> InstanceEnded {
+        match self.tasks.join_next().await {
+            Some(Ok(ended)) => ended,
+            Some(Err(reason)) => InstanceEnded::Task {
+                network: self.names.remove(&reason.id()),
+                reason,
+            },
+            None => pending().await,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

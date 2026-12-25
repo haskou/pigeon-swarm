@@ -529,14 +529,14 @@ run m2_read_run F00 pw sharevol run-f pub2
 expect "HP9 a read run with no object is a usage problem, exit 2" 2 "$RC"
 
 : >"$DOCKER_LOG"
-run m2_start_nodes F00 net1,net2 "pub1 pub2" -e EXTRA=1
+run m2_start_nodes F00 "pub1 pub2" -e EXTRA=1
 expect "HP10 the restart of two nodes ends well" 0 "$RC"
 CASES=$((CASES + 1)); [ "$(cat "$DOCKER_LOG")" = "docker rm -f -v c-pub1
-node c-pub1 v-pub1 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS=net1,net2 -e EXTRA=1
+node c-pub1 v-pub1 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e EXTRA=1
 docker rm -f -v c-pub2
-node c-pub2 v-pub2 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS=net1,net2 -e EXTRA=1" ] \
+node c-pub2 v-pub2 -e PIGEON_PEERS=stand-in-dht -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e EXTRA=1" ] \
   || wrong "HP10 the restart did '$(tr '\n' '|' <"$DOCKER_LOG")'"
-run m2_start_nodes F00 net1
+run m2_start_nodes F00
 expect "HP10 a restart with no node names is a usage problem, exit 2" 2 "$RC"
 
 group m2_helpers unplanted

@@ -21,7 +21,7 @@ const SHARE: usize = 184 * 7_646;
 const FILLED_KEY: [u8; 32] = [1; 32];
 
 fn node() -> Node {
-    Node::with(open_admission(10, &["net"]), share_floor_config())
+    Node::with(open_admission(10, "net"), share_floor_config())
 }
 
 /// Takes all of the share but a few bytes, on a key of another account.
@@ -151,12 +151,13 @@ fn the_records_of_both_index_kinds_count_against_the_share() {
 }
 
 #[test]
-fn a_full_share_in_one_network_leaves_another_network_open() {
+fn the_records_of_another_network_leave_the_share_of_the_set_alone() {
     let other = NetworkId::new(b"other".to_vec()).unwrap();
-    let node = Node::with(open_admission(10, &["net", "other"]), share_floor_config());
+    let node = Node::with(open_admission(10, "net"), share_floor_config());
     use_up_the_share(&node);
     let here = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
     assert_eq!(node.publish(NAME, &here), HandlePublishOutcome::ShareFull);
+    let node = node.restarted(open_admission(10, "other"), share_floor_config());
     let there = entry_in(&other, &alice(), HandleKind::Entry, "alice", 1, NOW);
     assert_eq!(
         node.publish_in(&other, NAME, &there),

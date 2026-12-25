@@ -17,6 +17,7 @@ use crate::identity_records::{MAX_RECORD_BYTES, NetworkId};
 mod bundle_cap;
 mod handles;
 mod one_body;
+mod open_network;
 mod prekey_count_ingress;
 mod response_one_body;
 
@@ -81,18 +82,18 @@ fn every_request() -> Vec<DirectoryRequest> {
         },
         DirectoryRequest::PublishHandle {
             index_kind: HandleIndexKind::FullHandle,
-            network_id: NetworkId::new(vec![1, 2, 3]).unwrap(),
             index_key: [0x66; 32],
             record: vec![1, 2, 3],
         },
         DirectoryRequest::LookupHandle {
-            network_id: NetworkId::new(vec![1, 2, 3]).unwrap(),
             index_key: [0x66; 32],
         },
         DirectoryRequest::SearchHandles {
-            network_id: NetworkId::new(vec![1, 2, 3]).unwrap(),
             name_key: [0x77; 32],
             after_account_id: None,
+        },
+        DirectoryRequest::OpenNetwork {
+            network_id: NetworkId::new(vec![1, 2, 3]).unwrap(),
         },
     ]
 }
@@ -121,6 +122,8 @@ fn every_response() -> Vec<DirectoryResponse> {
             next_after: Some(ACCOUNT),
             key_capacity: 8,
         },
+        DirectoryResponse::PublishHandle(HandlePublishOutcome::Stored { version: 3 }),
+        DirectoryResponse::OpenNetwork,
         DirectoryResponse::error(ErrorCode::NotFound),
         DirectoryResponse::stale(12),
     ]
@@ -262,7 +265,7 @@ fn an_empty_message_and_an_unknown_first_byte_have_no_body() {
         Err(DirectoryWireError::UnknownBody)
     );
     assert_eq!(
-        DirectoryRequest::decode(&[0x4a, 0x00]),
+        DirectoryRequest::decode(&[0x62, 0x00]),
         Err(DirectoryWireError::UnknownBody)
     );
     assert_eq!(

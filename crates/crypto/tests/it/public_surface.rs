@@ -1490,13 +1490,15 @@ fn every_factor_function_has_the_documented_signature() {
 /// The functions of `node_keys` that draw, build, seal or open a node key:
 /// each takes the node charter as its first argument (ADR 0031 sections 5.1
 /// and 5.2, ADR 0013 rows 11, 39, 40 and 44).
-const NODE_KEY_CHARTER_FUNCTIONS: [&str; 7] = [
+const NODE_KEY_CHARTER_FUNCTIONS: [&str; 9] = [
     "fn node_keys::draw_operator_key(",
     "fn node_keys::OperatorKey::from_file_block(",
     "fn node_keys::seal_new_node_secret(",
     "fn node_keys::seal_new_identity_seed(",
     "fn node_keys::open_node_secret(",
     "fn node_keys::open_identity_seed(",
+    "fn node_keys::open_network_key(",
+    "test-support fn node_keys::seal_network_key_for_tests(",
     "fn node_keys::NodeHedgeKey::derive(",
 ];
 

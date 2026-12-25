@@ -1,149 +1,199 @@
 error[E0277]: the trait bound `OperatorKey: From<[u8; 32]>` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:13:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:15:18
    |
-13 |     from_array::<OperatorKey>();
+15 |     from_array::<OperatorKey>();
    |                  ^^^^^^^^^^^ the trait `From<[u8; 32]>` is not implemented for `OperatorKey`
    |
 note: required by a bound in `from_array`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:7:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:9:18
    |
- 7 | fn from_array<T: From<[u8; 32]>>() {}
+ 9 | fn from_array<T: From<[u8; 32]>>() {}
    |                  ^^^^^^^^^^^^^^ required by this bound in `from_array`
 
 error[E0277]: the trait bound `OperatorKey: From<LockedBytes<32>>` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:14:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:16:18
    |
-14 |     from_block::<OperatorKey>();
+16 |     from_block::<OperatorKey>();
    |                  ^^^^^^^^^^^ the trait `From<LockedBytes<32>>` is not implemented for `OperatorKey`
    |
 note: required by a bound in `from_block`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:8:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:10:18
    |
- 8 | fn from_block<T: From<LockedBytes<32>>>() {}
+10 | fn from_block<T: From<LockedBytes<32>>>() {}
    |                  ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `from_block`
 
 error[E0277]: the trait bound `for<'a> OperatorKey: TryFrom<&'a [u8]>` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:15:22
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:17:22
    |
-15 |     try_from_slice::<OperatorKey>();
+17 |     try_from_slice::<OperatorKey>();
    |                      ^^^^^^^^^^^ the trait `for<'a> From<&'a [u8]>` is not implemented for `OperatorKey`
    |
    = note: required for `&'a [u8]` to implement `for<'a> Into<OperatorKey>`
    = note: required for `OperatorKey` to implement `for<'a> TryFrom<&'a [u8]>`
 note: required by a bound in `try_from_slice`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:9:22
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:11:22
    |
- 9 | fn try_from_slice<T: for<'a> TryFrom<&'a [u8]>>() {}
+11 | fn try_from_slice<T: for<'a> TryFrom<&'a [u8]>>() {}
    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `try_from_slice`
 
 error[E0277]: the trait bound `OperatorKey: Default` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:16:15
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:18:15
    |
-16 |     default::<OperatorKey>();
+18 |     default::<OperatorKey>();
    |               ^^^^^^^^^^^ the trait `Default` is not implemented for `OperatorKey`
    |
 note: required by a bound in `default`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:10:15
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:12:15
    |
-10 | fn default<T: Default>() {}
+12 | fn default<T: Default>() {}
    |               ^^^^^^^ required by this bound in `default`
 
 error[E0277]: the trait bound `pigeon_crypto::node_keys::NodeSecret: From<[u8; 32]>` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:17:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:19:18
    |
-17 |     from_array::<NodeSecret>();
+19 |     from_array::<NodeSecret>();
    |                  ^^^^^^^^^^ the trait `From<[u8; 32]>` is not implemented for `pigeon_crypto::node_keys::NodeSecret`
    |
 note: required by a bound in `from_array`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:7:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:9:18
    |
- 7 | fn from_array<T: From<[u8; 32]>>() {}
+ 9 | fn from_array<T: From<[u8; 32]>>() {}
    |                  ^^^^^^^^^^^^^^ required by this bound in `from_array`
 
 error[E0277]: the trait bound `for<'a> pigeon_crypto::node_keys::NodeSecret: TryFrom<&'a [u8]>` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:18:22
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:20:22
    |
-18 |     try_from_slice::<NodeSecret>();
+20 |     try_from_slice::<NodeSecret>();
    |                      ^^^^^^^^^^ the trait `for<'a> From<&'a [u8]>` is not implemented for `pigeon_crypto::node_keys::NodeSecret`
    |
    = note: required for `&'a [u8]` to implement `for<'a> Into<pigeon_crypto::node_keys::NodeSecret>`
    = note: required for `pigeon_crypto::node_keys::NodeSecret` to implement `for<'a> TryFrom<&'a [u8]>`
 note: required by a bound in `try_from_slice`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:9:22
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:11:22
    |
- 9 | fn try_from_slice<T: for<'a> TryFrom<&'a [u8]>>() {}
+11 | fn try_from_slice<T: for<'a> TryFrom<&'a [u8]>>() {}
    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `try_from_slice`
 
 error[E0277]: the trait bound `pigeon_crypto::node_keys::NodeSecret: Default` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:19:15
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:21:15
    |
-19 |     default::<NodeSecret>();
+21 |     default::<NodeSecret>();
    |               ^^^^^^^^^^ the trait `Default` is not implemented for `pigeon_crypto::node_keys::NodeSecret`
    |
 note: required by a bound in `default`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:10:15
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:12:15
    |
-10 | fn default<T: Default>() {}
+12 | fn default<T: Default>() {}
    |               ^^^^^^^ required by this bound in `default`
 
 error[E0277]: the trait bound `NodeIdentitySeed: From<[u8; 32]>` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:20:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:22:18
    |
-20 |     from_array::<NodeIdentitySeed>();
+22 |     from_array::<NodeIdentitySeed>();
    |                  ^^^^^^^^^^^^^^^^ the trait `From<[u8; 32]>` is not implemented for `NodeIdentitySeed`
    |
 note: required by a bound in `from_array`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:7:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:9:18
    |
- 7 | fn from_array<T: From<[u8; 32]>>() {}
+ 9 | fn from_array<T: From<[u8; 32]>>() {}
    |                  ^^^^^^^^^^^^^^ required by this bound in `from_array`
 
 error[E0277]: the trait bound `for<'a> NodeIdentitySeed: TryFrom<&'a [u8]>` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:21:22
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:23:22
    |
-21 |     try_from_slice::<NodeIdentitySeed>();
+23 |     try_from_slice::<NodeIdentitySeed>();
    |                      ^^^^^^^^^^^^^^^^ the trait `for<'a> From<&'a [u8]>` is not implemented for `NodeIdentitySeed`
    |
    = note: required for `&'a [u8]` to implement `for<'a> Into<NodeIdentitySeed>`
    = note: required for `NodeIdentitySeed` to implement `for<'a> TryFrom<&'a [u8]>`
 note: required by a bound in `try_from_slice`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:9:22
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:11:22
    |
- 9 | fn try_from_slice<T: for<'a> TryFrom<&'a [u8]>>() {}
+11 | fn try_from_slice<T: for<'a> TryFrom<&'a [u8]>>() {}
    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `try_from_slice`
 
 error[E0277]: the trait bound `NodeIdentitySeed: Default` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:22:15
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:24:15
    |
-22 |     default::<NodeIdentitySeed>();
+24 |     default::<NodeIdentitySeed>();
    |               ^^^^^^^^^^^^^^^^ the trait `Default` is not implemented for `NodeIdentitySeed`
    |
 note: required by a bound in `default`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:10:15
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:12:15
    |
-10 | fn default<T: Default>() {}
+12 | fn default<T: Default>() {}
    |               ^^^^^^^ required by this bound in `default`
 
 error[E0277]: the trait bound `NodeHedgeKey: From<[u8; 32]>` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:23:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:25:18
    |
-23 |     from_array::<NodeHedgeKey>();
+25 |     from_array::<NodeHedgeKey>();
    |                  ^^^^^^^^^^^^ the trait `From<[u8; 32]>` is not implemented for `NodeHedgeKey`
    |
 note: required by a bound in `from_array`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:7:18
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:9:18
    |
- 7 | fn from_array<T: From<[u8; 32]>>() {}
+ 9 | fn from_array<T: From<[u8; 32]>>() {}
    |                  ^^^^^^^^^^^^^^ required by this bound in `from_array`
 
 error[E0277]: the trait bound `NodeHedgeKey: Default` is not satisfied
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:24:15
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:26:15
    |
-24 |     default::<NodeHedgeKey>();
+26 |     default::<NodeHedgeKey>();
    |               ^^^^^^^^^^^^ the trait `Default` is not implemented for `NodeHedgeKey`
    |
 note: required by a bound in `default`
-  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:10:15
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:12:15
    |
-10 | fn default<T: Default>() {}
+12 | fn default<T: Default>() {}
+   |               ^^^^^^^ required by this bound in `default`
+
+error[E0277]: the trait bound `NetworkKey: From<[u8; 32]>` is not satisfied
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:27:18
+   |
+27 |     from_array::<NetworkKey>();
+   |                  ^^^^^^^^^^ the trait `From<[u8; 32]>` is not implemented for `NetworkKey`
+   |
+note: required by a bound in `from_array`
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:9:18
+   |
+ 9 | fn from_array<T: From<[u8; 32]>>() {}
+   |                  ^^^^^^^^^^^^^^ required by this bound in `from_array`
+
+error[E0277]: the trait bound `NetworkKey: From<LockedBytes<32>>` is not satisfied
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:28:18
+   |
+28 |     from_block::<NetworkKey>();
+   |                  ^^^^^^^^^^ the trait `From<LockedBytes<32>>` is not implemented for `NetworkKey`
+   |
+note: required by a bound in `from_block`
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:10:18
+   |
+10 | fn from_block<T: From<LockedBytes<32>>>() {}
+   |                  ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `from_block`
+
+error[E0277]: the trait bound `for<'a> NetworkKey: TryFrom<&'a [u8]>` is not satisfied
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:29:22
+   |
+29 |     try_from_slice::<NetworkKey>();
+   |                      ^^^^^^^^^^ the trait `for<'a> From<&'a [u8]>` is not implemented for `NetworkKey`
+   |
+   = note: required for `&'a [u8]` to implement `for<'a> Into<NetworkKey>`
+   = note: required for `NetworkKey` to implement `for<'a> TryFrom<&'a [u8]>`
+note: required by a bound in `try_from_slice`
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:11:22
+   |
+11 | fn try_from_slice<T: for<'a> TryFrom<&'a [u8]>>() {}
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `try_from_slice`
+
+error[E0277]: the trait bound `NetworkKey: Default` is not satisfied
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:30:15
+   |
+30 |     default::<NetworkKey>();
+   |               ^^^^^^^^^^ the trait `Default` is not implemented for `NetworkKey`
+   |
+note: required by a bound in `default`
+  --> tests/ui/boundary/node_key_types_have_no_conversion_from_bytes.rs:12:15
+   |
+12 | fn default<T: Default>() {}
    |               ^^^^^^^ required by this bound in `default`

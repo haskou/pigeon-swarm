@@ -636,7 +636,7 @@ fn admitted_counter(directory: &Directory) -> i64 {
 
 #[test]
 fn replace_cannot_free_the_admitted_place_of_a_full_node() {
-    let directory = Directory::with_admission(open_admission(1, &["net"]));
+    let directory = Directory::with_admission(open_admission(1, "net"));
     let alice = directory.alice.account_id_bytes();
     assert!(matches!(
         directory
@@ -690,7 +690,7 @@ fn replace_cannot_free_the_admitted_place_of_a_full_node() {
 
 #[test]
 fn the_identity_doc_delete_trigger_chain_runs_only_through_the_removal_helper() {
-    let directory = Directory::with_admission(open_admission(1, &["net"]));
+    let directory = Directory::with_admission(open_admission(1, "net"));
     let alice = directory.alice.account_id_bytes();
     let bob = directory.bob.account_id_bytes();
     assert!(matches!(

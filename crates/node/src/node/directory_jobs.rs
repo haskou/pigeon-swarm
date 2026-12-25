@@ -29,6 +29,7 @@ use super::{
 use crate::{
     config::DirectoryBudgets,
     directory::{Admitted, DirectoryService, Requester, ShareHold},
+    networks::{Answered, Floor, Route},
 };
 
 /// The two classes of directory request that have a job bound of their own.
@@ -51,6 +52,8 @@ impl JobClass {
             | DirectoryRequest::PublishBundle(_)
             | DirectoryRequest::PublishPrekeys(_)
             | DirectoryRequest::PublishHandle { .. }
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Self::Publish,
             DirectoryRequest::FetchRecord { .. }
             | DirectoryRequest::FetchBundle { .. }
@@ -123,18 +126,19 @@ pub(super) struct Finished<C = ResponseChannel<DirectoryAnswer>> {
     pub(super) response: Option<DirectoryResponse>,
     /// Held until the loop has taken the answer, so a slot is not free while its
     /// request still waits to be sent.
-    pub(super) slot: JobSlot,
+    /// `None` for a refusal that waited for its floor: it gave the slot back first.
+    pub(super) slot: Option<JobSlot>,
     /// The reserve of the response budget. It goes with the answer to the codec,
     /// which drops it when the write ends, and not before: it is not dropped
-    /// when the job ends.
-    hold: ResponseHold,
+    /// when the job ends. `None` as for the slot.
+    hold: Option<ResponseHold>,
 }
 
 impl<C> Finished<C> {
     /// The channel, the answer for the codec (which keeps the reserve until the
     /// write ends, `None` for a request that gets no answer) and the slot, which
     /// the loop returns once the swarm has the answer.
-    pub(super) fn into_answer(self) -> (C, Option<DirectoryAnswer>, JobSlot) {
+    pub(super) fn into_answer(self) -> (C, Option<DirectoryAnswer>, Option<JobSlot>) {
         let Self {
             channel,
             response,
@@ -196,9 +200,34 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         reserve: Option<Reserve>,
         channel: C,
     ) {
-        let Some(service) = self.service.clone() else {
-            return;
-        };
+        if let Some(service) = self.service.clone() {
+            self.answer_with(service, None, requester, request, reserve, channel);
+        }
+    }
+
+    /// [`Self::start`] for a connection that named a network: `route` holds the
+    /// service of the set that answers and the floor of its answers.
+    pub(super) fn start_routed(
+        &mut self,
+        route: Route<DirectoryService>,
+        requester: Requester,
+        request: DirectoryRequest,
+        reserve: Option<Reserve>,
+        channel: C,
+    ) {
+        let Route { service, floor } = route;
+        self.answer_with(service, Some(floor), requester, request, reserve, channel);
+    }
+
+    fn answer_with(
+        &mut self,
+        service: DirectoryService,
+        floor: Option<Floor>,
+        requester: Requester,
+        request: DirectoryRequest,
+        reserve: Option<Reserve>,
+        channel: C,
+    ) {
         let class = JobClass::of(&request);
         // Read before `admit` takes the request: the answer is as big as the
         // kind of request, whoever admits it.
@@ -221,7 +250,8 @@ impl<C: Send + 'static> DirectoryJobs<C> {
             self.drops.over_budget();
             return;
         };
-        self.spawn(slot, hold, channel, move || {
+        let floor = floor.map(|floor| (floor, tokio::time::Instant::from_std(requester.at)));
+        self.spawn_answer((slot, hold), floor, channel, move || {
             // The read reserve goes with the request, when the job is done with it.
             let _reserve = reserve;
             service.handle(&requester, request)
@@ -242,7 +272,41 @@ impl<C: Send + 'static> DirectoryJobs<C> {
 
     /// Runs `job` on the blocking pool and queues its answer, with `slot`, the
     /// reserve of the answer and `channel`, for the loop. The slot goes with the
-    /// answer, not before it.
+    /// answer, not before it. An answer that waits for the `floor` of a request that
+    /// arrived at that moment gives both back first (ADR 0038 section 2.3).
+    fn spawn_answer(
+        &self,
+        held: (JobSlot, ResponseHold),
+        floor: Option<(Floor, tokio::time::Instant)>,
+        channel: C,
+        job: impl FnOnce() -> Option<DirectoryResponse> + Send + 'static,
+    ) {
+        let finished = self.finished_sender.clone();
+        tokio::spawn(async move {
+            let response = run_blocking(job).await;
+            // A directory answer on such a connection waits whatever it says.
+            let leaves_at =
+                floor.and_then(|(floor, arrival)| floor.leaves_at(arrival, Answered::Refusal));
+            let kept = match leaves_at {
+                None => (Some(held.0), Some(held.1)),
+                Some(moment) => {
+                    drop(held);
+                    tokio::time::sleep_until(moment).await;
+                    (None, None)
+                }
+            };
+            // The loop owns the receiver; it is gone only when the node stops.
+            let _ = finished.send(Finished {
+                channel,
+                response: response.map(sendable),
+                slot: kept.0,
+                hold: kept.1,
+            });
+        });
+    }
+
+    /// Runs `job` as the answer of a request that waits for no floor.
+    #[cfg(test)]
     fn spawn(
         &self,
         slot: JobSlot,
@@ -250,17 +314,7 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         channel: C,
         job: impl FnOnce() -> Option<DirectoryResponse> + Send + 'static,
     ) {
-        let finished = self.finished_sender.clone();
-        tokio::spawn(async move {
-            let response = run_blocking(job).await;
-            // The loop owns the receiver; it is gone only when the node stops.
-            let _ = finished.send(Finished {
-                channel,
-                response: response.map(sendable),
-                slot,
-                hold,
-            });
-        });
+        self.spawn_answer((slot, hold), None, channel, job);
     }
 
     /// The next answer that is ready. Never ends: this struct keeps a sender.

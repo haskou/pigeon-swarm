@@ -16,9 +16,10 @@ use crate::records::bundle::test_support::{
 use crate::records::bundle::{BundleFetchOutcome, BundlePublishOutcome, BundleStore as _};
 use crate::records::device_list::{DeviceListStore as _, PublishOutcome};
 use crate::records::fixtures::{
-    Directory, doc_claiming, doc_with_pq_key_of, new_key, open_admission, set_of as set_of_key,
+    Directory, closed_admission, doc_claiming, doc_with_pq_key_of, new_key, open_admission,
+    set_of as set_of_key,
 };
-use crate::records::identity_doc::{AdmissionRefusal, IdentityAdmission, IdentityDocStore as _};
+use crate::records::identity_doc::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::prekeys::PrekeyPublishOutcome;
 use crate::records::profile::{ProfileStore as _, SqliteProfileStore};
 use crate::records::{RecordPublishOutcome, Refusal};
@@ -175,7 +176,7 @@ fn an_identity_doc_that_claims_another_account_is_refused_wrong_account_by_a_ful
 #[test]
 fn a_first_identity_doc_on_a_closed_node_is_refused_by_a_full_gate_without_a_signature() {
     let gate = gate_of(LIMIT, QUEUE);
-    let node = Directory::with_gate(IdentityAdmission::Closed, gate);
+    let node = Directory::with_gate(closed_admission(SERVED), gate);
     let first = node.alice.doc(1, &[SERVED]);
     let _saturated = Saturated::of(
         &node.gate,
@@ -198,7 +199,7 @@ fn a_first_identity_doc_on_a_closed_node_is_refused_by_a_full_gate_without_a_sig
 #[test]
 fn a_first_identity_doc_over_the_quota_is_refused_by_a_full_gate_without_a_signature() {
     let gate = gate_of(LIMIT, QUEUE);
-    let node = Directory::with_gate(open_admission(1, &[SERVED]), gate);
+    let node = Directory::with_gate(open_admission(1, SERVED), gate);
     assert_eq!(
         node.docs
             .publish_from_client(&node.alice.doc(1, &[SERVED]))
@@ -227,7 +228,7 @@ fn a_first_identity_doc_over_the_quota_is_refused_by_a_full_gate_without_a_signa
 #[test]
 fn a_record_of_an_unknown_account_is_refused_by_a_full_gate_without_a_signature() {
     let gate = gate_of(LIMIT, QUEUE);
-    let node = Directory::with_gate(IdentityAdmission::Closed, gate);
+    let node = Directory::with_gate(closed_admission(SERVED), gate);
     let profile = node.alice.profile(1, "Nobody");
     let list = node.alice.device_list(1, &set_of_key(&new_key()));
     let _saturated = Saturated::of(

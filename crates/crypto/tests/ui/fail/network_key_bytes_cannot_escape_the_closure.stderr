@@ -1,0 +1,13 @@
+error: lifetime may not live long enough
+ --> tests/ui/fail/network_key_bytes_cannot_escape_the_closure.rs:6:53
+  |
+6 |     let _ = network_key.with_pnet_key_bytes(|bytes| bytes);
+  |                                              ------ ^^^^^ returning this value requires that `'1` must outlive `'2`
+  |                                              |    |
+  |                                              |    return type of closure is &'2 [u8; 32]
+  |                                              has type `&'1 [u8; 32]`
+  |
+help: dereference the return value
+  |
+6 |     let _ = network_key.with_pnet_key_bytes(|bytes| *bytes);
+  |                                                     +

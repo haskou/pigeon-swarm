@@ -10,7 +10,7 @@ use pigeon_proto::handle_entry::HandleKind;
 use super::fixtures::{NOW, Node, alice, default_config, entry, network};
 use super::publication::HandlePublication;
 use super::{HandlePublish, HandlePublishOutcome, HandleRefusedStep};
-use crate::records::fixtures::closed_serving;
+use crate::records::fixtures::closed_admission;
 use crate::records::identity_doc::IdentityDocStore as _;
 use crate::records::probe;
 use crate::records::write_path::Publication as _;
@@ -44,7 +44,7 @@ fn a_place_lost_between_the_decision_and_the_lock_stores_nothing_on_a_closed_nod
         node.publish(IndexKind::Name, &first),
         HandlePublishOutcome::Stored { version: 1 }
     );
-    let node = node.restarted(closed_serving(&["net"]), default_config());
+    let node = node.restarted(closed_admission("net"), default_config());
     let docs = node.docs();
     let decided = Arc::new(AtomicBool::new(false));
     let _window = {

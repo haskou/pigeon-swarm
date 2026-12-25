@@ -290,10 +290,7 @@ const SETTINGS_THAT_STOP_THE_NODE: &[(&[&str], &str)] = &[
     (&["--request-timeout-secs", "121"], "--request-timeout-secs"),
     // The directory stores open at start-up: a setting that cannot work stops
     // the node before it listens.
-    (
-        &["--allow-new-identities", "--served-network", "7075626c6963"],
-        "--max-identities",
-    ),
+    (&["--allow-new-identities"], "--max-identities"),
     (&["--max-identities", "5"], "--allow-new-identities"),
     // The intro queues open at start-up, and the sweep interval is checked first.
     (
@@ -566,7 +563,7 @@ async fn tcp_connection_is_closed_by_the_node(node: SocketAddr) -> bool {
     let socket = TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
     let stream = socket.connect(node).await.unwrap();
-    // A connection the node keeps waits for the Noise handshake and never
+    // A connection the node keeps waits for the TLS handshake and never
     // becomes readable.
     if tokio::time::timeout(Duration::from_secs(2), stream.readable())
         .await

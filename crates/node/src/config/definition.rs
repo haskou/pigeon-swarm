@@ -18,8 +18,8 @@ use super::{
     identity_admission::IdentityAdmissionArgs, intro::IntroArgs, invitation_command,
     invitation_source, mailbox_admission::MailboxAdmissionArgs, mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs, node_proof::NodeProofArgs, notify_limits::NotifyArgs,
-    peer_cache::PeerCacheArgs, port_range::PortRangeArgs, verification_limits::VerificationArgs,
-    write::WriteArgs,
+    peer_cache::PeerCacheArgs, port_range::PortRangeArgs, private_networks::PrivateNetworkArgs,
+    verification_limits::VerificationArgs, write::WriteArgs,
 };
 
 /// The whole program: `pigeon-node` and its `health`, `admission-token`,
@@ -27,13 +27,13 @@ use super::{
 pub(super) fn command() -> ClapCommand {
     ClapCommand::new("pigeon-node")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("Pigeon Swarm node (public network)")
+        .about("Pigeon Swarm node")
         .group(ArgGroup::new("Config").multiple(true))
-        .group(ArgGroup::new("IdentityAdmissionArgs").multiple(true).args([
-            id::ALLOW_NEW_IDENTITIES,
-            id::MAX_IDENTITIES,
-            id::SERVED_NETWORKS,
-        ]))
+        .group(
+            ArgGroup::new("IdentityAdmissionArgs")
+                .multiple(true)
+                .args([id::ALLOW_NEW_IDENTITIES, id::MAX_IDENTITIES]),
+        )
         .group(ArgGroup::new("IntroArgs").multiple(true))
         .group(
             ArgGroup::new("LinkingArgs")
@@ -80,6 +80,7 @@ pub(super) fn command() -> ClapCommand {
                 .multiple(true)
                 .args([id::PORT_RANGE_START, id::PORT_RANGE_END]),
         )
+        .group(PrivateNetworkArgs::group())
         .group(
             ArgGroup::new("NotifyArgs")
                 .multiple(true)
@@ -112,6 +113,7 @@ pub(super) fn command() -> ClapCommand {
         .args(MailboxBudgetArgs::arguments())
         .args(DirectoryBudgetArgs::arguments())
         .args(PortRangeArgs::arguments())
+        .args(PrivateNetworkArgs::arguments())
         .args(NotifyArgs::arguments())
         .args(NodeProofArgs::arguments())
         .args(PeerCacheArgs::arguments())

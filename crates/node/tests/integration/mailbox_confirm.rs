@@ -18,24 +18,15 @@ use crate::common;
 
 use common::{
     intro_node::IntroNode,
-    mailbox_owner::{fresh_write_key, register_request},
+    mailbox_owner::{Owner, register_request},
 };
 use std::time::Duration;
 
 use libp2p::PeerId;
-use pigeon_crypto::{
-    mailbox_confirm_proof::{MailboxConfirmProof, confirm_digest},
-    mailbox_key::MailboxKey,
-    mailbox_registration::MailboxRegistration,
-    mailbox_write_key::MailboxWriteKey,
-    mailbox_write_proof::{BlobDigest, MailboxWriteProof},
-};
 use pigeon_node::store::MailboxStore as _;
 use pigeon_proto::{
     mailbox_id::MailboxId,
-    mailbox_v1::{
-        ConfirmMailbox, ErrorCode, MailboxBlobDigests, Put, Request, Response, WriteProof,
-    },
+    mailbox_v1::{ConfirmMailbox, ErrorCode, Request, Response},
 };
 use rusqlite::Connection;
 
@@ -47,60 +38,28 @@ const TWO_WINDOWS_MS: u64 = 600_000;
 /// One hour, in milliseconds.
 const HOUR_MS: u64 = 3_600_000;
 
-/// The reader and owner of one mailbox: its mailbox key and its write key.
-pub struct Mailbox {
-    key: MailboxKey,
-    write_key: MailboxWriteKey,
-}
+/// The reader and owner of one mailbox, by the requests it sends.
+pub struct Mailbox(Owner);
 
 impl Mailbox {
     pub fn new() -> Self {
-        Self {
-            key: MailboxKey::generate_for_tests().unwrap(),
-            write_key: fresh_write_key(),
-        }
+        Self(Owner::new())
     }
 
     pub fn id(&self) -> MailboxId {
-        self.key.public_key().unwrap().mailbox_id()
+        self.0.id()
     }
 
     pub fn register(&self) -> Request {
-        let record =
-            MailboxRegistration::sign(&self.key, 1, &self.write_key.public_key().unwrap()).unwrap();
-        register_request(&record)
+        register_request(&self.0.record(1))
     }
 
     pub fn put(&self, blob: &[u8], timestamp_ms: u64) -> Request {
-        let proof =
-            MailboxWriteProof::sign(&self.write_key, &self.id(), timestamp_ms, blob).unwrap();
-        Request::Put(Put {
-            mailbox_id: self.id(),
-            blob: blob.to_vec(),
-            replica: false,
-            proof: WriteProof {
-                timestamp_ms,
-                signature: *proof.signature().as_bytes(),
-            },
-        })
+        Request::Put(self.0.put(blob, timestamp_ms))
     }
 
     pub fn confirm(&self, confirm_ts_ms: u64, blobs: &[&[u8]]) -> Request {
-        let mut digests: Vec<_> = blobs
-            .iter()
-            .map(|blob| confirm_digest(&BlobDigest::of(blob)))
-            .collect();
-        digests.sort_unstable();
-        let digests = MailboxBlobDigests::new(digests).unwrap();
-        let signature = *MailboxConfirmProof::sign(&self.key, confirm_ts_ms, &digests)
-            .unwrap()
-            .as_bytes();
-        Request::ConfirmMailbox(ConfirmMailbox {
-            mailbox_id: self.id(),
-            confirm_ts_ms,
-            digests,
-            signature,
-        })
+        Request::ConfirmMailbox(self.0.confirm(confirm_ts_ms, blobs))
     }
 }
 
@@ -149,11 +108,7 @@ fn production_wiring_deletes_a_confirmed_blob() {
     );
     assert_eq!(node.store.blob_count(&mailbox.id()).unwrap(), 1);
     // Another key's confirm is refused and deletes nothing.
-    let stranger = Mailbox {
-        key: MailboxKey::generate_for_tests().unwrap(),
-        write_key: fresh_write_key(),
-    };
-    let forged = retargeted(stranger.confirm(NOW_MS, &[b"two"]), mailbox.id());
+    let forged = retargeted(Mailbox::new().confirm(NOW_MS, &[b"two"]), mailbox.id());
     assert_eq!(
         node.handle(&client, &forged),
         Response::Error(ErrorCode::Denied)

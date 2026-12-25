@@ -15,6 +15,7 @@ use super::{Admitted, Requester};
 use crate::connection_gate::{SourceKeys, SourcePrefix};
 use crate::records::gate_tests::support::{Saturated, gate_of};
 use crate::records::handle_entry::HandleStoreSetup;
+use crate::records::identity_doc::NetworkAdmission;
 use crate::records::verification_gate::roomy_gate_for_tests;
 
 fn one() -> NonZeroUsize {
@@ -80,7 +81,7 @@ fn every_service_of_one_node_counts_in_one_share() {
     let stores = DirectoryStores::open(
         &data.path().join("directory.db"),
         &PeerId::random(),
-        open_admission(10),
+        NetworkAdmission::public(open_admission(10)),
         users_limits(),
         HandleStoreSetup::for_tests(),
         &roomy_gate_for_tests(),
@@ -142,8 +143,6 @@ fn the_share_of_a_node_started_from_flags_is_the_default_clamped_to_the_limit() 
         "--allow-new-identities",
         "--max-identities",
         "1",
-        "--served-network",
-        "7075626c6963",
     ])
     .unwrap();
     let stores = DirectoryStores::open_for(&config, &PeerId::random()).unwrap();

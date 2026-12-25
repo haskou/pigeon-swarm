@@ -35,15 +35,12 @@ fn a_body_that_fails_its_tag_is_a_tag_mismatch() {
             "{case}"
         );
         assert_eq!(
-            opener.open_identity_seed_into(aad, &case_body, &mut out),
+            opener.open_block_into(aad, &case_body, &mut out),
             Err(OpenError::TagMismatch),
             "{case}"
         );
     }
-    assert_eq!(
-        key.open_identity_seed_into(&own_aad, &body, &mut out),
-        Ok(())
-    );
+    assert_eq!(key.open_block_into(&own_aad, &body, &mut out), Ok(()));
 }
 
 /// Each error prints a sentence of its own, with no byte of a key or a body.

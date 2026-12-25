@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The sealed pnet key file of one test network (ADR 0031 sections 5.2 and 5.8), for the tests of
+# pigeon-crypto and for the private nodes of the end-to-end harness. PUBLIC TEST VALUES, never keys of a
+# real node or network. In ASCII: operator-key is "pigeon-test-operator-key-public!", pnet-key is
+# "pigeon-test-pnet-key-not-secret!" and network-id is "private". pnet-private is the whole file
+# `pnet.<locator>.v1`, sealed under operator-key with R = a0 a1 .. bf.
+# Produced by node_key_file_oracle.mjs (node:crypto, Node 24.22.3, OpenSSL 3.5.9, 2026-12-22; no code
+# shared with the crate). Check: node node_key_file_oracle.mjs pnet_key_file.txt
+operator-key = 706967656f6e2d746573742d6f70657261746f722d6b65792d7075626c696321
+pnet-key = 706967656f6e2d746573742d706e65742d6b65792d6e6f742d73656372657421
+network-id = 70726976617465
+locator = 715dc8493c36579a5b116995100f635e3572fdf8703e708ef1a08d943b36774e
+pnet-private = 0103077072697661746580e4b7ac68bc0f82c91f5876554b8b39ada50ca9856bacff704d9fa6b1f72ef6618caddcdb6a053d245a05b944004e8414fc7d0dc99b82f8650a0947

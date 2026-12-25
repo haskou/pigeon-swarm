@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use libp2p::futures::FutureExt as _;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
@@ -21,6 +22,8 @@ use pigeon_proto::{
         limits::{LINKING_BUNDLE_BYTES, SIGNATURE_BYTES},
     },
 };
+
+mod floor_tests;
 
 use super::*;
 use crate::connection_gate::SourcePrefix;
@@ -46,6 +49,19 @@ use pigeon_platform::clock::ManualClock;
 /// The longest the test waits for an answer that must come at once. The wait
 /// ends when the answer arrives, so this only stops a hang.
 const HANG_GUARD: Duration = Duration::from_secs(30);
+
+/// The next answer of `jobs`. One that never comes fails the test by the real clock, and a
+/// clock that the test steps stands still meanwhile.
+async fn next_answer(jobs: &mut MailboxJobs<()>, what: &str) -> Finished<()> {
+    let guard = Instant::now() + HANG_GUARD;
+    loop {
+        if let Some(finished) = jobs.next_finished().now_or_never() {
+            return finished.unwrap();
+        }
+        assert!(Instant::now() < guard, "hang guard: {what}");
+        tokio::task::yield_now().await;
+    }
+}
 
 /// A bound small enough to fill in a test.
 const BOUND: usize = 3;
@@ -358,10 +374,11 @@ async fn a_get_and_a_put_are_answered_while_every_register_slot_is_parked_on_a_r
 
     let mut answers = Vec::new();
     for _ in 0..2 {
-        let finished = tokio::time::timeout(HANG_GUARD, jobs.next_finished())
-            .await
-            .expect("an answer waited behind the parked Register jobs")
-            .unwrap();
+        let finished = next_answer(
+            &mut jobs,
+            "an answer waited behind the parked Register jobs",
+        )
+        .await;
         answers.push(finished.response);
     }
     assert!(answers.contains(&Response::Put), "{answers:?}");
@@ -372,7 +389,7 @@ async fn a_get_and_a_put_are_answered_while_every_register_slot_is_parked_on_a_r
     // Unpark the `Register` jobs and let them end, so that nothing outlives the test.
     drop(releases);
     for _ in 0..BOUND {
-        let finished = jobs.next_finished().await.unwrap();
+        let finished = next_answer(&mut jobs, "the job").await;
         assert_eq!(finished.response, Response::Register);
     }
 }
@@ -382,7 +399,7 @@ async fn a_job_slot_returns_when_the_loop_took_the_answer() {
     let mut jobs = jobs(64);
     let slot = jobs.slots.try_take(JobClass::Write).unwrap();
     jobs.spawn(slot, hold(&jobs), (), || Response::Put);
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the job").await;
     // The work is over and its answer is here, but the loop has not sent it:
     // the slot is still out.
     assert_eq!(jobs.slots.write.available_permits(), BOUND - 1);
@@ -397,7 +414,7 @@ async fn a_job_that_panics_is_answered_internal_and_gives_its_slot_back() {
     jobs.spawn(slot, hold(&jobs), (), || {
         panic!("a store broke an invariant")
     });
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the job").await;
     assert_eq!(
         finished.response,
         Response::Error(ErrorCode::Internal),
@@ -428,10 +445,7 @@ async fn a_register_over_the_rate_of_its_prefix_takes_no_slot_and_spawns_nothing
 
     let mut answers = 0;
     for _ in 0..2 {
-        let finished = tokio::time::timeout(HANG_GUARD, jobs.next_finished())
-            .await
-            .expect("an admitted Register was not answered")
-            .unwrap();
+        let finished = next_answer(&mut jobs, "an admitted Register was not answered").await;
         assert_eq!(finished.response, Response::Register);
         answers += 1;
     }
@@ -697,7 +711,7 @@ async fn a_confirm_slot_gives_back_its_share_when_the_loop_took_the_answer() {
     let mut jobs = MailboxJobs::none(&default_limits(), &budgets(), limiter(64));
     let slot = jobs.slots.try_take_for(&confirm_mailbox()).unwrap();
     jobs.spawn(slot, hold(&jobs), (), || Response::ConfirmMailbox);
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the job").await;
     assert_eq!(jobs.slots.confirm_share.available_permits(), 15);
     assert_eq!(jobs.slots.write.available_permits(), 31);
     drop(finished);
@@ -709,7 +723,7 @@ async fn a_confirm_slot_gives_back_its_share_when_the_loop_took_the_answer() {
     jobs.spawn(slot, hold(&jobs), (), || {
         panic!("a store broke an invariant")
     });
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the job").await;
     assert_eq!(finished.response, Response::Error(ErrorCode::Internal));
     drop(finished);
     assert_eq!(jobs.slots.confirm_share.available_permits(), 16);
@@ -820,10 +834,11 @@ async fn a_confirm_flood_parked_on_the_store_leaves_a_put_answered() {
 
     let mut answers = Vec::new();
     for _ in 0..17 {
-        let finished = tokio::time::timeout(HANG_GUARD, jobs.next_finished())
-            .await
-            .expect("a job was not answered after the store was released")
-            .unwrap();
+        let finished = next_answer(
+            &mut jobs,
+            "a job was not answered after the store was released",
+        )
+        .await;
         answers.push(finished.response);
     }
     assert_eq!(

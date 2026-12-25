@@ -32,6 +32,7 @@ message DirectoryRequest {
     PublishHandleRequest publish_handle = 6;
     LookupHandleRequest lookup_handle = 7;
     SearchHandlesRequest search_handles = 8;
+    OpenNetworkRequest open_network = 9;
   }
 }
 
@@ -45,8 +46,19 @@ message DirectoryResponse {
     ErrorResponse error = 6;
     FetchHandlesResponse fetch_handles = 7;
     PublishHandleResponse publish_handle = 8;
+    OpenNetworkResponse open_network = 9;
   }
 }
+
+// The network every later request and stream of this connection is for: the
+// first request of the connection, sent once. A connection that sends none is
+// in the public network, so `public` is refused here (ADR 0038 section 2.1).
+message OpenNetworkRequest {
+  // 1 to 255 bytes.
+  bytes network_id = 1;
+}
+// Always empty, whether the node serves the network or not.
+message OpenNetworkResponse {}
 
 // An IdentityDoc, DeviceList or Profile exactly as `pigeon.identity.v1`
 // encodes it. `kind` only chooses the decoder; the signature
@@ -141,18 +153,16 @@ enum HandleIndexKind {
 }
 
 // A HandleEntry exactly as `pigeon.handle-entry.v1` encodes it, stored under
-// `index_key` in `network_id`. The answer is a `PublishHandleResponse`, or an
+// `index_key` in the network of the connection. The answer is a `PublishHandleResponse`, or an
 // `ErrorResponse` for a request the node cannot serve at all. The record names
 // the index it is for: a publication in state 3 sends two records, one for each
 // index kind, and a record sent under the other kind is refused at the step
 // INDEX_KEY.
 message PublishHandleRequest {
   HandleIndexKind index_kind = 1;
-  // 1 to 255 bytes.
-  bytes network_id = 2;
   // 32 bytes: the key the node recomputes from the entry and compares.
-  bytes index_key = 3;
-  bytes record = 4;
+  bytes index_key = 2;
+  bytes record = 3;
 }
 
 // What a node did with a published handle record (spec 3.6.4, "Typed
@@ -208,21 +218,17 @@ message PublishHandleResponse {
 // The records under one full-handle key: at most 8, so one page. The answer is
 // a `FetchHandlesResponse`.
 message LookupHandleRequest {
-  // 1 to 255 bytes.
-  bytes network_id = 1;
   // 32 bytes.
-  bytes index_key = 2;
+  bytes index_key = 1;
 }
 
 // One page of the records under a name key, in order of account id. Empty
 // `after_account_id` starts at the beginning, otherwise 32 bytes: the
 // `next_after_account_id` of the page before.
 message SearchHandlesRequest {
-  // 1 to 255 bytes.
-  bytes network_id = 1;
   // 32 bytes.
-  bytes name_key = 2;
-  bytes after_account_id = 3;
+  bytes name_key = 1;
+  bytes after_account_id = 2;
 }
 
 // Whole records exactly as stored, at most 8 per page. `next_after_account_id`

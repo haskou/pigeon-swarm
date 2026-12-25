@@ -46,15 +46,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mailboxes", "16"];
 
 /// The flags of a node that takes the records of new identities, up to 10, of
-/// the network `public` (`7075626c6963` is `public` in the hexadecimal the
-/// `--served-network` flag takes).
-pub const IDENTITY_FLAGS: [&str; 5] = [
-    "--allow-new-identities",
-    "--max-identities",
-    "10",
-    "--served-network",
-    "7075626c6963",
-];
+/// the network `public`.
+pub const IDENTITY_FLAGS: [&str; 3] = ["--allow-new-identities", "--max-identities", "10"];
 
 /// The request rate and burst of the busy presets.
 const BUSY_REQUESTS_PER_SECOND: usize = 200;

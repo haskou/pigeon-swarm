@@ -1157,16 +1157,16 @@ oracles, its crash rule and its results are in `docs/security/fuzzing.md`.
   or missing seed folder; a missing status file is exit 125 and named on stderr. No check of these scripts hides a
   command's stderr. `just fuzz-run 30 canary` is the control: it must fail and name its artifact.
 - `tools/dev/fuzz/selftest.sh` (in `just ci-selftest`) plants each failure of these checks, without Docker.
-- The long run is 3600 seconds per target, every target but `canary` (15), after `just fuzz-run 30 canary` has failed as
+- The long run is 3600 seconds per target, every target but `canary` (16), after `just fuzz-run 30 canary` has failed as
   it must; five calls run in parallel, each holding one build slot, each with its own `FUZZ_RUN_NAME` and its own targets:
   `FUZZ_RUN_NAME=pigeon-fuzz-run-1 just fuzz-run 3600 zbus_message secret_service_reply mailbox_wire`,
   `FUZZ_RUN_NAME=pigeon-fuzz-run-2 just fuzz-run 3600 directory_wire identity_records message_layers`,
   `FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card`,
   `FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files` and
-  `FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames notify_wire`, about four hours of wall clock (the longest call
-  holds four targets). A crash becomes a finding in `docs/security/fuzzing.md`, a test that replays its bytes, a fix
-  with a regression test in the parser's crate, and a new run of that target. The short run of the decoder targets is
-  `fuzz/tests/decoders.rs` inside `just fuzz-check`.
+  `FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames notify_wire tls_certificate`, about four hours of
+  wall clock (the longest call holds four targets). A crash becomes a finding in `docs/security/fuzzing.md`, a test
+  that replays its bytes, a fix with a regression test in the parser's crate, and a new run of that target. The
+  short run of the decoder targets is `fuzz/tests/decoders.rs` inside `just fuzz-check`.
 
 ## What is in the image
 
@@ -2115,7 +2115,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 \
   docker-free self-test `tools/dev/prebuilt-node-selftest.sh` run by `ci-selftest`) comes after the sweep and before cargo-mutants. It removes
   `/target/prebuilt` (`rm -rfv`) and then decides, from `cargo tree --locked --offline -p pigeon-node -e normal,build --all-features
   --target all --prefix none --format '{p}'` read from the swept tree (today the local part of the closure is `pigeon-crypto`, `pigeon-net`,
-  `pigeon-node`, `pigeon-platform`, `pigeon-proto`, `pigeon-win32` and `vendor/yamux`):
+  `pigeon-node`, `pigeon-platform`, `pigeon-proto`, `pigeon-win32`, `vendor/libp2p-tls` and `vendor/yamux`):
   the scope KEEPS a node only when both hold, else it has none. (a) The mutated package, never a test package, is not a package of the closure
   (exact name, so a `pigeon-cli`, `pigeon-sdk`, `pigeon-core` or `pigeon-store` scope passes). (b) No file of the scope diff (`+++ b/<path>`)
   is in the dependency information cargo wrote for the node just built (`/target/debug/pigeon-node.d`): a `#[path]` or `include!` in a closure

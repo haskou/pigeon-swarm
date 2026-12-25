@@ -190,3 +190,8 @@ flows:
     milestone: M4
     card: PS-2055
     test: pending
+  - id: F35
+    title: "Fixture flow F35"
+    milestone: M4
+    card: PS-2146
+    test: pending

@@ -340,10 +340,11 @@ pub mod fixture {
         child.wait().unwrap();
     }
 
-    /// Starts the node on `place` at log level `rust_log`, reads its stderr
+    /// Starts the node on `place` with `extra` at log level `rust_log`, reads its stderr
     /// until a line holds `marker`, kills it and returns everything it printed.
-    pub fn log_until(place: &Place, rust_log: &str, marker: &str) -> String {
+    pub fn log_until(place: &Place, rust_log: &str, extra: &[&str], marker: &str) -> String {
         let mut child = node(place, Some(&place.key_file), rust_log)
+            .args(extra)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

@@ -55,6 +55,8 @@ fn kind_of(request: &DirectoryRequest) -> Option<Kind> {
         DirectoryRequest::PublishHandle { .. }
         | DirectoryRequest::LookupHandle { .. }
         | DirectoryRequest::SearchHandles { .. }
+        | DirectoryRequest::OpenNetwork { .. }
+        | DirectoryRequest::UnreadableOpenNetwork(_)
         | DirectoryRequest::Unreadable(_) => None,
     }
 }

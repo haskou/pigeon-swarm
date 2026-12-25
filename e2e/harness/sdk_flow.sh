@@ -69,7 +69,7 @@ if [ -n "$3" ]; then
         || { echo "sdk_flow.sh: operator-key create failed:" >&2; cat "$log" >&2; exit 1; }
     NO_COLOR=1 RUST_LOG=warn "$PIGEON_NODE_BIN" --listen /ip4/127.0.0.1/tcp/0 --data-dir "$data" \
         --operator-key-file "$keys/operator-key" \
-        --mailbox-admission open --max-mailboxes 128 --mailbox-prefix-divisor 2 --allow-new-identities --max-identities 64 --served-network 7075626c6963 \
+        --mailbox-admission open --max-mailboxes 128 --mailbox-prefix-divisor 2 --allow-new-identities --max-identities 64 \
         --intro-prefix-burst 100 --intro-prefix-per-hour 1000 \
         --requests-per-second 200 --request-burst 200 --max-incoming-per-prefix 32 --max-incoming-per-ipv6-48 32 \
         >"$log" 2>&1 &

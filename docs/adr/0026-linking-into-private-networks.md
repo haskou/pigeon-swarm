@@ -4,8 +4,7 @@
 - Status: **Accepted** on 2026-10-25, after an independent security review; decision D1 = H with M as fallback,
   2026-10-25 (section 8.1). Custom construction: **yes, small** (a new length-prefixed
   section of the provisioning payload (ADR 0025 section 9.7), parsed by the new device). Not built yet: the trailer,
-  E7a, N3's trailer parse and N9 are planned for milestone M3, once the byte value of the public network id is fixed
-  (open point O1, planned for milestone M2.5a; section 4.2, "The public network is refused").
+  E7a, N3's trailer parse and N9 are planned for milestone M3.
 - Closes follow-up **F-R2a** of ADR 0025 §2.13 and the second caveat of ADR 0025 §2.14.
 - **Amends (option H, decision D1):** ADR 0025 section 9.6 (a new check E7a before the gate), section 9.7 (a trailer
   as the last part of the payload), section 9.8 (N3 parses it; a new step N9 on where the new device sends), section
@@ -57,6 +56,9 @@ credential:
   new identity there (ADR 0014 section 2.4: an update of a known account is accepted).
 - The requests the new device needs are all ordinary client requests: a `DeviceList` fetch and a `Put` (class N), and
   mailbox registrations (class U) (ADR 0021 section 2.13.1). None of them asks for anything beyond the client endpoint.
+  In a private network the `DeviceList` fetch needs an account proof that a device not yet listed cannot make, and a
+  mailbox needs a token of the node ([ADR 0038](0038-client-access-to-the-networks-of-a-node.md)); how a new device gets both is
+  open and is decided before this ADR is built.
 
 So the existing device of a private-only account reaches its networks with **no credential at all**, only with the
 **client-endpoint addresses** of some nodes of those networks. What the new device lacks is exactly that: an address.
@@ -203,7 +205,7 @@ Every integer of the trailer is one byte; there are no varints.
 - **The public network is refused.** Every device reaches the public network through bootstrap items 1 to 5 (section 1.2), so a
   trailer entry for it carries nothing a writer needs and would only steer the new device to nodes of the writer's
   choice for the network that has no gateway rule. The reader compares each `network_id` with the public network id
-  and refuses the whole blob on a match, before it reads that entry's addresses. The open point on its byte value is O1.
+  and refuses the whole blob on a match, before it reads that entry's addresses. That id is the six bytes `public` (O1).
 - **Room.** The trailer is built **before** the other grants are chosen: the existing device plans its own grants
   (which always fit, ADR 0025 §2.8.2) and the trailer first, then fills the remaining room with the accepted
   correspondents and the other grant entries, and the entries that do not fit follow after step 4 as
@@ -320,7 +322,7 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, ADR 0021 se
 - **The `client_addresses` parser (not built yet).** H reuses the `client_addresses` entry parser (shape, class, canonical bytes). If the
   linking flow is built before the rendezvous work builds it, the flow builds that parser where that work can reuse it, in
   `crates/net`, so the two never diverge (requirement on the scheduling, not a new rule).
-- **Cost of H:** no node change; no governance change; no new spec value (the public network id it refuses is a spec value still to be fixed: O1, 4.2).
+- **Cost of H:** no node change; no governance change; no new spec value (the public network id it refuses is fixed: O1, 4.2).
 
 ## 7. Custom-construction review checklist
 
@@ -374,7 +376,7 @@ stop working once the remaining devices rotate them (ADR 0021 §2.6, ADR 0021 se
 | H-R2 | Stale hints (nodes left or moved) make linking fail; the seed was already sent | Fail closed (N9); E7a uses the most recent successful nodes; option M fallback; same seed residual as ADR 0025 R6 |
 | H-R3 | A browser new device needs a WebRTC-direct address; an existing native device may know only QUIC addresses of its gateways | The new device reports "no address for this browser" and falls back to M; linking from a device that knows both shapes avoids it |
 | H-R5 | R3 is answered by a node the existing device chose and the `/p2p` check cannot tell whether it is still a member: such a node can drop the reply, serve a stale but validly signed `DeviceList`, or take a `Register` that no member replicates | Not protected by this ADR; the same already holds for any client's peer cache (bootstrap layer 1, section 1.2). Signed records stop forgery, not staleness or silence; the new device fails closed on silence (N9) and the next `DeviceList` fetch from a live node corrects staleness |
-| H-R6 | When only one node of a network is reachable it sees class U and class N from the new device, on separate connections with separate fresh keys, and can tie the registrations to account A by IP and time. **Across networks:** ADR 0021 section 2.13.1 applies per network, and one node can serve several networks (the networks design, "Identity and networks"; not built yet). A node that serves two of the account's networks can therefore be class N in one and class U in the other, and tie the new device's mailbox registrations to account A by IP and time | Accepted as ADR 0021 section 2.13.1 allows one node when only one is reachable; avoided when the existing device lists two nodes (4.1). **Follow-up to ADR 0021 section 2.13.1:** a general cross-network class rule for every client (one node never takes class N in one network and class U in another for the same device); this ADR does not add it |
+| H-R6 | When only one node of a network is reachable it sees class U and class N from the new device, on separate connections with separate fresh keys, and can tie the registrations to account A by IP and time. **Across networks:** ADR 0021 section 2.13.1 applies per network, and one node can serve several networks ([ADR 0038](0038-client-access-to-the-networks-of-a-node.md)). A node that serves two of the account's networks can therefore be class N in one and class U in the other, and tie the new device's mailbox registrations to account A by IP and time | Accepted as ADR 0021 section 2.13.1 allows one node when only one is reachable; avoided when the existing device lists two nodes (4.1). **Follow-up to ADR 0021 section 2.13.1:** a general cross-network class rule for every client (one node never takes class N in one network and class U in another for the same device); this ADR does not add it |
 | H-R4 | The R7 metadata of ADR 0025 (the account adds a device) still goes to a public node for a private-only account | Unchanged by this ADR; it comes from LV11, not from F-R2a |
 
 ## 9. Changes in other documents (D1 = H)
@@ -393,8 +395,8 @@ and there is no new row, because the private gateway learns what the "Gateway no
 
 ## 11. Open points
 
-- **O1. The byte value of the public network id.** Not defined yet (section 4.2, "The public network is refused").
-  It closes when that value is fixed, planned for milestone M2.5a.
+- **O1. The byte value of the public network id. Closed:** the six bytes `public`, `PUBLIC_NETWORK_ID` of `pigeon-proto`
+  ([ADR 0038 section 2.1](0038-client-access-to-the-networks-of-a-node.md)).
 
 ## 12. Consequences
 

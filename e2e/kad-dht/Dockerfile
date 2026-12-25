@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # SPDX-License-Identifier: AGPL-3.0-only
 # e2e-only: the Kademlia server that stands in for the public Amino DHT
-# (go-libp2p-kad-dht in server mode with its default validator), and `put-check`,
-# the client that proves what the server refuses. Built by e2e/harness/run.sh and
-# by e2e/flows/_m2_common/topology.sh from this folder; never shipped:
+# (go-libp2p-kad-dht in server mode with its default validator), `put-check`,
+# the client that proves what the server refuses, and `pq-peer`, the peer of flow
+# F35. Built by e2e/harness/run.sh and by e2e/flows/_m2_common/topology.sh from this
+# folder; never shipped:
 #
 #   docker build -t pigeon-e2e-kad-dht:e2e e2e/kad-dht
 #
@@ -26,6 +27,7 @@ RUN go mod download
 COPY . .
 RUN go build -trimpath -o /out/kad-dht . \
  && go build -trimpath -o /out/put-check ./put-check \
+ && go build -trimpath -o /out/pq-peer ./pq-peer \
  && mkdir /out/data
 
 FROM ${RUNTIME_IMAGE} AS runtime
@@ -34,6 +36,7 @@ LABEL org.opencontainers.image.title="pigeon-e2e-kad-dht" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=build /out/kad-dht /usr/local/bin/kad-dht
 COPY --from=build /out/put-check /usr/local/bin/put-check
+COPY --from=build /out/pq-peer /usr/local/bin/pq-peer
 # The server keeps no data. /data is the one writable mount of every e2e container
 # (the harness checks that shape for all of them) and stays empty.
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/data /data

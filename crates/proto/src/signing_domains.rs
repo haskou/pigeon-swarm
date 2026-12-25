@@ -119,9 +119,9 @@ const IDENTITY_KEY_SIGNING_DOMAINS: &[&[u8]] = &[
 const NODE_KEY_SIGNING_DOMAINS: &[&[u8]] = &[b"pigeon.rendezvous-envelope.v1"];
 
 /// [A19] The fixed prefix of every message libp2p signs with a node identity
-/// key, at the pinned versions: the Noise static-key payload
-/// (`libp2p-noise` 0.47.0 `protocol.rs`, `STATIC_KEY_DOMAIN`), the TLS
-/// certificate extension (`libp2p-tls` 0.7.0 `certificate.rs`,
+/// key, at the pinned versions: the Noise static-key payload (Pigeon runs no
+/// Noise; listed because the libp2p specification gives the same key this
+/// context), the TLS certificate extension (`libp2p-tls` 0.7.0 `certificate.rs`,
 /// `P2P_SIGNING_PREFIX`), and the signed envelopes, whose signed bytes start
 /// with the varint length of the domain and the domain (`libp2p-core` 0.44.0
 /// `signed_envelope.rs`, `signature_payload`): the peer record and its legacy

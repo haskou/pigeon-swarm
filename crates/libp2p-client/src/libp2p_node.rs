@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The adapter that speaks `/pigeon/mailbox/1` to a node over libp2p (TCP or QUIC, Noise, Yamux).
-//! It speaks no other version (ADR 0021 §2.12), and no code of this crate sends
+//! The adapter that speaks `/pigeon/mailbox/1` to a node over libp2p (TCP with TLS and
+//! Yamux, or QUIC). It speaks no other version (ADR 0021 §2.12), and no code of this crate sends
 //! `/pigeon/mailbox/0`.
 //!
 //! Each [`Libp2pNode`] owns one swarm with a fresh in-memory identity and one connection to one

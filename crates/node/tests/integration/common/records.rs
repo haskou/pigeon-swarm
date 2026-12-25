@@ -28,10 +28,8 @@ use pigeon_proto::mailbox_v1::notify::NotifySubscribe;
 const SEED_ALICE: &[u8; 64] = mothers::provisioning_a();
 const SEED_BOB: &[u8; 64] = mothers::provisioning_b();
 
-/// The network the open nodes of the tests serve, as text and as the
-/// hexadecimal that `--served-network` takes.
+/// The network of a connection that names none.
 pub const SERVED_NETWORK: &str = "public";
-pub const SERVED_NETWORK_HEX: &str = "7075626c6963";
 
 /// A test account: the shared `mothers::Account` (it derefs to it: keys, ids, signer,
 /// `doc`) plus the record builders this module needs.

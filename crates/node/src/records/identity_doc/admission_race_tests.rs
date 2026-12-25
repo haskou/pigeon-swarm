@@ -10,7 +10,7 @@ use std::thread;
 
 use super::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::RecordPublishOutcome;
-use crate::records::fixtures::{Directory, SEED_CAROL, closed_serving, open_admission};
+use crate::records::fixtures::{Directory, SEED_CAROL, closed_admission, open_admission};
 use crate::records::probe;
 use pigeon_crypto::mothers::Account;
 
@@ -43,7 +43,7 @@ fn stored_documents(node: &Directory) -> i64 {
 
 #[test]
 fn a_place_taken_between_the_decision_and_the_lock_is_not_given_twice() {
-    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    let node = Directory::with_admission(open_admission(1, SERVED));
     let alice_doc = node.alice.doc(1, &[SERVED]);
     // Bob decided on a free place; before he has the lock, Alice takes it.
     let _window = {
@@ -76,7 +76,7 @@ fn a_place_taken_between_the_decision_and_the_lock_is_not_given_twice() {
 #[test]
 fn concurrent_first_documents_fill_exactly_max_identities() {
     for _ in 0..3 {
-        let node = Directory::with_admission(open_admission(2, &[SERVED]));
+        let node = Directory::with_admission(open_admission(2, SERVED));
         let carol = Account::of(SEED_CAROL);
         let documents = [
             node.alice.doc(1, &[SERVED]),
@@ -151,7 +151,7 @@ fn an_account_removed_before_the_lock_is_admitted_again_only_under_the_policy() 
 
 #[test]
 fn a_place_lost_between_the_decision_and_the_lock_keeps_a_first_document_out_of_a_closed_node() {
-    let node = Directory::with_admission(closed_serving(&[SERVED]));
+    let node = Directory::with_admission(closed_admission(SERVED));
     node.hold_place_by_username(&node.alice);
     let decided = Arc::new(AtomicBool::new(false));
     let _window = {

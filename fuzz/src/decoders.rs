@@ -3,7 +3,10 @@
 //! (`docs/security/fuzzing.md`, "Decoder targets").
 //!
 //! Byte 0 of an input picks the decoder of the family (modulo the number of decoders), the rest is
-//! the input that decoder reads. Each decoder must
+//! the input that decoder reads. Each decoder must keep the oracles below that apply to it; the
+//! families `yamux_frames` and `tls_certificate` hold oracles of their own instead (C7 to C11, in
+//! their modules), and a certificate has more than one accepted encoding, so C1 does not hold
+//! there. A decoder must
 //! - never panic, on any input (any panic aborts under libFuzzer and writes the artifact);
 //! - re-encode an input it accepts to the same bytes with the product's own encoder (oracle C1):
 //!   one value, one encoding;
@@ -13,7 +16,7 @@
 //! - keep the rules its decoder states between the decoders of one family (oracle C4), and accept
 //!   no message nobody could have made (oracle C5).
 //!
-//! Each oracle is one function of this module ([`same_bytes`], [`check_read_bound`],
+//! Each of the oracles C1 to C5 is one function of this module ([`same_bytes`], [`check_read_bound`],
 //! [`check_budget_returned`] and [`check_over_budget_read`], [`check_agreement`] and
 //! [`disagreement`], [`check_not_opened`]), so its control in `fuzz/tests/decoders.rs` tests the
 //! code every family runs.
@@ -49,6 +52,7 @@ pub mod message_layers;
 pub mod notify_wire;
 pub mod opened_payload;
 pub mod session_message;
+pub mod tls_certificate;
 pub mod webp_image;
 pub mod yamux_frames;
 

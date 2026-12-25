@@ -20,7 +20,7 @@ const LIFETIME: u64 = HANDLE_ENTRY_LIFETIME_SECONDS;
 const SHARE: usize = 184 * 7_646;
 
 fn node() -> Node {
-    Node::with(open_admission(10, &["net"]), share_floor_config())
+    Node::with(open_admission(10, "net"), share_floor_config())
 }
 
 /// The counter of the network of the fixtures, 0 when it has no row.

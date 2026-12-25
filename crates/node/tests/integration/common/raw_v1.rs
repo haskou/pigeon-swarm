@@ -2,7 +2,7 @@
 //! A client that sends **bytes** on `/pigeon/mailbox/1`, for the requests no
 //! typed client can build: a message that is not protobuf, not canonical, too
 //! large, or a challenge for the intro ticket purpose. The swarm is a real one
-//! (TCP, Noise, Yamux); only the codec differs from the node's: it writes the
+//! (TCP, TLS, Yamux); only the codec differs from the node's: it writes the
 //! request bytes as given and reads the response with the protocol's own
 //! decoder.
 #![allow(dead_code, reason = "each test binary uses a subset")]
@@ -12,10 +12,9 @@ use std::io;
 use libp2p::{
     Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder,
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
-    noise,
     request_response::{self, OutboundFailure, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_proto::mailbox_v1::{PROTOCOL_NAME, Response, limits::MAX_RESPONSE_BYTES};
 
@@ -90,7 +89,7 @@ impl RawClient {
             .with_tokio()
             .with_tcp(
                 tcp::Config::default(),
-                noise::Config::new,
+                tls::Config::new,
                 yamux::Config::default,
             )
             .unwrap()

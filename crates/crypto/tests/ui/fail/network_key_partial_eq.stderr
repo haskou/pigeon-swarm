@@ -1,0 +1,13 @@
+error[E0369]: binary operation `==` cannot be applied to type `&NetworkKey`
+ --> tests/ui/fail/network_key_partial_eq.rs:6:11
+  |
+6 |         a == b
+  |         - ^^ - &NetworkKey
+  |         |
+  |         &NetworkKey
+  |
+note: `NetworkKey` does not implement `PartialEq`
+ --> src/node_keys.rs
+  |
+  | pub struct NetworkKey(Secret<[u8; 32]>);
+  | ^^^^^^^^^^^^^^^^^^^^^ `NetworkKey` is defined in another crate

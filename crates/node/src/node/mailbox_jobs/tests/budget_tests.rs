@@ -89,10 +89,7 @@ async fn a_get_over_the_response_budget_spawns_nothing_and_is_answered_internal(
         .expect("the first Get fits");
     let free_before = jobs.responses.free();
     jobs.start_unreserved(&caller(Some(prefix(1))), get(), (), Instant::now());
-    let finished = tokio::time::timeout(HANG_GUARD, jobs.next_finished())
-        .await
-        .expect("the refusal is queued at once")
-        .unwrap();
+    let finished = next_answer(&mut jobs, "the refusal is queued at once").await;
     // A job that ran would answer `DENIED` (no such mailbox): it did not run.
     assert_eq!(finished.response, Response::Error(ErrorCode::Internal));
     assert_eq!(jobs.drops.over_budget_count(), 1);
@@ -118,7 +115,7 @@ async fn a_stalled_reader_keeps_the_response_reserve_until_the_write_ends_or_tim
     let mut jobs = jobs_with_response_budget(2);
     let now = Instant::now();
     jobs.start_unreserved(&caller(Some(prefix(1))), get(), (), now);
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the job").await;
     assert_eq!(jobs.responses.free(), 2 * MIB - largest());
     // The loop hands the answer to the codec and returns the slot: the reader
     // has not read, so the write has not ended, and the reserve stays.
@@ -232,7 +229,7 @@ async fn the_response_reserve_is_returned_after_an_answer_a_panic_and_a_refusal(
     let slot = jobs.slots.try_take(JobClass::Read).unwrap();
     let hold = jobs.responses.try_reserve(Some(prefix(1)), &get()).unwrap();
     jobs.spawn(slot, hold, (), || Response::Get { blobs: Vec::new() });
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the job").await;
     assert_eq!(jobs.responses.free(), 2 * MIB - largest());
     drop(finished);
     assert_eq!(jobs.responses.free(), 2 * MIB, "after an answer");
@@ -241,7 +238,7 @@ async fn the_response_reserve_is_returned_after_an_answer_a_panic_and_a_refusal(
     let slot = jobs.slots.try_take(JobClass::Read).unwrap();
     let hold = jobs.responses.try_reserve(Some(prefix(1)), &get()).unwrap();
     jobs.spawn(slot, hold, (), || panic!("a store broke an invariant"));
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the job").await;
     assert_eq!(finished.response, Response::Error(ErrorCode::Internal));
     drop(finished);
     assert_eq!(jobs.responses.free(), 2 * MIB, "after a panic");
@@ -329,7 +326,7 @@ async fn the_read_reserve_returns_with_the_request_on_every_path_of_start() {
         (),
         now,
     );
-    let finished = jobs.next_finished().await.unwrap();
+    let finished = next_answer(&mut jobs, "the job").await;
     assert_eq!(read.free(), MAX_REQUEST_BYTES as u64, "after the job");
     drop(finished);
 }
@@ -352,7 +349,7 @@ async fn over_budget_requests_are_counted_in_the_summary_and_write_no_line_of_th
     for _ in 0..40 {
         jobs.start_unreserved(&caller(Some(prefix(1))), get(), (), Instant::now());
         // The loop takes the answer, which returns the slot of the refusal.
-        drop(jobs.next_finished().await.unwrap());
+        drop(next_answer(&mut jobs, "the job").await);
     }
     // The read budget refuses in the codec; the node only counts it.
     for _ in 0..2 {

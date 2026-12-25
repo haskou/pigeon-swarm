@@ -55,14 +55,14 @@ section 2.3 rule 7, the T1 factor). This ADR records a second one, with its cond
 
 | Secret | Size | Made by | Where it matters | Kept sealed? |
 |---|---|---|---|---|
-| Per-network libp2p identity key (Ed25519 seed) | 32 | the node, once per network, through `pigeon-crypto` | authenticates the Noise and TLS handshakes, is the witness key (governance design 4.6.10), signs the rendezvous envelope (4.3.3.5) | yes |
+| Per-network libp2p identity key (Ed25519 seed) | 32 | the node, once per network, through `pigeon-crypto` | authenticates the TLS handshakes, is the witness key (governance design 4.6.10), signs the rendezvous envelope (4.3.3.5) | yes |
 | Node secret, one per network | 32 | the node, once per network, through `pigeon-crypto` | the input of the node hedge key `NHK` (ADR 0013 section 3.2, row 11); knowing it removes only the hedge of the node's own random values | yes |
 | `pnet` key of a private network | 32 | the network's administrators; the node receives it | the transport secret of TCP with `pnet` (networks design 4.2.1); stealing it lets a stranger reach the handshake layer, not the membership gate | yes |
 | Proof of work of the node `PeerId` | 9 bytes (section 5.3, rule 9) | the node, once per key | public: it is shown to every peer; integrity only | no (section 5.3, rule 9) |
 | Operator key | 32 | the operator, with a host command, once per node | seals the three secrets above; the only secret that is not in the data directory | it is the seal, kept in a file outside `/data` |
 
 Not in scope: account secrets (a node never holds them); the mailbox and directory databases (ciphertext and signed
-records only); the TLS certificate key and the Noise ephemeral keys (made by libp2p in memory for each process,
+records only); the TLS certificate keys (made by libp2p in memory for each process) and ephemeral keys (for each handshake,
 ADR 0013 row 18); the first-start code and the reclaim code of ADR 0023 (shown once on a terminal, never written); the
 per-network ML-DSA-87 node key (milestone M3).
 
@@ -281,8 +281,8 @@ show (read in the pinned toolchain's cargo registry):
 | `Keypair::ed25519_from_bytes(impl AsMut<[u8]>)` | builds the key from 32 bytes and zeroes the input on success; on a wrong length it returns an error and leaves the input |
 | `Keypair::generate_ed25519` | draws from libp2p's own generator (ADR 0013 row 18): not used for a persistent key |
 
-What the swarm keeps. `SwarmBuilder::with_existing_identity` takes the key by value. In libp2p 0.57.1 the Noise upgrade
-and the TLS configuration take it by reference and sign once, keeping only the signature; the QUIC configuration clones
+What the swarm keeps. `SwarmBuilder::with_existing_identity` takes the key by value. In libp2p 0.57.1 the TLS
+configuration takes it by reference and signs one certificate for each end, keeping only the signatures; the QUIC configuration clones
 it once and drops that clone when the transport is built (`Transport::new`); the builder drops its own copy when
 `build()` returns. After `build()` the swarm holds the `PeerId` and one derived value: the QUIC stateless-reset key,
 `HKDF-SHA-256(seed, "libp2p quic stateless reset key")` in a `ring::hmac::Key`. libp2p does not wipe that key, and it
@@ -344,16 +344,17 @@ state. For the witness that state is the vote store, and the rules are those of 
 
 - **Harness hand-over.** Until the invitation work (milestone M3) there is no source of the `pnet` key except the
   end-to-end harness. The shipped node binary has no code that loads a key from the harness and no switch that turns
-  such code on. The harness provisions the sealed `pnet.<instance>.v1` file into the node's data volume before the node
-  starts, with a harness-side tool, a separate package of its own, outside the root workspace (its own `[workspace]`), so that feature unification never
-  enables `test-support` in the release node build. The tool calls the sealer of `pigeon-crypto`, which is exposed under the
-  `test-support` feature only until the invitation work (no product build compiles it). The node then reads the same
-  sealed file it will read in production. A harness-only build feature of the node was rejected: the end-to-end node
-  image is the release build.
+  such code on. The harness copies a fixed test operator key and one `pnet.<instance>.v1` file sealed under it into
+  the volumes of its private nodes before they start. Both are public test values, kept in
+  `crates/crypto/tests/vectors/pnet_key_file.txt`; a test of `pigeon-crypto` seals the file again and compares it. The
+  sealer is exposed under the `test-support` feature only, until the invitation work (no product build compiles it).
+  The node then reads the same sealed file it will read in production. A harness-only build feature of the node was
+  rejected: the end-to-end node image is the release build.
 - **The container.** The operator key file is a second mount: a read-only bind of an owner-only file owned by the
   node's user (`65532` in the image), at a fixed path such as `/run/secrets/pigeon-operator-key`. The end-to-end
   check "exactly one mount" becomes "the data volume read-write and exactly one read-only file mount". The harness makes
-  each node's operator key with the host command in a one-off container. Inside a container the check of section 5.1
+  each node's operator key with the host command in a one-off container, except for the private nodes, which take the
+  fixed test key. Inside a container the check of section 5.1
   rule 2 sees only the container's paths: a host file inside the host directory or volume that backs `/data` passes it.
   The node guide tells the operator to keep the host file outside every directory and volume that holds `/data`, and
   the harness does so.
@@ -439,6 +440,11 @@ sealed file to an older one. Without these statements B would give the look of p
   excluded from core dumps, where the host's `RLIMIT_MEMLOCK` allows (ADR 0001 section 2.7.1 rule 11); the libp2p
   copies above are not locked. The attacker is the host class of R1.
 - *Closes it:* inherent for the host class; the node guide recommends encrypted swap.
+- The `pnet` key: libp2p-pnet holds it in `PreSharedKey`, a plain copyable array that nothing wipes. One copy lives in
+  the transport while the swarm runs, one more in each handshake in progress, and each connection holds two cipher
+  states derived from it. The networks of a node and their keys are fixed at start, so freed memory holds no key that
+  the process does not still use, and a reader of that memory reads the live key as well. *Closes it:* the key rotation
+  work (milestone M3), which must leave no copy of a retired key in a running process.
 
 **R5. A weak operator key.**
 
@@ -506,6 +512,7 @@ sections 4 to 6 and the residuals in section 7.
 | Where the long-lived node secrets live at rest (decided on 2026-11-22: option B of section 3) | The per-network identity key, the node secret and the `pnet` key are on disk only sealed with AES-256-GCM under one 32-byte operator key, which the node reads from an owner-only file outside the data directory, never from an environment variable, a flag value or a compose value. The AAD of each file binds its kind, its network and its format version (section 5.2). The node refuses to start, and never makes or overwrites a key, when the operator key file is missing, loose, owned by another user, inside the data directory, of the wrong length or all zero, or when a sealed file does not open (section 5.3, rule 4). The operator key is made once by a host command and backed up apart from `/data` (section 5.1). The exception to "no secret outside `SQLCipher`" is recorded here (section 4.1) |
 | What the seal guards (decided on 2026-11-22) | Only copies of `/data` taken without the operator key file: a backup, a snapshot, a copied or leaked volume. It guards nothing against host root, a container escape, a reader of the node's memory, a copy that includes the key file, or a rollback to an older sealed file (the seal has no counter). Section 7 states each as a residual and the threat model, section 2.8, states the bound |
 | The proof file and the four values that were open (decided on 2026-12-10; [ADR 0034](0034-node-peerid-proof-of-work.md)) | Proof file: `node-proof.public.v1`, next to `identity.public.v1`, in the clear, exactly 9 bytes, the proof of ADR 0034 section 2.1; public instance only. It is the one node file the start replaces, by the replacing atomic write of `pigeon_platform::key_files` under the data directory lock; sealed files are created only by the exclusive create and never replaced (section 5.3, rule 9). A proof that does not verify at the node's own difficulty is ground again for the same key. V1: no host command that re-seals the files in M2. V3: a `cargo-deny` `[[bans.features]]` entry for `ed25519-dalek` that requires `zeroize` (`exact = true`), with a planted negative control. V4: the five registry strings and rows 37 to 40 are registered by the build |
+| The connections and peers of a private network (decided on 2026-12-22) | `--max-incoming-connections` (118) stays the total of the whole node, because the memory bound of [ADR 0021 section 2.14](0021-mailbox-write-permission.md) is sized for that many connections and a full set of limits for each network would break it with one network. Each private network takes `--private-max-incoming-connections` of it, 16 by default: the share of one source prefix, so one network costs the public instance no more than one source does. The dials to its own peers count in that share, because a dialled connection holds as much memory as an accepted one. The public instance keeps at least half of the total, or the start is refused, so that private networks never crowd out the public service: at the defaults a node runs at most 3. At most 8 `--private-peer` for each network, half of the default share, so that a network keeps places for members that dial in. The caps of a source prefix and of the IPv6 levels are the smaller of the node value and the share |
 
 ## Sources
 
@@ -514,7 +521,7 @@ sections 4 to 6 and the residuals in section 7.
 - `crates/crypto/src/local_protection/seal.rs` (the AES-256-GCM seal of 32-byte blocks, its AAD and nonce shape);
   `crates/platform/src/key_files.rs`, `profile_lock.rs`, `hardening.rs`, `data_dir.rs`.
 - libp2p-identity 0.3.0 (`src/keypair.rs`, `src/ed25519.rs`), libp2p 0.57.1 (`src/builder`), libp2p-quic 0.14.0
-  (`src/config.rs`, `src/transport.rs`), libp2p-noise 0.47.0 and libp2p-tls 0.7.0, ed25519-dalek 3.0.0 (`SigningKey`).
+  (`src/config.rs`, `src/transport.rs`), libp2p-tls 0.7.0 (`src/lib.rs`, `src/certificate.rs`), ed25519-dalek 3.0.0 (`SigningKey`).
 - [Node guide, "The data directory"](../guide/node.md#the-data-directory); `e2e/README.md`, "Node configuration".
 - ADR 0004 sections 13.2 and 13.3; ADR 0013 sections 3.2, 3.4, 3.6 and rows 6, 8, 11, 12, 18, 23; ADR 0021 section 2.0.
 - Governance design sections 4.6.9, 4.6.10 and 4.6.13 (H1, H6 to H10, W-4); the networks design sections 4.2.1, 4.2.3

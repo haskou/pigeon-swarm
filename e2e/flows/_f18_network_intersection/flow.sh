@@ -47,12 +47,11 @@ f18_private_nodes() {
   done
   m2_run_node "$(m2_container both)" "$(m2_volume both)" -v "$F18_KEY_VOLUME:/keys:ro" -e PIGEON_NETWORK_KEY_FILE=/keys/network.key \
     -e PIGEON_PRIVATE_LISTEN="/ip4/0.0.0.0/tcp/$F18_PRIVATE_PORT" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX,$F18_PRIVATE_HEX"
+    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4
   fpn_both_private=$(m2_addr both "$F18_PRIVATE_PORT") || m2_red F18 A1 "the node in both networks printed no private listen address"
   for fpn_short in priv1 priv2; do
     m2_run_node "$(m2_container "$fpn_short")" "$(m2_volume "$fpn_short")" -v "$F18_KEY_VOLUME:/keys:ro" -e PIGEON_NETWORK_KEY_FILE=/keys/network.key \
-      -e PIGEON_PRIVATE_LISTEN="/ip4/0.0.0.0/tcp/$F18_PRIVATE_PORT" -e PIGEON_PRIVATE_PEERS="$fpn_both_private" \
-      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F18_PRIVATE_HEX"
+      -e PIGEON_PRIVATE_LISTEN="/ip4/0.0.0.0/tcp/$F18_PRIVATE_PORT" -e PIGEON_PRIVATE_PEERS="$fpn_both_private"
   done
 }
 

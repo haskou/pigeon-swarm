@@ -33,11 +33,14 @@ mod linking;
 mod mailbox_admission;
 mod mailbox_budgets;
 mod mailbox_jobs;
+mod network_id;
 mod node_proof;
 mod notify_limits;
 pub mod operator_key;
 mod peer_cache;
 mod port_range;
+mod private_networks;
+mod stored_shares;
 mod verification_limits;
 mod write;
 
@@ -65,6 +68,10 @@ pub use port_range::{
     DEFAULT_PORT_RANGE_END, DEFAULT_PORT_RANGE_START, HIGHEST_PORT, LOWEST_PORT, PortRange,
     PortRangeArgs, PortRangeError,
 };
+pub use private_networks::{
+    MAX_PRIVATE_PEERS, PrivateNetwork, PrivateNetworkArgs, PrivateNetworksError,
+};
+pub use stored_shares::{SetLimits, SetLimitsError};
 pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
 
@@ -73,10 +80,7 @@ use crate::{
     challenge::ChallengeLimits,
     connection_gate::PrefixLengthError,
     directory::PublishShareError,
-    intro::{
-        IntroLimits, IntroLimitsError,
-        sweep::{ExpirySweepInterval, SweepIntervalError},
-    },
+    intro::sweep::{ExpirySweepInterval, SweepIntervalError},
     invitation_cli::InvitationRequest,
     peer_cache::pinned_peer,
     records::{
@@ -85,7 +89,6 @@ use crate::{
     },
     registry::AdmissionPolicy,
     request_limiter::RequestRate,
-    store::StoreLimits,
 };
 
 /// Largest `--challenge-ttl-secs`: ADR 0021 section 10, row "Read
@@ -205,8 +208,10 @@ pub struct Config {
     /// `--max-challenges`.
     pub max_challenges_per_prefix: usize,
 
-    /// Most established incoming connections over all sources (ADR 0021 section 2.0).
-    /// Over it a new connection is refused before any stream exists.
+    /// Most established incoming connections of the node over all sources (ADR
+    /// 0021 section 2.0): the public instance has the part that the private
+    /// networks do not take. Over it a new connection is refused before any
+    /// stream exists.
     pub max_incoming_connections: u32,
 
     /// Most request buckets of closed connections kept over all source
@@ -347,6 +352,10 @@ pub struct Config {
     /// (networks design section 4.2.2).
     pub port_range: PortRangeArgs,
 
+    /// The private networks of the node, their addresses and their share of the
+    /// connections (ADR 0003 section 3).
+    pub private: PrivateNetworkArgs,
+
     /// The cap of accepted new-message notice streams (ADR 0036 rule 5).
     pub notify: NotifyArgs,
 
@@ -455,6 +464,10 @@ impl Config {
         if self.max_challenges_per_prefix > self.max_challenges {
             return Err("--max-challenges-per-prefix must not exceed --max-challenges".to_owned());
         }
+        // Before the connection limits, which act on what the private networks leave.
+        let private_networks = self
+            .private_networks()
+            .map_err(|error| chain_text(&error))?;
         self.validate_connection_limits()?;
         self.mailbox_admission
             .validate()
@@ -472,9 +485,11 @@ impl Config {
         self.verification_limits()
             .map_err(|error| error.to_string())?;
         self.publish_share().map_err(|error| chain_text(&error))?;
-        self.handles
-            .config(self.max_total_bytes)
-            .map_err(|error| error.to_string())?;
+        self.public_limits().map_err(|error| error.to_string())?;
+        for network in &private_networks {
+            self.private_limits(network)
+                .map_err(|error| error.to_string())?;
+        }
         self.mailbox_job_limits()
             .map_err(|error| error.to_string())?;
         self.register_rate().map_err(|error| error.to_string())?;
@@ -510,17 +525,6 @@ impl Config {
             self.prekey_target_per_hour,
             self.max_one_time_prekeys_per_device,
         )
-    }
-
-    /// The limits of the intro queues (ADR 0021 section 2.7), validated as a
-    /// set against the network quota and the blobs per queue.
-    ///
-    /// # Errors
-    /// [`IntroLimitsError`] naming the value that is refused;
-    /// [`Config::validate`] refuses such a configuration before this is called.
-    pub fn intro_limits(&self) -> Result<IntroLimits, IntroLimitsError> {
-        self.intro
-            .limits(self.max_total_bytes, self.max_blobs_per_mailbox)
     }
 
     /// The limit on concurrent record verifications, its queue and the bound of
@@ -562,18 +566,6 @@ impl Config {
         RequestRate {
             per_second: self.requests_per_second,
             burst: self.request_burst,
-        }
-    }
-
-    /// The quota handed to the store. The mailbox slots are the ones of
-    /// [`Self::admission_policy`], so the store divides its total the way the
-    /// registry counts mailboxes.
-    #[must_use]
-    pub fn store_limits(&self) -> StoreLimits {
-        StoreLimits {
-            max_total_bytes: self.max_total_bytes,
-            max_blobs_per_mailbox: self.max_blobs_per_mailbox,
-            mailbox_slots: self.admission_policy().max_mailboxes(),
         }
     }
 

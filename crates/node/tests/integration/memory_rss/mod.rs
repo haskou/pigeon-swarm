@@ -29,6 +29,8 @@ use crate::common::NodeProcess;
 mod directory_side;
 mod fill;
 mod get_side;
+mod page_caches;
+mod private_networks;
 mod put_side;
 mod transport;
 
@@ -40,13 +42,24 @@ const STREAMS_PER_CONNECTION: usize = 16;
 
 /// The flags of the stress configuration: [`CONNECTIONS`] incoming connections,
 /// as many per source prefix and per peer (one address and a few keys open them
-/// all), and [`STREAMS_PER_CONNECTION`] streams on each protocol.
+/// all), [`STREAMS_PER_CONNECTION`] streams on each protocol, and a handshake pool
+/// that admits a whole [`WAVE`] from that address. The IPv6 caps do not act on these
+/// clients: the node only starts when they are not below the share of a prefix.
 fn stress_flags() -> Vec<String> {
     let connections = CONNECTIONS.to_string();
+    let wave = WAVE.to_string();
+    // The pool must be above 8 times the handshake share of a prefix.
+    let pool = (8 * WAVE + 1).to_string();
     [
         ("--max-incoming-connections", connections.clone()),
         ("--max-incoming-per-prefix", connections.clone()),
+        ("--max-incoming-per-ipv6-48", connections.clone()),
+        ("--max-incoming-per-ipv6-32", connections.clone()),
         ("--max-connections-per-peer", connections),
+        ("--max-pending-incoming", pool),
+        ("--max-pending-per-prefix", wave.clone()),
+        ("--max-pending-per-ipv6-48", wave.clone()),
+        ("--max-pending-per-ipv6-32", wave),
         (
             "--max-streams-per-connection",
             STREAMS_PER_CONNECTION.to_string(),
@@ -66,7 +79,8 @@ fn spawn_stressed(data_dir: &Path, flags: &[&str]) -> NodeProcess {
     all.extend_from_slice(flags);
     NodeProcess::spawn(data_dir, &all)
 }
-/// Handshakes the node holds at once is 128; waves of this many stay under it.
+/// Clients that connect at once: the handshakes that one address may hold in the
+/// stress configuration.
 const WAVE: usize = 64;
 /// What a process holds besides the terms of the bound: the runtime, the
 /// database, the code. A margin, not a measurement.

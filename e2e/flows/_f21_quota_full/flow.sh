@@ -65,7 +65,7 @@ f21_run() {
   m2_assert_node_has F21 --quota-warnings "the node has no '--quota-warnings' option yet: the warning fractions cannot be set"
   # S2
   m2_topology_up
-  m2_start_nodes F21 "$F01_SERVED_HEX" pub1 \
+  m2_start_nodes F21 pub1 \
     -e PIGEON_QUOTA_BYTES="$F21_QUOTA_BYTES" -e PIGEON_QUOTA_WARNINGS="$(printf '%s' "$F21_WARNINGS" | tr ' ' ',')"
   m2_volume_create F21 "$F21_SHARE_VOLUME"
   # S3

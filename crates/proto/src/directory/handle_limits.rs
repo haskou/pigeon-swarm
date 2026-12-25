@@ -9,7 +9,7 @@
 
 use super::limits::{ENVELOPE_FRAMING_BYTES, FIELD_OVERHEAD, MAX_DIRECTORY_MESSAGE_BYTES};
 use crate::handle_entry::MAX_HANDLE_ENTRY_ENCODED;
-use crate::identity_records::{ACCOUNT_ID_BYTES, MAX_NETWORK_ID_BYTES};
+use crate::identity_records::ACCOUNT_ID_BYTES;
 
 /// An index key: a full SHA-256 output (spec 3.6.4).
 pub const HANDLE_INDEX_KEY_BYTES: usize = 32;
@@ -23,13 +23,13 @@ pub const MAX_ACCOUNTS_PER_NAME_KEY: usize = 32;
 /// at least four (spec 3.6.4, "What a node holds, worst case").
 pub const HANDLES_PER_RESPONSE: usize = 8;
 
-/// Largest `PublishHandleRequest`: its four fields at their maxima.
+/// Largest `PublishHandleRequest`: its three fields at their maxima.
 pub const MAX_PUBLISH_HANDLE_REQUEST_BYTES: usize =
-    MAX_HANDLE_ENTRY_ENCODED + MAX_NETWORK_ID_BYTES + HANDLE_INDEX_KEY_BYTES + 4 * FIELD_OVERHEAD;
-/// Largest `LookupHandleRequest` and `SearchHandlesRequest`: the network, a
-/// key and (for a search) the cursor.
+    MAX_HANDLE_ENTRY_ENCODED + HANDLE_INDEX_KEY_BYTES + 3 * FIELD_OVERHEAD;
+/// Largest `LookupHandleRequest` and `SearchHandlesRequest`: a key and (for a
+/// search) the cursor.
 pub const MAX_HANDLE_READ_REQUEST_BYTES: usize =
-    MAX_NETWORK_ID_BYTES + HANDLE_INDEX_KEY_BYTES + ACCOUNT_ID_BYTES + 3 * FIELD_OVERHEAD;
+    HANDLE_INDEX_KEY_BYTES + ACCOUNT_ID_BYTES + 2 * FIELD_OVERHEAD;
 /// Largest `FetchHandlesResponse`: [`HANDLES_PER_RESPONSE`] records, the cursor and
 /// the key capacity.
 pub const MAX_FETCH_HANDLES_RESPONSE_BYTES: usize = HANDLES_PER_RESPONSE

@@ -9,9 +9,8 @@ use std::{future::Future, pin::pin, time::Duration};
 use libp2p::{
     Multiaddr, PeerId, Swarm, SwarmBuilder,
     futures::{AsyncReadExt as _, AsyncWriteExt as _, StreamExt as _},
-    noise,
     swarm::{ConnectionId, SwarmEvent},
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_proto::mailbox_v1::notify::NotifyKind;
 
@@ -28,7 +27,7 @@ fn swarm(role: NotifyRole, idle: Duration) -> Swarm<NotifyBehaviour> {
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            tls::Config::new,
             yamux::Config::default,
         )
         .unwrap()

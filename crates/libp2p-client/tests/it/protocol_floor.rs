@@ -15,10 +15,9 @@ use std::{io, time::Duration};
 use libp2p::{
     Multiaddr, StreamProtocol, SwarmBuilder,
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
-    noise,
     request_response::{self, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_libp2p_client::{
     directory_node::Libp2pDirectoryNode,
@@ -116,7 +115,7 @@ async fn probe_node(serves: &[u32]) -> String {
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            tls::Config::new,
             yamux::Config::default,
         )
         .unwrap()

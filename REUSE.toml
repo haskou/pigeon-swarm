@@ -54,6 +54,15 @@ precedence = "closest"
 SPDX-FileCopyrightText = ["Parity Technologies (UK) Ltd.", "Protocol Labs"]
 SPDX-License-Identifier = "Apache-2.0 OR MIT"
 
+# Vendored third-party crate: `vendor/libp2p-tls` is libp2p-tls 0.7.0, licensed MIT by
+# its authors; its files carry prose licence notices, not SPDX tags. The change Pigeon
+# Swarm made (listed in `vendor/libp2p-tls/PIGEON-PATCH.md`) keeps the crate's licence.
+[[annotations]]
+path = ["vendor/libp2p-tls/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["Parity Technologies (UK) Ltd.", "Protocol Labs", "Pigeon Swarm contributors"]
+SPDX-License-Identifier = "MIT"
+
 # Vendored third-party crates: `vendor/dioxus-desktop` and
 # `vendor/dioxus-interpreter-js` are dioxus-desktop and dioxus-interpreter-js
 # 0.7.10, licensed MIT OR Apache-2.0 by Jonathan Kelley and the Dioxus authors;

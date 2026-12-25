@@ -23,7 +23,7 @@ use super::{
     DEFAULT_RECORDS_PER_ACCOUNT, DEFAULT_SHARE_PERCENT, HandleConfig, HandlePublish,
     HandlePublishOutcome, HandleSettings, HandleStore as _, HandleStoreSetup, SqliteHandleStore,
 };
-use crate::records::identity_doc::{IdentityAdmission, SqliteIdentityDocStore};
+use crate::records::identity_doc::{NetworkAdmission, SqliteIdentityDocStore};
 use crate::records::verification_gate::roomy_gate_for_tests;
 
 /// The node's clock in these tests, Unix seconds.
@@ -164,7 +164,7 @@ pub(super) fn config_reserving(names: &[&str]) -> HandleConfig {
 /// The handle store on the file at `path`, as a node opens it.
 fn open_store(
     path: &Path,
-    admission: &IdentityAdmission,
+    admission: &NetworkAdmission,
     config: HandleConfig,
     clock: &Arc<ManualClock>,
     gate: &NodeGate,
@@ -223,7 +223,7 @@ pub(super) struct Node {
     pub(super) clock: Arc<ManualClock>,
     pub(super) path: PathBuf,
     pub(super) gate: NodeGate,
-    admission: IdentityAdmission,
+    admission: NetworkAdmission,
     _guard: HungTestGuard,
     _files: tempfile::TempDir,
 }
@@ -232,19 +232,19 @@ impl Node {
     /// A node that takes up to `max_identities` identities in network `net`.
     pub(super) fn open(max_identities: u64) -> Self {
         Self::with(
-            crate::records::fixtures::open_admission(max_identities, &["net"]),
+            crate::records::fixtures::open_admission(max_identities, "net"),
             default_config(),
         )
     }
 
     /// A node with `admission` and `config`.
-    pub(super) fn with(admission: IdentityAdmission, config: HandleConfig) -> Self {
+    pub(super) fn with(admission: NetworkAdmission, config: HandleConfig) -> Self {
         Self::with_gate(admission, config, roomy_gate_for_tests())
     }
 
     /// A node with `admission`, `config` and the verification `gate`.
     pub(super) fn with_gate(
-        admission: IdentityAdmission,
+        admission: NetworkAdmission,
         config: HandleConfig,
         gate: NodeGate,
     ) -> Self {
@@ -268,7 +268,7 @@ impl Node {
     }
 
     /// The same node restarted with `admission` and `config`: its file and its clock stay.
-    pub(super) fn restarted(self, admission: IdentityAdmission, config: HandleConfig) -> Self {
+    pub(super) fn restarted(self, admission: NetworkAdmission, config: HandleConfig) -> Self {
         drop(self.store);
         Self {
             store: open_store(&self.path, &admission, config, &self.clock, &self.gate),

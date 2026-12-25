@@ -1338,6 +1338,7 @@ fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,ti
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
 fn mailbox_write_proof::MailboxWriteProof::to_stored_bytes(&self)->[u8;WRITE_PROOF_STORED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::verify(&self,write_public_key:&MailboxWritePublicKey,mailbox_id:&MailboxId,digest:&BlobDigest)->Result<(),MailboxProofError>
+fn node_keys::NetworkKey::with_pnet_key_bytes<R>(self,build:impl FnOnce(&[u8;32])->R)->R
 fn node_keys::NodeHedgeKey::derive(_charter:&NodeCharter,node_secret:&NodeSecret)->Self
 fn node_keys::NodeIdentitySeed::with_keypair_bytes<R>(self,build:impl FnOnce(&mut[u8;32])->R)->R
 fn node_keys::NodeInstance::locator(&self)->String
@@ -1345,6 +1346,7 @@ fn node_keys::OperatorKey::from_file_block(_charter:&NodeCharter,block:LockedByt
 fn node_keys::SealedNodeFile::as_bytes(&self)->&[u8]
 fn node_keys::draw_operator_key(_charter:&NodeCharter,block:&mut LockedBytes<32>)
 fn node_keys::open_identity_seed(_charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeIdentitySeed,NodeKeyFileError>
+fn node_keys::open_network_key(_charter:&NodeCharter,key:&OperatorKey,network:&NetworkId,bytes:&[u8])->Result<NetworkKey,NodeKeyFileError>
 fn node_keys::open_node_secret(_charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,bytes:&[u8])->Result<NodeSecret,NodeKeyFileError>
 fn node_keys::seal_new_identity_seed(_charter:&NodeCharter,key:&OperatorKey,node_secret:&NodeSecret,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
 fn node_keys::seal_new_node_secret(_charter:&NodeCharter,key:&OperatorKey,instance:&NodeInstance,clock:&dyn Clock)->Result<SealedNodeFile,NodeKeyFileError>
@@ -1508,6 +1510,7 @@ impl ZeroizeOnDrop for mailbox_key::MailboxKey
 impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxKey
 impl ZeroizeOnDrop for mailbox_stand_in::StandInMailboxWriteKey
 impl ZeroizeOnDrop for mailbox_write_key::MailboxWriteKey
+impl ZeroizeOnDrop for node_keys::NetworkKey
 impl ZeroizeOnDrop for node_keys::NodeHedgeKey
 impl ZeroizeOnDrop for node_keys::NodeIdentitySeed
 impl ZeroizeOnDrop for node_keys::NodeSecret
@@ -1775,6 +1778,7 @@ struct mailbox_write_key::MailboxWriteKey
 struct mailbox_write_key::MailboxWritePublicKey
 struct mailbox_write_proof::BlobDigest
 struct mailbox_write_proof::MailboxWriteProof
+struct node_keys::NetworkKey
 struct node_keys::NodeHedgeKey
 struct node_keys::NodeIdentitySeed
 struct node_keys::NodeSecret
@@ -1940,6 +1944,7 @@ test-support fn mothers::seed_b()->Result<Seed,SeedError>
 test-support fn mothers::seed_c()->Result<Seed,SeedError>
 test-support fn mothers::seed_d()->Result<Seed,SeedError>
 test-support fn mothers::seed_e()->Result<Seed,SeedError>
+test-support fn node_keys::seal_network_key_for_tests(_charter:&NodeCharter,key:&OperatorKey,network:&NetworkId,block:LockedBytes<32>)->Result<SealedNodeFile,NodeKeyFileError>
 test-support fn session::seen_base_key::SeenBaseKey::for_tests(signed_prekey_id:u32,kyber_prekey_id:u32,number:u32)->Result<SeenBaseKey,CryptoError>
 test-support fn signature_gate::VerificationGate<O>::for_tests(limit:NonZeroUsize,queue:NonZeroUsize)->Self in impl<O:GateOwner>
 test-support fn signature_gate::VerificationGate<O>::permits_out_for_tests(&self)->usize in impl<O:GateOwner>

@@ -47,10 +47,12 @@
 //! `Serialize`.
 //!
 //! The node keys of ADR 0031 (`operator_key_*`, `node_secret_*`,
-//! `node_hedge_key_*`, `node_identity_seed_*`) try `Debug`, `Display`,
-//! `Serialize` and `Clone`, and `PartialEq` on the identity seed;
-//! `identity_seed_bytes_cannot_escape_the_closure` keeps the seed bytes inside
-//! the closure that builds the libp2p key (section 5.5 requirement 1).
+//! `node_hedge_key_*`, `node_identity_seed_*`, `network_key_*`) try `Debug`,
+//! `Display`, `Serialize` and `Clone`, and `PartialEq` on the identity seed and
+//! the network key; `identity_seed_bytes_cannot_escape_the_closure` and
+//! `network_key_bytes_cannot_escape_the_closure` let no borrow of the bytes out
+//! of the closure that takes them (section 5.5 requirement 1; a copy is not
+//! refused).
 //!
 //! `base_secret_*` try `Debug`, `Display` and `Serialize` on the locked block
 //! `Secret` of `pigeon-crypto-base`, which every secret type of this crate
@@ -118,11 +120,11 @@ fn secret_types_have_none_of_the_forbidden_trait_impls() {
 /// bytes), with their twins in `pass/random_purpose_twins.rs`, which
 /// also holds the closed domain enum. `with_planted_r` has no case for the
 /// same reason as `Cost::test`: the product artifact check holds its absence.
-/// The `node_*` and `operator_key_*` cases hold the node keys of ADR 0031
-/// sections 5.1, 5.2 and 5.5: no byte exit, no field, no constructor from
+/// The `node_*`, `network_key_*` and `operator_key_*` cases hold the node keys of
+/// ADR 0031 sections 5.1, 5.2, 5.5 and 5.8: no byte exit, no field, no constructor from
 /// bytes or by conversion, no unsealed producer, a network id type for a
 /// private instance, the charter on every function that draws, builds, seals
-/// or opens, the seed consumed once, and no hedged domain enum variant for rows
+/// or opens, the seed and the network key consumed once, and no hedged domain enum variant for rows
 /// 11 and 37 to 40, with their twins in `pass/node_keys_twins.rs`. The
 /// `creation_*` and `first_device_list_*` cases hold the creation witness of ADR
 /// 0028 section 2.2 rule 2 (one mint, no struct expression, no `Clone`, no
@@ -247,6 +249,8 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("listing_unit_is_not_clone", &["E0599"]),
     ("listing_unit_is_not_made_by_inference", &["E0277"]),
     ("listing_unit_is_spent_by_one_signature", &["E0382"]),
+    ("network_key_is_consumed_once", &["E0382"]),
+    ("network_key_is_not_built_from_bytes", &["E0599"]),
     ("newtype_field_is_private", &["E0616"]),
     ("newtype_has_no_libsignal_exit", &["E0599", "E0624"]),
     ("newtype_inferred_into_has_no_target", &["E0283"]),

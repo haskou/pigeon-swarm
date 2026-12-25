@@ -22,7 +22,7 @@ use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::TransactionBehavior;
 
 use self::publication::IdentityDocPublication;
-use super::{IdentityAdmission, IdentityDocStore, admitted, peek};
+use super::{IdentityAdmission, IdentityDocStore, NetworkAdmission, admitted, peek};
 use crate::records::RecordStoreError;
 use crate::records::bundle;
 use crate::records::database::RecordDatabase;
@@ -70,7 +70,7 @@ pub struct SqliteIdentityDocStore {
     /// The node's one verification gate, shared by every record store.
     gate: NodeGate,
     /// Who may bring a first document in through a client.
-    admission: IdentityAdmission,
+    admission: NetworkAdmission,
     /// Taken for an instant, never while the database is read or written.
     verified_keys: Mutex<KeyCache>,
 }
@@ -91,7 +91,8 @@ impl SqliteIdentityDocStore {
     /// # Errors
     /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
     pub fn open(path: &Path, gate: NodeGate) -> Result<Self, RecordStoreError> {
-        Self::open_with_admission(path, IdentityAdmission::Closed, gate)
+        let closed = NetworkAdmission::public(IdentityAdmission::Closed);
+        Self::open_with_admission(path, closed, gate)
     }
 
     /// As [`open`](Self::open), with the node's admission policy for the first
@@ -103,7 +104,7 @@ impl SqliteIdentityDocStore {
     /// [`RecordStoreError::Database`] when the file cannot be opened or set up.
     pub fn open_with_admission(
         path: &Path,
-        admission: IdentityAdmission,
+        admission: NetworkAdmission,
         gate: NodeGate,
     ) -> Result<Self, RecordStoreError> {
         Ok(Self {

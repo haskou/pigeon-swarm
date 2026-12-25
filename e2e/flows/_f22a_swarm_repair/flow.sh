@@ -77,7 +77,7 @@ f22a_run() {
   m2_assert_node_has F22a --repair-grace-seconds "the node has no '--repair-grace-seconds' option yet: the repair grace cannot be set"
   # S2
   m2_topology_up
-  m2_start_nodes F22a "$F01_SERVED_HEX" "$F22A_NODES" \
+  m2_start_nodes F22a "$F22A_NODES" \
     -e PIGEON_REPLICATION_THRESHOLD="$F22A_THRESHOLD" -e PIGEON_REPLICATION_K="$F22A_K" -e PIGEON_REPAIR_GRACE_SECONDS="$F22A_GRACE_SECONDS"
   m2_volume_create F22a "$F22A_SHARE_VOLUME"
   # S3

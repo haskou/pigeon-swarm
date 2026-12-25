@@ -16,7 +16,7 @@ proof, a challenge nonce or a key. Where a dependency can print such a value
 Read, in the pinned versions of the lockfile, every `trace!`, `debug!`, `info!`,
 `warn!` and `error!` call (and every `log::` call) of the crates that the node
 links: `libp2p` 0.57.1 and its sub-crates, `multistream-select`, `yamux`,
-`snow`, `quinn`, `quinn-proto`, `quinn-udp`, `rustls`, `rusqlite` and
+`futures-rustls`, `quinn`, `quinn-proto`, `quinn-udp`, `rustls`, `rusqlite` and
 `libsqlite3-sys`. For each call, ask whether its arguments can be payload bytes,
 key material, proofs or tokens, directly or through a `Debug` or `Display` impl.
 Then confirm the worst findings by running the node at `RUST_LOG=trace`
@@ -34,12 +34,12 @@ at all (see "The `log` bridge").
 
 | Dependency | Call site | What it prints | Verdict |
 | --- | --- | --- | --- |
-| `yamux` 0.14.1 | `connection.rs`, `trace!("{}/{}: data frame for unknown stream ...: {:?}", ..., frame)` (and the same for window updates) | `Frame<T>` derives `Debug` and holds `body: Vec<u8>`: the whole frame body | **Leak.** `yamux` sits above `noise`, so the body is the decrypted request: blob, proof, nonce. Dropped (see "The `log` bridge"). |
+| `yamux` 0.14.1 | `connection.rs`, `trace!("{}/{}: data frame for unknown stream ...: {:?}", ..., frame)` (and the same for window updates) | `Frame<T>` derives `Debug` and holds `body: Vec<u8>`: the whole frame body | **Leak.** `yamux` sits above TLS, so the body is the decrypted request: blob, proof, nonce. Dropped (see "The `log` bridge"). |
 | `yamux` 0.14.1 | `frame/io.rs`, `connection/stream.rs` and the rest | Headers, stream ids, byte counts, states (`ReadState`/`WriteState` print only `buffer-len`) | Metadata only: its `debug!`, `warn!` and `error!` sites print ids, states and round-trip times. Dropped with the rest of `yamux`. |
 | `quinn-proto` 0.11.19 | `connection/mod.rs`, `trace!("got frame {:?}", f)` for every frame except `CRYPTO`, `STREAM` and `DATAGRAM` (those are special-cased to print only a length) | `NEW_TOKEN` (address-validation token bytes), `NEW_CONNECTION_ID` (the stateless-reset token, in the clear), `PATH_CHALLENGE`/`PATH_RESPONSE` values, `CONNECTION_CLOSE` reasons | **Leak of bearer tokens.** A stateless-reset token lets anyone who sees it tear the connection down. Observed in a `RUST_LOG=trace` run (`reset_token: ResetToken([...])`). Capped at `DEBUG`. |
 | `quinn-proto` 0.11.19 | `debug!`/`warn!` calls | Connection ids, remote addresses, packet and frame kinds, error text. No payload, no key | Safe at `DEBUG`. |
 | `rustls` 0.23.46 | `trace!`/`debug!` calls (whole handshake messages, session tickets, certificate chains) | Would print tickets and handshake data | **Compiled out.** `rustls` has no `log` dependency in `Cargo.lock`: its `logging` feature is off, so its macros expand to nothing, and with the feature on it would log through `log`, not `tracing`. No cap. Re-audit if the feature is ever enabled (it would then be a `log` record; see "The `log` bridge"). |
-| `libp2p-noise` 0.47.0 / `snow` 0.10.2 | `io.rs`, `io/framed.rs` (`trace!`); `snow` has no log calls | Byte counts only ("Encrypting {} bytes", "Incoming ciphertext has {} bytes") | Safe. No cap. |
+| `libp2p-tls` 0.7.0 (`vendor/libp2p-tls`) / `futures-rustls` 0.26.0 | none (no `log` or `tracing` call in either). `libp2p-core` writes the line of a finished upgrade, `Upgraded inbound stream` with `upgrade=/tls/1.0.0` | Nothing | Safe. No cap. |
 | `multistream-select` 0.14.0 | `protocol.rs` `trace!(message=?msg)`, `dialer_select.rs`, `listener_select.rs` | Protocol names (`Message` has no payload variant) | Safe. No cap. |
 | `libp2p-identify` 0.48.0 | `protocol.rs` `trace!(?info, "Received")` | The peer's public key, listen addresses, observed address, protocol list, agent string | No secret. Addresses are network metadata that the node already logs at `INFO` (`listening`, `connected`). |
 | `libp2p-identify` 0.48.0 | `handler.rs`, `tracing::warn!("Dropping inbound stream because we are at capacity")` | A fixed text, no peer data; one line for every inbound identify stream over the 10 per connection (`MAX_CONCURRENT_STREAMS_PER_CONNECTION`) | **Flood.** The library drops the stream before the node is told, so the node cannot count it, and a peer that opens identify streams in a loop would write one `WARN` line each at `RUST_LOG=info`. Capped at `ERROR` (see "What the node does"). |
@@ -142,13 +142,14 @@ keeps its yamux assertion adapted to that cap.
   `crates/platform/src/log_caps.rs`.
 - `crates/node/tests/integration/log_hygiene.rs` (process): runs the real `pigeon-node`
   binary at `RUST_LOG=trace`, registers a mailbox, writes a planted blob marker
-  and reads it back with a signed `Get`, once over TCP (`noise` + `yamux`) and
+  and reads it back with a signed `Get`, once over TCP (TLS + `yamux`) and
   once over QUIC (`quinn`). It then searches the node's whole output
   for the blob, the mailbox id, both proofs and both nonces in hex (both cases),
   decimal lists, `\x` escapes and, for printable values, as text, matching only
   the first 12 bytes so a truncated print is caught. It also fails if
   `quinn_proto` produced a `TRACE` line or if any `yamux` record got through,
-  and it requires a `TRACE` line from `libp2p_noise` (TCP only) and one for a
+  and it requires the `TRACE` line of `libp2p_core` for a finished
+  `/tls/1.0.0` upgrade (TCP only: QUIC runs its handshake inside `quinn`) and one for a
   `/udp/` QUIC connection (everything `quinn_proto` traces is capped, so the
   connection span is the QUIC-only evidence). Controls: the detector has its own test that it finds every rendering;
   the test asserts the run did produce `TRACE` lines, so it cannot pass on an

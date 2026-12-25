@@ -7,7 +7,9 @@
 //! and the prekey batch need and the caps of the other messages of
 //! `/pigeon/directory/0`.
 
-use crate::identity_records::{ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, MAX_RECORD_BYTES};
+use crate::identity_records::{
+    ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, MAX_NETWORK_ID_BYTES, MAX_RECORD_BYTES,
+};
 
 /// Every request and response of `/pigeon/directory/0` at most: the
 /// control-plane message cap of spec §4.3 (64 KiB), ADR 0014 §2.8.
@@ -16,6 +18,10 @@ pub const MAX_DIRECTORY_MESSAGE_BYTES: usize = 64 * 1024;
 /// `FetchBundleRequest`): a kind or an id, a 32-byte account id and the
 /// framing (ADR 0014 §2.8).
 pub const MAX_FETCH_REQUEST_BYTES: usize = 128;
+/// The most an `OpenNetworkRequest` may be, its envelope included: a network id
+/// at its longest, with a tag and a length of two bytes around the id and around
+/// the body (ADR 0038 section 2.1).
+pub const MAX_OPEN_NETWORK_REQUEST_BYTES: usize = 3 + (3 + MAX_NETWORK_ID_BYTES);
 /// The most an `ErrorResponse` and the small responses may be (ADR 0014 §2.8).
 pub const MAX_SMALL_RESPONSE_BYTES: usize = 128;
 /// The most a `FetchBundleResponse` may be: the bundle at its cap, one
@@ -81,6 +87,7 @@ const MAX_PUBLISH_PREKEYS_ENCODED: usize = (ACCOUNT_ID_BYTES + FIELD_OVERHEAD)
     + MAX_ONE_TIME_PREKEYS_PER_PUBLISH * ONE_TIME_PREKEY_ENCODED
     + (SIGNATURE_BYTES + FIELD_OVERHEAD);
 
+const _: () = assert!(MAX_OPEN_NETWORK_REQUEST_BYTES == 261);
 const _: () = assert!(DEVICE_BUNDLE_CONTENT_BYTES == 1913);
 const _: () = assert!(MAX_DEVICE_BUNDLE_ENCODED <= MAX_DEVICE_BUNDLE_BYTES);
 const _: () = assert!(ONE_TIME_PREKEY_ENCODED <= 45);

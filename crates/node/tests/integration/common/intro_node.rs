@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A node with the intro queues wired by the production function
-//! (`pigeon_node::mailbox_v1::wiring::build`, the one `main` calls), on real
+//! (`pigeon_node::mailbox_v1::wiring::build_public`, the one `main` calls), on real
 //! `SQLite` files, with a clock the test moves by hand. Accounts are published
 //! to its directory with real signed records, so the custodian lookup, the
 //! queue key, the read proof check and the purge hook are all the real ones.
@@ -19,7 +19,11 @@ use pigeon_node::{
     connection_gate::{SourceKeys, SourcePrefix},
     directory::{Admitted, DirectoryStores, Requester},
     intro::IntroService,
-    mailbox_v1::{self, MailboxV1Service, Peers},
+    mailbox_v1::{
+        MailboxV1Service, Peers,
+        wiring::{NodeShared, build_public},
+    },
+    networks::{ClientNetworks, NetworksError, open_networks},
     node::{Node, NodeEvent},
     store::SqliteMailboxStore,
 };
@@ -37,7 +41,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::{
     WAIT,
     fixture::{NodeIdentity, next_node_identity},
-    records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX},
+    records::{Account, Device, SERVED_NETWORK},
 };
 
 /// A blob over the 4 KiB bucket an intro needs today (ADR 0021 section 2.7).
@@ -51,8 +55,6 @@ pub fn node_flags() -> Vec<String> {
         "--allow-new-identities",
         "--max-identities",
         "10",
-        "--served-network",
-        SERVED_NETWORK_HEX,
     ]
     .map(str::to_owned)
     .to_vec()
@@ -69,6 +71,10 @@ pub struct IntroNode {
     pub directory: DirectoryStores,
     pub intro: Arc<IntroService>,
     pub mailbox: MailboxV1Service,
+    /// What the sets of stores of the node share.
+    pub shared: NodeShared,
+    /// The sets beside the public one, when the test opened them.
+    pub networks: Option<ClientNetworks>,
     /// Checks at the drop of the node that nothing it logged at `info` or above
     /// holds a value a test planted.
     _log_watch: super::log_watch::Watch,
@@ -100,15 +106,14 @@ impl IntroNode {
         let clock = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let dyn_clock: Arc<dyn Clock> = clock.clone();
         let directory = DirectoryStores::open_for(&config, &peer).unwrap();
-        let parts = mailbox_v1::wiring::build(
+        let shared = NodeShared::new(
             &config,
-            &store,
-            &directory,
             &peer,
             &dyn_clock,
             crate::common::test_nonce_source(),
         )
         .unwrap();
+        let parts = build_public(&config, &shared, &store, &directory).unwrap();
         Self {
             dir,
             config,
@@ -119,8 +124,24 @@ impl IntroNode {
             directory,
             intro: parts.intro,
             mailbox: parts.service,
+            shared,
+            networks: None,
             _log_watch: log_watch,
         }
+    }
+
+    /// Opens the sets of the private networks of the flags, as `main` does for the
+    /// networks whose key files open.
+    pub fn open_networks(&self) -> Result<ClientNetworks, NetworksError> {
+        let networks = self.config.private_networks().unwrap();
+        let networks: Vec<_> = networks.iter().collect();
+        open_networks(&self.config, &self.shared, &self.directory, &networks)
+    }
+
+    /// This node with those sets.
+    pub fn with_networks(mut self) -> Self {
+        self.networks = Some(self.open_networks().unwrap());
+        self
     }
 
     /// Stops the node and returns its data directory, to start another on it.
@@ -232,10 +253,22 @@ impl IntroNode {
 
     /// Runs the node on loopback TCP and waits until it listens.
     pub async fn serve(self) -> ServedIntro {
-        let node = Node::with_identity(&self.config, &self.identity.keypair, &self.identity.own)
-            .unwrap()
-            .serving_directory(self.directory.service())
-            .serving_mailbox_v1(self.mailbox.clone());
+        let (directory, mailbox) = (self.directory.service(), self.mailbox.clone());
+        self.serve_only(|node| {
+            node.serving_directory(directory)
+                .serving_mailbox_v1(mailbox)
+        })
+        .await
+    }
+
+    /// Like [`IntroNode::serve`] with the protocols that `protocols` turns on.
+    pub async fn serve_only(mut self, protocols: impl FnOnce(Node) -> Node) -> ServedIntro {
+        let mut node = protocols(
+            Node::with_identity(&self.config, &self.identity.keypair, &self.identity.own).unwrap(),
+        );
+        if let Some(networks) = self.networks.take() {
+            node = node.serving_networks(networks);
+        }
         let (stop, stopped) = oneshot::channel::<()>();
         let (events, mut report) = mpsc::unbounded_channel();
         tokio::spawn(node.run(

@@ -295,17 +295,16 @@ m2_read_run() {
   cat "$F01_DIR/$4/stdout"
 }
 
-# m2_start_nodes <flow> <served networks> <short names> [docker run argument]...: removes the
+# m2_start_nodes <flow> <short names> [docker run argument]...: removes the
 # container of each node (a space-separated list) and starts it again on its own volume with
-# the options of the test: the DHT peer, new identities, the served networks (a comma
-# separated list) and the extra arguments.
+# the options of the test: the DHT peer, new identities and the extra arguments.
 m2_start_nodes() {
-  if [ "$#" -lt 3 ]; then echo "m2_start_nodes: usage: m2_start_nodes <flow> <served networks> <short names> [docker run argument]..." >&2; exit 2; fi
-  msn_flow=$1; msn_served=$2; msn_names=$3; shift 3
+  if [ "$#" -lt 2 ]; then echo "m2_start_nodes: usage: m2_start_nodes <flow> <short names> [docker run argument]..." >&2; exit 2; fi
+  msn_flow=$1; msn_names=$2; shift 2
   for msn_short in $msn_names; do
     docker rm -f -v "$(m2_container "$msn_short")" >"$F01_DIR/rm-$msn_short.log" 2>&1 || { cat "$F01_DIR/rm-$msn_short.log" >&2; die "$msn_flow: cannot stop $msn_short"; }
     m2_run_node "$(m2_container "$msn_short")" "$(m2_volume "$msn_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$msn_served" "$@"
+      -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 "$@"
   done
 }
 

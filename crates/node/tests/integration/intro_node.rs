@@ -51,7 +51,7 @@ use pigeon_node::{
         bundle::SqliteBundleStore,
         device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore},
         handle_entry::{HandleStoreSetup, SqliteHandleStore},
-        identity_doc::SqliteIdentityDocStore,
+        identity_doc::{NetworkAdmission, SqliteIdentityDocStore},
         profile::SqliteProfileStore,
     },
 };
@@ -407,8 +407,6 @@ impl RacingNode {
             "--allow-new-identities",
             "--max-identities",
             "10",
-            "--served-network",
-            common::records::SERVED_NETWORK_HEX,
         ])
         .unwrap();
         let path = dir.path().join("directory.db");
@@ -419,7 +417,7 @@ impl RacingNode {
         let docs = Arc::new(
             SqliteIdentityDocStore::open_with_admission(
                 &path,
-                config.identity_admission.policy().unwrap(),
+                NetworkAdmission::public(config.identity_admission.policy().unwrap()),
                 gate.clone(),
             )
             .unwrap(),
@@ -475,7 +473,7 @@ impl RacingNode {
         let shares = DirectoryStores::open(
             &shares_dir.join("directory.db"),
             &peer,
-            config.identity_admission.policy().unwrap(),
+            NetworkAdmission::public(config.identity_admission.policy().unwrap()),
             config.prekey_limits().unwrap(),
             handle_setup(&config),
             &gate,
@@ -994,7 +992,7 @@ fn handle_store(
     Arc::new(
         SqliteHandleStore::open(
             path,
-            config.identity_admission.policy().unwrap(),
+            NetworkAdmission::public(config.identity_admission.policy().unwrap()),
             handle_setup(config),
             gate.clone(),
         )

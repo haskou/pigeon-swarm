@@ -164,8 +164,7 @@ f09_run_node() {
     --init --read-only --cap-drop ALL --security-opt no-new-privileges:true \
     --pids-limit 256 --memory 256m \
     -e PIGEON_LISTEN="/ip4/0.0.0.0/tcp/$F01_PORT" \
-    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 \
-    -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" "$@" \
+    -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 "$@" \
     "$F01_NODE_IMAGE" >"$F01_DIR/$rn9_name-run.log" 2>&1 \
     || { cat "$F01_DIR/$rn9_name-run.log" >&2; die "F09: cannot start $rn9_name"; }
   f01_own "$rn9_name"

@@ -50,8 +50,9 @@ pigeon-sdk = { path = "../crates/sdk" }
 # no feature: the key file and locator readers are the product build.
 pigeon-store = { path = "../crates/store" }
 # The request-response codec trait of the two stream codecs of `pigeon-net`, and its in-memory stream;
-# the features unify with the product set `pigeon-net` names (root `Cargo.toml`).
-libp2p = { version = "=0.57.1", default-features = false, features = ["request-response"] }
+# the features unify with the product set `pigeon-net` names (root `Cargo.toml`). `tls` and `ed25519`
+# give the `tls_certificate` target the certificate parser and the host key of its seeds.
+libp2p = { version = "=0.57.1", default-features = false, features = ["ed25519", "request-response", "tls"] }
 # The vendored `yamux` the node links (the patch below), driven directly by the `yamux_frames`
 # target: the exact version of the product lock.
 yamux = "=0.14.1"
@@ -61,10 +62,11 @@ prost = "0.14.4"
 # the type `StoredRowReader::record` takes (the product's own version).
 zeroize = "1.9.1"
 
-# The product patch of `yamux` (root `Cargo.toml`, `vendor/yamux/PIGEON-PATCH.md`): `pigeon-net` and
-# `pigeon-sdk` reach `libp2p-yamux`, so the harness builds the same patched copy as the product.
+# The product patches of `yamux` and `libp2p-tls` (root `Cargo.toml`, `PIGEON-PATCH.md` of each copy):
+# `pigeon-net` and `pigeon-sdk` reach both, so the harness builds the same patched copies as the product.
 [patch.crates-io]
 yamux = { path = "../vendor/yamux" }
+libp2p-tls = { path = "../vendor/libp2p-tls" }
 
 # The dev profile of the harness tests, as in the product workspace (root `Cargo.toml`): every
 # dependency is optimized, because the `opened_payload` tests seal and open thousands of inputs on real
@@ -192,6 +194,15 @@ bench = false
 [[bin]]
 name = "yamux_frames"
 path = "fuzz_targets/yamux_frames.rs"
+test = false
+doc = false
+bench = false
+
+# The certificate parser of the vendored `libp2p-tls`, which reads the bytes of a peer that has proved
+# nothing yet (docs/security/fuzzing.md, "Decoder targets", family F14).
+[[bin]]
+name = "tls_certificate"
+path = "fuzz_targets/tls_certificate.rs"
 test = false
 doc = false
 bench = false

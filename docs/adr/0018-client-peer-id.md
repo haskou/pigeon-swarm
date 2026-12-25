@@ -41,13 +41,15 @@ Amended 2026-12-24: 3.1 item 2, 4.3 and section 6: the number of connections is 
 Every libp2p connection is authenticated with a key pair on each side, and the `PeerId` is the hash of the public
 key. The client authenticates the node by the `PeerId` in the address it dials (`pigeon://<peer-id>@host:port`, not built yet). This ADR fixes the **client's own** `PeerId`. The node sees it on every connection (it is
 sent inside the encrypted part of the handshake, so a passive observer of the wire does not see it: TLS 1.3 sends the
-client certificate under the handshake keys, RFC 8446 §2 and §4.4; Noise XX sends the identity payload in its third
-message; the node is the only party that reads it, because the client has already authenticated the node by its
-expected `PeerId`).
+client certificate under the handshake keys, over TCP and QUIC, RFC 8446 §2 and §4.4; the party that
+reads it is whoever answers at the address). The client finishes the TLS handshake and sends its certificate before the
+swarm compares the `PeerId` of the other end with the expected one, so someone on the path who answers with a key of
+its own reads the client's `PeerId` and gets no further. For a client that shows nothing: the key is fresh for each
+connection (section 1.1). A node that dials shows its stable `PeerId` ([ADR 0003](0003-private-network-transport.md), F11).
 
-The client endpoint admits any `PeerId`. A client is not a network member and never holds the `pnet` key (private networks are not built yet), so the
+The client endpoint admits any `PeerId`. A client is not a network member and never holds the `pnet` key, so the
 membership gate of private networks ([ADR 0003 section 3.3](0003-private-network-transport.md#33-membership-gate-custom-construction-for-security-review);
-not built yet, planned for milestone M3) applies to node-to-node connections only: a node rejects the connection if the
+its certificate half is not built yet, planned for milestone M3) applies to node-to-node connections only: a node rejects the connection if the
 `PeerId` of the other end does not have a valid membership certificate, and that never refuses a fresh client `PeerId`.
 
 ADR 0015 §3 and O4 spotted why this matters: a call-signal design that keeps every `AccountId` out of the node's
@@ -166,7 +168,7 @@ only when the IP changes or is shared, and when nodes collude.
 | at one node, after the client's IP changed (Wi-Fi to mobile, VPN on or off) | not linked by the `PeerId`; reads of one mailbox are linked to each other by its id (it is the same mailbox), and to no device or account (see below) | **linked** | **linked** | **linked** |
 | at one node, in a later run (app restart, another day) | not linked | not linked | **linked** | **linked** |
 | at two nodes that compare notes (colluding, or one operator running both) | IP only | **linked** while the process lives | IP only | **linked** |
-| at nodes of two different networks (the identity is in both; private networks are not built yet) | IP only | **linked** | IP only | **linked**; [ADR 0003 section 3.1](0003-private-network-transport.md#31-transport-matrix) gives every private network its own node `PeerId` so the same node cannot be correlated, and D hands them one client `PeerId` |
+| at nodes of two different networks (the identity is in both; in a private network a node serves a client its mailboxes only, [ADR 0038 section 2.2](0038-client-access-to-the-networks-of-a-node.md#22-one-set-of-stores-for-each-network-and-one-empty-set)) | IP only | **linked** | IP only | **linked**; [ADR 0003 section 3.1](0003-private-network-transport.md#31-transport-matrix) gives every private network its own node `PeerId` so the same node cannot be correlated, and D hands them one client `PeerId` |
 | from two accounts hosted by one process (a bot runner, the CLI) | not linked | **linked** | not linked if the device secret is per account | **linked** unless one key per account |
 | from two devices of one account | not linked | not linked | not linked | not linked (the key is device-local) |
 
@@ -191,7 +193,8 @@ what happens between connections.
 ### 4.3 Reconnect cost and rate limits, option by option
 
 - **Handshake.** `libp2p-quic` 0.14.0 and `libp2p-tls` 0.7.0 set no 0-RTT or early-data option, so the
-  rustls defaults apply: early data off, a client session store on, tickets issued (section 10). A reconnect
+  rustls default applies: early data off (section 10). The copy of `libp2p-tls` that Pigeon builds turns session
+  resumption off for TCP and QUIC: no client session store, no tickets ([ADR 0004 section 6](0004-crate-graph.md#6-cryptographic-toolkits-below-other-crates)). A reconnect
   therefore costs a 1-RTT handshake in every option: about 55 ms to connected at 50 ms RTT (ADR 0009 §1.2). Ticket
   resumption could only work inside one swarm, which means with the same key and so no new link, and each connect
   builds a new swarm and a new store. A new key pair costs one
@@ -309,7 +312,7 @@ where the per-prefix limits live. This ADR keeps the rules and the values; those
 
 ## 10. Sources
 
-- ADR 0025 section 10, ADR 0021 section 2.0, threat model section 2, ADR 0003 (private networks; not built yet), ADR 0001 section 2.3.1; ADR 0009 §1.2 and §2.2 (the browser transport is not built yet); ADR 0010; ADR 0013
+- ADR 0025 section 10, ADR 0021 section 2.0, threat model section 2, ADR 0003 (private networks), ADR 0001 section 2.3.1; ADR 0009 §1.2 and §2.2 (the browser transport is not built yet); ADR 0010; ADR 0013
   row 18; ADR 0014 section 2.11; ADR 0015 §2.5, §3, O4.
 - Code read: `crates/libp2p-client/src/transport.rs` (`build_swarm`, module doc), `crates/libp2p-client/src/libp2p_node.rs` (module doc),
   `crates/node/src/connection_gate/ledger.rs` (`max_established_per_peer`), `crates/node/src/challenge.rs`
@@ -319,8 +322,8 @@ where the per-prefix limits live. This ADR keeps the rules and the values; those
   nothing); `libp2p-tls` verifies the client certificate with `with_client_cert_verifier` (`src/lib.rs`).
 - RFC 8446 (TLS 1.3) §2 and §4.4: the client `Certificate` is sent encrypted under the handshake keys.
   https://www.rfc-editor.org/rfc/rfc8446
-- libp2p Noise specification (identity payload inside the encrypted handshake messages):
-  https://github.com/libp2p/specs/blob/master/noise/README.md
+- libp2p TLS specification (the identity key and its signature in an extension of the certificate):
+  https://github.com/libp2p/specs/blob/master/tls/tls.md
 
 ## 11. The decided row of the spec: no proof of work for client `PeerId`s
 

@@ -54,7 +54,7 @@ named, with what covers them.
 
 Each subsection 3.N below states the decision and its reasons, then the values and rules of the same N. "Rule 3.8.N" is rule N of section 3.8. D1 to D6, G1 to G4, R1 to R4, C1 to C3 and F1 to F6 name its decisions, goals, residual risks, constructions and follow-ups. The rows of section 3.3 are cited by number as "ADR 0013 row N".
 
-Versions read from source on 2026-10-23 (cargo volumes `pigeon-cargo-git` and `pigeon-cargo-registry`, through `./dev`): libsignal commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (v0.105.4, [ADR 0001 section 2.8.1](0001-seed-and-identity-derivation.md#281-the-libsignal-pin-and-what-a-bump-re-reads)); `rand` 0.9.5 and 0.10.3; `rand_core` 0.6.4 and 0.9.5; `getrandom` 0.2.17, 0.3.4 and 0.4.3; `libp2p-identity` 0.3.0; `libp2p-noise` 0.47.0; `snow` 0.10.0; `openmls` 0.9.2, `openmls_rust_crypto` 0.6.0, `hpke-rs-rust-crypto` 0.7.0 (not yet in the workspace lockfile); `openssl-src` 300.6.1+3.6.3; `quinn-proto` 0.11.19, `libp2p-quic` 0.14.0, `libp2p-tls` 0.7.0, `rcgen` 0.13.2. Read from source on 2026-12-05, at the versions of the workspace lockfile: `getrandom` 0.2.17 (its Linux backend, section 3.1 rule 1); `libsqlite3-sys` 0.40.0 with `sqlcipher-src` 420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2 (bundled `SQLCipher` 4.20.0) and `openssl-src` 300.6.1+3.6.3 (section 3.5)
+Versions read from source on 2026-10-23 (cargo volumes `pigeon-cargo-git` and `pigeon-cargo-registry`, through `./dev`): libsignal commit `b2a5c30f3245c1bcad04b27b1e752a38321c793d` (v0.105.4, [ADR 0001 section 2.8.1](0001-seed-and-identity-derivation.md#281-the-libsignal-pin-and-what-a-bump-re-reads)); `rand` 0.9.5 and 0.10.3; `rand_core` 0.6.4 and 0.9.5; `getrandom` 0.2.17, 0.3.4 and 0.4.3; `libp2p-identity` 0.3.0; `libp2p-noise` 0.47.0; `snow` 0.10.0; `openmls` 0.9.2, `openmls_rust_crypto` 0.6.0, `hpke-rs-rust-crypto` 0.7.0 (not yet in the workspace lockfile); `openssl-src` 300.6.1+3.6.3; `quinn-proto` 0.11.19, `libp2p-quic` 0.14.0, `libp2p-tls` 0.7.0, `rcgen` 0.13.2. Read from source on 2026-12-05, at the versions of the workspace lockfile: `getrandom` 0.2.17 (its Linux backend, section 3.1 rule 1); `libsqlite3-sys` 0.40.0 with `sqlcipher-src` 420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2 (bundled `SQLCipher` 4.20.0) and `openssl-src` 300.6.1+3.6.3 (section 3.5). Read from source on 2026-12-23: `rustls` 0.23.46, `aws-lc-rs` 1.18.2 and `aws-lc-sys` 0.46.0 (section 3.5)
 
 ### 3.1 One source: the operating system's generator, drawn per value (decision D2)
 
@@ -188,7 +188,7 @@ adds it.
 | 15 | XEdDSA signature randomness `Z` (device auth key, identity key) | 64 | inside libsignal `calculate_signature` | `rng` passed by `crypto` | OS; **hedged by libsignal itself** (section 3.5) | — | — | — |
 | 16 | Linking: temporary identity, temporary device key and QR nonce ([ADR 0025 section 10](0025-device-linking-bundle.md#10-devices-the-user-steps), step 1) | nonce 16 | `crypto/src/identity_records/linking_bundle/temporary.rs` `generate_with` (the nonce, `random::fill`) and `crypto/src/identity_records/linking_bundle/temporary_device_key.rs` (the temporary device key) | — | Temporary identity: row 14; temporary device key: row 9, OS only. QR nonce (the linking nonce): **OS only**, through the aborting draw path, no domain: the profile is made only by linking, so `HK` never exists when the nonce is drawn, and a hedge of the nonce alone would add nothing while the temporary key pairs (row 14) are not hedged (ADR 0025 §2.1) | — | — | — |
 | 17 | OpenMLS: leaf and path secrets, HPKE ephemeral keys, signature keys | — | the communities work (milestone M6) | `openmls_rust_crypto` provider generator (section 3.5) | Requirements for the MLS build in section 3.5 (F4) | — | — | — |
-| 18 | libp2p internals: the client's connection identity, Noise ephemeral keys; QUIC connection ids, stateless-reset key, address-validation tokens; TLS certificate key | 32 / varies | inside libp2p, `quinn-proto`, `rcgen`; the client's connection identity inside libp2p in `libp2p-client` (`SwarmBuilder::with_new_identity()`, a fresh Ed25519 key per connection, ADR 0018) | Connection identity and Noise: `StdRng` seeded from `ThreadRng`; QUIC: `rand::rng()` (`ThreadRng`) in `quinn-proto` `cid_generator.rs`, `token.rs`, `config/mod.rs` l.187, except the reset key, which `libp2p-quic` `config.rs` l.167-172 derives from the keypair that the node hands it, built from the opened seed of row 40 (`derive_secret`, called inside libp2p, never by the node); TLS certificate key: `rcgen` `KeyPair::generate_for` with `ring` `SystemRandom` (OS) (section 3.5) | OS through rand's `ThreadRng` or `ring`; covered by D2 rule 3 and by the health check, which the node runs at start before any of these draws, and the CLI at start before it builds a connection (section 3.7); the node's own identity is not drawn by libp2p (row 40) | — | — | — |
+| 18 | libp2p internals: the client's connection identity; TLS ephemeral keys (X25519 and ML-KEM-768) and hello randoms; QUIC connection ids, stateless-reset key, address-validation tokens; TLS certificate key; the `pnet` nonce of each connection of a private network (24 bytes, sent in clear) | 32 / varies | inside libp2p, `libp2p-pnet`, `quinn-proto`, `rcgen`; the client's connection identity inside libp2p in `libp2p-client` (`SwarmBuilder::with_new_identity()`, a fresh Ed25519 key per connection, ADR 0018) | Connection identity: `StdRng` seeded from `ThreadRng`; TLS ephemeral keys and hello randoms: `aws-lc-rs`, `RAND_bytes` of AWS-LC, a generator per thread that takes OS entropy at each seeding (section 3.5); QUIC: `rand::rng()` (`ThreadRng`) in `quinn-proto` `cid_generator.rs`, `token.rs`, `config/mod.rs` l.187, except the reset key, which `libp2p-quic` `config.rs` l.167-172 derives from the keypair that the node hands it, built from the opened seed of row 40 (`derive_secret`, called inside libp2p, never by the node); TLS certificate key: `rcgen` `KeyPair::generate_for` with `ring` `SystemRandom` (OS) (section 3.5); `pnet` nonce: `rand::fill` (`ThreadRng`) in `libp2p-pnet` 0.27.0 `lib.rs`, 24 random bytes per connection | OS through rand's `ThreadRng`, `ring` or the generator of AWS-LC; covered by D2 rule 3 and by the health check, which the node runs at start before any of these draws, and the CLI at start before it builds a connection (section 3.7); the node's own identity is not drawn by libp2p (row 40) | — | — | — |
 | 19 | `SQLCipher` per-page IVs and file salt | 16 | inside `SQLCipher` | OpenSSL 3.6 `RAND_bytes` (`sqlcipher.c` of `sqlcipher-src`, `sqlcipher_openssl_random`; section 3.5) | OS through OpenSSL's DRBG (reseeds on fork: the `fork_id` check of `providers/implementations/rands/drbg.c`); not hedged (third-party) | — | — | — |
 | 20 | T1 `os-keychain` factor value (ADR 0008 §2.3 rule 3, ADR 0008 §2.8 row `0x10`) | 32 | `crypto/src/local_protection/factor_modes/os_keychain.rs` `create_with_os_keychain` (when the T1 tier is set up for a new root key) and `rewrap_onto_os_keychain` (each time an existing root key is re-wrapped onto T1: a move of a password-only profile, the link of a new device), one shared draw | `random::hedged` through the shared helper `crypto/src/random/process_context.rs` (`R` from the aborting draw path, section 3.6) | Hedged; drawn by `pigeon-crypto` and handed to the `platform` store adapter. Both flows have the root key **before** the T1 value (the root key takes no input from the factor), so `HK` always exists. The re-wrap of an existing root key repeats `HK`, so under a constant `R` an empty context would give the same value at every retry and every later move, and a superseded item would open the new wrap | `HK` / — | `pigeon.random.os-keychain-value.v1` | u64 BE process start time (ms, read once through the `pigeon_platform::clock` port) ‖ u64 BE per-domain process counter (as rows 3, 9, 26 and 27; a value made many times, section 3.2) |
 | 21 | ML-DSA signing randomness `rnd` ([ADR 0012 section 10.7](0012-crypto-agility-and-pq-roadmap.md#107-the-ml-dsa-implementation-rustcrypto-ml-dsa-011) condition 7) | 32 | `crypto/src/identity_pq.rs` `IdentityPqKey::sign` | `random::nonzero_block` | OS: drawn by `pigeon-crypto` through the aborting path (an all-zero block aborts, section 3.7) and handed to `sign_randomized` in a one-shot generator; **hedged by FIPS 204 itself** (ρ″ = H(K ‖ rnd ‖ μ)), as row 15 is by libsignal | — | — | — |
@@ -352,6 +352,16 @@ arguments and take no generator; the file imports `rand` only inside its `#[cfg(
 number of `pigeon-crypto` (`SafetyNumber::between`, ADR 0001 section 2.11.1) is a pure function of two public keys and
 adds no row to section 3.3.
 
+**AWS-LC, below the TLS of libp2p, keeps a generator per thread.** Read from source, `rustls` 0.23.46 with its `aws-lc-rs`
+provider: the X25519 and ML-KEM-768 keys of a handshake, the hello randoms and the ECDSA nonces of the handshake
+signature all come from `RAND_bytes` of AWS-LC (`aws-lc-sys` 0.46.0, `crypto/fipsmodule/rand/rand.c`). It is an AES
+CTR-DRBG for each thread, seeded again after 4 096 calls, and before the next output when the process has forked
+(`rand_check_ctr_drbg_uniqueness`; it seeds again on every call where the platform cannot detect a fork). Each
+seeding takes two inputs: CPU jitter with OS entropy, or OS entropy with the CPU instruction (`RDRAND`, `RNDR`) where the
+build option `AWS_LC_SYS_NO_JITTER_ENTROPY` is set or AWS-LC detects support for virtual machine snapshots
+(`entropy/entropy_sources.c`). So OS entropy enters each seeding in both forms, and a failed source stops the
+process (`abort`). Pigeon neither seeds nor configures it, and does not hedge it (third-party, as `SQLCipher` in row 19).
+
 **OpenMLS (note for the MLS build, F4).** Read from source, `openmls_rust_crypto` 0.6.0 `src/provider.rs`: the
 provider `RustCrypto` holds `rng: RwLock<rand_chacha::ChaCha20Rng>` seeded **once** by `ChaCha20Rng::from_entropy()`
 (l.50; `rand_core` 0.6.4, which calls `getrandom` 0.2 and **panics** on failure), never reseeded. Every
@@ -371,8 +381,7 @@ check runs before a provider exists).
 **libp2p.** `libp2p-identity` 0.3.0 `src/ed25519.rs` l.190 generates a key (`Keypair::generate_ed25519`) with
 `rand::make_rng::<rand::rngs::StdRng>()`; the node never calls it, because its key is built from the opened seed of
 row 40 (ADR 0031 section 5.5) and `crates/node/clippy.toml` bans the call, while the client still draws its
-per-connection identity this way (row 18); `libp2p-noise` 0.47.0 `src/protocol.rs` l.172 gives `snow` a fresh
-`StdRng` from `make_rng` per handshake. With the `thread_rng` feature of `rand` 0.10.3 enabled in our graph
+per-connection identity this way (row 18). With the `thread_rng` feature of `rand` 0.10.3 enabled in our graph
 (`cargo tree -e features -i rand@0.10.3`), `make_rng` seeds from `ThreadRng`: ChaCha12, reseeded from `SysRng` every
 1024 blocks, panics if a reseed fails, and **not reseeded on fork** (`rand-0.10.3/src/rngs/thread.rs`). D2 rule 3
 (no fork without exec) and the health check cover it (the node runs the check at start, before it makes any node key file).
@@ -445,7 +454,7 @@ The rules of the health check are below. What it is not: it catches a stuck or z
   first draw (a `OnceLock`, so a library user such as an SDK bot gets it without calling anything), and the CLI,
   the node and the desktop client call it explicitly at start, through `pigeon_platform::secure_process`, so a failure
   shows before any network or storage work (the Node.js binding and the web Worker do not call it yet: Not built yet). The first-draw check alone covers the
-  draws through `pigeon-crypto` (row 12) only; the libp2p draws of row 18 (Noise, QUIC, TLS, the client's connection identity) run before
+  draws through `pigeon-crypto` (row 12) only; the libp2p draws of row 18 (QUIC, TLS, the client's connection identity) run before
   the node's first `pigeon-crypto` draw, so the node's call at start is what covers them.
 - **What.** Draw two blocks of 32 bytes from the same OS source the production path reads, but **below its gate**:
   the check calls `OsRng.try_fill_bytes` directly, not the gated draw
@@ -903,46 +912,51 @@ this type and no sealing, and the node gets their public halves through
 
 **Module notes: `crates/crypto/src/node_keys.rs`, `node_keys/file.rs` and `crates/crypto-primitives/src/node_keys.rs`.**
 
-The long-lived node keys at rest ([ADR 0031](0031-node-key-at-rest.md) sections 5.1, 5.2 and 5.5; rows 11, 37 to 40
-and 44).
+The long-lived node keys at rest ([ADR 0031](0031-node-key-at-rest.md) sections 5.1, 5.2, 5.5 and 5.8; rows 11, 37 to
+40 and 44).
 
 ```text
 sealed file  = version 0x01 ‖ kind ‖ n ‖ network id (n) ‖ nonce (12) ‖ ciphertext (32) ‖ tag (16)   63 + n bytes
-kind         = 0x01 identity seed, 0x02 node secret, 0x03 pnet key (parsed, refused by both slots), 0x04 reserved
+kind         = 0x01 identity seed, 0x02 node secret, 0x03 pnet key (its own slot only), 0x04 reserved
 AES-256-GCM key = the operator key
 AAD          = "pigeon.node.sealed-key.v1" ‖ version ‖ kind ‖ n ‖ network id      (28 to 283 bytes)
 ```
 
 **Where each part lives.** The three key blocks (`OperatorKey`, `NodeSecret`, `NodeHedgeKey`) are locked
-`Secret<[u8; 32]>` blocks of `pigeon-crypto-primitives`, with no byte exit: the AES key of the operator key and
-`OHK` (row 37) are made inside each seal or open and never returned, the labels of rows 11 and 37 to 40 are private
+`Secret<[u8; 32]>` blocks of `pigeon-crypto-primitives`, with no byte exit: the AES key of the operator key and `OHK`
+(row 37) are made inside each seal or open and never returned, the labels of rows 11 and 37 to 40 are private
 constants of that file, and no row is a `HedgeDomain` variant (their `S` is not `HK`); the rows go through
 `random::hedge::hedged_node_value`, the derivation of section 3.2 with a fresh `R`. A seal refuses an AAD over 283
-bytes or a network id over 255 bytes before `R` is drawn. `pigeon-crypto` wraps each block in a type with a
-private field, adds the identity seed block (`NodeIdentitySeed`, filled in place by the opener and consumed once
-by `with_keypair_bytes`, ADR 0031 section 5.5 requirement 1), the slot and the process context, and takes the
-`NodeCharter` on every function that draws, builds, seals or opens.
+bytes or a network id over 255 bytes before `R` is drawn. `pigeon-crypto` wraps each block in a type with a private
+field, adds two locked blocks of its own, the slot and the process context, and takes the `NodeCharter` on every
+function that draws, builds, seals or opens. The two blocks are the identity seed (`NodeIdentitySeed`, consumed once
+by `with_keypair_bytes`, ADR 0031 section 5.5 requirement 1) and the `pnet` key of a private network (`NetworkKey`,
+consumed once by `with_pnet_key_bytes`, ADR 0031 section 5.8); each is filled in place by its opener
+(`open_identity_seed`, `open_network_key`) through `OperatorKey::open_block_into`, and the AAD separates the kinds.
 
-**The slot decides** (`node_keys/file.rs`). The slot is the function (node secret or identity seed) and a
+**The slot decides** (`node_keys/file.rs`). The slot is the function (node secret, identity seed or `pnet` key) and a
 `NodeInstance` (`Public`, or `Private` with a `NetworkId` of 1 to 255 bytes, so `n = 0` exactly for the public
-instance). One builder writes the header and the AAD from the slot; the reader takes neither from the file. It
-refuses, in this order and before any AEAD work: more than 319 bytes; fewer bytes than the header fields it names;
-a version outside `[1, 1]`; an unknown kind; the reserved kind `0x04`; another kind than the slot's
-(`KindMismatch`); an `n` its kind does not allow (`0x03` needs 1 to 255); another `n` or network id than the
-slot's (`NetworkMismatch`); a length other than `63 + n`. Then AES-GCM opens with the AAD of the slot; a failed tag
-zeroes the target block and builds no key value.
+instance). `open_network_key` takes a `NetworkId` and no `NodeInstance`, so a `pnet` slot is never the public one. One
+builder writes the header and the AAD from the slot; the reader takes neither from the file. It refuses, in this order
+and before any AEAD work: more than 319 bytes; fewer bytes than the header fields it names; a version outside
+`[1, 1]`; an unknown kind; the reserved kind `0x04`; another kind than the slot's (`KindMismatch`); an `n` its kind
+does not allow (`0x03` needs 1 to 255); another `n` or network id than the slot's (`NetworkMismatch`); a length other
+than `63 + n`. Then AES-GCM opens with the AAD of the slot; a failed tag zeroes the target block and builds no key
+value.
 
 **What leaves.** A new node secret (row 39) or identity seed (row 40) leaves only as the bytes of a sealed file
-(`seal_new_node_secret`, `seal_new_identity_seed`); its value exists only after the file is opened, so the key on
-disk is the key in use (ADR 0031 section 5.3 rule 3). The process start time comes from the clock port passed in
-(this crate reads no clock), the counters are the rows' own in `random/process_context.rs`. The operator key of the
-host command (row 44) is drawn straight into the locked block of `pigeon-platform` (`draw_operator_key`); a read
-key is built only from the platform reader's block (`OperatorKey::from_file_block`, which refuses all zero).
-`NodeHedgeKey` also hedges two values of the node, each from `NHK` as `S` over the process context of its row
-(`NodeHedgeKey::challenge_nonce`, row 12, and `NodeHedgeKey::admission_token_into`, row 45; the labels are private
-constants of the primitive file, and `AdmissionToken::draw` derives the key from the `NodeSecret` it is given and drops it). The
-instance locator of a file name is `public` or the lowercase hex SHA-256 of the network id. Residual: the AES key
-schedule inside `signal_crypto` has no `Drop` (ADR 0002 section 2.10, R1 class).
+(`seal_new_node_secret`, `seal_new_identity_seed`); its value exists only after the file is opened, so the key on disk
+is the key in use (ADR 0031 section 5.3 rule 3). The `pnet` key (kind `0x03`) has no sealer in a product build:
+`seal_network_key_for_tests` seals it with rows 37 and 38 and exists under the `test-support` feature only, until the
+invitation work (ADR 0031 section 5.8). The process start time comes from the clock port passed in (this crate reads
+no clock), the counters are the rows' own in `random/process_context.rs`. The operator key of the host command (row
+44) is drawn straight into the locked block of `pigeon-platform` (`draw_operator_key`); a read key is built only from
+the platform reader's block (`OperatorKey::from_file_block`, which refuses all zero). `NodeHedgeKey` also hedges two
+values of the node, each from `NHK` as `S` over the process context of its row (`NodeHedgeKey::challenge_nonce`, row
+12, and `NodeHedgeKey::admission_token_into`, row 45; the labels are private constants of the primitive file, and
+`AdmissionToken::draw` derives the key from the `NodeSecret` it is given and drops it). The instance locator of a file
+name is `public` or the lowercase hex SHA-256 of the network id. Residual: the AES key schedule inside `signal_crypto`
+has no `Drop` (ADR 0002 section 2.10, R1 class).
 
 **Module notes: `crates/crypto-primitives/src/random.rs` and `random/hedge.rs`.**
 
@@ -1253,7 +1267,7 @@ Residual risks (G4):
   `rust/protocol/src/session.rs`, `rust/protocol/src/ratchet.rs`, `rust/protocol/src/state/kyber_prekey.rs`;
   `rand_core-0.9.5/src/lib.rs`; `rand_core-0.6.4/src/lib.rs` (`from_entropy`); `rand-0.10.3/src/lib.rs`
   (`make_rng`) and `src/rngs/thread.rs`; `getrandom-0.3.4` and `getrandom-0.4.3` `src/backends.rs` and backends;
-  `libp2p-identity-0.3.0/src/ed25519.rs`; `libp2p-noise-0.47.0/src/protocol.rs`;
+  `libp2p-identity-0.3.0/src/ed25519.rs`;
   `openmls_rust_crypto-0.6.0/src/provider.rs`; `hpke-rs-rust-crypto-0.7.0/src/lib.rs`;
   `getrandom-0.2.17/src/lib.rs`, `src/linux_android_with_fallback.rs`, `src/util_libc.rs` and `src/use_file.rs`;
   `libsqlite3-sys-0.40.0/build.rs`; `sqlcipher-src-420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2/sqlcipher/sqlcipher.c`
@@ -1267,7 +1281,7 @@ grep -rnE 'OsRng|SysRng|thread_rng|rand::rng|rand::random|fill_bytes|random_rang
 ./dev sh -c 'cd /usr/local/cargo/git/checkouts/libsignal-*/b2a5c30/rust && sed -n 66,117p core/src/curve/curve25519.rs'
 ./dev sh -c 'cd /usr/local/cargo/registry/src/*/ && sed -n 30,52p openmls_rust_crypto-0.6.0/src/provider.rs \
   && sed -n 286,295p hpke-rs-rust-crypto-0.7.0/src/lib.rs && sed -n 186,192p libp2p-identity-0.3.0/src/ed25519.rs \
-  && sed -n 168,174p libp2p-noise-0.47.0/src/protocol.rs && sed -n 103,113p rand-0.10.3/src/lib.rs \
+  && sed -n 103,113p rand-0.10.3/src/lib.rs \
   && grep -n "getrandom_fn(" getrandom-0.3.4/src/backends/linux_android_with_fallback.rs \
   && cat getrandom-0.2.17/src/linux_android_with_fallback.rs getrandom-0.2.17/src/use_file.rs \
   && grep -n -A10 "fn getrandom_syscall" getrandom-0.2.17/src/util_libc.rs \

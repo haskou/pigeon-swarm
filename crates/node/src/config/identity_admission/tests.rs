@@ -1,27 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The flags of the admission of new identities: off by default, a quota with the switch and not
-//! without it, a network with or without it, and ids that are bytes.
+//! The flags of the admission of new identities: off by default, and a quota with
+//! the switch and not without it.
 
 use std::num::NonZeroU64;
 
-use pigeon_proto::identity_records::NetworkId;
+use clap::Parser as _;
 
 use super::IdentityAdmissionError;
-use crate::config::test_support::parse;
-use crate::records::identity_doc::{IdentityAdmission, ServedNetworks};
+use crate::config::{Config, test_support::parse};
+use crate::records::identity_doc::IdentityAdmission;
 
 fn error_of(extra: &[&str]) -> IdentityAdmissionError {
     parse(extra).identity_admission.policy().unwrap_err()
-}
-
-fn open(max_identities: u64, networks: &[&[u8]]) -> IdentityAdmission {
-    let networks = networks
-        .iter()
-        .map(|bytes| NetworkId::new(bytes.to_vec()).unwrap());
-    IdentityAdmission::Open {
-        max_identities: NonZeroU64::new(max_identities).unwrap(),
-        served_networks: ServedNetworks::new(networks).unwrap(),
-    }
 }
 
 #[test]
@@ -37,45 +27,22 @@ fn new_identities_are_off_by_default_and_the_defaults_are_valid() {
 }
 
 #[test]
-fn the_switch_with_a_quota_and_a_network_opens_the_node() {
-    let config = parse(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "250",
-        "--served-network",
-        "7075626c6963",
-    ]);
+fn the_switch_with_a_quota_opens_the_node() {
+    let config = parse(&["--allow-new-identities", "--max-identities", "250"]);
 
     config.validate().unwrap();
     assert_eq!(
         config.identity_admission.policy_or_closed(),
-        open(250, &[b"public"])
-    );
-}
-
-#[test]
-fn several_networks_may_be_given_repeated_or_comma_separated() {
-    let config = parse(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "1",
-        "--served-network",
-        "01,02",
-        "--served-network",
-        "ff",
-    ]);
-
-    config.validate().unwrap();
-    assert_eq!(
-        config.identity_admission.policy_or_closed(),
-        open(1, &[&[1], &[2], &[0xff]])
+        IdentityAdmission::Open {
+            max_identities: NonZeroU64::new(250).unwrap(),
+        }
     );
 }
 
 #[test]
 fn the_switch_without_a_quota_is_refused() {
     assert_eq!(
-        error_of(&["--allow-new-identities", "--served-network", "01"]),
+        error_of(&["--allow-new-identities"]),
         IdentityAdmissionError::MissingQuota
     );
 }
@@ -83,13 +50,7 @@ fn the_switch_without_a_quota_is_refused() {
 #[test]
 fn a_zero_quota_is_refused_with_and_without_the_switch() {
     for extra in [
-        &[
-            "--allow-new-identities",
-            "--max-identities",
-            "0",
-            "--served-network",
-            "01",
-        ][..],
+        &["--allow-new-identities", "--max-identities", "0"][..],
         &["--max-identities", "0"][..],
     ] {
         assert_eq!(error_of(extra), IdentityAdmissionError::ZeroQuota);
@@ -97,85 +58,24 @@ fn a_zero_quota_is_refused_with_and_without_the_switch() {
 }
 
 #[test]
-fn the_switch_without_a_served_network_is_refused() {
-    assert_eq!(
-        error_of(&["--allow-new-identities", "--max-identities", "5"]),
-        IdentityAdmissionError::MissingServedNetwork
-    );
-}
-
-#[test]
 fn a_quota_without_the_switch_is_refused_instead_of_ignored() {
-    for extra in [
-        &["--max-identities", "5"][..],
-        &["--max-identities", "5", "--served-network", "01"],
-    ] {
-        assert_eq!(error_of(extra), IdentityAdmissionError::QuotaWithoutSwitch);
-    }
-}
-
-#[test]
-fn networks_without_the_switch_are_served_by_a_node_closed_to_new_identities() {
-    let config = parse(&["--served-network", "01,02"]);
-    let networks = [[1], [2]].map(|bytes| NetworkId::new(bytes.to_vec()).unwrap());
-
-    assert_eq!(config.validate(), Ok(()));
     assert_eq!(
-        config.identity_admission.policy(),
-        Ok(IdentityAdmission::ClosedServing {
-            served_networks: ServedNetworks::new(networks).unwrap(),
-        })
+        error_of(&["--max-identities", "5"]),
+        IdentityAdmissionError::QuotaWithoutSwitch
     );
 }
 
 #[test]
-fn a_network_id_that_is_not_hexadecimal_is_refused() {
-    for bad in ["0", "abc", "zz", "0x01", "  "] {
-        assert_eq!(
-            error_of(&[
-                "--allow-new-identities",
-                "--max-identities",
-                "5",
-                "--served-network",
-                bad,
-            ]),
-            IdentityAdmissionError::BadNetworkId,
-            "{bad:?}"
-        );
-        assert_eq!(
-            error_of(&["--served-network", bad]),
-            IdentityAdmissionError::BadNetworkId,
-            "{bad:?} without the switch"
-        );
-    }
-}
-
-#[test]
-fn the_longest_network_id_is_taken() {
-    let longest = "ab".repeat(255);
-    let config = parse(&[
-        "--allow-new-identities",
-        "--max-identities",
-        "5",
-        "--served-network",
-        &longest,
-    ]);
-
-    config.validate().unwrap();
+fn the_node_has_no_flag_that_lists_the_networks_it_serves() {
+    let given = ["pigeon-node", "--served-network", "7075626c6963"];
+    assert!(Config::try_parse_from(given).is_err());
 }
 
 #[test]
 fn a_configuration_that_validation_refuses_never_opens_the_node() {
     for extra in [
         &["--allow-new-identities"][..],
-        &[
-            "--allow-new-identities",
-            "--max-identities",
-            "0",
-            "--served-network",
-            "01",
-        ][..],
-        &["--allow-new-identities", "--max-identities", "5"][..],
+        &["--allow-new-identities", "--max-identities", "0"][..],
         &["--max-identities", "5"][..],
     ] {
         let config = parse(extra);

@@ -1,7 +1,7 @@
 === pigeon-node --help
 exit: 0
 --- stdout ---
-Pigeon Swarm node (public network)
+Pigeon Swarm node
 
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
@@ -80,11 +80,9 @@ Options:
       --mailbox-prefix-divisor <DIVISOR>
           On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --allow-new-identities
-          Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
+          Allow identities to enter the public network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits, when it lists that network (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
       --max-identities <MAX_IDENTITIES>
           Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
-      --served-network <SERVED_NETWORKS>
-          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them, and a username only in one of them. Needed with `--allow-new-identities`; without it, the accounts that already entered through this node can still publish a new username in these networks [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
           One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>
@@ -94,7 +92,7 @@ Options:
       --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
           Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
       --intro-budget-bytes <INTRO_BUDGET_BYTES>
-          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB, and 128 MiB with a private network. Default: 1/16 of `--max-total-bytes`, raised to 128 MiB with a private network [env: PIGEON_INTRO_BUDGET_BYTES=]
       --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
           Bytes of the intro budget reserved for temporary linking queues. At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
       --intro-expiry-days <INTRO_EXPIRY_DAYS>
@@ -161,8 +159,18 @@ Options:
           First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
       --port-range-end <PORT_RANGE_END>
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
+      --private-network <PRIVATE_NETWORKS>
+          A private network this node runs, as the lowercase hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). It runs only when the data directory holds its sealed `pnet` key file; without the file the node warns and serves the rest [env: PIGEON_PRIVATE_NETWORKS=]
+      --private-listen <PRIVATE_LISTEN>
+          The one listen address of a private network, as `<network id>=/ip4/<address>/tcp/<port>` or with `/ip6` (repeatable, or comma-separated in the env var). Port 0 takes a port of `--port-range-start` to `--port-range-end`. Without it the network listens on `/ip4/0.0.0.0/tcp/0` [env: PIGEON_PRIVATE_LISTEN=]
+      --private-peer <PRIVATE_PEERS>
+          A peer that a private network dials, as `<network id>=/ip4/<address>/tcp/<port>/p2p/<peer-id>` or with `/ip6` (repeatable, or comma-separated in the env var). At most 8 for each network [env: PIGEON_PRIVATE_PEERS=]
+      --private-max-mailboxes <PRIVATE_MAX_MAILBOXES>
+          The most mailboxes of a private network, as `<network id>=<number>` (repeatable, or comma-separated in the env var). A mailbox there always needs an admission token. No default: without it the network takes no mailbox. Each mailbox must get at least 1 MiB of the 1/8 of `--max-total-bytes` that the network has [env: PIGEON_PRIVATE_MAX_MAILBOXES=]
+      --private-max-incoming-connections <PRIVATE_MAX_INCOMING_CONNECTIONS>
+          Connections of each private network, taken from `--max-incoming-connections`. Each `--private-peer` of the network takes one of them. The public instance must keep at least half of the total [env: PIGEON_PRIVATE_MAX_INCOMING_CONNECTIONS=] [default: 16]
       --max-notify-streams <MAX_NOTIFY_STREAMS>
-          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
+          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections` less the share of the private networks; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
       --accepted-pow-difficulty <ACCEPTED_POW_DIFFICULTY>
           Bits of proof of work the node requires in the PeerId of every node peer (ADR 0034 section 2.7); validated at start, and checked on every connection that proves itself as a node (a client carries no proof). The protocol floor, 28, to the ceiling, 40; a higher value will only isolate this node from peers that hold less [env: PIGEON_ACCEPTED_POW_DIFFICULTY=] [default: 28]
       --proof-deadline-secs <PROOF_DEADLINE_SECS>
@@ -188,7 +196,7 @@ Options:
 === pigeon-node -h
 exit: 0
 --- stdout ---
-Pigeon Swarm node (public network)
+Pigeon Swarm node
 
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
@@ -267,11 +275,9 @@ Options:
       --mailbox-prefix-divisor <DIVISOR>
           On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --allow-new-identities
-          Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
+          Allow identities to enter the public network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits, when it lists that network (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
       --max-identities <MAX_IDENTITIES>
           Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
-      --served-network <SERVED_NETWORKS>
-          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them, and a username only in one of them. Needed with `--allow-new-identities`; without it, the accounts that already entered through this node can still publish a new username in these networks [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
           One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>
@@ -281,7 +287,7 @@ Options:
       --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
           Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
       --intro-budget-bytes <INTRO_BUDGET_BYTES>
-          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB, and 128 MiB with a private network. Default: 1/16 of `--max-total-bytes`, raised to 128 MiB with a private network [env: PIGEON_INTRO_BUDGET_BYTES=]
       --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
           Bytes of the intro budget reserved for temporary linking queues. At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
       --intro-expiry-days <INTRO_EXPIRY_DAYS>
@@ -348,8 +354,18 @@ Options:
           First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
       --port-range-end <PORT_RANGE_END>
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
+      --private-network <PRIVATE_NETWORKS>
+          A private network this node runs, as the lowercase hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). It runs only when the data directory holds its sealed `pnet` key file; without the file the node warns and serves the rest [env: PIGEON_PRIVATE_NETWORKS=]
+      --private-listen <PRIVATE_LISTEN>
+          The one listen address of a private network, as `<network id>=/ip4/<address>/tcp/<port>` or with `/ip6` (repeatable, or comma-separated in the env var). Port 0 takes a port of `--port-range-start` to `--port-range-end`. Without it the network listens on `/ip4/0.0.0.0/tcp/0` [env: PIGEON_PRIVATE_LISTEN=]
+      --private-peer <PRIVATE_PEERS>
+          A peer that a private network dials, as `<network id>=/ip4/<address>/tcp/<port>/p2p/<peer-id>` or with `/ip6` (repeatable, or comma-separated in the env var). At most 8 for each network [env: PIGEON_PRIVATE_PEERS=]
+      --private-max-mailboxes <PRIVATE_MAX_MAILBOXES>
+          The most mailboxes of a private network, as `<network id>=<number>` (repeatable, or comma-separated in the env var). A mailbox there always needs an admission token. No default: without it the network takes no mailbox. Each mailbox must get at least 1 MiB of the 1/8 of `--max-total-bytes` that the network has [env: PIGEON_PRIVATE_MAX_MAILBOXES=]
+      --private-max-incoming-connections <PRIVATE_MAX_INCOMING_CONNECTIONS>
+          Connections of each private network, taken from `--max-incoming-connections`. Each `--private-peer` of the network takes one of them. The public instance must keep at least half of the total [env: PIGEON_PRIVATE_MAX_INCOMING_CONNECTIONS=] [default: 16]
       --max-notify-streams <MAX_NOTIFY_STREAMS>
-          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
+          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections` less the share of the private networks; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
       --accepted-pow-difficulty <ACCEPTED_POW_DIFFICULTY>
           Bits of proof of work the node requires in the PeerId of every node peer (ADR 0034 section 2.7); validated at start, and checked on every connection that proves itself as a node (a client carries no proof). The protocol floor, 28, to the ceiling, 40; a higher value will only isolate this node from peers that hold less [env: PIGEON_ACCEPTED_POW_DIFFICULTY=] [default: 28]
       --proof-deadline-secs <PROOF_DEADLINE_SECS>
@@ -391,7 +407,7 @@ pigeon-node 0.0.0
 === pigeon-node help
 exit: 0
 --- stdout ---
-Pigeon Swarm node (public network)
+Pigeon Swarm node
 
 Usage: pigeon-node [OPTIONS] [COMMAND]
 
@@ -470,11 +486,9 @@ Options:
       --mailbox-prefix-divisor <DIVISOR>
           On an `open` node one source key may hold at most `--max-mailboxes` divided by this number of mailboxes, and never fewer than 8. 2 to 1024 [env: PIGEON_MAILBOX_PREFIX_DIVISOR=] [default: 64]
       --allow-new-identities
-          Allow identities to enter a network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities` and `--served-network`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
+          Allow identities to enter the public network through this node: it then takes the first `IdentityDoc` of an unknown account that a client submits, when it lists that network (ADR 0014 section 2.4.1). Off unless set. Needs `--max-identities`. It gates only identities that enter through this node, not records that arrive by replication or by a bridge [env: PIGEON_ALLOW_NEW_IDENTITIES=]
       --max-identities <MAX_IDENTITIES>
           Most identities that entered through this node. Over it a first `IdentityDoc` gets an explicit quota error and nothing is removed. No default: no number is decided, so the owner must choose one; required with `--allow-new-identities` and meaningless without it [env: PIGEON_MAX_IDENTITIES=]
-      --served-network <SERVED_NETWORKS>
-          A network this node serves, as the hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). A first `IdentityDoc` is taken only if it lists one of them, and a username only in one of them. Needed with `--allow-new-identities`; without it, the accounts that already entered through this node can still publish a new username in these networks [env: PIGEON_SERVED_NETWORKS=]
       --prekey-requester-per-hour <PREKEY_REQUESTER_PER_HOUR>
           One-time prekeys one requester (source prefix) may take per hour from one device (ADR 0014 section 2.7). 1 to 60 [env: PIGEON_PREKEY_REQUESTER_PER_HOUR=] [default: 10]
       --prekey-requester-burst <PREKEY_REQUESTER_BURST>
@@ -484,7 +498,7 @@ Options:
       --max-one-time-prekeys-per-device <MAX_ONE_TIME_PREKEYS_PER_DEVICE>
           Most one-time prekeys the node holds for one device (ADR 0014 section 2.7). 1 to 100, the wire maximum of one batch [env: PIGEON_MAX_ONE_TIME_PREKEYS_PER_DEVICE=] [default: 100]
       --intro-budget-bytes <INTRO_BUDGET_BYTES>
-          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB. Default: 1/16 of `--max-total-bytes` [env: PIGEON_INTRO_BUDGET_BYTES=]
+          Bytes of the intro storage budget, separate from the mailbox quota. At least 16 MiB, and 128 MiB with a private network. Default: 1/16 of `--max-total-bytes`, raised to 128 MiB with a private network [env: PIGEON_INTRO_BUDGET_BYTES=]
       --intro-linking-reserve-bytes <INTRO_LINKING_RESERVE_BYTES>
           Bytes of the intro budget reserved for temporary linking queues. At least 1 MiB. Default: 1/16 of the intro budget [env: PIGEON_INTRO_LINKING_RESERVE_BYTES=]
       --intro-expiry-days <INTRO_EXPIRY_DAYS>
@@ -551,8 +565,18 @@ Options:
           First port that automatic allocation hands out: a listen address with port 0 takes its port from the range. 1024 to 65535, not above `--port-range-end` [env: PIGEON_PORT_RANGE_START=] [default: 29169]
       --port-range-end <PORT_RANGE_END>
           Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start` [env: PIGEON_PORT_RANGE_END=] [default: 29998]
+      --private-network <PRIVATE_NETWORKS>
+          A private network this node runs, as the lowercase hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the env var). It runs only when the data directory holds its sealed `pnet` key file; without the file the node warns and serves the rest [env: PIGEON_PRIVATE_NETWORKS=]
+      --private-listen <PRIVATE_LISTEN>
+          The one listen address of a private network, as `<network id>=/ip4/<address>/tcp/<port>` or with `/ip6` (repeatable, or comma-separated in the env var). Port 0 takes a port of `--port-range-start` to `--port-range-end`. Without it the network listens on `/ip4/0.0.0.0/tcp/0` [env: PIGEON_PRIVATE_LISTEN=]
+      --private-peer <PRIVATE_PEERS>
+          A peer that a private network dials, as `<network id>=/ip4/<address>/tcp/<port>/p2p/<peer-id>` or with `/ip6` (repeatable, or comma-separated in the env var). At most 8 for each network [env: PIGEON_PRIVATE_PEERS=]
+      --private-max-mailboxes <PRIVATE_MAX_MAILBOXES>
+          The most mailboxes of a private network, as `<network id>=<number>` (repeatable, or comma-separated in the env var). A mailbox there always needs an admission token. No default: without it the network takes no mailbox. Each mailbox must get at least 1 MiB of the 1/8 of `--max-total-bytes` that the network has [env: PIGEON_PRIVATE_MAX_MAILBOXES=]
+      --private-max-incoming-connections <PRIVATE_MAX_INCOMING_CONNECTIONS>
+          Connections of each private network, taken from `--max-incoming-connections`. Each `--private-peer` of the network takes one of them. The public instance must keep at least half of the total [env: PIGEON_PRIVATE_MAX_INCOMING_CONNECTIONS=] [default: 16]
       --max-notify-streams <MAX_NOTIFY_STREAMS>
-          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections`; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
+          Most accepted new-message notice streams the node holds over all connections (ADR 0036 rule 5). 1 to `--max-incoming-connections` less the share of the private networks; unset, half of it (59 at the default). A client refused with no capacity polls as before [env: PIGEON_MAX_NOTIFY_STREAMS=]
       --accepted-pow-difficulty <ACCEPTED_POW_DIFFICULTY>
           Bits of proof of work the node requires in the PeerId of every node peer (ADR 0034 section 2.7); validated at start, and checked on every connection that proves itself as a node (a client carries no proof). The protocol floor, 28, to the ceiling, 40; a higher value will only isolate this node from peers that hold less [env: PIGEON_ACCEPTED_POW_DIFFICULTY=] [default: 28]
       --proof-deadline-secs <PROOF_DEADLINE_SECS>
@@ -1365,6 +1389,40 @@ exit: 1
 pigeon-node health: --max-blobs-per-mailbox must be greater than zero
 
 --- end ---
+=== PIGEON_PRIVATE_NETWORKS=0A pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --private-network must name a network as 1 to 255 bytes written as lowercase hexadecimal
+
+--- end ---
+=== PIGEON_PRIVATE_LISTEN=0a=/ip4/127.0.0.1/tcp/1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --private-listen names a network that no --private-network lists
+
+--- end ---
+=== PIGEON_PRIVATE_PEERS=0a=/ip4/127.0.0.1/tcp/1 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --private-peer names a network that no --private-network lists
+
+--- end ---
+=== PIGEON_PRIVATE_MAX_INCOMING_CONNECTIONS=-1 pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value '-1' for '--private-max-incoming-connections <PRIVATE_MAX_INCOMING_CONNECTIONS>': -1 is not in 0..=4294967295
+
+For more information, try '--help'.
+
+--- end ---
 === PIGEON_REDIAL_SECS=0 pigeon-node health
 exit: 1
 --- stdout ---
@@ -1563,12 +1621,12 @@ exit: 1
 pigeon-node health: --max-identities has no effect without --allow-new-identities
 
 --- end ---
-=== PIGEON_SERVED_NETWORKS=zz pigeon-node health
+=== PIGEON_PRIVATE_MAX_MAILBOXES=zz pigeon-node health
 exit: 1
 --- stdout ---
 
 --- stderr ---
-pigeon-node health: --served-network must be 1 to 255 bytes written as hexadecimal
+pigeon-node health: --private-max-mailboxes must be <network id>=<number>
 
 --- end ---
 === PIGEON_PREKEY_REQUESTER_PER_HOUR=0 pigeon-node health
@@ -1608,7 +1666,7 @@ exit: 1
 --- stdout ---
 
 --- stderr ---
-pigeon-node health: --intro-budget-bytes (default: --max-total-bytes / 16) must be at least 16777216 bytes
+pigeon-node health: --intro-budget-bytes (default: --max-total-bytes / 16) must be at least 16777216 bytes, and more with --private-network
 
 --- end ---
 === PIGEON_INTRO_LINKING_RESERVE_BYTES=1 pigeon-node health
@@ -1984,12 +2042,12 @@ error: invalid value '/ip4/10.0.0.1/tcp/1' for '--peer <PEERS>': peer address mu
 For more information, try '--help'.
 
 --- end ---
-=== PIGEON_SERVED_NETWORKS=70,zz pigeon-node --allow-new-identities health
+=== PIGEON_PRIVATE_MAX_MAILBOXES=70=1,zz pigeon-node --private-network 70 health
 exit: 1
 --- stdout ---
 
 --- stderr ---
-pigeon-node health: --served-network must be 1 to 255 bytes written as hexadecimal
+pigeon-node health: --private-max-mailboxes must be <network id>=<number>
 
 --- end ---
 === PIGEON_MAX_TOTAL_BYTES=0 pigeon-node --max-total-bytes 5 health
@@ -1997,7 +2055,7 @@ exit: 1
 --- stdout ---
 
 --- stderr ---
-pigeon-node health: --intro-budget-bytes (default: --max-total-bytes / 16) must be at least 16777216 bytes
+pigeon-node health: --intro-budget-bytes (default: --max-total-bytes / 16) must be at least 16777216 bytes, and more with --private-network
 
 --- end ---
 === PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node --status-interval-secs 5 health

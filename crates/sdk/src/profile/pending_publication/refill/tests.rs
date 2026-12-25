@@ -468,6 +468,8 @@ impl DirectoryNode for PoolNode {
             | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Err(TransportError::UnexpectedResponse),
         };
         let suspended = self.suspended;

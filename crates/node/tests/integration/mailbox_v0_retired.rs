@@ -24,10 +24,9 @@ use common::{NodeProcess, TestClient, WAIT, is_probe_answer, peer_of, probe_requ
 use libp2p::{
     Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder,
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
-    noise,
     request_response::{self, OutboundFailure, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 
 /// The protocol id of the retired protocol. Spelled out here on purpose: the
@@ -100,7 +99,7 @@ impl RetiredClient {
             .with_tokio()
             .with_tcp(
                 tcp::Config::default(),
-                noise::Config::new,
+                tls::Config::new,
                 yamux::Config::default,
             )
             .unwrap()

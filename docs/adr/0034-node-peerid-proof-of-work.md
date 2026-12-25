@@ -17,7 +17,7 @@
   2.3.1](0001-seed-and-identity-derivation.md)) and the floor rules AG3 and AG4 ([ADR 0012 section
   10.1](0012-crypto-agility-and-pq-roadmap.md)).
 - Rules this note relies on: the node `PeerId` of the public instance is the hash of one Ed25519 key, one key per
-  network instance (networks design 4.2.1); the connection is authenticated by Noise or TLS before any stream; a private
+  network instance (networks design 4.2.1); the connection is authenticated by TLS before any stream; a private
   network bounds Sybils with membership certificates ([ADR 0003 section 3.3](0003-private-network-transport.md)); the
   connection limits and the request limits of a node ([ADR 0021 section 2.0](0021-mailbox-write-permission.md)); the
   threat model ([section 3.1](../security/threat-model.md#31-risks-and-points-to-verify), "Sybil in the public network",
@@ -46,7 +46,7 @@ per-source connection limits and the placement rule of ADR 0033 are the others.
 What libp2p gives (the `PeerId` specification; networks design 4.2.3 rule 6 states the same canonical form): the
 `PeerId` of an Ed25519 key is the identity multihash of the protobuf-encoded public key: 38 bytes, the code `0x00`, the
 length `0x24`, then the 36-byte encoding `08 01 12 20` and the 32-byte key; a connection has proved possession of that
-key when the first stream may open (Noise XX inside the TCP stack, TLS 1.3 on QUIC), **except for a key of small order**: `libp2p-identity` 0.3.0 calls the plain `verify` of
+key when the first stream may open (TLS 1.3 over TCP and on QUIC), **except for a key of small order**: `libp2p-identity` 0.3.0 calls the plain `verify` of
 `ed25519-dalek` 3.0.0, which accepts the signature `R` = identity, `s` = 0 on every message for the identity point or any
 other torsion point, so for such a key the handshake proves nothing and the proof check refuses it (section 2.4).
 
@@ -126,8 +126,8 @@ certificate is the Sybil bound, networks design 4.2.3). A private-network swarm 
 **The proof stream.** The proof travels on one stream, protocol `/pigeon/node-proof/1`, opened by the **dialer** of a
 connection as the first stream and answered on the same stream. The request is the dialer's proof and the response is
 the listener's proof, so one exchange proves both ends. The listener verifies the request first and sends its own proof
-only if that verifies; otherwise it closes the connection and sends nothing. The dialer is the initiator of the Noise
-or TLS handshake after any `role_override` (a DCUtR hole-punch dial arrives with `Listener`). Relay, AutoNAT and DCUtR
+only if that verifies; otherwise it closes the connection and sends nothing. The dialer is the initiator of the
+TLS handshake after any `role_override` (a DCUtR hole-punch dial arrives with `Listener`). Relay, AutoNAT and DCUtR
 streams of the public instance run only on node-class connections; a `/p2p-circuit` connection is a connection of its
 own and makes its own exchange.
 
@@ -161,7 +161,7 @@ node-class connection.
 
 Before any stream, whatever its class, a connection of the public instance whose remote `PeerId` fails the
 canonical-form and small-order checks of item 2 below is closed; the check costs 4.2 µs for a key that passes and at most
-7.1 µs for one that is refused, against the 60 µs of handshake work.
+7.1 µs for one that is refused, against at least 60 µs of handshake work (section 4.4).
 
 Every other connection without a proof is closed. **One deadline of 5 seconds**, validated to 1 to 30 s (decided; the
 `libp2p-quic` handshake timeout is 5 s, ADR 0003 section 7), runs from the moment the connection is established until
@@ -183,7 +183,7 @@ handler that reads the stream, before any allocation that grows with input):
    so that a longer message is seen), refuses a message of any other length than the one that its version byte fixes (9
    for version `0x01`), refuses an unknown version, **before any hash and before the key is touched**.
 2. **The puzzle key is the key of the authenticated remote `PeerId`, never a field of the message.** The message carries
-   no key. The node takes the key from the `PeerId` that the Noise or TLS handshake authenticated for this connection:
+   no key. The node takes the key from the `PeerId` that the TLS handshake authenticated for this connection:
    the `PeerId` bytes must be exactly 38: the multihash code `0x00` (identity), the length `0x24`, then `08 01 12 20`
    (key type Ed25519) and the key, and decode then re-encode to the same bytes (networks design 4.2.3 rule 6); then `pigeon-crypto` decompresses the 32 bytes as an
    Ed25519 point and refuses the key unless re-compressing gives the same bytes (one encoding per key) and the point is
@@ -360,17 +360,24 @@ number is T3 of [ADR 0033 section 5.2](0033-swarm-placement-capacity-and-loss.md
 
 ### 4.4 The verification-cost DoS: work per inbound connection before the rejection
 
-What an inbound connection costs the node **before** this ADR's check is the transport handshake, which libp2p-quic
-accepts from any source (threat model 3.1, "each incoming QUIC handshake"): a signature and a signature verification of
-Ed25519 alone take 23.7 µs and 36.1 µs on the reference core (measured; the Diffie-Hellman steps are not counted, so
-this is a floor). The limits of ADR 0021 section 2.0 act after that cost: 118 established incoming, 128 in their
+What an inbound connection costs the node **before** this ADR's check is the transport handshake, TLS on TCP and on QUIC,
+which libp2p-quic accepts from any source (threat model 3.1, "each incoming QUIC handshake"). For the first message of the
+peer the node pays an X25519 key generation and agreement, an ML-KEM-768 encapsulation and a P-256 signature. To finish
+the handshake it checks the certificate of the peer three times, which with the signature of the handshake makes four
+signature checks under the certificate key, whose type the peer picks (P-256 up to RSA-8192), and three Ed25519 checks
+under its identity key. The node signs with its own Ed25519 key once per TLS configuration, not per handshake.
+
+The figure that this section compares with is **60 µs**: one Ed25519 signature and one verification, 23.7 µs and 36.1 µs on
+the reference core (measured; the TLS handshake itself is not measured). It is a floor: the three Ed25519
+checks of a finished TLS handshake alone are 3 x 36.1 = 108 µs (computed). The residual for the handshake cost itself is
+in the threat model, section 2.9, "CPU of TCP handshakes". The limits of ADR 0021 section 2.0 act after that cost: 118 established incoming, 128 in their
 handshake, 4 per peer, 16 per source prefix.
 
 The check adds, in the order of section 2.4: **0.02 µs** for a wrong length or version (no hash, no allocation), **4.1
 µs** for the canonical-key and small-order check (a point decompression and an affine re-encoding) and **0.11 µs** for
 the hash, 4.2 µs at most for a proof that fails on the hash and for one that passes, and at most **7.1 µs** for a key
 that is refused (it decodes a second time to name the cause; all measured, run D of section 3, medians of 10 000 checks).
-That is about 7 % of the 60 µs of the signature work that the attacker already forced with the handshake (12 % for the
+That is about 7 % of those 60 µs, and less of the work that the attacker already forced with the handshake (12 % for the
 refused key; 7.5 % and 13 % against the 55 µs that run C itself measured), so the proof check does not move the cost of a connection flood. Memory: the reader takes at most 10
 bytes and the hash input is a 67-byte stack array; nothing allocates in proportion to what the peer sends. A connection
 that has not finished the exchange holds its slot for at most the 5-second deadline of section 2.4, counted from the
@@ -393,7 +400,7 @@ not exist yet is impossible (the key is the input); precomputation of keys and p
 |---|---|
 | DoS cost paid before rejection | Section 4.4: 0.02 µs for a wrong length or version, at most 4.2 µs otherwise and 7.1 µs for a refused key, 10 bytes read, no allocation that grows with input, one proof check per connection; one 5-second deadline from establishment until the proof verified or a client request stream opened, and each side half-closes after its 9 bytes. A test: a proof stream with 8 bytes that then stalls is closed at the deadline. |
 | **Exact proof length** | One length per version, fixed by the version byte: 9 bytes for `0x01`. The reader takes at most 10 bytes, refuses any other length and any unknown version before any hash and before the key is decoded. A test per case: 0, 8, 10 and 65 536 bytes, a known version with an unknown length, an unknown version with a known length. |
-| **Binding of the puzzle key to the handshake `PeerId`** | The key is taken only from the remote `PeerId` that the Noise or TLS handshake authenticated for this connection (38 bytes: the identity multihash code `0x00`, the length `0x24`, then `08 01 12 20` for key type Ed25519 and the key; decode and re-encode equal, then an Ed25519 point that re-compresses to the same bytes and is not of small order), never from the proof message, which has no key field. A proof valid for key A fails on a connection whose authenticated peer is B because the hash input differs. A test replays a valid proof of A on a connection of B, a non-canonical encoding of A's key, and a small-order key (the identity encoding and one order-8 encoding, each with a proof ground for it) refused before the hash. |
+| **Binding of the puzzle key to the handshake `PeerId`** | The key is taken only from the remote `PeerId` that the TLS handshake authenticated for this connection (38 bytes: the identity multihash code `0x00`, the length `0x24`, then `08 01 12 20` for key type Ed25519 and the key; decode and re-encode equal, then an Ed25519 point that re-compresses to the same bytes and is not of small order), never from the proof message, which has no key field. A proof valid for key A fails on a connection whose authenticated peer is B because the hash input differs. A test replays a valid proof of A on a connection of B, a non-canonical encoding of A's key, and a small-order key (the identity encoding and one order-8 encoding, each with a proof ground for it) refused before the hash. |
 | Bypass paths | The class is chosen by direction, dial purpose and first stream, never by the peer's claim; a client-class or DHT-only connection cannot open a node protocol; a reused connection gets node streams only after a proof verified on it; no relayed, QUIC, TCP or `/p2p-circuit` path skips the handler (it is in the first behaviour that sees the connection); the node opens no node-protocol stream on a connection of another class. Section 2.4. A test sends a node request to a peer that holds only a client-class connection and sees a new connection with the exchange. |
 | Revocation and expiry timing | None: a proof does not expire and cannot be revoked; a floor raise is the only invalidation (section 2.7). A key that is exposed gets a new key and a new proof (ADR 0031). |
 | Bootstrap and stale-state recovery | A stored proof that fails is ground again for the same key (section 2.6); a crash during the grind leaves no proof file, or the old whole one, because the file is written whole, after the grinder found the proof (every later start verifies it through the standard SHA-256 path, which pins the grinder's hand-written padding), by the atomic replace of ADR 0031 section 5.3 rule 9. |
@@ -463,7 +470,7 @@ All values of this ADR are decided (2026-12-10). V1 to V4 are fixed from the num
 | **Key grinding only** (the static S/Kademlia puzzle: generate keys until `H(label, key)` has `d` zero bits; the `PeerId` is the proof) | No proof message, and a targeted placement would cost `2^d * N/k` key generations. Not taken: (1) it does not price what T3 of [ADR 0033 section 5.2](0033-swarm-placement-capacity-and-loss.md#52-attacks-bounds-and-residuals) needs priced: the effect of a targeted placement is availability and the blob metadata of one key, an altered copy fails the manifest check, and holding all `k` copies needs `k` identities in `k` distinct diversity domains; (2) `c1` is fixed for the life of the key, a raise needs a new key and with it a new `PeerId` (ADR 0031 section 5.3 rule 9 and section 1), so it cannot follow hardware; (3) the attacker's key loop is cheaper than the honest one: `c1 = 20` costs the honest node `2^20 * 22.6 µs`, about 24 s of one core (measured), and a targeted identity at `N = 10 000`, `k = 3` about `2^20 * 3 333 / 44 M keys/s`, about 80 s of one RTX 3090 (derived from one vanity-grinder source, a different loop): no barrier; (4) it adds a loop to key creation (the hedged draws of ADR 0013). |
 | **Both puzzles** (the key puzzle at a small `c1` plus the nonce puzzle of this ADR) | Not taken, for the same reasons (1) to (4): the key part fixes `c1` for the life of a key, changes ADR 0031 step 5 and adds nothing the diversity filter does not already hold; the nonce difficulty rises without a new key anyway. |
 | A **challenge-bound proof** (the verifier's nonce in the input) | Section 2.1: minutes per connection at the decided difficulty, a round trip before any stream, a clock for an epoch, and it helps only against a stockpile. |
-| The proof **inside the Noise or TLS handshake** | The Noise payload and the TLS certificate of libp2p have a fixed content (the identity key and its signature, and in Noise a short list of extensions); a field for ours would need a patch of both transports (from the libp2p specifications; not re-read in the pinned sources for this ADR). A separate first stream needs no patch. |
+| The proof **inside the TLS handshake** | The TLS certificate of libp2p has a fixed content (the identity key and its signature, `libp2p-tls` 0.7.0 `src/certificate.rs`); a field for ours would need one more change of `vendor/libp2p-tls`. A separate first stream needs no patch. |
 | The proof **in the Identify record** | Identify runs after other protocols may have started, clients and DHT servers do not run Pigeon's, and the record's fields are libp2p's. |
 | An **unbounded or 16-byte nonce** | More bytes for no gain: 2^64 nonces cover every difficulty to 64 bits. |
 | A **difficulty carried in the proof** | The verifier would read the claimed difficulty from the peer; the verifier's own value decides, and the proof is only a nonce. |

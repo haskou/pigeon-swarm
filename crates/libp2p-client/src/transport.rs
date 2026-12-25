@@ -32,10 +32,9 @@ use libp2p::{
     Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder,
     futures::StreamExt as _,
     multiaddr::Protocol,
-    noise,
     request_response::{self, OutboundRequestId, ProtocolSupport},
     swarm::{ConnectionId, NetworkBehaviour, SwarmEvent, dial_opts::DialOpts},
-    tcp,
+    tcp, tls,
 };
 
 use pigeon_crypto::clock::timeout;
@@ -493,7 +492,7 @@ pub(crate) fn build_swarm<C: ClientCodec>(
 ) -> Result<Swarm<Behaviour<C>>, TransportError> {
     let swarm = SwarmBuilder::with_new_identity()
         .with_tokio()
-        .with_tcp(tcp::Config::default(), noise::Config::new, || {
+        .with_tcp(tcp::Config::default(), tls::Config::new, || {
             TransportWindows::CLIENT.yamux()
         })
         .map_err(TransportError::build)?

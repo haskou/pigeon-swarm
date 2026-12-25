@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The learning connection of a node typed as a name and a port (networks design, "Node address
 //! and authentication"): the client dials the endpoint with no peer id, and the id it reports is
-//! the one that the Noise handshake of the connection authenticated; no id is read from a
+//! the one that the TLS handshake of the connection authenticated; no id is read from a
 //! message, a record or a name. The connection is closed as soon as the id is known, so nothing
 //! is requested and nothing is stored here. One time limit bounds the name lookup and the
 //! handshake together.

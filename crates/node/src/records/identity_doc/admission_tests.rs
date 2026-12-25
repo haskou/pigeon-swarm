@@ -4,11 +4,11 @@
 //! `max_identities`, and the document lists a network the node serves. Each
 //! refusal stores nothing and removes nothing.
 
-use super::{AdmissionRefusal, IdentityAdmission, IdentityDocStore as _};
+use super::{AdmissionRefusal, IdentityDocStore as _, NetworkAdmission};
 use crate::records::RecordPublishOutcome;
 use crate::records::delete_guard;
 use crate::records::fixtures::{
-    Directory, SEED_CAROL, Signature, account_id_of, closed_serving, doc_claiming,
+    Directory, SEED_CAROL, Signature, account_id_of, closed_admission, doc_claiming,
     doc_with_bad_signature, open_admission,
 };
 use crate::records::verification_gate::keys_of;
@@ -23,7 +23,7 @@ fn refused(reason: AdmissionRefusal) -> RecordPublishOutcome {
 
 /// A node that takes two identities that list the network `public`.
 fn open_node() -> Directory {
-    Directory::with_admission(open_admission(2, &[SERVED]))
+    Directory::with_admission(open_admission(2, SERVED))
 }
 
 fn admitted_count(node: &Directory) -> i64 {
@@ -119,7 +119,7 @@ fn a_first_document_that_lists_no_network_at_all_is_refused() {
 
 #[test]
 fn a_first_document_over_max_identities_is_refused_and_nothing_is_removed() {
-    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    let node = Directory::with_admission(open_admission(1, SERVED));
     let alice_doc = node.alice.doc(1, &[SERVED]);
     let _ = node.docs.publish_from_client(&alice_doc).unwrap();
 
@@ -139,7 +139,7 @@ fn a_first_document_over_max_identities_is_refused_and_nothing_is_removed() {
 
 #[test]
 fn an_update_of_a_known_account_is_taken_whatever_networks_it_lists_and_at_the_quota() {
-    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    let node = Directory::with_admission(open_admission(1, SERVED));
     let _ = node
         .docs
         .publish_from_client(&node.alice.doc(1, &[SERVED]))
@@ -172,7 +172,7 @@ fn an_update_of_an_account_that_came_by_replication_is_taken_on_a_closed_node() 
 
 #[test]
 fn a_byte_identical_retry_of_an_admitted_document_is_answered_as_applied() {
-    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    let node = Directory::with_admission(open_admission(1, SERVED));
     let doc = node.alice.doc(1, &[SERVED]);
     let _ = node.docs.publish_from_client(&doc).unwrap();
 
@@ -197,7 +197,7 @@ fn replicated_and_bridged_documents_are_neither_refused_nor_counted() {
 
 #[test]
 fn identities_that_arrived_by_replication_do_not_use_up_the_quota() {
-    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    let node = Directory::with_admission(open_admission(1, SERVED));
     let _ = node.docs.publish(&node.bob.doc(1, &[SERVED])).unwrap();
 
     let outcome = node
@@ -210,7 +210,7 @@ fn identities_that_arrived_by_replication_do_not_use_up_the_quota() {
 
 #[test]
 fn removing_an_account_gives_its_place_back() {
-    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    let node = Directory::with_admission(open_admission(1, SERVED));
     let _ = node
         .docs
         .publish_from_client(&node.alice.doc(1, &[SERVED]))
@@ -232,14 +232,14 @@ fn removing_an_account_gives_its_place_back() {
 
 #[test]
 fn the_count_survives_a_restart() {
-    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    let node = Directory::with_admission(open_admission(1, SERVED));
     let _ = node
         .docs
         .publish_from_client(&node.alice.doc(1, &[SERVED]))
         .unwrap();
     let restarted = super::SqliteIdentityDocStore::open_with_admission(
         &node.path,
-        open_admission(1, &[SERVED]),
+        open_admission(1, SERVED),
         node.gate.clone(),
     )
     .unwrap();
@@ -289,7 +289,7 @@ fn a_forged_first_document_is_invalid_not_admitted_and_not_counted() {
 
 #[test]
 fn the_counter_row_equals_the_admitted_rows_after_admits_removals_and_retries() {
-    let node = Directory::with_admission(open_admission(2, &[SERVED]));
+    let node = Directory::with_admission(open_admission(2, SERVED));
     let carol = Account::of(SEED_CAROL);
     let alice_doc = node.alice.doc(1, &[SERVED]);
     let check = |step: &str| {
@@ -358,7 +358,7 @@ fn delete_as_helper(node: &Directory, sql: &str, account: &[u8; 32]) -> usize {
 
 #[test]
 fn a_helper_delete_of_a_document_row_frees_its_place_and_the_counter() {
-    let node = Directory::with_admission(open_admission(2, &[SERVED]));
+    let node = Directory::with_admission(open_admission(2, SERVED));
     let _ = node
         .docs
         .publish_from_client(&node.alice.doc(1, &[SERVED]))
@@ -390,7 +390,7 @@ fn a_helper_delete_of_a_document_row_frees_its_place_and_the_counter() {
 
 #[test]
 fn a_helper_delete_of_a_replicated_document_row_leaves_the_counter_alone() {
-    let node = Directory::with_admission(open_admission(2, &[SERVED]));
+    let node = Directory::with_admission(open_admission(2, SERVED));
     let _ = node
         .docs
         .publish_from_client(&node.alice.doc(1, &[SERVED]))
@@ -499,7 +499,7 @@ fn a_file_with_admitted_rows_and_no_counter_gets_the_counter_seeded_on_open() {
 
     let reopened = super::SqliteIdentityDocStore::open_with_admission(
         &node.path,
-        open_admission(2, &[SERVED]),
+        open_admission(2, SERVED),
         node.gate.clone(),
     )
     .unwrap();
@@ -516,7 +516,7 @@ fn a_file_with_admitted_rows_and_no_counter_gets_the_counter_seeded_on_open() {
 
 #[test]
 fn the_quota_is_read_from_the_counter_row_and_not_counted_from_the_table() {
-    let node = Directory::with_admission(open_admission(1, &[SERVED]));
+    let node = Directory::with_admission(open_admission(1, SERVED));
     // A counter that says full, over a table that is empty: only a count read
     // from the counter row refuses, and it refuses before any signature check.
     let _ = node
@@ -536,7 +536,7 @@ fn carol_stored(node: &Directory, carol: &Account) -> Option<Vec<u8>> {
 }
 
 /// A node with `admission` where Alice holds a place by a username record and has no document.
-fn with_a_place_for_alice(admission: IdentityAdmission) -> Directory {
+fn with_a_place_for_alice(admission: NetworkAdmission) -> Directory {
     let node = Directory::with_admission(admission);
     node.hold_place_by_username(&node.alice);
     assert_eq!((admitted_count(&node), counter_row(&node)), (1, 1));
@@ -551,7 +551,7 @@ fn stored_documents(node: &Directory) -> i64 {
 
 #[test]
 fn a_closed_node_takes_the_first_document_of_an_account_that_holds_a_place() {
-    let node = with_a_place_for_alice(closed_serving(&[SERVED]));
+    let node = with_a_place_for_alice(closed_admission(SERVED));
     let doc = node.alice.doc(1, &["other", SERVED]);
 
     let outcome = node.docs.publish_from_client(&doc).unwrap();
@@ -566,7 +566,7 @@ fn a_closed_node_takes_the_first_document_of_an_account_that_holds_a_place() {
 
 #[test]
 fn a_closed_node_refuses_a_document_of_a_place_holder_that_lists_no_served_network() {
-    let node = with_a_place_for_alice(closed_serving(&[SERVED]));
+    let node = with_a_place_for_alice(closed_admission(SERVED));
     for listed in [&["elsewhere"][..], &[]] {
         let doc = node.alice.doc(1, listed);
         assert_eq!(
@@ -580,7 +580,7 @@ fn a_closed_node_refuses_a_document_of_a_place_holder_that_lists_no_served_netwo
 
 #[test]
 fn a_closed_node_refuses_a_first_document_without_a_place_whatever_it_lists() {
-    let node = with_a_place_for_alice(closed_serving(&[SERVED]));
+    let node = with_a_place_for_alice(closed_admission(SERVED));
     for listed in [&[SERVED][..], &["elsewhere"], &[]] {
         let doc = node.bob.doc(1, listed);
         assert_eq!(
@@ -593,20 +593,8 @@ fn a_closed_node_refuses_a_first_document_without_a_place_whatever_it_lists() {
 }
 
 #[test]
-fn a_closed_node_that_serves_no_network_refuses_a_first_document_with_or_without_a_place() {
-    let node = with_a_place_for_alice(IdentityAdmission::Closed);
-    for doc in [node.alice.doc(1, &[SERVED]), node.bob.doc(1, &[SERVED])] {
-        assert_eq!(
-            node.docs.publish_from_client(&doc).unwrap(),
-            refused(AdmissionRefusal::RegistrationClosed)
-        );
-    }
-    assert_eq!(stored_documents(&node), 0);
-}
-
-#[test]
 fn a_document_that_claims_the_account_of_a_place_holder_with_other_keys_is_invalid() {
-    let node = with_a_place_for_alice(closed_serving(&[SERVED]));
+    let node = with_a_place_for_alice(closed_admission(SERVED));
     let claiming = doc_claiming(&node.bob.doc(1, &[SERVED]), &account_id_of(&node.alice));
 
     work_count::reset();

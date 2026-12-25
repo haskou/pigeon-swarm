@@ -33,7 +33,7 @@ fn wait_until(what: &str, condition: impl Fn() -> bool) {
 fn a_full_gate_drops_a_handle_record_before_any_signature_and_the_same_record_is_taken_after() {
     let one = NonZeroUsize::MIN;
     let gate = std::sync::Arc::new(VerificationGate::for_tests(one, one));
-    let node = Node::with_gate(open_admission(10, &["net"]), default_config(), gate.clone());
+    let node = Node::with_gate(open_admission(10, "net"), default_config(), gate.clone());
     let holders = [
         entry(&alice(), HandleKind::Entry, "holder_one", 1, NOW),
         entry(&bob(), HandleKind::Entry, "holder_two", 1, NOW),

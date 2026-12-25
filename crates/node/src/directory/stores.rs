@@ -17,18 +17,18 @@ use std::sync::Arc;
 
 use libp2p::PeerId;
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
+use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::publish_shares::{PublishLimits, PublishShareError, PublishShares};
 use super::service::{ClientIdentityDocs, DirectoryService};
-use crate::config::{Config, IdentityAdmissionError};
+use crate::config::{Config, IdentityAdmissionError, SetLimits};
 use crate::intro::{CombinedPurge, IntroPurgeAlreadyBound, IntroService};
 use crate::records::RecordStoreError;
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
 use crate::records::handle_entry::{HandleConfigError, HandleStoreSetup, SqliteHandleStore};
 use crate::records::identity_doc::{
-    IdentityAdmission, IdentityDocStore as _, SqliteIdentityDocStore,
+    IdentityDocStore as _, NetworkAdmission, SqliteIdentityDocStore,
 };
 use crate::records::prekeys::{PrekeyLimits, PrekeyLimitsError};
 use crate::records::profile::SqliteProfileStore;
@@ -77,6 +77,10 @@ pub struct DirectoryStores {
     /// The one purge hook of the `DeviceList` store; the intro half is bound
     /// when the node serves intro queues.
     purge: Arc<CombinedPurge>,
+    /// The network whose records these are.
+    network: NetworkId,
+    /// The one verification gate of the node.
+    gate: NodeGate,
     /// The one map of publishes in flight per source prefix, shared by every
     /// service of this node.
     shares: PublishShares,
@@ -99,12 +103,54 @@ impl DirectoryStores {
     pub fn open(
         path: &Path,
         node_peer_id: &PeerId,
-        admission: IdentityAdmission,
+        admission: NetworkAdmission,
         limits: PrekeyLimits,
         handles: HandleStoreSetup,
         gate: &NodeGate,
         publishes: PublishLimits,
     ) -> Result<Self, RecordStoreError> {
+        let shares = PublishShares::new(publishes);
+        Self::open_sharing(path, node_peer_id, admission, limits, handles, gate, shares)
+    }
+
+    /// Opens the stores of another network of the same node at `path`: with the
+    /// limits and the admission of `set`, and with the verification gate and the
+    /// publish shares of these stores, which a node has once.
+    ///
+    /// # Errors
+    /// [`DirectoryOpenError`] when the prekey limits are out of range or the
+    /// database cannot be opened.
+    pub fn open_beside(
+        &self,
+        path: &Path,
+        config: &Config,
+        node_peer_id: &PeerId,
+        set: &SetLimits,
+    ) -> Result<Self, DirectoryOpenError> {
+        Ok(Self::open_sharing(
+            path,
+            node_peer_id,
+            set.identities.clone(),
+            config.prekey_limits()?,
+            HandleStoreSetup {
+                config: set.handles.clone(),
+                clock: Arc::new(SystemClock),
+            },
+            &self.gate,
+            self.shares.clone(),
+        )?)
+    }
+
+    fn open_sharing(
+        path: &Path,
+        node_peer_id: &PeerId,
+        admission: NetworkAdmission,
+        limits: PrekeyLimits,
+        handles: HandleStoreSetup,
+        gate: &NodeGate,
+        shares: PublishShares,
+    ) -> Result<Self, RecordStoreError> {
+        let network = admission.network().clone();
         let handle_admission = admission.clone();
         let identity_docs = Arc::new(SqliteIdentityDocStore::open_with_admission(
             path,
@@ -144,7 +190,9 @@ impl DirectoryStores {
             profiles,
             bundles,
             purge,
-            shares: PublishShares::new(publishes),
+            network,
+            gate: gate.clone(),
+            shares,
         })
     }
 
@@ -156,12 +204,14 @@ impl DirectoryStores {
     /// prekey limits, the verification limits or the share of publishes per source
     /// prefix are out of range, or the database cannot be opened.
     pub fn open_for(config: &Config, node_peer_id: &PeerId) -> Result<Self, DirectoryOpenError> {
-        let admission = config.identity_admission.policy()?;
+        let admission = NetworkAdmission::public(config.identity_admission.policy()?);
         let limits = config.prekey_limits()?;
         let verification = config.verification_limits()?;
         let publishes = PublishLimits::of_config(config)?;
         let handles = HandleStoreSetup {
-            config: config.handles.config(config.max_total_bytes)?,
+            config: config
+                .handles
+                .config(config.store_limits().max_total_bytes)?,
             clock: Arc::new(SystemClock),
         };
         let gate = node_gate(&verification);
@@ -230,6 +280,7 @@ impl DirectoryStores {
             self.handles.clone(),
             self.shares.clone(),
         )
+        .in_network(self.network.clone())
     }
 }
 

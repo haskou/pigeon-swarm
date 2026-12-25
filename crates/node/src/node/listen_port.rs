@@ -58,7 +58,7 @@ fn with_port(address: &Multiaddr, port: u16) -> Multiaddr {
 /// # Errors
 /// [`NodeError::Port`] naming `address`, with the refusal of the registry as its
 /// source.
-pub(super) fn reserve(
+pub(crate) fn reserve(
     registry: &PortRegistry,
     range: PortRange,
     address: &Multiaddr,

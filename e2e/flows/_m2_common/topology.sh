@@ -23,9 +23,8 @@
 # node sets F01_NODE and F01_ADDR to it before f01_stop_capture.
 #
 # What the node cannot do yet is not faked: it cannot serve a private network, so
-# the four nodes of the public network take new identities for the network
-# "public" (the options of the nodes of F09; a served network needs them) and
-# priv1 and priv2 serve none; the private part of a flow is a surface check of
+# the four nodes of the public network take new identities (the options of the
+# nodes of F09) and priv1 and priv2 take none; the private part of a flow is a surface check of
 # the flow.
 
 # shellcheck source=../../kad-dht/identity.sh
@@ -155,7 +154,7 @@ m2_topology_up() {
     case "$m2tu_short" in
       priv*) m2_run_node "$(m2_container "$m2tu_short")" "$(m2_volume "$m2tu_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" ;;
       *) m2_run_node "$(m2_container "$m2tu_short")" "$(m2_volume "$m2tu_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-           -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 -e PIGEON_SERVED_NETWORKS="$F01_SERVED_HEX" ;;
+           -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 ;;
     esac
   done
   log "M2: Kademlia server on $M2_DHT_ADDR; started $(m2_node_names)"

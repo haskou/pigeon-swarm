@@ -67,6 +67,9 @@ pub enum DirectoryResponse {
     },
     /// `PublishHandle`: what the node did with the record.
     PublishHandle(HandlePublishOutcome),
+    /// `OpenNetwork`: the connection is in the network it named. It does not say
+    /// whether the node serves that network (ADR 0038 section 2.1).
+    OpenNetwork,
     /// The request was refused (ADR 0014 section 2.2, `ErrorResponse`).
     Error {
         /// Why.
@@ -130,6 +133,7 @@ impl DirectoryResponse {
             Body::Error(response) => error(&response),
             Body::FetchHandles(response) => handles::fetch_handles_response(response),
             Body::PublishHandle(response) => handles::publish_handle_response(&response),
+            Body::OpenNetwork(wire::OpenNetworkResponse {}) => Ok(Self::OpenNetwork),
         }
     }
 
@@ -178,6 +182,7 @@ impl DirectoryResponse {
             Self::PublishHandle(outcome) => {
                 Body::PublishHandle(handles::publish_handle_response_message(*outcome))
             }
+            Self::OpenNetwork => Body::OpenNetwork(wire::OpenNetworkResponse {}),
             Self::Error { code, current } => Body::Error(error_message(*code, *current)?),
         };
         let bytes = wire::DirectoryResponse { body: Some(body) }.encode_to_vec();

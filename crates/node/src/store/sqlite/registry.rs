@@ -12,14 +12,15 @@
 //! **The count is kept, not scanned** ([`RegisteredCount`]): a quota refusal costs one
 //! `PRAGMA data_version` read (ADR 0021 section 2.14). **The commits of one mailbox are bounded**
 //! by `MailboxCommitBuckets`: asked before the write transaction, charged after the commit
-//! returned `Ok`. Every record is re-parsed with `pigeon-crypto` when read: a corrupt row is an
-//! error, never "no registration".
+//! returned `Ok`. **A store that is not told to a stranger** answers a request with no key and no
+//! live token from [`KnownKeys`](super::known_keys::KnownKeys), before the mutex. Every record is
+//! re-parsed with `pigeon-crypto` when read: a corrupt row is an error, never "no registration".
 
 use pigeon_crypto::{
     admission_token::AdmissionTokenHash, mailbox_registration::MailboxRegistration,
 };
 use pigeon_proto::mailbox_id::MailboxId;
-use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension as _, Row, Transaction, TransactionBehavior, params};
 
 use super::{
     SqliteInner, SqliteMailboxStore, admission_tokens,
@@ -91,6 +92,11 @@ impl MailboxRegistry for SqliteMailboxStore {
             Ok(signed) => signed,
             Err(refusal) => return Ok(refusal),
         };
+        if let Some(known) = &self.known
+            && known.refuses(signed.mailbox_id(), &admission)
+        {
+            return Ok(outcome_of(Decision::Refuse(RegisterRefusal::Closed)));
+        }
         let mut guard = lock(&self.inner);
         let decision = {
             let SqliteInner { conn, registry, .. } = &mut *guard;
@@ -110,6 +116,7 @@ impl MailboxRegistry for SqliteMailboxStore {
             decision
         };
         if !matches!(decision, Decision::Insert { .. } | Decision::Replace) {
+            self.tell_known(decision, &signed, &admission);
             return Ok(outcome_of(decision));
         }
         race_seam::after_plain_reads();
@@ -120,6 +127,9 @@ impl MailboxRegistry for SqliteMailboxStore {
         &self,
         mailbox_id: &MailboxId,
     ) -> Result<Option<MailboxRegistration>, StoreError> {
+        if let Some(known) = &self.known {
+            return Ok(known.registration(mailbox_id));
+        }
         read_registration(&lock(&self.inner).conn, mailbox_id, &self.stand_in)
     }
 
@@ -139,6 +149,9 @@ impl MailboxRegistry for SqliteMailboxStore {
         // The commit bucket is not touched: a drop on removal would be a reset.
         registry.registered.removed();
         registry.share.release(mailbox_id);
+        if let Some(known) = &self.known {
+            known.forget(mailbox_id);
+        }
         Ok(true)
     }
 
@@ -195,9 +208,12 @@ impl SqliteMailboxStore {
             && !admission_tokens::spend(&tx, &token, admission.now_ms)?
         {
             // Dropped, not committed: the record goes with it.
-            return Ok(outcome_of(Decision::Refuse(RegisterRefusal::Closed)));
+            let refused = Decision::Refuse(RegisterRefusal::Closed);
+            self.tell_known(refused, signed, admission);
+            return Ok(outcome_of(refused));
         }
         tx.commit()?;
+        self.tell_known(decision, signed, admission);
         mark_commit_refusal(&mut registry.commits, signed, decision);
         match decision {
             Decision::Insert { .. } => {
@@ -213,6 +229,14 @@ impl SqliteMailboxStore {
             Decision::Keep | Decision::Refuse(_) => {}
         }
         Ok(outcome_of(decision))
+    }
+
+    /// Takes `decision` over into the table in memory, if this store has one: under the
+    /// store lock, and only once the file says the same.
+    fn tell_known(&self, decision: Decision, signed: &SignedRecord, admission: &Admission) {
+        if let Some(known) = &self.known {
+            known.follow(decision, signed, admission);
+        }
     }
 }
 
@@ -392,14 +416,7 @@ fn read_registration(
             "SELECT mailbox_public_key, version, write_public_key, signature
              FROM mailbox_registrations WHERE mailbox_id = ?1",
             [mailbox_id.as_bytes().as_slice()],
-            |row| {
-                Ok(StoredColumns {
-                    mailbox_key: row.get(0)?,
-                    version: row.get(1)?,
-                    write_key: row.get(2)?,
-                    signature: row.get(3)?,
-                })
-            },
+            columns_of,
         )
         .optional()?;
     if let Some(columns) = stored {
@@ -407,6 +424,34 @@ fn read_registration(
     }
     stand_in.decode_and_drop();
     Ok(None)
+}
+
+/// Every registration in the file, each decoded as [`read_registration`] does.
+pub(super) fn every_registration(
+    conn: &Connection,
+) -> Result<Vec<(MailboxId, MailboxRegistration)>, StoreError> {
+    let mut statement = conn.prepare(
+        "SELECT mailbox_public_key, version, write_public_key, signature, mailbox_id
+         FROM mailbox_registrations",
+    )?;
+    let rows = statement.query_map([], |row| Ok((columns_of(row)?, row.get::<_, Vec<u8>>(4)?)))?;
+    rows.map(|row| {
+        let (columns, mailbox_id) = row?;
+        let mailbox_id =
+            MailboxId::from_slice(&mailbox_id).map_err(|_| Corruption::RegistrationMisfiled)?;
+        Ok((mailbox_id, decode(&columns, &mailbox_id)?))
+    })
+    .collect()
+}
+
+/// The four columns of a record, which are the first of `row`.
+fn columns_of(row: &Row<'_>) -> rusqlite::Result<StoredColumns> {
+    Ok(StoredColumns {
+        mailbox_key: row.get(0)?,
+        version: row.get(1)?,
+        write_key: row.get(2)?,
+        signature: row.get(3)?,
+    })
 }
 
 /// Both keys canonical, the signature 64 bytes, and the id the hash of the

@@ -6,9 +6,11 @@
 use pigeon_crypto::error::RecordError;
 use pigeon_crypto::work_count;
 
-use super::{IdentityAdmission, IdentityDocStore as _};
+use super::IdentityDocStore as _;
 use crate::records::delete_guard;
-use crate::records::fixtures::{Directory, account_id_of, doc_claiming, doc_with_pq_key_of};
+use crate::records::fixtures::{
+    Directory, account_id_of, closed_admission, doc_claiming, doc_with_pq_key_of,
+};
 use crate::records::gate_tests::support::{Saturated, gate_of};
 use crate::records::verification_gate::keys_of;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
@@ -90,7 +92,7 @@ fn a_first_stored_doc_with_the_victims_classical_key_and_a_foreign_pq_key_is_ref
 #[test]
 fn a_doc_whose_keys_do_not_hash_to_its_account_takes_no_signature_slot() {
     let gate = gate_of(1, 1);
-    let node = Directory::with_gate(IdentityAdmission::Closed, gate.clone());
+    let node = Directory::with_gate(closed_admission("public"), gate.clone());
     let _ = node.docs.publish(&node.alice.doc(1, &[])).unwrap();
     let forged = doc_with_pq_key_of(&node.alice, &node.bob, 2);
     let _saturated = Saturated::of(

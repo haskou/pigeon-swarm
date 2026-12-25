@@ -25,7 +25,7 @@ use super::device_list::{DevicePurge, PurgeScope, SqliteDeviceListStore};
 use super::handle_entry::{
     HandlePublish, HandlePublishOutcome, HandleStore as _, HandleStoreSetup, SqliteHandleStore,
 };
-use super::identity_doc::{IdentityAdmission, ServedNetworks, SqliteIdentityDocStore};
+use super::identity_doc::{IdentityAdmission, NetworkAdmission, SqliteIdentityDocStore};
 use super::profile::SqliteProfileStore;
 
 /// Two canonical test seeds (the vectors of ADR 0001 section 2.4, test
@@ -55,27 +55,22 @@ pub(super) fn doc_with_pq_key_of(
     .unwrap()
 }
 
-/// An admission policy that takes up to `max_identities` identities that list
-/// one of the `served` networks.
-pub(super) fn open_admission(max_identities: u64, served: &[&str]) -> IdentityAdmission {
-    let networks = served
-        .iter()
-        .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap());
-    IdentityAdmission::Open {
-        max_identities: std::num::NonZeroU64::new(max_identities).unwrap(),
-        served_networks: ServedNetworks::new(networks).unwrap(),
-    }
+/// The admission of the set of `network` that takes up to `max_identities`
+/// identities.
+pub(super) fn open_admission(max_identities: u64, network: &str) -> NetworkAdmission {
+    let max_identities = std::num::NonZeroU64::new(max_identities).unwrap();
+    NetworkAdmission::new(
+        NetworkId::new(network.as_bytes().to_vec()).unwrap(),
+        IdentityAdmission::Open { max_identities },
+    )
 }
 
-/// An admission policy that takes no new identity and serves the `served` networks to the accounts
-/// that hold a place.
-pub(super) fn closed_serving(served: &[&str]) -> IdentityAdmission {
-    let networks = served
-        .iter()
-        .map(|name| NetworkId::new(name.as_bytes().to_vec()).unwrap());
-    IdentityAdmission::ClosedServing {
-        served_networks: ServedNetworks::new(networks).unwrap(),
-    }
+/// The admission of the set of `network` that takes no new identity.
+pub(super) fn closed_admission(network: &str) -> NetworkAdmission {
+    NetworkAdmission::new(
+        NetworkId::new(network.as_bytes().to_vec()).unwrap(),
+        IdentityAdmission::Closed,
+    )
 }
 
 /// A third account, for the tests that need more than Alice and Bob.
@@ -155,11 +150,11 @@ pub(super) struct Directory {
 
 impl Directory {
     pub(super) fn new() -> Self {
-        Self::with_admission(IdentityAdmission::Closed)
+        Self::with_admission(closed_admission("public"))
     }
 
     /// As [`new`](Self::new), for a node with an admission policy.
-    pub(super) fn with_admission(admission: IdentityAdmission) -> Self {
+    pub(super) fn with_admission(admission: NetworkAdmission) -> Self {
         Self::with_gate(
             admission,
             crate::records::verification_gate::roomy_gate_for_tests(),
@@ -169,7 +164,7 @@ impl Directory {
     /// As [`with_admission`](Self::with_admission), with the verification `gate`
     /// that every store of the node shares: a test that fills the gate passes
     /// its own.
-    pub(super) fn with_gate(admission: IdentityAdmission, gate: NodeGate) -> Self {
+    pub(super) fn with_gate(admission: NetworkAdmission, gate: NodeGate) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("directory.db");
         let docs = Arc::new(
@@ -212,7 +207,7 @@ impl Directory {
             .unwrap();
         let handles = SqliteHandleStore::open(
             &self.path,
-            open_admission(10, &["public"]),
+            open_admission(10, "public"),
             HandleStoreSetup::for_tests(),
             self.gate.clone(),
         )

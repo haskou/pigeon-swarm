@@ -37,9 +37,6 @@ const RESERVING_ALICE: [&str; 2] = [
     "pigeon,admin,administrator,support,system,security,root,alice",
 ];
 
-/// The network `public` in hexadecimal, on a node that takes no new identity.
-const CLOSED_SERVING_PUBLIC: [&str; 2] = ["--served-network", "7075626c6963"];
-
 /// Restarts `node` with `flag_groups` and waits until it listens at `address` again.
 fn restart(node: &mut NodeProcess, address: &str, flag_groups: &[&[&str]]) {
     node.restart_with(&flag_groups.concat());
@@ -114,11 +111,7 @@ async fn an_account_with_a_place_publishes_its_first_username_after_the_node_clo
     let bob = Person::start(&address).await;
     let findable = PublicationState::FindableByName;
 
-    restart(
-        &mut node,
-        &address,
-        &[&MAILBOX_FLAGS, &RATE_FLAGS, &CLOSED_SERVING_PUBLIC],
-    );
+    restart(&mut node, &address, &[&MAILBOX_FLAGS, &RATE_FLAGS]);
 
     let published = publish(&alice, &address, NAME, findable).await.unwrap();
     assert_stored_under(&published, &BOTH_KEYS);

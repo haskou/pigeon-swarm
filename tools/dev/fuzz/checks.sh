@@ -23,7 +23,7 @@
 # The targets `just fuzz-run` accepts.
 FUZZ_TARGETS=(
     zbus_message secret_service_reply canary
-    mailbox_wire directory_wire identity_records message_layers grants_and_proofs
+    mailbox_wire directory_wire identity_records message_layers grants_and_proofs tls_certificate
     linking contact_card webp_image session_message opened_payload key_files yamux_frames notify_wire
 )
 
@@ -60,6 +60,9 @@ FUZZ_PRODUCT_ONLY_FEATURES=(
     # fuzz workspace): the system calls and clipboard messages of the X11 and Windows backends; no parser.
     rustix:system linux-raw-sys:system
     windows-sys:Win32_System_DataExchange windows-sys:Win32_System_Ole
+    # The key handshake of a private network, set by pigeon-node alone: it reads 24 raw bytes and runs a
+    # stream cipher, no parser; `shake` makes the fingerprint of the key with it.
+    libp2p:pnet shake:alloc shake:default
 )
 
 fuzz_fail() {
@@ -176,10 +179,6 @@ product_zbus = next(features for (name, _), features in root.items() if name == 
 harness_zbus = next(features for (name, _), features in fuzz.items() if name == "zbus")
 if product_zbus != harness_zbus:
     failures.append(f"zbus features differ: product {sorted(product_zbus)}, fuzz {sorted(harness_zbus)}")
-# Every product crate is built as the product builds it: with no feature but the one pair below (none has
-# a default, and `test-support` is for tests only). Every other package both workspaces resolve has the same features in
-# both, but for the listed product-only pairs: the harness never builds a feature the product lacks, and
-# the product builds no feature the harness lacks that nobody reviewed.
 # The pairs a product crate resolves here: `pigeon-sdk` enables the first, `pigeon-key-protection` the second.
 product_resolved = {("pigeon-platform", "tokio-timer"), ("pigeon-key-protection-charter", "mint")}
 shared, seen = 0, set()

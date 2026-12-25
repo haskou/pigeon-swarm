@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The node: one `libp2p` swarm (TCP, and QUIC when its owner lists a QUIC address, with Noise
+//! The node: one `libp2p` swarm (TCP, and QUIC when its owner lists a QUIC address, with TLS 1.3
 //! and Yamux) with the mailbox (`/pigeon/mailbox/1`) and directory request-response protocols
 //! and `identify`. There is no `ping` (ADR 0021 section 2.14, `swarm`). `/pigeon/mailbox/0` is
 //! retired: the swarm does not register its protocol id, so a dial to it fails as an
 //! unsupported protocol.
 //!
-//! Public network only; private networks are separate (ADR 0026). The node forwards nothing to
+//! This is the public instance; each private network has an instance of its own
+//! ([`crate::private_network`]). The node forwards nothing to
 //! its peers: a write reaches a mailbox only through the verified `Put` of `/pigeon/mailbox/1`,
 //! and replication of blobs with their proofs is the swarm card's (ADR 0021 section 2.11).
 //!
@@ -23,27 +24,24 @@ use libp2p::{
     Multiaddr, PeerId,
     core::transport::ListenerId,
     futures::StreamExt as _,
-    request_response,
     swarm::{ConnectionId, SwarmEvent},
 };
 use pigeon_crypto::node_pow::{OWN_DIFFICULTY, verify_node_proof};
-use pigeon_net::{
-    budget::ByteBudget,
-    directory::codec::{DirectoryAnswer, DirectoryNodeRequest},
-};
+use pigeon_net::budget::ByteBudget;
 use tokio::sync::mpsc;
 
 use crate::{
     bootstrap::Bootstrap,
     config::{Config, PeerAddr},
-    directory::{DirectoryService, Requester},
+    directory::DirectoryService,
     identity::{
         NodeKeypair,
         proof::{OwnProof, grind_target},
     },
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
+    networks::{ClientNetworks, ConnectionScopes},
     node_proof::{ConnectionClass, GateEvent},
-    notify::{ConnectionClasses, NotifyServing, RequestClass},
+    notify::{ConnectionClasses, NotifyServing},
     peer_cache::PeerCache,
     port_registry::{PortLease, PortRegistry},
     registry::rate::RegisterLimiter,
@@ -51,25 +49,29 @@ use crate::{
 
 mod bootstrap_events;
 mod directory_budget;
+mod directory_events;
 mod directory_jobs;
 mod drop_summary;
 mod listen_port;
 mod mailbox_budget;
 mod mailbox_jobs;
 mod mailbox_v1_events;
+mod network_events;
 mod notify_events;
 mod request_policy;
 mod response_budget;
 mod swarm;
 
-use directory_jobs::{DirectoryJobs, Finished};
+use directory_jobs::DirectoryJobs;
 use drop_summary::{Protocol, SUMMARY_INTERVAL};
+pub(crate) use listen_port::reserve as reserve_listen_port;
 use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
 pub use swarm::{
     Behaviour, BehaviourEvent, NodeError, NodeSwarm, ReadBudgets, SwarmProof,
     build_swarm_with_identity,
 };
+pub(crate) use swarm::{IDENTIFY_PROTOCOL_VERSION, agent_version};
 
 /// What a running node reports to its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +110,11 @@ pub struct Node {
     /// The classes of request each open connection has carried, which decide
     /// the notify protocols it may hold (ADR 0036 rule 1).
     classes: ConnectionClasses,
+    /// The network each open connection is in (ADR 0038 section 2.1).
+    scopes: ConnectionScopes,
+    /// The sets of stores beside the public one. Without them a connection that
+    /// named a network gets no answer, never one of the public network.
+    networks: Option<ClientNetworks>,
     connected: HashSet<PeerId>,
     /// The peer cache, the addresses of the invitation the node was started
     /// with, and the rounds of dials that join them (ADR 0010).
@@ -245,6 +252,8 @@ impl Node {
             mailbox_jobs: MailboxJobs::none(&mailbox_limits, &budgets, register_limiter),
             notify: None,
             classes: ConnectionClasses::default(),
+            scopes: ConnectionScopes::default(),
+            networks: None,
             connected: HashSet::new(),
             bootstrap: Bootstrap::idle(gate.limits.handshake_timeout + proof.policy.deadline),
             port_leases,
@@ -289,6 +298,13 @@ impl Node {
     pub fn serving_mailbox_v1(mut self, service: MailboxV1Service) -> Self {
         self.notify = service.notify().cloned();
         self.mailbox_jobs.serve(service);
+        self
+    }
+
+    /// Serves the connections that name a network with `networks`.
+    #[must_use]
+    pub fn serving_networks(mut self, networks: ClientNetworks) -> Self {
+        self.networks = Some(networks);
         self
     }
 
@@ -418,6 +434,7 @@ impl Node {
             } => {
                 self.request_policy.connection_closed(connection_id);
                 self.classes.forget(connection_id);
+                self.scopes.forget(connection_id);
                 let changed = self.bootstrap.closed(connection_id);
                 Self::report_authenticated(changed, events);
                 if num_established == 0 {
@@ -439,56 +456,6 @@ impl Node {
         }
     }
 
-    /// A request of `/pigeon/directory/0`. It spends one token of its
-    /// connection like a mailbox request (ADR 0014 section 2.1); over the rate
-    /// or the read budget it is dropped unanswered, before any store access or
-    /// signature check.
-    fn on_directory_event(
-        &mut self,
-        event: request_response::Event<DirectoryNodeRequest, DirectoryAnswer>,
-    ) {
-        use request_response::{Event, Message};
-        match event {
-            Event::Message {
-                peer,
-                connection_id,
-                message:
-                    Message::Request {
-                        request, channel, ..
-                    },
-            } => {
-                let class = self.class_of(connection_id);
-                if !self
-                    .request_policy
-                    .admits(&peer, connection_id, Protocol::Directory, class)
-                {
-                    return;
-                }
-                match request {
-                    DirectoryNodeRequest::Wire { request, reserve } => {
-                        self.classes.note(connection_id, RequestClass::Named);
-                        let requester = Requester {
-                            source: self.request_policy.source_of(connection_id),
-                            at: std::time::Instant::now(),
-                        };
-                        self.directory.start(requester, request, reserve, channel);
-                    }
-                    DirectoryNodeRequest::OverBudget => {
-                        // Dropped with the channel, no bytes; counted, never logged.
-                        if self.directory.serves() {
-                            self.directory.read_over_budget();
-                        }
-                    }
-                }
-            }
-            Event::InboundFailure { peer, error, .. } => {
-                // Includes requests rejected by the size limits of the codec.
-                tracing::debug!(%peer, %error, "inbound directory request failed");
-            }
-            Event::Message { .. } | Event::OutboundFailure { .. } | Event::ResponseSent { .. } => {}
-        }
-    }
-
     fn send_mailbox_answer(&mut self, finished: mailbox_jobs::Finished) {
         // The answer's reserve goes into the codec, which holds it to the write's end.
         let (channel, answer, slot) = finished.into_answer();
@@ -500,26 +467,6 @@ impl Node {
             channel,
             answer,
         );
-        // The job slot returns only now, with the answer taken by the swarm.
-        drop(slot);
-    }
-
-    fn send_directory_answer(&mut self, finished: Finished) {
-        // As for the mailbox: the reserve goes into the codec with the answer.
-        let (channel, answer, slot) = finished.into_answer();
-        // A request dropped by a full verification gate has no answer: the
-        // channel is dropped, which ends the stream with no bytes (spec 4.5). No
-        // log line: a flood must not also flood the log.
-        if let Some(answer) = answer {
-            // Counted, not logged: a peer can make this happen with every
-            // request it sends.
-            self.request_policy.send_answer(
-                Protocol::Directory,
-                &mut self.swarm.behaviour_mut().inner_mut().directory,
-                channel,
-                answer,
-            );
-        }
         // The job slot returns only now, with the answer taken by the swarm.
         drop(slot);
     }

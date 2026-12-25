@@ -148,12 +148,12 @@ stored record costs one XEdDSA and one ML-DSA-87 check.
 
 An account that holds a handle record counts against `max_identities` and the quota of the node like an account that
 published an `IdentityDoc`: a node at its limit answers `IdentityLimitReached` to a record of a new account; a node that
-does not serve the network answers `Refused(NotAdmitted)` to a new key of every account, and a node that takes no new
-identities answers it to an account that holds no place; all before any signature. An account that holds a place, by its
-first `IdentityDoc` or by a handle record, is not new: it can publish under a new key on a node that takes no new
-identities, in the networks of `--served-network`, within the same limits. A node with no served network takes no record
-under a new key. An account whose document came another way than from a client holds no place, so a closed node treats it
-as new. Whoever knows the account id can learn that the account holds a place on this node; for such an account the
+takes no new identities answers `Refused(NotAdmitted)` to a new key of an account that holds no place; both before any
+signature. An account that holds a place, by its first `IdentityDoc` or by a handle record, is not new: it can publish
+under a new key on a node that takes no new identities, within the same limits. In a private network the owner of the
+node brings every account in, which gives it its place ([ADR 0038 section
+2.2](0038-client-access-to-the-networks-of-a-node.md)). An account whose document came another way than from
+a client holds no place, so a closed node treats it as new. Whoever knows the account id can learn that the account holds a place on this node; for such an account the
 answers on room (the key, the account bound, the share) are those of an open node.
 
 The place is taken when the first record is stored and is freed when the last record is deleted, if the account has no
@@ -164,8 +164,9 @@ before that keeps the place. The first `IdentityDoc` of an account that holds re
 ### 2.4 The wire
 
 Three bodies of `/pigeon/directory/0`, each with its own request cap in `caps.rs`, checked before decoding:
-`PublishHandleRequest` (index kind, network, key, record), `LookupHandleRequest` (network, full-handle key) and
-`SearchHandlesRequest` (network, name key, optional account id to continue after). Both reads answer
+`PublishHandleRequest` (index kind, key, record), `LookupHandleRequest` (full-handle key) and
+`SearchHandlesRequest` (name key, optional account id to continue after). None names a network: it is the one of the
+connection ([ADR 0038 section 2.1](0038-client-access-to-the-networks-of-a-node.md)), and an entry signed for another is refused. Both reads answer
 `FetchHandlesResponse`: at most 8 whole records in order of account id, when another record may follow the account
 id to continue after, and `key_capacity`, the most accounts this node holds under the key that was read (1 to 32; its own
 setting, which can be below the protocol maximum; a decoder refuses any other value). Eight records of the cap fit one response, which a compile-time check keeps true. A publish is

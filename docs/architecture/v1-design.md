@@ -545,19 +545,19 @@ No design text here.
 
 ### 4.2 Networks
 
-Not built yet.
+[ADR 0003 section 4](../adr/0003-private-network-transport.md#4-consequences), [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md), [node guide, Private networks](../guide/node.md#private-networks). The other part: Not built yet.
 
 #### 4.2.1 Transports of a network
 
-Not built yet.
+[ADR 0003 section 3.1](../adr/0003-private-network-transport.md#31-transport-matrix). QUIC on a private network: Not built yet.
 
 #### 4.2.2 Ports
 
-Not built yet.
+[ADR 0003 section 3.2](../adr/0003-private-network-transport.md#32-ports)
 
 #### 4.2.3 The membership gate (custom construction, security review)
 
-Not built yet.
+[ADR 0003 section 4](../adr/0003-private-network-transport.md#4-consequences), "Deny half of the membership gate". The certificate half: Not built yet.
 
 #### 4.2.4 Denial of service on QUIC
 

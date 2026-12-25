@@ -35,9 +35,9 @@ use libp2p::{
     futures::{FutureExt as _, StreamExt as _, future::BoxFuture},
     identity::Keypair,
     multiaddr::Protocol,
-    noise, request_response,
+    request_response,
     swarm::{ConnectionId, ListenError, NetworkBehaviour, Swarm, SwarmEvent},
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
 use pigeon_net::answer::CountingSender;
@@ -715,7 +715,7 @@ fn probe_swarm<B: Probe + 'static>(keypair: Keypair, source: Ipv4Addr, behaviour
             };
             Ok(transport
                 .upgrade(upgrade::Version::V1)
-                .authenticate(noise::Config::new(key)?)
+                .authenticate(tls::Config::new(key)?)
                 .multiplex(yamux::Config::default()))
         })
         .unwrap()

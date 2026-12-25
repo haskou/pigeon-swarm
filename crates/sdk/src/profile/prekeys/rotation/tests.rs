@@ -495,6 +495,8 @@ impl DirectoryNode for BundleNode {
             | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => {
                 self.other_requests += 1;
                 self.requests.push(OTHER);

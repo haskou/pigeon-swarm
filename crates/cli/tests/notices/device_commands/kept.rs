@@ -64,7 +64,7 @@ const NOTICE: &str = "This publishes the device list kept on this device: it rev
                       learn every revocation made here.";
 
 /// The log directive of the two success runs: every target at trace, libp2p's
-/// transport and noise handshake included (the libsignal cap still holds). A
+/// transport and TLS handshake included (the libsignal cap still holds). A
 /// log write that waits for a lock the command holds hangs the binary here.
 const LOG: &str = "trace";
 
@@ -212,10 +212,8 @@ fn publish_device_list_signs_nothing_for_a_wrong_password_or_a_removed_device() 
     a_removed_device_is_refused_before_any_password_is_read(&fixture, &known);
 }
 
-/// The network the nodes serve, as the text of the request and as the hex the
-/// node flag takes.
+/// The network the nodes serve.
 const NETWORK: &[u8] = b"public";
-const NETWORK_HEX: &str = "7075626c6963";
 
 /// A real `pigeon-node` on a data directory that the test owns, so the
 /// directory can be copied while no node runs on it. Killed when dropped.
@@ -237,7 +235,6 @@ impl OwnedNode {
             .args(["--listen", "/ip4/127.0.0.1/tcp/0"])
             .args(["--mailbox-admission", "open", "--max-mailboxes", "16"])
             .args(["--allow-new-identities", "--max-identities", "10"])
-            .args(["--served-network", NETWORK_HEX])
             .arg("--data-dir")
             .arg(data.path())
             .arg("--operator-key-file")

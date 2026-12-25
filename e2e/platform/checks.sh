@@ -25,7 +25,6 @@ export PLATFORM_RELAY_MEM_BYTES=134217728  # the same 128m, as `docker inspect` 
 export PLATFORM_SINK_PIDS=32          # one process per held connection: the cap, the next one and the listener
 export PLATFORM_SINK_MEM=32m
 export PLATFORM_MAX_IDENTITIES=16     # per node: Register stays within the per-source limits (e2e/README.md)
-export PLATFORM_SERVED_NETWORKS=7075626c6963   # "public", as the flows write it
 # The fixed subnets of the run (override with PLATFORM_INT_SUBNET and PLATFORM_EDGE_SUBNET). The edge
 # network has the Docker gateway on its first address; the relay and the rehearsal client hold
 # static addresses in it, a second one is the address of the refused twin.

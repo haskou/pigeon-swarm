@@ -12,12 +12,14 @@ use pigeon_net::directory::codec::{
     DirectoryClientCodec, DirectoryCodec, DirectoryNodeRequest, protocol,
 };
 use pigeon_proto::directory::limits::{
-    CURVE_PUBLIC_KEY_BYTES, KYBER_PREKEY_BYTES, MAX_DIRECTORY_MESSAGE_BYTES, ML_KEM_1024_KEY_TYPE,
+    CURVE_PUBLIC_KEY_BYTES, KYBER_PREKEY_BYTES, MAX_DIRECTORY_MESSAGE_BYTES,
+    MAX_OPEN_NETWORK_REQUEST_BYTES, ML_KEM_1024_KEY_TYPE,
 };
 use pigeon_proto::directory::{
     DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, KyberPrekey, OneTimePrekey,
     PrekeyBatch, RecordKind, SignedPrekey, request_cap, response_cap,
 };
+use pigeon_proto::identity_records::{MAX_NETWORK_ID_BYTES, NetworkId, PUBLIC_NETWORK_ID};
 
 use super::{
     Verdict, breach, check_agreement, check_budget_returned, check_over_budget_read,
@@ -41,6 +43,8 @@ const LARGE_BUDGET: u64 = 4 * 1024 * 1024;
 /// A read budget the small requests fit and the large ones do not, so the codec answers
 /// `OverBudget` to those.
 const SMALL_BUDGET: u64 = 256;
+/// The first byte of an `OpenNetwork`: field 9, length-delimited.
+const OPEN_NETWORK_TAG: u8 = 0x4a;
 
 /// Runs the decoder byte 0 picks on the rest; `None` for an empty input.
 #[must_use]
@@ -69,7 +73,7 @@ fn check_request(decoder: &'static str, request: &DirectoryRequest, input: &[u8]
 
 fn request(decoder: &'static str, input: &[u8]) -> bool {
     match DirectoryRequest::decode(input) {
-        Ok(DirectoryRequest::Unreadable(_)) => {
+        Ok(DirectoryRequest::Unreadable(_) | DirectoryRequest::UnreadableOpenNetwork(_)) => {
             disagreement(decoder, "decode returned the unreadable form")
         }
         Ok(request) => {
@@ -80,16 +84,24 @@ fn request(decoder: &'static str, input: &[u8]) -> bool {
     }
 }
 
-/// The lenient form keeps every refusal but a cap as `Unreadable`, and accepts exactly what the
-/// strict form accepts.
+/// The lenient form keeps every refusal but a cap as `Unreadable`, every refusal of an `OpenNetwork`
+/// as its own kind, and accepts exactly what the strict form accepts.
 fn request_or_unreadable(decoder: &'static str, input: &[u8]) -> bool {
     let strict = DirectoryRequest::decode(input);
     match DirectoryRequest::decode_or_unreadable(input) {
-        Ok(DirectoryRequest::Unreadable(_)) => {
+        Ok(
+            kept @ (DirectoryRequest::Unreadable(_) | DirectoryRequest::UnreadableOpenNetwork(_)),
+        ) => {
             check_agreement(
                 decoder,
                 strict.is_err(),
                 "a request the strict decoder accepts was kept unreadable",
+            );
+            check_agreement(
+                decoder,
+                matches!(kept, DirectoryRequest::UnreadableOpenNetwork(_))
+                    == (input.first() == Some(&OPEN_NETWORK_TAG)),
+                "a refused request does not keep the kind that its first byte names",
             );
             false
         }
@@ -166,7 +178,8 @@ fn node_request(decoder: &'static str, input: &[u8], capacity: u64) -> bool {
         check_read_bound(decoder, consumed, bound);
         match read {
             Ok(DirectoryNodeRequest::Wire {
-                request: DirectoryRequest::Unreadable(_),
+                request:
+                    DirectoryRequest::Unreadable(_) | DirectoryRequest::UnreadableOpenNetwork(_),
                 ..
             })
             | Err(_) => false,
@@ -246,8 +259,17 @@ fn prekey_batch() -> PrekeyBatch {
     }
 }
 
+/// The seed of a network id the wire takes: 1 to 255 bytes and not the public network.
+fn open_network(id: &[u8]) -> DirectoryRequest {
+    DirectoryRequest::OpenNetwork {
+        network_id: NetworkId::new(id.to_vec()).unwrap_or_else(|_| NetworkId::public()),
+    }
+}
+
 fn requests() -> Vec<DirectoryRequest> {
     vec![
+        open_network(b"net"),
+        open_network(&[0x6e; MAX_NETWORK_ID_BYTES]),
         DirectoryRequest::FetchRecord {
             kind: RecordKind::DeviceList,
             account_id: [0x11; 32],
@@ -267,6 +289,7 @@ fn requests() -> Vec<DirectoryRequest> {
 
 fn responses() -> Vec<DirectoryResponse> {
     vec![
+        DirectoryResponse::OpenNetwork,
         DirectoryResponse::PublishRecord { version: 3 },
         DirectoryResponse::PublishPrekeys {
             stored: 2,
@@ -312,6 +335,16 @@ pub fn seeds() -> Vec<Vec<u8>> {
     }
     if let Ok(bytes) = prekey_batch().encode() {
         seeds.push(seed(4, &bytes));
+    }
+    // An `OpenNetwork` one byte over its cap, and one that names the public network.
+    let mut public = vec![OPEN_NETWORK_TAG, 8, 0x0A, 6];
+    public.extend(PUBLIC_NETWORK_ID);
+    let mut over = vec![0xFF; MAX_OPEN_NETWORK_REQUEST_BYTES + 1];
+    over[0] = OPEN_NETWORK_TAG;
+    for bytes in [public, over] {
+        for index in [0, 1, 5] {
+            seeds.push(seed(index, &bytes));
+        }
     }
     // The largest cap of the family: any message of the node codec.
     seeds.push(over_cap_seed(5, MAX_DIRECTORY_MESSAGE_BYTES));

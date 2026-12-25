@@ -60,6 +60,7 @@ mod starvation_tests;
 #[cfg(test)]
 mod unknown_account_tests;
 
+pub(crate) use database::{empty_tables, make_database};
 pub use error::RecordStoreError;
 pub use format::RecordFormat;
 pub use refusal::Refusal;

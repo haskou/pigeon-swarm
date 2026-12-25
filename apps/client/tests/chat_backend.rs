@@ -2091,13 +2091,7 @@ fn a_username_refused_by_a_node_closed_to_new_accounts_says_so_and_not_the_clock
 
 /// Starts a node on the loopback `port` that takes up to `accounts` accounts.
 fn node_for(port: u16, accounts: &str) -> NodeProcess {
-    let identities = [
-        "--allow-new-identities",
-        "--max-identities",
-        accounts,
-        "--served-network",
-        "7075626c6963",
-    ];
+    let identities = ["--allow-new-identities", "--max-identities", accounts];
     NodeProcess::spawn_on_port(port, &[&MAILBOX_FLAGS[..], &identities].concat())
 }
 

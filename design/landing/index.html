@@ -387,13 +387,13 @@ footer a:hover { color: var(--teal); }
         <p class="kicker rv">Post-quantum cryptography</p>
         <h2 class="big rv">Recorded today,<br>still private later.</h2>
       </div>
-      <p class="mid rv">Encrypted traffic recorded today could be decrypted by a future quantum computer. The content of one-to-one messages is already protected against that. The other layers are not yet, and each layer below says where it stands.</p>
+      <p class="mid rv">Encrypted traffic recorded today could be decrypted by a future quantum computer. The content of one-to-one messages is already protected against that. Each layer below says where it stands.</p>
     </div>
     <div class="pq-grid">
       <div class="rv"><i>Layer 1 · Built for one-to-one</i><b>Messages</b><span>One-to-one chats use ML-KEM-1024 and a post-quantum ratchet. Community messages are not built, and not post-quantum yet.</span></div>
       <div class="rv"><i>Layer 2 · Not built yet</i><b>Calls</b><span>Voice, video and screen sharing are designed and not built, so there is nothing to protect yet.</span></div>
       <div class="rv"><i>Layer 3 · Built</i><b>Identity</b><span>Identity records carry a classical and a post-quantum signature. Proof of who is on the other end of a chat is still classical: compare safety numbers.</span></div>
-      <div class="rv"><i>Layer 4 · Not yet</i><b>Connections</b><span>The link to a node uses X25519 and protects metadata only. A post-quantum key exchange is decided, not built.</span></div>
+      <div class="rv"><i>Layer 4 · Key exchange built</i><b>Connections</b><span>The link to a node uses a hybrid key exchange (X25519 and ML-KEM-768) and protects metadata only. Proof of which node answers is still classical.</span></div>
       <div class="rv"><i>Layer 5 · Not built yet</i><b>Storage</b><span>Swarm storage is designed, not built. A message kept on a node is protected by layer 1.</span></div>
     </div>
   </div>
@@ -454,7 +454,7 @@ footer a:hover { color: var(--teal); }
         <tr><td>The content of one-to-one messages</td><td>PQXDH with <code class="mono">ML-KEM-1024</code>, then a ratchet with a post-quantum part</td><td><span class="tag ok">Yes</span></td></tr>
         <tr><td>Your identity records</td><td>Two signatures, both required: a classical one and <code class="mono">ML-DSA-87</code>. Your account identifier commits to both keys</td><td><span class="tag ok">Yes</span></td></tr>
         <tr><td>Proof of who is on the other end</td><td>Classical keys for now. Compare safety numbers with your contacts</td><td><span class="tag">Not yet</span></td></tr>
-        <tr><td>The connection to a node</td><td>Classical encryption (X25519). It protects metadata only: content is already encrypted end to end. A post-quantum key exchange is decided, not built</td><td><span class="tag">Not yet</span></td></tr>
+        <tr><td>The connection to a node</td><td>Hybrid key exchange (X25519 and ML-KEM-768) with a classical signature. It protects metadata only: content is already encrypted end to end</td><td><span class="tag ok">Recorded traffic</span></td></tr>
         <tr><td>Community messages</td><td>Designed on OpenMLS. Not built</td><td><span class="tag soon">Later</span></td></tr>
       </tbody>
     </table>

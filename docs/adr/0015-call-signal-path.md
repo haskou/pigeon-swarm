@@ -66,7 +66,7 @@ whoever also sees the sender's connection can match the two by time.
 ### 2.2 Where it runs, and where it does not
 
 - It is a control-plane message under the cap of ADR 0009 section 2.7, over the same transports as the mailbox protocol (QUIC, or
-  TCP with `pnet`, Noise and Yamux; WebRTC-direct from a browser), inside the gated swarm (ADR 0009 §2.2). The client
+  TCP with `pnet`, TLS and Yamux; WebRTC-direct from a browser), inside the gated swarm (ADR 0009 §2.2). The client
   opens the connection, so a client behind a NAT needs no inbound port: the held `Listen` is an outbound request.
 - **No bulk data, no media.** The media of a call goes through the media relay of the call ADR. The signal is a few KiB.
 - The node never initiates a `Send` to another node: **no node-to-node forwarding, no gossip, no replication** (there is
@@ -119,7 +119,7 @@ whoever also sees the sender's connection can match the two by time.
 ### 2.5 What a node sees
 
 The node that gets a `Send` sees: the random `signal_id`, the padded size bucket, the time, the sender's IP address and
-the Noise `PeerId` of the connection. The node that holds a `Listen` sees: the `signal_id` and the listen public key, the
+the authenticated `PeerId` of the connection. The node that holds a `Listen` sees: the `signal_id` and the listen public key, the
 listener's IP and `PeerId`, and that it polls (so this device is online *at this IP*). It does **not** see, in any
 record or request: an `AccountId`, a sender or recipient account, a mailbox id (except by matching IP and `PeerId` with
 mailbox reads on the same node, below), the content, the call type, the media relay or the codec choice. It does not
@@ -239,7 +239,7 @@ fraction is unknown until nodes ship). The public option needs the service and a
 - The envelope is signed by the node's key and sealed with the network key, so a non-member can neither read nor forge
   it. A member cannot forge another member's capabilities; an insider can overwrite a slot (ADR 0010 O3), which can hide
   or inject a claim for a whole record but is the same failure as a liar (2.8.5).
-- **A client cannot read the slots.** It is not a member and never holds the `pnet` key (not built yet), and the
+- **A client cannot read the slots.** It is not a member and never holds the `pnet` key, and the
   record is sealed under a key derived from it. **Proposed, needs a decision (ADR 0010 §2.3.2):** the client's
   **member gateway**, which reads the slots as a member, answers one client-protocol request: for the derived key of
   2.3, it returns at most 8 `client_addresses` entries of the nearest records whose `capabilities` list

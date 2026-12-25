@@ -4,7 +4,7 @@
 //! (`docs/security/logging.md`) stay quiet.
 //!
 //! The node runs with `RUST_LOG=trace` and serves `/pigeon/mailbox/1` traffic that carries
-//! planted proofs over TCP (noise + yamux) and over QUIC (quinn): a registered record (mailbox
+//! planted proofs over TCP (TLS + yamux) and over QUIC (quinn): a registered record (mailbox
 //! key, write key and signature), a refused record, a read challenge and a served `Get` with
 //! its proof and its blob. A refused request must not print what it carried either. The test
 //! plants known values in that traffic and searches the node's whole output for them in every
@@ -24,7 +24,7 @@ use common::{
     NodeProcess, TestClient,
     intro_node::{queue_key_of, read_challenge_request, read_request, reserve_request},
     mailbox_owner::{Owner, fresh_write_key, register_request},
-    records::{Account, Device, SERVED_NETWORK, SERVED_NETWORK_HEX},
+    records::{Account, Device, SERVED_NETWORK},
     unix_ms,
 };
 use libp2p::Multiaddr;
@@ -47,6 +47,9 @@ const BLOB_MARKER: &[u8] = b"PLANTED-BLOB-MARKER-7f3a91c4e2";
 /// The blob of a `/1` `Put`, also printable and unlike [`BLOB_MARKER`] in its
 /// first bytes.
 const PUT_MARKER: &[u8] = b"PLANTED-PUT-BLOB-5c0e8d12a7b3";
+
+/// The line of `libp2p_core` for a finished inbound TLS upgrade over TCP.
+const TLS_UPGRADED: &str = "Upgraded inbound stream upgrade=/tls/1.0.0";
 
 /// A value that must not reach the output, with a label for the failure.
 struct Planted {
@@ -361,8 +364,6 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
             "--allow-new-identities",
             "--max-identities",
             "10",
-            "--served-network",
-            SERVED_NETWORK_HEX,
             // The runs share one source prefix (loopback), and the request
             // rate of a prefix is inherited by its next connection: the traffic
             // of the whole test must not be dropped by it.
@@ -391,11 +392,14 @@ async fn rust_log_trace_never_prints_payloads_proofs_or_capped_dependency_traces
     );
     // Both transports were exercised and traced. Everything `quinn_proto`
     // traces is capped, so the QUIC side is shown by a TRACE line of the
-    // connection span (its remote address is a `/udp/` one); the TCP side by
-    // `libp2p_noise`, which only the TCP path runs.
+    // connection span (its remote address is a `/udp/` one). No TLS crate
+    // writes a log line, so the TCP side is shown by the line `libp2p_core`
+    // writes for the finished TLS upgrade, which QUIC never runs.
     assert!(
-        !lines_of(&output, "libp2p_noise", true).is_empty(),
-        "no TRACE line from libp2p_noise: the TCP path was not traced"
+        lines_of(&output, "libp2p_core", true)
+            .iter()
+            .any(|line| line.contains(TLS_UPGRADED)),
+        "no TRACE line for the TLS upgrade: the TCP path was not traced"
     );
     assert!(
         output.lines().any(
@@ -470,7 +474,7 @@ fn the_detector_finds_a_value_in_every_rendering_and_ignores_others() {
 fn the_target_finder_reads_the_target_and_the_level() {
     let trace = "2026-10-22T10:00:00Z TRACE span{id=1}: quinn_proto::connection: got frame";
     assert_eq!(lines_of(trace, "quinn_proto", true).len(), 1);
-    assert_eq!(lines_of(trace, "libp2p_noise", true).len(), 0);
+    assert_eq!(lines_of(trace, "libp2p_core", true).len(), 0);
     let debug = "2026-10-22T10:00:00Z DEBUG quinn_proto::connection: got frame";
     assert_eq!(lines_of(debug, "quinn_proto", true).len(), 0);
     assert_eq!(lines_of(debug, "quinn_proto", false).len(), 1);

@@ -13,8 +13,8 @@ use pigeon_proto::handle_entry::{HANDLE_ENTRY_LIFETIME_SECONDS, HandleKind};
 use super::fixtures::{NETWORK, NOW, Node, alice, bob, default_config, entry, share_floor_config};
 use super::outcome::not_admitted as refused;
 use super::{DEFAULT_RECORDS_PER_ACCOUNT, HandleConfig, HandlePublishOutcome, HandleRefusedStep};
-use crate::records::fixtures::{closed_serving, open_admission};
-use crate::records::identity_doc::{AdmissionRefusal, IdentityAdmission, IdentityDocStore as _};
+use crate::records::fixtures::{closed_admission, open_admission};
+use crate::records::identity_doc::{AdmissionRefusal, IdentityDocStore as _};
 use crate::records::versioned::RecordPublishOutcome;
 
 const NAME: IndexKind = IndexKind::Name;
@@ -122,7 +122,7 @@ fn the_place_of_an_account_whose_records_all_expired_is_freed_when_the_limit_is_
 
 #[test]
 fn a_closed_node_takes_no_handle_record_of_a_new_account() {
-    let node = Node::with(IdentityAdmission::Closed, default_config());
+    let node = Node::with(closed_admission("net"), default_config());
     let record = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
     assert_eq!(
         node.publish(NAME, &record),
@@ -132,7 +132,7 @@ fn a_closed_node_takes_no_handle_record_of_a_new_account() {
 
 #[test]
 fn a_node_that_does_not_serve_the_network_takes_no_record_of_it() {
-    let node = Node::with(open_admission(10, &["elsewhere"]), default_config());
+    let node = Node::with(open_admission(10, "elsewhere"), default_config());
     let record = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
     assert_eq!(
         node.publish(NAME, &record),
@@ -229,7 +229,7 @@ fn assert_refused(node: &Node, account: &Account, answer: HandlePublishOutcome, 
 fn a_closed_node_takes_a_new_key_of_an_account_that_holds_a_place() {
     for by in [PlaceBy::Document, PlaceBy::Username] {
         let node =
-            where_alice_holds_a_place(by).restarted(closed_serving(&["net"]), default_config());
+            where_alice_holds_a_place(by).restarted(closed_admission("net"), default_config());
         let record = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
         for kind in [FULL, NAME] {
             assert_eq!(
@@ -245,7 +245,7 @@ fn a_closed_node_takes_a_new_key_of_an_account_that_holds_a_place() {
 #[test]
 fn a_closed_node_refuses_an_account_with_no_place_or_with_a_replicated_document_only() {
     let node = where_alice_holds_a_place(PlaceBy::Document)
-        .restarted(closed_serving(&["net"]), default_config());
+        .restarted(closed_admission("net"), default_config());
     assert_refused(&node, &bob(), NOT_ADMITTED, "no place");
     replicate_bob(&node);
     assert_refused(&node, &bob(), NOT_ADMITTED, "a replicated document");
@@ -255,7 +255,7 @@ fn a_closed_node_refuses_an_account_with_no_place_or_with_a_replicated_document_
 #[test]
 fn a_closed_node_keeps_nothing_of_a_network_it_does_not_serve() {
     let node = where_alice_holds_a_place(PlaceBy::Document)
-        .restarted(closed_serving(&["elsewhere"]), default_config());
+        .restarted(closed_admission("elsewhere"), default_config());
     assert_refused(&node, &alice(), NOT_ADMITTED, "a place");
     assert_refused(&node, &bob(), NOT_ADMITTED, "no place");
     replicate_bob(&node);
@@ -263,21 +263,9 @@ fn a_closed_node_keeps_nothing_of_a_network_it_does_not_serve() {
     assert_eq!(rows_of_the_network(&node), (0, 0));
 }
 
-#[test]
-fn a_closed_node_that_serves_no_network_refuses_every_account() {
-    for by in [PlaceBy::Document, PlaceBy::Username] {
-        let node =
-            where_alice_holds_a_place(by).restarted(IdentityAdmission::Closed, default_config());
-        assert_refused(&node, &alice(), NOT_ADMITTED, "a place");
-        assert_refused(&node, &bob(), NOT_ADMITTED, "no place");
-        replicate_bob(&node);
-        assert_refused(&node, &bob(), NOT_ADMITTED, "a replicated document");
-    }
-}
-
 /// Alice holds a place on a closed node that serves the network, with `config`.
 fn closed_for_alice(config: HandleConfig) -> Node {
-    where_alice_holds_a_place(PlaceBy::Document).restarted(closed_serving(&["net"]), config)
+    where_alice_holds_a_place(PlaceBy::Document).restarted(closed_admission("net"), config)
 }
 
 #[test]
@@ -331,7 +319,7 @@ fn an_account_whose_only_record_expired_keeps_its_place_when_it_publishes_again(
 #[test]
 fn an_account_whose_only_record_expired_publishes_under_both_keys_of_a_closed_node() {
     let node = where_alice_holds_a_place(PlaceBy::Username)
-        .restarted(closed_serving(&["net"]), default_config());
+        .restarted(closed_admission("net"), default_config());
     node.advance(Duration::from_secs(LIFETIME + 1));
     let again = entry(&alice(), HandleKind::Entry, "alice", 2, NOW + LIFETIME + 1);
     for kind in [FULL, NAME] {
@@ -354,7 +342,7 @@ fn an_account_whose_last_record_was_purged_is_unknown_to_a_closed_node() {
     assert_eq!(node.publish(NAME, &of(&alice(), "alice", NOW)), stored);
     node.advance(Duration::from_secs(half - NOW));
     assert_eq!(node.publish(NAME, &of(&bob(), "bobby", half)), stored);
-    let node = node.restarted(closed_serving(&["net"]), default_config());
+    let node = node.restarted(closed_admission("net"), default_config());
     node.advance(Duration::from_secs(later - half));
 
     // Bob's new record deletes the expired ones, and the place of Alice goes with her last one.

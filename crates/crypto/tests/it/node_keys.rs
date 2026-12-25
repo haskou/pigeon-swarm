@@ -29,7 +29,7 @@ use crate::support::{from_hex, hex};
 use crate::vector_files::NODE_KEY_FILE;
 
 /// The `R` of the oracle: a0 a1 .. bf.
-const R: [u8; 32] = counting(0xa0);
+pub(crate) const R: [u8; 32] = counting(0xa0);
 /// The operator key of the oracle: 40 41 .. 5f.
 const OPERATOR_KEY: [u8; 32] = counting(0x40);
 /// The process start time of the oracle.
@@ -39,17 +39,17 @@ const NETWORK_ID: [u8; 16] = counting(0x10);
 /// Another network id of the same length.
 const OTHER_NETWORK_ID: [u8; 16] = counting(0x11);
 /// Kind byte of the identity seed file.
-const KIND_IDENTITY: u8 = 0x01;
+pub(crate) const KIND_IDENTITY: u8 = 0x01;
 /// Kind byte of the node secret file.
 const KIND_NODE_SECRET: u8 = 0x02;
 /// Kind byte of the `pnet` key file.
-const KIND_PNET: u8 = 0x03;
+pub(crate) const KIND_PNET: u8 = 0x03;
 /// Kind byte reserved for the ML-DSA-87 node key.
 const KIND_RESERVED: u8 = 0x04;
 /// The fixed part of a file: version, kind, n, nonce, ciphertext and tag.
-const FIXED_LEN: usize = 63;
+pub(crate) const FIXED_LEN: usize = 63;
 /// The most bytes the opener reads: 63 + 255 + 1.
-const READ_LIMIT: usize = 319;
+pub(crate) const READ_LIMIT: usize = 319;
 
 /// Bytes `start, start + 1, ..`.
 const fn counting<const N: usize>(start: u8) -> [u8; N] {
@@ -66,16 +66,19 @@ const fn counting<const N: usize>(start: u8) -> [u8; N] {
 
 /// A row of `node_key_file.txt`.
 fn vector(key: &str) -> &'static str {
+    row(NODE_KEY_FILE, key)
+}
+
+/// The value of the one row `key` of a vector file.
+pub(crate) fn row(file: &'static str, key: &str) -> &'static str {
     let prefix = format!("{key} = ");
-    let mut rows = NODE_KEY_FILE
-        .lines()
-        .filter_map(|line| line.strip_prefix(&prefix));
+    let mut rows = file.lines().filter_map(|line| line.strip_prefix(&prefix));
     let value = rows.next().unwrap_or_else(|| panic!("no row {key}"));
     assert!(rows.next().is_none(), "row {key} twice");
     value
 }
 
-fn charter() -> NodeCharter {
+pub(crate) fn charter() -> NodeCharter {
     NodeCharter::mint()
 }
 
@@ -83,29 +86,29 @@ fn clock() -> FixedClock {
     FixedClock::at(UNIX_EPOCH + Duration::from_millis(START_MILLIS))
 }
 
-fn operator_key(bytes: [u8; 32]) -> OperatorKey {
+pub(crate) fn operator_key(bytes: [u8; 32]) -> OperatorKey {
     let mut block = LockedBytes::<32>::zeroed();
     block.bytes_mut().copy_from_slice(&bytes);
     OperatorKey::from_file_block(&charter(), block).expect("a non-zero operator key")
 }
 
-fn wrong_operator_key() -> OperatorKey {
+pub(crate) fn wrong_operator_key() -> OperatorKey {
     operator_key(counting(0x41))
 }
 
-fn private(network_id: &[u8]) -> NodeInstance {
+pub(crate) fn private(network_id: &[u8]) -> NodeInstance {
     NodeInstance::Private(NetworkId::new(network_id.to_vec()).expect("1 to 255 bytes"))
 }
 
 /// Runs `body` with every hedged draw of this process using `r`.
-fn planted<T>(r: [u8; 32], body: impl FnOnce() -> T) -> T {
+pub(crate) fn planted<T>(r: [u8; 32], body: impl FnOnce() -> T) -> T {
     let mut body = Some(body);
     let mut result = None;
     with_planted_r(r, &mut || result = body.take().map(|run| run()));
     result.expect("the body ran once")
 }
 
-fn node_secret_file(key: &OperatorKey, instance: &NodeInstance) -> Vec<u8> {
+pub(crate) fn node_secret_file(key: &OperatorKey, instance: &NodeInstance) -> Vec<u8> {
     seal_new_node_secret(&charter(), key, instance, &clock())
         .expect("a node secret is sealed")
         .as_bytes()
@@ -117,7 +120,7 @@ fn node_secret(key: &OperatorKey, instance: &NodeInstance) -> NodeSecret {
         .expect("the node secret opens in its slot")
 }
 
-fn identity_file(key: &OperatorKey, instance: &NodeInstance) -> Vec<u8> {
+pub(crate) fn identity_file(key: &OperatorKey, instance: &NodeInstance) -> Vec<u8> {
     let secret = node_secret(key, instance);
     seal_new_identity_seed(&charter(), key, &secret, instance, &clock())
         .expect("an identity seed is sealed")
@@ -126,7 +129,7 @@ fn identity_file(key: &OperatorKey, instance: &NodeInstance) -> Vec<u8> {
 }
 
 /// The error of a refused open; an accepted open fails the test.
-fn refusal<T>(result: Result<T, NodeKeyFileError>) -> NodeKeyFileError {
+pub(crate) fn refusal<T>(result: Result<T, NodeKeyFileError>) -> NodeKeyFileError {
     result.err().expect("the file was accepted")
 }
 
@@ -138,12 +141,16 @@ fn open_as_node_secret(
     refusal(open_node_secret(&charter(), key, instance, bytes))
 }
 
-fn open_as_identity(key: &OperatorKey, instance: &NodeInstance, bytes: &[u8]) -> NodeKeyFileError {
+pub(crate) fn open_as_identity(
+    key: &OperatorKey,
+    instance: &NodeInstance,
+    bytes: &[u8],
+) -> NodeKeyFileError {
     refusal(open_identity_seed(&charter(), key, instance, bytes))
 }
 
 /// A file of exactly `63 + n` bytes with the given header and zero body.
-fn file_with_header(version: u8, kind: u8, network_id: &[u8]) -> Vec<u8> {
+pub(crate) fn file_with_header(version: u8, kind: u8, network_id: &[u8]) -> Vec<u8> {
     let mut bytes = vec![
         version,
         kind,
@@ -346,8 +353,8 @@ fn the_reserved_kind_0x04_is_refused() {
     );
 }
 
-/// Kind 0x03 (the `pnet` key) is parsed and refused by the slot: neither the
-/// node secret nor the identity slot takes it, with n = 0 or n = 16.
+/// Kind 0x03 (the `pnet` key) is refused by the kind in the node secret and in
+/// the identity slot, with n = 0 or n = 16; its own opener is in `network_key`.
 #[test]
 fn a_pnet_file_is_refused_in_both_slots() {
     let key = wrong_operator_key();
@@ -526,7 +533,7 @@ fn a_private_file_in_the_public_slot_is_a_network_mismatch() {
 }
 
 /// `file` with its header replaced by the header of `kind` and `network_id`.
-fn with_header(file: &[u8], old_n: usize, kind: u8, network_id: &[u8]) -> Vec<u8> {
+pub(crate) fn with_header(file: &[u8], old_n: usize, kind: u8, network_id: &[u8]) -> Vec<u8> {
     let mut edited = vec![
         0x01,
         kind,

@@ -105,7 +105,7 @@ f28_digest_lines() {
 
 # f28_restart <short name>: the node started again with the options of the test.
 f28_restart() {
-  m2_start_nodes F28 "$F01_SERVED_HEX" "$1" \
+  m2_start_nodes F28 "$1" \
     -e PIGEON_REPLICATION_THRESHOLD="$F28_THRESHOLD" -e PIGEON_REPLICATION_K="$F28_K" \
     -e PIGEON_MODE_DWELL_SECONDS="$F28_DWELL_SECONDS" -e PIGEON_REPAIR_GRACE_SECONDS="$F28_GRACE_SECONDS"
 }

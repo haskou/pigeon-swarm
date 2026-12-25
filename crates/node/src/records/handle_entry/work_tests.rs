@@ -8,7 +8,7 @@ use pigeon_proto::handle_entry::HandleKind;
 
 use super::fixtures::{NOW, Node, alice, bob, default_config, entry};
 use super::{HandlePublishOutcome, HandleRefusedStep};
-use crate::records::identity_doc::IdentityAdmission;
+use crate::records::fixtures::closed_admission;
 
 const NAME: IndexKind = IndexKind::Name;
 
@@ -137,7 +137,7 @@ fn a_copy_under_the_right_key_of_the_other_index_costs_no_signature() {
 
 #[test]
 fn a_closed_node_and_an_unserved_network_cost_no_signature() {
-    let closed = Node::with(IdentityAdmission::Closed, default_config());
+    let closed = Node::with(closed_admission("net"), default_config());
     let record = entry(&bob(), HandleKind::Entry, "bobby", 1, NOW);
     let (outcome, work) = counted(|| closed.publish(NAME, &record));
     assert!(matches!(

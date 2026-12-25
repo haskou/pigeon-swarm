@@ -128,6 +128,24 @@ fn connect(path: &Path) -> Result<Connection, RecordStoreError> {
     Ok(connection)
 }
 
+/// Makes the database at `path` with the empty tables of the records.
+///
+/// # Errors
+/// [`RecordStoreError::Database`] when the file cannot be made.
+pub(crate) fn make_database(path: &Path) -> Result<(), RecordStoreError> {
+    RecordDatabase::open(path).map(drop)
+}
+
+/// The empty tables of the records, in memory: what a file is compared with.
+///
+/// # Errors
+/// [`RecordStoreError::Database`] when `SQLite` cannot make them.
+pub(crate) fn empty_tables() -> Result<Connection, RecordStoreError> {
+    let connection = Connection::open_in_memory()?;
+    create_schema(&connection)?;
+    Ok(connection)
+}
+
 /// Every table and trigger, in the one order of the file: the `IdentityDoc` that
 /// the others are guarded by, the handle records, the count of identities
 /// admitted through this node, the `Profile`, the `DeviceList` with the triggers of both, the

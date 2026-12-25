@@ -21,7 +21,7 @@ read before `SQLCipher` opens; they are described in "Decoder targets" below.
 | `pigeon-key-protection-charter` | by path, feature `mint`: the harness makes the charter that the key protection callees take, as `pigeon-key-protection` does in the product build (the one normal edge with `mint`) |
 | Build flags | `--sanitizer none --debug-assertions` |
 | libFuzzer flags | `-timeout=30`, `-rss_limit_mb=2048`, `-max_total_time=<seconds>`, `-print_final_stats=1` |
-| Decoder crates | `pigeon-core`, `pigeon-crypto`, `pigeon-image`, `pigeon-net`, `pigeon-proto`, `pigeon-sdk`, `pigeon-store` by path, no feature; `libp2p` `=0.57.1` with `request-response` only, `prost` 0.14.4, `yamux` `=0.14.1` as the vendored patch of the product. The parity check holds the whole product closure of the fuzz lock |
+| Decoder crates | `pigeon-core`, `pigeon-crypto`, `pigeon-image`, `pigeon-net`, `pigeon-proto`, `pigeon-sdk`, `pigeon-store` by path, no feature; `libp2p` `=0.57.1` with `ed25519`, `request-response` and `tls`, `prost` 0.14.4, `yamux` `=0.14.1` and, below `libp2p`, `libp2p-tls` 0.7.0 as the vendored patches of the product (the same `[patch.crates-io]` entries). The parity check holds the whole product closure of the fuzz lock |
 | Length | 1 hour per target, every target ("Running") |
 
 The parity check (`tools/dev/fuzz/checks.sh`) keeps the parser under test the shipped one: the product
@@ -178,6 +178,16 @@ rows are measured anew.
   downcasts to `Vec<OwnedObjectPath>`. The adapter's next `call_method` refuses the path, so the answer is
   `Temporary(Unclassified)`, never key loss and never a removal. A test fails when a bump starts to check
   it, so the finding is reviewed again.
+- F3, LOW (target `tls_certificate`). `certificate::parse` does not check that the curve parameter of an
+  elliptic curve key is an object identifier: `asn1-rs` 0.7.2 reads the content of any element as one
+  (`src/asn1_types/oid.rs`). A certificate that holds the bytes of P-256 under another tag, with valid
+  signatures, is accepted, and a null value is refused as an unsupported algorithm and not as bad DER.
+  Exploit: none found. The key is still verified as P-256 or P-384, the certificate key and the host key
+  both sign the tag, and the `PeerId` comes from the host key, so a peer gains only an encoding that the
+  `libp2p` specification forbids, of its own certificate. Two seeds and the test
+  `finding_f3_the_tag_of_the_curve_changes_neither_the_peer_id_nor_what_the_keys_sign`
+  (`fuzz/tests/tls_certificate.rs`) pin it, and fail when a bump starts to check the tag. It is closed in
+  milestone M5.
 
 ## Harness faults
 
@@ -231,15 +241,15 @@ harness is fixed, the input is kept as a seed, and the run is repeated.
 
 ## Decoder targets
 
-Every function that decodes bytes from the network or from another device has a target, one per family
-(the table below), and so do the readers of the profile files that lie beside the database (family F11)
-and the frame decoder of the vendored `yamux` that every TCP connection runs (family F12); the notify
-streams of ADR 0036 are family F13. Each target calls the product's public decoders by path dependency,
-with no feature and no test-support item, so the code under test is the
-shipped code; the keys of the seeds are real keys (the base point of Curve25519 as a canonical public key),
-the session target draws a real temporary identity with `pigeon-crypto`'s own generator, and the payload
-target draws real device and write keys with the product generators and seals every input on a real
-libsignal session: no fake crypto.
+Every function that decodes bytes from the network or from another device has a target, one per family (the
+table below), and so do the readers of the profile files that lie beside the database (family F11) and the
+frame decoder of the vendored `yamux` that every TCP connection runs (family F12); the notify streams of ADR
+0036 are family F13, and the certificate parser of the vendored `libp2p-tls` is family F14. Each target
+calls the product's public decoders by path dependency, with no feature and no test-support item, so the
+code under test is the shipped code; the keys of the seeds are real keys (the base point of Curve25519 as a
+canonical public key), the session target draws a real temporary identity with `pigeon-crypto`'s own
+generator, and the payload target draws real device and write keys with the product generators and seals
+every input on a real libsignal session: no fake crypto.
 
 | Target | Family | Decoders |
 | --- | --- | --- |
@@ -255,6 +265,7 @@ libsignal session: no fake crypto.
 | `opened_payload` | F10, the payload after a real decrypt | `Inbox::open_established` from another account and from an own device: `OpenedPayload::read` with its kind rule and the composition of a text with its message id and sender time (seeds of the refusals: a text with no time, a time with no text, a time body of 7 and of 9 bytes, a second time, a time beside an acknowledgement only), `WriteGrant::parse` on the grant body and `grant_batch::read` on the own-device batch |
 | `yamux_frames` | F12, the stream multiplexer of every TCP connection | `yamux::Connection` of the vendored `yamux` (`vendor/yamux`, rules Y-C and Y-W) with the configuration of a node connection: frame headers, data, window updates, pings, go-aways, the stream table and the windows |
 | `notify_wire` | F13, `/pigeon/mailbox-notify/1` and `/pigeon/intro-notify/1` (ADR 0036) | The two fixed subscribe layouts (96 and 97 bytes), the subscribe reader of `pigeon-net` under each protocol id (the length comes from the id, no byte more is read), the order of the one-byte frames on the node side and on the client side (one client byte per node frame), and `NodeFrames::step` over a script of time and answers (no frame while one is unanswered, the stream ends at the answer limit and not before). The frame decoders accept a whole conversation, so a single `0x00` byte is accepted by them |
+| `tls_certificate` | F14, the certificate of a peer in the TLS handshake of every TCP and QUIC connection | `libp2p::tls::certificate::parse` of the vendored `libp2p-tls` (`vendor/libp2p-tls`), which reads the bytes of a peer that has proved nothing yet: the X.509 fields, the `libp2p` extension, the host key in it, the validity, the algorithms and both signatures |
 | `key_files` | F11, the profile files read before `SQLCipher` opens | `KeyFiles::read_for_unlock` of `pigeon-store` over a fuzzed key file `<db>.rootkey` and over a fuzzed locator `<db>.locator-<kk>` beside a product key file of its kind, `AttemptList::decode` and `retire_attempts` of `pigeon-platform` over a fuzzed `<db>.t1-attempts` |
 
 The `key_files` target reads real files of a profile folder on tmpfs (`/dev/shm`, the folder of
@@ -293,6 +304,22 @@ read per held stream per segment). The seeds hold each frame kind and each refus
 1 MiB or past the credit, a stream id of the wrong side, stream `V + 1`) at the caps 1, 4 and 99, on both
 sides, one in 1-byte segments, and 40 one-byte frames on a stream nobody reads (rule Y-C).
 
+The `tls_certificate` target gives the bytes after byte 0 to the parser as one certificate. The seeds
+(`fuzz/src/decoders/tls_certificate/seed_cases.rs`) are a certificate from the product's own generator, the
+certificate of finding F3 and at least one certificate per refusal class of the parser: cut short, no
+`libp2p` extension, two of them, one that is no signed key, a host key of an unknown type, an unknown
+critical extension, expired, not valid yet, a curve that is missing or a null value, a hash that is too
+short, a wrong signature of the certificate key under ECDSA, Ed25519 and RSA-PSS, and a wrong signature of
+the host key. Two refusals have no seed of their own: a P-521 and an Ed448 certificate key, whose signatures
+the parser knows and cannot verify, end with the error of a wrong signature. Each refused seed but the last
+is a product certificate that is cut or has the parts replaced that its name says; most seeds for an
+algorithm replace both the algorithm of the key and that of the signature. The last, the wrong signature of
+the host key, needs a valid signature of the certificate key over it, so it is the invalid certificate of
+the `libp2p` TLS specification. The longest seed is full of extensions and has about 64 900 bytes, which is
+within 1 KiB of the longest message a TLS handshake allows (65 535 bytes); the inputs reach that length and
+not the last bytes below the limit. The oracles read the extension with a small DER reader of the harness,
+never with the parser under test.
+
 The clean-up input is a mask byte, then the list: bit `i` names entry `i` for the clean-up to drop (bits
 past the count name nothing), and a name no list holds is always named too; its seeds carry the masks
 none, the first entry, a middle entry and all. libFuzzer is started with no `-max_len`, so it caps its
@@ -308,7 +335,7 @@ product encoders; there is no binary corpus in the repository.
 
 | Oracle | Property |
 | --- | --- |
-| C1 | An accepted input re-encodes, by the product's own encoder, to the same bytes: one value, one encoding. A decoder whose value keeps no encoder (a padded plaintext, a provisioning payload) is checked by rebuilding the bytes from the decoded parts; bytes the value holds by design and never hands out again (a fresh pad, a seed) are taken from the input. |
+| C1 | Not armed for `tls_certificate` (gap G5). An accepted input re-encodes, by the product's own encoder, to the same bytes: one value, one encoding. A decoder whose value keeps no encoder (a padded plaintext, a provisioning payload) is checked by rebuilding the bytes from the decoded parts; bytes the value holds by design and never hands out again (a fresh pad, a seed) are taken from the input. |
 | C2 | A codec reads at most its bound: the largest message it may read and one byte more (the byte that lets the decoder refuse a longer message). The `/pigeon/directory/0` codecs are bound by the cap their first byte names, and a first byte that names no message is not read past; the caps by first byte of the `/pigeon/mailbox/1` codecs are private to `pigeon-net`, so that family is bound by the largest request or response only. |
 | C3 | The node codecs hand back every byte of their read budget once the request is dropped, and answer a request over the budget after reading its first byte only. |
 | C4 | The decoders of one family agree: the keep-unreadable and the strict request decoder, the one-body check and its contents reader, the prefix and the strict grant reader, the padded reply and its two steps, the handle record check and its decoder (the check refuses by the encoding exactly what the decoder refuses, for the same reason, and passes only the decoded entry), and the two origins of the payload reader keep the kind rule (an own device's payload is exactly one grant batch, another account's holds none). |
@@ -317,6 +344,8 @@ product encoders; there is no binary corpus in the repository.
 | C7 | `yamux_frames`: the connection holds at most `V` streams, inbound and outbound together; the driver holds every stream, so the count is exact. The client connection runs at `Vc` = 3 (`drive_client`, `Mode::Client`, the node's streams on even ids and the client's requests): a fourth stream is refused at its header with a go-away, and two requests and the notify stream succeed, a node stream beside them being refused (tests of `fuzz/tests/yamux_frames.rs`, ADR 0021 §2.14, "The client connection"); the fuzz input format has no client side at `Vc`. |
 | C8 | `yamux_frames`: after the last segment a held stream holds at most `W` = 262 144 unread bytes in at most `2W / C + 2` = 34 chunks (`C` = 16 KiB), the premises of the bound `H` of `vendor/yamux/PIGEON-PATCH.md`. `H` itself, in bytes, needs a counting allocator; the resident-set tests of `crates/node/tests/yamux_buffer.rs` keep it. |
 | C9 | `yamux_frames`: at most one new stream per 12-byte frame header of the input, plus one, so no input makes the connection hand out streams without end. |
+| C10 | `tls_certificate`: the `PeerId` of an accepted certificate is the one encoding of the Ed25519 key in its `libp2p` extension (the product build reads no other key type). |
+| C11 | `tls_certificate`: the host key of an accepted certificate signed the subject key info of that certificate, so nobody can present a certificate under the `PeerId` of another node. |
 
 For the `key_files` family, C1 rebuilds the key file (version byte, wrapped root key, wrapped database key),
 the locator (version byte, kind, payload) and the attempt list (its layout, which also refuses a count
@@ -327,23 +356,25 @@ has one, and the clean-up to refuse a list exactly when the decoder does.
 
 Every breached oracle panics on the fuzzing thread and the artifact is written, as in "Crash rule"; the
 panic text names the oracle, the decoder, lengths and offsets, never input bytes. The panic class is the
-stop class of the run; the finding is then ranked by its impact: a second encoding of a value that is
-signed or hashed, a read past a cap, a budget not handed back, an open of a forged message, a stream past
-the limit `V`, a held stream past the premises of `H` and a stream no frame opened are HIGH, a
-second encoding of a value nothing signs or hashes is LOW. Every crash becomes a finding here, a test of
-`fuzz/tests/decoders.rs` that replays its bytes, and a task.
+stop class of the run; the finding is then ranked by its impact: a second encoding of a value that is signed
+or hashed, a read past a cap, a budget not handed back, an open of a forged message, a stream past the limit
+`V`, a held stream past the premises of `H`, a stream no frame opened, a `PeerId` that is not the one of the
+host key and a certificate that the host key did not sign are HIGH, a second encoding of a value nothing
+signs or hashes is LOW. Every crash becomes a finding here, a test of `fuzz/tests/decoders.rs` that replays
+its bytes, and a task.
 
-The short run is `fuzz/tests/decoders.rs`, inside `just fuzz-check`: every family's `run` over its seeds
-and a fixed set of mutations of them, with every oracle armed; it shows that every decoder accepts some
-seed and refuses some input; each oracle has a control that shows a breach stops the run and a twin
-that shows it passes what it must, and a test checks that the families equal the decoder targets of
-`fuzz/fuzz_targets/`, of the `[[bin]]` tables of `fuzz/Cargo.toml` and of `FUZZ_TARGETS` in
-`tools/dev/fuzz/checks.sh`. The oracles of the `key_files` family have their controls and twins in
-`fuzz/tests/key_files.rs`, those of `yamux_frames` in `fuzz/tests/yamux_frames.rs`, beside the facts of
-the vendored `yamux` that ADR 0021 section 2.14 counts: stream `V + 1` is refused with a go-away (the
-connection reads on, so a peer that ignores the go-away keeps its `V` streams), a body claim over 1 MiB ends
-the connection at its header, a first body over the credit opens no stream, and small frames on a stream
-nobody reads merge into one chunk. The long run is one hour per target ("Running").
+The short run is `fuzz/tests/decoders.rs`, inside `just fuzz-check`: every family's `run` over its seeds and
+a fixed set of mutations of them, with every oracle armed; it shows that every decoder accepts some seed and
+refuses some input; each oracle has a control that shows a breach stops the run and a twin that shows it
+passes what it must, and a test checks that the families equal the decoder targets of `fuzz/fuzz_targets/`,
+of the `[[bin]]` tables of `fuzz/Cargo.toml` and of `FUZZ_TARGETS` in `tools/dev/fuzz/checks.sh`. The
+oracles of the `key_files` family have their controls and twins in `fuzz/tests/key_files.rs`, those of
+`tls_certificate` in `fuzz/tests/tls_certificate.rs`, beside the test that each seed ends with the refusal
+its name says, and those of `yamux_frames` in `fuzz/tests/yamux_frames.rs`, beside the facts of the vendored
+`yamux` that ADR 0021 section 2.14 counts: stream `V + 1` is refused with a go-away (the connection reads
+on, so a peer that ignores the go-away keeps its `V` streams), a body claim over 1 MiB ends the connection
+at its header, a first body over the credit opens no stream, and small frames on a stream nobody reads merge
+into one chunk. The long run is one hour per target ("Running").
 
 Gaps:
 
@@ -368,6 +399,12 @@ Gaps:
 - G4. `yamux_frames` drives the `yamux` connection without the `libp2p` muxer around it (whose buffer of
   inbound streams drops streams past 256) and without QUIC: the QUIC windows rest on the derivation of ADR
   0021 section 2.14, "QUIC bound".
+- G5. libFuzzer cannot sign, so an input of `tls_certificate` that passes the signature of the certificate
+  key differs from a seed only outside the signed part. The signature that a peer makes over the handshake
+  itself (`verify_signature`, called after the parse) is not driven. C1 is not armed for this target: the
+  parser drops the bytes after the certificate, so one accepted certificate has many encodings. The `PeerId`
+  comes from the host key and never from those bytes, and nothing may take the bytes of a certificate as an
+  identity.
 
 First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh output folder each):
 
@@ -399,15 +436,15 @@ First run of the decoder targets (2026-11-21, 30 seconds per target, one fresh o
 
 `just fuzz-run <seconds> <target>...` runs on the host only, one container per call, its targets one after
 the other (`docs/dev.md`, "The fuzz stages"). The run of Gate M1 is one hour per target with no failure,
-every target of `FUZZ_TARGETS` but `canary` (15), in five parallel calls of one to four targets, each call one heavy slot with a container
-name of its own, about four hours of wall clock:
+every target of `FUZZ_TARGETS` but `canary` (16), in five parallel calls of three or four targets, each call
+one heavy slot with a container name of its own, about four hours of wall clock:
 
 ```sh
 FUZZ_RUN_NAME=pigeon-fuzz-run-1 just fuzz-run 3600 zbus_message secret_service_reply mailbox_wire
 FUZZ_RUN_NAME=pigeon-fuzz-run-2 just fuzz-run 3600 directory_wire identity_records message_layers
 FUZZ_RUN_NAME=pigeon-fuzz-run-3 just fuzz-run 3600 grants_and_proofs linking contact_card
 FUZZ_RUN_NAME=pigeon-fuzz-run-4 just fuzz-run 3600 webp_image session_message opened_payload key_files
-FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames notify_wire
+FUZZ_RUN_NAME=pigeon-fuzz-run-5 just fuzz-run 3600 yamux_frames notify_wire tls_certificate
 ```
 
 The calls share the image, the target volume (cargo's own lock serializes their builds) and the output
@@ -447,6 +484,7 @@ own milliseconds). The cost of the create chain (R1) is the difference between t
 | `opened_payload` | 3601 s | 3 895 594 | 1 081/s | 4 865 / 6 713 | 4 866 / 6 714 | 63 | 0 | 258 034 | none: run passed, no artifact, no panic line (rerun after H1) |
 | `key_files` | 3601 s | 42 290 575 | 11 744/s | 669 / 1 269 | 669 / 1 269 | 126 | 0 | 32 797 | none: run passed, no artifact, no panic line (rerun after H1) |
 | `yamux_frames` | 3601 s | 90 988 640 | 25 267/s | 652 / 3 370 | 652 / 3 373 | 536 | 0 | 262 178 | none: run passed, no artifact, no panic line, peak RSS 98 MB (first run 2026-12-06, 20 seeds, alone on the fifth call) |
+| `tls_certificate` | 3601 s | 26 005 104 | 7 221/s | 1 614 / 2 911 | 1 615 / 2 924 | 741 | 0 | 64 900 | none new: run passed, no artifact, no panic line, peak RSS 100 MB (first run 2026-12-24, 19 seeds, after a canary run that failed as it must); F3 is from the seed test |
 
 Per operation of `secret_service_reply` (from the last `pigeon-fuzz: operations` line of the run):
 

@@ -24,10 +24,9 @@ use libp2p::{
         AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, StreamExt as _,
         future::join_all,
     },
-    noise,
     request_response::{self, Message, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_net::mailbox_v1::protocol;
 use pigeon_platform::data_dir::private_tempdir;
@@ -128,7 +127,7 @@ async fn get_holder(node: libp2p::Multiaddr, owner: &Owner, delay: Duration) -> 
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
-            noise::Config::new,
+            tls::Config::new,
             yamux::Config::default,
         )
         .map_err(io::Error::other)?

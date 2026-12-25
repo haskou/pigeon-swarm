@@ -17,7 +17,7 @@ use rusqlite::{Connection, Transaction};
 use super::SqliteIdentityDocStore;
 use crate::records::identity_doc::admission::is_full;
 use crate::records::identity_doc::{
-    AdmissionRefusal, IdentityAdmission, admitted, peek, refusal_before_a_signature,
+    AdmissionRefusal, NetworkAdmission, admitted, peek, refusal_before_a_signature,
 };
 use crate::records::verification_gate::refused_or_busy;
 use crate::records::versioned::{
@@ -41,7 +41,7 @@ pub(super) struct IdentityDocPublication<'received> {
     pub(super) header: Header,
     /// The policy for a first document, when a client submitted it; `None` for a
     /// record that was admitted elsewhere (replication, a bridge).
-    pub(super) admission: Option<&'received IdentityAdmission>,
+    pub(super) admission: Option<&'received NetworkAdmission>,
 }
 
 /// `QUOTA_EXCEEDED` when `admitted` identities already fill `max_identities`.

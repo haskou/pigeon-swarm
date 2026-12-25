@@ -309,7 +309,7 @@ tables further down are the reference; this part is the order to do things in.
   pigeon-node --operator-key-file /etc/pigeon/operator-key operator-key create
   pigeon-node --data-dir /srv/pigeon-node --listen /ip4/0.0.0.0/tcp/4001 \
     --operator-key-file /etc/pigeon/operator-key \
-    --allow-new-identities --max-identities 4 --served-network 7075626c6963 \
+    --allow-new-identities --max-identities 4 \
     --mailbox-admission open --max-mailboxes 16
   ```
 
@@ -373,11 +373,11 @@ The group the program asks for changes at every run.
 Where it gets awkward:
 
 - **The node must be set up first.** A node that does not take new accounts
-  refuses with `RegistrationClosed`, and one that does not serve the network you
-  named with `NetworkNotListed` (`pigeon-cli: the node refused the directory
+  refuses with `RegistrationClosed`, and with `NetworkNotListed` when you named
+  another network than `public` (`pigeon-cli: the node refused the directory
   request: NetworkNotListed`). What you do: restart the node with
-  `--allow-new-identities`, `--max-identities` and `--served-network` for that
-  network, or name a network it serves. A node that already holds
+  `--allow-new-identities` and `--max-identities`, or name the network
+  `7075626c6963`. A node that already holds
   `--max-identities` accounts refuses with `AccountLimitReached`: its owner
   raises the number, or you make a new account at another node.
 - **The profile is made before the node answers.** When the node refuses, the
@@ -836,7 +836,7 @@ node.
 | `--profile <path>` | yes | none | The profile that keeps this device (see [The profile](#the-profile)). It must not exist yet: the command stops before it shows a seed if the key file or the database file is there. |
 | `--password-file <path>` | no | the first line of standard input | Read the profile password from the first line of this file instead of from standard input. |
 | `--node <multiaddr>` | yes | none | The node that takes the identity: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. |
-| `--network <hex>` | yes | none | A network the account enters, written as the hexadecimal of its id (1 to 255 bytes). Repeat the flag to list several. The node takes a new account only if it lists a network that the node serves. |
+| `--network <hex>` | yes | none | A network the account enters, written as the hexadecimal of its id (1 to 255 bytes). Repeat the flag to list several. The node takes a new account only if it lists the public network (`7075626c6963`). |
 | `--one-time-prekeys <n>` | no | `100` | How many one-time prekeys to publish. One batch holds at most 100. |
 | `--allow-non-terminal-seed-output` | no | off | Let the seed go to a standard output that is not a terminal (a pipe, a file, a log collector). Without it the command refuses before it reads anything (see below). A test or a script that captures the seed passes it on purpose. |
 | `--password-only` | no | off | When the system key store is there but cannot answer now (a locked keyring), make the profile with the password alone (tier T2) instead of stopping. A warning that says so is printed before the password is read. A key store that answers is still used (see [The profile](#the-profile)). |
@@ -1283,7 +1283,7 @@ and prints it.
 | `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
 | `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
 | `--node <multiaddr>` | yes | none | A reachable node: an address ending in `/p2p/<peer-id>`, as the node prints it on its `LISTEN` lines. Repeat the flag for several. The first keeps your mailbox (class U); the next different one holds your bundle and one-time prekeys and your intro queue (class N), so that no single node sees both (see below). |
-| `--network <hex>` | yes | none | The network of your mailbox, as the hexadecimal of its id (1 to 255 bytes). The profile keeps one mailbox, with keys of its own, per network. |
+| `--network <hex>` | yes | none | The network of your mailbox, as the hexadecimal of its id (1 to 255 bytes). The profile keeps one mailbox, with keys of its own, per network. No command opens a private network yet: whatever id is given, the mailbox and every request of the command are in the public network of the node. |
 | `--card-out <path>` | yes | none | Where to write your contact card once the inbox is ready. The card is public data: give it to the sender. |
 | `--timeout-secs <n>` | no | `60` | Seconds to wait for a message before failing. |
 | `--expect-stdin` | no | off | Treat the rest of standard input as the expected message. Prints `payload matches` and exits 0 when the received message is equal; fails otherwise. The message itself is never printed. |

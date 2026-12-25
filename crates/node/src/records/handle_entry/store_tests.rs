@@ -482,7 +482,7 @@ fn a_read_says_how_many_accounts_the_node_holds_under_the_key() {
         DEFAULT_RESERVED_HANDLE_NAMES,
     )
     .expect("a lowered cap is in range");
-    let node = Node::with(open_admission(10, &["net"]), config);
+    let node = Node::with(open_admission(10, "net"), config);
     let record = entry(&alice(), HandleKind::Entry, "alice", 1, NOW);
     assert_eq!(node.publish(FULL, &record), accepted(1));
     let by_full = node
@@ -508,7 +508,7 @@ fn of_alice((kind, version, at): Alices) -> Entry {
 
 /// `node` after its owner reserved the name `alice`.
 fn reserving_alice(node: Node) -> Node {
-    node.restarted(open_admission(10, &["net"]), config_reserving(&["alice"]))
+    node.restarted(open_admission(10, "net"), config_reserving(&["alice"]))
 }
 
 /// A node that took `held` for the index `kind` and reserved the name after it.
@@ -683,7 +683,7 @@ fn an_old_entry_does_not_come_back_when_its_name_leaves_the_reserved_list() {
         let (node, old) = reserved_over(kind, (HandleKind::Entry, 1, NOW));
         let withdrawal = of_alice((HandleKind::Withdrawal, 2, NOW + 1));
         assert_eq!(node.publish(kind, &withdrawal), accepted(2), "{kind:?}");
-        let node = node.restarted(open_admission(10, &["net"]), default_config());
+        let node = node.restarted(open_admission(10, "net"), default_config());
 
         assert_eq!(
             node.publish(kind, &old),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A node that misbehaves, on a real libp2p connection (TCP, Noise, Yamux) that
+//! A node that misbehaves, on a real libp2p connection (TCP, TLS, Yamux) that
 //! speaks `/pigeon/mailbox/1`, for the tests that need an answer the real node
 //! cannot give. The real node's encoder validates every response, so it cannot
 //! emit an answer past the caps of `pigeon-proto`; this responder writes the
@@ -31,10 +31,9 @@ use libp2p::{
     futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
     identity::Keypair,
     multiaddr::Protocol,
-    noise,
     request_response::{self, ProtocolSupport},
     swarm::SwarmEvent,
-    tcp, yamux,
+    tcp, tls, yamux,
 };
 use pigeon_net::mailbox_v1::protocol;
 use pigeon_proto::{
@@ -133,7 +132,7 @@ impl RawMailboxResponder {
             .with_tokio()
             .with_tcp(
                 tcp::Config::default(),
-                noise::Config::new,
+                tls::Config::new,
                 yamux::Config::default,
             )
             .unwrap()

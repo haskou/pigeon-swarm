@@ -17,7 +17,9 @@ use crate::linking::{DirectoryStoredAccounts, StoredAccounts as _, StoredAccount
 use crate::records::bundle::SqliteBundleStore;
 use crate::records::device_list::SqliteDeviceListStore;
 use crate::records::handle_entry::{HandleStoreSetup, SqliteHandleStore};
-use crate::records::identity_doc::{IdentityAdmission, IdentityDocStore, SqliteIdentityDocStore};
+use crate::records::identity_doc::{
+    IdentityAdmission, IdentityDocStore, NetworkAdmission, SqliteIdentityDocStore,
+};
 use crate::records::profile::SqliteProfileStore;
 use crate::records::{RecordPublishOutcome, RecordStoreError};
 
@@ -97,7 +99,7 @@ fn service_over(docs: Arc<CountingDocs>) -> (DirectoryService, tempfile::TempDir
     let handles = Arc::new(
         SqliteHandleStore::open(
             &path,
-            IdentityAdmission::Closed,
+            NetworkAdmission::public(IdentityAdmission::Closed),
             HandleStoreSetup::for_tests(),
             gate,
         )

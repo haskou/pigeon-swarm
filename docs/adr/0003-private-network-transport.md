@@ -8,12 +8,13 @@
   default `--listen` of `pigeon-node` is a separate default: TCP only until the distributed DoS run of milestone M5
   ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); the QUIC listener of a
   private network follows its policy (default off). It changes no value of this ADR.
-- Spec: sections 3.3.1 and 3.6 hold the decided values and rules. The rest of the design (transport matrix, ports, gate
-  rules, dialing, data plane, browser transport) is not built yet and its design is not published yet; this page keeps the
-  reasons. See also threat model sections 2.9 and 3.
+- Spec: sections 3.3.1 and 3.6 hold the decided values and rules. Of the rest of the design, the TCP transport, the ports
+  and the deny half of the gate are built (section 4); the certificate half, dialing by membership, the data plane and the
+  browser transport are not built yet and their design is not published yet; this page keeps the reasons.
+  See also threat model sections 2.9 and 3.
 - Inputs: a libp2p multi-network spike (S3), whose facts section 1 records.
 - Evidence: the libp2p, quinn and rustls sources listed in section 7, read in the cargo registry on 2026-10-22.
-- **Custom construction:** the membership gate (section 3.3, not built yet) is a construction of ours on top of
+- **Custom construction:** the membership gate (section 3.3, its deny half built) is a construction of ours on top of
   libp2p and governance (not built yet). It is marked for **security review** (threat model section 3). It applies
   to every connection of a private-network swarm, not only to QUIC; the open implementation work is listed in section 4.
 
@@ -35,14 +36,14 @@ Facts established by S3 (source lines in section 7):
 | F2 | One listener has one PSK. There is no "pick the PSK by what arrives" API. | S3 (a).4 |
 | F3 | `libp2p-tcp 0.45.0` sets `SO_REUSEPORT` on every listening socket. A second `listen_on` on the same port succeeds silently and the kernel splits incoming connections between networks (25-55% of legitimate dials succeeded in three runs). The node itself must reject duplicate ports. | S3 (a).3, `same_port_two_networks_is_not_reliable` |
 | F4 | `libp2p-quic 0.14.0` binds its UDP socket without `SO_REUSEPORT` (`transport.rs` `create_socket`), so a second QUIC listener on the same UDP port fails to bind instead of splitting. Read in source, not measured. | section 7 |
-| F5 | `pnet` writes a 24-byte nonce to every TCP connection before reading anything. It does **not** hide that a node listens on the port, and the "24 random bytes, then silence" behaviour is itself recognisable. What it hides: multistream-select, Noise, the per-network PeerId and any libp2p protocol. It rejects non-members before any asymmetric cryptography. | S3 (a).4, (c) |
-| F6 | A wrong PSK produces no recognisable error, only non-deterministic Noise/multistream garbage. | S3 (c) |
+| F5 | `pnet` writes a 24-byte nonce to every TCP connection before reading anything. It does **not** hide that a node listens on the port, and the "24 random bytes, then silence" behaviour is itself recognisable. What it hides: multistream-select, the secure channel, the per-network PeerId and any libp2p protocol. It rejects a host that has neither the key nor recorded traffic of the network before any asymmetric cryptography. `pnet` has no freshness and no integrity: a recorded opening sent again passes it and makes the node start a TLS handshake (threat model section 2.9, "Residual, CPU of TCP handshakes"). | S3 (a).4, (c) |
+| F6 | A wrong PSK produces no recognisable error, only non-deterministic garbage in the negotiation and the handshake of the secure channel (S3 ran Noise there). | S3 (c) |
 | F7 | QUIC without pnet works; its TLS ALPN is the constant `libp2p` (`libp2p-tls 0.7.0`, `P2P_ALPN`), not configurable. Any party that reaches the UDP port completes the QUIC/TLS 1.3 handshake and receives the node's self-signed certificate, which carries its PeerId. | S3 (b), section 7 |
 | F8 | rust-libp2p offers connection gating at establishment: `NetworkBehaviour::handle_established_inbound_connection(conn, peer, local, remote)` and `handle_established_outbound_connection(...)` return `Err(ConnectionDenied)` before any handler (and therefore any stream, identify or protocol) exists; the swarm then emits `IncomingConnectionError` and drops the connection. `handle_pending_inbound_connection` sees only addresses, no PeerId. | `libp2p-swarm 0.48.0`, section 7 |
 | F9 | Browser: no native WebTransport server in rust-libp2p (`libp2p-quic` rejects `/quic-v1/webtransport`; issue #2993 open, three server PRs closed unmerged). WebRTC-direct server exists as `libp2p-webrtc 0.10.0-alpha` (webrtc-rs 0.17), listener announces `/webrtc-direct/certhash/…`; dial not validated end to end, never tried with a real browser. S3 could not even complete a native→native WebRTC-direct dial inside Docker (ICE timeout). | S3 (d) |
 | F10 | `libp2p-quic 0.14.0` calls `incoming.accept()` on every incoming QUIC connection. It never uses quinn's address validation (`Incoming::retry`, `remote_address_validated`, `may_retry`) and does not expose quinn's `ServerConfig::max_incoming` (default 65 536). `accept()` processes the ClientHello, so the server's ECDHE and certificate signature are done before the swarm learns of the connection. The swarm calls `handle_pending_inbound_connection` (and so `libp2p-connection-limits`) only afterwards, on `TransportEvent::Incoming`. | section 7 |
-| F11 | `libp2p-quic 0.14.0` builds one client TLS config without an expected PeerId (`make_client_config(keypair, None)`) and reuses it for every dial. `libp2p-tls` can check an expected PeerId (`make_client_config(.., Some(peer))`), but libp2p-quic does not pass one. A QUIC dialer therefore completes TLS 1.3 with whoever answers at the address and sends it its certificate (its per-network PeerId) before the swarm compares PeerIds. | section 7 |
-| F12 | `libp2p-tls 0.7.0` sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())` in the client and the server config. `rustls 0.23.46` `KeyLogFile::new` reads `SSLKEYLOGFILE` and, if it is set, writes the TLS session secrets to that file. Any process that uses libp2p QUIC (public or private network, native client) writes its traffic secrets to disk when that variable is set. | section 7 |
+| F11 | `libp2p-quic 0.14.0` builds one client TLS config without an expected PeerId (`make_client_config(keypair, None)`) and reuses it for every dial. `libp2p-tls` can check an expected PeerId (`make_client_config(.., Some(peer))`), but libp2p-quic does not pass one. A QUIC dialer therefore completes TLS 1.3 with whoever answers at the address and sends it its certificate (its per-network PeerId) before the swarm compares PeerIds. The TCP upgrade of `libp2p-tls` does the same (`src/upgrade.rs`: `make_client_config(identity, None)`); on a private network `pnet` comes first, on the public network nothing does. | section 7 |
+| F12 | `libp2p-tls 0.7.0` sets `crypto.key_log = Arc::new(rustls::KeyLogFile::new())` in the client and the server config. `rustls 0.23.46` `KeyLogFile::new` reads `SSLKEYLOGFILE` and, if it is set, writes the TLS session secrets to that file. Any process that uses the TLS of libp2p, over TCP or QUIC (public or private network, native client), writes its traffic secrets to disk when that variable is set. This is the release; the copy that Pigeon builds sets no key log ([ADR 0004 section 6](0004-crate-graph.md#6-cryptographic-toolkits-below-other-crates)). | section 7 |
 | F13 | `libp2p-swarm-derive 0.36.0` composes `handle_pending_inbound_connection`, `handle_established_inbound_connection` and `handle_established_outbound_connection` field by field, in declaration order, each call followed by `?`. A field declared before the gate is called, and builds its handler, before the gate can deny. | section 7 |
 
 Consequences of F1-F5 for that design: a private network over `pnet` is a TCP network; it needs its own
@@ -53,12 +54,13 @@ to give.
 
 ### Option 1 — Private networks over TCP+pnet only (plan B, row S3)
 
-Each private network listens only on TCP → pnet (XSalsa20) → Noise → Yamux. Control plane and data plane
+Each private network listens only on TCP → pnet (XSalsa20) → TLS → Yamux. Control plane and data plane
 of a private network both run on that connection. The public network keeps QUIC+TCP.
 
 - Protects: an outsider without the PSK sees one open TCP port per network that emits 24 bytes and waits
   (F5). It learns no stable identifier, cannot tell which network, and costs the node one XSalsa20 setup,
-  no asymmetric crypto. The reject path cannot be reached with a spoofed source address: the TCP
+  no asymmetric crypto unless it sends recorded traffic of the network again (F5). The reject path cannot be reached
+  with a spoofed source address: the TCP
   handshake must complete first (the kernel handles SYN floods). Membership is still checked after pnet,
   by the same gate as in option 2 (section 3.3, rule 3).
 - Risks:
@@ -78,7 +80,7 @@ of a private network both run on that connection. The public network keeps QUIC+
     the PSK rotated cannot complete pnet with anyone. It recovers only if the new key reaches it outside
     that network (3.4).
 - Cost: lowest. No new construction beyond the membership gate that TCP needs anyway (3.3);
-  pnet and Noise are upstream.
+  pnet is upstream, and TLS is the libp2p one with the group list of [ADR 0004 section 6](0004-crate-graph.md#6-cryptographic-toolkits-below-other-crates).
 
 ### Option 2 — QUIC for private networks gated by the membership certificate, TCP+pnet kept
 
@@ -146,21 +148,22 @@ The same gate covers TCP+pnet, QUIC and every other path into the swarm (3.3).
 is available per network through a policy switch (3.6). Option 1 is what a network gets with QUIC off.
 The default of that switch is **off** (3.6).
 
-The values and rules of 3.1 to 3.5 and 3.7 are not built yet; each subsection below holds the reasons.
+Each subsection below holds the reasons, and says what of it is built.
 
 ### 3.1 Transport matrix
 
-Not built yet. The design of the transport matrix is not published yet; the work is planned for milestone M2.
+Built for TCP (section 4, "One instance per private network"); QUIC on a private network is not built.
 
 Each private network keeps its own libp2p instance and keypair, so the same node cannot be correlated across
-networks by its PeerId (not built yet). The same per-network keypair signs the TCP/Noise and the QUIC/TLS
-handshakes; nothing is shared with the public instance. A private instance never joins Amino with its
+networks by its PeerId. The same per-network keypair signs the TLS
+handshakes of TCP and of QUIC; nothing is shared with the public instance. A private instance never joins Amino with its
 per-network PeerId. A client is not a network member and never holds the PSK, so client ↔ gateway never uses
 pnet.
 
 ### 3.2 Ports
 
-Not built yet. The design of the port registry is not published yet; the work is planned for milestone M2.
+The port registry is built (`crates/node/src/port_registry.rs`): one for the process, for TCP and UDP ports, and every
+private instance takes its TCP port from it. No private network has a UDP listener yet.
 
 - The same number for the TCP and UDP listeners of a network lets one firewall rule serve it. The cost is
   that the pair fingerprints a Pigeon private node (section 2, option 2). Different numbers would not hide it
@@ -171,8 +174,8 @@ Not built yet. The design of the port registry is not published yet; the work is
 
 ### 3.3 Membership gate (custom construction, for security review)
 
-Not built yet. The design of the membership gate (the set `M(net)` of member PeerIds and rules 1 to 10) is not published
-yet; the deny half is planned for milestone M2 and the certificate half for milestone M3.
+The deny half is built (section 4, "Deny half of the membership gate"); the certificate half is planned for milestone M3.
+The design of the certificate half (the set `M(net)` of member PeerIds and the rules that read it) is not published yet.
 
 Reasons by rule:
 
@@ -193,8 +196,9 @@ Reasons by rule:
   coalesced or missed intermediate update cannot leave a connection admitted under an old generation.
 - **9 QUIC off** closes every QUIC connection of the network and unbinds its UDP port, which goes back to the
   port registry.
-- **10 `SSLKEYLOGFILE`.** libp2p-tls always sets a key log and has no option to turn it off (F12), so the node
-  refuses to start when the variable is set; the rule covers every process that uses libp2p QUIC.
+- **10 `SSLKEYLOGFILE`.** The release of libp2p-tls always sets a key log (F12) and the copy that Pigeon builds sets
+  none. The node refuses to start when the variable is set all the same, so one lost change of the copy opens
+  nothing; the rule covers every process that uses libp2p TLS, over TCP or QUIC.
 
 What the security review must confirm: the gate cannot be bypassed by a connection that reaches a
 handler through another code path (rules 1-2); `M(net)` is computed only from verified, canonical log state
@@ -285,7 +289,7 @@ Not built yet. The design of the browser transport is not published yet; the wor
 WebRTC-direct is planned because its address carries the `certhash` of the node's certificate, so the browser
 authenticates the node without a domain or TLS certificate, which the web client needs (ADR 0005 section 2.4, gate G2). It is the only server
 transport that rust-libp2p has for a browser (F9), and it waits for the real browser test (section 4). Clients never
-hold the PSK (3.1; only nodes do). The client endpoint's identity is open (section 6).
+hold the PSK (3.1; only nodes do). [ADR 0038](0038-client-access-to-the-networks-of-a-node.md) decides the client endpoint.
 
 ## 4. Consequences
 
@@ -312,12 +316,10 @@ Negative / accepted:
 - Admission depends on governance replication; lag shows up as false denies on both transports.
 - The web client depends on an alpha crate tied to webrtc-rs 0.17, a line upstream no longer recommends.
 
-As built (checked in the code). Only the public-network instance exists: `libp2p` is pinned with the
-`tcp`, `quic`, `noise` and `yamux` features, with no `pnet` and no WebRTC (root `Cargo.toml`), and the vendored
-`[patch]` holds `yamux` only. Not built, with the milestone that closes each gap:
-- one libp2p instance per private network over TCP, `pnet`, Noise and Yamux: M2;
-- the membership gate: its deny half (M2), the certificate half (M3, after governance);
-- the port registry: M2;
+As built (checked in the code). `libp2p` is pinned with the `tcp`, `quic`, `tls` and `yamux` features and no WebRTC
+(root `Cargo.toml`); `pigeon-node` alone adds `pnet`. Of the crates of `libp2p`, `[patch.crates-io]` holds `yamux` and
+`libp2p-tls`. libp2p-pnet is used unmodified. Not built, with the milestone that closes each gap:
+- the certificate half of the membership gate: M3, after governance;
 - the vendored libp2p-quic patch and its upstream PR, and E1 on Initials: M2;
 - the WebRTC-direct endpoint and its browser test: M4;
 - the `SSLKEYLOGFILE` refusal (rule 10) is built in `pigeon-node` and `pigeon-cli`
@@ -326,18 +328,42 @@ As built (checked in the code). Only the public-network instance exists: `libp2p
 `crates/node/src/connection_gate.rs` (`ConnectionGate`) is the connection-limit behaviour, not the
 membership gate of 3.3.
 
-Built listeners (from section 3.6 and the decision row of 6.1; checked in the code). The public network listens on QUIC + TCP (Noise +
+**One instance per private network.** For each `--private-network` whose sealed `pnet` key file is in the data directory,
+the node runs one more libp2p instance (`crates/node/src/private_network/instance.rs`): its own swarm, `PeerId`, key, port
+and connection counts, on a task of its own, over TCP, `pnet`, TLS and Yamux and nothing else
+(`crates/node/src/private_network/transport.rs`). It dials only the peers its owner lists, joins no DHT and serves no
+protocol but `identify`: clients reach the stores of the network through the client endpoint of the node
+([ADR 0038](0038-client-access-to-the-networks-of-a-node.md)), and the replication of a private network is not built yet. A node
+without the key file warns and runs without that network. An instance that ends stops the node. The number of connections of each network is in
+[ADR 0031 section 11](0031-node-key-at-rest.md#11-decision-rows).
+
+**Deny half of the membership gate.** `DenyGate` (`crates/node/src/private_network/deny_gate.rs`) is the first field of
+`PrivateBehaviour`, the behaviour of a private instance, and `ConnectionGate` is the second. It checks the address of every
+connection, in both directions, before a handler exists. Only plain TCP passes: `/ip4` or `/ip6`, then `/tcp` with a port
+other than 0, then at most one `/p2p` that names the peer of the connection
+(`crates/node/src/private_network/tcp_address.rs`). QUIC, `/p2p-circuit` and every other form are denied, for members too:
+there is no exception yet. A dial must name its peer and at least one address, and one bad address denies the whole dial.
+No later field adds an address to a dial: `identify` runs without its address cache. The public instance has no such gate.
+The gate counts its denials, one for each denied attempt, in a counter that stays at its largest value; only
+`DenyGate::denials` reads it, with no log line and no field in the status file.
+
+Until the certificate half exists (M3), TCP admits every peer that completes `pnet` and TLS: any holder of the network key,
+with no certificate. A leaked key therefore admits its holder until the key of every node of the network is replaced, and
+replacing keys arrives in M3 too. Until then a node takes the key only from a sealed file that no shipped program writes
+([ADR 0031 section 5.8](0031-node-key-at-rest.md#58-the-pnet-key-in-the-harness-and-the-container)).
+
+Built listeners (from section 3.6 and the decision row of 6.1; checked in the code). The public network listens on QUIC + TCP (TLS +
 Yamux); a node listens on QUIC only if its owner asks, the default `--listen` is TCP only until the M5 distributed DoS
 run ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)). An owner can still pass a QUIC address to `--listen`; the node warns
 once at start (`crates/node/src/node.rs`; tests `a_node_started_without_listen_prints_only_tcp_listen_lines` and
 `an_owner_quic_address_is_listened_on_served_and_warned_once` in `crates/node/tests/integration/startup.rs`). Client ↔
-gateway node: the native client dials the address the gateway listens on, TCP with Noise and Yamux on the default
+gateway node: the native client dials the address the gateway listens on, TCP with TLS and Yamux on the default
 listener, QUIC only where the gateway's QUIC listener is on (`crates/libp2p-client/src/transport.rs`; no M1 flow uses QUIC). The
-QUIC listener of a private network follows its policy (default off); private networks are not built (the list above).
+QUIC listener of a private network follows its policy (default off) and is not built.
 
-Implementation work: the port registry (UDP and the client endpoint included), the wrong-key UX (unchanged by F6),
-the browser test, the data plane (not built yet) and the membership gate (reviewed in the security review, with tests for
-each rule of 3.3).
+Implementation work: the wrong-key UX (unchanged by F6), the browser test, the data plane (not built yet) and
+the certificate half of the membership gate (reviewed in the security
+review, with tests for each rule of 3.3).
 
 ## 5. Alternatives rejected
 
@@ -384,8 +410,9 @@ Questions decided on 2026-10-23:
   thresholds and misses the loss threshold (1.1×).** That is why the S7 fail path applies (ADR 0009 section 2.4).
 
 Open points for other work:
-- Client endpoint: its identity and what it reveals about the node's networks to a connected identity (ADR 0018,
-  Proposed).
+- Client endpoint: decided. A connection serves one network, named by its first request; the node answers the same for a
+  network it does not serve and for an account that is not in it. [ADR 0038](0038-client-access-to-the-networks-of-a-node.md) holds
+  the formats.
 - Per-network PeerId rotation to limit scanner tracking: it would lock out nodes with a stale log
   (3.4). Not in v1; the security review judges a design that announces the new PeerId in the log first.
 - Recovery of a node that missed a PSK rotation when QUIC is off: out-of-band key delivery to the
@@ -418,7 +445,7 @@ through a new decision row (an amendment of this ADR).
   (`close_connection`), l.397 (`remove_listener`).
 - `libp2p-swarm-derive 0.36.0`: `src/lib.rs` l.272-286 (pending inbound, fields in order with `?`),
   l.289-305 (established inbound), l.340-356 (established outbound).
-- `libp2p-tls 0.7.0`: `src/lib.rs` l.39 (`P2P_ALPN = b"libp2p"`), l.42-64 (`make_client_config`,
+- `libp2p-tls 0.7.0` (the release, before the changes of `vendor/libp2p-tls`): `src/lib.rs` l.39 (`P2P_ALPN = b"libp2p"`), l.42-64 (`make_client_config`,
   optional `remote_peer_id`), l.89; l.65, l.90 (`key_log = KeyLogFile::new()`); `src/verifier.rs`
   l.118-123 (expected PeerId check).
 - `libp2p-quic 0.14.0`: `src/transport.rs` l.183-196 (`create_socket`: UDP bind without `SO_REUSEPORT`);

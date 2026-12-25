@@ -168,9 +168,9 @@ impl<'received> HandlePublication<'received> {
         })
     }
 
-    /// A record under a key where the account holds nothing yet: the node must
-    /// serve the network, take the account or have given it a place, and have
-    /// room.
+    /// A record under a key where the account holds nothing yet: it must be of
+    /// the network of the set, and the node must take the account or have given
+    /// it a place, and have room.
     fn refusal_for_a_new_slot(&self, standing: &Standing) -> Option<HandlePublishOutcome> {
         let quota = match self.store.admission.judge_document(
             standing.account == AccountStanding::HoldsPlace,

@@ -11,21 +11,15 @@ use crate::directory::handle_limits::{
 };
 use crate::directory::limits::{ENVELOPE_FRAMING_BYTES, MAX_SMALL_RESPONSE_BYTES};
 use crate::handle_entry::MAX_HANDLE_ENTRY_ENCODED;
-use crate::identity_records::NetworkId;
 
 const PUBLISH_HANDLE_TAG: u8 = 0x32;
 const LOOKUP_HANDLE_TAG: u8 = 0x3a;
 const SEARCH_HANDLES_TAG: u8 = 0x42;
 const FETCH_HANDLES_TAG: u8 = 0x3a;
 
-fn network() -> NetworkId {
-    NetworkId::new(vec![0x6e; 255]).unwrap()
-}
-
 fn publish(record: Vec<u8>) -> DirectoryRequest {
     DirectoryRequest::PublishHandle {
         index_kind: HandleIndexKind::Name,
-        network_id: network(),
         index_key: [0x11; 32],
         record,
     }
@@ -33,7 +27,6 @@ fn publish(record: Vec<u8>) -> DirectoryRequest {
 
 fn search(after_account_id: Option<[u8; 32]>) -> DirectoryRequest {
     DirectoryRequest::SearchHandles {
-        network_id: network(),
         name_key: [0x22; 32],
         after_account_id,
     }
@@ -50,7 +43,6 @@ fn page(count: usize) -> DirectoryResponse {
 fn publish_message() -> wire::PublishHandleRequest {
     wire::PublishHandleRequest {
         index_kind: wire::HandleIndexKind::FullHandle.into(),
-        network_id: vec![1],
         index_key: vec![0x11; 32],
         record: vec![1, 2, 3],
     }
@@ -58,7 +50,6 @@ fn publish_message() -> wire::PublishHandleRequest {
 
 fn search_message() -> wire::SearchHandlesRequest {
     wire::SearchHandlesRequest {
-        network_id: vec![1],
         name_key: vec![0x22; 32],
         after_account_id: Vec::new(),
     }
@@ -75,7 +66,6 @@ fn every_handle_request_survives_encode_and_decode() {
     let requests = [
         publish(vec![9; MAX_HANDLE_ENTRY_ENCODED]),
         DirectoryRequest::LookupHandle {
-            network_id: network(),
             index_key: [0x44; 32],
         },
         search(None),
@@ -177,33 +167,12 @@ fn an_index_key_that_is_not_32_bytes_is_refused() {
             "search, {length} bytes"
         );
         let lookup = wire::LookupHandleRequest {
-            network_id: vec![1],
             index_key: vec![0x44; length],
         };
         assert_eq!(
             refused_field(wire::directory_request::Body::LookupHandle(lookup)),
             Err(DirectoryWireError::InvalidField(WireField::IndexKey)),
             "lookup, {length} bytes"
-        );
-    }
-}
-
-#[test]
-fn a_network_id_outside_one_to_255_bytes_is_refused() {
-    for network_id in [Vec::new(), vec![1; 256]] {
-        let mut message = publish_message();
-        message.network_id = network_id.clone();
-        assert_eq!(
-            refused_field(wire::directory_request::Body::PublishHandle(message)),
-            Err(DirectoryWireError::InvalidField(WireField::NetworkId))
-        );
-        let lookup = wire::LookupHandleRequest {
-            network_id,
-            index_key: vec![0x44; 32],
-        };
-        assert_eq!(
-            refused_field(wire::directory_request::Body::LookupHandle(lookup)),
-            Err(DirectoryWireError::InvalidField(WireField::NetworkId))
         );
     }
 }
@@ -369,10 +338,10 @@ fn a_publish_answer_with_an_unknown_result_or_a_stray_field_is_refused() {
 
 #[test]
 fn the_caps_of_the_handle_bodies_are_the_sums_of_their_fields() {
-    // The record, the network (255), the key (32) and four fields of 12 bytes.
-    assert_eq!(MAX_PUBLISH_HANDLE_REQUEST_BYTES, 7_646 + 255 + 32 + 4 * 12);
-    // The network, a key, the cursor (32) and three fields of 12 bytes.
-    assert_eq!(MAX_HANDLE_READ_REQUEST_BYTES, 255 + 32 + 32 + 3 * 12);
+    // The record, the key (32) and three fields of 12 bytes.
+    assert_eq!(MAX_PUBLISH_HANDLE_REQUEST_BYTES, 7_646 + 32 + 3 * 12);
+    // A key, the cursor (32) and two fields of 12 bytes.
+    assert_eq!(MAX_HANDLE_READ_REQUEST_BYTES, 32 + 32 + 2 * 12);
     // Eight records with their field, the cursor and its field, the key capacity field.
     assert_eq!(
         MAX_FETCH_HANDLES_RESPONSE_BYTES,

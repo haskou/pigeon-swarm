@@ -7,9 +7,8 @@
 
 use crate::model::first_run::strings::{Notice, Tone, node::Feedback, node::feedback};
 use crate::model::shell::nodes::Check;
-use crate::model::shell::strings::{Line, PersonNotice};
 use crate::port::first_run::{NodeEntry, NodeRefusal, NotRemoved};
-use crate::text::look::ChipTone;
+use crate::text::look::{ChipTone, Line, PersonNotice};
 use crate::text::shell::nodes as key;
 use crate::text::{Key, NoArgs};
 

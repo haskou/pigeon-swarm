@@ -3,45 +3,15 @@
 //! chat was shown, a send, the messages that were not sent, and the calls the
 //! retries make on the library.
 //!
-//! Every contact is written to at the target the library makes of it at that
-//! call (`target_of_contact`): the library knows which nodes lead to the
-//! contact, also after a restart, and the client neither keeps a target nor
-//! has a rule on nodes. The client builds no card itself.
-//!
 //! This file is the only one that calls `send`, `send_unsent`, `keep_text` and
 //! `resend_queued`. `keep_text` takes the account of the contact; the other three
 //! take a [`MessagingTarget`] made by [`target_for`].
 //!
-//! - The newest page of a chat comes with what the library says of its contact:
-//!   the row of a contact can be on a page of the list that nobody read.
-//! - The history is the one source of stored text. A row sits at the place
-//!   the library gives it: the returned cursor of its page, plus its rank.
-//! - The text of a message is in the profile before its send waits for
-//!   anything ([`send`]): the library is asked to write it before the task of the
-//!   send begins, and that write waits for no call that asks a node. So a quit, a
-//!   lock or a crash loses no message that the person sent. Such a text is sent by
-//!   a press only, never by the runtime.
-//! - A text goes by one of two calls, and [`send_or_keep`] is the one place that
-//!   picks it: with an open inbox it is sent; with none, for the own node was not
-//!   reached since the start, it is kept in the history of the library, which sends
-//!   it once the inbox is open. The client has no list of its own for it.
-//! - A send holds the gate of the inbox loop from the send to the page read
-//!   after it: the owner thread of the library runs one command at a time
-//!   (and answers a read of the profile beside it), so a read of the inbox
-//!   queued in between would hold the send's answer back by a whole receive
-//!   window. The send waits at most for the one read of the inbox in flight;
-//!   the loop reads again once the send let go.
-//! - One send at a time, so the messages are stored in the order they were
-//!   sent. A send takes what it needs of the session in its turn and not
-//!   before: a contact deleted while the send waited gets nothing. The answer
-//!   names the message by the lasting id the library gave it, never by its
-//!   place, and a read that fails after the send never makes a stored message
-//!   "not sent".
-//! - A copy no node took waits in the outbox of the library; the retries send
-//!   it again (`retry`). A send marks its contact for them before it is tried,
-//!   so what an earlier run queued goes out also when the send fails.
-//! - Text leaves the wiping buffer of the library as a `String` inside
-//!   [`MessageText`]; the buffer is dropped at once. Nothing is logged.
+//! - The history is the one source of stored text.
+//! - The text of a message is in the profile before its send waits for anything
+//!   ([`send`]), and [`send_or_keep`] is the one place that picks its call.
+//! - One send runs at a time, and no read of the inbox with it ([`one_send`]).
+//! - Nothing is logged.
 
 use std::future::Future;
 use std::time::SystemTime;
@@ -60,7 +30,7 @@ use tokio::sync::oneshot;
 
 use super::super::connector;
 use super::account::Account;
-use super::calls::{Contact, roles_of, stored};
+use super::calls::{Contact, of_the_open_account, roles_of, stored};
 use super::delivery::states_of;
 use super::inbox::Sources;
 use super::list::{chat_contact, read_trust};
@@ -86,7 +56,9 @@ pub(super) fn page_size<A: Account>(shared: &SharedState<A>) -> HistoryPageSize 
 
 /// The target of a call to the nodes of the contact `account`, as the library
 /// makes it with `roles`, the node of this account. The library reads its store
-/// only; no node is asked. A caller uses it for one call and drops it.
+/// only; no node is asked. It knows which nodes lead to the contact, also after a
+/// restart, so the client has no rule on nodes and builds no card. A caller uses
+/// the target for one call and drops it.
 ///
 /// # Errors
 /// The one of the library when it makes no target: the account is no contact,
@@ -101,7 +73,7 @@ pub(super) async fn target_for(
 
 /// The places of the `count` rows of a page whose returned cursor is
 /// `next`, oldest first: the library returns as the cursor the place of the
-/// oldest row of the page (none when it is 0).
+/// oldest row of the page (none when it is 0), and each row adds its rank.
 pub(super) fn places(next: Option<u64>, count: usize) -> Vec<u64> {
     let first = next.unwrap_or(0);
     (0..count)
@@ -115,28 +87,43 @@ pub(super) async fn page(
     key: AccountKey,
     older: Option<HistoryPosition>,
 ) -> Result<HistorySlice, HistoryFault> {
-    let (handle, account) = {
+    of_the_open_account(shared, HistoryFault::Closed, async |handle| {
+        stored_page(shared, &handle, key, older).await
+    })
+    .await
+}
+
+/// The page of the chat with `key` before `older`, or its newest one. An account
+/// that the session does not hold has none. The newest one comes with what the
+/// library says of the contact: its row can be on a page of the list that nobody
+/// read.
+async fn stored_page(
+    shared: &SharedState,
+    handle: &Handle,
+    key: AccountKey,
+    older: Option<HistoryPosition>,
+) -> Result<HistorySlice, HistoryFault> {
+    let account = {
         let state = shared.borrow();
-        let session = state.session.as_ref().ok_or(HistoryFault::Unclassified)?;
-        let account = *session
+        let session = state.session.as_ref().ok_or(HistoryFault::Closed)?;
+        *session
             .accounts
             .get(&key)
-            .ok_or(HistoryFault::Unclassified)?;
-        (session.handle.clone(), account)
+            .ok_or(HistoryFault::Unclassified)?
     };
     let size = page_size(shared);
     let cursor = older.map(|place| HistoryCursor::new(place.value()));
     // Before the history: a message sent between the two reads is in both, under
     // one key, and never in none.
     let unsent = match older {
-        None => Some(unsent_of(&handle, &account).await?),
+        None => Some(unsent_of(handle, &account).await?),
         Some(_) => None,
     };
-    let mut slice = read_page(shared, &handle, &account, cursor, size).await?;
+    let mut slice = read_page(shared, handle, &account, cursor, size).await?;
     slice.unsent = unsent;
-    tell_states(shared, &handle, key, &mut slice).await;
+    tell_states(shared, handle, key, &mut slice).await;
     if older.is_none() {
-        slice.contact = Some(chat_contact(&handle, &account).await);
+        slice.contact = Some(chat_contact(handle, &account).await);
     }
     Ok(slice)
 }
@@ -280,6 +267,8 @@ fn slice_of(shared: &SharedState, page: HistoryPage, reset: bool) -> HistorySlic
             };
             let row = key_of_row(message.id());
             let time_ms = message.time_ms();
+            // The text leaves the wiping buffer of the library as a `String`
+            // inside [`MessageText`]; the buffer is dropped at once.
             let bytes = message.into_text();
             let text = std::str::from_utf8(&bytes).ok()?.to_owned();
             Some(Line {
@@ -382,16 +371,21 @@ pub(super) async fn send_in_turn<A: Account, T>(
     .await
 }
 
-/// Runs `step`, the calls of one send, holding `lock` (one send at a time)
-/// and then `gate`, the gate of the inbox loop, so no read of the inbox is
-/// queued in front of any of them. The lock comes first: no path takes the
-/// gate and then the lock.
+/// Runs `step`, the calls of one send and the read of the page after it, holding
+/// `lock` (one send at a time, so the messages are stored in the order they were
+/// sent) and then `gate`, the gate of the inbox loop, so no read of the inbox is
+/// queued in front of any of them. The lock comes first: no path takes the gate and
+/// then the lock.
 pub(super) async fn one_send<T>(
     lock: &tokio::sync::Mutex<()>,
     gate: &tokio::sync::Mutex<()>,
     step: impl Future<Output = T>,
 ) -> T {
     let _one_at_a_time = lock.lock().await;
+    // The owner thread of the library runs one command at a time (and answers a
+    // read of the profile beside it), so a read of the inbox queued in between would
+    // hold the answer back by a whole receive window. This waits at most for the one
+    // read in flight, and the loop reads again once the gate is free.
     let _no_read = gate.lock().await;
     step.await
 }
@@ -493,7 +487,7 @@ pub(super) fn send<A: Account, F>(
 }
 
 /// Asks the library to write `typed` to the profile; the future waits for the
-/// answer.
+/// answer. The write waits for no call that asks a node.
 fn store<A: Account>(
     shared: &SharedState<A>,
     typed: Typed,
@@ -600,6 +594,8 @@ async fn send_held(
         .await
         .map_err(|error| send_fault(&error))?;
     if let Some(session) = shared.borrow_mut().session.as_mut() {
+        // Before the send is tried: what an earlier run queued goes out by the
+        // retries (`retry`) also when it fails.
         session.due.mark(talk.account);
     }
     let sent = marked(shared, key, talk, call(&target)).await;
@@ -628,7 +624,8 @@ async fn marked<T>(
 }
 
 /// The answer of a call that stored the message `row` to `key`, with the newest
-/// page. The message is stored: a read that fails here never turns it into one
+/// page. It names the message by the lasting id the library gave it, never by its
+/// place. The message is stored: a read that fails here never turns it into one
 /// not sent. The shell reads the page again when it is missing.
 async fn outcome(
     shared: &SharedState,

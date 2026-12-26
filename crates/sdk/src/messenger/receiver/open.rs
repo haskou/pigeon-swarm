@@ -5,27 +5,31 @@
 //! that the module [`refusal`](super::refusal) decides: it opened (handled,
 //! confirmed after the caller has it), it can never open (handled and
 //! confirmed now), or it was refused for a local cause (left alone, opened
-//! again by the next read).
+//! again by the next read). Beside these, a message of a contact can wait for
+//! the list of its sender: its blob is held, and stays at the node until that
+//! list has an answer or the hold is over (`hold`).
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use pigeon_core::{account::Account, payload::BlobSource};
 use pigeon_platform::error_chain::chain_text;
+use tokio::select;
 
 use super::{
-    Opened, Read, Receiver, Take,
+    Opened, Receiver, Take,
     cursor::{Digest, digest_of},
+    hold::OwnList,
+    notice::ends,
+    reads::Reading,
     refusal::{Refusal, of_inbox_error},
+    round::Outcome,
 };
 use crate::{
     closing::AccountCloses,
     error::{SdkError, TransportError},
     linking::{InboxOutcome, answer_is_full},
     port::{IntroNode, OwnIntroQueue, OwnMailboxNode},
-    profile::{
-        InboxError, ProfileInbox, ReceiveError, Replies,
-        devices::grants::gate::{Held, HeldOwnGrant},
-    },
+    profile::{InboxError, ProfileInbox, ReceiveError, Replies},
 };
 
 /// One blob of an answer with its digest, computed from the bytes read.
@@ -40,8 +44,8 @@ pub(super) struct Answer {
     pub(super) served: Vec<Served>,
     /// The node may have left blobs out of the answer ([`answer_is_full`]).
     pub(super) full: bool,
-    /// When the read began, in unix milliseconds on the wall clock of the profile; `None` for a
-    /// clock that gives no time.
+    /// When the read was first asked for, in unix milliseconds on the wall clock of the profile;
+    /// `None` for a clock that gives no time. The answer may have come some calls later.
     pub(super) began: Option<u64>,
 }
 
@@ -79,10 +83,14 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
 }
 
 impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
-    /// Reads `source` once, handles the blobs that are new, then confirms what
-    /// is due for it. The confirm comes after the handling and also when the
-    /// handling fails, so a blob classed permanent is never left behind by the
-    /// error that ended the round.
+    /// Reads `source` once, or goes on with the read of it that an earlier call left out, handles
+    /// the blobs that are new, then confirms what is due for it. The confirm comes after the
+    /// handling and also when the handling fails, so a blob classed permanent is never left behind
+    /// by the error that ended the round.
+    ///
+    /// Returns the blob to hand out. With none, the round has the outcome of the source, written
+    /// before the confirm is awaited, so a poll dropped there does not read the source again; or the
+    /// mailbox is due again before the queue has one.
     ///
     /// With [`Take::LinkingOnly`] only the linking state takes blobs, and an
     /// answer of the own mailbox that is full with none taken is refused
@@ -92,8 +100,22 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         &mut self,
         source: BlobSource,
         take: Take,
-    ) -> Result<Read, SdkError> {
-        let answer = self.read(source).await?;
+    ) -> Result<Option<Opened>, SdkError> {
+        let read = match source {
+            BlobSource::Mailbox => self.read_mailbox(Reading::GoesOn).await.map(Some),
+            BlobSource::IntroQueue => self.read_queue().await,
+        };
+        let answer = match read {
+            Ok(Some(answer)) => answer,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                let failed = Self::settle(source, error)?;
+                let now = self.reads.instant();
+                self.rounds.ended(source, Outcome::Failed(failed), now);
+                self.rounds.confirmed(source);
+                return Ok(None);
+            }
+        };
         let found = self.open_first(source, &answer.served, take).await;
         let to_the_end = self.to_empty_since(source, &answer);
         if (source, take) == (BlobSource::Mailbox, Take::Everything) {
@@ -109,19 +131,28 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             self.notices.page_was_full(source, false);
         }
         drop(answer);
-        // The outcome of `found` waits in `opened_early` across this await, so a
-        // poll dropped here does not lose it.
-        self.confirm_logged(source).await;
         let reply_may_be_hidden =
             full && take == Take::LinkingOnly && source == BlobSource::Mailbox;
+        if matches!(found, Ok(None)) && !reply_may_be_hidden {
+            let now = self.reads.instant();
+            self.rounds.ended(source, Outcome::Nothing(to_the_end), now);
+        }
+        // The outcome of `found` waits in `opened_early` across this await, so a
+        // poll dropped here does not lose it.
+        self.confirm_in_round(source).await;
         match found {
             Ok(None) if reply_may_be_hidden => Err(SdkError::OwnMailboxPageFull),
-            Ok(Some(digest)) => Ok(self
-                .unpark(source, &digest)
-                .map_or(Read::Nothing(None), Read::Blob)),
-            Ok(None) => Ok(Read::Nothing(to_the_end)),
+            Ok(Some(digest)) => Ok(self.unpark(source, &digest)),
+            Ok(None) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// The confirm after the read of `source`, one for a round: a failure of it is logged, and a
+    /// later round sends it again.
+    pub(super) async fn confirm_in_round(&mut self, source: BlobSource) {
+        self.confirm_logged(source).await;
+        self.rounds.confirmed(source);
     }
 
     /// Takes the outcome of the blob `digest` out of the parked ones: the round
@@ -147,31 +178,95 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// As [`Receiver::poll`] for the mailbox source.
     pub(in crate::messenger) async fn take_grants_from_mailbox(&mut self) -> Result<(), SdkError> {
         self.profile.start_receive_round();
-        let Answer { served, .. } = self.read(BlobSource::Mailbox).await?;
+        self.after_open.round_begins();
+        // Asked anew: an answer from before the refusal does not have the grant it is made for.
+        let Answer { served, .. } = self.read_mailbox(Reading::Anew).await?;
         let parked = self.park_all(served).await;
         self.confirm_logged(BlobSource::Mailbox).await;
         parked
     }
 
-    /// The answer of `source` with the digest of each blob; the digests the
-    /// node no longer serves are dropped from what the receiver remembers. The
-    /// one place that asks a node for a source, so the one that records how a
-    /// read ended (`reads`).
-    pub(super) async fn read(&mut self, source: BlobSource) -> Result<Answer, SdkError> {
-        let began = self.profile.read_begins_at();
-        let blobs = match source {
-            BlobSource::Mailbox => {
-                self.reads.asks(source);
-                self.mailbox_node.fetch(self.mailbox.mailbox_key()).await
-            }
-            BlobSource::IntroQueue => {
-                let signer = self.profile.permitted_signer()?.intro_signer();
-                let queue = OwnIntroQueue::of(self.profile);
-                self.reads.asks(source);
-                self.intro_node.read_own_intro(&queue, signer).await
+    /// The answer of the own mailbox. This, and [`Receiver::read_queue`], are the places that ask a
+    /// node for a source, so they record when a read was asked for and how it ended (`reads`).
+    pub(super) async fn read_mailbox(&mut self, reading: Reading) -> Result<Answer, SdkError> {
+        let now = self.profile.read_begins_at();
+        let key = self.mailbox.mailbox_key();
+        let goes_on = self.reads.asks(BlobSource::Mailbox, reading, now);
+        self.rounds.waits_for(BlobSource::Mailbox, goes_on);
+        let blobs = if goes_on {
+            self.mailbox_node.fetch_on(key).await
+        } else {
+            self.mailbox_node.fetch(key).await
+        };
+        self.answered(BlobSource::Mailbox, blobs)
+    }
+
+    /// The answer of the own intro queue, for a round. `None` when news of the mailbox came first, a
+    /// frame of its stream or, without one, the time after which it is read again: the mailbox is
+    /// due, inside the floor of the reads, and the read of the queue stays out with the time it was
+    /// first asked at (`round`).
+    async fn read_queue(&mut self) -> Result<Option<Answer>, SdkError> {
+        let now = self.profile.read_begins_at();
+        let signer = self.profile.permitted_signer()?.intro_signer();
+        let queue = OwnIntroQueue::of(self.profile);
+        let goes_on = self
+            .reads
+            .asks(BlobSource::IntroQueue, Reading::GoesOn, now);
+        self.rounds.waits_for(BlobSource::IntroQueue, goes_on);
+        let news_counts = self.rounds.news_counts();
+        let has_stream = self.notices.mailbox_is_up();
+        let mut without_a_stream = (news_counts && !has_stream)
+            .then(|| self.profile.timer().sleep(self.mailbox_is_due_in()));
+        let node = &mut self.intro_node;
+        let read = async {
+            if goes_on {
+                node.read_own_intro_on(&queue, signer).await
+            } else {
+                node.read_own_intro(&queue, signer).await
             }
         };
-        self.reads.ended(source, blobs.as_ref().err());
+        let blobs = select! {
+            // An answer that is there counts, however much news the mailbox has.
+            biased;
+            blobs = read => Some(blobs),
+            event = self.mailbox_node.next_mailbox_notice(), if news_counts && has_stream => {
+                self.notices.mailbox_framed(event);
+                None
+            }
+            () = ends(without_a_stream.as_mut()) => None,
+        };
+        let Some(blobs) = blobs else {
+            // Before the wait: a call dropped in it leaves the mailbox due.
+            self.rounds.mailbox_has_news();
+            self.notices.next_read(self.profile.timer()).await;
+            return Ok(None);
+        };
+        self.answered(BlobSource::IntroQueue, blobs).map(Some)
+    }
+
+    /// The time until the mailbox is read again beside the read of the queue that is out, without a
+    /// notify stream. It counts from what was written down and not from this call, for a window of
+    /// the program is shorter.
+    fn mailbox_is_due_in(&self) -> Duration {
+        let now = self.reads.instant();
+        let asked = self.reads.asked_at(BlobSource::IntroQueue).unwrap_or(now);
+        self.rounds
+            .mailbox_due_without_a_stream(asked)
+            .saturating_sub(now)
+    }
+
+    /// What a read of `source` ended with, each blob with its digest; the digests the node no
+    /// longer serves are dropped from what the receiver remembers.
+    fn answered(
+        &mut self,
+        source: BlobSource,
+        blobs: Result<Vec<Vec<u8>>, TransportError>,
+    ) -> Result<Answer, SdkError> {
+        let now = self.reads.instant();
+        let asked = self.reads.asked_at(source).unwrap_or(now);
+        let began = self.reads.ended(source, blobs.as_ref().err());
+        self.rounds
+            .was_read(source, blobs.is_err(), now.saturating_sub(asked));
         let blobs = blobs?;
         let full = answer_is_full(&blobs);
         self.notices.page_was_full(source, full);
@@ -257,14 +352,15 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         take: Take,
     ) -> Result<bool, SdkError> {
         // `replies` is `Some` only when the normal handler ran.
-        let (routed, replies) = match take {
+        let (routed, replies, awaits_own_list) = match take {
             Take::Everything => {
-                let (routed, replies) = self.route_through_handler(entry, source).await;
-                (routed.map(Some), Some(replies))
+                let (routed, replies, awaits) = self.route_through_handler(entry, source).await;
+                (routed.map(Some), Some(replies), awaits)
             }
             Take::LinkingOnly => (
                 ProfileInbox::route_to_linking(&self.linking, &entry.blob).await,
                 None,
+                false,
             ),
         };
         match routed {
@@ -276,22 +372,28 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                     digest: entry.digest,
                 });
                 if let Some(replies) = replies {
-                    self.finish_open(replies, source).await;
+                    self.finish_open(replies, source == BlobSource::IntroQueue)
+                        .await;
                 }
                 Ok(true)
             }
             Ok(None) => Ok(false),
             Err(error) => {
-                let class = of_inbox_error(&error);
+                let class = if awaits_own_list {
+                    Refusal::Retryable
+                } else {
+                    of_inbox_error(&error)
+                };
                 self.settle_refusal(source, entry.digest, class);
                 match error {
                     InboxError::Linking(error) => Err(error.into()),
                     InboxError::Receive(ReceiveError::AlreadyShown) => {
                         tracing::debug!(?source, "dropped a copy of a message shown before");
                         // The sender sealed this copy again because no acknowledgement
-                        // reached it: one more, for an accepted correspondent.
+                        // reached it: one more, for an accepted correspondent. A copy shown
+                        // before asks for no answer, whichever source it came from.
                         if let Some(replies) = replies {
-                            self.finish_open(replies, source).await;
+                            self.finish_open(replies, false).await;
                         }
                         Ok(false)
                     }
@@ -313,11 +415,14 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// open names ([`ReceiveError::ContactListDue`]; ADR 0002 section 2.10, R7
     /// receive side): the blob is held from before the fetch, so a poll dropped
     /// there leaves it held, until a pass ends with any other result.
+    ///
+    /// Neither fetch is waited for longer than a short time (`after_open`). The last value is
+    /// `true` while the own list has no answer yet: the refusal of the blob is not final then.
     async fn route_through_handler(
         &mut self,
         entry: &Served,
         source: BlobSource,
-    ) -> (Result<InboxOutcome, InboxError>, Replies) {
+    ) -> (Result<InboxOutcome, InboxError>, Replies, bool) {
         let mut routed = self.route_once(entry, source).await;
         // Taken whatever the result, so no open leaves a grant or an answer
         // token for the next one.
@@ -326,7 +431,12 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             &routed,
             Err(InboxError::Receive(ReceiveError::OwnHolderNotKept))
         );
-        if unkept && self.learn_own_list().await {
+        let own_list = if unkept {
+            self.learn_own_list().await
+        } else {
+            OwnList::NotLearned
+        };
+        if own_list == OwnList::Learned {
             routed = self.route_once(entry, source).await;
             replies = self.opens.take_replies();
         }
@@ -349,39 +459,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         ) {
             self.cursor_mut(source).release(&entry.digest);
         }
-        (routed, replies)
-    }
-
-    /// After an open that succeeded, or that refused a copy shown before (which
-    /// hands only its acknowledgement): the receive-side R3 first (it may
-    /// confirm the record the answer and the acknowledgement are sealed on),
-    /// then the answer: only for a blob of the intro queue, never for one a send
-    /// read from the own mailbox; then the acknowledgement of a text.
-    async fn finish_open(&mut self, replies: Replies, source: BlobSource) {
-        // Every reply is named, so a reply added to `Replies` does not compile
-        // until it is handled here.
-        let Replies {
-            held,
-            answer,
-            ack,
-            granted,
-            // Consumed by `route_through_handler`, before the open is final.
-            list_due: _,
-        } = replies;
-        self.confirm_held(held).await;
-        if let (BlobSource::IntroQueue, Some(answer)) = (source, answer) {
-            // Boxed: the answer holds a seal of the send path, which would grow
-            // the future of every poll and every send.
-            Box::pin(self.answer_intro(answer)).await;
-        }
-        if let Some(due) = ack {
-            // Boxed for the same reason as the answer.
-            Box::pin(self.queue_ack(due)).await;
-        }
-        // The grant the open carried is kept now (or dropped): what is owed its sender goes.
-        if let Some(account) = granted {
-            Box::pin(self.settle_owed_acks(Some(&account))).await;
-        }
+        (routed, replies, own_list == OwnList::Awaited)
     }
 
     /// One pass of `entry` through the linking state and the handler.
@@ -394,59 +472,6 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         let opens = &mut *self.opens;
         let mut handler = |account: &Account, blob: &[u8]| opens.open(account, blob, source);
         ProfileInbox::open_or_link_with(&self.linking, &mut handler, account, &entry.blob).await
-    }
-
-    /// The one fetch of the own list of this open, on the class N directory
-    /// connection, as a learning exit. `true` only when the answer was
-    /// observed, so the blob is worth opening again. Without a directory
-    /// connection, or when this open already tried, nothing is asked; the try
-    /// is marked before the request, so a fetch that fails counts.
-    async fn learn_own_list(&mut self) -> bool {
-        let Some(directory) = self.directory.as_mut() else {
-            return false;
-        };
-        if !self.profile.try_first_own_list_fetch() {
-            return false;
-        }
-        directory
-            .learn_own_list(self.profile, self.account.account())
-            .await
-            .is_ok()
-    }
-
-    /// Row G6 of the grant gate (`devices/grants/gate.rs`): keeps the grant of
-    /// a sibling when its trigger holds, a list served in this open was
-    /// observed, else the one learning fetch of the open was, and that one must
-    /// have been observed and verified. The one place of that trigger; the
-    /// holder checks are `Profile::keep_own_grant`'s.
-    async fn confirm_own_grant(&mut self, held: HeldOwnGrant) {
-        let served = self.profile.own_list_served()
-            || (self.learn_own_list().await && self.profile.own_list_served());
-        if served {
-            self.profile.keep_own_grant(held);
-        }
-    }
-
-    /// The gate of the grant the last open held, by its kind: kept or dropped,
-    /// never an error of the poll. Without a directory connection a
-    /// correspondent's grant is dropped, and so is a sibling's unless a list
-    /// was already served in this open.
-    async fn confirm_held(&mut self, held: Option<Held>) {
-        match held {
-            Some(Held::Correspondent(held)) => {
-                if let Some(keeper) = self
-                    .directory
-                    .as_mut()
-                    .and_then(|directory| directory.grants())
-                {
-                    keeper
-                        .confirm(self.profile, self.account.account(), &self.clock, held)
-                        .await;
-                }
-            }
-            Some(Held::Own(held)) => self.confirm_own_grant(held).await,
-            None => {}
-        }
     }
 
     /// A blob that can never open is handled and confirmed in this round; one

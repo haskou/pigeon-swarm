@@ -8,9 +8,10 @@
 //! (127 device ids times 64 networks, derived from the limits of an `IdentityDoc` and a
 //! `DeviceList`). The name is computed from the bytes and compared, never parsed back. The record
 //! holds no secret and is never logged.
-//! Two events of this device create a record, so no peer can add one: the activation of a linked
-//! device ([`add_pending_in`]) and a change of the grant ([`rearm_in`]), each in its own
-//! transaction. The fan-out marks a device done ([`mark_done`]) or deletes the record ([`finish`]).
+//! Three events create a record: the activation of a linked device ([`add_pending_in`]), a change
+//! of the grant ([`rearm_in`]) and an answer that a device of a contact did not get
+//! ([`rearm_device_in`]), the only one that a message of a peer reaches. The fan-out marks a device
+//! done ([`mark_done`]) or deletes the record ([`finish`]).
 //! A value that is not exactly the encoding under its own name is
 //! [`ContactError::FanoutRecordMalformed`]: refused whole by every other call, and [`list`] counts
 //! it as pending. At an arming a value that is no record is replaced by an empty one: the account
@@ -192,6 +193,12 @@ impl FanoutRecord {
         self
     }
 
+    /// This record with the device of `entry` not done in its network.
+    fn without_entry(mut self, entry: &DoneEntry) -> Self {
+        self.done.retain(|held| held != entry);
+        self
+    }
+
     /// This record with `entry` done, and only the entries `keep` accepts left
     /// (the new one included): the caller prunes what its fetched list no longer
     /// names, so the record stays within its bound.
@@ -230,8 +237,8 @@ pub struct Pending {
 /// nothing; a stored value that is not a record of this account is refused and
 /// not overwritten.
 ///
-/// Its one caller is the activation of a linked device, so no message of a peer
-/// can add a record.
+/// Its one caller is the activation of a linked device: no message of a peer
+/// calls it.
 ///
 /// # Errors
 ///
@@ -273,6 +280,36 @@ pub fn rearm_in(
             |record| record.without(network),
         );
     RawRecords::put(transaction, &name, &armed.encode()?)
+}
+
+/// Makes the device and network of `entry` ones the grant is still to be sent to, inside
+/// `transaction`; every other device of `account` stays as it is. With no record stored nobody of
+/// the account was left to tell, so the new record holds `others`, the entries of its other active
+/// devices and networks, as done. A stored value that is not a record of this account says nothing
+/// of who was told, so it is replaced by the empty record, as in [`rearm_in`].
+///
+/// # Errors
+///
+/// [`ContactError::FanoutRecordMalformed`] for more than [`MAX_DONE_ENTRIES`] of `others` (nothing
+/// is written); [`StoreError::BackendFault`] and the authentication errors of a row.
+pub fn rearm_device_in(
+    transaction: &Transaction<'_>,
+    account: &[u8; ACCOUNT_ID_LEN],
+    entry: &DoneEntry,
+    mut others: Vec<DoneEntry>,
+) -> Result<(), StoreError> {
+    let name = record_name(account);
+    let record = if let Some(stored) = transaction.get(&name)? {
+        FanoutRecord::decode(&name, &stored).unwrap_or_else(|_| FanoutRecord::pending(*account))
+    } else {
+        others.sort_unstable();
+        others.dedup();
+        FanoutRecord {
+            account: *account,
+            done: others,
+        }
+    };
+    RawRecords::put(transaction, &name, &record.without_entry(entry).encode()?)
 }
 
 /// The fan-out records of the profile, ascending by account bytes. A value that

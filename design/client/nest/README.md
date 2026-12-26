@@ -273,14 +273,15 @@ design.
 the list. It is plain text of the page. It has no box, no mark, no button, no time and no count, and nothing on
 another page shows it. It is read when the page opens and again by itself, and it goes when nothing waits.
 The texts are `REMOVAL_WAITS` in `design/client/_nest/msgreq_copy.py`. One is drawn at a time; when several
-things wait, it is the first of this table.
+things wait, it is the first of this table. The last of these is not about a removal: a removal is finished when
+the node took the new key.
 
 | Message | Cause | English |
 | --- | --- | --- |
 | `shell-devices-removal-refused` | The node refused the new key. | Removing a device is not finished. Your node did not accept the new key of your inbox. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open. |
 | `shell-devices-removal-local` | This device could not read or write. | Removing a device is not finished. Pigeon Swarm could not read or save data on this device. Check that this device has free space. It tries again by itself while it is open. |
 | `shell-devices-removal-no-answer` | The node gave no answer, or has no room now. | Removing a device is not finished. This device has not been able to change the key of your inbox at your node yet. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open. |
-| `shell-devices-removal-messages` | Messages to contacts wait. | After a device was removed, your node took a new key for the inbox of this device. Some contacts have not been sent the new key yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open. |
+| `shell-devices-removal-messages` | Messages to contacts wait. | The inbox of this device is new or has changed. Some contacts have not been told yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open. |
 
 No text says how long it takes, that all is safe, that the removed device cannot read messages, or that it can
 no longer leave any. It is not a live region: a screen reader meets it before the list.

@@ -35,8 +35,8 @@
 use super::{Effect, Next, NodeStep, Refusal, Session, Setup, Stage, Step, protect};
 use crate::model::removed::deletion::DeletionEvent;
 use crate::port::first_run::{
-    AccountNumber, FindFault, GiveUpFault, LeftBehind, Lookup, RemovedBecause, RestoreEnd,
-    RestoreFailure, RestoreFault, SavedNode, SeedProblem, SessionFault,
+    AccountNumber, FindFault, GiveUpFault, Lookup, RemovedBecause, RestoreEnd, RestoreFailure,
+    RestoreFault, RestoreLeft, SavedNode, SeedProblem, SessionFault,
 };
 
 pub mod attempt;
@@ -87,7 +87,7 @@ pub enum Restore {
         /// Why.
         fault: RestoreFault,
         /// What is left on this computer, read from the folder.
-        left: LeftBehind,
+        left: RestoreLeft,
     },
     /// The restore in the folder can never be finished: the way out of it.
     GiveUp(GivingUp),

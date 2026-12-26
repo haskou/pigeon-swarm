@@ -2,8 +2,9 @@
 //! Whether the own node says that it does not have the account: the state
 //! behind the notice at the top of every page.
 //!
-//! The chat runtime asks the node once after an open and reports a usable
-//! answer. That the node refuses the queue for first messages is another state
+//! The chat runtime asks the node after the first open that failed, when the
+//! inbox opens, and then at most once an hour, and reports a usable answer. That
+//! the node refuses the queue for first messages is another state
 //! ([`LinkState::Partly`](crate::port::chat::LinkState::Partly)), which never
 //! raises this notice.
 

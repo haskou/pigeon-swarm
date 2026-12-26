@@ -86,6 +86,14 @@ impl NameKey {
     pub fn for_warning(&self) -> &[String] {
         &self.warning
     }
+
+    /// Whether the names of the two keys look alike for a warning: they share a text of
+    /// [`NameKey::for_warning`]. Both keys must be made with the same account numbers
+    /// ([`NameKey::of`]); with different ones the answer says nothing.
+    #[must_use]
+    pub fn looks_alike_for_warning(&self, other: &Self) -> bool {
+        self.warning.iter().any(|text| other.warning.contains(text))
+    }
 }
 
 /// What stood before a character of a name, dropped because it draws nothing.

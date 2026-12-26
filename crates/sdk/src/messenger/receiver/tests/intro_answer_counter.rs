@@ -882,13 +882,11 @@ async fn a_later_open_does_not_answer_a_leftover_control_whose_grant_it_holds() 
 }
 
 // The answer goes to the own named node, which may not hold the peer's mailbox
-// or intro queue: a delivery no node stores is
-// tried again at the next intro message, at most once per message and with the
-// same bounded cost, and never again once a node stored one.
+// or intro queue: a delivery no node stores leaves the device to the fan-out,
+// and no later intro message of the open is answered.
 
 #[tokio::test]
-async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never_after_one_is_stored()
- {
+async fn a_delivery_no_node_stores_is_tried_once_and_leaves_the_device_to_the_fan_out() {
     let Pair {
         alice,
         bob,
@@ -921,10 +919,11 @@ async fn a_delivery_no_node_stores_is_tried_once_per_new_intro_message_and_never
     );
     assert_eq!(
         tries,
-        [(0, 1), (0, 2), (0, 3), (0, 3)],
-        "no Put and one intro per new intro message while no node stores the answer; \
-         the third is stored, and the fourth message gets no answer"
+        [(0, 1); 4],
+        "no Put and one intro, also once the node would take the answer"
     );
+    let record = bob.profile.stored_fanout(alice.id().as_bytes()).unwrap();
+    assert!(record.is_some(), "Alice is still to be told");
     assert_eq!(
         asked.calls(Op::FetchBundle),
         0,

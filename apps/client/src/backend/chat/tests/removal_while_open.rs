@@ -13,21 +13,15 @@ use pigeon_sdk::{Handle, OwnDeviceNoticeKind};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::task::LocalSet;
 
+use super::{NODE, place};
 use crate::backend::chat::account::recording::{account, own};
-use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::{begin, spawn_once, start_at};
 use crate::backend::chat::reopen::Place;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
 use crate::backend::chat::stored::own_person;
 use crate::backend::chat::thread::shut_down;
-use crate::backend::connector::public_network;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{ChatEvent, LinkState, StartFault};
-
-/// The node of the account. The in-memory network proves the id it names. It is not in the form of
-/// a saved node (`dns4`, not `dns`), so the start asks no real node whether it answers.
-const NODE: &str =
-    "/dns4/localhost/tcp/4003/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
 /// The period of a rotation tick that never comes within the test.
 const NO_TICK: Duration = Duration::from_secs(3600);
@@ -39,15 +33,6 @@ const QUIET: Duration = Duration::from_millis(500);
 /// The longest the test waits for an event that must come. The re-check of the handle runs on a
 /// paused clock, so it comes within milliseconds; the margin is for a loaded host.
 const PATIENCE: Duration = Duration::from_secs(60);
-
-/// Where the account opens.
-fn place() -> Place {
-    Place {
-        network: public_network().expect("the public network id is valid"),
-        roles: roles_of(NODE).expect("one node gives roles"),
-        node: NODE.to_owned(),
-    }
-}
 
 /// A runtime of the chat that holds `handle`, handed over and started as `start` starts it up to
 /// the inbox loop.

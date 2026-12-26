@@ -350,6 +350,14 @@ of ADR 0004 section 3, which this move does not add.
   intro port methods, `read_own_intro` and `confirm_own_intro` (section 2.5.2); the probes of section 2.5.5 hold
   the path to the signer closed beyond `sdk`, and `crates/libp2p-client/tests/ui/fail/intro_signer_made_by_hand.rs`
   holds that no caller builds an `IntroSigner`.
+- `OwnMailboxNode::fetch_on` and `IntroNode::read_own_intro_on` go on with the read that a dropped call left out; `fetch` and
+  `read_own_intro` always ask anew. Their provided bodies ask anew, so an adapter that keeps no read is slower and never wrong.
+  The signer is still lent by value for one call: what the adapter keeps between two calls is a public name, the number of the
+  node or its answer, never a key or a signer (ADR 0021 section 2.14, "A read that outlives its call").
+- `DirectoryNode::request_on` and `IntroNode::send_intro_on` do the same for a request with equal bytes and for the delivery of
+  an equal blob, and `DirectoryNode::forget_request` drops the one that is out. Only the connection of a receiver uses them
+  (`DirectoryClient::of_receiver`): every other request is asked anew. Which work goes on, and for how long, is decided in the
+  SDK (`messenger/receiver/after_open.rs`), never in an adapter.
 - The new crate carries the file-ban block of every member whose closure holds `pigeon-sdk` (7 members carry it
   today [C6]), and it takes the libp2p lines of `crypto-exceptions.txt` in place of `pigeon-sdk`.
 
@@ -1001,7 +1009,7 @@ domain (`prekeys` imports `pending_publication`, which never imports `prekeys`) 
 | `open/` | lifecycle | every entry that opens, creates or checks a profile, and the one function under them (`from.rs`) |
 | `key_protection/` | lifecycle | what the profile adds to the key protection of `pigeon-key-protection` (ADR 0008): the protection offer, the unlock hint, the class of the key store, and the forgetting of the attempts of a key store |
 | `pending_publication/` | lifecycle | the publication of a linked device's bundle and one-time prekeys, kept so that a stop in the middle can be finished, and the refill, custody ledger and retired list of the one-time pool |
-| `prekeys/` | lifecycle | the rotation of the own static prekey pair, the held private prekeys and the publication status, with three entries: `keep_prekeys` of the receiver, on the directory connection, and the two wipes of the retired prekeys, which need no node: `wipe_read_to_end` of the receiver and `check_late_wipe` of the start of the messenger, of the opening of an inbox and of the receiver |
+| `prekeys/` | lifecycle | the rotation of the own static prekey pair, the held private prekeys and the publication status. Its entries: `keep_prekeys` of the receiver, on the directory connection, and those that need no node: `settle_cut_step` of the receiver, for the bundle that a step left on its way when nobody goes on with it, and the wipes of the retired prekeys, `wipe_read_to_end` of the receiver and `check_late_wipe` of the start of the messenger, of the opening of an inbox and of the receiver |
 | `own_recheck/` | facade | the profile side of the periodic re-check of the own device list: the production draw (`draw.rs`) |
 | `capability/` | handles | the owned values that hold a secret and expose only the operations that use it: the vault of the root key and the device signer (section 2.5.2) |
 | `history/` | local data | the local chat history: its rows, the list of the conversations, the settings, the retention and the usage (section 2.10) |
@@ -1226,7 +1234,7 @@ returns inside `HandleError::Sdk`:
 | `link_confirm_account_number` | `PendingLinking::confirm_account_number` (A6), for the offer whose account was sent |
 | `link_apply_reply` | `ExistingDevice::apply_reply` (step four, A9), built from the own records like the command line builds it, over the directory of the node the roles name (`roles.named()`, class N; ADR 0021 section 2.13.1), never the node of the own mailbox, which must not learn the account |
 | `poll`, `receive` | `Receiver::poll` and `receive`, read in the form that hands the outcome out (see "Caller cancels"); `receive` takes a wait of at most `MAX_RECEIVE_WAIT`. When the receiver has no directory connection, both dial its intro node again before the read, at most once every 24 hours (`Messenger::dial_missing_directory`): `receive` for at most its own timeout, which the read then has in full, and `poll` for at most the time limit of a dial. A dial that fails is no error of the read |
-| `poll_linking`, `confirm_delivered`, `last_mailbox_error`, `last_intro_error`, `inbox_reads`, `close_receiver` | the `Receiver` method of that name |
+| `poll_linking`, `confirm_delivered`, `inbox_reads`, `close_receiver` | the `Receiver` method of that name |
 | `history_page`, `delete_conversation` | `Profile::history_page` and `Profile::delete_history` (section 2.10): one short store call each, no node |
 | `mark_conversation_read` | `pigeon_store::history::mark_read_in` (section 2.10, "Read place"): one store transaction that writes the counter of the conversation and nothing else; no node and no acknowledgement |
 | `set_history_retention`, `history_retention` | `Profile::set_history_retention` and `Profile::history_retention` (section 2.10, "Retention"): one store transaction that writes or removes the setting record, or one point read; the first runs the prune at once when it turns retention on or lowers the count, in transactions of its own, with no node. The value is a core `RetentionSetting` (`wire_public`: a count, no account), refused outside 100 to 100 000 when it is made, so a bad count never reaches the thread. The getter answers `HandleError::HistoryDamaged` for a record that is not in the shape the store writes |
@@ -1365,16 +1373,22 @@ queues.
 is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `fetch_contact_profile`, `link_offer`: 6 in
 `Command::care`, plus `find_username` and `search_usernames`: 2 in `UsernameCommand::care`) are dropped when
 the caller drops
-its future or when the handle shuts down. A rotation run that is cut resumes at the next run
+its future or when the handle shuts down. A `poll` or `receive` that is dropped, or whose window ends, leaves the read that is
+out with the connection of its receiver, and the next one goes on with it (ADR 0021 section 2.14, "A read that outlives its
+call"): the next command gets its turn at once and does not make the read start again, unless it reads the mailbox itself. The work
+that a received message or the day sets off (the list of the sender, a grant, the answer to a first message, the acknowledgement,
+the prekey step) stays with the receiver in the same way, and is never waited for by another command (ADR 0021 section 2.6.2,
+"The work after an open"). A close ends the read with its connection, and loses a grant or an answer that waits; a text, an
+acknowledgement and a key are in the store or at the node. A rotation run that is cut resumes at the next run
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
 `confirm_senders`, `confirm_delivered`, `contact_card`, `keep_node`, `answer_own_device_change`,
 `acknowledge_contact_device_change`, `publish_own_profile`, `verify_contact`, `reconfirm_contact`, `change_password`,
 `rotation_status`, `start_own_list_recheck`, `stop_own_list_recheck`, `link_confirm`, `link_send`,
-`link_confirm_account_number`, `link_apply_reply`, `linking_status`, `cancel_linking`, `last_mailbox_error`,
-`last_intro_error`, `inbox_reads`, `close_receiver`, `mark_conversation_read`, `delete_conversation`, `set_history_retention`,
-`delete_contact`, `set_contact_local_name`, `delete_message_request`, `delete_message_requests`,
-`set_refuse_strangers`, `contacts_to_send`, `send_unsent`, `keep_text` and `resend_queued`: 39, as the `match` of `Command::care` in
+`link_confirm_account_number`, `link_apply_reply`, `linking_status`, `cancel_linking`, `inbox_reads`,
+`close_receiver`, `mark_conversation_read`, `delete_conversation`, `set_history_retention`, `delete_contact`,
+`set_contact_local_name`, `delete_message_request`, `delete_message_requests`,
+`set_refuse_strangers`, `contacts_to_send`, `send_unsent`, `keep_text` and `resend_queued`: 37, as the `match` of `Command::care` in
 `handle/command.rs` lists them; and `publish_username`, `withdraw_username`, `rename_username`, `renew_username_if_due`
 and `add_contact_from_entry`: 5, as the `match` of `UsernameCommand::care` in `handle/username_command.rs` lists them;
 `Command::care` passes that group on) run to the end whether or not anyone waits, and their reply is discarded when
@@ -1566,8 +1580,8 @@ that a stranger can lengthen is the delete of the most message requests, 3.5 to 
 largest size (section 2.10):
 a read given during it waits for its end or for its rollback. A loop over stored rows ends its step between two rows, the point at which a close
 leaves it. `contacts_to_send` is a command, because it deletes a malformed queue name; `linking_status` is one, because
-it waits for the linking state, which a linking command holds across its requests; `rotation_status`,
-`last_mailbox_error`, `last_intro_error` and `inbox_reads` are, because they read the memory of a running command.
+it waits for the linking state, which a linking command holds across its requests; `rotation_status`
+and `inbox_reads` are, because they read the memory of a running command.
 
 *The read bound, measured* (one run of each, no other read waiting, the profile on a disk, a machine with no other job:
 one-minute load average 0.8 to 2.3; release build, but for the first row, which is a development build over the real
@@ -1949,7 +1963,8 @@ cannot come back from a replay, because no seen message id and no eviction water
 
 The sdk runs the prune over every stored contact, chunk by chunk until a chunk deletes nothing: after the first receive round of
 each open that hands out nothing (`Receiver::poll`), whether the node answered the reads of the mailbox and the intro queue or refused
-one or both, so a node cannot keep the rows by refusing its reads; a later refused read starts no second run.
+one or both, so a node cannot keep the rows by refusing its reads; a later refused read starts no second run. When the calls of one
+hour ended no round, the next call makes the run that is due before its reads (ADR 0021 section 2.14).
 An open that gets no receiver, because the node cannot be reached or refuses the registration, runs no prune: the rows above the
 count that were added since the last run, or that a run ended by a close did not reach, stay until an open that gets one, or until the user lowers the count. Milestone M2.5, a
 mailbox at more than one node, closes it. Then once every 24 hours

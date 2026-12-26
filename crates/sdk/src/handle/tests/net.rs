@@ -163,6 +163,7 @@ pub(super) struct Script {
     served_blobs: Mutex<Vec<Vec<u8>>>,
     holds_connects: AtomicBool,
     holds_fetches: AtomicBool,
+    keeps_reads: AtomicBool,
     panics_on_connect: AtomicBool,
     fails_mailbox_reads: AtomicBool,
     fails_intro_reads: AtomicBool,
@@ -205,6 +206,7 @@ impl Script {
             served_blobs: Mutex::new(Vec::new()),
             holds_connects: AtomicBool::new(false),
             holds_fetches: AtomicBool::new(false),
+            keeps_reads: AtomicBool::new(false),
             panics_on_connect: AtomicBool::new(false),
             fails_mailbox_reads: AtomicBool::new(false),
             fails_intro_reads: AtomicBool::new(false),
@@ -246,6 +248,13 @@ impl Script {
     /// Every fetch of the own mailbox waits at [`Script::fetch_gate`].
     pub(super) fn hold_fetches(&self) {
         self.holds_fetches.store(true, Ordering::SeqCst);
+    }
+
+    /// As [`Script::hold_fetches`], and the connection keeps a read whose call was dropped, as the
+    /// real one does: the next call that may go on with it asks for no other.
+    pub(super) fn keep_reads_out(&self) {
+        self.keeps_reads.store(true, Ordering::SeqCst);
+        self.hold_fetches();
     }
 
     /// Every directory connect waits at [`Script::directory_gate`].
@@ -352,7 +361,26 @@ impl Drop for Net {
 }
 
 /// A class U connection of [`Net`] and the address it was opened to.
-pub(super) struct Own(Arc<Script>, String);
+pub(super) struct Own {
+    script: Arc<Script>,
+    address: String,
+    /// A read of an earlier call is still out.
+    read_is_out: bool,
+}
+
+impl Own {
+    /// The answer to the read that is out.
+    async fn answer(&mut self) -> Result<Vec<Vec<u8>>, TransportError> {
+        if self.script.holds_fetches.load(Ordering::SeqCst) {
+            self.script.fetch_gate.pass().await;
+        }
+        self.read_is_out = false;
+        if self.script.fails_mailbox_reads.load(Ordering::SeqCst) {
+            return Err(TransportError::TimedOut);
+        }
+        Ok(self.script.served_blobs.lock().unwrap().clone())
+    }
+}
 
 impl OwnMailboxNode for Own {
     fn register(
@@ -364,19 +392,21 @@ impl OwnMailboxNode for Own {
     }
 
     fn node_peer_id(&self) -> Option<Vec<u8>> {
-        crate::scripted::peer_id_at(&self.1)
+        crate::scripted::peer_id_at(&self.address)
     }
 
     async fn fetch(&mut self, _mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
-        self.0.note_thread();
-        self.0.fetches.fetch_add(1, Ordering::SeqCst);
-        if self.0.holds_fetches.load(Ordering::SeqCst) {
-            self.0.fetch_gate.pass().await;
+        self.script.note_thread();
+        self.script.fetches.fetch_add(1, Ordering::SeqCst);
+        self.read_is_out = true;
+        self.answer().await
+    }
+
+    async fn fetch_on(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
+        if self.read_is_out && self.script.keeps_reads.load(Ordering::SeqCst) {
+            return self.answer().await;
         }
-        if self.0.fails_mailbox_reads.load(Ordering::SeqCst) {
-            return Err(TransportError::TimedOut);
-        }
-        Ok(self.0.served_blobs.lock().unwrap().clone())
+        self.fetch(mailbox_key).await
     }
 
     fn confirm(
@@ -390,8 +420,8 @@ impl OwnMailboxNode for Own {
             .iter()
             .map(|digest| *digest.as_bytes())
             .collect();
-        self.0.confirmed.lock().unwrap().extend(&named);
-        self.0
+        self.script.confirmed.lock().unwrap().extend(&named);
+        self.script
             .served_blobs
             .lock()
             .unwrap()
@@ -464,7 +494,11 @@ impl NodeConnector for Net {
             "the connector panics on purpose"
         );
         self.0.run_the_hook();
-        Ok(Own(Arc::clone(&self.0), address.to_owned()))
+        Ok(Own {
+            script: Arc::clone(&self.0),
+            address: address.to_owned(),
+            read_is_out: false,
+        })
     }
 
     fn connect_outbound(

@@ -6,8 +6,11 @@
 //! encrypted stream. The canary scan reads these bytes (the place "traffic" of
 //! spec section 7.3).
 //!
-//! The relay uses blocking sockets and one thread per direction of a
-//! connection, so it needs no feature of the async runtime.
+//! The relay uses blocking sockets and threads of its own, one for each direction of a
+//! connection and one that holds back what the node sends. Only the last one has a runtime, for its
+//! timer.
+//!
+//! [`Relay::slow_down`] makes it a slow line from then on, for what the node sends.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions.
@@ -19,21 +22,61 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
     },
     thread,
+    time::Duration,
 };
+
+use pigeon_crypto::{clock::Timer as _, local_protection::MonotonicClock as _};
+use pigeon_platform::{monotonic::SuspendCountingClock, timer::TokioTimer};
 
 /// The bytes read per call.
 const CHUNK: usize = 16 * 1024;
 
-/// A relay in front of a node: its address, every byte that crossed it, and the number of its open
-/// connections.
+/// How slow the way from the node to the devices is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Slowness {
+    /// Each byte arrives this much later than it was sent. Bytes on their way do not wait for each
+    /// other, so an answer in many pieces is as late as one in a single piece.
+    pub delay: Duration,
+    /// The bytes that pass in a second, for all connections together; `None` has no limit.
+    pub bytes_per_second: Option<u32>,
+}
+
+/// The one line from the node to the devices, shared by the connections.
+#[derive(Default)]
+struct Line {
+    slowness: Slowness,
+    /// When the last byte that was sent has passed the limit of the line.
+    free_at: Duration,
+    /// The bytes that arrived at the devices.
+    arrived: usize,
+}
+
+impl Line {
+    /// When `bytes` that the node sends at `now` arrive.
+    fn arrival(&mut self, now: Duration, bytes: usize) -> Duration {
+        let passing = self
+            .slowness
+            .bytes_per_second
+            .map_or(Duration::ZERO, |rate| {
+                Duration::from_secs(1) * u32::try_from(bytes).unwrap() / rate
+            });
+        self.free_at = self.free_at.max(now) + passing;
+        self.free_at + self.slowness.delay
+    }
+}
+
+/// A relay in front of a node: its address, every byte that crossed it, and its connections.
 pub struct Relay {
     address: String,
     loopback: String,
     captured: Arc<Mutex<Vec<u8>>>,
     stopped: Arc<AtomicBool>,
     open: Arc<AtomicUsize>,
+    taken: Arc<AtomicUsize>,
+    line: Arc<Mutex<Line>>,
 }
 
 /// One connection through the relay, counted until both of its directions ended.
@@ -66,19 +109,40 @@ impl Relay {
         let captured = Arc::new(Mutex::new(Vec::new()));
         let stopped = Arc::new(AtomicBool::new(false));
         let open = Arc::new(AtomicUsize::new(0));
-        let (log, flag, count) = (
-            Arc::clone(&captured),
-            Arc::clone(&stopped),
-            Arc::clone(&open),
-        );
-        thread::spawn(move || accept_loop(&listener, &upstream, &log, &flag, &count));
+        let (taken, line) = (Arc::default(), Arc::default());
+        let accepting = Accepting {
+            captured: Arc::clone(&captured),
+            stopped: Arc::clone(&stopped),
+            open: Arc::clone(&open),
+            taken: Arc::clone(&taken),
+            line: Arc::clone(&line),
+        };
+        thread::spawn(move || accepting.run(&listener, &upstream));
         Self {
             address: format!("{prefix}/tcp/{own_port}/{peer}"),
             loopback: format!("127.0.0.1:{own_port}"),
             captured,
             stopped,
             open,
+            taken,
+            line,
         }
+    }
+
+    /// What the node sends from now on arrives as late as `slowness` says; the default is a line
+    /// with no delay and no limit. What is on its way already keeps its time.
+    pub fn slow_down(&self, slowness: Slowness) {
+        self.line.lock().unwrap().slowness = slowness;
+    }
+
+    /// The bytes of the node that arrived at the devices so far.
+    pub fn arrived(&self) -> usize {
+        self.line.lock().unwrap().arrived
+    }
+
+    /// How many connections the relay took so far, the ones that ended included.
+    pub fn taken_connections(&self) -> usize {
+        self.taken.load(Ordering::SeqCst)
     }
 
     /// The address the devices dial.
@@ -105,45 +169,52 @@ impl Drop for Relay {
     }
 }
 
-fn accept_loop(
-    listener: &TcpListener,
-    upstream: &str,
-    captured: &Arc<Mutex<Vec<u8>>>,
-    stopped: &AtomicBool,
-    open: &Arc<AtomicUsize>,
-) {
-    while let Ok((client, _)) = listener.accept() {
-        if stopped.load(Ordering::SeqCst) {
-            break;
-        }
-        let Ok(node) = TcpStream::connect(upstream) else {
-            continue;
-        };
-        // Small writes of the handshake go out at once: with Nagle's delay and the delayed
-        // acknowledgement of the peer every small frame waits 40 ms, as the libp2p sockets of
-        // the node and the devices (`nodelay`) do not.
-        let _ = client.set_nodelay(true);
-        let _ = node.set_nodelay(true);
-        let (Ok(client_other), Ok(node_other)) = (client.try_clone(), node.try_clone()) else {
-            continue;
-        };
-        let one = Counted::new(open);
-        for (from, to) in [(client, node_other), (node, client_other)] {
-            let (log, counted) = (Arc::clone(captured), Arc::clone(&one));
+/// What the thread that takes the connections shares with the [`Relay`].
+struct Accepting {
+    captured: Arc<Mutex<Vec<u8>>>,
+    stopped: Arc<AtomicBool>,
+    open: Arc<AtomicUsize>,
+    taken: Arc<AtomicUsize>,
+    line: Arc<Mutex<Line>>,
+}
+
+impl Accepting {
+    fn run(&self, listener: &TcpListener, upstream: &str) {
+        while let Ok((client, _)) = listener.accept() {
+            if self.stopped.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(node) = TcpStream::connect(upstream) else {
+                continue;
+            };
+            // Small writes of the handshake go out at once: with Nagle's delay and the delayed
+            // acknowledgement of the peer every small frame waits 40 ms, as the libp2p sockets of
+            // the node and the devices (`nodelay`) do not.
+            let _ = client.set_nodelay(true);
+            let _ = node.set_nodelay(true);
+            let (Ok(client_other), Ok(node_other)) = (client.try_clone(), node.try_clone()) else {
+                continue;
+            };
+            self.taken.fetch_add(1, Ordering::SeqCst);
+            let one = Counted::new(&self.open);
+            let (log, counted) = (Arc::clone(&self.captured), Arc::clone(&one));
             thread::spawn(move || {
-                copy_capturing(from, to, &log);
+                copy_capturing(client, node_other, &log);
                 drop(counted);
+            });
+            let (log, line) = (Arc::clone(&self.captured), Arc::clone(&self.line));
+            thread::spawn(move || {
+                copy_over_the_line(node, client_other, &log, &line);
+                drop(one);
             });
         }
     }
 }
 
+/// Copies what `from` sends to `to` until one of them ends, then ends both.
 fn copy_capturing(mut from: TcpStream, mut to: TcpStream, captured: &Mutex<Vec<u8>>) {
     let mut buffer = vec![0_u8; CHUNK];
-    while let Ok(read) = from.read(&mut buffer) {
-        if read == 0 {
-            break;
-        }
+    while let Ok(read @ 1..) = from.read(&mut buffer) {
         captured.lock().unwrap().extend_from_slice(&buffer[..read]);
         if to.write_all(&buffer[..read]).is_err() {
             break;
@@ -151,4 +222,43 @@ fn copy_capturing(mut from: TcpStream, mut to: TcpStream, captured: &Mutex<Vec<u
     }
     let _ = to.shutdown(Shutdown::Both);
     let _ = from.shutdown(Shutdown::Both);
+}
+
+/// [`copy_capturing`] from the node to a device, each piece at the time `line` gives it. The node
+/// is read at once, as by a line that holds what is on its way.
+fn copy_over_the_line(
+    mut node: TcpStream,
+    mut device: TcpStream,
+    captured: &Mutex<Vec<u8>>,
+    line: &Arc<Mutex<Line>>,
+) {
+    let clock = SuspendCountingClock::process();
+    let (sent, on_the_way) = mpsc::channel::<(Duration, Vec<u8>)>();
+    let (writing, both) = (Arc::clone(line), node.try_clone().unwrap());
+    let writer = thread::spawn(move || {
+        let clock = SuspendCountingClock::process();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        for (arrival, piece) in on_the_way {
+            runtime.block_on(TokioTimer.sleep(arrival.saturating_sub(clock.now())));
+            if device.write_all(&piece).is_err() {
+                break;
+            }
+            writing.lock().unwrap().arrived += piece.len();
+        }
+        let _ = device.shutdown(Shutdown::Both);
+        let _ = both.shutdown(Shutdown::Both);
+    });
+    let mut buffer = vec![0_u8; CHUNK];
+    while let Ok(read @ 1..) = node.read(&mut buffer) {
+        captured.lock().unwrap().extend_from_slice(&buffer[..read]);
+        let arrival = line.lock().unwrap().arrival(clock.now(), read);
+        if sent.send((arrival, buffer[..read].to_vec())).is_err() {
+            break;
+        }
+    }
+    drop(sent);
+    let _ = writer.join();
 }

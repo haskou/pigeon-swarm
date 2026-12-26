@@ -380,7 +380,7 @@ fn ends_and_deletions() -> Vec<(String, Shell)> {
         for requests in sets(3) {
             states.push((
                 format!("delete {requests:?} {fault:?}"),
-                asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteAll {
+                asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteMany {
                     requests,
                     fault,
                 }),
@@ -390,14 +390,14 @@ fn ends_and_deletions() -> Vec<(String, Shell)> {
     for requests in [sets(1), sets(3)].concat() {
         states.push((
             format!("delete {requests:?}"),
-            asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteAll {
+            asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteMany {
                 requests: requests.clone(),
                 fault: None,
             }),
         ));
         states.push((
             format!("deleting {requests:?}"),
-            asked(RequestTrust::NotCompared, |_| RequestAsk::DeletingAll {
+            asked(RequestTrust::NotCompared, |_| RequestAsk::DeletingMany {
                 requests,
                 op: Op::new(9),
             }),
@@ -1490,7 +1490,7 @@ fn after_a_deletion_of_many_the_page_says_the_counts_of_the_answer_and_never_all
             (counts(0, 3, 1), vec![3]),
             (counts(0, 0, 3), vec![]),
         ] {
-            let mut shell = asked(RequestTrust::NotCompared, |_| RequestAsk::DeletingAll {
+            let mut shell = asked(RequestTrust::NotCompared, |_| RequestAsk::DeletingMany {
                 requests: sets(done.deleted + done.unreadable + done.gone)[0].clone(),
                 op: Op::new(9),
             });
@@ -1601,7 +1601,7 @@ fn a_question_about_many_reads_its_number_and_its_body_and_names_nobody() {
         for (place, count) in [1, 3].into_iter().enumerate() {
             for (requests, of_set) in sets(count).into_iter().zip(words) {
                 let (title, body) = of_set[place];
-                let shell = asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteAll {
+                let shell = asked(RequestTrust::NotCompared, |_| RequestAsk::DeleteMany {
                     requests,
                     fault: None,
                 });
@@ -1687,11 +1687,11 @@ fn cancel_comes_first_with_the_focus_and_a_call_that_runs_turns_the_button_off()
     for shell in [
         asked(trust, |line| RequestAsk::Accepting { line, op }),
         asked(trust, |line| RequestAsk::Deleting { line, op }),
-        asked(trust, |_| RequestAsk::DeletingAll {
+        asked(trust, |_| RequestAsk::DeletingMany {
             requests: sets(2)[0].clone(),
             op,
         }),
-        asked(trust, |_| RequestAsk::DeletingAll {
+        asked(trust, |_| RequestAsk::DeletingMany {
             requests: sets(2)[1].clone(),
             op,
         }),

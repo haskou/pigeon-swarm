@@ -15,6 +15,7 @@ use pigeon_store::grant_fanout::{DoneEntry, FanoutRecord};
 
 use super::{ALICE_SEED, Owner};
 use crate::test_network::network;
+use crate::test_support::seed::pq_key_of;
 use crate::{
     contacts::StoredContact,
     error::SdkError,
@@ -341,4 +342,146 @@ fn mark_sibling_told_keeps_only_the_other_devices_in_the_networks_of_an_own_mail
     assert!(record.is_done(&sibling, &network(IN_AND_LISTED)));
     assert!(!record.is_done(&gone, &network(IN_AND_LISTED)));
     assert!(!record.is_done(&sibling, &network(NEVER_MADE_LISTED)));
+}
+
+/// The bytes of a fan-out record of `peer` with `done` told in `network`.
+fn record_bytes(peer: &AccountId, done: &[[u8; 32]], network: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![1];
+    bytes.extend_from_slice(peer.as_bytes());
+    bytes.extend_from_slice(&u16::try_from(done.len()).unwrap().to_be_bytes());
+    for hash in done {
+        bytes.extend_from_slice(hash);
+        bytes.push(u8::try_from(network.len()).unwrap());
+        bytes.extend_from_slice(network);
+    }
+    bytes
+}
+
+/// Who may be written down as still to be told, when an answer to its message did not go out.
+#[test]
+fn only_an_active_device_of_an_accepted_contact_without_a_mark_is_armed() {
+    enum Case {
+        Accepted,
+        Verified,
+        NotAccepted,
+        NotHeld,
+        Changed { verified: bool },
+        TrustUnreadable,
+        AnotherKey,
+    }
+    let cases = [
+        ("an accepted contact", Case::Accepted, true),
+        ("a verified contact", Case::Verified, true),
+        (
+            "a stranger whose records are held",
+            Case::NotAccepted,
+            false,
+        ),
+        ("a stranger", Case::NotHeld, false),
+        ("marked changed", Case::Changed { verified: false }, false),
+        (
+            "verified, marked changed",
+            Case::Changed { verified: true },
+            false,
+        ),
+        ("a damaged mark", Case::TrustUnreadable, false),
+        ("a device the list does not hold", Case::AnotherKey, false),
+    ];
+    for (name, case, is_armed) in cases {
+        let owner = Owner::new();
+        add_own_mailbox(&owner.profile, GRANTED);
+        let (peer, mut device) = the_device_of(&owner);
+        let is_accepted = !matches!(case, Case::NotAccepted | Case::NotHeld);
+        if is_accepted {
+            owner.profile.add_correspondent_crypto(&peer).unwrap();
+        }
+        let mark = |verified, key| {
+            owner
+                .profile
+                .set_trust_state_for_tests(&peer, verified, key, None);
+        };
+        match case {
+            Case::Accepted | Case::NotAccepted => {}
+            Case::Verified => mark(true, None),
+            Case::Changed { verified } => mark(verified, Some(&pq_key_of(super::OWNER_SEED))),
+            Case::TrustUnreadable => owner.profile.damage_trust_record_for_tests(&peer),
+            // The device of an account that this profile holds nothing of.
+            Case::NotHeld => device = the_device_with(&Owner::new(), super::BOB_SEED).1,
+            // The key at the id is another one, as after a list that revoked the sender and gave
+            // its id to a new device.
+            Case::AnotherKey => device = the_device_of(&Owner::new()).1,
+        }
+
+        let armed = owner.profile.rearm_device(&device, &network(GRANTED));
+
+        assert_eq!(matches!(armed, Ok(true)), is_armed, "{name}: {armed:?}");
+        let stored = owner.profile.stored_fanout(device.account_id().as_bytes());
+        let expected = is_armed.then(|| record_bytes(&peer, &[], GRANTED));
+        assert_eq!(stored.unwrap(), expected, "{name}");
+    }
+}
+
+/// The account of Alice as a contact of `owner`, and its device.
+fn the_device_of(owner: &Owner) -> (AccountId, RemoteDevice) {
+    the_device_with(owner, ALICE_SEED)
+}
+
+/// As [`the_device_of`], for the account of `seed`.
+fn the_device_with(owner: &Owner, seed: &[u8; 64]) -> (AccountId, RemoteDevice) {
+    let peer = owner.contact_listing(seed, &[GRANTED.to_vec(), b"other".to_vec()]);
+    let contact = owner.profile.read_contact(&peer).unwrap().unwrap().contact;
+    let device = contact.active_holders().remove(0);
+    (peer, device)
+}
+
+#[test]
+fn arming_a_told_device_leaves_it_told_in_the_other_networks() {
+    let owner = Owner::new();
+    add_own_mailbox(&owner.profile, GRANTED);
+    add_own_mailbox(&owner.profile, b"other");
+    let (peer, device) = the_device_of(&owner);
+    owner.profile.add_correspondent_crypto(&peer).unwrap();
+
+    assert!(
+        owner
+            .profile
+            .rearm_device(&device, &network(GRANTED))
+            .unwrap()
+    );
+
+    let told = [device.key().device_address_hash()];
+    assert_eq!(
+        owner.profile.stored_fanout(peer.as_bytes()).unwrap(),
+        Some(record_bytes(&peer, &told, b"other"))
+    );
+}
+
+#[test]
+fn arming_one_device_of_a_contact_leaves_its_other_device_told_in_every_network() {
+    let owner = Owner::new();
+    add_own_mailbox(&owner.profile, GRANTED);
+    add_own_mailbox(&owner.profile, b"other");
+    let peer = owner.contact_of_two_devices(ALICE_SEED, &[GRANTED.to_vec(), b"other".to_vec()]);
+    owner.profile.add_correspondent_crypto(&peer).unwrap();
+    let contact = owner.profile.read_contact(&peer).unwrap().unwrap().contact;
+    let [first, second] = contact.active_holders()[..] else {
+        panic!("the list has two active devices");
+    };
+
+    let armed = owner.profile.rearm_device(&first, &network(GRANTED));
+
+    assert!(armed.unwrap());
+    let record = owner.profile.pending_fanouts().unwrap().records.remove(0);
+    let told = |device: &RemoteDevice, name| {
+        record.is_done(&device.key().device_address_hash(), &network(name))
+    };
+    assert_eq!(
+        (told(&first, GRANTED), told(&first, b"other")),
+        (false, true)
+    );
+    assert_eq!(
+        (told(&second, GRANTED), told(&second, b"other")),
+        (true, true)
+    );
+    assert_eq!(record.account(), peer.as_bytes());
 }

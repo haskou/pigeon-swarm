@@ -92,7 +92,7 @@ const fn fixed() -> [(Key<NoArgs>, &'static str, &'static str); 17] {
         (
             key::CLOSED_TEXT,
             "It did not open an inbox for you, so you cannot send or receive messages. Ask its owner, or choose the node that has your account in Settings, Nodes.",
-            "No abrió una bandeja de entrada para ti, así que no puedes enviar ni recibir mensajes. Pregunta a su propietario, o elige en Ajustes, Nodos el nodo que tiene tu cuenta.",
+            "No abrió un buzón para ti, así que no puedes enviar ni recibir mensajes. Pregunta a su propietario, o elige en Ajustes, Nodos el nodo que tiene tu cuenta.",
         ),
     ]
 }

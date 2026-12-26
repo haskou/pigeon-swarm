@@ -19,7 +19,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pigeon_core::{
-    registration::late_wipe::{LateKeys, LateNote, LateStep, due_time_of, late_step},
+    registration::{
+        late_wipe::{LateKeys, LateStep, due_time_of, judged_at, late_step},
+        noted_time::NotedTime,
+    },
     time::seconds_of,
 };
 use pigeon_crypto::clock::Clock;
@@ -130,8 +133,8 @@ impl Profile {
 
     fn settle_late_keys(&self, now: u64) -> Result<(), ProfileError> {
         let stored = self.database.get(LATE_NOTE_RECORD_NAME)?;
-        let note = LateNote::read(stored.as_deref().map(Vec::as_slice));
-        let late = self.count_late(note.judged_at(now), now);
+        let note = NotedTime::read(stored.as_deref().map(Vec::as_slice));
+        let late = self.count_late(judged_at(note, now), now);
         match late_step(late, note, now) {
             LateStep::Leave => {}
             LateStep::Forget => self.database.delete(LATE_NOTE_RECORD_NAME)?,
@@ -156,7 +159,7 @@ impl Profile {
     fn note_late_keys(&self, now: u64) -> Result<(), ProfileError> {
         Ok(self
             .database
-            .put(LATE_NOTE_RECORD_NAME, &LateNote::record_at(now))?)
+            .put(LATE_NOTE_RECORD_NAME, &NotedTime::record_at(now))?)
     }
 
     /// The keys that are late now, and those that were at the time of the note.

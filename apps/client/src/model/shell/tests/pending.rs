@@ -200,7 +200,7 @@ fn a_send_before_the_first_page_shows_its_message_once_and_offers_no_second_send
         shell
             .drawn(conversation(shell))
             .iter()
-            .map(|drawn| (drawn.line.at.value(), !drawn.retrying))
+            .map(|drawn| (drawn.line.at.value(), !drawn.no_retry))
             .collect()
     };
     assert_eq!(places(&shell), [(0, false)]);

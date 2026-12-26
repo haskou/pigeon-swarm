@@ -71,9 +71,11 @@ use crate::{
     test_support::signing,
 };
 
+mod after_open;
 mod local_walks;
 mod long_text;
 mod settle;
+mod still_to_tell;
 mod strangers;
 
 /// The profile of `fixture` holds the contact of the account of `seed`, whose
@@ -526,6 +528,8 @@ fn conflicting_doc(of: &Peer) -> Vec<u8> {
 struct Sent {
     puts: usize,
     intros: usize,
+    /// The node refuses every intro send, as one that does not hold the device does.
+    refuses_intros: bool,
 }
 
 /// The class N connection of Bob's receiver: it takes every `Put` and every
@@ -560,8 +564,13 @@ impl IntroNode for Outbound {
         _blob: Vec<u8>,
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
-        self.sent.lock().unwrap().intros += 1;
-        ready(Ok(()))
+        let mut sent = self.sent.lock().unwrap();
+        sent.intros += 1;
+        ready(if sent.refuses_intros {
+            Err(IntroSendError::TicketRefused)
+        } else {
+            Ok(())
+        })
     }
 
     fn read_own_intro(
@@ -1231,7 +1240,7 @@ impl crate::profile::AckQueuer for CountedAcks {
         _profile: &'call Profile,
         _account: &'call crate::device_account::DeviceAccount,
         _clock: &'call Arc<dyn Clock>,
-        due: crate::profile::AckDue,
+        due: &'call crate::profile::AckDue,
         _network: &'call NetworkId,
     ) -> std::pin::Pin<
         Box<

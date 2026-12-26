@@ -65,6 +65,8 @@ pub(crate) use self::open_mode::{OpenMode, OpenRequest};
 use self::own_mailbox_reads::EmptyReads;
 use self::own_node::ReadingNodes;
 pub use self::password_change::PasswordChanged;
+use self::prekeys::BundleOnItsWay;
+pub(crate) use self::prekeys::PrekeyStep;
 pub(crate) use self::sessions::delivery_ack::{AckDue, AckQueuer};
 pub use self::sessions::device_send::VerifiedListFetch;
 #[cfg(test)]
@@ -73,7 +75,7 @@ pub(crate) use self::sessions::device_send::{
     CopyRoute, Keep, KeptCopy, QueueCopy, Recipients, SentRow, SpentListFetch,
 };
 pub(crate) use self::sessions::first_message::{
-    ContactListLearner, Received, ReceiverDirectory, Replies,
+    ContactListFetch, ContactListLearner, Received, ReceiverDirectory, Replies,
 };
 pub use self::sessions::first_message::{ProfileInbox, ReceiveError};
 pub(crate) use self::sessions::seen_sweep::{SeenSweep, SweepSeat};
@@ -190,6 +192,9 @@ pub struct Profile {
     /// When each own mailbox was last read to empty in this open (`own_mailbox_reads.rs`): in
     /// memory, so a new open has no proof that no acknowledgement waits.
     empty_reads: EmptyReads,
+    /// The kept bundle of a rotation that no node answered for yet
+    /// (`prekeys/rotation/on_its_way.rs`): in memory, one for every receiver of this open.
+    bundle_on_its_way: BundleOnItsWay,
     /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
     /// open runs it once after its first receive round.
     history_retention_schedule: RetentionSchedule,

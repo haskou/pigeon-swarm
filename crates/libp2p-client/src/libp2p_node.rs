@@ -17,8 +17,10 @@
 
 use std::marker::PhantomData;
 
+use libp2p::PeerId;
 use pigeon_crypto::{
     admission_token::AdmissionToken,
+    identity_records::device_list::RemoteDevice,
     mailbox_confirm_proof::MailboxConfirmProof,
     mailbox_key::MailboxKey,
     mailbox_proof::MailboxProofError,
@@ -26,13 +28,13 @@ use pigeon_crypto::{
     mailbox_registration::MailboxRegistration,
     mailbox_write_proof::{MailboxWriteProof, PutSigner},
 };
-use pigeon_net::mailbox_v1::MailboxV1ClientCodec;
+use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, WireRequest};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_id::MailboxId,
     mailbox_v1::{
-        ChallengeRequest, ConfirmMailbox, Get, MailboxBlobDigests, Put, Register,
-        RegistrationRecord, Request, Response, WriteProof, notify::NotifyKind,
+        ChallengeRequest, ConfirmMailbox, Get, IntroBlobNames, IntroQueueKey, MailboxBlobDigests,
+        Put, Register, RegistrationRecord, Request, Response, WriteProof, notify::NotifyKind,
     },
 };
 
@@ -48,6 +50,9 @@ use crate::{
     transport::Connection,
 };
 
+use self::held::{Exchange, Slot};
+
+pub(crate) mod held;
 mod intro;
 mod linking;
 
@@ -73,7 +78,27 @@ pub enum ClassN {}
 /// the connection class `Class`.
 pub struct Libp2pNode<Class> {
     connection: Connection<MailboxV1ClientCodec>,
+    /// The read of the own source of this connection that a dropped call left out.
+    read: Slot<MailboxV1ClientCodec, Subject>,
+    /// The other exchange that a dropped call left out, at most one: with the read and the notify
+    /// stream it takes the three streams of the connection (ADR 0021 section 2.14).
+    beside: Slot<MailboxV1ClientCodec, Subject>,
     class: PhantomData<fn() -> Class>,
+}
+
+/// What an exchange that stays on the connection is for, by its public name.
+#[derive(PartialEq, Eq)]
+enum Subject {
+    /// A read of the mailbox with this id.
+    Mailbox(MailboxId),
+    /// A confirm of these blobs of the mailbox with this id.
+    MailboxConfirm(MailboxId, MailboxBlobDigests),
+    /// A read of the intro queue with this key.
+    Queue(IntroQueueKey),
+    /// A confirm of these blobs of the intro queue with this key.
+    Confirm(IntroQueueKey, IntroBlobNames),
+    /// The delivery of this sealed blob into the intro queue of a device.
+    Delivery(Box<RemoteDevice>, Vec<u8>),
 }
 
 impl<Class> Libp2pNode<Class> {
@@ -99,6 +124,8 @@ impl<Class> Libp2pNode<Class> {
             connection: Connection::open(address, offer, admission)
                 .await?
                 .with_notify_floors(notify),
+            read: Slot::empty(),
+            beside: Slot::empty(),
             class: PhantomData,
         })
     }
@@ -122,14 +149,16 @@ impl<Class> Libp2pNode<Class> {
         &mut self,
         challenge: ChallengeRequest,
     ) -> Result<ChallengeNonce, TransportError> {
-        match self
-            .connection
-            .request(Request::Challenge(challenge).into())
-            .await?
-        {
-            Response::Challenge { nonce } => Ok(nonce),
-            other => Err(unexpected(&other)),
-        }
+        let request = Request::Challenge(challenge);
+        nonce_of(self.connection.request(request.into()).await?)
+    }
+}
+
+/// The nonce of the answer to a challenge request.
+fn nonce_of(response: Response) -> Result<ChallengeNonce, TransportError> {
+    match response {
+        Response::Challenge { nonce } => Ok(nonce),
+        other => Err(unexpected(&other)),
     }
 }
 
@@ -155,6 +184,54 @@ fn registration_record(record: &MailboxRegistration) -> RegistrationRecord {
         version: record.version(),
         write_public_key: record.write_public_key().serialize(),
         signature: *record.signature().as_bytes(),
+    }
+}
+
+/// The read of the own mailbox: a challenge, and a `Get` with the proof of the mailbox key.
+struct MailboxRead<'a> {
+    mailbox_key: &'a MailboxKey,
+    mailbox_id: MailboxId,
+}
+
+impl<'a> MailboxRead<'a> {
+    fn of(mailbox_key: &'a MailboxKey) -> Result<Self, TransportError> {
+        let public_key = mailbox_key.public_key().map_err(internal_proof_error)?;
+        Ok(Self {
+            mailbox_key,
+            mailbox_id: public_key.mailbox_id(),
+        })
+    }
+}
+
+impl Exchange<MailboxV1ClientCodec> for MailboxRead<'_> {
+    type Number = ChallengeNonce;
+    type Answer = Vec<Vec<u8>>;
+    type Error = TransportError;
+
+    fn number_request(&self) -> WireRequest {
+        Request::Challenge(ChallengeRequest::MailboxRead(self.mailbox_id)).into()
+    }
+
+    fn number_of(response: Response) -> Result<ChallengeNonce, TransportError> {
+        nonce_of(response)
+    }
+
+    fn signed(self, node: &PeerId, nonce: ChallengeNonce) -> Result<WireRequest, TransportError> {
+        let proof = MailboxReadProof::sign(self.mailbox_key, &node.to_bytes(), &nonce)
+            .map_err(TransportError::Proof)?;
+        Ok(Request::Get(Get {
+            mailbox_id: self.mailbox_id,
+            auth_proof: *proof.as_bytes(),
+            challenge_nonce: nonce,
+        })
+        .into())
+    }
+
+    fn answer_of(response: Response) -> Result<Vec<Vec<u8>>, TransportError> {
+        match response {
+            Response::Get { blobs } => Ok(blobs),
+            other => Err(unexpected(&other)),
+        }
     }
 }
 
@@ -200,25 +277,14 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
     }
 
     async fn fetch(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
-        let mailbox_id = mailbox_key
-            .public_key()
-            .map_err(internal_proof_error)?
-            .mailbox_id();
-        let nonce = self
-            .challenge(ChallengeRequest::MailboxRead(mailbox_id))
-            .await?;
-        // The peer id is the one the handshake of this connection proved.
-        let proof = MailboxReadProof::sign(mailbox_key, &self.node_peer_id(), &nonce)
-            .map_err(TransportError::Proof)?;
-        let request = Request::Get(Get {
-            mailbox_id,
-            auth_proof: *proof.as_bytes(),
-            challenge_nonce: nonce,
-        });
-        match self.connection.request(request.into()).await? {
-            Response::Get { blobs } => Ok(blobs),
-            other => Err(unexpected(&other)),
-        }
+        self.read.clear();
+        self.fetch_on(mailbox_key).await
+    }
+
+    async fn fetch_on(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
+        let read = MailboxRead::of(mailbox_key)?;
+        let subject = Subject::Mailbox(read.mailbox_id);
+        self.read.go_on(&mut self.connection, subject, read).await
     }
 
     async fn confirm(
@@ -241,7 +307,12 @@ impl OwnMailboxNode for Libp2pNode<ClassU> {
             digests: digests.clone(),
             signature: *proof.as_bytes(),
         });
-        match self.connection.request(request.into()).await? {
+        let subject = Subject::MailboxConfirm(mailbox_id, digests.clone());
+        match self
+            .beside
+            .go_on_signed(&mut self.connection, subject, request.into())
+            .await?
+        {
             Response::ConfirmMailbox => Ok(()),
             other => Err(unexpected(&other)),
         }

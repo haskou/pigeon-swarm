@@ -168,7 +168,7 @@ impl Shell {
             RequestAsk::Delete { line, .. } | RequestAsk::Deleting { line, .. } => {
                 (Asks::DeleteRequest, line)
             }
-            RequestAsk::DeleteAll { .. } | RequestAsk::DeletingAll { .. } => return None,
+            RequestAsk::DeleteMany { .. } | RequestAsk::DeletingMany { .. } => return None,
         };
         Some((asks, line.account, line.name.clone()))
     }

@@ -12,8 +12,8 @@ use crate::model::removed::Question;
 use crate::port::deletion::{DeletionEnd, LeftBehind as Rest};
 use crate::port::doubles::{Call, Script, account_number};
 use crate::port::first_run::{
-    GiveUp, GiveUpCause, GiveUpFault, LeftBehind, LowerTierChoice, RemovedBecause, RestoreEnd,
-    RestoreFault, UnlockFault,
+    GiveUp, GiveUpCause, GiveUpFault, LowerTierChoice, RemovedBecause, RestoreEnd, RestoreFault,
+    RestoreLeft, UnlockFault,
 };
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{catalogue, escaped, key_press, marked_parts};
@@ -33,7 +33,7 @@ const fn why(cause: GiveUpCause, contacts: u64) -> GiveUp {
 const fn kept(fault: RestoreFault) -> Stage {
     Stage::Restore(Restore::Failed {
         fault,
-        left: LeftBehind::Kept,
+        left: RestoreLeft::Kept,
     })
 }
 

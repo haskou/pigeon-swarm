@@ -154,13 +154,7 @@ async fn a_read_that_is_cut_during_the_fetch_leaves_the_text_waiting() {
     assert!(cut.is_err(), "control: the fetch hangs");
     scene.assert_not_stored();
     scene.lists.set_hanging(false);
-    nothing_from(&mut receiver).await;
-    assert_eq!(
-        scene.lists.asked(),
-        0,
-        "the cut fetch counts as a failed one"
-    );
-    scene.clock.advance(NEXT_TRY);
+    // A fetch that was cut is no failed one: nothing is waited for before the next.
     let outcomes = drain(&mut receiver).await;
     assert!(is_named(&outcomes[0], TEXT, &scene.bob));
     scene.assert_stored_once();

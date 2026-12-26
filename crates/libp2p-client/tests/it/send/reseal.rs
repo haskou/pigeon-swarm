@@ -623,7 +623,7 @@ async fn both_write_to_the_mailbox_of_the_other(alice: &mut Device<'_>, bob: &Se
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_text_to_a_person_who_deleted_the_contact_comes_in_a_new_request_and_both_write_again() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = roles_of(&address);
     let alice = Party::published_at(&[&address]).await;
     let mut alice_device = Device::on_the_system_clock(&alice, Recording::new(), &roles).await;
@@ -649,7 +649,7 @@ async fn a_text_to_a_person_who_deleted_the_contact_comes_in_a_new_request_and_b
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_text_to_a_person_who_deleted_the_request_comes_in_a_new_request_and_both_write_again() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = roles_of(&address);
     let alice = Party::published_at(&[&address]).await;
     let mut alice_device = Device::on_the_system_clock(&alice, Recording::new(), &roles).await;
@@ -671,7 +671,9 @@ async fn a_text_to_a_person_who_deleted_the_request_comes_in_a_new_request_and_b
 
 #[tokio::test(flavor = "multi_thread")]
 async fn texts_a_person_lost_come_at_once_when_that_person_adds_the_sender_again_and_writes() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    // About a hundred requests in a second, more than a node serves by default: it would refuse an
+    // acknowledgement, which then waits for its next try.
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = roles_of(&address);
     let alice = Party::published_at(&[&address]).await;
     let ahead = Arc::new(AheadClock::default());
@@ -723,7 +725,11 @@ async fn texts_a_person_lost_come_at_once_when_that_person_adds_the_sender_again
         )
         .await
         .unwrap();
-    assert!(acknowledged.sent() >= lost.len(), "{acknowledged:?}");
+    assert_eq!(
+        acknowledged.sent(),
+        3,
+        "of the first text too: {acknowledged:?}"
+    );
     for _ in 0..acknowledged.sent() {
         alice_device.next_control().await;
     }

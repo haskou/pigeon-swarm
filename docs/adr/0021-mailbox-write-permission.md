@@ -692,9 +692,10 @@ of the activation (§3.8.10), resumed at the next open and, while the app is ope
   anyone, so its first messages open there) carries a grant that is kept only from an accepted correspondent, after a
   receive-side R3: the receiver checks locally, in this order, that the sender is another account, that it is an
   accepted correspondent, that the sender's verified `IdentityDoc` lists the network and that the receiver has a mailbox
-  in it, so a stranger's message causes no fetch; it then holds the grant in memory only, for that receive, and fetches
+  in it, so a stranger's message causes no fetch; it then holds the grant in memory only, for the work after that open (section 2.6.2), and fetches
   the sender account's `DeviceList` once on the directory connection of its inbox (class N, section 2.13.1), at most
-  once per device address per profile open (in memory only; a fetch that fails counts). It stores the grant only when
+  once per device address per profile open (in memory only; a fetch that fails counts, one that a call only stopped waiting
+  for goes on). It stores the grant only when
   that served list confirmed the record by R3 (§3.11.4: the byte became `0x02` in the same transaction as the list
   update, and the joined list names the sender key as the active holder of its id); in every other case the grant is
   dropped, only what the answer taught is stored, and nothing is logged. A kept grant is stored per (sender device
@@ -958,8 +959,13 @@ per carried correspondent), and so does the device itself (`rearm_in`), for its
 accepted correspondents that section 2.15 names and its own account, in the
 transaction that makes a new write key and in the one that records another
 address of the node.
-No message of a peer adds one. There are at most as many records as accepted
-correspondents, and one of the own account. `rearm_in` drops the done entries of
+The third writer is an answer to an intro message that did not go out
+(`rearm_device_in`, section 2.7.1): it makes one device to be told again in one
+network, and the other devices keep their entries; where no record is left, the
+new one holds those others as done. It is the only one that a message of a peer
+reaches: of an accepted correspondent, and once for each of its devices, network
+and version of the own mailbox in an open. There are at most as many records as
+accepted correspondents, and one of the own account. `rearm_in` drops the done entries of
 the one network from a record that exists, so damage never stops a rotation: at
 an arming a value that is no record is replaced by an empty one: the account is
 to be told, so it holds nothing to protect. The accounts are read in the same
@@ -975,7 +981,7 @@ the account and network, as the record of a contact does.
 A value that is not exactly the encoding of a record under its own name is
 `ContactError::FanoutRecordMalformed`: every call but the arming refuses it
 whole and neither overwrites nor deletes it, and `list` counts it as pending, so
-damage fails closed and stays visible until the next change of the grant.
+damage fails closed and stays visible until the next arming.
 
 **Module notes: `crates/store/src/own_mailboxes.rs`.**
 
@@ -1966,6 +1972,42 @@ class. The id and time entries count in the room of a text: `MAX_TEXT_BYTES` is 
   `an_established_message_of_a_sibling_that_carries_an_acknowledgement_is_refused_whole`
   (`crates/sdk/src/profile/sessions/first_message/tests/sessions/own_acknowledgement.rs`).
 
+**The work after an open (receiver)** (`crates/sdk/src/messenger/receiver/after_open.rs`, which holds the state table). A
+message that was opened, and the day, set off work that asks a node: the list of the sender, the own list, the receive-side R3
+of a grant, the answer to a first message, the acknowledgement, and the prekey step (ADR 0014 section 2.6.1). The program waits
+for the inbox in short windows, and on a slow line no answer comes in one. So the work is kept in the receiver and goes on over
+the calls:
+
+- **Only the request goes on.** The work starts again from its first check at each call, so a removed device, a deleted
+  contact and a changed trust are read again each time, and no permit is kept. A call that is dropped leaves the request that
+  is out with the connection (section 2.14, "A read that outlives its call"), and the same request is not sent twice.
+- **Order.** One work at a time asks. A list that a held message waits for comes first, then the own list, then what the opened
+  messages owe, oldest first, then the prekey step. For one message: its grant, its answer, its acknowledgement. A message whose
+  work began is not interrupted by the list of another one.
+- **Limits.** A request has 30 s from its sending, a work 120 s from its first request. The prekey step has
+  four requests at most (the bundle, the batch that was kept, a new one, and one more after a `STALE`), and one or two more after a
+  lost connection; what does not fit in the 120 s is left to the next step. An answer that nobody took for 60 s is thrown
+  away and asked for again. One that no work waits for any more is thrown away. The answer to a publication of the prekey step is
+  kept until the 120 s of the step are over, for it says what became of those bytes; after that the next step sends the same bytes
+  as a resend. When nobody looked for 60 s, because the computer slept for example, the time of
+  the fetch of a list begins again, for its limit is meant for a node and not for a sleep. An opened message is handed out 2 s after its open at the latest, and the work goes on behind it. At
+  most 64 messages wait with their work, one page of a read; with more, a grant and an answer are dropped and the
+  acknowledgement stays owed. One round of the inbox gives the work 323 turns at most, enough for all of that at one time; what is left
+  waits as it is for the next round.
+- **What is lost, and when.** No answer in its time: the list of a sender counts as a failed fetch (ADR 0002 section 2.10), the
+  one try of the own list is spent, a grant is dropped, the acknowledgement stays owed, and the prekey step comes
+  again after 1 hour. An answer that the node refused, or for which a request got no answer, is written down: the device is told
+  by the fan-out (section 2.7.1). One that reaches the 120 s of its work is dropped as a grant is, with nothing written and its
+  turn not spent. A receiver that is closed loses a grant and an answer that wait, and the next first message of that device
+  brings another one; it loses no text, no acknowledgement and no key.
+- **What must not happen twice.** An answer is sealed once and the same bytes are delivered until the node said that it stored
+  them, because each seal moves the session on. The acknowledgement of a copy that was shown before is written as owed before
+  anything is waited for, and the commit that queues it settles it.
+- **The own list** is fetched once in an open for a message of a linked device that the held list does not name. Until that fetch
+  has an end the message is refused for a local cause and stays at the node; only after it is the refusal final.
+- **The secret.** A held grant carries a write key of another device. It waits in memory for its work for 120 s after its turn
+  began at most, is never copied, logged or written before it is kept, and is wiped when it is dropped.
+
 **Seen message ids (receiver)** (`crates/store/src/seen_messages.rs` and `seen_messages/`, the rules in
 `crates/core/src/seen_messages.rs`, the receive path in `crates/sdk/src/profile/sessions/owed_acks.rs`, the expiry sweep state in `seen_sweep.rs`). A text is shown once, by
 its message id (the `0x0E` entry above), whichever copy of it arrives first: the original after its re-seal, a re-seal after an
@@ -2940,7 +2982,7 @@ the setting does not cover: section 4, "Refusing strangers".
 after a rotation and no new grant by its next read) sends through the intro queue with a ticket, padded as above. The
 owner device answers a message that passes decrypt-then-bind from an accepted correspondent's device with a grant-only
 message (section 2.5.1), sent through that device's intro queue at the node the message came through and never `Put`,
-even when the owner holds a grant for that device (section 2.16.1, item 6). A blocked contact gets no answer. The owner device answers at most once per sender device, network and own registration version in one profile open, in memory only, and marks that answer only once a node stored its blob, so a delivery no node took is answered again at the next intro message (bound B1). Every answer is itself an intro message (section 2.16), so the answer of one device is a message from the other's intro queue: within one open B1 ends that exchange. Across opens it ends at the answer token: a grant-only control message whose grant the owner already holds at that registration version or a higher one brought nothing new and gets no answer (`IntroAnswer::minted`, read from the public header of the held grant before the gate stores the new one), so each device answers a given version of the other device's grant at most once. A message with text, and a control message whose grant the owner does not hold yet or holds at a lower version, are answered: that is the heal of a lost or stale grant. Only two devices that each refuse the other's grant (so neither is ever stored) still answer each other once per open each, as before 2.16.
+even when the owner holds a grant for that device (section 2.16.1, item 6). A blocked contact gets no answer. The owner device answers at most once per sender device, network and own registration version in one profile open, in memory only, and marks that answer once a node stored its blob or the device is written down for the fan-out (bound B1). When that node does not take the answer, the device is written down as still to be told, and the fan-out (section 2.15) tells it at the nodes of its contact. This is not at once. The copies for the contact that no node took go first, the acknowledgement of its message among them (15 s to 30 s), and the run that finds one waits 60 s for the next. A network that already waits because somebody else is still to be told keeps its wait, 16 min at most. A copy that no node takes holds the message back until its age limit (7 days by default). Until then the texts of the contact arrive through the intro queue. The device is written down in the same way for an answer that could not be sealed and for one whose node did not answer a request in its time. A device whose account was deleted, is marked changed or no longer lists it is not written down. Only when neither happened is the device answered again at its next intro message. Every answer is itself an intro message (section 2.16), so the answer of one device is a message from the other's intro queue: within one open B1 ends that exchange. Across opens it ends at the answer token: a grant-only control message whose grant the owner already holds at that registration version or a higher one brought nothing new and gets no answer (`IntroAnswer::minted`, read from the public header of the held grant before the gate stores the new one), so each device answers a given version of the other device's grant at most once. A message with text, and a control message whose grant the owner does not hold yet or holds at a lower version, are answered: that is the heal of a lost or stale grant. Only two devices that each refuse the other's grant (so neither is ever stored) still answer each other once per open each, as before 2.16.
 
 **Linking a device (flow F06).** The temporary bundle's publication also opens a **temporary intro queue** at the node of the QR (§3.8.5), keyed by the same rule from the temporary id and device id and bound to the device authentication key that the temporary bundle carries (in place of a `DeviceList` join). The node accepts the temporary bundle, and with it the binding, only under the identity key whose hash is the temporary id, so nobody can open or bind a temporary queue for a temporary id whose key it does not hold. The queue lives as long as the temporary bundle (§3.8.12, LV1) and is deleted with it; its blobs draw on the linking reserve only, with the per-queue caps. After scan, check, confirm and the password or presence gate the existing device takes a ticket with `ReserveIntro` under the same limiter and purpose rules and puts the provisioning (§3.8.7) with `PutIntro`; the node address and the temporary id are public in the code and nothing secret is added. The provisioning carries the existing device's write grant and every grant the account received (section 2.5.1, "Received grants are account-wide"), so the new device writes its answers of linking step 3 to the existing device's mailbox as an own device and writes to every correspondent with a normal `Put` to the node the carried grant names (section 2.16.1), through the intro queue until then. The new device reads the temporary queue with `ReadIntro`, proven by the temporary bundle's device key, and accepts only a provisioning that passes the linking checks (§3.2). The publication limits (per requester prefix, live bundles per prefix and per node) are in §3.8.5 and §3.8.12. The earmark of the reserve is counted from two in-memory totals (the stored bytes of the reserve and the unused part of the earmarks, kept as one running sum), so it adds no walk over the queues and no store read to a `PutIntro` into a temporary queue; a publish that the reserve cannot hold is refused with the same one in-memory lookup as the global cap, before any signature (§3.8.5).
 
@@ -3499,21 +3541,17 @@ bytes are at most `V x W` (`receive_window = max_connection_data`), the memory a
 *The client connection.* The client serves no protocol, listens nowhere and opens requests one at a time, so its stream limit
 is its own request streams, its notify stream and the streams the node opens to it, and it replaces the `yamux` default of 512 streams and the QUIC
 default of 256. `Vc` = `Oc` + `Ic` + `Nc` = 2 + 0 + 1 = **3**, written as a constant (`CLIENT_STREAM_LIMIT` in `pigeon_net::transport`):
-- `Oc` = 2, the request streams. `Connection::request` takes `&mut self`, so a connection carries one request at a time, one
-  swarm holds one connection to one node, and the owner thread of the SDK runs one command at a time. The caller of a request
-  can stop waiting before its stream ends: the request times out (30 s, `OPERATION_TIMEOUT`), the window of a `receive` ends and
-  cuts it, or its command is dropped because the caller left or the handle closes (a close drops the connection as well). On a
-  connection that stays, the stream of such a request remains until `libp2p` ends it, at most 10 s of negotiation
-  (`SubstreamProtocol`, `libp2p-request-response` 0.30 `handler.rs`) plus 30 s of I/O, 40 s from the send.
-  After a timeout it lingers at most 10 s: the next request adds one, and a third would need a second timeout 30 s later, when
-  the first stream is gone. A window is shorter: the app receives in windows of 2 s, so against a node that answers nothing two
-  cut requests and the notify stream hold the three streams. The next request finds no room: `yamux` ends the connection on
-  the side of the client (`poll_new_outbound`, `TooManyStreams`), that request fails at once with `ConnectionClosed`, and the one
-  after it dials again. Measured on a node process that was stopped: two reads cut at 2 s each, the third fails, and the reads are
-  answered again once the process runs. A node that runs but needs more than two windows for each answer meets the same end,
-  every time the client dials again. `Oc` stays 2: every answer that such a node could still give belongs to a
-  request that nobody waits for any more. Test:
-  `two_cut_reads_and_the_notify_stream_take_every_stream_and_the_next_read_fails`
+- `Oc` = 2, the request streams: the read that is held (see "A read that outlives its call" below), and one other request or the
+  rest of a dropped one. One swarm holds one connection to one node and the owner thread of the SDK runs one command at a time,
+  so beside the held read at most one request is waited for. The caller of a request can stop waiting before its stream ends:
+  the request times out (30 s, `OPERATION_TIMEOUT`), or its command is dropped because the caller left or the handle closes (a
+  close drops the connection as well). On a connection that stays, the stream of such a request remains until `libp2p` ends it, at
+  most 10 s of negotiation (`SubstreamProtocol`, `libp2p-request-response` 0.30 `handler.rs`) plus 30 s of I/O, 40 s from the send.
+  So a read that timed out can linger 10 s beside the next one; a request of a command in those 10 s finds no room, `yamux` ends
+  the connection on the side of the client (`poll_new_outbound`, `TooManyStreams`), the request fails at once with
+  `ConnectionClosed`, and the next one dials again. A window of `receive` that ends does not add a stream: the app receives in
+  windows of 2 s, and a node that answers nothing holds one request stream and the notify stream however many windows pass. Test:
+  `a_silent_node_holds_one_request_over_many_windows_and_the_connection_stays`
   (`crates/libp2p-client/tests/it/handle/silent_node.rs`).
 - `Nc` = 1, the notify stream ([ADR 0036](0036-mailbox-new-message-notice.md)): the client opens it on the connection of its reads
   and at most one is open per connection (the connection refuses a second subscribe while one is up, and the node refuses a second
@@ -3533,6 +3571,70 @@ default of 256. `Vc` = `Oc` + `Ic` + `Nc` = 2 + 0 + 1 = **3**, written as a cons
   `max_connection_data` = `Vc` x `W` = 786 432 B. The first stream of the node is blocked by the stream credit, and the streams of
   the client are its requests, at most `Oc`, and its notify stream, `Nc`, so the total is at most `Vc` on both transports. Neither `with_max_negotiating_inbound_streams` nor any other limit is
   set: `Vc` on `yamux` and `Ic` on QUIC bound the streams in negotiation.
+
+*A read that outlives its call.* A read of the own mailbox or of the own intro queue is two requests: one asks for the number of
+the node, and one is signed over it. The program waits for the inbox in short windows, and on a slow line neither read fits in
+one. A window that ends, or a command of the person that takes its turn, therefore drops the wait and not the read: the request
+that is out stays with the connection, and the next poll goes on with it (`OwnMailboxNode::fetch_on`,
+`IntroNode::read_own_intro_on`; `crates/libp2p-client/src/libp2p_node/held.rs`). The limits:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| One request | 30 s from its sending (`OPERATION_TIMEOUT`) | It counts from the sending and not from the call that waits, so a node that answers nothing gets one request at a time and not one in each window. An answer that came in time is used also when it is taken later. `libp2p` ends a request sooner, after 10 s, when the node does not even agree on the protocol of the stream; that is a timeout too, not a lost connection |
+| One read | 60 s from its first request (`READ_LIMIT`) | Two requests of 30 s. A number is signed over inside its 30 s only. A read that is older is not used |
+| Asked anew | once for a read, inside the same 60 s | A held request can meet a connection that was lost while nobody waited. The 60 s do not start again, else a node that answers the number late and then closes the connection would hold the mailbox for 120 s. A call that has signed its proof has no second one, so it returns the error. A read that times out at its 60 s counts as no answer, since the first read that got none, and not as a failure (`reads.rs`), because its second try may have had less than 30 s; a failure from before stays. A node that is gone fails the next read that a program waits for. A node that gives the number and then loses the connection before each page can end every read this way: it is not told as failed, and only the time since the first of those reads tells it. It hides no more than a node that answers with an empty page |
+| Reads out | one for each source | The same source is never asked twice at a time |
+| The turn of the queue | at most 60 s after the mailbox was asked, and after at most 8 messages in a row of the mailbox (`MESSAGES_IN_A_ROW`), 64 while the last read of the queue failed (`AFTER_A_FAILED_READ`) | A mailbox that always has more would hide the first messages of new contacts. It costs one read of the queue for each 8 messages of a burst. The queue of split roles is at the node of another operator: one that answers nothing takes 30 to 60 s for each turn, so it gets one in a page of messages until it answers |
+| The mailbox while the queue is read | read again at a notice of its stream, 500 ms after the last round at the earliest; with that stream not up, 10 s after its last outcome or after the start of the read of the queue, whichever is later (`WITHOUT_A_STREAM`) | The wait for the queue ends there and the held read of it goes on, with the time it was first asked at. So a queue that answers nothing holds back a message of the mailbox only in the case of the next row. The first round of every open runs before the stream is up |
+| The queue while the mailbox has news | waited for alone, and read first, after a read for news that took over 15 s (`SLOW_NEWS`), and when a read of it got no end in its 60 s; it is alone for the read that is out, 45 s more at most, and for one new read of 60 s, so 105 s at most in a program that waits without a pause. It is 130 s when a read of the mailbox takes over 45 s, because the one that is out is asked anew after the turn, and 60 s more, once, when the program drops a call of over 30 s before its time is over: the late read of the queue is asked anew then too. In a program that pauses for more than 60 s, a new read that gets no end either counts as a failed turn, and the mailbox is read in the third call at the latest; with shorter pauses it is 105 s and three calls | The number of the queue is signed only inside its 30 s and only while the queue is waited for. A slow mailbox that always has news would keep the first messages of new contacts away without an end, and the end of the round too: the wipe, the prekey step and the sweep. 15 s are half of the life of a number |
+| Memory | one page for each source: 1 052 672 B, 2 105 344 B for a receiver, 134 742 016 B (128.5 MiB) for 64 receivers (computed) | A page that came while nobody waited is kept until the next poll of its source |
+
+*Which source is waited for.* One source is waited for at a time, and the read of the other one stays out. Everything that
+changes the order, with what ends it (`crates/sdk/src/messenger/receiver/round.rs`):
+
+| State | Waited for | What ends the wait | Set by | Cleared by | Bound |
+| --- | --- | --- | --- | --- | --- |
+| At rest | the mailbox, then the queue | the end of the read; for the queue also news of the mailbox | the end of every other state | | 60 s for each read |
+| The mailbox has news | the mailbox, then the queue | as at rest | a notice, or 10 s without a stream, in the wait for the queue | the end of the round, or a turn of the queue | 60 s; the queue is asked for after three reads of the mailbox at the latest, 180 s, and six calls more in a program that pauses (one that ends a round in which the queue came first, one of the next round, one for news) |
+| Messages in a row | the queue, then the mailbox | as at rest | 8 messages of the mailbox, 64 after a failed read of the queue | the end of a read of the queue; a failed turn of it | 60 s, then a turn |
+| The turn of the queue | the queue alone | the end of its read, and no news | a read of the mailbox for news that took over 15 s, in a round in which the queue has not ended; a read of the queue that got no end in its 60 s; a failed turn of the mailbox | the end of a read of the queue; a failed turn; nothing else: a read of the other source that gets to its 60 s meanwhile is forgotten | 105 s, 60 s more after a dropped call as above, or two calls of a program that pauses |
+| The turn of the mailbox | the mailbox, then the queue | the end of its read | a read of the mailbox that got no end in its 60 s; a failed turn of the queue | the end of a read of the mailbox; a failed turn; nothing else: a read of the other source that gets to its 60 s meanwhile is forgotten | 60 s, or two calls |
+
+A read gets no end when the calls that wait for it stop before one, and a program that pauses for more than 60 s leaves such
+a read at each call. A turn is one new read, asked for first in a call. One that was asked for later in a call, after another
+read, is asked anew at the start of the next call when it is over 30 s old then, for its number cannot be signed any more, or
+over 60 s when that call waited for it for 30 s. When the read of a turn gets no end, the turn has failed: the round notes
+the source as failed and gives the turn to the other one, so it reaches its end, and the prekey step and the wipe do not wait
+for a source that gives no answer at all. With one source silent the other one is read in the third call at the latest, in
+both directions. A program that pauses for more than 60 s gets an answer only from a source whose read fits in one of its
+calls. When each of the two reads fits in a call and both together do not, both sources are read in turn, but no round ends,
+because no outcome is used after 60 s. The same can happen, also without a pause, when the node of one source gives a number
+just in time and never a page, so that each of its reads lasts almost 60 s. The prekey step and the prune do not wait for
+that without an end: when the calls of one hour ended no round, the next call does them before its reads. The hour counts
+from the first call after the last end, so a program that was away for a day after the end of a round reads first, as always. One that was away in the middle of a round makes the step first; a rotation that waits for the wipe of that round then comes with the next step, a day later.
+
+The held read is dropped with its receiver, at a close, by a read for another mailbox, and by a read that a command makes for
+itself (`fetch`, `read_own_intro`): such a read is always asked for after the command began, because a held answer is no proof
+that no acknowledgement waits and no source for a new grant. It holds the public names of the thing, the number of the node or
+its answer, and no key: the call that signs brings the key. A confirm goes on over windows in the same way, for the same list of
+blobs only; it has a place of its own, so it never drops a held read. The confirm of the mailbox is one request, held under the
+mailbox and the digests and not under the time that it was signed at. A node that refuses that time ends it, and the corrected
+confirm is a new request.
+
+*The place beside the held read.* The confirm of the queue and the delivery of an answer to a first message
+(`IntroNode::send_intro_on`) share that one place, so the connection of the intro queue has three streams at most: the held read,
+one of the two, and the notify stream. The one that is out keeps the place: while an answer is on its way no confirm is
+sent and its names stay due for a later round, also when the program asks for the confirm (`confirm_delivered`, which returns and
+waits for nothing); while a confirm is out the answer waits. The directory connection of a receiver has a place for one held
+request (`DirectoryNode::request_on`), which another request replaces, and no notify stream. A held fetch of a record whose
+connection was lost is asked anew once. The node closes a connection that opens no stream for some time, and a directory
+connection may have been idle since the unlock, so this also holds in the call that sent the request. Any other request returns
+its error: the node may have stored a publication whose answer was lost, and only the publisher can send the same bytes again as
+a resend ([ADR 0014](0014-identity-record-transport.md) section 2.6.1).
+
+A full page of 1 MiB needs 1 052 672 B in 30 s, 0.28 Mbit/s on a line with no delay. The first byte comes after two round trips
+and the stream window of 256 KiB makes a page wait for credit up to four times more, so a round trip of 1.5 s raises that to
+0.31 to 0.40 Mbit/s (computed). What happens below it is a residual of the threat model, section 2.9.
 
 Memory a node the client dialed can make it hold (the threat model, section 2.9, "Residual, transport receive windows of the client
 connection"): per TCP connection `Vc` x `H` + 1 MiB of frame body = 2 403 936 + 1 048 576 = **3 452 512 B** (3.29 MiB), against
@@ -3811,12 +3913,13 @@ warning the caller reads from `Profile::contact_trust`. The seal of each device 
 **`crates/sdk/src/messenger/send/fanout.rs` (the fan-out run).**
 
 The run is `Messenger::fan_out_grants`, over the fan-out records (`pigeon_store::grant_fanout`), which this module only
-reads and marks. Two causes leave them: a device linked to an account holds the write grants of the correspondents'
+reads and marks. Three causes leave them: a device linked to an account holds the write grants of the correspondents'
 devices that the provisioning carried, and has made mailboxes of its own that no correspondent can write to yet; and
 every change of the grant, by a new write key (a round, or a `DENIED` that forced one) or by another address of the
-node, leaves the contacts and the other devices of the account with an old one.
+node, leaves the contacts and the other devices of the account with an old one; and an answer to an intro message that did not
+go out (section 2.7.1) leaves the one device that asked for the grant.
 
-Who is told is decided once, in the transaction that changes the grant: every accepted correspondent of whom this device
+Who is told of a change is decided once, in the transaction that changes the grant: every accepted correspondent of whom this device
 has a session row or a held write grant, of any device, or whose stored `DeviceList` names a revoked key or has a floor
 above 0. The list is asked because learning a revocation deletes the session rows and the grants of that device, while a
 device that it linked may hold the grant of this one. Every active device of such an account is told, also one whose own
@@ -3825,6 +3928,8 @@ list shows a removed device. A carried account that is no contact yet is told on
 does not decide again. Two exceptions may hold the old grant and are not told, because nothing here shows it: a contact
 that was deleted and added again with no message since, and a contact in a profile file put back from a copy older than
 the first message to it. The next message of this device starts a new session with them and carries the grant.
+A device that is written down for its answer while a run is at its account ends that run at its next mark, because the
+record is no longer the one it read; the next run, after the wait, reads it again and repeats at most one message.
 A contact at another node that never wrote back on the session keeps a grant only when its own node serves the
 `DeviceList` of this account, and nodes do not copy records to each other yet (closed in milestone M2.5b). Until then it
 drops the grant, while this device counts it as told, because a node took the message. A contact at another node for
@@ -4083,12 +4188,13 @@ payload, so a `Put` goes where the grantor said and no card, target or caller ch
    to recover from `DENIED`.
 6. **The fan-out and the intro answer use the intro queue.** The fan-out of a device (2.15) seals each
    grant-only message at the intro size and leaves it in the intro queue of the contact's device, at the nodes of item 4;
-   section 2.15 decides which accounts are told, never which of their active devices. It delivers through
+   section 2.15 decides which accounts are told of a change, never which of their active devices; an answer that did not
+   go out leaves one device to be told (section 2.7.1). It delivers through
    `Messenger::deliver_grant_by_intro`, which takes intro nodes only and has no `Put` arm; the intro route seals each
    message once at the intro size, and passes over a device that cannot be sealed for. A rotation sends nothing itself.
    The answer to an accepted correspondent's intro message
    (row W10, bound B1) is an intro blob on the receiver's class N connection, never a `Put`, even with a grant held for
-   the sender; a grant-only control message whose grant the receiver already holds at that version gets no answer, so
+   the sender; one that does not go out is left to the fan-out. A grant-only control message whose grant the receiver already holds at that version gets no answer, so
    two accepted correspondents do not answer each other's answers across opens (2.7.1).
 
 ## 3. What each actor learns, before and after
@@ -4661,7 +4767,7 @@ These rows are the decision log of the node and mailbox limits, with the values 
 | Residuals become code fixes; intro sub-cap (decided on 2026-10-30) | A residual risk stays documented only when its bound holds and a test pins it. The two intro-queue residuals of this ADR become code: a per-(source prefix, intro queue) sub-cap, **default 1/4 of the queue cap**, a validated node setting, so that without a restart one prefix cannot fill a queue; after d-1 restarts within 30 days it can (section 4 residual); and after a restart, held intro bytes whose source is not known count as one unknown-source share and the new per-prefix allowances scale down by it, with no prefix written to disk (section 2.7.1, Q11). **Values fixed in the code (decided on 2026-10-31):** the intro queue byte cap is `max(budget / 64, 1 MiB)`, so that the sub-cap of 1/4 admits one largest blob (256 KiB) at the smallest budget; the unknown-share scaling is `cap - min(U, cap - 256 KiB)`, an allowance never below 256 KiB, so a prefix holds at most its cap plus 256 KiB per restart. **Levels (decided on 2026-12-18):** the same rule at every level of a native IPv6 source, `cap_L - min(U, cap_L - floor_L)` with `floor_L = min(m x 256 KiB, cap_L)` and `m` = 1 at the base prefix and the `/48` and 4 at the `/32` (section 2.7.1, "Levels of the source"); a source holds at most `cap_L + R x floor_L` at a level after `R` restarts |
 | Mailbox byte share, QUIC off in M1 (decided on 2026-11-03) | Each mailbox holds at most `max_total_bytes / max(held, max_mailboxes)`, with a start refused below 1 MiB per mailbox, so one writer cannot fill a node; at the floor 1 GiB holds at most 1024 mailboxes, revisited in M2. `pigeon-node` listens on QUIC only if its owner asks; the default stays off until the M5 distributed DoS run passes its row bound (row "QUIC stays off by default until the M5 distributed DoS run", 2026-11-08). |
 | First send after a profile open (decided on 2026-11-03) | A restored profile puts back session rows and an older device list, so a stored provenance byte cannot prove a device is still active. This changes rule R4 of §3.11.4: the first send per device after each profile open runs the R3 fetch whatever the provenance byte says, and no answer keeps the message queued. Cost: one list fetch per device per run, and an offline first send waits. It is built (milestone M1.3) and corrects the harm sentence of ADR 0002 2.10 R7 and the threat model |
-| Receive side of the first send after a profile open (decided on 2026-11-14) | A restored profile puts back the session row and the older list of a contact device that was revoked since, so a thief who holds that device could have its messages shown as the contact's. A received message names its sender only when a `DeviceList` a node served in this open of the profile confirmed the device as the active holder of its id (§3.11.4, R4); every other message is shown with no sender name. The check is per open, not per detected restore, because M1 cannot detect a restore (ADR 0002 §2.3). Cost: messages of a contact this open has not sent to or accepted are shown without a name until the first send or accept. What stays is a node that withholds the revoking list (§4.9.9, row 1, closed in milestone M2); milestone M3 adds a fetch of every contact list after a detected restore |
+| Receive side of the first send after a profile open (decided on 2026-11-14) | A restored profile puts back the session row and the older list of a contact device that was revoked since, so a thief who holds that device could have its messages shown as the contact's. A received message names its sender only when a `DeviceList` a node served in this open of the profile confirmed the device as the active holder of its id (§3.11.4, R4); the list of an accepted contact is fetched on receive, the message waits for it at the node, and only then it is handed out with no sender ([ADR 0002 §2.10](0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks), "Receive side"). The check is per open, not per detected restore, because M1 cannot detect a restore (ADR 0002 §2.3). Cost: one fetch of the list for a contact whose message comes before this open fetched it, and the wait of that section when no node answers. What stays is a node that withholds the revoking list (§4.9.9, row 1, closed in milestone M2); milestone M3 adds a fetch of every contact list after a detected restore |
 | Parked request buckets: their own total, and a dropped bucket is no reset (residual accepted 2026-11-04) | The total of request buckets kept for closed connections is its own setting, `--max-parked-request-buckets`: default **65536**, not below `--max-incoming-connections`, at most **262144** (the ceiling of `--max-challenges`). It was the incoming total (512), and 33 source prefixes were enough to push a bucket out and reopen with a fresh burst of 20. The store is indexed (no scan on a close), buckets that are full again do not count, and dropping a bucket is no reset: a prefix with no kept bucket opens with an empty bucket, earning at the request rate, while the store is at its total or until a dropped bucket would have been full, so the bound `k x (burst + rate x t)` holds at any total. The linking publish buckets stay bounded by `--max-incoming-connections` (§3.8.5, limits: at the bound a new source prefix is refused, no bucket is evicted). Accepted residual: an attacker who holds the store at its total makes new source prefixes start without a burst, verbatim in the threat model, section 2.9 ("Residual, kept request buckets") and pinned by `a_connection_started_empty_earns_at_the_configured_rate`. A native IPv6 source's bucket is also counted at its `/48` (at most the prefix share, 16) and its `/32` (at most `min(4 x share, floor(total / 2))` = 64, never below the share), each level holding at most the total, with the wait of a drop at one of them kept for that `/48` or `/32` alone (section 2.0, decided on 2026-12-18); an IPv4 source has the one level. Defaults are the values decided on 2026-11-04 |
 | Mailbox request jobs and the `Register` rate: values (chosen on 2026-11-04 and 2026-11-08) | The handlers of the mailbox protocol leave the swarm loop, as the directory jobs do, in three classes with their own bounds: `Register` default **16**, range 1 to 256 (`--max-mailbox-register-jobs`); writes (`Put`, `PutIntro`, `ReadIntro`, the linking publishes) default **32**, range 1 to 512 (`--max-mailbox-write-jobs`); the two confirms are writes and hold at most half the write slots, at least 1 (section 2.3.1); reads (`Get`, `ReserveIntro`, `FetchLinkingBundle`, the challenges) default **32**, range 1 to 512 (`--max-mailbox-read-jobs`); zero refuses to start. A slot is taken on the loop before the task; a full class drops the request unanswered, with no error log (one counted line a minute). A slot holds at most the largest request plus answer of its class, computed from the protocol limits: under 1 KiB for `Register`, about 1 MiB for a write or a read (the answer of `ReadIntro` or `Get`), so about **64 MiB** in flight at the defaults and about **1 GiB** at the ceilings (the byte budgets of requests and answers are the next row). Blocking threads: `2 x directory jobs + 1` plus the three mailbox bounds, **593** at the defaults (`2 x 256 + 16 + 32 + 32 + 1`). `Register` is checked before its job slot against a token bucket per source prefix: burst **64** (`MAX_NETWORKS`: one linking device registers one mailbox in each network at once), range 1 to 1024 (`--register-burst-per-prefix`), **60 an hour**, range 1 to 3600 (`--registers-per-hour-per-prefix`); zero refuses to start. Every admitted `Register` is charged, a forged one included; no `--peer` and no `None` source is exempt (`None` is one shared key); the key is the source prefix, never the `PeerId`; a native IPv6 source also has the bucket at its `/48` (burst 64, 60 an hour) and its `/32` (256 and 240 an hour), every level checked before any is charged, each table at most the size of the base table (section 2.3.1, decided on 2026-12-18). The signature is verified before the store mutex, and a refusal opens no write transaction (section 2.3.1). One source prefix fills 1 024 mailbox slots in about 16 h; 16 source prefixes take them all with the burst alone. Stated residual (accepted 2026-11-11; its open-admission sub-bullet accepted 2026-11-12): the "Register prefix table" bullet of the threat model, section 2.9. Not measured on a node: the figures of section 2.14 are rows, not gates |
 | Mailbox byte budgets: values (chosen on 2026-11-04 and 2026-11-11) | Two budgets of bytes in flight bound the memory the requests of `/pigeon/mailbox/1` and their answers hold, whatever the number of connections. The **read budget** is reserved after the first byte of a request and before any other byte is read, for the cap that first byte names (`MAX_REQUEST_BYTES` for a `Put` or a `PutIntro`, the small exact cap of a linking request or a confirm), and held until the request is dropped: default **128 MiB**, range 1 to 1024 (`--mailbox-read-budget-mib`; 512 x `MAX_REQUEST_BYTES` is 128.08 MiB, so 511 full-size requests fit, more than the 472 mailbox streams of the 118 connections x 4 of the defaults). The **response budget** is reserved on the loop after the class slot and before the job is spawned, for the largest answer of the kind of request (`MAX_RESPONSE_BYTES` for a `Get` or a `ReadIntro`, the cap of the linking bundle for a fetch, `MAX_SMALL_RESPONSE_BYTES` for the rest), and held until the write of the answer ends: default **128 MiB**, range 2 to 1024 (`--mailbox-response-budget-mib`; the least holds one `MAX_RESPONSE_BYTES`, a little over 1 MiB). One source prefix holds at most **an eighth** of the response budget, never less than one `MAX_RESPONSE_BYTES` and never more than the budget (16 MiB at the default); a native IPv6 source holds the same share at its /48 and at most `min(4 x share, floor(budget / 2))`, never below the share, at its /32 (16 MiB and 64 MiB at the default), every level checked before any is charged, an IPv4 source or one that embeds an IPv4 address only its base prefix; a caller with no source prefix has one bucket shared by all of them. Zero or a value out of range refuses to start and names the flag. A request that does not fit a budget is answered `INTERNAL` (no wire change): the SDK returns it to its caller as `TransportError::Rejected(INTERNAL)` and never sends the request again on its own (the caller decides when to retry), where `INVALID` would be a permanent refusal that a peer filling the budget could force. It costs one byte, one atomic operation and the answer, is counted in the one summary line a minute (`over_budget`) and writes no line of its own. No `--peer` is exempt: section 2.0 exempts a `--peer` from the request rate, not from the stream cap or a budget, and a request over either is refused visibly and never acknowledged (the retry of a replica `Put` is the sender's, M2.5). Release is the drop of the reserve, so every end of a request or an answer (answered, refused, dropped over the rate or a full class, reset, timed out, connection closed) returns it. The memory bound with its terms and its measurement is section 2.14. Stated residual, in numbers in the threat model, section 2.9, "Stream count" (accepted 2026-11-14): the read budget has no per-prefix share, one source prefix reaches 16 787 968 B of it (16 connections x 4 streams x 262 312 B) and all 118 established connections of the defaults reach 123 811 264 B, below the budget, so at the defaults the established slots cannot exhaust it (computed). With the connection limit raised to 128, eight reach 134 303 744 B, and eight source prefixes (128 connections, all the established slots, 32 peer ids, 512 streams; the same 8 IPv4 addresses as the signed handshake-pool figure; two prefixes and 32 connections at the former 16 streams, narrowed on 2026-11-22) that send one byte on each `Put` stream hold a full reserve each for the node request timeout (30 s by default, at most 120 s) and, while they keep it up, every other request is answered `INTERNAL` (availability only; admitted requests keep their reserve until their job ends, at most 80 x `MAX_REQUEST_BYTES`, and the peer cannot renew it; closed for the two-prefix case in milestone M5, the distributed denial of service run); a refused `Put` above the 256 KiB window of a stream is learned by the client when its own request timeout ends it. The directory protocol and the transport windows have their own values, in the row "Directory byte budgets and the stream limit" below |

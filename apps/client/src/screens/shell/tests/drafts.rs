@@ -8,7 +8,7 @@ use super::{Run, open_with_two, sheet};
 use crate::model::shell::{FieldWord, Main, PortAnswer, SendTicket, Shell, ShellEvent};
 use crate::port::chat::SendFault;
 use crate::port::doubles::chat::key;
-use crate::screens::shell::conversation::EMPTY_MARK;
+use crate::screens::shell::composer::EMPTY_MARK;
 use crate::screens::shell::handlers::{FieldForm, row_form};
 use crate::test_probes::{rule_body, visible};
 

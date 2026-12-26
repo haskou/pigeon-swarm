@@ -6,12 +6,15 @@ use std::rc::Rc;
 
 use tokio::sync::oneshot;
 
+use super::partly::timed_out;
+use super::silent::{INTO, MOMENT, gaps_of_reads};
 use super::*;
 use crate::backend::chat::account::recording::account;
 use crate::backend::chat::open::spawn_renewals;
 use crate::backend::chat::retry::resend_waiting;
 use crate::backend::chat::session::key_of;
 use crate::backend::chat::thread::spawn;
+use crate::backend::chat::timing::SILENT_AFTER;
 
 /// A little less than the window of one read.
 const NEARLY_A_WINDOW: Duration = Duration::from_millis(1999);
@@ -144,19 +147,98 @@ fn a_mailbox_that_cannot_be_read_after_a_command_is_told_and_read_again_after_th
         let told = |state| Some(ChatEvent::Link(state));
         assert_eq!(rig.events.try_recv().ok(), told(LinkState::Unreachable));
         // The pause begins where the window of a quiet read would have ended.
-        until("the next quiet read", || rig.count(&read()) == 2).await;
-        let failed = rig.double.times_of(&Call::Poll)[0];
-        let next = rig.double.times_of(&read())[1];
-        assert_eq!(next - failed, RECEIVE_WINDOW + BACKOFF_START);
-        // It can be read again: the read after the next command says so.
         rig.double.fail_the_mailbox(false);
-        rig.command().await;
-        until("the second read after a command", || {
-            rig.count(&Call::Poll) == 2
-        })
-        .await;
+        until("the third read", || rig.reads() == 3).await;
+        assert_eq!(gaps_of_reads(&rig)[1], RECEIVE_WINDOW + BACKOFF_START);
+        // It can be read again, and that read says so.
         tokio::time::sleep(Duration::from_millis(1)).await;
         assert_eq!(rig.events.try_recv().ok(), told(LinkState::Connected));
+    });
+}
+
+/// What the read after a command comes to, by what the mailbox gave: what it
+/// tells of the link and the pause after its window.
+struct AfterACommand {
+    case: &'static str,
+    /// Brings the mailbox to its state.
+    mailbox: fn(&Recording),
+    /// How long that lasts already at the first read.
+    before: Duration,
+    told: Option<LinkState>,
+    pause: Duration,
+}
+
+#[test]
+fn a_read_after_a_command_tells_of_the_node_only_when_the_mailbox_answered_or_failed() {
+    run(async {
+        let row = |case, mailbox, before, told, pause| AfterACommand {
+            case,
+            mailbox,
+            before,
+            told,
+            pause,
+        };
+        let none = Duration::ZERO;
+        let rows = [
+            // The answer of the mailbox makes the failure of the queue count.
+            row("answered", |_| {}, none, Some(LinkState::Partly), none),
+            row(
+                "failed",
+                |double| double.fail_the_mailbox(true),
+                none,
+                Some(LinkState::Unreachable),
+                BACKOFF_START,
+            ),
+            row(
+                "not read",
+                Recording::leave_the_mailbox_unread,
+                none,
+                None,
+                none,
+            ),
+            row(
+                "a short silence",
+                Recording::silence_the_mailbox,
+                none,
+                None,
+                none,
+            ),
+            row(
+                "a long silence",
+                Recording::silence_the_mailbox,
+                SILENT_AFTER * 2,
+                None,
+                none,
+            ),
+            row(
+                "a read that ran out of its time",
+                |double| {
+                    double.silence_the_mailbox();
+                    double.poll_gives(vec![Err(timed_out())]);
+                },
+                none,
+                None,
+                none,
+            ),
+        ];
+        for row in rows {
+            let case = row.case;
+            let double = Recording::default();
+            double.stay_quiet();
+            (row.mailbox)(&double);
+            double.fail_the_first_messages(true);
+            tokio::time::sleep(row.before).await;
+            let mut rig = Rig::new(double);
+            assert!(rig.spawn(NO_TICK));
+            tokio::time::sleep(INTO).await;
+            rig.command().await;
+            until("the read after the command", || rig.count(&Call::Poll) == 1).await;
+            tokio::time::sleep(MOMENT).await;
+            assert_eq!(rig.link_told(), row.told, "{case}");
+            until("the next read", || rig.reads() == 3).await;
+            let waited = gaps_of_reads(&rig)[1];
+            assert_eq!(waited, RECEIVE_WINDOW + row.pause, "{case}");
+        }
     });
 }
 
@@ -278,7 +360,13 @@ fn the_rotations_and_the_renewals_of_the_runtime_end_no_read() {
         double.rotations_take(Duration::from_millis(1));
         let rig = Rig::new(double);
         assert!(rig.spawn(PERIOD));
-        spawn_renewals(&rig.shared, &rig.double, &rig.network, &rig.roles, PERIOD);
+        spawn_renewals(
+            &rig.shared,
+            &rig.double,
+            &rig.place.network,
+            &rig.place.roles,
+            PERIOD,
+        );
         until("the third read", || rig.count(&read()) == 3).await;
         assert!(rig.count(&rotation()) > 10);
         assert!(rig.count(&Call::RenewUsername) > 10);

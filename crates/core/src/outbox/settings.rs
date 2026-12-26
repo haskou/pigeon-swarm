@@ -159,11 +159,10 @@ pub struct OutboxValues {
     /// sealed again (and, after that, before it fails). Default 72 hours,
     /// allowed 1 hour to 7 days.
     pub reseal_wait: Duration,
-    /// How long a received message of a contact waits at the node while no node
-    /// answers the fetch of the list of its sender. Default 10 min, allowed 1
-    /// to 30 min: the tries are up to 30 s apart, so less may allow no second
-    /// try, and more keeps the mail behind a full page of held messages back
-    /// too long (ADR 0002 section 2.10, R7).
+    /// How long a received message of a contact waits at the node while no node answers the fetch of
+    /// the list of its sender. Default 10 min, allowed 2 to 30 min: a try takes up to 30 s and the
+    /// next one starts up to 30 s after it failed, so less may allow no second try, and more keeps
+    /// the mail behind a full page of held messages back too long (ADR 0002 section 2.10, R7).
     pub list_hold: Duration,
 }
 
@@ -403,7 +402,7 @@ fn check_ranges(values: &OutboxValues) -> Result<(), OutboxSettingsError> {
     }
     .check(&values.reseal_wait, OutboxValue::ResealWait)?;
     Bounds {
-        min: Duration::from_mins(1),
+        min: Duration::from_mins(2),
         max: Duration::from_mins(30),
     }
     .check(&values.list_hold, OutboxValue::ListHold)

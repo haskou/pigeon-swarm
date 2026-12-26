@@ -776,20 +776,26 @@ fn what_a_removal_left_comes_from_the_folder_and_never_from_the_error() {
     // files. One that did not end may have left the entry, whatever stopped it.
     for (removed, expected) in [
         (None, Ok(())),
-        (Some(refused()), Err(Leftover::KeyStoreEntry)),
-        (Some(could_not_read()), Err(Leftover::KeyStoreEntry)),
+        (
+            Some(refused()),
+            Err(Leftover::KeyStore(LeftBehind::KeyStoreEntry)),
+        ),
+        (
+            Some(could_not_read()),
+            Err(Leftover::KeyStore(LeftBehind::KeyStoreEntry)),
+        ),
         (Some(Ok(ProfileRemoved::Complete)), Ok(())),
         (
             Some(Ok(ProfileRemoved::T1ItemKept)),
-            Err(Leftover::KeyStoreEntry),
+            Err(Leftover::KeyStore(LeftBehind::KeyStoreEntry)),
         ),
         (
             Some(Ok(ProfileRemoved::LocatorKept)),
-            Err(Leftover::KeyStoreNote),
+            Err(Leftover::KeyStore(LeftBehind::KeyStoreNote)),
         ),
         (
             Some(Ok(ProfileRemoved::UnusableT1LocatorKept)),
-            Err(Leftover::DamagedKeyStoreNote),
+            Err(Leftover::KeyStore(LeftBehind::DamagedNote)),
         ),
     ] {
         assert_eq!(

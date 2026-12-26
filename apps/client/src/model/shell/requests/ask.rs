@@ -64,14 +64,14 @@ pub enum RequestAsk {
     },
     /// "Delete these requests?", asked by "Delete all" and by "Delete what
     /// cannot be read".
-    DeleteAll {
+    DeleteMany {
         /// The requests of the moment of the press: the title counts them.
         requests: RequestSet,
         /// Why the last deletion failed.
         fault: Option<RequestDeleteFault>,
     },
     /// The deletion of the requests runs, for the operation `op`.
-    DeletingAll {
+    DeletingMany {
         /// The requests the person confirmed.
         requests: RequestSet,
         /// The operation that asked.
@@ -86,8 +86,8 @@ impl RequestAsk {
             Self::Accept { line, .. } | Self::Delete { line, .. } => Some(line),
             Self::Accepting { .. }
             | Self::Deleting { .. }
-            | Self::DeleteAll { .. }
-            | Self::DeletingAll { .. } => None,
+            | Self::DeleteMany { .. }
+            | Self::DeletingMany { .. } => None,
         }
     }
 
@@ -98,7 +98,7 @@ impl RequestAsk {
             | Self::Accepting { line, .. }
             | Self::Delete { line, .. }
             | Self::Deleting { line, .. } => Some(line),
-            Self::DeleteAll { .. } | Self::DeletingAll { .. } => None,
+            Self::DeleteMany { .. } | Self::DeletingMany { .. } => None,
         }
     }
 }
@@ -161,7 +161,7 @@ fn ask_delete_set(shell: &Shell, requests: RequestSet) -> Step {
         return Err(Refusal::Unexpected);
     }
     let fault = None;
-    Ok(asking(shell, RequestAsk::DeleteAll { requests, fault }))
+    Ok(asking(shell, RequestAsk::DeleteMany { requests, fault }))
 }
 
 /// "Cancel", the cross, the backdrop or Escape: nothing is accepted and
@@ -169,7 +169,7 @@ fn ask_delete_set(shell: &Shell, requests: RequestSet) -> Step {
 pub(in crate::model::shell) fn cancel(shell: &Shell) -> Step {
     match shell.request_ask {
         Some(
-            RequestAsk::Accept { .. } | RequestAsk::Delete { .. } | RequestAsk::DeleteAll { .. },
+            RequestAsk::Accept { .. } | RequestAsk::Delete { .. } | RequestAsk::DeleteMany { .. },
         ) => {
             let next = Shell {
                 request_ask: None,
@@ -180,7 +180,7 @@ pub(in crate::model::shell) fn cancel(shell: &Shell) -> Step {
         Some(
             RequestAsk::Accepting { .. }
             | RequestAsk::Deleting { .. }
-            | RequestAsk::DeletingAll { .. },
+            | RequestAsk::DeletingMany { .. },
         ) => Err(Refusal::Busy),
         None => Err(Refusal::Unexpected),
     }
@@ -209,22 +209,22 @@ pub(in crate::model::shell) fn confirm(shell: &Shell) -> Step {
                 ShellEffect::DeleteRequest { op, request },
             )
         }
-        RequestAsk::DeleteAll { requests, fault } if may_delete(fault) => {
+        RequestAsk::DeleteMany { requests, fault } if may_delete(fault) => {
             let asked = requests.clone();
             (
-                RequestAsk::DeletingAll { requests, op },
+                RequestAsk::DeletingMany { requests, op },
                 ShellEffect::DeleteRequests {
                     op,
                     requests: asked,
                 },
             )
         }
-        RequestAsk::Delete { .. } | RequestAsk::DeleteAll { .. } => {
+        RequestAsk::Delete { .. } | RequestAsk::DeleteMany { .. } => {
             return Err(Refusal::Unexpected);
         }
         RequestAsk::Accepting { .. }
         | RequestAsk::Deleting { .. }
-        | RequestAsk::DeletingAll { .. } => return Err(Refusal::Busy),
+        | RequestAsk::DeletingMany { .. } => return Err(Refusal::Busy),
     };
     next.request_ask = Some(ask);
     Ok((next, effect))
@@ -263,8 +263,8 @@ pub(in crate::model::shell) fn accepted(
             | RequestAsk::Accepting { .. }
             | RequestAsk::Delete { .. }
             | RequestAsk::Deleting { .. }
-            | RequestAsk::DeleteAll { .. }
-            | RequestAsk::DeletingAll { .. },
+            | RequestAsk::DeleteMany { .. }
+            | RequestAsk::DeletingMany { .. },
         )
         | None => {
             return answer.map_or(Err(Refusal::Unexpected), |_| ended_late(shell, with, true));
@@ -313,8 +313,8 @@ pub(in crate::model::shell) fn deleted(
             | RequestAsk::Accepting { .. }
             | RequestAsk::Delete { .. }
             | RequestAsk::Deleting { .. }
-            | RequestAsk::DeleteAll { .. }
-            | RequestAsk::DeletingAll { .. },
+            | RequestAsk::DeleteMany { .. }
+            | RequestAsk::DeletingMany { .. },
         )
         | None => {
             return answer.map_or(Err(Refusal::Unexpected), |()| {
@@ -351,7 +351,7 @@ pub(in crate::model::shell) fn many_deleted(
     answer: Result<RequestsDeleted, RequestDeleteFault>,
 ) -> Step {
     let requests = match &shell.request_ask {
-        Some(RequestAsk::DeletingAll {
+        Some(RequestAsk::DeletingMany {
             requests,
             op: asked,
         }) if *asked == op => requests.clone(),
@@ -360,8 +360,8 @@ pub(in crate::model::shell) fn many_deleted(
             | RequestAsk::Accepting { .. }
             | RequestAsk::Delete { .. }
             | RequestAsk::Deleting { .. }
-            | RequestAsk::DeleteAll { .. }
-            | RequestAsk::DeletingAll { .. },
+            | RequestAsk::DeleteMany { .. }
+            | RequestAsk::DeletingMany { .. },
         )
         | None => {
             if answer.is_err() || !matches!(shell.link, Link::Open(_)) {
@@ -381,7 +381,7 @@ pub(in crate::model::shell) fn many_deleted(
         }
         Err(fault) => {
             let fault = Some(fault);
-            let (next, effect) = asking(shell, RequestAsk::DeleteAll { requests, fault });
+            let (next, effect) = asking(shell, RequestAsk::DeleteMany { requests, fault });
             (next.settled(), effect)
         }
     })

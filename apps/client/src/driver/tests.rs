@@ -25,9 +25,9 @@ use crate::port::doubles::{
 };
 use crate::port::first_run::{
     AfterPublish, CreateFault, DisplayName, FindFault, FirstRunBackend, GiveUpCause, GiveUpFault,
-    GroupCheck, LeftBehind, Leftover, Lookup, LowerTierChoice, NodeEntry, NodeId, NodeRefusal,
-    OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SendAgainFault, SessionFault, Tier,
+    GroupCheck, Leftover, Lookup, LowerTierChoice, NodeEntry, NodeId, NodeRefusal, OpenAppFault,
+    ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreEnd,
+    RestoreFailure, RestoreFault, RestoreLeft, SeedFault, SendAgainFault, SessionFault, Tier,
     Unfinished, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, Unsendable, UsernameText,
 };
 use crate::port::public_copy::PublicCopy;
@@ -350,7 +350,7 @@ fn restore_asks_the_port_once_and_tells_the_model_how_it_ended() {
         Ok(RestoreEnd::Removed(RemovedBecause::KeyRevoked)),
         Err(RestoreFailure {
             fault: RestoreFault::ListNotTaken,
-            left: LeftBehind::Kept,
+            left: RestoreLeft::Kept,
         }),
     ] {
         let backend = Rc::new(ScriptedBackend::new(Script {
@@ -367,7 +367,7 @@ fn restore_asks_the_port_once_and_tells_the_model_how_it_ended() {
 fn the_look_at_a_restore_that_is_given_up_ends_as_the_restore_does() {
     let answer = Err(RestoreFailure {
         fault: RestoreFault::DeviceNotListed,
-        left: LeftBehind::Kept,
+        left: RestoreLeft::Kept,
     });
     let backend = Rc::new(ScriptedBackend::new(Script {
         can_give_up: answer.clone(),

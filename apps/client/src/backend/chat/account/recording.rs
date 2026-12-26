@@ -96,6 +96,8 @@ enum Node {
     /// It answers them.
     #[default]
     Answers,
+    /// It was asked for nothing yet.
+    WasNotRead,
     /// It leaves them without an answer since this instant.
     IsSilentSince(Instant),
     /// It fails them.
@@ -112,6 +114,7 @@ impl Node {
     fn read(self) -> SourceRead {
         match self {
             Self::Answers => SourceRead::Answered,
+            Self::WasNotRead => SourceRead::NotRead,
             Self::IsSilentSince(began) => SourceRead::NoAnswer {
                 waited: began.elapsed(),
             },
@@ -125,7 +128,8 @@ impl Node {
 struct State {
     /// Every call, with the time it began.
     calls: RefCell<Vec<(Call, Instant)>>,
-    /// The answers of the next reads; a read after the last one never ends.
+    /// The answers of the next reads; a quiet read after the last one never ends,
+    /// and a poll finds nothing.
     reads: RefCell<VecDeque<Result<InboxOutcome, HandleError>>>,
     /// How long a rotation round takes.
     rotation_work: Cell<Duration>,
@@ -155,7 +159,8 @@ struct State {
     to_send: RefCell<Vec<AccountId>>,
     /// How many reads of a later page find that the list changed.
     list_changes: Cell<usize>,
-    /// The answers of the next polls; a poll after the last one finds nothing.
+    /// The answers of the next polls; the ones after the last are those of all
+    /// reads.
     polls: RefCell<VecDeque<Result<Option<InboxOutcome>, HandleError>>>,
     /// What the reads of the mailbox come to.
     mailbox: Cell<Node>,
@@ -169,6 +174,9 @@ struct State {
     no_list: RefCell<Option<TransportError>>,
     /// The library is too busy to say what the reads came to.
     busy_with_questions: Cell<bool>,
+    /// When the read that is out has its end, and whether it fails then; none
+    /// while a poll has its answer at once.
+    read_ends: Cell<Option<(Instant, bool)>>,
     /// The time a poll takes when there is always another message; none when
     /// the polls follow their script.
     flooded: Cell<Option<Duration>>,
@@ -421,6 +429,11 @@ impl Recording {
         self.0.first_messages.set(Node::that(fails));
     }
 
+    /// No read of the mailbox has ended yet.
+    pub(in crate::backend::chat) fn leave_the_mailbox_unread(&self) {
+        self.0.mailbox.set(Node::WasNotRead);
+    }
+
     /// The node leaves the reads of the mailbox without an answer from now on.
     pub(in crate::backend::chat) fn silence_the_mailbox(&self) {
         self.0.mailbox.set(Node::IsSilentSince(Instant::now()));
@@ -458,17 +471,41 @@ impl Recording {
     }
 
     /// A read of the script ended with `error`, or with none. The error of a
-    /// connection is the one of the mailbox, unless a source was told to fail.
+    /// connection is the one of the mailbox, unless a source was told to fail. As in
+    /// the library, a silence takes no failure back, and a read that a silent node
+    /// lets run out of its time is none.
     fn script_ended(&self, error: Option<&HandleError>) {
-        let connection = matches!(error, Some(HandleError::Sdk(SdkError::Transport(_))));
-        self.0
-            .mailbox_failed
-            .set(connection && !self.a_source_fails());
+        let is_silent = matches!(self.0.mailbox.get(), Node::IsSilentSince(_));
+        let failed = match error {
+            Some(HandleError::Sdk(SdkError::Transport(TransportError::TimedOut))) => !is_silent,
+            Some(HandleError::Sdk(SdkError::Transport(_))) => true,
+            _ => false,
+        };
+        let failed = failed || (is_silent && self.0.mailbox_failed.get());
+        self.0.mailbox_failed.set(failed && !self.a_source_fails());
+    }
+
+    /// The answer of the next poll of the script.
+    fn next_poll(&self) -> Result<Option<InboxOutcome>, HandleError> {
+        if let Some(answer) = self.0.polls.borrow_mut().pop_front() {
+            return answer;
+        }
+        match self.0.reads.borrow_mut().pop_front() {
+            None | Some(Err(HandleError::Sdk(SdkError::NothingReceived))) => Ok(None),
+            Some(answer) => answer.map(Some),
+        }
     }
 
     /// From now on the library is too busy to say what the reads came to.
     pub(in crate::backend::chat) fn answer_no_question(&self) {
         self.0.busy_with_questions.set(true);
+    }
+
+    /// The next poll sends a read that ends at `end`: the mailbox failed then when
+    /// `fails`, and answered if not. A poll that is dropped leaves the read out,
+    /// and the one after it waits for the same end.
+    pub(in crate::backend::chat) fn the_next_read_ends_at(&self, end: Instant, fails: bool) {
+        self.0.read_ends.set(Some((end, fails)));
     }
 
     /// From now on every poll finds a new message, after `each`.
@@ -785,7 +822,12 @@ impl Outbox for Recording {
             tokio::time::sleep(each).await;
             return Ok(Some(InboxOutcome::Control));
         }
-        let answer = self.0.polls.borrow_mut().pop_front().unwrap_or(Ok(None));
+        if let Some((end, fails)) = self.0.read_ends.get() {
+            tokio::time::sleep_until(end).await;
+            self.0.read_ends.set(None);
+            self.fail_the_mailbox(fails);
+        }
+        let answer = self.next_poll();
         self.script_ended(answer.as_ref().err());
         answer
     }

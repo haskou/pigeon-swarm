@@ -103,12 +103,40 @@ pub(crate) struct FetchedBundle {
 /// The directory of one node, reached through `N`.
 pub struct DirectoryClient<N: DirectoryNode> {
     node: N,
+    asking: Asking,
+}
+
+/// What a call does with the request that a dropped call left out.
+#[derive(Clone, Copy)]
+enum Asking {
+    /// Nothing is left out: every call asks anew.
+    Anew,
+    /// A call with an equal request goes on with it.
+    GoesOn,
 }
 
 impl<N: DirectoryNode> DirectoryClient<N> {
     /// Wraps an open connection.
     pub const fn new(node: N) -> Self {
-        Self { node }
+        Self {
+            node,
+            asking: Asking::Anew,
+        }
+    }
+
+    /// Wraps the connection of a receiver, whose calls are dropped at the end of each window of the
+    /// program: an equal request goes on with the one that was left out
+    /// ([`DirectoryNode::request_on`]).
+    pub(crate) const fn of_receiver(node: N) -> Self {
+        Self {
+            node,
+            asking: Asking::GoesOn,
+        }
+    }
+
+    /// Forgets the request that a dropped call left out.
+    pub(crate) fn forget_left_out(&mut self) {
+        self.node.forget_request();
     }
 
     /// The connection, for a test that inspects what it received.
@@ -146,7 +174,11 @@ impl<N: DirectoryNode> DirectoryClient<N> {
         let via = ViaClient {
             client: PhantomData,
         };
-        match self.node.request(request, &via).await? {
+        let answered = match self.asking {
+            Asking::Anew => self.node.request(request, &via).await?,
+            Asking::GoesOn => self.node.request_on(request, &via).await?,
+        };
+        match answered {
             DirectoryResponse::Error { code, current } => {
                 Err(TransportError::DirectoryRefused { code, current })
             }

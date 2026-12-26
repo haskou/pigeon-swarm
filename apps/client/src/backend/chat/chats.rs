@@ -23,7 +23,7 @@ use pigeon_sdk::handle::{
 };
 use pigeon_sdk::{AccountId, Handle, LocalContactName, lowercase_hex};
 
-use super::calls::{name_of, names_of, reserved, stored};
+use super::calls::{name_of, names_of, of_the_open_account, reserved};
 use super::delivery::newest_state;
 use super::list::{Pages, known_username, read_trust, walk, walk_from_start};
 use super::mapping::list_fault;
@@ -41,8 +41,10 @@ pub(super) async fn chats(
     after: Option<ContactsCursor>,
     at_least: usize,
 ) -> Result<ChatPage, ListFault> {
-    let handle = stored(shared).ok_or(ListFault::Unclassified)?;
-    read_chats(shared, &handle, after, at_least).await
+    of_the_open_account(shared, ListFault::Closed, async |handle| {
+        read_chats(shared, &handle, after, at_least).await
+    })
+    .await
 }
 
 /// The page after `after`, or the list from its first page up to at least
@@ -184,12 +186,12 @@ async fn contact_of(
     let hex = lowercase_hex(account.as_bytes());
     let trust = read_trust(handle, account).await?;
     let local = handle.contact_local_name(account).await.ok().flatten();
-    let reserved = reserved(shared).ok_or(ListFault::Unclassified)?;
+    let reserved = reserved(shared).ok_or(ListFault::Closed)?;
     let username = async || known_username(shared, handle, account).await;
     let known = name_of(handle, &reserved, account, username).await;
     {
         let mut state = shared.borrow_mut();
-        let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
+        let session = state.session.as_mut().ok_or(ListFault::Closed)?;
         session.accounts.hold(key, *account);
         session.trusts.insert(key, trust);
     }

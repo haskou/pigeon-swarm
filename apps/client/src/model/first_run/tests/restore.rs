@@ -10,8 +10,8 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::{CHARACTER_SEVEN, account_number, node_address, saved_node};
 use crate::port::first_run::{
-    AccountNumber, FindFault, GroupPlaces, LeftBehind, Lookup, LowerTierChoice, ProfileStart,
-    RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault, SeedProblem, SessionFault, Tier,
+    AccountNumber, FindFault, GroupPlaces, Lookup, LowerTierChoice, ProfileStart, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, RestoreLeft, SeedProblem, SessionFault, Tier,
 };
 use crate::secret::PasswordVerdict;
 
@@ -379,7 +379,7 @@ pub(super) fn faults() -> Vec<RestoreFault> {
 }
 
 /// The state after a restore that failed with `fault` and left `left`.
-const fn failed(fault: RestoreFault, left: LeftBehind) -> Restore {
+const fn failed(fault: RestoreFault, left: RestoreLeft) -> Restore {
     Restore::Failed { fault, left }
 }
 
@@ -399,7 +399,7 @@ pub(super) fn every_restore() -> Vec<Restore> {
         },
     ]);
     all.extend(super::give_up::every_state().map(Restore::GiveUp));
-    for left in [LeftBehind::Nothing, LeftBehind::Kept] {
+    for left in [RestoreLeft::Nothing, RestoreLeft::Kept] {
         all.extend(faults().into_iter().map(|fault| failed(fault, left)));
     }
     all
@@ -411,7 +411,7 @@ const fn ended(end: Result<RestoreEnd, RestoreFailure>) -> Event {
 }
 
 /// The end of a restore that failed with `fault` and left `left`.
-const fn ended_with(fault: RestoreFault, left: LeftBehind) -> Event {
+const fn ended_with(fault: RestoreFault, left: RestoreLeft) -> Event {
     ended(Err(RestoreFailure { fault, left }))
 }
 
@@ -462,10 +462,10 @@ fn a_failure_with_nothing_left_asks_for_the_seed_again() {
         if fault == RestoreFault::ProfileExists {
             continue;
         }
-        let state = failed(fault.clone(), LeftBehind::Nothing);
+        let state = failed(fault.clone(), RestoreLeft::Nothing);
         let mut flow = at(Restore::Restoring);
         assert_eq!(
-            moved(&mut flow, ended_with(fault, LeftBehind::Nothing)),
+            moved(&mut flow, ended_with(fault, RestoreLeft::Nothing)),
             Effect::None
         );
         assert_eq!(flow.stage(), &Stage::Restore(state.clone()));
@@ -493,7 +493,7 @@ fn a_folder_that_got_an_account_leads_back_to_the_start() {
     let mut flow = at(Restore::Restoring);
     moved(
         &mut flow,
-        ended_with(RestoreFault::ProfileExists, LeftBehind::Nothing),
+        ended_with(RestoreFault::ProfileExists, RestoreLeft::Nothing),
     );
     for press in [
         RestoreEvent::TypeAgainPressed,
@@ -525,7 +525,7 @@ fn a_failure_that_kept_the_profile_offers_only_to_finish_it() {
             NODE
         };
         let mut flow = at(Restore::Restoring);
-        moved(&mut flow, ended_with(fault, LeftBehind::Kept));
+        moved(&mut flow, ended_with(fault, RestoreLeft::Kept));
         // The way to a new folder beside it has a test of its own.
         for press in [
             RestoreEvent::TypeAgainPressed,
@@ -550,14 +550,14 @@ fn a_failure_that_kept_the_profile_offers_only_to_finish_it() {
 #[test]
 fn a_restore_that_left_a_profile_has_a_level_and_one_that_left_nothing_has_none() {
     for (held, left, level) in [
-        (None, LeftBehind::Kept, Some(Tier::Unrecognised)),
-        (None, LeftBehind::Nothing, None),
+        (None, RestoreLeft::Kept, Some(Tier::Unrecognised)),
+        (None, RestoreLeft::Nothing, None),
         (
             Some(Tier::SystemLogin),
-            LeftBehind::Kept,
+            RestoreLeft::Kept,
             Some(Tier::SystemLogin),
         ),
-        (Some(Tier::SystemLogin), LeftBehind::Nothing, None),
+        (Some(Tier::SystemLogin), RestoreLeft::Nothing, None),
     ] {
         let session = match held {
             Some(tier) => restoring().tier_set(tier),
@@ -662,7 +662,7 @@ fn each_removed_restore_says_why_and_starts_again() {
 
 #[test]
 fn the_leftover_of_a_profile_leads_to_the_welcome_as_at_the_unlock() {
-    for left in [LeftBehind::Nothing, LeftBehind::Kept] {
+    for left in [RestoreLeft::Nothing, RestoreLeft::Kept] {
         let mut flow = at(Restore::Restoring);
         assert_eq!(
             moved(&mut flow, ended_with(RestoreFault::NoProfile, left)),

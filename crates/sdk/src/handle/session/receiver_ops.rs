@@ -9,7 +9,7 @@ use pigeon_crypto::clock;
 use super::Session;
 use crate::{
     InboxOutcome, InboxReads, MessagingTarget, NetworkId, Receiver,
-    error::{SdkError, TransportError},
+    error::SdkError,
     handle::{
         command::Reply,
         delivery::{Handed, Returned, Ticket},
@@ -242,30 +242,6 @@ where
             .drive(mode, &mut reply, inbox.confirm_delivered())
             .await;
         reply.conclude(driven);
-    }
-
-    pub(super) fn last_mailbox_error(
-        &mut self,
-        receiver: Slot<ReceiverId>,
-        reply: Reply<Option<TransportError>>,
-    ) {
-        reply.send(
-            self.receivers
-                .get(receiver.into_inner())
-                .map(|inbox| inbox.last_mailbox_error().cloned()),
-        );
-    }
-
-    pub(super) fn last_intro_error(
-        &mut self,
-        receiver: Slot<ReceiverId>,
-        reply: Reply<Option<TransportError>>,
-    ) {
-        reply.send(
-            self.receivers
-                .get(receiver.into_inner())
-                .map(|inbox| inbox.last_intro_error().cloned()),
-        );
     }
 
     pub(super) fn inbox_reads(&mut self, receiver: Slot<ReceiverId>, reply: Reply<InboxReads>) {

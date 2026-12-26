@@ -72,12 +72,7 @@ impl Reserved {
 /// the name of the app.
 fn like_the_app(text: &str, number: &CheckCode) -> bool {
     let key = |name| NameKey::of(name, std::slice::from_ref(number));
-    let app = key(APP);
-    let chosen = key(text);
-    chosen
-        .for_warning()
-        .iter()
-        .any(|text| app.for_warning().contains(text))
+    key(text).looks_alike_for_warning(&key(APP))
 }
 
 #[cfg(test)]

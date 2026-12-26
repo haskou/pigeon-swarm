@@ -12,6 +12,7 @@
 //! [`resign`] (the numbers of a re-sign and the signed counter), [`retired`]
 //! (the retired one-time keys), [`late_wipe`] (the latest wipe of a retired
 //! key), [`clock_ahead`] (a time of a prekey that is later than the clock),
+//! [`noted_time`] (the record of a time that these two noted),
 //! [`custody`] (the custody ledger), [`rotation_record`] (the record of the
 //! last static rotation) and [`window`] (the one test of a window of
 //! seconds).
@@ -38,6 +39,7 @@ use crate::{
 pub mod clock_ahead;
 pub mod custody;
 pub mod late_wipe;
+pub mod noted_time;
 pub mod resign;
 pub mod retired;
 pub mod room;

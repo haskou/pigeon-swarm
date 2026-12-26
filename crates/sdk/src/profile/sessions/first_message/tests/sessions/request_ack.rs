@@ -384,7 +384,7 @@ async fn bob_with_an_unreadable_correspondent() -> (Party, Party, Party) {
 
 #[tokio::test]
 async fn an_unreadable_correspondent_record_does_not_stop_the_settle_of_the_other_accounts() {
-    let (mut alice, bob, carol) = bob_with_an_unreadable_correspondent().await;
+    let (mut alice, bob, carol) = Box::pin(bob_with_an_unreadable_correspondent()).await;
 
     let for_every_account = settle(&bob, &mut alice, None).await;
 
@@ -397,7 +397,7 @@ async fn an_unreadable_correspondent_record_does_not_stop_the_settle_of_the_othe
 
 #[tokio::test]
 async fn the_settle_of_one_named_account_reads_that_account_alone() {
-    let (mut alice, bob, mut carol) = bob_with_an_unreadable_correspondent().await;
+    let (mut alice, bob, mut carol) = Box::pin(bob_with_an_unreadable_correspondent()).await;
 
     assert_eq!(
         settle_peer(&bob, &mut carol).await,

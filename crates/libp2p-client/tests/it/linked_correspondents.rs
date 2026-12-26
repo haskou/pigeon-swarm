@@ -47,10 +47,11 @@ use pigeon_sdk::{
 };
 
 use crate::linking_support::{self, ExistingDevice};
+use crate::relay::{Relay, Slowness};
 use crate::support::networks::{lower_network, network};
 use crate::support::{
     self, control_of, displayed_seed::confirm_new_identity, message, node_process::NodeProcess,
-    recording_connector::Recording, text_of,
+    recording_connector::Recording, text_of, type_node,
 };
 
 const NETWORK: &[u8] = b"public";
@@ -58,6 +59,11 @@ const PASSWORD: &str = "linked correspondents test password";
 const NEW_DEVICE_PASSWORD: &str = "linked correspondents new device password";
 /// How long a device waits for a message in its mailbox or intro queue.
 const MESSAGE_WAIT: Duration = Duration::from_secs(30);
+/// The window of one receive and its interval, as the desktop app asks for them.
+const WINDOW: Duration = Duration::from_secs(2);
+const INTERVAL: Duration = Duration::from_secs(1);
+/// The most windows of a program that reads in windows.
+const WINDOWS: usize = 25;
 
 /// One account's first device: its profile and the handle the SDK takes.
 struct Party {
@@ -150,12 +156,11 @@ async fn link_new_device(
 }
 
 fn messenger_of(party: &Party) -> Messenger<'_, Libp2pConnector> {
-    Messenger::new(
-        crate::support::connector(),
-        &party.profile,
-        Arc::new(SystemClock),
-    )
-    .unwrap()
+    messenger(&party.profile)
+}
+
+fn messenger(profile: &Profile) -> Messenger<'_, Libp2pConnector> {
+    Messenger::new(crate::support::connector(), profile, Arc::new(SystemClock)).unwrap()
 }
 
 fn card_of(party: &Party, address: &String) -> ContactCard {
@@ -705,4 +710,76 @@ async fn a_correspondent_keeps_the_grant_of_the_linked_device_and_its_put_reache
         text_of(&linked, &mut new_device_inbox).await,
         b"to the linked device"
     );
+}
+
+/// The scene above for a program that reads in windows of 2 seconds, on a line where each answer
+/// takes `slowness`: C keeps the grant, and its answer reaches N. Nothing is asked of the outbox of
+/// C, whose retries read with no window.
+async fn the_grant_and_the_answer_of_a_program_that_reads_in_windows(slowness: Slowness) {
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
+    let relay = Relay::in_front_of(&address);
+    type_node(relay.address());
+    let existing = Party::published_at(&address).await;
+    let friend = Party::published_at(&address).await;
+    befriend(&existing, &friend, &address).await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = link_new_device(&existing, &address, folder.path(), 1).await;
+    let environment = support::test_cost_environment();
+    let linked =
+        Profile::open_existing_in(&path, NEW_DEVICE_PASSWORD.as_bytes(), &environment).unwrap();
+    let new_device = messenger(&linked);
+    let receiving = messenger_of(&friend);
+    let mut friend_inbox = receiving
+        .publish_inbox(&network(), &roles_of(relay.address()))
+        .await
+        .unwrap();
+    // The node closes a connection that opens no stream, so C reads once while the line is fast.
+    let nothing = friend_inbox.receive(WINDOW, INTERVAL).await;
+    assert!(nothing.is_err(), "nothing waits yet");
+    let mut new_device_inbox = new_device
+        .publish_inbox(&network(), &roles_of(&address))
+        .await
+        .unwrap();
+    // The inbox of C is at another address now, and C told so to each device of the account.
+    control_of(&mut new_device_inbox).await;
+    new_device_inbox.confirm_delivered().await.unwrap();
+    relay.slow_down(slowness);
+
+    let mut controls = 0;
+    let mut answer = None;
+    for window in 1..=WINDOWS {
+        let came = friend_inbox.receive(WINDOW, INTERVAL).await;
+        println!("window {window}: {}", came.is_ok());
+        if let Ok(came) = came {
+            assert!(matches!(came, InboxOutcome::Control));
+            controls += 1;
+            friend_inbox.confirm_delivered().await.unwrap();
+        }
+        // The answer comes after the keep of the grant.
+        answer = new_device_inbox.poll().await.unwrap();
+        if answer.is_some() {
+            break;
+        }
+    }
+
+    let key = linked.device_public_key().unwrap();
+    let kept = holds_grant_of(&friend, &existing.account_id, &key);
+    println!("{controls} controls; the grant is kept: {kept}");
+    assert_eq!(controls, 1);
+    assert!(kept, "C kept the grant");
+    assert!(matches!(answer, Some(InboxOutcome::Control)), "an answer");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_reads_in_windows_keeps_the_grant_of_a_linked_device_on_a_fast_line() {
+    the_grant_and_the_answer_of_a_program_that_reads_in_windows(Slowness::default()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_reads_in_windows_keeps_the_grant_of_a_linked_device_on_a_slow_line() {
+    the_grant_and_the_answer_of_a_program_that_reads_in_windows(Slowness {
+        delay: Duration::from_millis(1_500),
+        bytes_per_second: None,
+    })
+    .await;
 }

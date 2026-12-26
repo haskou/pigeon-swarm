@@ -31,11 +31,13 @@ use super::{
 use crate::scripted::device_list_fetches;
 use crate::{
     directory::DirectoryClient,
+    grant_node::{address_of_node, node_for_tests},
     profile::devices::grants::{
         gate::{Held, HeldGrant},
-        receive::GrantKeeper,
+        receive::{GrantKeeper, GrantTurn},
     },
     scripted::{ScriptedNode, serving},
+    test_profile_net::address,
     test_type_probes::{assert_zeroize_on_drop, implements},
 };
 
@@ -92,7 +94,12 @@ async fn confirms<N: crate::port::DirectoryNode>(
     held: HeldGrant,
 ) {
     directory
-        .confirm(&bob.profile, &bob.account, &clock(), held)
+        .confirm(
+            &bob.profile,
+            &bob.account,
+            &clock(),
+            &mut GrantTurn::new(held),
+        )
         .await;
 }
 
@@ -241,6 +248,77 @@ async fn each_cheap_check_refuses_with_no_fetch() {
     assert!(!holds_for(&bob, &sender, &both_networks, b"private"));
     with_mailbox(&bob, b"private");
     assert!(holds_for(&bob, &sender, &both_networks, b"private"));
+}
+
+/// The grant of the registration `version` of a mailbox in `name` that `bob` holds back from
+/// `sender`.
+fn held_of_version(bob: &Party, sender: &RemoteDevice, name: &[u8], version: u64) -> HeldGrant {
+    holds_back(bob, sender, received_grant_of_version(name, version))
+}
+
+/// `grant`, which `bob` holds back from `sender`.
+fn holds_back(bob: &Party, sender: &RemoteDevice, grant: ReceivedWriteGrant) -> HeldGrant {
+    let source = GrantSource {
+        held_holder: None,
+        sender,
+        sender_networks: &[public(), network(b"private")],
+    };
+    bob.profile.hold_bound_record_grant(&source, grant).unwrap()
+}
+
+#[tokio::test]
+async fn of_two_grants_of_one_device_that_wait_the_newer_is_kept() {
+    for (first_version, second_version) in [(1, 2), (2, 1)] {
+        let Linked {
+            mut n, bob, first, ..
+        } = the_new_device_wrote_first().await;
+        drop(opens_holding(&bob, &first));
+        let sender = n.remote();
+        let mut turn = GrantTurn::new(held_of_version(&bob, &sender, b"public", first_version));
+
+        let left = turn.absorbs(held_of_version(&bob, &sender, b"public", second_version));
+
+        assert!(left.is_none(), "one of the two is left");
+        confirms(&bob, &mut n.served, turn.held.unwrap()).await;
+        assert_eq!(held_grant(&bob, &sender, b"public"), Some(2));
+    }
+}
+
+/// A mailbox that moves is registered at a higher version, so another node at the same version is
+/// no news.
+#[tokio::test]
+async fn of_two_grants_of_one_version_that_wait_the_first_is_kept() {
+    let Linked {
+        mut n, bob, first, ..
+    } = the_new_device_wrote_first().await;
+    drop(opens_holding(&bob, &first));
+    let sender = n.remote();
+    let [waits, comes] = [1, 2].map(|node| {
+        let grant = received_grant_naming(node_for_tests(node).as_bytes());
+        holds_back(&bob, &sender, grant)
+    });
+    let mut turn = GrantTurn::new(waits);
+
+    assert!(turn.absorbs(comes).is_none(), "one of the two is left");
+
+    confirms(&bob, &mut n.served, turn.held.unwrap()).await;
+    let kept = bob.profile.held_grant(&sender, &public()).unwrap().unwrap();
+    assert_eq!(address_of_node(kept.node()), Some(address(1)));
+}
+
+#[tokio::test]
+async fn a_grant_that_waits_takes_no_grant_of_another_device_or_network() {
+    let Linked { one, n, bob, .. } = the_new_device_wrote_first().await;
+    with_mailbox(&bob, b"private");
+    let mut turn = GrantTurn::new(held_of_version(&bob, &n.remote(), b"public", 1));
+
+    for (sender, name) in [
+        (one.remote(), &b"public"[..]),
+        (n.remote(), &b"private"[..]),
+    ] {
+        let other = held_of_version(&bob, &sender, name, 2);
+        assert!(turn.absorbs(other).is_some(), "it waits for itself");
+    }
 }
 
 #[tokio::test]

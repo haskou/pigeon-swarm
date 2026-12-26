@@ -144,11 +144,30 @@ fn no_resend_runs_while_the_mailbox_cannot_be_read() {
 }
 
 #[test]
-fn no_resend_runs_while_the_mailbox_is_silent_for_longer_than_one_request() {
+fn no_resend_runs_while_the_mailbox_is_silent() {
+    run(async {
+        // Also while the bar does not show the silence yet.
+        for silent in [
+            Duration::from_secs(1),
+            SILENT_AFTER + Duration::from_millis(1),
+        ] {
+            let rig = Rig::new(&[contact()]);
+            rig.double.silence_the_mailbox();
+            tokio::time::sleep(silent).await;
+            rig.ticks(3).await;
+            assert_eq!(rig.double.resent(), [], "{silent:?}");
+            rig.double.fail_the_mailbox(false);
+            rig.ticks(1).await;
+            assert_eq!(rig.double.resent(), [key_of(&contact())], "{silent:?}");
+        }
+    });
+}
+
+#[test]
+fn no_resend_runs_before_a_read_of_the_mailbox_ended() {
     run(async {
         let rig = Rig::new(&[contact()]);
-        rig.double.silence_the_mailbox();
-        tokio::time::sleep(SILENT_AFTER + Duration::from_millis(1)).await;
+        rig.double.leave_the_mailbox_unread();
         rig.ticks(3).await;
         assert_eq!(rig.double.resent(), []);
         rig.double.fail_the_mailbox(false);
@@ -406,12 +425,21 @@ fn a_changed_list_is_read_again_from_its_first_page() {
         assert_eq!(rig.due(|due| due.keys()), all);
         // First page, a change on the second, then all three.
         assert_eq!(rig.double.count(&Call::ToSend), 5);
+    });
+}
 
-        // One that changes at each read is left for the next tick.
+#[test]
+fn a_list_that_changes_on_every_read_is_read_four_times_and_left_for_the_next_tick() {
+    run(async {
+        let mut all = contacts().map(|one| key_of(&one));
+        all.sort_unstable();
         let rig = Rig::new(&contacts());
         rig.double.change_the_list(usize::MAX);
         rig.ticks(1).await;
         assert_eq!(rig.due(|due| due.keys()), []);
+        // The first read and three new starts, each of a first page and of a
+        // second one that finds the change.
+        assert_eq!(rig.double.count(&Call::ToSend), 4 * 2);
         rig.double.change_the_list(0);
         rig.double.fail_the_mailbox(true);
         rig.ticks(1).await;

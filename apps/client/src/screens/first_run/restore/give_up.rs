@@ -20,7 +20,7 @@ use crate::model::removed::Question;
 use crate::model::removed::deletion::offers_continue;
 use crate::model::removed::strings::unfinished_restore;
 use crate::port::deletion::DeletionEnd;
-use crate::port::first_run::{GiveUp, GiveUpCause, LeftBehind};
+use crate::port::first_run::{GiveUp, GiveUpCause, RestoreLeft};
 use crate::screens::removed::deletion::{DeletingCard, EndCard, QuestionDialog};
 use crate::text::arguments::Counted;
 use crate::text::first_run::restore as key;
@@ -80,7 +80,7 @@ fn Asking(why: GiveUp, question: Question) -> Element {
     rsx! {
         GateCard { width: GateWidth::Regular, inert: true,
             GateTitle { text: words.plain(key::KEPT_TITLE) }
-            Failed { fault: fault_of(why.cause), left: LeftBehind::Kept, setup: Setup::StoppedRestore }
+            Failed { fault: fault_of(why.cause), left: RestoreLeft::Kept, setup: Setup::StoppedRestore }
         }
         QuestionDialog {
             title: words.plain(key::GIVE_UP_QUESTION),

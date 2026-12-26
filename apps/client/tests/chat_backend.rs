@@ -86,7 +86,7 @@ use pigeon_sdk::recovery::begin_recovery;
 use pigeon_sdk::test_support::JoinedHandle;
 use pigeon_sdk::{
     ContactListPageSize, Handle, HandleLimits, InboxOutcome, NetworkId, NodeRoles, OpenedAccount,
-    OutgoingText, ProfileError, ReceiverId,
+    OutgoingText, ProfileError, ReceiverId, SourceRead,
 };
 use pigeon_test_support::files;
 
@@ -148,7 +148,7 @@ fn a_start_with_no_account_handed_over_is_not_open() {
     assert_eq!(block_on(backends.chat.start()), Err(StartFault::NotOpen));
     assert_eq!(
         block_on(backends.chat.contacts(None, 0)),
-        Err(ListFault::Unclassified)
+        Err(ListFault::Closed)
     );
     assert!(timed_drop(backends) < Duration::from_secs(10));
 }
@@ -1679,13 +1679,14 @@ fn on_the_library<T>(
 /// the reads after it give, in order; `None` for one with no text.
 fn read_after_a_cut(dir: &Path, node: &str) -> Result<Vec<Option<String>>, Box<dyn Error>> {
     on_the_library(dir, node, &environment(), async |handle, inbox| {
-        // The library runs one command at a time, and `last_mailbox_error` is a
-        // command: its answer says that the read ended, so its message is open
-        // and nobody has it.
+        // The library runs one command at a time, and `inbox_reads` is a command:
+        // its answer says that the read ended, so its message is open and nobody
+        // has it.
         let read = handle.receive(inbox, Duration::from_secs(20), FALLBACK_POLL_INTERVAL);
         let asked = Instant::now();
-        let mailbox_error = handle.last_mailbox_error(inbox).await?;
-        if mailbox_error.is_some() || asked.elapsed() > Duration::from_secs(10) {
+        let reads = handle.inbox_reads(inbox).await?;
+        let failed = matches!(reads.mailbox(), SourceRead::Failed(_));
+        if failed || asked.elapsed() > Duration::from_secs(10) {
             return Err("the read opened nothing".into());
         }
         drop(read);

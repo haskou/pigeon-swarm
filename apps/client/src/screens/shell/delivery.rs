@@ -10,7 +10,8 @@
 use dioxus::prelude::*;
 
 use super::Desk;
-use super::conversation::{MessageBox, PendingMark, UnsentDelete};
+use super::composer::MessageBox;
+use super::conversation::{PendingMark, UnsentDelete};
 use super::handlers::{
     ShellControl, UnsentPress, delete_pending_form, delete_unsent_form, retry_form,
     retry_pending_form, retry_unsent_form,

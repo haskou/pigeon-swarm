@@ -6,9 +6,8 @@
 //!
 //! - **Late** is [`LATE_DELAY`] after the time at which the key is due, so [`due_time_of`] turns a
 //!   time into the one at which a key late then was due.
-//! - **The note** `prekeys.late-wipe.v1`: `u8 format (1) || u64 BE` Unix milliseconds, 9 bytes, the
-//!   time at which an attempt first found a late key. Public data. Bytes of any other form are
-//!   [`LateNote::Unreadable`], which counts as old: it can only release the wipe.
+//! - **The note** `prekeys.late-wipe.v1`: the [`NotedTime`] at which an attempt first found a late
+//!   key.
 //! - **The steps** are the rows L1 to L4 of [`late_step`]. A wipe takes only the keys that were
 //!   late at the noted time, so a key that got late after it has its own day.
 #![deny(clippy::wildcard_enum_match_arm)] // state table: list every variant, no `_`
@@ -17,17 +16,11 @@ use std::time::Duration;
 
 use pigeon_proto::intro::MAX_INTRO_EXPIRY_DAYS;
 
+use super::noted_time::NotedTime;
 use crate::{
-    record::{RecordReader, RecordWriter},
     schedule::period_elapsed,
     time::{duration_ms, seconds_of},
 };
-
-/// The layout version byte.
-const FORMAT: u8 = 1;
-
-/// The length of the record: the format byte and the time.
-const RECORD_BYTES: usize = 9;
 
 /// How long after the end of its grace a retired key is late: the longest expiry of an intro
 /// queue, after which every blob that reached one within the grace has expired.
@@ -44,46 +37,14 @@ pub fn due_time_of(at: u64) -> Option<u64> {
     at.checked_sub(duration_ms(LATE_DELAY))
 }
 
-/// What the profile noted of its late keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LateNote {
-    /// No record: no attempt found a late key.
-    Absent,
-    /// An attempt at this time (Unix milliseconds) found one.
-    At(u64),
-    /// A record that this module does not write.
-    Unreadable,
-}
-
-impl LateNote {
-    /// Reads the stored record, `None` for a profile without one.
-    #[must_use]
-    pub fn read(record: Option<&[u8]>) -> Self {
-        let Some(record) = record else {
-            return Self::Absent;
-        };
-        RecordReader::open_exact(record, FORMAT, RECORD_BYTES)
-            .and_then(|mut reader| reader.u64())
-            .map_or(Self::Unreadable, Self::At)
-    }
-
-    /// The record of a note made at `at` (Unix milliseconds).
-    #[must_use]
-    pub fn record_at(at: u64) -> Vec<u8> {
-        let mut record = RecordWriter::new(FORMAT);
-        record.put_u64(at);
-        record.finish()
-    }
-
-    /// The time at which a key must have been late to go with this note: the noted one, or `now`
-    /// for a note that is later than `now` or that cannot be read. `None` without a note.
-    #[must_use]
-    pub fn judged_at(self, now: u64) -> Option<u64> {
-        match self {
-            Self::Absent => None,
-            Self::At(noted) => Some(noted.min(now)),
-            Self::Unreadable => Some(now),
-        }
+/// The time at which a key must have been late to go with `note`: the noted one, or `now` for a
+/// note that is later than `now` or that cannot be read. `None` without a note.
+#[must_use]
+pub fn judged_at(note: NotedTime, now: u64) -> Option<u64> {
+    match note {
+        NotedTime::Absent => None,
+        NotedTime::At(noted) => Some(noted.min(now)),
+        NotedTime::Unreadable => Some(now),
     }
 }
 
@@ -92,7 +53,7 @@ impl LateNote {
 pub struct LateKeys {
     /// The keys that are late now.
     pub now: usize,
-    /// Those of them that were late at the time [`LateNote::judged_at`] gives.
+    /// Those of them that were late at the time [`judged_at`] gives.
     pub at_note: usize,
 }
 
@@ -120,9 +81,12 @@ pub enum LateStep {
 /// - L2, a late key and no note: the note is written;
 /// - L3, a note of less than [`CHECK_PERIOD`] ago: nothing yet;
 /// - L4, an older note, one later than `now` or an unreadable one: the wipe.
+///
+/// A note that is later than `now` or that does not read counts as old: it can only release the
+/// wipe, never hold it back.
 #[must_use]
-pub fn late_step(late: LateKeys, note: LateNote, now: u64) -> LateStep {
-    let Some(late_at) = note.judged_at(now) else {
+pub fn late_step(late: LateKeys, note: NotedTime, now: u64) -> LateStep {
+    let Some(late_at) = judged_at(note, now) else {
         return if late.now == 0 {
             LateStep::Leave
         } else {
@@ -133,10 +97,10 @@ pub fn late_step(late: LateKeys, note: LateNote, now: u64) -> LateStep {
         return LateStep::Forget;
     }
     let is_old = match note {
-        LateNote::At(noted) if noted <= now => {
+        NotedTime::At(noted) if noted <= now => {
             period_elapsed(Some(seconds_of(noted)), seconds_of(now), CHECK_PERIOD)
         }
-        LateNote::Absent | LateNote::At(_) | LateNote::Unreadable => true,
+        NotedTime::Absent | NotedTime::At(_) | NotedTime::Unreadable => true,
     };
     if is_old {
         LateStep::Wipe {

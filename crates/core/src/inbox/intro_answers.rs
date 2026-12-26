@@ -5,9 +5,11 @@
 //!
 //! At most one answer per [`AnswerKey`] (sender device, network, own
 //! registration version) per open of the profile, in memory only. [`IntroAnswers`]
-//! hands out one [`AnswerTurn`] per key at a time: a key a node stored an answer
-//! for, or whose answer is running on another receiver, has no turn. Without the
-//! bound two devices whose grants both fail would answer each other forever.
+//! hands out one [`AnswerTurn`] per key at a time: a key that is spent, or whose
+//! answer is running on another receiver, has no turn. A key is spent once a node
+//! stored the answer or the device is written down as still to be told (ADR 0021
+//! section 2.7.1). Without the bound two devices whose grants both fail would
+//! answer each other forever.
 //!
 //! The sender address is the caller's type `S`: the set only compares it, and
 //! this crate reaches no store.
@@ -55,15 +57,16 @@ impl<S> Default for IntroAnswers<S> {
 
 /// What [`IntroAnswers`] keeps, behind one lock.
 struct Keys<S> {
-    /// The keys a node stored an answer for.
+    /// The keys that are spent: a node stored the answer, or the device is written down for the
+    /// fan-out.
     stored: HashSet<AnswerKey<S>>,
     /// The keys an answer is running for.
     running: HashSet<AnswerKey<S>>,
 }
 
 /// The right to answer one key, taken by [`IntroAnswers::begin`]. Dropped
-/// without [`AnswerTurn::stored`] (a refused delivery, or a poll that was
-/// dropped), it leaves the key unmarked.
+/// without [`AnswerTurn::stored`] (the answer went out nowhere and the device was
+/// not written down, or a poll that was dropped), it leaves the key unmarked.
 pub struct AnswerTurn<'answers, S: Clone + Eq + Hash> {
     answers: &'answers IntroAnswers<S>,
     key: AnswerKey<S>,
@@ -94,7 +97,8 @@ impl<S> IntroAnswers<S> {
 }
 
 impl<S: Clone + Eq + Hash> AnswerTurn<'_, S> {
-    /// A node stored the answer: the key is marked for the rest of the open.
+    /// A node stored the answer, or the device is written down for the fan-out: the key is spent
+    /// for the rest of the open.
     pub fn stored(self) {
         if let Ok(mut keys) = self.answers.0.lock() {
             keys.stored.insert(self.key.clone());

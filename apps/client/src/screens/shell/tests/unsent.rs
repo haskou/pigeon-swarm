@@ -360,7 +360,7 @@ const NOT_KEPT: [(SendFault, Tone, [&str; 2], [&str; 2]); 13] = [
         ],
         [
             "No enviado.",
-            "Hasta donde sabe este dispositivo, aún no tiene una bandeja de entrada en tu nodo, así que los mensajes no pueden esperar aquí para salir. Inténtalo de nuevo cuando Pigeon Swarm esté conectado.",
+            "Hasta donde sabe este dispositivo, aún no tiene un buzón en tu nodo, así que los mensajes no pueden esperar aquí para salir. Inténtalo de nuevo cuando Pigeon Swarm esté conectado.",
         ],
     ),
     (

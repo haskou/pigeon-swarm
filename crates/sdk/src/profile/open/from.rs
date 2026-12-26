@@ -41,7 +41,7 @@ use crate::profile::{
     environment::Environment,
     open::staging::{self, CreatedBy, StagedDevice},
     own_mailbox_reads::EmptyReads,
-    prekeys::mark_held_ids_used,
+    prekeys::{BundleOnItsWay, mark_held_ids_used},
     stored_seed::SeedSource,
 };
 
@@ -160,6 +160,7 @@ impl Profile {
             contact_sweep: ContactSweep::default(),
             reading_nodes: ReadingNodes::default(),
             empty_reads: EmptyReads::default(),
+            bundle_on_its_way: BundleOnItsWay::default(),
             history_retention_schedule: RetentionSchedule::default(),
             contact_device_notices: ContactDeviceNotices::of_a_new_open(),
             name_changes: NameChanges::new(),

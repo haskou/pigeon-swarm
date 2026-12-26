@@ -4,16 +4,18 @@
 use std::time::{Duration, Instant};
 
 use pigeon_client::port::chat::{
-    ChatEvent, ContactsPort, Delivery, Direction, MessageText, RequestList, RequestsPort,
-    SendFault, SessionPort, StartFault, StoredPort, TalkPort,
+    ChatEvent, ContactsPort, Delivery, Direction, LinkState, MessageText, RequestList,
+    RequestsPort, SendFault, SessionPort, StartFault, StoredPort, TalkPort,
 };
 use pigeon_client::port::first_run::FirstRunBackend as _;
 
+use super::node_process::NodeProcess;
 use super::support::switch::Switch;
 use super::support::{
-    Running, block_on, block_on_for, node_address, opened, start, wait_for_message,
+    Running, add_by_card, block_on, block_on_for, card_of, node_address, opened, start,
+    wait_for_message,
 };
-use super::{acquainted, history, listed_name, own_states, sends, settled, unlocked_on};
+use super::{acquainted, history, listed_name, own_states, sends, settled, unlocked_on, write_to};
 
 /// The longest the stored chats take to show, whatever the node does. When the
 /// library is asked first, a silent node holds them up until the dial ends: 9
@@ -162,4 +164,76 @@ fn texts_written_while_the_node_is_away_since_the_start_wait_and_go_out_first_an
     let mut expected = before;
     expected.extend(texts.map(|text| (Direction::Received, text.to_owned())));
     assert_eq!(history(&bruno, ada_key), expected);
+}
+
+/// Passes over the events of `app` until the link is told as `state`, for `wait`
+/// at most: after how long it was told.
+fn link_within(app: &Running, state: LinkState, wait: Duration) -> Option<Duration> {
+    let from = Instant::now();
+    loop {
+        let left = wait.saturating_sub(from.elapsed());
+        match block_on_for(app.chat.next_event(), left) {
+            Some(Some(ChatEvent::Link(told))) if told == state => return Some(from.elapsed()),
+            Some(Some(_)) => {}
+            Some(None) => panic!("the runtime ended"),
+            None => return None,
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn a_node_that_takes_the_connection_and_answers_nothing_is_told_in_less_than_70_seconds() {
+    let switch = Switch::to(&node_address());
+    let (_dir, ada, _) = opened(switch.address(), "Ada Lovelace");
+    // What follows the open is over, and the node works.
+    let rest = Duration::from_secs(5);
+    assert_eq!(link_within(&ada, LinkState::Unreachable, rest), None);
+    switch.silence();
+    let limit = Duration::from_secs(70);
+    let told = link_within(&ada, LinkState::Unreachable, limit);
+    assert!(told.is_some(), "not told in {limit:?}");
+}
+
+#[test]
+#[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
+fn after_an_outage_an_app_on_a_slow_line_is_connected_again_and_receives_in_less_than_a_minute() {
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
+    let switch = Switch::to(&address);
+    let (_dir_a, ada, _) = opened(switch.address(), "Ada Lovelace");
+    let (_dir_b, bruno, _) = opened(&address, "Bruno Diaz");
+    // No text before the outage. One would leave a confirmation that is sent for
+    // half a minute, and each try of it reads the inbox beside the loop.
+    let ada_key = add_by_card(&bruno, &card_of(&ada)).contact.account;
+    let bruno_key = add_by_card(&ada, &card_of(&bruno)).contact.account;
+    let cut = Instant::now();
+    switch.cut();
+    let outage = Duration::from_secs(45);
+    assert!(link_within(&ada, LinkState::Unreachable, outage).is_some());
+    std::thread::sleep(outage.saturating_sub(cut.elapsed()));
+    let refused = switch.refused();
+    assert!(
+        (1..45).contains(&refused),
+        "{refused} connections in {outage:?}"
+    );
+
+    // Nobody presses anything in this app from here on.
+    switch.slow_down(Duration::from_millis(1200));
+    switch.restore();
+    let back = Instant::now();
+    write_to(&bruno, ada_key, "after the outage");
+    let limit = Duration::from_secs(60);
+    let (mut connected, mut received) = (None, None);
+    while connected.is_none() || received.is_none() {
+        let left = limit.saturating_sub(back.elapsed());
+        match block_on_for(ada.chat.next_event(), left) {
+            Some(Some(ChatEvent::Link(LinkState::Connected))) => connected = Some(back.elapsed()),
+            Some(Some(ChatEvent::Received { from })) if from == bruno_key => {
+                received = Some(back.elapsed());
+            }
+            Some(Some(_)) => {}
+            Some(None) => panic!("the runtime ended"),
+            None => panic!("connected after {connected:?}, received after {received:?}"),
+        }
+    }
 }

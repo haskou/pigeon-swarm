@@ -37,7 +37,7 @@ async fn on_two_networks() -> Device {
     let mut directory = crate::directory::DirectoryClient::new(PoolNode::at(OTHER_NODE, 60));
     let attempt = device
         .profile
-        .refill_one_time_prekeys(&private(), &mut directory)
+        .refill_for_tests(&private(), &mut directory)
         .await;
     assert!(attempt.reached);
     assert_eq!(attempt.result.unwrap().keys, 40);
@@ -101,7 +101,7 @@ async fn a_refill_that_stopped_before_the_wire_did_not_reach_a_node() {
 
     let attempt = device
         .profile
-        .refill_one_time_prekeys(&public(), &mut directory)
+        .refill_for_tests(&public(), &mut directory)
         .await;
 
     assert!(!attempt.reached);
@@ -121,7 +121,7 @@ async fn a_refill_that_sent_a_batch_reached_the_node_whatever_it_answered() {
         let mut directory = crate::directory::DirectoryClient::new(PoolNode::answering(60, answer));
         let attempt = device
             .profile
-            .refill_one_time_prekeys(&public(), &mut directory)
+            .refill_for_tests(&public(), &mut directory)
             .await;
         assert!(attempt.reached);
     }
@@ -161,11 +161,7 @@ async fn the_attribution_is_stored_before_the_batch_leaves() {
     node.suspended = true;
     let mut directory = crate::directory::DirectoryClient::new(node);
     let network = public();
-    let mut refilling = pin!(
-        device
-            .profile
-            .refill_one_time_prekeys(&network, &mut directory)
-    );
+    let mut refilling = pin!(device.profile.refill_for_tests(&network, &mut directory));
     let mut context = Context::from_waker(Waker::noop());
 
     assert!(matches!(
@@ -184,7 +180,7 @@ async fn a_node_of_the_network_that_is_no_longer_its_intro_node_is_stamped_after
     let mut directory = crate::directory::DirectoryClient::new(PoolNode::at(OTHER_NODE, 100));
     let attempt = device
         .profile
-        .refill_one_time_prekeys(&public(), &mut directory)
+        .refill_for_tests(&public(), &mut directory)
         .await;
     assert!(attempt.reached);
     device

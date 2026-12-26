@@ -24,6 +24,7 @@ use std::pin::Pin;
 
 use super::account_at::AccountAt;
 use super::chat::Findable;
+use super::deletion::LeftBehind;
 use super::deletion::RemainsFault;
 use super::notices::{NotRead, NoticesBackend, OwnChange, Unread};
 use super::pasted_seed::PastedCopy;
@@ -39,8 +40,8 @@ pub use node::{
     NodeEntry, NodeId, NodeRefusal, NotRemoved, ReachedNode, SavedNode,
 };
 pub use restore::{
-    FindFault, GiveUp, GiveUpCause, GiveUpFault, GroupPlaces, LeftBehind, Lookup, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, RestoreNodeFault, SeedProblem,
+    FindFault, GiveUp, GiveUpCause, GiveUpFault, GroupPlaces, Lookup, RemovedBecause, RestoreEnd,
+    RestoreFailure, RestoreFault, RestoreLeft, RestoreNodeFault, SeedProblem,
 };
 pub use seed::{SeedGroup, SeedSheet, spell_seed_group};
 
@@ -423,17 +424,11 @@ pub enum Leftover {
     /// The key file of the account with no database. No password opens it, and
     /// no account can be made beside it.
     KeyFile,
-    /// The account is gone. An entry of it may still be in the key store of
-    /// the system: the removal said so, or did not end. A new account can be
-    /// made in the folder.
-    KeyStoreEntry,
-    /// The account is gone. A small file that says which key store it used is
-    /// still there. A new account can be made in the folder.
-    KeyStoreNote,
-    /// The account is gone. The small file about its key store is still there
-    /// and cannot be used: an account that uses the key store cannot be made
-    /// in the folder.
-    DamagedKeyStoreNote,
+    /// The account is gone, and this is left of it. A new account can be made in
+    /// the folder, but not beside a [`LeftBehind::DamagedNote`]: one that uses
+    /// the key store cannot be made there. A removal that did not end counts as a
+    /// [`LeftBehind::KeyStoreEntry`].
+    KeyStore(LeftBehind),
     /// The folder could not be read, or holds a key file this version cannot
     /// use.
     NotRead,
@@ -806,7 +801,7 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     /// Makes the profile of the account that was found, adds this device to the
     /// account on the node it was found on, and publishes its keys. After
     /// [`UnlockAnswer::RestoreStopped`], or a failure that left
-    /// [`LeftBehind::Kept`], it goes on with the restore in the folder instead.
+    /// [`RestoreLeft::Kept`], it goes on with the restore in the folder instead.
     /// On [`RestoreEnd::Restored`], and on nothing else, the account is on this
     /// device and [`FirstRunBackend::open_session`] opens it.
     ///

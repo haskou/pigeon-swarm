@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Which accounts are shown by names that look equal, and what a screen says of
-//! it: the one place that compares names.
+//! it. The names of accounts are compared with each other here. Whether a name
+//! reads like the name of the app or like a reserved name is asked in the backend
+//! (`backend::chat::reserved`).
 //!
 //! - Two names look equal when they share a text of the account library
-//!   ([`NameTexts`]): a short one for the mark, a long one for a warning. An
-//!   account is never compared with itself.
-//! - The mark of a contact is the start of its account number, long enough to
-//!   tell it from every account with an equal name. Only a contact causes a
-//!   warning: a stranger who takes the name of a contact, or the own name, gives
-//!   a mark and nothing more.
-//! - The name that a contact with an alias chose counts beside an account that
-//!   is not shown by an alias yet: a request, an account that a search found and
-//!   a contact just added. It is not on the screen of the contact.
-//! - While the names of all contacts are not known, or a row shows another name
-//!   than the known one, every such row has a mark. A contact with an equal name
-//!   that is known still causes a warning: one contact that cannot be read takes
+//!   ([`NameTexts`]): a short one for the mark, a long one for a warning.
+//! - Only a contact causes a warning: a stranger who takes the name of a contact,
+//!   or the own name, gives a mark and nothing more.
+//! - A contact with an equal name that is known causes a warning also while the
+//!   names of all contacts are not known: one contact that cannot be read takes
 //!   none away. No text says that a name is the only one.
 
 use std::collections::{BTreeSet, HashMap};
@@ -146,7 +141,10 @@ impl Names {
     }
 
     /// The mark of the row `row` of a contact, in the list and in the head of a
-    /// chat; `None` when no other account has a name like the one it shows.
+    /// chat: long enough to tell its number from the one of every account with an
+    /// equal name; `None` when there is none. While the names of all contacts are
+    /// not known, or the row shows another name than the known one, every such row
+    /// has a mark.
     #[must_use]
     pub fn mark(&self, row: &ContactLine) -> Option<ShortNumber> {
         let groups = self
@@ -202,8 +200,10 @@ impl Names {
     }
 
     /// The other contacts with a name that looks equal over a longer part to one
-    /// with the texts `texts`, which `account` is shown by. They are those that
-    /// were read: there may be more while the names are not whole.
+    /// with the texts `texts`, which `account` is shown by, never `account` itself.
+    /// They are those that were read: there may be more while the names are not whole.
+    /// The name that a contact with an alias chose counts beside an account that is
+    /// not shown by an alias yet, and is not on the screen of the contact.
     pub(super) fn contacts_like(
         &self,
         whose: Whose,

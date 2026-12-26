@@ -646,7 +646,7 @@ fn a_message_sent_again_offers_no_button_after_a_restart_either() {
     let mut shell = chatting(listed(), 1, slice(lines));
     let states: Vec<_> = shell.drawn(conversation(&shell));
     assert_eq!(states.len(), 2);
-    assert!(states[0].retrying);
+    assert!(states[0].no_retry);
     assert_eq!(states[0].beside, Beside::SameTextBelow);
     assert_eq!(refused(&mut shell, again(0)), Refusal::Busy);
 }

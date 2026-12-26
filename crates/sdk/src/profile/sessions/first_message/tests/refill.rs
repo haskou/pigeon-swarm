@@ -70,7 +70,7 @@ async fn refill(profile: &Profile, pool: u32) -> Vec<OneTimePrekey> {
         batches: Vec::new(),
     });
     profile
-        .refill_one_time_prekeys(&crate::test_network::network(b"public"), &mut directory)
+        .refill_for_tests(&crate::test_network::network(b"public"), &mut directory)
         .await
         .result
         .unwrap();

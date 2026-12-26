@@ -42,6 +42,7 @@ use super::{
     Effect, Names, Next, Refusal, SeedGate, SeedHistory, Session, Stage, Step, Unlock, UnlockState,
     protect, seed,
 };
+use crate::port::deletion::LeftBehind;
 use crate::port::first_run::{
     AccountNumber, AfterPublish, CreateFault, Leftover, NodeAddress, NodeEntry, NodeRefusal,
     ProtectRefusal, PublishFailure, PublishFault, SendAgainFault, SessionFault, Tier, Unfinished,
@@ -728,8 +729,12 @@ pub enum WayOn {
 pub const fn way_on(left: Leftover) -> WayOn {
     match left {
         Leftover::Account => WayOn::Unlock,
-        Leftover::KeyStoreEntry | Leftover::KeyStoreNote => WayOn::NewAccount,
-        Leftover::KeyFile | Leftover::DamagedKeyStoreNote | Leftover::NotRead => WayOn::Nowhere,
+        Leftover::KeyStore(LeftBehind::KeyStoreEntry | LeftBehind::KeyStoreNote) => {
+            WayOn::NewAccount
+        }
+        Leftover::KeyFile | Leftover::KeyStore(LeftBehind::DamagedNote) | Leftover::NotRead => {
+            WayOn::Nowhere
+        }
     }
 }
 

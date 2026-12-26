@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the loop says of a node that leaves the reads without an answer: the
-//! window of the app ends first, so no read gives an error.
+//! What the loop says of a node that leaves the reads without an answer, while
+//! the library tells no failure.
 
 use super::own_node::{another, rig_on_stored};
 use super::person::reading_since;
@@ -38,14 +38,25 @@ fn answer(double: &Recording) {
     double.fail_the_first_messages(false);
 }
 
-/// The times, since the first read, of every read that `rig` made.
+/// The times, since the first read, of every read that `rig` made, also of those
+/// that waited for no message.
 pub(super) fn times_of_reads(rig: &Rig) -> Vec<Duration> {
-    let times = rig.double.times_of(&read());
+    let mut times = rig.double.times_of(&read());
+    times.extend(rig.double.times_of(&Call::Poll));
+    times.sort();
     times.iter().map(|time| *time - times[0]).collect()
 }
 
+/// The time between each two reads that follow each other, of the same reads.
+pub(super) fn gaps_of_reads(rig: &Rig) -> Vec<Duration> {
+    times_of_reads(rig)
+        .windows(2)
+        .map(|pair| pair[1].saturating_sub(pair[0]))
+        .collect()
+}
+
 #[test]
-fn a_silence_longer_than_one_request_is_told_once_and_the_first_answer_takes_it_back() {
+fn a_silence_longer_than_the_limit_is_told_once_and_the_first_answer_takes_it_back() {
     run(async {
         for (silence, state) in silences() {
             let mut rig = reading_since(INTO).await;
@@ -65,19 +76,33 @@ fn a_silence_longer_than_one_request_is_told_once_and_the_first_answer_takes_it_
 }
 
 #[test]
-fn silences_that_an_answer_ends_in_time_are_never_told() {
+fn silences_of_239_seconds_that_an_answer_ends_are_never_told() {
     run(async {
         for (silence, state) in silences() {
             let mut rig = reading_since(INTO).await;
             // Longer than the limit together, and none of them alone.
             for _ in 0..4 {
                 silence(&rig.double);
-                tokio::time::sleep(SILENT_AFTER * 9 / 10).await;
+                tokio::time::sleep(Duration::from_secs(239)).await;
                 answer(&rig.double);
                 tokio::time::sleep(RECEIVE_WINDOW).await;
             }
             assert!(rig.events.try_recv().is_err(), "{state:?}");
         }
+    });
+}
+
+#[test]
+fn a_read_that_fails_after_a_short_silence_is_told_at_the_end_of_that_window() {
+    run(async {
+        let mut rig = reading_since(INTO).await;
+        rig.double.silence_the_mailbox();
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert!(rig.events.try_recv().is_err());
+        rig.double.fail_the_mailbox(true);
+        tokio::time::sleep(RECEIVE_WINDOW).await;
+        assert_eq!(rig.link_told(), Some(LinkState::Unreachable));
+        assert!(rig.events.try_recv().is_err());
     });
 }
 
@@ -95,7 +120,9 @@ fn a_silence_moves_no_read_and_adds_none() {
             tokio::time::sleep(watched).await;
             assert_eq!(rig.link_told(), Some(state));
             assert_eq!(times_of_reads(&rig), wanted, "{state:?}");
-            assert_eq!(rig.count(&Call::Poll), 0);
+            // Only a node that cannot be reached is asked without a wait.
+            let asked = rig.count(&Call::Poll) > 0;
+            assert_eq!(asked, state == LinkState::Unreachable);
         }
     });
 }
@@ -149,11 +176,11 @@ fn a_silent_own_node_does_not_take_back_that_another_node_answered() {
         let double = Recording::answering(vec![Err(another())]);
         double.stay_quiet();
         let mut rig = rig_on_stored(double);
+        rig.double.silence_the_mailbox();
         assert!(rig.spawn(NO_TICK));
-        until("the second read", || rig.count(&read()) == 2).await;
+        until("the second read", || rig.reads() == 2).await;
         assert_eq!(rig.answers(), [NodeAnswer::Another]);
         // Before the limit, and long after it.
-        rig.double.silence_the_mailbox();
         for silent in [RECEIVE_WINDOW * 2, SILENT_AFTER * 2] {
             tokio::time::sleep(silent).await;
             assert_eq!(rig.answers(), [], "{silent:?}");
@@ -173,13 +200,13 @@ fn a_message_while_the_mailbox_is_silent_is_no_answer_of_the_own_node() {
         let mut rig = rig_on_stored(double);
         rig.double.silence_the_mailbox();
         assert!(rig.spawn(NO_TICK));
-        until("the third read", || rig.count(&read()) == 3).await;
+        until("the third read", || rig.reads() == 3).await;
         assert_eq!(rig.answers(), [NodeAnswer::Another]);
     });
 }
 
 #[test]
-fn after_a_sleep_of_the_computer_a_node_that_works_shows_as_away_for_one_window_at_most() {
+fn after_a_sleep_of_the_computer_a_node_that_works_shows_as_away_until_it_answers() {
     run(async {
         let mut rig = reading_since(INTO).await;
         // The sleep cut a read, and the time of it counts as silence.

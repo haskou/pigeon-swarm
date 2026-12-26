@@ -20,15 +20,15 @@ use crate::model::first_run::{
     NodeFor, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, ReadyFor, ReadyPhase,
     Restore, Reveal, SeedGate, SeedHistory, SeedShown, Session, Setup, Stage, Welcome,
 };
-use crate::model::shell::strings::Line;
+use crate::model::username_words;
 use crate::port::chat::Findable;
 use crate::port::doubles::{
     PLANTED_CHECK_LETTERS, PLANTED_NODE_ID, Script, different_node, group, node_address,
     reached_node,
 };
 use crate::port::first_run::{
-    CreateFault, IdOrigin, LeftBehind, LowerTierChoice, MemorySize, NamesFault, NodeId,
-    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, ReachedNode, RestoreFault, Tier,
+    CreateFault, IdOrigin, LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal,
+    OpenAppFault, ProtectRefusal, PublishFault, ReachedNode, RestoreFault, RestoreLeft, Tier,
     Unsendable,
 };
 use crate::port::username::{NameRefused, NodeFault, TypedName, UsernameFault};
@@ -38,6 +38,7 @@ use crate::test_probes::{
     marked_parts, regions_of, rule_body, without_comments,
 };
 use crate::text::first_run as keys;
+use crate::text::look::Line;
 use crate::text::{Language, Texts};
 
 /// The markup of the flow at `stage` with `session`.
@@ -2257,8 +2258,8 @@ fn names_asks_how_people_see_the_person() {
         assert!(
             html.contains(&format!(
                 "<span class=\"radio-title\">{}</span><span class=\"radio-text\">{}</span>",
-                say(strings::names::find_title(findable)),
-                strings::names::find_text(findable)
+                say(username_words::find_title(findable)),
+                username_words::find_text(findable)
                     .map(say)
                     .unwrap_or_default()
             )),
@@ -3065,7 +3066,7 @@ fn no_screen_of_a_new_account_from_the_seed_on_has_a_way_back() {
             ) => true,
             // With something kept the one way on is to finish it.
             Stage::Restore(Restore::Failed { fault, left }) => {
-                left == LeftBehind::Nothing && fault != RestoreFault::ProfileExists
+                left == RestoreLeft::Nothing && fault != RestoreFault::ProfileExists
             }
             Stage::Welcome(_)
             | Stage::SeedGate(_)

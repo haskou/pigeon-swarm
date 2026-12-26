@@ -25,7 +25,10 @@ use pigeon_core::payload::BlobSource;
 use pigeon_crypto::clock::{Timer, TimerSleep};
 use tokio::select;
 
-use super::{MIN_RECEIVE_POLL_INTERVAL, Receiver};
+use super::{
+    MIN_RECEIVE_POLL_INTERVAL, Receiver, Take,
+    after_open::{BesideNotices, Stop},
+};
 use crate::port::{IntroNode, NoticeEvent, NotifyError, OwnIntroQueue, OwnMailboxNode};
 
 /// The longest pause between two subscribe attempts of a source that keeps ending in Down: 30 s,
@@ -98,7 +101,7 @@ fn running(mut sleep: TimerSleep) -> TimerSleep {
 }
 
 /// The end of `sleep`, which never comes when there is none.
-async fn ends(sleep: Option<&mut TimerSleep>) {
+pub(super) async fn ends(sleep: Option<&mut TimerSleep>) {
     match sleep {
         Some(sleep) => sleep.await,
         None => std::future::pending().await,
@@ -188,7 +191,7 @@ impl Source {
 pub(super) struct Notices {
     mailbox: Source,
     intro: Source,
-    /// Ends 500 ms after the start of the last round.
+    /// Ends 500 ms after the last round started or went on.
     floor: Option<TimerSleep>,
 }
 
@@ -199,6 +202,8 @@ enum Wake {
     Retry(BlobSource),
     /// The next step of a held message is due.
     Held,
+    /// The work after an open stopped.
+    Work(Stop),
 }
 
 impl Notices {
@@ -210,12 +215,33 @@ impl Notices {
         }
     }
 
-    /// A round starts now: the floor of the next one runs from here, and the pages that were full
-    /// are read by this round.
-    pub(super) fn round_started(&mut self, timer: &dyn Timer) {
+    /// A round starts or goes on now: the floor of the next one runs from here.
+    pub(super) fn floor_starts(&mut self, timer: &dyn Timer) {
         self.floor = Some(running(timer.sleep(MIN_RECEIVE_POLL_INTERVAL)));
+    }
+
+    /// A new round reads the pages that were full. One that only goes on after a cut reads a source
+    /// that it has the outcome of no more, so it leaves the page that is behind it due.
+    pub(super) const fn new_round(&mut self) {
         self.mailbox.page_full = false;
         self.intro.page_full = false;
+    }
+
+    /// Whether the mailbox stream tells of news.
+    pub(super) fn mailbox_is_up(&self) -> bool {
+        self.mailbox.stream == Stream::Up
+    }
+
+    /// A frame of the mailbox stream arrived while a round waited for the queue.
+    pub(super) fn mailbox_framed(&mut self, event: NoticeEvent) {
+        self.mailbox.framed(event);
+    }
+
+    /// Returns when a read inside a round may start, at the end of the floor. The floor of the next
+    /// one runs from here.
+    pub(super) async fn next_read(&mut self, timer: &dyn Timer) {
+        self.floor_passed().await;
+        self.floor_starts(timer);
     }
 
     /// The last read of `source` returned a full answer.
@@ -263,61 +289,94 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// read after the subscribe), the end of a stream, the end of `held` (the wait before the next
     /// step of a held message, `None` with none held), or at once for a full page behind an up
     /// stream. Nothing returns before the floor of the last round has passed.
-    pub(super) async fn wait_for_round(&mut self, interval: Duration, held: Option<Duration>) {
+    ///
+    /// The work after an open goes on beside it when `take` is [`Take::Everything`], and the end of
+    /// a list that a message may wait for starts a round too.
+    pub(super) async fn wait_for_round(
+        &mut self,
+        take: Take,
+        interval: Duration,
+        held: Option<Duration>,
+    ) {
         let profile = self.profile;
         let timer = profile.timer();
-        let notices = &mut self.notices;
         let mut poll = running(timer.sleep(interval));
         let mut held = held.map(|wait| running(timer.sleep(wait)));
-        notices.mailbox.arm(timer, interval);
-        notices.intro.arm(timer, interval);
-        notices.floor_passed().await;
-        if notices.up_with_a_full_page() {
+        self.notices.mailbox.arm(timer, interval);
+        self.notices.intro.arm(timer, interval);
+        self.notices.floor_passed().await;
+        if self.notices.up_with_a_full_page() {
             return;
         }
+        let mut goes_on = take == Take::Everything;
+        let was_busy = self.after_open.is_busy();
         loop {
+            let BesideNotices {
+                mut desk,
+                mailbox,
+                mailbox_node,
+                mut queue_node,
+                notices,
+            } = self.desk_beside_notices();
+            let has_queue_node = queue_node.is_some();
             // Biased, so that equal readiness decides the same way every time: a frame, then an
-            // attempt (a stream that comes up is read at once), then the poll.
+            // attempt (a stream that comes up is read at once), then the work, then the poll. The
+            // work that another wake drops here goes on at the next turn.
             let wake = select! {
                 biased;
-                event = self.mailbox_node.next_mailbox_notice(),
+                event = mailbox_node.next_mailbox_notice(),
                     if notices.mailbox.stream == Stream::Up =>
                     Wake::Frame(BlobSource::Mailbox, event),
-                event = self.intro_node.next_intro_notice(),
+                event = next_notice(queue_node.as_deref_mut()),
                     if notices.intro.stream == Stream::Up =>
                     Wake::Frame(BlobSource::IntroQueue, event),
                 () = notices.mailbox.retry_due() => Wake::Retry(BlobSource::Mailbox),
-                () = notices.intro.retry_due() => Wake::Retry(BlobSource::IntroQueue),
+                () = notices.intro.retry_due(), if has_queue_node =>
+                    Wake::Retry(BlobSource::IntroQueue),
+                stop = Box::pin(desk.run()), if goes_on => Wake::Work(stop),
                 () = &mut poll, if notices.polls() => Wake::Poll,
                 () = ends(held.as_mut()) => Wake::Held,
             };
             match wake {
-                Wake::Poll | Wake::Held => return,
+                Wake::Poll | Wake::Held | Wake::Work(Stop::ListEnded) => return,
+                Wake::Work(Stop::QueueNodeIsFree) => {}
+                Wake::Work(Stop::NeedsQueueNode) => {
+                    // Lent at the next turn, unless a confirm has its place: a later round sends
+                    // it.
+                    goes_on = !self.confirm_is_out;
+                }
+                Wake::Work(Stop::Idle) => {
+                    // A list that is due may have waited for the work that ended. Work with no turn
+                    // left goes on in the next round, and no notice would start that one.
+                    let may_have_a_list_due = was_busy && self.holds_a_message();
+                    if may_have_a_list_due || self.after_open.has_no_turn_left() {
+                        return;
+                    }
+                    goes_on = false;
+                }
                 Wake::Frame(source, event) => {
                     notices.source_mut(source).framed(event);
                     return;
                 }
                 Wake::Retry(source) => {
-                    let outcome = match source {
-                        BlobSource::Mailbox => {
-                            self.mailbox_node
-                                .subscribe_mailbox(self.mailbox.mailbox_key())
-                                .await
+                    let outcome = match (source, queue_node) {
+                        (BlobSource::Mailbox, _) => {
+                            mailbox_node.subscribe_mailbox(mailbox.mailbox_key()).await
                         }
-                        BlobSource::IntroQueue => {
+                        (BlobSource::IntroQueue, node) => {
                             // A removed device subscribes to nothing: the intro read of the
                             // round reports it and ends the poll.
-                            let Ok(permitted) = profile.permitted_signer() else {
+                            let (Some(node), Ok(permitted)) = (node, profile.permitted_signer())
+                            else {
                                 notices.intro.not_attempted();
                                 notices.intro.arm(timer, interval);
                                 continue;
                             };
-                            self.intro_node
-                                .subscribe_intro(
-                                    &OwnIntroQueue::of(profile),
-                                    permitted.intro_signer(),
-                                )
-                                .await
+                            node.subscribe_intro(
+                                &OwnIntroQueue::of(profile),
+                                permitted.intro_signer(),
+                            )
+                            .await
                         }
                     };
                     if let Err(error) = &outcome {
@@ -332,6 +391,14 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 }
             }
         }
+    }
+}
+
+/// The next frame of the stream of the intro queue, which waits while the work has its connection.
+async fn next_notice<I: IntroNode>(node: Option<&mut I>) -> NoticeEvent {
+    match node {
+        Some(node) => node.next_intro_notice().await,
+        None => std::future::pending().await,
     }
 }
 

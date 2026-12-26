@@ -5,6 +5,7 @@
 //! stand-ins that keep a queue, serve the first page of it the way the real node
 //! does, and delete only what a confirm names.
 
+mod after_open;
 mod classes;
 mod confirm;
 mod contact_list_fetch;
@@ -12,6 +13,7 @@ mod doubles;
 mod duplicate;
 mod expiry;
 mod handout;
+mod held_reads;
 mod hold;
 mod intro_answer;
 mod intro_answer_counter;
@@ -27,4 +29,5 @@ mod reads;
 mod refusal;
 mod restart;
 mod retention;
+mod slow_line;
 mod window;

@@ -7,7 +7,7 @@ use pigeon_proto::identity_records::NetworkId;
 
 use super::{
     DoneEntry, FanoutRecord, MAX_DONE_ENTRIES, NAME_PREFIX, add_pending_in, finish, is_stored_in,
-    list, load, mark_done, rearm_in, record_name,
+    list, load, mark_done, rearm_device_in, rearm_in, record_name,
 };
 use crate::{
     database::Database,
@@ -44,6 +44,13 @@ impl Profile {
     fn rearm(&self, account: [u8; 32], name: &[u8]) -> Result<(), StoreError> {
         self.database
             .transaction(|transaction| rearm_in(transaction, &account, &network(name)))
+    }
+
+    /// Arms the device and network of `entry`, in a transaction of its own; `others` are done in a
+    /// new record.
+    fn rearm_device(&self, entry: &DoneEntry, others: Vec<DoneEntry>) -> Result<(), StoreError> {
+        self.database
+            .transaction(|transaction| rearm_device_in(transaction, &ACCOUNT, entry, others))
     }
 
     /// The bytes stored for `account`.
@@ -506,4 +513,75 @@ fn an_account_has_a_stored_record_also_when_its_value_does_not_read() {
 
     profile.rearm(ACCOUNT, b"public").unwrap();
     assert_eq!(is_stored(), Ok(true));
+}
+
+#[test]
+fn arming_a_device_drops_its_entry_of_that_network_and_no_other() {
+    let profile = Profile::new();
+    let entries = [
+        encoded(1, b"private"),
+        encoded(1, b"public"),
+        encoded(2, b"public"),
+    ];
+    let record = |kept: &[usize]| {
+        let kept: Vec<Vec<u8>> = kept.iter().map(|&at| entries[at].clone()).collect();
+        raw(1, ACCOUNT, u16::try_from(kept.len()).unwrap(), &kept)
+    };
+    // Ordered by the hash, then by the length byte: "public" before "private".
+    profile.plant(ACCOUNT, &record(&[1, 0, 2]));
+
+    let others = vec![entry(9, b"public")];
+    profile.rearm_device(&entry(1, b"public"), others).unwrap();
+
+    assert_eq!(profile.stored(ACCOUNT), Some(record(&[0, 2])));
+    // A device that is still to be told stays so.
+    profile
+        .rearm_device(&entry(1, b"public"), Vec::new())
+        .unwrap();
+    assert_eq!(profile.stored(ACCOUNT), Some(record(&[0, 2])));
+}
+
+#[test]
+fn arming_a_device_of_an_account_that_was_told_leaves_its_other_devices_told() {
+    let profile = Profile::new();
+    let device = entry(2, b"public");
+    let others = vec![
+        entry(3, b"public"),
+        entry(1, b"public"),
+        device.clone(),
+        entry(1, b"public"),
+    ];
+
+    profile.rearm_device(&device, others).unwrap();
+
+    let told = [encoded(1, b"public"), encoded(3, b"public")];
+    assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 2, &told)));
+}
+
+#[test]
+fn arming_a_device_replaces_a_damaged_record_by_the_empty_one() {
+    let profile = Profile::new();
+    profile.plant(ACCOUNT, &[1, 2, 3]);
+
+    let others = vec![entry(3, b"public")];
+    profile.rearm_device(&entry(2, b"public"), others).unwrap();
+
+    assert_eq!(profile.stored(ACCOUNT), Some(raw(1, ACCOUNT, 0, &[])));
+}
+
+#[test]
+fn arming_a_device_beside_more_others_than_a_record_holds_writes_nothing() {
+    let profile = Profile::new();
+    let others: Vec<DoneEntry> = (0..=MAX_DONE_ENTRIES)
+        .map(|number| {
+            let mut hash = [0; 32];
+            hash[..8].copy_from_slice(&u64::try_from(number).unwrap().to_be_bytes());
+            DoneEntry::new(hash, network(b"public"))
+        })
+        .collect();
+
+    let refused = profile.rearm_device(&entry(9, b"public"), others);
+
+    assert!(is_malformed(&refused), "{refused:?}");
+    assert_eq!(profile.stored(ACCOUNT), None);
 }

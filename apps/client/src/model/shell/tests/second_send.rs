@@ -25,7 +25,7 @@ fn under(shell: &Shell, place: u64) -> (bool, Beside) {
     let drawn = shell.drawn(conversation(shell));
     let one = drawn.iter().find(|one| one.line.at.value() == place);
     let one = one.unwrap_or_else(|| panic!("no message at {place}"));
-    (!one.retrying, one.beside)
+    (!one.no_retry, one.beside)
 }
 
 /// It can be sent again.

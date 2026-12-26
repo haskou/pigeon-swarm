@@ -59,7 +59,7 @@ impl Rig {
 
     /// One open up to the inbox, which may fail.
     async fn try_begin(&self) -> Result<u8, StartFault> {
-        begin(&self.shared, &self.double, &self.place()).await
+        begin(&self.shared, &self.double, &self.place).await
     }
 }
 
@@ -85,7 +85,7 @@ fn a_read_that_another_node_answered_is_told_each_time_until_the_own_node_answer
             Ok(InboxOutcome::Control),
         ]));
         assert!(rig.spawn(NO_TICK));
-        until("the fifth read", || rig.count(&read()) == 5).await;
+        until("the fifth read", || rig.reads() == 5).await;
         assert_eq!(
             rig.answers(),
             [NodeAnswer::Another, NodeAnswer::Another, NodeAnswer::Itself]
@@ -101,7 +101,7 @@ fn an_empty_window_of_the_own_node_ends_it_too() {
             Err(HandleError::Sdk(SdkError::NothingReceived)),
         ]));
         assert!(rig.spawn(NO_TICK));
-        until("the third read", || rig.count(&read()) == 3).await;
+        until("the third read", || rig.reads() == 3).await;
         assert_eq!(rig.answers(), [NodeAnswer::Another, NodeAnswer::Itself]);
     });
 }
@@ -129,7 +129,7 @@ fn no_other_failure_says_that_another_node_answered() {
         for error in others() {
             let mut rig = rig_on_stored(Recording::answering(vec![Err(error)]));
             assert!(rig.spawn(NO_TICK));
-            until("the second read", || rig.count(&read()) == 2).await;
+            until("the second read", || rig.reads() == 2).await;
             assert_eq!(rig.answers(), []);
         }
     });
@@ -141,7 +141,7 @@ fn a_node_with_no_id_in_its_address_is_never_told() {
     run(async {
         let mut rig = Rig::new(Recording::answering(vec![Err(another())]));
         assert!(rig.spawn(NO_TICK));
-        until("the second read", || rig.count(&read()) == 2).await;
+        until("the second read", || rig.reads() == 2).await;
         assert_eq!(rig.answers(), []);
     });
 }

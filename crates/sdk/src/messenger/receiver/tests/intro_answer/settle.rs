@@ -206,6 +206,8 @@ async fn a_poll_cut_after_the_first_acknowledgement_keeps_its_message_and_the_ot
     assert_eq!(*text, b"cut");
     assert_eq!(owed(), 2, "the read alone settles nothing more");
     receiver.settle_owed_after_drain(false).await;
-    assert_eq!(owed(), 0, "the next drain settles the others");
+    assert_eq!(owed(), 2, "a drain waits for the settle that was cut");
+    assert!(receiver.poll().await.unwrap().is_none());
+    assert_eq!(owed(), 0, "the next poll goes on with it");
     assert_eq!(queued(), at_the_cut + 2, "and queues one copy for each");
 }

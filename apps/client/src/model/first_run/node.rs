@@ -8,21 +8,8 @@
 //! saved from a check that did not reach a node, and the only node that is
 //! saved is the one the person was shown.
 //!
-//! The same step serves an account the unlock opened that keeps no node, or
-//! whose node cannot be read: the person chooses one before the app takes the
-//! account, and saving it makes it the node of the account. A node the settings
-//! file lists is a start value of the field and no more. What follows an
-//! accepted node and "Back" differ (see [`NodeFor`]).
-//!
-//! The restore of an account asks here for the node that has it: once before
-//! the seed is typed, and again when the person wants to look on another node.
-//! A restore that stopped half way starts here too, with the node it began with
-//! in the field: that one node can always finish it.
-//!
-//! The save of the node of a new restore looks at the profile folder once more,
-//! in the call that writes: another program can have made an account there since
-//! the person chose the restore. Then nothing is written, and the flow stops at
-//! the screen of a new folder.
+//! One step serves every account that needs a node. What follows an accepted
+//! node and "Back" differ (see [`NodeFor`]).
 
 use super::{
     Effect, Existing, Next, Protect, Refusal, Session, Setup, Stage, Step, Unlock, UnlockState,
@@ -251,8 +238,10 @@ pub struct NodeStep {
 pub enum NodeFor {
     /// The account the first run is about to make.
     NewAccount,
-    /// The account the unlock opened, which the backend holds open until the
-    /// app takes it or the person goes back.
+    /// The account the unlock opened, which keeps no node, or one that cannot be
+    /// read. The backend holds it open until the app takes it or the person goes
+    /// back. The app takes it only with a node, and the one that is saved here
+    /// becomes the node of the account.
     OpenedAccount {
         /// The account keeps a node that could not be read: the step says so.
         /// Nothing is written before the person saves another one.
@@ -312,7 +301,7 @@ impl NodeStep {
     }
 
     /// The step for a restore that stopped, with `entry`, the node it began
-    /// with, in its field.
+    /// with, in its field: that one node can always finish it.
     pub(super) const fn for_the_stopped_restore(entry: NodeEntry) -> Self {
         Self {
             form: NodeForm::typing(entry),
@@ -321,9 +310,9 @@ impl NodeStep {
     }
 
     /// The step for an account that keeps no node, with `listed`, the first
-    /// node of the settings file, in its field. The field gets the name and
-    /// port only: the file is no proof of an id, so the node that answers is
-    /// shown with its whole id.
+    /// node of the settings file, in its field: a start value and no more. The
+    /// field gets the name and port only: the file is no proof of an id, so the
+    /// node that answers is shown with its whole id.
     pub(super) fn for_account_with_no_node(listed: Option<&SavedNode>) -> Self {
         Self {
             form: NodeForm::typing(listed_entry(listed)),
@@ -355,8 +344,9 @@ pub enum NodeEvent {
     BackPressed,
     /// An event of the form.
     Form(NodeFormEvent),
-    /// The node of a restore was not saved: the folder takes no restore any more,
-    /// and holds this.
+    /// The node of a restore was not saved: the call that writes looked at the
+    /// folder once more, which takes no restore any more and holds this. Another
+    /// program can have made an account there since the person chose the restore.
     FolderTaken(ProfileStart),
     /// The answer whether the node that was reached has the account the unlock
     /// opened.

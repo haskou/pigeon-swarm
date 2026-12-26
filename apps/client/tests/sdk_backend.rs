@@ -48,11 +48,12 @@ use pigeon_client::port::chat::{
 use pigeon_client::port::deletion::{DeletionEnd, DeletionFault, DeletionRefusal, RemainsFault};
 use pigeon_client::port::first_run::{
     AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, FindFault,
-    FirstRunBackend, GiveUp, GiveUpCause, GiveUpFault, GroupAsked, GroupCheck, LeftBehind,
-    Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeEntry, NodeRefusal,
-    OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SendAgainFault, SessionFault,
-    Tier, Unfinished, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked, UsernameText,
+    FirstRunBackend, GiveUp, GiveUpCause, GiveUpFault, GroupAsked, GroupCheck, Leftover, Lookup,
+    LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeEntry, NodeRefusal, OpenAppFault,
+    ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreEnd,
+    RestoreFailure, RestoreFault, RestoreLeft, SeedFault, SeedProblem, SendAgainFault,
+    SessionFault, Tier, Unfinished, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
+    UsernameText,
 };
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::port::username::UsernameFault;
@@ -1647,7 +1648,7 @@ fn assert_restores(backend: &SdkFirstRunBackend) {
 }
 
 /// The answer of a restore that failed with `fault` and left `left`.
-const fn failed(fault: RestoreFault, left: LeftBehind) -> Result<RestoreEnd, RestoreFailure> {
+const fn failed(fault: RestoreFault, left: RestoreLeft) -> Result<RestoreEnd, RestoreFailure> {
     Err(RestoreFailure { fault, left })
 }
 
@@ -1665,7 +1666,7 @@ fn a_kept_restore(dir: &Path) -> (SdkFirstRunBackend, MemoryDirectories, String,
     directories.now(Answers::SilentAfter(UNTIL_THE_DEVICE_IS_LISTED));
     assert_eq!(
         block_on(backend.restore()),
-        failed(UNREACHABLE, LeftBehind::Kept)
+        failed(UNREACHABLE, RestoreLeft::Kept)
     );
     directories.now(Answers::All);
     (backend, directories, seed, number)
@@ -1696,7 +1697,7 @@ fn an_account_is_restored_from_its_seed_with_its_own_number() {
     // The account that was found is used up.
     assert_eq!(
         block_on(backend.restore()),
-        failed(RestoreFault::Unclassified, LeftBehind::Kept)
+        failed(RestoreFault::Unclassified, RestoreLeft::Kept)
     );
     backend.shut_down();
     // The next start opens it as a normal account.
@@ -1717,7 +1718,7 @@ fn a_failed_restore_asks_the_disk_and_not_the_error_what_is_left() {
     directories.now(Answers::NoConnection);
     assert_eq!(
         block_on(backend.restore()),
-        failed(UNREACHABLE, LeftBehind::Nothing)
+        failed(UNREACHABLE, RestoreLeft::Nothing)
     );
     // The lock file holds nothing, and the next profile uses it.
     assert_eq!(
@@ -1730,7 +1731,7 @@ fn a_failed_restore_asks_the_disk_and_not_the_error_what_is_left() {
     directories.now(Answers::SilentAfter(0));
     assert_eq!(
         block_on(backend.restore()),
-        failed(UNREACHABLE, LeftBehind::Kept)
+        failed(UNREACHABLE, RestoreLeft::Kept)
     );
     assert_ne!(entries(dir.path()), Vec::<String>::new());
     backend.shut_down();
@@ -1752,7 +1753,10 @@ fn a_removed_restore_that_stopped(
     let first = block_on(made);
     finds(&backend, &first.seed);
     directories.now(answers);
-    assert_eq!(block_on(backend.restore()), failed(fault, LeftBehind::Kept));
+    assert_eq!(
+        block_on(backend.restore()),
+        failed(fault, RestoreLeft::Kept)
+    );
     directories.now(Answers::All);
     assert_eq!(directories.listed_devices(), 2);
     block_on(first.remove_the_others(PASSWORD, NODE, &directories));
@@ -1782,7 +1786,7 @@ fn gives_up(backend: &SdkFirstRunBackend, password: &str) -> Result<RestoreEnd, 
 /// The answer of a try to give a restore up when no question is open.
 const NO_QUESTION: Result<RestoreEnd, GiveUpFault> = Err(GiveUpFault::Failed(RestoreFailure {
     fault: RestoreFault::Unclassified,
-    left: LeftBehind::Kept,
+    left: RestoreLeft::Kept,
 }));
 
 #[test]
@@ -1845,7 +1849,7 @@ fn a_node_with_an_old_list_offers_no_deletion() {
     finds(&backend, &seed);
     assert_eq!(
         block_on(backend.restore()),
-        failed(RestoreFault::DeviceNotListed, LeftBehind::Kept)
+        failed(RestoreFault::DeviceNotListed, RestoreLeft::Kept)
     );
     assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
     // Another node showed the removal, so the profile knows it. The old list is
@@ -1861,7 +1865,7 @@ fn a_node_with_an_old_list_offers_no_deletion() {
     finds(&backend, &seed);
     assert_eq!(
         block_on(backend.restore()),
-        failed(RestoreFault::RemovalNotShown, LeftBehind::Kept)
+        failed(RestoreFault::RemovalNotShown, RestoreLeft::Kept)
     );
     assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
     assert_eq!(entries(dir.path()), before);
@@ -1886,7 +1890,7 @@ fn a_node_that_hides_the_removal_leads_to_no_other_question() {
     finds(&backend, &seed);
     assert_eq!(
         block_on(backend.ask_to_give_up(GiveUpCause::DeviceRemoved)),
-        failed(RestoreFault::RemovalNotShown, LeftBehind::Kept)
+        failed(RestoreFault::RemovalNotShown, RestoreLeft::Kept)
     );
     assert_eq!(gives_up(&backend, PASSWORD), NO_QUESTION);
     assert_eq!(entries(dir.path()), before);
@@ -1904,7 +1908,7 @@ fn a_stuck_restore(dir: &Path) -> (SdkFirstRunBackend, MemoryDirectories, String
     finds(&backend, &seed);
     assert_eq!(
         block_on(backend.restore()),
-        failed(RestoreFault::Stuck, LeftBehind::Kept)
+        failed(RestoreFault::Stuck, RestoreLeft::Kept)
     );
     assert_eq!(directories.listed_devices(), 2);
     finds(&backend, &seed);
@@ -1969,7 +1973,7 @@ fn a_disk_that_cannot_be_read_counts_as_a_kept_profile() {
         matches!(
             answer,
             Err(RestoreFailure {
-                left: LeftBehind::Kept,
+                left: RestoreLeft::Kept,
                 ..
             })
         ),
@@ -1990,7 +1994,7 @@ fn a_kept_restore_is_finished_in_the_same_run_without_the_password() {
         directories.now(Answers::SilentAfter(stopped));
         assert_eq!(
             block_on(backend.restore()),
-            failed(UNREACHABLE, LeftBehind::Kept),
+            failed(UNREACHABLE, RestoreLeft::Kept),
             "{stopped}"
         );
         directories.now(Answers::All);
@@ -2034,7 +2038,7 @@ fn the_seed_of_another_account_finishes_no_restore() {
     finds(&later, &seed);
     assert_eq!(
         block_on(later.restore()),
-        failed(RestoreFault::OtherAccount, LeftBehind::Kept)
+        failed(RestoreFault::OtherAccount, RestoreLeft::Kept)
     );
     later.shut_down();
 }
@@ -2077,7 +2081,7 @@ fn a_whole_account_of_another_seed_is_not_told_as_restored() {
     finds(&later, &seed);
     assert_eq!(
         block_on(later.restore()),
-        failed(RestoreFault::OtherAccount, LeftBehind::Kept)
+        failed(RestoreFault::OtherAccount, RestoreLeft::Kept)
     );
     later.shut_down();
 }
@@ -2096,7 +2100,7 @@ fn the_password_is_kept_for_an_unfinished_restore_and_for_no_other_fault() {
     finds(&later, &seed);
     assert_eq!(
         block_on(later.restore()),
-        failed(RestoreFault::Unclassified, LeftBehind::Kept)
+        failed(RestoreFault::Unclassified, RestoreLeft::Kept)
     );
     // The way back to the unlock drops the kept one.
     unlock_stopped(&later);
@@ -2104,7 +2108,7 @@ fn the_password_is_kept_for_an_unfinished_restore_and_for_no_other_fault() {
     finds(&later, &seed);
     assert_eq!(
         block_on(later.restore()),
-        failed(RestoreFault::Unclassified, LeftBehind::Kept)
+        failed(RestoreFault::Unclassified, RestoreLeft::Kept)
     );
     // So does the next unlock, also one that is refused.
     unlock_stopped(&later);
@@ -2115,7 +2119,7 @@ fn the_password_is_kept_for_an_unfinished_restore_and_for_no_other_fault() {
     finds(&later, &seed);
     assert_eq!(
         block_on(later.restore()),
-        failed(RestoreFault::Unclassified, LeftBehind::Kept)
+        failed(RestoreFault::Unclassified, RestoreLeft::Kept)
     );
     // With it the restore ends.
     unlock_stopped(&later);
@@ -2130,7 +2134,7 @@ fn a_restore_with_no_account_found_or_no_password_writes_nothing() {
     let (seed, _) = an_account_on(&directories);
     let dir = folder();
     let backend = start_over(dir.path(), &directories, Arc::new(SystemClock));
-    let nothing = || failed(RestoreFault::Unclassified, LeftBehind::Nothing);
+    let nothing = || failed(RestoreFault::Unclassified, RestoreLeft::Nothing);
     protect(&backend);
     assert_eq!(block_on(backend.restore()), nothing());
     let read = block_on(backend.read_seed(SecretText::from_field(seed.clone())));
@@ -2159,7 +2163,7 @@ fn an_account_that_came_into_the_folder_is_not_opened_by_a_restore() {
     let before = snapshot(dir.path());
     assert_eq!(
         block_on(backend.restore()),
-        failed(RestoreFault::ProfileExists, LeftBehind::Nothing)
+        failed(RestoreFault::ProfileExists, RestoreLeft::Nothing)
     );
     assert_eq!(
         block_on(backend.open_session()),

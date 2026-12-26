@@ -27,7 +27,7 @@
 //!   and for the creation). Every other text is constant.
 //! - "Nothing was changed" is written only where that is true.
 
-use crate::port::chat::Findable;
+use crate::port::deletion::LeftBehind;
 use crate::port::first_run::{
     CharacterPlace, CreateFault, FindFault, GroupAsked, IdOrigin, Leftover, NamesFault,
     NodeAddress, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause,
@@ -513,9 +513,9 @@ pub mod check {
 /// it shares with other screens, the other texts of this stage are not in it.
 pub mod finishing {
     use super::{
-        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, Leftover, NO_KEY_STORE_NOW, NodeRefusal, Notice,
-        OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault, TARGET_REFUSED,
-        Unsendable, keys, node,
+        CreateFault, FOLDER_TAKEN, KEY_STORE_LOST, LeftBehind, Leftover, NO_KEY_STORE_NOW,
+        NodeRefusal, Notice, OPEN_ELSEWHERE, PublishFault, SEED_STEP_STARTS_AGAIN, SessionFault,
+        TARGET_REFUSED, Unsendable, keys, node,
     };
 
     /// What every failed creation says beside its cause: the confirmed seed
@@ -684,15 +684,15 @@ pub mod finishing {
                 keys::not_finished::PARTLY_TITLE,
                 keys::not_finished::PARTLY_TEXT,
             ),
-            Leftover::KeyStoreEntry => Notice::info(
+            Leftover::KeyStore(LeftBehind::KeyStoreEntry) => Notice::info(
                 keys::not_finished::LEFT_TITLE,
                 keys::not_finished::LEFT_ENTRY,
             ),
-            Leftover::KeyStoreNote => Notice::info(
+            Leftover::KeyStore(LeftBehind::KeyStoreNote) => Notice::info(
                 keys::not_finished::LEFT_TITLE,
                 keys::not_finished::LEFT_FILE,
             ),
-            Leftover::DamagedKeyStoreNote => Notice::warn(
+            Leftover::KeyStore(LeftBehind::DamagedNote) => Notice::warn(
                 keys::not_finished::LEFT_TITLE,
                 keys::not_finished::LEFT_DAMAGED,
             ),
@@ -722,38 +722,11 @@ pub mod finishing {
 
 /// How people see you.
 pub mod names {
-    use super::{Counted, Findable, Key, NODE_UNREACHABLE, NamesFault, NoArgs, Notice, keys};
-    use crate::model::shell::strings::PersonNotice;
-    use crate::model::shell::strings::username::{self, node_fault};
+    use super::{Counted, Key, NODE_UNREACHABLE, NamesFault, NoArgs, Notice, keys};
+    use crate::model::username_words::{self as username, node_fault};
     use crate::port::username::UsernameFault;
+    use crate::text::look::PersonNotice;
     use crate::text::username::faults;
-
-    /// The title of the radio of `findable`, here and on the page of the own
-    /// username.
-    #[must_use]
-    pub const fn find_title(findable: Findable) -> Key<NoArgs> {
-        match findable {
-            Findable::NotPublished => keys::names::RADIO_NOT_PUBLISHED_TITLE,
-            // Not in the design, which adds ", link or QR code": neither is
-            // built.
-            Findable::FullUsernameOnly => keys::names::RADIO_FULL_USERNAME_TITLE,
-            Findable::ByName => keys::names::RADIO_BY_NAME_TITLE,
-        }
-    }
-
-    /// The sentence of the radio of `findable`. The design gives the third
-    /// radio a sentence that repeats the typed username; this client hears
-    /// no typing, so that radio has none.
-    #[must_use]
-    pub const fn find_text(findable: Findable) -> Option<Key<NoArgs>> {
-        match findable {
-            // Not in the design, which says "with a link or QR code": the
-            // contact card is the way that is built.
-            Findable::NotPublished => Some(keys::names::RADIO_NOT_PUBLISHED_TEXT),
-            Findable::FullUsernameOnly => Some(keys::names::RADIO_FULL_USERNAME_TEXT),
-            Findable::ByName => None,
-        }
-    }
 
     /// Where the names screen says why a submit did not finish.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

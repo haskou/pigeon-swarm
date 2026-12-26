@@ -21,6 +21,7 @@ use crate::model::first_run::{
     SeedHistory, SeedShown, Session, Stage, Unlock, Welcome,
 };
 use crate::port::chat::Findable;
+use crate::port::deletion::LeftBehind;
 use crate::port::doubles::{
     Call, PLANTED_NODE_ID, Script, account_number, group, node_address, reached_node,
 };
@@ -933,7 +934,7 @@ fn close_on_an_account_that_is_not_finished_closes_the_window_and_changes_nothin
         .chain(
             [
                 Leftover::KeyFile,
-                Leftover::DamagedKeyStoreNote,
+                Leftover::KeyStore(LeftBehind::DamagedNote),
                 Leftover::NotRead,
             ]
             .map(|left| Stage::Finishing(Finishing::NotAllRemoved(left))),

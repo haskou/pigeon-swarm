@@ -23,7 +23,11 @@ impl Rig {
     /// A start of the person. The loop and the tick start once the inbox is
     /// open; `opened` counts the times that the tries opened it.
     async fn press(&self, opened: &Opened) -> Result<u8, StartFault> {
-        let (shared, double, place) = (Rc::clone(&self.shared), self.double.clone(), self.place());
+        let (shared, double, place) = (
+            Rc::clone(&self.shared),
+            self.double.clone(),
+            self.place.clone(),
+        );
         let count = Rc::clone(opened);
         let go_on = move |rid| {
             count.set(count.get() + 1);
@@ -36,9 +40,8 @@ impl Rig {
                 NO_TICK
             ));
         };
-        let at = self.place();
-        let start = begin(&self.shared, &self.double, &at);
-        press(&self.shared, &self.double, self.place(), go_on, start).await
+        let start = begin(&self.shared, &self.double, &self.place);
+        press(&self.shared, &self.double, self.place.clone(), go_on, start).await
     }
 
     /// The node is away, and a start of the person found that out.

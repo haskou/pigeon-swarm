@@ -118,7 +118,7 @@ async fn a_receiver_that_runs_for_62_days_rotates_twice_wipes_and_refills_within
 // A step that the window cuts
 
 #[tokio::test(start_paused = true)]
-async fn a_step_that_the_window_cuts_runs_again_a_day_later_and_not_in_the_next_round() {
+async fn a_step_that_the_window_cuts_goes_on_beside_the_messages_and_sends_its_batch_once() {
     let mut bob = Bob::new().await;
     let message = bob.first_message_of("alice", BlobSource::Mailbox).await;
     let directory = IntroDirectory::default();
@@ -132,15 +132,10 @@ async fn a_step_that_the_window_cuts_runs_again_a_day_later_and_not_in_the_next_
     let read = receiver.receive(WINDOW, SECOND).await.unwrap();
     assert_eq!(text_of(Some(read)), TEXT, "the text is handed out");
     receiver.confirm_delivered().await.unwrap();
-    for after in [Duration::ZERO, short_of(DAY, SECOND)] {
-        bob.at(after);
+    for _ in 0..3 {
         cut(&mut receiver).await;
-        assert_eq!(directory.batches(), 1, "{after:?}: not in the same day");
     }
-
-    bob.at(DAY);
-    cut(&mut receiver).await;
-    assert_eq!(directory.batches(), 2, "a day later");
+    assert_eq!(directory.batches(), 1, "the same request");
 }
 
 // A pair whose new bundle reached no node
@@ -245,23 +240,15 @@ async fn a_node_that_takes_the_bundle_and_never_answers_does_not_escape_the_sile
     directory.answer_bundles(Answer::Never);
     bob.pair.set(Some(current_pair(&bob.peer.profile)));
     let bound = ROTATED + GRACE;
-    {
-        let mut receiver = bob.receiver_at(&directory);
-        bob.at(ROTATED);
-        cut(&mut receiver).await;
-        assert_eq!(directory.bundle_versions(), [2]);
-
-        // The round after the cut settles it a second before the bound, and its step is cut too.
-        bob.at(short_of(bound, SECOND));
-        cut(&mut receiver).await;
-        assert_eq!(directory.bundle_versions(), [2, 2]);
-        assert!(!bob.pair_has_stamp(), "a second before the bound");
-
-        bob.at(bound);
-        cut(&mut receiver).await;
-        assert_eq!(directory.bundle_versions(), [2, 2], "no step in this round");
-        bob.assert_pair_stamped_at(bound, "the round after the cut");
+    // Each receiver is closed while the bundle is on its way, and the round of the next one settles
+    // it: a second before the bound, and at the bound.
+    for (at, versions) in [(ROTATED, 1), (short_of(bound, SECOND), 2), (bound, 3)] {
+        assert!(!bob.pair_has_stamp(), "before {at:?}");
+        bob.at(at);
+        cut(&mut bob.receiver_at(&directory)).await;
+        assert_eq!(directory.bundle_versions().len(), versions);
     }
+    bob.assert_pair_stamped_at(bound, "the round after the cut");
 
     let bob = bob.reopened();
     bob.at(short_of(bound + GRACE, MILLISECOND));

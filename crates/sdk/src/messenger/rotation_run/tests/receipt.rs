@@ -23,7 +23,7 @@ use crate::{
         Received,
         devices::grants::{
             gate::{Held, HeldGrant},
-            receive::GrantKeeper as _,
+            receive::{GrantKeeper as _, GrantTurn},
         },
     },
     scripted::serving,
@@ -122,7 +122,7 @@ async fn a_session_starting_rotation_grant_is_kept_once_the_receivers_fetch_conf
             &correspondent.profile,
             &correspondent.account,
             &clock_of(&scene),
-            held,
+            &mut GrantTurn::new(held),
         )
         .await;
 
@@ -142,7 +142,7 @@ async fn a_session_starting_rotation_grant_is_dropped_when_the_served_list_does_
             &correspondent.profile,
             &correspondent.account,
             &clock_of(&scene),
-            held,
+            &mut GrantTurn::new(held),
         )
         .await;
 

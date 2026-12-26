@@ -7,22 +7,24 @@
 //! - The account and device id of a request come from a [`RemoteDevice`] (the active holder of an
 //!   id in a verified `DeviceList`) when sending and from an [`OwnIntroQueue`] when reading, and
 //!   only the request builders read them: a request cannot name any other device.
-//! - One ticket serves one blob: it is a local of [`send_intro`], taken and spent on the same
-//!   connection, never returned, stored or retried. A blob no node would store is refused before
-//!   the ticket is taken (section 2.7, step 2).
+//! - One ticket serves one blob: it is a local of [`send_intro`], or lies in the one delivery that
+//!   waits over calls, and is taken and spent on the same connection, never returned or spent
+//!   twice. A blob no node would store is refused before the ticket is taken (section 2.7, step 2).
 //! - Every refusal maps to the variant a sender needs; no error keeps the blob, the ticket or a
 //!   proof.
 //! - A read is proved over the peer id the handshake proved, answers go only through the capped
 //!   codec of `pigeon_net::mailbox_v1`, and a refusal is an error, never an empty answer.
 
+use libp2p::PeerId;
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, intro_queue_key::intro_queue_key,
 };
+use pigeon_net::mailbox_v1::{MailboxV1ClientCodec, WireRequest};
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengeRequest, ConfirmIntro, ErrorCode, IntroBlobNames, IntroTicket, PutIntro,
-        ReadIntro, Request, ReserveIntro, Response,
+        ChallengeRequest, ConfirmIntro, ErrorCode, IntroBlobNames, IntroQueueKey, IntroTicket,
+        PutIntro, ReadIntro, Request, ReserveIntro, Response,
         limits::{MAX_BLOB_BYTES, MIN_INTRO_BLOB_BYTES},
         notify::NotifyKind,
     },
@@ -33,7 +35,7 @@ use pigeon_sdk::{
     port::{IntroNode, IntroSigner, NoticeEvent, NotifyError, OwnIntroQueue, SendPermit},
 };
 
-use super::{ClassN, Libp2pNode, unexpected};
+use super::{ClassN, Libp2pNode, Subject, held::Exchange, nonce_of, unexpected};
 use crate::notify::intro_subscribe;
 
 /// Refuses a blob of a size no node stores in an intro queue, before a ticket
@@ -66,10 +68,14 @@ fn put_request(device: &RemoteDevice, ticket: IntroTicket, blob: Vec<u8>) -> Req
     })
 }
 
+/// The public name of the own queue at the node.
+fn queue_of(own: &OwnIntroQueue) -> IntroQueueKey {
+    intro_queue_key(own.account_id().as_bytes(), own.device_id().get())
+}
+
 /// The challenge for the "intro read" nonce of the own queue.
 fn read_challenge_request(own: &OwnIntroQueue) -> ChallengeRequest {
-    let queue = intro_queue_key(own.account_id().as_bytes(), own.device_id().get());
-    ChallengeRequest::IntroRead(queue)
+    ChallengeRequest::IntroRead(queue_of(own))
 }
 
 /// The request that reads the own queue: the proof of the device key over
@@ -154,6 +160,96 @@ fn blobs_of(response: Response) -> Result<Vec<Vec<u8>>, TransportError> {
     }
 }
 
+/// The read of the own queue: a challenge, and a `ReadIntro` with the proof of the device key.
+struct QueueRead<'a> {
+    own: &'a OwnIntroQueue,
+    signer: IntroSigner<'a>,
+}
+
+impl Exchange<MailboxV1ClientCodec> for QueueRead<'_> {
+    type Number = ChallengeNonce;
+    type Answer = Vec<Vec<u8>>;
+    type Error = TransportError;
+
+    fn number_request(&self) -> WireRequest {
+        Request::Challenge(read_challenge_request(self.own)).into()
+    }
+
+    fn number_of(response: Response) -> Result<ChallengeNonce, TransportError> {
+        nonce_of(response)
+    }
+
+    fn signed(self, node: &PeerId, nonce: ChallengeNonce) -> Result<WireRequest, TransportError> {
+        Ok(read_request(self.own, self.signer, &node.to_bytes(), nonce)?.into())
+    }
+
+    fn answer_of(response: Response) -> Result<Vec<Vec<u8>>, TransportError> {
+        blobs_of(response)
+    }
+}
+
+/// The delivery of `blob` into the queue of `device`: a ticket, and a `PutIntro` that spends it.
+struct Delivery<'a> {
+    device: &'a RemoteDevice,
+    blob: Vec<u8>,
+}
+
+impl Exchange<MailboxV1ClientCodec> for Delivery<'_> {
+    type Number = IntroTicket;
+    type Answer = ();
+    type Error = IntroSendError;
+
+    fn number_request(&self) -> WireRequest {
+        reserve_request(self.device).into()
+    }
+
+    fn number_of(response: Response) -> Result<IntroTicket, IntroSendError> {
+        ticket_of(response)
+    }
+
+    fn signed(self, _node: &PeerId, ticket: IntroTicket) -> Result<WireRequest, TransportError> {
+        Ok(put_request(self.device, ticket, self.blob).into())
+    }
+
+    fn answer_of(response: Response) -> Result<(), IntroSendError> {
+        put_outcome(response)
+    }
+}
+
+/// The confirm of `names` of the own queue. The nonce of the read is spent, so it redeems one of
+/// its own.
+struct QueueConfirm<'a> {
+    own: &'a OwnIntroQueue,
+    names: &'a IntroBlobNames,
+    signer: IntroSigner<'a>,
+}
+
+impl Exchange<MailboxV1ClientCodec> for QueueConfirm<'_> {
+    type Number = ChallengeNonce;
+    type Answer = ();
+    type Error = TransportError;
+
+    fn number_request(&self) -> WireRequest {
+        Request::Challenge(read_challenge_request(self.own)).into()
+    }
+
+    fn number_of(response: Response) -> Result<ChallengeNonce, TransportError> {
+        nonce_of(response)
+    }
+
+    fn signed(self, node: &PeerId, nonce: ChallengeNonce) -> Result<WireRequest, TransportError> {
+        let node = node.to_bytes();
+        Ok(confirm_request(self.own, self.signer, &node, nonce, self.names)?.into())
+    }
+
+    fn answer_of(response: Response) -> Result<(), TransportError> {
+        match response {
+            Response::ConfirmIntro => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+}
+
 impl Libp2pNode<ClassN> {
     /// Asks for a ticket for the queue of `device`. Private: a ticket is spent
     /// by [`Self::put_intro_blob`] on this connection and by nothing else.
@@ -197,16 +293,37 @@ impl IntroNode for Libp2pNode<ClassN> {
         self.put_intro_blob(device, ticket, blob).await
     }
 
+    async fn send_intro_on(
+        &mut self,
+        device: &RemoteDevice,
+        blob: Vec<u8>,
+        _permit: SendPermit<'_>,
+    ) -> Result<(), IntroSendError> {
+        check_blob_size(blob.len())?;
+        let subject = Subject::Delivery(Box::new(*device), blob.clone());
+        let delivery = Delivery { device, blob };
+        self.beside
+            .go_on(&mut self.connection, subject, delivery)
+            .await
+    }
+
     async fn read_own_intro(
         &mut self,
         own: &OwnIntroQueue,
         signer: IntroSigner<'_>,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
-        let nonce = self.challenge(read_challenge_request(own)).await?;
-        // The peer id is the one the handshake of this connection proved.
-        let request = read_request(own, signer, &Self::node_peer_id(self), nonce)?;
-        let response = self.connection.request(request.into()).await?;
-        blobs_of(response)
+        self.read.clear();
+        self.read_own_intro_on(own, signer).await
+    }
+
+    async fn read_own_intro_on(
+        &mut self,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
+    ) -> Result<Vec<Vec<u8>>, TransportError> {
+        let subject = Subject::Queue(queue_of(own));
+        let read = QueueRead { own, signer };
+        self.read.go_on(&mut self.connection, subject, read).await
     }
 
     async fn confirm_own_intro(
@@ -215,13 +332,11 @@ impl IntroNode for Libp2pNode<ClassN> {
         names: &IntroBlobNames,
         signer: IntroSigner<'_>,
     ) -> Result<(), TransportError> {
-        // The nonce of the read is spent: the confirm redeems one of its own.
-        let nonce = self.challenge(read_challenge_request(own)).await?;
-        let request = confirm_request(own, signer, &Self::node_peer_id(self), nonce, names)?;
-        match self.connection.request(request.into()).await? {
-            Response::ConfirmIntro => Ok(()),
-            other => Err(unexpected(&other)),
-        }
+        let subject = Subject::Confirm(queue_of(own), names.clone());
+        let confirm = QueueConfirm { own, names, signer };
+        self.beside
+            .go_on(&mut self.connection, subject, confirm)
+            .await
     }
 
     async fn subscribe_intro(

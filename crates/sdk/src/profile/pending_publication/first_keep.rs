@@ -10,11 +10,15 @@ use pigeon_proto::directory::PrekeyBatch;
 #[cfg(test)]
 use pigeon_proto::identity_records::NetworkId;
 
-#[cfg(test)]
-use super::Attempt;
-#[cfg(test)]
-use super::custody::StoredLedger;
 use super::{PendingPublication, PendingWrite, publication_stamp_seconds};
+#[cfg(test)]
+use super::{
+    Refill,
+    custody::StoredLedger,
+    refill::{RefillError, Refilled},
+};
+#[cfg(test)]
+use crate::profile::PrekeyStep;
 #[cfg(test)]
 use crate::{directory::DirectoryClient, port::DirectoryNode};
 use crate::{
@@ -23,6 +27,13 @@ use crate::{
     identity::{AccountCreation, custody_failure},
     profile::{Profile, ProfileError, StoredRecord},
 };
+
+/// One whole refill: its result, and whether a batch reached the node; tests only.
+#[cfg(test)]
+pub(crate) struct Attempt {
+    pub(crate) result: Result<Refilled, RefillError>,
+    pub(crate) reached: bool,
+}
 
 /// What a first publication keeps: public records and signed messages, and the private
 /// halves of the keys they offer.
@@ -159,7 +170,22 @@ impl Profile {
         &self,
         directory: &mut DirectoryClient<N>,
         network: &NetworkId,
+    ) -> PrekeyStep {
+        let mut step = PrekeyStep::default();
+        self.keep_prekeys(directory, network, &mut step).await;
+        step
+    }
+
+    /// One whole refill at `directory`; tests only.
+    pub(crate) async fn refill_for_tests<N: DirectoryNode>(
+        &self,
+        network: &NetworkId,
+        directory: &mut DirectoryClient<N>,
     ) -> Attempt {
-        self.keep_prekeys(directory, network).await
+        let mut reached = false;
+        let result = self
+            .refill_one_time_prekeys(network, directory, &mut Refill::default(), &mut reached)
+            .await;
+        Attempt { result, reached }
     }
 }

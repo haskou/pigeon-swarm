@@ -27,6 +27,8 @@ mod local_reads;
 mod lock_bound;
 mod owner_stack;
 mod silent_node;
+mod slow_line;
+mod slow_work;
 mod strangers;
 mod unsent;
 

@@ -107,6 +107,7 @@ impl Profile {
             contact_sweep: _,
             reading_nodes: _,
             empty_reads: _,
+            bundle_on_its_way: _,
             history_retention_schedule: _,
             contact_device_notices,
             name_changes,

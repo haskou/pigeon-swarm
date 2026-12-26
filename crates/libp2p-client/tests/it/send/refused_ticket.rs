@@ -27,7 +27,7 @@ const TICKETS_AT_ONCE: usize = 5;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn eight_first_texts_all_arrive_in_order_once_the_contact_answers() {
-    let (_node, address) = NodeProcess::identities_and_mailboxes();
+    let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let roles = roles_of(&address);
     let (alice, bob) = (
         Party::published_at(&[&address]).await,

@@ -191,7 +191,15 @@ right to read; the notice proves nothing to the client and removes nothing.
    round of both, and the floor of 500 ms binds the round (stricter than per source, never faster). A source whose stream is up
    and whose answer was full is read again at the end of the floor with no notice, because the next page has none to wait for.
    A blob that was read and kept for a cause of this device, not of the node, is read again at the next notice or poll, not on
-   a timer of its own.
+   a timer of its own. A round may span several calls of `receive`: a window that ends leaves the read that is out with its
+   connection, the next call goes on with that read, and a source that has its outcome is not read again before the round is over
+   ([ADR 0021 section 2.14](0021-mailbox-write-permission.md#214-cost-per-write-on-the-node), "A read that outlives its call"). After 8
+   messages in a row of the mailbox, or 64 while the last read of the intro queue failed, the next round reads the intro queue first. A
+   notice of the mailbox that arrives while a round waits for the intro queue ends that wait and the mailbox is read again, inside
+   the floor of rule 2; the read of the queue stays out. With the stream of the mailbox not up the wait ends in the same way after
+   10 s. After a read for such news that took over 15 s in a round in which the queue has not ended, or when a read of the
+   queue got no end in its 60 s, the queue is read
+   first and no news ends that wait. ADR 0021 section 2.14, "Which source is waited for", has every such state and its end.
 
 ### 2.4 When the stream is down: the fallback
 

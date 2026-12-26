@@ -4094,6 +4094,7 @@ input {
   outline: var(--focus-ring);
 }
 
+.segment[aria-disabled="true"],
 .switch[aria-disabled="true"] {
   cursor: default;
   opacity: 0.6;

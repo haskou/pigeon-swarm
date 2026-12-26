@@ -172,6 +172,13 @@ impl OwnMailboxNode for Net {
         self.ask("fetch", Ok(Vec::new())).await
     }
 
+    async fn fetch_on(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+    ) -> Result<Vec<Vec<u8>>, TransportError> {
+        self.ask("fetch_on", Ok(Vec::new())).await
+    }
+
     async fn confirm(
         &mut self,
         _mailbox_key: &MailboxKey,
@@ -213,12 +220,29 @@ impl IntroNode for Net {
         self.ask("send_intro", Ok(())).await
     }
 
+    async fn send_intro_on(
+        &mut self,
+        _device: &RemoteDevice,
+        _blob: Vec<u8>,
+        _permit: SendPermit<'_>,
+    ) -> Result<(), IntroSendError> {
+        self.ask("send_intro_on", Ok(())).await
+    }
+
     async fn read_own_intro(
         &mut self,
         _own: &OwnIntroQueue,
         _signer: IntroSigner<'_>,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         self.ask("read_own_intro", Ok(Vec::new())).await
+    }
+
+    async fn read_own_intro_on(
+        &mut self,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
+    ) -> Result<Vec<Vec<u8>>, TransportError> {
+        self.ask("read_own_intro_on", Ok(Vec::new())).await
     }
 
     async fn confirm_own_intro(
@@ -258,6 +282,22 @@ impl DirectoryNode for Net {
             Ok(DirectoryResponse::PublishRecord { version: 1 }),
         )
         .await
+    }
+
+    async fn request_on(
+        &mut self,
+        _asked: DirectoryRequest,
+        _via: &ViaClient,
+    ) -> Result<DirectoryResponse, TransportError> {
+        self.ask(
+            "request_on",
+            Ok(DirectoryResponse::PublishRecord { version: 1 }),
+        )
+        .await
+    }
+
+    fn forget_request(&mut self) {
+        self.asked.lock().unwrap().push("forget_request");
     }
 }
 
@@ -411,21 +451,26 @@ const DIALS: [&str; 4] = [
     "connect_linking",
 ];
 
-const OWN: [&str; 5] = [
+const OWN: [&str; 6] = [
     "register",
     "register_admitted",
     "fetch",
+    "fetch_on",
     "confirm",
     "subscribe_mailbox",
 ];
 
-const OUTBOUND: [&str; 5] = [
+const OUTBOUND: [&str; 7] = [
     "put",
     "send_intro",
+    "send_intro_on",
     "read_own_intro",
+    "read_own_intro_on",
     "confirm_own_intro",
     "subscribe_intro",
 ];
+
+const DIRECTORY: [&str; 2] = ["request", "request_on"];
 
 const LINKING: [&str; 7] = [
     "publish_linking_bundle",
@@ -439,7 +484,7 @@ const LINKING: [&str; 7] = [
 
 /// Every request, by its name.
 fn requests() -> Vec<&'static str> {
-    [&OWN[..], &OUTBOUND, &["request"], &LINKING].concat()
+    [&OWN[..], &OUTBOUND, &DIRECTORY, &LINKING].concat()
 }
 
 async fn dial(net: &Net, name: &str) -> End {
@@ -462,6 +507,7 @@ async fn ask_own(node: &mut impl OwnMailboxNode, with: &Arguments, name: &str) -
             end_of(&node.register_admitted(&with.record(), &token, permit).await)
         }
         "fetch" => end_of(&node.fetch(&with.mailbox_key).await),
+        "fetch_on" => end_of(&node.fetch_on(&with.mailbox_key).await),
         "confirm" => {
             let digest = MailboxBlobDigest::new([1; MAILBOX_BLOB_DIGEST_BYTES]);
             let digests = MailboxBlobDigests::new(vec![digest]).unwrap();
@@ -486,7 +532,9 @@ async fn ask_outbound(
             end_of(&sent.await)
         }
         "send_intro" => end_of_intro(node.send_intro(&with.device, vec![1], permit).await),
+        "send_intro_on" => end_of_intro(node.send_intro_on(&with.device, vec![1], permit).await),
         "read_own_intro" => end_of(&node.read_own_intro(&queue, with.signer()).await),
+        "read_own_intro_on" => end_of(&node.read_own_intro_on(&queue, with.signer()).await),
         "confirm_own_intro" => {
             let names = Arguments::names();
             end_of(&node.confirm_own_intro(&queue, &names, with.signer()).await)
@@ -535,7 +583,12 @@ async fn ask(net: &Net, with: &Arguments, name: &str) -> End {
             kind: RecordKind::IdentityDoc,
             account_id: [1; 32],
         };
-        end_of(&node.request(request, &ViaClient::for_test()).await)
+        let via = ViaClient::for_test();
+        match name {
+            "request" => end_of(&node.request(request, &via).await),
+            "request_on" => end_of(&node.request_on(request, &via).await),
+            other => panic!("no request {other}"),
+        }
     }
 }
 
@@ -616,4 +669,17 @@ async fn a_connection_names_its_node_and_hands_over_the_notices_of_its_node() {
     assert_eq!(LinkingNode::node_peer_id(&linking), b"node");
     assert_eq!(own.next_mailbox_notice().await, NoticeEvent::Notice);
     assert_eq!(outbound.next_intro_notice().await, NoticeEvent::Notice);
+}
+
+/// Without it an answer from before a pause would go to the next equal request: a contact would
+/// be judged by a device list of any age.
+#[tokio::test]
+async fn a_connection_hands_on_that_a_request_left_out_is_forgotten() {
+    let net = Net::new(Node::Silent, false);
+    let connector = net.connector();
+    let mut directory = connector.connect_directory(ADDRESS_ONE).await.unwrap();
+
+    directory.forget_request();
+
+    assert_eq!(net.asked(), ["forget_request"]);
 }

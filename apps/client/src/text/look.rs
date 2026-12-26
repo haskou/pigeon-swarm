@@ -5,7 +5,7 @@
 //! The model picks one of these for a state, and a component draws it. Both
 //! layers may name this module, so no screen maps a tone to a look of its own.
 
-use super::{Key, NoArgs};
+use super::{Key, Named, NoArgs};
 
 /// How loud a notice is: the colour and the icon of its box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +69,48 @@ impl Notice {
             title,
             text,
         }
+    }
+}
+
+/// One line of a notice: a message with no name, or one with the place of a
+/// text the client did not write, which the screen puts there. That text is the
+/// username of the user or the address of a node, never the name of another
+/// person: a name can read as a sentence of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    /// A message with no name in it.
+    Plain(Key<NoArgs>),
+    /// A message with the place of a username of the user or of an address.
+    Named(Key<Named>),
+}
+
+/// A notice that may hold a username of the user, or the address of a node, in
+/// its title or its sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersonNotice {
+    /// How loud it is.
+    pub tone: Tone,
+    /// Its title.
+    pub title: Line,
+    /// Its sentence.
+    pub text: Line,
+}
+
+impl PersonNotice {
+    /// A notice with the title `title` and the sentence `text`.
+    #[must_use]
+    pub const fn new(tone: Tone, title: Line, text: Line) -> Self {
+        Self { tone, title, text }
+    }
+
+    /// A notice with neither.
+    #[must_use]
+    pub const fn plain(notice: Notice) -> Self {
+        Self::new(
+            notice.tone,
+            Line::Plain(notice.title),
+            Line::Plain(notice.text),
+        )
     }
 }
 

@@ -34,7 +34,7 @@ use tokio::sync::Mutex;
 
 use super::super::connector;
 use super::alike;
-use super::calls::{fetch_once, fetch_profile, reserved, roles_of, stored};
+use super::calls::{fetch_once, fetch_profile, of_the_open_account, reserved, roles_of, stored};
 use super::inbox::text_of;
 use super::list::{Pages, walk_from_start};
 use super::mapping::{list_fault, send_fault, trust_read};
@@ -62,9 +62,16 @@ struct Read {
 
 /// The port call `requests`: every page of the list.
 pub(super) async fn requests(shared: &SharedState) -> Result<RequestList, ListFault> {
-    let handle = stored(shared).ok_or(ListFault::Closed)?;
+    of_the_open_account(shared, ListFault::Closed, async |handle| {
+        read_requests(shared, &handle).await
+    })
+    .await
+}
+
+/// Every page of the list, whose names and accounts the session keeps then.
+async fn read_requests(shared: &SharedState, handle: &Handle) -> Result<RequestList, ListFault> {
     let reserved = reserved(shared).ok_or(ListFault::Closed)?;
-    let read = held(&handle, &reserved).await?;
+    let read = held(handle, &reserved).await?;
     alike::requests_are(
         shared,
         read.rows

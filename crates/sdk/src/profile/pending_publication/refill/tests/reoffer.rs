@@ -441,7 +441,7 @@ async fn a_removed_device_offers_nothing_and_changes_nothing() {
     let mut directory = crate::directory::DirectoryClient::new(PoolNode::holding(60));
     let attempt = device
         .profile
-        .refill_one_time_prekeys(&public(), &mut directory)
+        .refill_for_tests(&public(), &mut directory)
         .await;
 
     assert!(!attempt.reached);

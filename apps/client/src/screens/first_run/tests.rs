@@ -28,8 +28,8 @@ use crate::port::doubles::{
 };
 use crate::port::first_run::{
     AfterPublish, CreateFault, DisplayName, FindFault, FirstRunBackend, GiveUp, GiveUpCause,
-    GroupPlaces, LeftBehind, Leftover, MemorySize, NamesFault, NodeEntry, NodeRefusal,
-    OpenAppFault, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreFault,
+    GroupPlaces, Leftover, MemorySize, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
+    ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreFault, RestoreLeft,
     SeedFault, SeedProblem, SessionFault, Tier, UnlockFault, Unsendable, UsernameText,
 };
 use crate::port::username::{NodeFault, UsernameFault};
@@ -398,9 +398,9 @@ const FOLDER_PAGES: [FolderPage; 13] = [
 const LEFTOVERS: [Leftover; 6] = [
     Leftover::Account,
     Leftover::KeyFile,
-    Leftover::KeyStoreEntry,
-    Leftover::KeyStoreNote,
-    Leftover::DamagedKeyStoreNote,
+    Leftover::KeyStore(Rest::KeyStoreEntry),
+    Leftover::KeyStore(Rest::KeyStoreNote),
+    Leftover::KeyStore(Rest::DamagedNote),
     Leftover::NotRead,
 ];
 
@@ -674,7 +674,7 @@ fn give_up_states() -> Vec<(Restore, Session)> {
     }
     // A try to give it up that ended for another reason keeps the offer.
     let fault = RestoreFault::Node(FindFault::Unreachable);
-    let left = LeftBehind::Kept;
+    let left = RestoreLeft::Kept;
     all.push((Restore::Failed { fault, left }, session()));
     all
 }
@@ -717,8 +717,8 @@ fn attempt_states() -> Vec<(String, Stage, Session)> {
     all.extend(give_up_states());
     for fault in restore_faults() {
         for (left, session) in [
-            (LeftBehind::Nothing, restoring()),
-            (LeftBehind::Kept, finishing_a_restore()),
+            (RestoreLeft::Nothing, restoring()),
+            (RestoreLeft::Kept, finishing_a_restore()),
         ] {
             let fault = fault.clone();
             all.push((Restore::Failed { fault, left }, session));
@@ -1243,9 +1243,7 @@ fn the_lists_of_variants_hold_every_variant() {
         match left {
             Leftover::Account
             | Leftover::KeyFile
-            | Leftover::KeyStoreEntry
-            | Leftover::KeyStoreNote
-            | Leftover::DamagedKeyStoreNote
+            | Leftover::KeyStore(Rest::KeyStoreEntry | Rest::KeyStoreNote | Rest::DamagedNote)
             | Leftover::NotRead => {}
         }
     }

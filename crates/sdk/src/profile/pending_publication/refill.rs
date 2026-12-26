@@ -33,7 +33,7 @@ use super::{
 };
 use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
-    error::SdkError,
+    error::{SdkError, TransportError},
     port::DirectoryNode,
     profile::{NodeFaultCause, Profile, ProfileError, transaction::SWAP_ROUNDS},
 };
@@ -50,9 +50,10 @@ use state::{Raise, State};
 pub(crate) use tests::{ledgered_ids, plant_published_node, retired_ids};
 
 /// What a new batch carries besides the keys the list of the node holds.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 enum Offer {
     /// Fresh keys for the room under the cap.
+    #[default]
     Room,
     /// No fresh key: the batch signed again after a `STALE` answer carries the
     /// same keys as the batch it replaces.
@@ -114,6 +115,17 @@ pub(crate) enum RefillError {
     ReceiptInvalid,
 }
 
+impl RefillError {
+    /// How a request to the node failed, when that is what stopped the refill.
+    pub(crate) const fn of_the_wire(&self) -> Option<&TransportError> {
+        if let Self::Sdk(SdkError::Transport(error)) = self {
+            Some(error)
+        } else {
+            None
+        }
+    }
+}
+
 /// What a refill did: the batch it sent last and the node's report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Refilled {
@@ -132,34 +144,18 @@ struct NodeInNetwork<'a> {
     node_peer_id: &'a [u8],
 }
 
-/// A refill and whether it reached a node: `reached` is true once a batch was
-/// handed to the node's connection, whatever the node answered, and false for a
-/// refill that stopped before (a removed device, a publication in progress, a
-/// refusal of the local records). The step of the receiver stamps the silent
-/// nodes only when it is true.
-#[derive(Debug)]
-pub(crate) struct Attempt {
-    /// A batch was handed to the node's connection.
-    pub(crate) reached: bool,
-    /// What the refill did.
-    pub(crate) result: Result<Refilled, RefillError>,
-}
-
-#[cfg(test)]
-impl Attempt {
-    /// The attempt of a test double that sends nothing: no node reached, no key.
-    pub(crate) const fn nothing_sent() -> Self {
-        Self {
-            reached: false,
-            result: Ok(Refilled {
-                keys: 0,
-                receipt: PrekeyReceipt {
-                    stored: 0,
-                    rejected: 0,
-                },
-            }),
-        }
-    }
+/// How far a refill came. It lives over calls: a call that is dropped while its batch is out leaves
+/// it here, and the next one sends the same bytes.
+#[derive(Default)]
+pub(crate) struct Refill {
+    /// The batch that an earlier refill left unconfirmed was sent again, or there was none.
+    resent: bool,
+    start: Start,
+    offer: Offer,
+    /// The batch that this refill signed and that has no answer yet. A call that goes on takes its
+    /// answer as the one to this batch: taken for a batch of an earlier refill, a second one would
+    /// be signed behind it, at every call.
+    out: Option<KeptBatch>,
 }
 
 impl Profile {
@@ -167,27 +163,18 @@ impl Profile {
     /// then a new batch of the room under the cap (the module documentation
     /// gives the order); the node's ledger entry is attributed to `network`
     /// before anything is sent. A failure that proves nothing leaves the keys
-    /// and signed bytes for the next refill.
+    /// and signed bytes for the next refill. `reached` is set once a batch is
+    /// handed to the node's connection, whatever the node answers, and stays
+    /// for a refill that stopped before (a removed device, a publication in
+    /// progress, a refusal of the local records).
     pub(crate) async fn refill_one_time_prekeys<N: DirectoryNode>(
         &self,
         network: &NetworkId,
         directory: &mut DirectoryClient<N>,
-    ) -> Attempt {
-        let mut reached = false;
-        let result = self
-            .refill_reaching(network.as_bytes(), directory, &mut reached)
-            .await;
-        Attempt { reached, result }
-    }
-
-    /// The refill of [`Self::refill_one_time_prekeys`]; sets `reached` when a
-    /// batch is handed to the node.
-    async fn refill_reaching<N: DirectoryNode>(
-        &self,
-        network: &[u8],
-        directory: &mut DirectoryClient<N>,
+        refill: &mut Refill,
         reached: &mut bool,
     ) -> Result<Refilled, RefillError> {
+        let network = network.as_bytes();
         let _ = self.refuse_sending_when_removed()?;
         match self.publication_state()? {
             PublicationState::Interrupted(_) => return Err(RefillError::PublicationInProgress),
@@ -198,25 +185,27 @@ impl Profile {
         if state.ledger().needs_network(&node_peer_id, network) {
             self.settle(|state| state.attribute(&node_peer_id, network))?;
         }
-        let mut start = Start::Next;
-        if let Some(signed) = self.mark_resent(&node_peer_id)?
-            && let Transmitted::Stale { current, .. } = transmit(
-                self,
-                directory,
-                &node_peer_id,
-                signed,
-                Origin::Resent,
-                reached,
-            )
-            .await?
-        {
-            start = Start::AfterStale(current);
+        if !refill.resent {
+            if let Some(signed) = self.mark_resent(&node_peer_id)?
+                && let Transmitted::Stale { current, .. } = transmit(
+                    self,
+                    directory,
+                    &node_peer_id,
+                    signed,
+                    Origin::Resent,
+                    reached,
+                )
+                .await?
+            {
+                refill.start = Start::AfterStale(current);
+            }
+            refill.resent = true;
         }
         let node = NodeInNetwork {
             network,
             node_peer_id: &node_peer_id,
         };
-        self.send_new(&node, directory, start, reached).await
+        self.send_new(&node, directory, refill, reached).await
     }
 
     /// Marks the batch kept for `node_peer_id`, if any, as sent again and
@@ -230,37 +219,43 @@ impl Profile {
 
     /// Signs and sends one new batch of the room under the cap; after a
     /// `STALE` answer, one more above the floor it reports, and no more. A first
-    /// request that was answered `STALE` is signed again with the same keys.
+    /// request that was answered `STALE` is signed again with the same keys. A batch
+    /// that a dropped call left out is sent on, and no other one is signed.
     async fn send_new<N: DirectoryNode>(
         &self,
         node: &NodeInNetwork<'_>,
         directory: &mut DirectoryClient<N>,
-        mut start: Start,
+        refill: &mut Refill,
         reached: &mut bool,
     ) -> Result<Refilled, RefillError> {
         let node_peer_id = node.node_peer_id;
-        let mut offer = Offer::Room;
-        loop {
-            let kept = self.keep_new_batch(node, start, offer)?;
+        // The new batch and the one signed again, so no node keeps this device signing.
+        for _ in 0..2 {
+            let kept = match &mut refill.out {
+                Some(kept) => kept,
+                empty => empty.insert(self.keep_new_batch(node, refill.start, refill.offer)?),
+            };
             let keys = kept.batch.one_time_prekeys.len();
             let origin = Origin::First { taken: &kept.taken };
-            match transmit(self, directory, node_peer_id, kept.batch, origin, reached).await? {
+            let batch = kept.batch.clone();
+            let answer = transmit(self, directory, node_peer_id, batch, origin, reached).await;
+            refill.out = None;
+            match answer? {
                 Transmitted::Answered(receipt) => return Ok(Refilled { keys, receipt }),
                 Transmitted::Stale {
                     current,
                     first_request,
-                } if matches!(start, Start::Next) => {
-                    start = Start::AfterStale(current);
+                } if matches!(refill.start, Start::Next) => {
+                    refill.start = Start::AfterStale(current);
                     if first_request {
-                        offer = Offer::ListOnly;
+                        refill.offer = Offer::ListOnly;
                     }
                 }
-                Transmitted::Stale { .. } => {
-                    return Err(RefillError::NodeFault(NodeFaultCause::StaleAfterResign));
-                }
+                Transmitted::Stale { .. } => break,
                 Transmitted::Refused(error) => return Err(SdkError::from(error).into()),
             }
         }
+        Err(RefillError::NodeFault(NodeFaultCause::StaleAfterResign))
     }
 
     /// Reserves the sequence, signs the batch (the keys of the list when nothing

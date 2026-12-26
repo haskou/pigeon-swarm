@@ -120,7 +120,6 @@ use self::{
 use crate::{
     AsMessagingTarget, ConfirmedProfile, ContactCard, InboxOutcome, InboxReads, NetworkId,
     NodeRoles, PendingRotation, RecheckSettings,
-    error::TransportError,
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
@@ -738,32 +737,6 @@ impl Handle {
         receiver: ReceiverId,
     ) -> impl Future<Output = Result<(), HandleError>> + Send + use<> {
         self.call(|reply| Command::ConfirmDelivered {
-            receiver: Slot::new(receiver),
-            reply,
-        })
-    }
-
-    /// The error of the last read of the own mailbox: [`Receiver::last_mailbox_error`].
-    ///
-    /// [`Receiver::last_mailbox_error`]: crate::Receiver::last_mailbox_error
-    pub fn last_mailbox_error(
-        &self,
-        receiver: ReceiverId,
-    ) -> impl Future<Output = Result<Option<TransportError>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::LastMailboxError {
-            receiver: Slot::new(receiver),
-            reply,
-        })
-    }
-
-    /// The error of the last read of the own intro queue: [`Receiver::last_intro_error`].
-    ///
-    /// [`Receiver::last_intro_error`]: crate::Receiver::last_intro_error
-    pub fn last_intro_error(
-        &self,
-        receiver: ReceiverId,
-    ) -> impl Future<Output = Result<Option<TransportError>, HandleError>> + Send + use<> {
-        self.call(|reply| Command::LastIntroError {
             receiver: Slot::new(receiver),
             reply,
         })

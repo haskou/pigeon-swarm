@@ -12,7 +12,7 @@ use pigeon_proto::{
     mailbox_v1::{IntroBlobNames, MailboxBlobDigests},
 };
 
-use super::{Connection, Faulty, HeldIntro, HeldPut, Op, settle};
+use super::{Connection, Faulty, HeldIntro, HeldPut, Op, Verdict, settle};
 use pigeon_sdk::{
     error::{IntroSendError, TransportError},
     port::{
@@ -70,6 +70,12 @@ impl<N: OwnMailboxNode> OwnMailboxNode for Faulty<N> {
         settle(&verdict, || self.inner.fetch(mailbox_key)).await
     }
 
+    // One read of the plan, as `fetch`: the plan counts the calls that ask for the mailbox.
+    async fn fetch_on(&mut self, mailbox_key: &MailboxKey) -> Result<Vec<Vec<u8>>, TransportError> {
+        let verdict = self.begin(&self.call(Some(Op::Fetch)));
+        settle(&verdict, || self.inner.fetch_on(mailbox_key)).await
+    }
+
     async fn confirm(
         &mut self,
         mailbox_key: &MailboxKey,
@@ -125,13 +131,14 @@ impl<N: OutboundNode> OutboundNode for Faulty<N> {
     }
 }
 
-impl<N: IntroNode> IntroNode for Faulty<N> {
-    async fn send_intro(
-        &mut self,
+impl<N: IntroNode> Faulty<N> {
+    /// The verdict of the plan on a send of `blob` to `device`, with the blob; `None` when the plan
+    /// keeps the blob back.
+    fn judges_intro(
+        &self,
         device: &RemoteDevice,
         blob: Vec<u8>,
-        permit: SendPermit<'_>,
-    ) -> Result<(), IntroSendError> {
+    ) -> Result<Option<(Verdict, Vec<u8>)>, IntroSendError> {
         let mut call = self.call(Some(Op::SendIntro));
         call.device = Some(device.device_id());
         call.first_byte = blob.first().copied();
@@ -145,9 +152,35 @@ impl<N: IntroNode> IntroNode for Faulty<N> {
                 device: *device,
                 blob,
             });
-            return Ok(());
+            return Ok(None);
         }
+        Ok(Some((verdict, blob)))
+    }
+}
+
+impl<N: IntroNode> IntroNode for Faulty<N> {
+    async fn send_intro(
+        &mut self,
+        device: &RemoteDevice,
+        blob: Vec<u8>,
+        permit: SendPermit<'_>,
+    ) -> Result<(), IntroSendError> {
+        let Some((verdict, blob)) = self.judges_intro(device, blob)? else {
+            return Ok(());
+        };
         settle(&verdict, || self.inner.send_intro(device, blob, permit)).await
+    }
+
+    async fn send_intro_on(
+        &mut self,
+        device: &RemoteDevice,
+        blob: Vec<u8>,
+        permit: SendPermit<'_>,
+    ) -> Result<(), IntroSendError> {
+        let Some((verdict, blob)) = self.judges_intro(device, blob)? else {
+            return Ok(());
+        };
+        settle(&verdict, || self.inner.send_intro_on(device, blob, permit)).await
     }
 
     async fn read_own_intro(
@@ -157,6 +190,15 @@ impl<N: IntroNode> IntroNode for Faulty<N> {
     ) -> Result<Vec<Vec<u8>>, TransportError> {
         let verdict = self.begin(&self.call(Some(Op::ReadIntro)));
         settle(&verdict, || self.inner.read_own_intro(own, signer)).await
+    }
+
+    async fn read_own_intro_on(
+        &mut self,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
+    ) -> Result<Vec<Vec<u8>>, TransportError> {
+        let verdict = self.begin(&self.call(Some(Op::ReadIntro)));
+        settle(&verdict, || self.inner.read_own_intro_on(own, signer)).await
     }
 
     async fn confirm_own_intro(

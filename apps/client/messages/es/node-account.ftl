@@ -19,4 +19,4 @@ node-account-unchecked-text = Pigeon Swarm no pudo terminar la comprobación de 
 node-account-missing-title = Tu nodo dice que no tiene tu cuenta
 node-account-missing-text = La gente nueva no puede encontrarte ni escribirte a través de este nodo, y puede que no te lleguen los mensajes de tus contactos. Si el nodo que usabas antes todavía funciona, vuelve a elegirlo en Ajustes, Nodos.
 node-account-closed-title = Tu nodo no acepta cuentas nuevas
-node-account-closed-text = No abrió una bandeja de entrada para ti, así que no puedes enviar ni recibir mensajes. Pregunta a su propietario, o elige en Ajustes, Nodos el nodo que tiene tu cuenta.
+node-account-closed-text = No abrió un buzón para ti, así que no puedes enviar ni recibir mensajes. Pregunta a su propietario, o elige en Ajustes, Nodos el nodo que tiene tu cuenta.

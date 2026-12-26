@@ -370,7 +370,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // Boxed: a dial is a large future, and a read of the owner thread holds this one.
         let dial = Box::pin(self.connector.connect_directory(address));
         let node = dial.await.ok()?;
-        Some(Box::new(DirectoryClient::new(node)))
+        Some(Box::new(DirectoryClient::of_receiver(node)))
     }
 
     /// Dials the intro node of `receiver` again when its directory connection is missing, at most

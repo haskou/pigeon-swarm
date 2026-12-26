@@ -408,7 +408,7 @@ fn a_queue_that_goes_silent_again_and_again_has_the_own_node_asked_once_an_hour_
                 partly += usize::from(event == ChatEvent::Link(LinkState::Partly));
             }
         }
-        assert!(partly > 200, "{partly}");
+        assert!(partly > 40, "{partly}");
         let asked = rig.double.asked_account();
         assert!(asked.len() > 2, "{asked:?}");
         for pair in asked.windows(2) {

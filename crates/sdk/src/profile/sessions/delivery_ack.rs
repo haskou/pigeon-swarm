@@ -22,8 +22,8 @@
 //!   message ids of the sender (`owed_acks.rs`): the token of a text is minted
 //!   with its entry in the owed form, and the commit that queues the copy turns
 //!   the entry into the shown form. A copy of a text shown before, from an
-//!   accepted correspondent, mints one more token for the shown entry; when
-//!   that one cannot be queued the entry becomes owed.
+//!   accepted correspondent, mints one more token for the shown entry, which
+//!   becomes owed until that one is queued.
 //! - Send side: an acknowledgement read in a message ends only the copy of its
 //!   id that awaits its acknowledgement under the session address of the
 //!   device the message came from (`Profile::acknowledge_copy`).
@@ -53,12 +53,12 @@ use crate::{
 /// The acknowledgement an open of an accepted correspondent's text hands the
 /// receiver: the device the open bound and the id of the copy it read; taken
 /// out once.
+#[derive(Clone)]
 pub(crate) struct AckDue {
     sender: RemoteDevice,
     id: MessageId,
-    /// The form of the entry of the copy in the seen message ids: owed, and the commit that
-    /// queues the acknowledgement settles it, or shown (a copy shown before), and an
-    /// acknowledgement that cannot be queued makes it owed.
+    /// The form of the entry of the copy in the seen message ids: owed, or shown (a copy shown
+    /// before), and then it is made owed before the acknowledgement is tried.
     entry: SeenForm,
 }
 
@@ -91,6 +91,16 @@ impl AckDue {
                 id,
                 entry: SeenForm::Shown,
             })
+    }
+
+    /// The acknowledgement of a copy of a text that was shown before.
+    #[cfg(test)]
+    pub(crate) const fn shown_again_for_a_test(sender: RemoteDevice, id: MessageId) -> Self {
+        Self {
+            sender,
+            id,
+            entry: SeenForm::Shown,
+        }
     }
 
     /// The device the acknowledgement goes to.
@@ -131,7 +141,7 @@ pub(crate) trait AckQueuer {
         profile: &'call Profile,
         account: &'call DeviceAccount,
         clock: &'call Arc<dyn Clock>,
-        due: AckDue,
+        due: &'call AckDue,
         network: &'call NetworkId,
     ) -> Pin<Box<dyn Future<Output = Option<SessionRecordAddress>> + 'call>>;
 }
@@ -142,7 +152,7 @@ impl<N: DirectoryNode> AckQueuer for DirectoryClient<N> {
         profile: &'call Profile,
         account: &'call DeviceAccount,
         clock: &'call Arc<dyn Clock>,
-        due: AckDue,
+        due: &'call AckDue,
         network: &'call NetworkId,
     ) -> Pin<Box<dyn Future<Output = Option<SessionRecordAddress>> + 'call>> {
         Box::pin(profile.queue_ack(self, account, clock, due, network))
@@ -156,27 +166,23 @@ impl Profile {
     /// When no grant of the sender device's mailbox is held, a count cap of the
     /// outbox is full (for an acknowledgement, the queue at half the total cap)
     /// or the seal fails, nothing is queued and the entry of the copy stays
-    /// owed: the entry of a first copy was written owed and the commit that
-    /// queues the acknowledgement settles it, the entry of a copy shown before
-    /// becomes owed (ADR 0021 section 2.6.2, "Seen message ids (receiver)").
+    /// owed: the entry of a first copy was written owed, the one of a copy shown
+    /// before became owed before the caller waited for anything
+    /// ([`Profile::keep_ack_owed`]), and the commit that queues the acknowledgement
+    /// settles either (ADR 0021 section 2.6.2, "Seen message ids (receiver)").
     pub(in crate::profile) async fn queue_ack<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
         account: &DeviceAccount,
         clock: &Arc<dyn Clock>,
-        due: AckDue,
+        due: &AckDue,
         network: &NetworkId,
     ) -> Option<SessionRecordAddress> {
-        let queued = self
-            .queue_ack_copy(directory, account, clock, &due, network)
-            .await;
-        if queued.is_none() {
-            self.keep_ack_owed(&due);
-        }
-        queued
+        self.queue_ack_copy(directory, account, clock, due, network)
+            .await
     }
 
-    /// The acknowledgement of `due` was not queued: the entry of a copy shown before becomes
+    /// The acknowledgement of `due` is not queued yet: the entry of a copy shown before becomes
     /// owed, and the entry of a first copy was written owed and stays so.
     pub(crate) fn keep_ack_owed(&self, due: &AckDue) {
         if due.entry == SeenForm::Shown {
@@ -193,7 +199,7 @@ impl Profile {
         due: &AckDue,
         network: &NetworkId,
     ) -> Option<SessionRecordAddress> {
-        let AckDue { sender, id, entry } = due;
+        let AckDue { sender, id, .. } = due;
         if !matches!(self.held_grant(sender, network), Ok(Some(_))) {
             return None;
         }
@@ -202,10 +208,7 @@ impl Profile {
         let route = CopyRoute::Mailbox {
             network: network.as_bytes().to_vec(),
         };
-        let queue = match entry {
-            SeenForm::Owed => QueueCopy::fresh(route).settling(*sender.account_id(), *id),
-            SeenForm::Shown => QueueCopy::fresh(route),
-        };
+        let queue = QueueCopy::fresh(route).settling(*sender.account_id(), *id);
         let content = SendContent::ack(*id, network, SizeClass::MailboxPut);
         let sealed = self
             .seal_on_stored_session(

@@ -958,7 +958,7 @@ fn a_refused_deletion_stays_in_the_question_with_its_reason() {
         assert_eq!(one.request_ask, Some(ask), "{fault:?}");
         let (mut all, op) = deleting_all();
         moved(&mut all, many_deleted(op, Err(fault)));
-        let ask = RequestAsk::DeleteAll {
+        let ask = RequestAsk::DeleteMany {
             requests: RequestSet::Listed(vec![marta().key(), nobody().key()]),
             fault: Some(fault),
         };

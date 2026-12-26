@@ -7,15 +7,34 @@ use std::fmt::{Debug, Display};
 use std::time::Duration;
 
 use super::{SdkChatBackend, drop_queued};
+use crate::backend::chat::calls::roles_of;
+use crate::backend::chat::reopen::Place;
+use crate::backend::connector::public_network;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{ChatEvent, ContactsPort, ListFault, MessageText, SessionPort, StartFault};
 use crate::port::doubles::block_on;
 use crate::test_probes::implements;
 
+mod closed;
 mod kept;
 mod no_inbox;
 mod removal_while_open;
 mod unstored;
+
+/// The node of the account in the tests that open one. The in-memory network of the library proves
+/// the id it names. It is not in the form of a saved node (`dns4`, not `dns`), so an open asks no
+/// real node whether it answers.
+const NODE: &str =
+    "/dns4/localhost/tcp/4003/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
+
+/// Where the account opens.
+pub(in crate::backend::chat) fn place() -> Place {
+    Place {
+        network: public_network().expect("the public network id is valid"),
+        roles: roles_of(NODE).expect("one node gives roles"),
+        node: NODE.to_owned(),
+    }
+}
 
 /// The values of a profile with no settings file.
 fn library() -> LibrarySettings {
@@ -34,10 +53,7 @@ fn the_backend_cannot_be_printed_or_copied() {
 fn a_start_with_no_account_handed_over_is_not_open() {
     let (backend, _inbox) = super::start(library(), None).expect("the runtime starts");
     assert_eq!(block_on(backend.start()), Err(StartFault::NotOpen));
-    assert_eq!(
-        block_on(backend.contacts(None, 0)),
-        Err(ListFault::Unclassified)
-    );
+    assert_eq!(block_on(backend.contacts(None, 0)), Err(ListFault::Closed));
     backend.shut_down();
 }
 

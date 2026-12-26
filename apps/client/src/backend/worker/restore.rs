@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The restore of an account from its recovery seed.
-//!
-//! One command ends every restore. In a folder with no account it makes the
-//! profile, adds this device to the account and publishes its keys. In a folder
-//! where a restore stopped, it makes the call the last open of the profile
-//! named ([`NextCall`]). The account that was found is used up by each of them.
+//! The restore of an account from its recovery seed. One command makes the
+//! profile, or goes on with a restore that stopped in the folder.
 //!
 //! After an error the folder is read, and the error is not asked what is left:
 //!
@@ -15,13 +11,6 @@
 //! | holds a profile that opens as a confirmed account, the one of the seed | the restore is complete |
 //! | holds a profile whose restore stopped | it is kept, and the open says which call is next |
 //! | cannot be read, or holds anything else | it is kept |
-//!
-//! The kept password stays through every other failure, so the restore can go
-//! on without it being typed again.
-//!
-//! Before a stopped restore goes on, the list of the node is read for the proof
-//! that this device was removed. Then nothing goes on: the person is asked, and
-//! what follows is in [`give_up`].
 
 use pigeon_sdk::{
     AccountId, MAX_ONE_TIME_PREKEYS_PER_PUBLISH, Profile, RecoveryCandidate, RecoveryError,
@@ -34,7 +23,7 @@ use super::super::mapping;
 use super::super::opening::{self, Found, NextCall, NotOpened};
 use super::{RestoreHeld, Worker, base_environment};
 use crate::port::first_run::{
-    GiveUpCause, LeftBehind, RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault, Tier,
+    GiveUpCause, RemovedBecause, RestoreEnd, RestoreFailure, RestoreFault, RestoreLeft, Tier,
 };
 
 pub(super) mod give_up;
@@ -53,9 +42,10 @@ impl<D: DirectoryConnector> Worker<'_, D> {
         else {
             return Some(Err(self.failure(RestoreFault::Unclassified)));
         };
-        // A refusal of this look is no answer: the call that is next gives the
-        // one there is. It holds also where this copy of the profile does not
-        // know that it was listed, and there the next call is `finish`.
+        // With the proof that this device was removed nothing goes on. A refusal
+        // of this look is no answer: the call that is next gives the one there is.
+        // It holds also where this copy of the profile does not know that it was
+        // listed, and there the next call is `finish`.
         if self.custody.stopped.is_some()
             && let Ok(preview) =
                 candidate.preview_removed_device(&self.database, password.as_bytes())
@@ -81,9 +71,11 @@ impl<D: DirectoryConnector> Worker<'_, D> {
         })
     }
 
-    /// The call that ends the restore in this folder. The gate of `finish` is the
-    /// password the person typed in this run: the profile was opened or made with
-    /// it.
+    /// The call that ends the restore in this folder and uses up the account that was
+    /// found. With no account there it makes the profile, adds this device to the
+    /// account and publishes its keys; where a restore stopped, it is the one the last
+    /// open of the profile named. The gate of `finish` is the password the person typed
+    /// in this run: the profile was opened or made with it.
     async fn call_the_library(
         &self,
         candidate: RecoveryCandidate,
@@ -130,11 +122,11 @@ impl<D: DirectoryConnector> Worker<'_, D> {
     fn gone(&mut self, because: RemovedBecause) -> Result<RestoreEnd, RestoreFailure> {
         let failure = self.failure(RestoreFault::Unclassified);
         match failure.left {
-            LeftBehind::Nothing => {
+            RestoreLeft::Nothing => {
                 self.custody.stopped = None;
                 Ok(RestoreEnd::Removed(because))
             }
-            LeftBehind::Kept => Err(failure),
+            RestoreLeft::Kept => Err(failure),
         }
     }
 
@@ -151,7 +143,9 @@ impl<D: DirectoryConnector> Worker<'_, D> {
     }
 
     /// Reads the folder after a call that ended in `fault`, or in nothing it can
-    /// say of the folder, for the account `own` at `node`.
+    /// say of the folder, for the account `own` at `node`. The kept password stays
+    /// unless the folder got a profile of somebody else, so the restore can go on
+    /// without it being typed again.
     fn what_is_left(
         &mut self,
         fault: RestoreFault,
@@ -164,11 +158,11 @@ impl<D: DirectoryConnector> Worker<'_, D> {
             self.custody.password = None;
             return Err(RestoreFailure {
                 fault,
-                left: LeftBehind::Nothing,
+                left: RestoreLeft::Nothing,
             });
         }
         let failure = self.failure(fault);
-        if failure.left == LeftBehind::Nothing {
+        if failure.left == RestoreLeft::Nothing {
             self.custody.stopped = None;
             return Err(failure);
         }
@@ -206,13 +200,13 @@ impl<D: DirectoryConnector> Worker<'_, D> {
     fn failure(&self, fault: RestoreFault) -> RestoreFailure {
         let environment = base_environment(self.environment_maker, self.unlock_budget);
         let left = match Profile::stored_in(&self.database, &environment) {
-            Ok(StoredProfile::Nothing) => LeftBehind::Nothing,
+            Ok(StoredProfile::Nothing) => RestoreLeft::Nothing,
             Ok(
                 StoredProfile::Profile
                 | StoredProfile::KeyFileWithoutDatabase
                 | StoredProfile::UnusableKeyFile,
             )
-            | Err(_) => LeftBehind::Kept,
+            | Err(_) => RestoreLeft::Kept,
         };
         RestoreFailure { fault, left }
     }

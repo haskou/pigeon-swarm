@@ -7,7 +7,7 @@ use crate::args::parse;
 use crate::model::first_run::restore::attempt::may_never_end;
 use crate::model::first_run::{CameFrom, Existing, Restore, Session, Stage, Unlock, UnlockState};
 use crate::port::doubles::{Call, Script};
-use crate::port::first_run::{LeftBehind, ProfileStart, RestoreFault, Tier};
+use crate::port::first_run::{ProfileStart, RestoreFault, RestoreLeft, Tier};
 use crate::screens::first_run::handlers::Control;
 use crate::test_probes::{catalogue, escaped};
 use crate::text::first_run::restore_folder as key;
@@ -195,7 +195,7 @@ fn restore_from_seed_on_the_unlock_gate_leads_to_a_new_folder_and_keeps_the_bann
 
 /// A kept restore that failed with `fault`.
 fn kept(fault: RestoreFault) -> Run {
-    let left = LeftBehind::Kept;
+    let left = RestoreLeft::Kept;
     Run::at(
         Stage::Restore(Restore::Failed { fault, left }),
         finishing_a_restore(),

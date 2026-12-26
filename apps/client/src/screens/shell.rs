@@ -56,6 +56,7 @@ pub mod add_modal;
 pub mod alias_modal;
 pub mod card_column;
 pub mod compare;
+pub mod composer;
 pub mod contact_devices;
 pub mod conversation;
 pub mod delete_modal;

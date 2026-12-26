@@ -491,6 +491,6 @@ fn a_removed_device_says_that_a_text_is_below_and_offers_no_second_send() {
         let said: Vec<_> = app.drawn().iter().map(|one| one.beside).collect();
         let expected = [Beside::SameTextBelow, Beside::Nothing, Beside::Nothing];
         assert_eq!(said, expected, "{lost:?}");
-        assert!(app.drawn().iter().all(|one| one.retrying), "{lost:?}");
+        assert!(app.drawn().iter().all(|one| one.no_retry), "{lost:?}");
     }
 }

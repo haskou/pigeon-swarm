@@ -22,10 +22,9 @@ use libp2p::{quic, yamux};
 /// stream and for each stream of its connection window.
 pub const STREAM_CREDIT_BYTES: u32 = 256 * 1024;
 
-/// `Oc`: the request streams a client connection holds. One request is in flight
-/// per connection (`Connection::request` of `pigeon-libp2p-client` takes
-/// `&mut self`), and a request that timed out lingers until the stream of the
-/// library ends, so a second one can be open beside it and no third (ADR 0021
+/// `Oc`: the request streams a client connection holds: the read that is held
+/// over the calls that wait for it, and one other request, which may be a confirm
+/// or a delivery that is held too, or the rest of one that timed out (ADR 0021
 /// section 2.14, "The client connection"). It enters [`CLIENT_STREAM_LIMIT`]
 /// through the test that pins the sum.
 #[cfg(test)]
@@ -237,7 +236,7 @@ mod tests {
     #[test]
     fn the_client_stream_limit_is_its_requests_the_notify_stream_and_the_identify_streams_of_the_node()
      {
-        // Two request streams (one in flight, one lingering after a timeout), the
+        // Two request streams (the held read and one other request), the
         // one notify stream, and no stream of the node: the gate opens none on a
         // client-class connection and a client runs no `identify`. The four
         // `identify` streams stay on the node side of `V`.

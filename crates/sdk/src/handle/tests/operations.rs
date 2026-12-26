@@ -108,27 +108,16 @@ async fn the_last_error_of_each_source_is_the_one_its_read_failed_with() {
     within(async {
         let script = Script::new();
         let (_home, handle, receiver) = with_receiver(&script).await;
-        assert!(matches!(
-            within(handle.last_mailbox_error(receiver)).await,
-            Ok(None)
-        ));
-        assert!(matches!(
-            within(handle.last_intro_error(receiver)).await,
-            Ok(None)
-        ));
+        let failed = SourceRead::Failed(TransportError::TimedOut);
 
         script.fail_mailbox_reads();
         assert!(
             matches!(within(handle.poll(receiver)).await, Ok(None)),
             "the intro read answered"
         );
-        let mailbox = within(handle.last_mailbox_error(receiver)).await;
-        let intro = within(handle.last_intro_error(receiver)).await;
-        assert!(
-            matches!(mailbox, Ok(Some(TransportError::TimedOut))),
-            "{mailbox:?}"
-        );
-        assert!(matches!(intro, Ok(None)), "{intro:?}");
+        let one = within(handle.inbox_reads(receiver)).await.unwrap();
+        assert_eq!(one.mailbox(), &failed);
+        assert_eq!(one.intro_queue(), &SourceRead::Answered);
 
         script.fail_intro_reads();
         let both = within(handle.poll(receiver)).await;
@@ -142,11 +131,9 @@ async fn the_last_error_of_each_source_is_the_one_its_read_failed_with() {
             "both sources failed: {:?}",
             both.as_ref().err()
         );
-        let intro = within(handle.last_intro_error(receiver)).await;
-        assert!(
-            matches!(intro, Ok(Some(TransportError::TimedOut))),
-            "{intro:?}"
-        );
+        let reads = within(handle.inbox_reads(receiver)).await.unwrap();
+        assert_eq!(reads.mailbox(), &failed);
+        assert_eq!(reads.intro_queue(), &failed);
     })
     .await;
 }
@@ -173,10 +160,6 @@ async fn a_node_that_never_answers_a_read_is_told_from_one_that_does() {
         assert!(matches!(
             outcome,
             Err(HandleError::Sdk(SdkError::NothingReceived))
-        ));
-        assert!(matches!(
-            within(handle.last_mailbox_error(receiver)).await,
-            Ok(None)
         ));
         let silent = within(handle.inbox_reads(receiver)).await.unwrap();
         assert!(
@@ -251,8 +234,6 @@ async fn an_operation_on_a_receiver_that_does_not_exist_names_nothing() {
             within(handle.poll(receiver)).await.map(drop),
             within(handle.poll_linking(receiver)).await.map(drop),
             within(handle.confirm_delivered(receiver)).await,
-            within(handle.last_mailbox_error(receiver)).await.map(drop),
-            within(handle.last_intro_error(receiver)).await.map(drop),
             within(handle.inbox_reads(receiver)).await.map(drop),
         ] {
             assert!(

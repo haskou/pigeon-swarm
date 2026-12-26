@@ -25,6 +25,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
+    task::{Context, Waker},
     time::Duration,
 };
 
@@ -37,14 +38,17 @@ use libp2p::{
     tcp, tls,
 };
 
-use pigeon_crypto::clock::timeout;
+use pigeon_crypto::clock::{Timer as _, TimerSleep, timeout};
 use pigeon_net::{
     notify::{NotifyBehaviour, NotifyEvent, NotifyRole, NotifyStream, OpenFailure},
     transport::TransportWindows,
 };
 use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::notify::NotifyKind;
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    select,
+    sync::{mpsc, oneshot},
+};
 
 use pigeon_sdk::error::TransportError;
 
@@ -61,8 +65,8 @@ pub(crate) const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 /// a held notify stream keeps its connection from being idle (ADR 0036 rule 4).
 const IDLE_CONNECTION_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The commands that wait for the driver: a request and a stream opening are
-/// each in flight alone, so two places are enough.
+/// The commands that wait for the driver, for example while it dials again: a held read and one
+/// other request. A stream opening behind both waits in its call.
 const COMMAND_QUEUE: usize = 2;
 
 /// A request-response codec this connection can carry.
@@ -107,12 +111,70 @@ pub(crate) struct Behaviour<C: ClientCodec> {
     notify: NotifyBehaviour,
 }
 
+/// A sleep of `time` whose time runs from now on, not from its first wait: a sleep of the timer
+/// port begins when it is polled.
+pub(crate) fn limit_from_now(time: Duration) -> TimerSleep {
+    let mut sleep = TokioTimer.sleep(time);
+    // Nothing waits yet: the first wait replaces this waker.
+    let _ = sleep.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    sleep
+}
+
+/// The identity this client presents on a connection, and whether that connection is up.
+#[derive(Clone, Copy)]
+pub(crate) struct Presented {
+    pub(crate) peer: PeerId,
+    pub(crate) up: bool,
+}
+
+/// The response of the node to one request.
+pub(crate) struct Answered<R> {
+    pub(crate) response: R,
+    /// The identity of this client on the connection that carried the request: what the node gives
+    /// to one identity is of no use to another.
+    pub(crate) to: PeerId,
+}
+
+/// Where the driver leaves the end of a request.
+pub(crate) type Reply<R> = oneshot::Sender<Result<Answered<R>, TransportError>>;
+
+/// A request that was sent. It needs nobody who waits: the driver leaves the end of it here.
+pub(crate) struct Sent<R> {
+    end: oneshot::Receiver<Result<Answered<R>, TransportError>>,
+    /// [`OPERATION_TIMEOUT`], counted from the sending.
+    limit: TimerSleep,
+}
+
+impl<R> Sent<R> {
+    /// Waits for the end of the request. A call that is dropped loses nothing; one that returned is
+    /// the last.
+    ///
+    /// # Errors
+    /// As [`Connection::request`].
+    pub(crate) async fn answered(&mut self) -> Result<Answered<R>, TransportError> {
+        select! {
+            // An answer that is there counts, also when the limit passed while nobody waited.
+            biased;
+            end = &mut self.end => end.map_err(|_| closed())?,
+            () = &mut self.limit => Err(TransportError::TimedOut),
+        }
+    }
+
+    /// Whether the limit of the request is over, for a caller that has its answer.
+    pub(crate) fn is_late(&mut self) -> bool {
+        self.limit
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_ready()
+    }
+}
+
 /// What a [`Connection`] asks of its driver.
-enum Command<C: ClientCodec> {
+pub(crate) enum Command<C: ClientCodec> {
     /// Send `request` and answer on `reply`.
     Request {
         request: C::Request,
-        reply: oneshot::Sender<Result<C::Response, TransportError>>,
+        reply: Reply<C::Response>,
     },
     /// Open the notify stream of `kind` on the connection and hand it over.
     OpenNotify {
@@ -126,9 +188,8 @@ pub struct Connection<C: ClientCodec> {
     commands: mpsc::Sender<Command<C>>,
     /// The node's peer id, proven by the handshake of this connection.
     peer: PeerId,
-    /// The identity this client presents on this connection: the driver replaces it when a
-    /// request has to dial again.
-    local_peer: Arc<Mutex<PeerId>>,
+    /// The identity this client presents: the driver replaces it when a request has to dial again.
+    presented: Arc<Mutex<Presented>>,
     /// The notices of the held notify stream, if one is up (`crate::notify`).
     pub(crate) notices: Option<mpsc::Receiver<()>>,
     /// The floors under which this connection opens no notify stream.
@@ -158,15 +219,24 @@ impl<C: ClientCodec> Connection<C> {
         let connection_id = dial_node(&mut swarm, &address, peer, admission.clone()).await?;
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE);
         let driver = Driver::new(swarm, address, peer, offer, admission, queue).up(connection_id);
-        let local_peer = Arc::clone(&driver.local_peer);
+        let presented = Arc::clone(&driver.presented);
         tokio::spawn(driver.run());
-        Ok(Self {
+        Ok(Self::over(commands, peer, presented))
+    }
+
+    /// The handle of the driver that takes `commands`.
+    pub(crate) fn over(
+        commands: mpsc::Sender<Command<C>>,
+        peer: PeerId,
+        presented: Arc<Mutex<Presented>>,
+    ) -> Self {
+        Self {
             commands,
             peer,
-            local_peer,
+            presented,
             notices: None,
             notify_floors: NotifyFloors::newest(),
-        })
+        }
     }
 
     /// This connection with `floors` as the lowest versions of the notify protocols that it opens.
@@ -188,10 +258,13 @@ impl<C: ClientCodec> Connection<C> {
     /// that dials again changes it.
     #[must_use]
     pub fn local_peer(&self) -> PeerId {
-        *self
-            .local_peer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        read(&self.presented).peer
+    }
+
+    /// Whether the connection on which this client presented `peer` is still up.
+    pub(crate) fn is_up_as(&self, peer: &PeerId) -> bool {
+        let now = read(&self.presented);
+        now.up && now.peer == *peer
     }
 
     /// Sends one request and waits for its response.
@@ -201,15 +274,25 @@ impl<C: ClientCodec> Connection<C> {
     /// of the offer (its cause is then a [`crate::offer::FloorRefusal`] that names the protocol
     /// and the floor); [`TransportError::TimedOut`] when the node does not answer in time.
     pub async fn request(&mut self, request: C::Request) -> Result<C::Response, TransportError> {
-        let (reply, answer) = oneshot::channel();
+        let mut sent = self.send(request).await?;
+        Ok(sent.answered().await?.response)
+    }
+
+    /// Sends one request and returns without its answer. The limit of the request runs from here.
+    ///
+    /// # Errors
+    /// [`TransportError::Request`] when the driver has ended.
+    pub(crate) async fn send(
+        &mut self,
+        request: C::Request,
+    ) -> Result<Sent<C::Response>, TransportError> {
+        let (reply, end) = oneshot::channel();
+        let limit = limit_from_now(OPERATION_TIMEOUT);
         self.commands
             .send(Command::Request { request, reply })
             .await
             .map_err(|_| closed())?;
-        timeout(&TokioTimer, OPERATION_TIMEOUT, answer)
-            .await
-            .map_err(|_| TransportError::TimedOut)?
-            .map_err(|_| closed())?
+        Ok(Sent { end, limit })
     }
 
     /// Asks the driver for the notify stream of `kind` on this connection.
@@ -251,6 +334,11 @@ async fn dial_node<C: ClientCodec>(
     .map_err(|_| TransportError::TimedOut)?
 }
 
+fn read(presented: &Mutex<Presented>) -> Presented {
+    // Every write is one whole value, so a poisoned lock holds a whole value.
+    *presented.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The error of a connection whose driver has ended: the connection is closed.
 fn closed() -> TransportError {
     TransportError::request(request_response::OutboundFailure::ConnectionClosed)
@@ -263,17 +351,16 @@ struct Driver<C: ClientCodec> {
     /// Where the node is, for a request that finds the connection closed.
     address: Multiaddr,
     peer: PeerId,
-    /// The identity of `swarm`, as [`Connection::local_peer`] reads it.
-    local_peer: Arc<Mutex<PeerId>>,
+    /// The identity of `swarm` and whether its connection to the node is up, as [`Connection`]
+    /// reads them.
+    presented: Arc<Mutex<Presented>>,
     connection_id: ConnectionId,
     offer: ProtocolOffer,
     /// Who wrote `address`: every dial again is judged as the first one was.
     admission: Admission,
     queue: mpsc::Receiver<Command<C>>,
-    requests: HashMap<OutboundRequestId, oneshot::Sender<Result<C::Response, TransportError>>>,
+    requests: HashMap<OutboundRequestId, Reply<C::Response>>,
     opening: Option<oneshot::Sender<Result<NotifyStream, OpenFailure>>>,
-    /// The connection to the node is up: false after it closed.
-    open: bool,
 }
 
 impl<C: ClientCodec> Driver<C> {
@@ -287,27 +374,38 @@ impl<C: ClientCodec> Driver<C> {
         admission: Admission,
         queue: mpsc::Receiver<Command<C>>,
     ) -> Self {
-        let local_peer = Arc::new(Mutex::new(*swarm.local_peer_id()));
+        let presented = Arc::new(Mutex::new(Presented {
+            peer: *swarm.local_peer_id(),
+            up: false,
+        }));
         Self {
             swarm,
             address,
             peer,
-            local_peer,
+            presented,
             connection_id: ConnectionId::new_unchecked(0),
             offer,
             admission,
             queue,
             requests: HashMap::new(),
             opening: None,
-            open: false,
         }
     }
 
     /// This driver once the dial of `connection_id` has authenticated the node.
     fn up(mut self, connection_id: ConnectionId) -> Self {
         self.connection_id = connection_id;
-        self.open = true;
+        self.set_up(true);
         self
+    }
+
+    /// Tells the [`Connection`] the identity of the swarm and whether its connection is `up`.
+    fn set_up(&self, up: bool) {
+        let peer = *self.swarm.local_peer_id();
+        *self
+            .presented
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Presented { peer, up };
     }
 
     /// Runs until the [`Connection`] is dropped.
@@ -359,21 +457,17 @@ impl<C: ClientCodec> Driver<C> {
     /// old swarm is dropped with whatever it still held. A dial that fails is the error of the
     /// command that asked, and the next command dials again; there is no retry here.
     async fn connected(&mut self) -> Result<(), TransportError> {
-        if self.open {
+        if read(&self.presented).up {
             return Ok(());
         }
         let mut swarm = Box::new(build_swarm::<C>(&self.offer)?);
         let admission = self.admission.clone();
         let connection_id = dial_node(&mut swarm, &self.address, self.peer, admission).await?;
-        *self
-            .local_peer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = *swarm.local_peer_id();
         self.swarm = swarm;
         self.connection_id = connection_id;
         self.requests.clear();
         self.opening = None;
-        self.open = true;
+        self.set_up(true);
         Ok(())
     }
 
@@ -384,7 +478,7 @@ impl<C: ClientCodec> Driver<C> {
             // The swarm listens nowhere and dials one node, so the one connection it
             // ever holds is the one `connection_id` names.
             SwarmEvent::ConnectionClosed { .. } => {
-                self.open = false;
+                self.set_up(false);
                 if let Some(reply) = self.opening.take() {
                     let _ = reply.send(Err(OpenFailure::Failed));
                 }
@@ -400,7 +494,8 @@ impl<C: ClientCodec> Driver<C> {
         if let Some(outcome) = settled_by::<C>(event, id, &self.offer)
             && let Some(reply) = self.requests.remove(&id)
         {
-            let _ = reply.send(outcome);
+            let to = *self.swarm.local_peer_id();
+            let _ = reply.send(outcome.map(|response| Answered { response, to }));
         }
     }
 
@@ -475,6 +570,13 @@ fn settled_by<C: ClientCodec>(
             error: request_response::OutboundFailure::UnsupportedProtocols,
             ..
         } if request_id == id => Some(Err(TransportError::request(offer.node_below_floor()))),
+        // Also after the 10 s that a stream has to agree on its protocol, for a node that is
+        // silent.
+        request_response::Event::OutboundFailure {
+            request_id,
+            error: request_response::OutboundFailure::Timeout,
+            ..
+        } if request_id == id => Some(Err(TransportError::TimedOut)),
         request_response::Event::OutboundFailure {
             request_id, error, ..
         } if request_id == id => Some(Err(TransportError::request(error))),
@@ -621,6 +723,21 @@ mod tests {
     }
 
     #[test]
+    fn a_request_that_libp2p_timed_out_ends_as_timed_out() {
+        let (id, _) = two_request_ids();
+        let event = request_response::Event::OutboundFailure {
+            peer: PeerId::random(),
+            connection_id: ConnectionId::new_unchecked(0),
+            request_id: id,
+            error: request_response::OutboundFailure::Timeout,
+        };
+
+        let outcome = settled_by::<MailboxV1ClientCodec>(event, id, &offer());
+
+        assert!(matches!(outcome, Some(Err(TransportError::TimedOut))));
+    }
+
+    #[test]
     fn a_node_that_serves_no_offered_id_is_refused_with_the_protocol_and_the_floor() {
         use crate::offer::FloorRefusal;
 
@@ -654,6 +771,21 @@ mod tests {
             connection_id: ConnectionId::new_unchecked(0),
             request_id: other,
             error: request_response::OutboundFailure::UnsupportedProtocols,
+        };
+
+        let outcome = settled_by::<MailboxV1ClientCodec>(event, id, &offer());
+
+        assert!(outcome.is_none());
+    }
+
+    #[test]
+    fn the_time_limit_of_another_request_does_not_settle_it() {
+        let (id, other) = two_request_ids();
+        let event = request_response::Event::OutboundFailure {
+            peer: PeerId::random(),
+            connection_id: ConnectionId::new_unchecked(0),
+            request_id: other,
+            error: request_response::OutboundFailure::Timeout,
         };
 
         let outcome = settled_by::<MailboxV1ClientCodec>(event, id, &offer());

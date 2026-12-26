@@ -47,10 +47,10 @@ to the client ([threat model section 2.3](threat-model.md#23-malware-running-as-
 ([ADR 0004 section 6, items 5 and 6, and section 7](../adr/0004-crate-graph.md#6-cryptographic-toolkits-below-other-crates);
 decided and built). This page calls it "the copy".
 The copy removes code, denies navigation by default and sends the page changes over the app's own custom protocol, so
-the client process opens no socket for its UI. Two more crates of the runtime are patched with one change each:
-`vendor/dioxus-interpreter-js` wipes the buffers of the edit channel on reset, and `vendor/muda` builds the macOS
-menu icon without a PNG encoder, so no image codec is in the closure of the client; each has its own
-`PIGEON-PATCH.md`.
+the client process opens no socket for its UI. Two more crates of the runtime are patched:
+`vendor/dioxus-interpreter-js`, which among other things wipes the buffers of the edit channel on reset, and
+`vendor/muda`, which builds the macOS menu icon without a PNG encoder, so no image codec is in the closure of the
+client. `vendor/dioxus-interpreter-js/PIGEON-PATCH.md` and `vendor/muda/PIGEON-PATCH.md` list every change.
 
 **What this page binds.** Sections 2 and 3 bind every later change of `apps/client` and of the copy. Section 5
 lists what the design does not protect and what is not decided. A change that needs a channel, a switch or a file
@@ -718,12 +718,12 @@ folder without one.
       it is another address. A record of the kept node that cannot be read names no node: the node of the session still
       counts. The session node counts as serving when its inbox was read last time, unless it says itself that it does
       not hold the account; so a slow answer to this question opens no way past the refusal. A node that failed the last
-      read of the mailbox, or gave no answer to those reads for 30 seconds (rule 35d), does not count as serving: then
-      the user decides in the question below. The other node counts as serving only on its own word. While one of them
-      serves, the save is refused, nothing is written and the page says why. While the session is still opening, nothing
-      is saved either. When none serves, the user decides in a question whose Cancel button holds the focus, where
-      Escape and closing mean Cancel, and whose "Use this node anyway" button is refused, by the form and again by the
-      model, unless its box is ticked.
+      read of the mailbox, or gave no answer to those reads for as long as rule 35d says, does not count as serving:
+      then the user decides in the question below. The other node counts as serving only on its own word. While one of
+      them serves, the save is refused, nothing is written and the page says why. While the session is still opening,
+      nothing is saved either. When none serves, the user decides in a question whose Cancel button holds the focus,
+      where Escape and closing mean Cancel, and whose "Use this node anyway" button is refused, by the form and again by
+      the model, unless its box is ticked.
     - There is no usable answer (silence, any refusal, a document that does not verify): nothing is saved, and one text
       for every cause says that the account could not be checked, never that the node does not hold it.
 
@@ -1901,9 +1901,10 @@ and in `apps/client/tests/sdk_backend.rs`
     devices when it opens; then the tick reads them after each round and tells the page while something waits, and
     once more when nothing does, so the text goes away by itself. With several entries the page shows the first of
     this order: the node refused the new key, this device could not read or save its data, the node was not reached or
-    was full, the contacts were not told. `removal_wait` (`apps/client/src/backend/mapping.rs`) names every cause of
-    the library, so a new one does not compile. No text says that something is safe or done at once, that the removed
-    device cannot read messages, or that it can no longer leave any. A page with no such text is no proof that a removed
+    was full, the contacts were not told. The last of these is not about a removal: a removal is finished when the node
+    took the new key. `removal_wait` (`apps/client/src/backend/mapping.rs`) names every cause of the library, so a new
+    one does not compile. No text says that something is safe or done at once, that the removed device cannot read
+    messages, or that it can no longer leave any. A page with no such text is no proof that a removed
     device is out. The library lists a rotation only after an attempt of it failed, and keeps the list in memory. So
     nothing is shown from the moment this device learned the removal until the first attempt after the deadline failed,
     and after an unlock until the first attempt of that run ended, although the old write key can still work in that
@@ -1929,11 +1930,11 @@ and in `apps/client/tests/sdk_backend.rs`
 
     - The contacts come from `Handle::contacts_to_send`, read at the open and after each message that was read. A
       send marks its own contact.
-    - Before each try the client reads the inbox until it is empty and the read of the mailbox did not fail, and
-      reads nothing else until the try is over. With a mailbox that cannot be read there is no try. An inbox that
-      still gives messages after 10 seconds is left for the next tick. When the SDK leaves copies alone because
-      something new came into the mailbox meanwhile, the client reads the inbox to empty and tries once more, and
-      only once: after that the contact waits as below.
+    - Before each try the client reads the inbox until it is empty and the node answered the read of the mailbox, and
+      reads nothing else until the try is over. With a mailbox that failed, or that gave no answer yet, there is no
+      try. An inbox that still gives messages after 10 seconds is left for the next tick. When the SDK leaves copies
+      alone because something new came into the mailbox meanwhile, the client reads the inbox to empty and tries once
+      more, and only once: after that the contact waits as below.
     - One tick tries one contact, in the order of the account bytes, never by name or by last message.
     - A contact stays due until the SDK says that nothing is left for it, or until it is deleted. An error never
       takes it out. The next try follows the time in the report of the SDK, and comes after 16 minutes at the
@@ -1954,7 +1955,7 @@ and in `apps/client/tests/sdk_backend.rs`
 
     **Held by:** the tests of `retry.rs` on a double of the account (among them
     `no_resend_runs_before_the_inbox_was_read_to_empty`, `no_resend_runs_while_the_mailbox_cannot_be_read`,
-    `an_account_with_no_node_lists_reads_and_sends_nothing`,
+    `no_resend_runs_while_the_mailbox_is_silent`, `an_account_with_no_node_lists_reads_and_sends_nothing`,
     `a_tick_tries_no_more_contacts_than_the_limit_in_account_order`,
     `a_contact_whose_sending_is_paused_is_not_looked_up_on_every_tick` and
     `the_trust_in_a_contact_is_read_after_every_resend_one_that_failed_too`),
@@ -2005,12 +2006,16 @@ and in `apps/client/tests/sdk_backend.rs`
     and the last read of the queue for first messages did not; the node cannot be reached, when the mailbox cannot be
     read; this device was removed; and closed. The app asks the library what the last reads came to, and asks the node
     nothing for it. In the partly state it reads on with no pause and sends what waits, and a notice says that some
-    messages cannot arrive now. Neither text gives a reason, and the state holds none. A source from which no answer has
-    reached the app for 30 seconds counts as one that failed, whether the node is silent or too slow. Until then the
-    state stays what it was, and the first answer that reaches the app takes it back. The end of a window of the app (2
-    seconds) is not an answer. The time in which the computer slept counts too, so after a sleep the bar can say for one
-    window that a working node cannot be reached. Only the reads of the own node count: a message that waits because no
-    node of its sender gives the device list of the sender changes neither the state nor the time of the next read.
+    messages cannot arrive now. Neither text gives a reason, and the state holds none. A source counts as one that failed
+    when the library ends its read with an error, about 30 seconds after a request that got no answer. A read can wait
+    for the other source or for other work of the app, so it can take a few minutes until the bar says it. While no read
+    ends with an answer or with such an error, a source that gave no answer for 240 seconds counts as failed. Until then
+    the state stays what it was, and the first answer that reaches the app takes it back. The end of a window of the app
+    (2 seconds) is not an answer. The time in which the computer slept counts too. So after a sleep, after long work of
+    the app or on a very slow line, the bar can say that a working node cannot be reached, until the next answer. While
+    the node cannot be reached, the app waits up to 30 seconds before it asks again, but never while an answer is still
+    on its way. Only the reads of the own node count: a message that waits because no node of its sender gives the
+    device list of the sender changes neither the state nor the time of the next read.
 
     **Why:** a person who is told "connected" does not know that nobody new can write to them, and one who is told that
     the node cannot be reached looks for a fault of the network. A refusal of the queue does not prove that the node
@@ -2019,9 +2024,14 @@ and in `apps/client/tests/sdk_backend.rs`
     **Held by:** `every_pair_of_the_two_sources_gives_one_state_and_the_mailbox_decides_first`
     (`apps/client/src/backend/chat/inbox/sources/tests.rs`), the tests of
     `apps/client/src/backend/chat/account/tests/partly.rs`, one for each way a read ends, those of `silent.rs` beside it
-    for a node that gives no answer, those of `held.rs` for a message that waits for a list, and
+    for a node that gives no answer, those of `held.rs` for a message that waits for a list, those of `outage.rs` for
+    the reads while the node cannot be reached,
     `the_words_of_a_node_that_hands_over_only_a_part_give_no_reason_in_both_languages`
-    (`apps/client/src/text/tests/spanish.rs`).
+    (`apps/client/src/text/tests/spanish.rs`), `a_silence_is_told_after_four_of_the_longest_reads_of_the_library`
+    (`apps/client/src/backend/chat/timing.rs`) for the 240 seconds, and on a real node
+    `a_node_that_takes_the_connection_and_answers_nothing_is_told_in_less_than_70_seconds`
+    (`apps/client/tests/chat_backend/away.rs`) and, beside it,
+    `after_an_outage_an_app_on_a_slow_line_is_connected_again_and_receives_in_less_than_a_minute`.
 
 35e. **An own message can be sent again only when no device of the contact is known to have it.** "Try again" stands under
     a message that was not delivered, and under one that nobody confirmed after both of its rounds. The second one keeps
@@ -2846,8 +2856,9 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
     memory (rule 31).
 13. **Idle auto-lock.** The client has none. A person can lock by hand or quit (section 4). Needs a product decision:
     whether to add one, after how long, and what happens to work in progress.
-14. **Log lines of the runtime.** The request dump is gone and the system log was measured (rule 33). Needs the
-    list of capped targets for the client and whether the client reads `RUST_LOG` at all, with the subscriber.
+14. **Log lines of the runtime.** Decided and built: the request dump is gone, the system log was measured, the
+    client reads no `RUST_LOG`, and the capped targets are `WINDOW_TARGETS` and the rows of `LOG_CAPS` (rule 33;
+    `apps/client/src/logging.rs`).
 15. **The request filter of ADR 0017 section 2.6.** That section asks desktop builds for a filter that cancels
     every request that is not the app's handler or `blob:`. The copy has the navigation handler only. Needs a
     decision how the filter is built. Measured on WKWebView: the policy alone does not hold the rule (rule 2); the

@@ -10,9 +10,9 @@ use crate::model::first_run::{Existing, Session, Stage, Welcome};
 use crate::port::chat::Findable;
 use crate::port::doubles::{Call, Script, account_number, group};
 use crate::port::first_run::{
-    AfterPublish, CreateFault, FindFault, GroupCheck, LeftBehind, Lookup, LowerTierChoice,
-    NamesFault, NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SessionFault, Tier,
+    AfterPublish, CreateFault, FindFault, GroupCheck, Lookup, LowerTierChoice, NamesFault,
+    NodeRefusal, OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause, RestoreEnd,
+    RestoreFailure, RestoreFault, RestoreLeft, SeedFault, SeedProblem, SessionFault, Tier,
 };
 use crate::port::username::UsernameFault;
 use crate::screens::first_run::handlers::Control;
@@ -158,7 +158,7 @@ fn the_walk_of_the_restore_listens_only_for_the_closed_list() {
     run.backend.rewrite(|script| {
         script.restore = Err(RestoreFailure {
             fault: RestoreFault::ListNotTaken,
-            left: LeftBehind::Kept,
+            left: RestoreLeft::Kept,
         });
     });
     press(&mut run, Control::RestoreConfirm);
@@ -175,7 +175,7 @@ fn the_walk_of_the_restore_listens_only_for_the_closed_list() {
     run.backend.rewrite(|script| {
         script.restore = Err(RestoreFailure {
             fault: RestoreFault::Memory,
-            left: LeftBehind::Nothing,
+            left: RestoreLeft::Nothing,
         });
     });
     press(&mut run, Control::RestoreConfirm);

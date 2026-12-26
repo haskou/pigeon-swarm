@@ -8,7 +8,7 @@ use super::super::{RECORD_NAME, RotationError};
 use super::{BUNDLE, BundleNode, Device, OTHER, ROTATED, assert_rotated, held_of};
 use crate::{
     directory::DirectoryClient,
-    profile::{ProfileError, StoredRecord},
+    profile::{PrekeyStep, ProfileError, StoredRecord},
 };
 
 #[test]
@@ -103,13 +103,11 @@ async fn a_retired_pair_held_without_its_record_is_a_typed_error_and_nothing_is_
 
 /// The entry `Profile::keep_prekeys` of the device at `ROTATED`, and the node it
 /// asked: the static step is due (a rotation), and the refill sends its batch.
-async fn keep_prekeys_of(
-    device: &Device,
-) -> (crate::profile::pending_publication::Attempt, BundleNode) {
+async fn keep_prekeys_of(device: &Device) -> (PrekeyStep, BundleNode) {
     let mut directory = DirectoryClient::new(BundleNode::confirming());
     let attempt = device
         .profile
-        .keep_prekeys(&mut directory, &crate::test_network::network(super::PUBLIC))
+        .keep_prekeys_for_tests(&mut directory, &crate::test_network::network(super::PUBLIC))
         .await;
     (attempt, directory.into_node())
 }
@@ -135,7 +133,7 @@ async fn a_failed_static_step_of_the_entry_does_not_stop_its_refill() {
         "the static step, then the refill"
     );
     assert_rotated(&healthy, old, 2, ROTATED, &node);
-    assert!(attempt.reached, "the refill reached the node");
+    assert!(attempt.reached(), "the refill reached the node");
 
     let damaged = Device::published();
     damaged.at(ROTATED);
@@ -151,5 +149,5 @@ async fn a_failed_static_step_of_the_entry_does_not_stop_its_refill() {
         [OTHER],
         "the static step refused, the refill still ran"
     );
-    assert!(attempt.reached, "and the attempt says so");
+    assert!(attempt.reached(), "and the attempt says so");
 }

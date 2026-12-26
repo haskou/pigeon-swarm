@@ -6,11 +6,17 @@ use pigeon_proto::mailbox_v1::ErrorCode;
 use pigeon_sdk::error::TransportError;
 
 use super::person::reading_since;
+use super::silent::{gaps_of_reads, times_of_reads};
 use super::*;
 
 /// The end of a window in which a source failed with `error`.
 fn failed(error: TransportError) -> Result<InboxOutcome, HandleError> {
     Err(HandleError::Sdk(SdkError::Transport(error)))
+}
+
+/// The error of a read that had no answer in its time.
+pub(super) fn timed_out() -> HandleError {
+    HandleError::Sdk(SdkError::Transport(TransportError::TimedOut))
 }
 
 impl Rig {
@@ -57,10 +63,11 @@ fn a_window_that_failed_for_the_mailbox_is_an_outage_whatever_the_first_messages
             rig.double.fail_the_mailbox(true);
             rig.double.fail_the_first_messages(first_messages);
             assert!(rig.spawn(NO_TICK));
-            until("the third read", || rig.count(&read()) == 3).await;
-            let reads = rig.double.times_of(&read());
-            assert_eq!(reads[1] - reads[0], BACKOFF_START);
-            assert_eq!(reads[2] - reads[1], BACKOFF_START * 2);
+            until("the third read", || rig.reads() == 3).await;
+            let gaps = gaps_of_reads(&rig);
+            assert_eq!(gaps[0], BACKOFF_START);
+            // The second read waited for no message, so its window ends first.
+            assert_eq!(gaps[1], RECEIVE_WINDOW + BACKOFF_START * 2);
             assert_eq!(rig.link_told(), Some(LinkState::Unreachable));
             assert!(rig.events.try_recv().is_err());
         }
@@ -99,29 +106,24 @@ fn an_empty_read_tells_the_part_and_a_mailbox_that_fails_later_is_an_outage() {
             (false, true, LinkState::Partly),
             (false, false, LinkState::Connected),
         ] {
-            let polls = rig.count(&Call::Poll);
-            let quiet = rig.count(&read());
+            let before = rig.reads();
             rig.double.fail_the_mailbox(mailbox);
             rig.double.fail_the_first_messages(first_messages);
             rig.command().await;
-            until("the read after the command", || {
-                rig.count(&Call::Poll) == polls + 1
-            })
-            .await;
+            until("the read after the command", || rig.reads() == before + 1).await;
             tokio::time::sleep(Duration::from_millis(1)).await;
             assert_eq!(rig.link_told(), Some(state));
-            let polled = rig.double.times_of(&Call::Poll)[polls];
-            // The quiet read that follows finds what the read before it found.
-            rig.double.fail_the_mailbox(false);
-            until("the next quiet read", || rig.count(&read()) == quiet + 1).await;
+            // The read that follows finds what the read before it found.
+            until("the next read", || rig.reads() == before + 2).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
             // Only an outage adds a pause, and it does not grow over a part.
             let pause = if state == LinkState::Unreachable {
                 BACKOFF_START
             } else {
                 Duration::ZERO
             };
-            let next = rig.double.times_of(&read())[quiet];
-            assert_eq!(next - polled, RECEIVE_WINDOW + pause, "{state:?}");
+            let waited = gaps_of_reads(&rig)[before];
+            assert_eq!(waited, RECEIVE_WINDOW + pause, "{state:?}");
             assert!(rig.events.try_recv().is_err());
         }
     });
@@ -136,9 +138,9 @@ fn a_message_that_arrives_while_the_mailbox_cannot_be_read_never_says_connected(
             rig.double.fail_the_mailbox(true);
             rig.double.fail_the_first_messages(first_messages);
             assert!(rig.spawn(NO_TICK));
-            until("the second read", || rig.count(&read()) == 2).await;
+            until("the second read", || rig.reads() == 2).await;
             // The next message may wait already: no pause.
-            let reads = rig.double.times_of(&read());
+            let reads = times_of_reads(&rig);
             assert_eq!(reads[1], reads[0]);
             let text = MessageText::new("hi".to_owned());
             assert_eq!(

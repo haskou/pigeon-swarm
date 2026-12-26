@@ -64,7 +64,6 @@ use super::{ChatHandle, NowHandle, OffsetHandle, ShellView};
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::Notice;
-use crate::model::shell::strings::Line;
 use crate::model::shell::{Link, Names, Outcome, Shell, ShellEvent, Stored};
 use crate::port::chat::{
     ChatBackend, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
@@ -74,6 +73,7 @@ use crate::port::first_run::Tier;
 use crate::screens::notices::tests::UnderNews;
 use crate::test_probes::{Page, english, user, without_comments};
 use crate::text::first_run::start_line::StartLine;
+use crate::text::look::Line;
 use crate::text::{Catalogue, Key, Language, NoArgs, Part};
 
 /// The time of the tests: 12 November 2026, 18:30 UTC.

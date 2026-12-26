@@ -12,7 +12,7 @@ use super::{Restore, RestoreEvent, to};
 use crate::model::first_run::{
     Existing, FolderPage, Next, Refusal, Session, Stage, Step, Unlock, Welcome,
 };
-use crate::port::first_run::{LeftBehind, RestoreFault};
+use crate::port::first_run::{RestoreFault, RestoreLeft};
 
 /// The screen that led here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +42,7 @@ pub(super) fn on(from: &CameFrom, session: &Session, event: &RestoreEvent) -> St
                 CameFrom::Folder(page) => Stage::Welcome(Welcome::Folder(*page)),
                 CameFrom::Endless(fault) => Stage::Restore(Restore::Failed {
                     fault: fault.clone(),
-                    left: LeftBehind::Kept,
+                    left: RestoreLeft::Kept,
                 }),
             },
             session,

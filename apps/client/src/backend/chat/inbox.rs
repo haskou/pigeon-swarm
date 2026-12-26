@@ -2,56 +2,23 @@
 //! The inbox loop: it reads the inbox for as long as the account is open, and
 //! turns what it reads into events for the UI.
 //!
-//! - A read returns on a notice of a new message while the notify stream of
-//!   the node is up; only while the stream is down does it ask the node again
-//!   at the fallback interval. The loop reads again at once after a message
-//!   and after a window that ended with none (the window is the wait for the
-//!   notice, not a poll); it sleeps only after the errors that mean the node
-//!   cannot answer.
-//! - A read holds the gate of the loop, so a step that must not be overtaken
-//!   by a read (an add and its confirm, a send and its page read) can hold
-//!   it too.
-//! - A command of the person ends a quiet read at once (`commands`). The loop
-//!   then reads the inbox to empty with reads that wait for nothing and that no
-//!   command ends. So the inbox is read between any two quiet reads that were
-//!   ended, however fast the commands come. The ticks end no read.
-//! - The own node sees the time of every read, so a command moves none: the
-//!   read after one that a command ended starts when that one would have ended,
-//!   one window after it began, and so does the read after an empty inbox.
-//!   Commands run in the pauses. The retries keep to the same clock
-//!   (`Shared::next_read`).
-//! - The node may serve the mailbox and not the queue for first messages, and it
-//!   may leave a read without an answer. So the end of a window says nothing of
-//!   the node by itself: after each read that ended the library is asked what the
-//!   reads of both came to, which asks no node, and [`Sources::link`] makes the
-//!   state of the link of it. A read that was cut asks nothing and changes
-//!   nothing. Only a mailbox that failed adds a pause: a silent node was waited for
-//!   already, one window long.
-//! - The error of a window can also be the one of a contact: a message waits for
-//!   the device list of its sender, and no node gives it. So the error alone says
-//!   nothing of the own node either.
-//! - A stored message is announced by its sender only: the history is the one
-//!   place a screen reads stored text from, so each row shows once and in
-//!   order. A message that could not be stored, and one from a sender this
-//!   device cannot name, carry their text, for this session only.
-//! - The text leaves the wiping buffer of the library as a `String` inside
-//!   [`MessageText`]; the buffer is dropped at once.
-//! - When the account is gone (device removed, closed) the loop ends and tells
-//!   the ticks to stop. Any other error ends nothing: the loop reads again.
-//! - The quit stops the loop by aborting its task. A read that is cut, by the
-//!   quit or by a command, parks its message in the library, and the next read
-//!   gives it first; nothing is lost.
-//! - A message this device cannot name, and one with no text, may be a new
-//!   message request: the UI is told to read the list again, by an event that
-//!   names no account.
-//! - A message of the own account, named for a linked device, gives no event:
-//!   it is no contact.
+//! - [`run`] waits for messages in quiet reads. A command of the person cuts such
+//!   a read, and the loop then reads the inbox to empty ([`Reading::catch_up`]).
+//! - While the node cannot be reached it waits for no message
+//!   ([`Reading::ask_again`]), and pauses only after a read that failed.
+//! - No command moves the time of a read, which the own node sees
+//!   ([`Reading::rest_of_the_window`]).
+//! - What the library says of the last reads makes the state of the link, never
+//!   the end of a window or its error alone ([`Link::read`]).
+//! - [`deliver`] makes the events. A changed list of requests comes from a message
+//!   request and from a message with no text only. A message this device cannot
+//!   name is shown without a name and changes no list.
 //! - No line is logged, and no text of an error is read.
 
 use std::rc::Rc;
 use std::time::Duration;
 
-use pigeon_sdk::{AccountId, HandleError, InboxOutcome};
+use pigeon_sdk::{AccountId, HandleError, InboxOutcome, SourceRead};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -78,7 +45,8 @@ pub(super) struct Reading<A: Account> {
     pub(super) account: A,
     /// The inbox.
     pub(super) rid: A::Inbox,
-    /// The gate each read holds.
+    /// The gate each read holds. A step that no read may overtake (an add and its
+    /// confirm, a send and its page read) holds it too.
     pub(super) gate: Rc<Mutex<()>>,
 }
 
@@ -104,8 +72,10 @@ impl Link {
         }
     }
 
-    /// A read ended, and the library says `sources` of the inbox. `None` when it
-    /// said nothing: the UI keeps what it was told.
+    /// A read ended, and the library says `sources` of the inbox. It is asked
+    /// after each one: a node can serve the mailbox and not the queue for first
+    /// messages, or give no answer, and the end of a window shows neither. `None`
+    /// when it said nothing: the UI keeps what it was told.
     fn read<A: Account>(&mut self, shared: &SharedState<A>, sources: Option<&Sources>) {
         let Some(sources) = sources else {
             return;
@@ -132,10 +102,11 @@ impl Link {
 enum After {
     /// Read again at once.
     Again,
-    /// Pause this long, then read again.
+    /// Pause this long, then read again. Only an error asks for it: the window of
+    /// a quiet read is the wait for the notice of a message, and no poll.
     Pause(Duration),
-    /// Stop: the account is gone (device removed, account closed), so nothing
-    /// else of the runtime has work left either.
+    /// Stop: the account is gone (device removed, account closed), so the ticks
+    /// are told to stop too. No other error ends the loop.
     Gone,
 }
 
@@ -143,25 +114,30 @@ enum After {
 enum Read {
     /// The library gave a message or an error.
     Ended(Result<InboxOutcome, HandleError>),
-    /// A command of the person ended the quiet read, or runs already.
+    /// A command of the person ended the read, or runs already. The library
+    /// is asked nothing and the link stays as it was. A message that the read had
+    /// is parked in the library, and the next read gives it first.
     Cut,
     /// A window ended with no message, and the mailbox did not fail. What the
-    /// library says of the inbox after it, when it answered.
+    /// library says of the inbox after it, when it answered. A mailbox that was
+    /// silent adds no pause: it was waited for already, one window long.
     Quiet(Option<Sources>),
     /// A read that waits for nothing found the inbox empty, and what the library
     /// says of the inbox after it.
     Empty(Sources),
     /// A read that waits for nothing could not read the mailbox.
     MailboxFailed,
-    /// A read that waits for nothing had no answer for a whole window. That says
-    /// nothing about the node: a command that takes long goes before the read.
-    /// The quiet read that comes next tells whether the node answers.
+    /// A read that waits for nothing had no answer for a whole window, or ended
+    /// with none of the mailbox. That says nothing about the node: a command that
+    /// takes long goes before the read, and a slow line can need more time.
+    /// The quiet read that comes next tells whether the node answers. While the
+    /// node cannot be reached, what the library says after this read tells it.
     Late,
 }
 
 impl<A: Outbox> Reading<A> {
     /// Waits for a message for one window, or until a command of the person
-    /// runs. `asked` is set when the node is asked.
+    /// runs. A tick ends no read. `asked` is set when the node is asked.
     async fn quiet(&self, commands: &Commands, asked: &mut Instant) -> Read {
         let _held = self.gate.lock().await;
         if commands.any_runs() {
@@ -184,7 +160,8 @@ impl<A: Outbox> Reading<A> {
             InboxError::Idle => Read::Quiet(self.sources().await),
             InboxError::Unreachable => match self.account.sources(self.rid).await {
                 Ok(sources) if sources.mailbox_failed() => Read::Ended(ended),
-                // The error is an old one of the queue, or one of a contact.
+                // The error is an old one of the queue, or one of a contact: a
+                // message waits for the device list of its sender.
                 Ok(sources) => Read::Quiet(Some(sources)),
                 Err(error) => Read::Ended(Err(error)),
             },
@@ -201,20 +178,53 @@ impl<A: Outbox> Reading<A> {
         self.account.sources(self.rid).await.ok()
     }
 
-    /// Reads the inbox once and waits for no message. No command ends this
-    /// read, so its time has an end of its own. `asked` is set as in
-    /// [`Self::quiet`].
+    /// Reads the inbox once and waits for no message. No command ends this read,
+    /// so the inbox is read between any two reads that were cut, however
+    /// fast the commands come. So its time has an end of its own. `asked` is set
+    /// as in [`Self::quiet`].
     async fn catch_up(&self, asked: &mut Instant) -> Read {
         let _held = self.gate.lock().await;
+        self.round(asked).await
+    }
+
+    /// Reads the inbox once while the node cannot be reached, or until a command
+    /// of the person runs. A read that the window or the command cut is still out
+    /// in the library, and the next one goes on with it: after a pause its number
+    /// would be too old to be used.
+    async fn ask_again(&self, commands: &Commands, asked: &mut Instant) -> Read {
+        let _held = self.gate.lock().await;
+        if commands.any_runs() {
+            return Read::Cut;
+        }
+        tokio::select! {
+            biased;
+            read = self.round(asked) => read,
+            () = commands.one_runs() => Read::Cut,
+        }
+    }
+
+    /// One read of both places of the inbox that waits for no message, one window
+    /// long at most. The caller holds the gate.
+    async fn round(&self, asked: &mut Instant) -> Read {
         *asked = Instant::now();
         let read = async {
-            match self.account.poll(self.rid).await {
-                Ok(Some(outcome)) => Read::Ended(Ok(outcome)),
-                // A mailbox that could not be read gives no message either.
-                Ok(None) => match self.account.sources(self.rid).await {
-                    Ok(sources) if sources.link() == LinkState::Unreachable => Read::MailboxFailed,
-                    Ok(sources) => Read::Empty(sources),
-                    Err(error) => Read::Ended(Err(error)),
+            let error = match self.account.poll(self.rid).await {
+                Ok(Some(outcome)) => return Read::Ended(Ok(outcome)),
+                // A mailbox that gave no answer gives no message either.
+                Ok(None) => None,
+                Err(error) if inbox_error(&error) == InboxError::Unreachable => Some(error),
+                Err(error) => return Read::Ended(Err(error)),
+            };
+            match self.account.sources(self.rid).await {
+                Ok(sources) => match sources.mailbox {
+                    // The error says whether another node answered.
+                    SourceRead::Failed(_) => {
+                        error.map_or(Read::MailboxFailed, |error| Read::Ended(Err(error)))
+                    }
+                    SourceRead::Answered => Read::Empty(sources),
+                    // A read that reached its limit on a slow line is here too,
+                    // with an error that is no failure of the node.
+                    SourceRead::NoAnswer { .. } | SourceRead::NotRead => Read::Late,
                 },
                 Err(error) => Read::Ended(Err(error)),
             }
@@ -224,10 +234,11 @@ impl<A: Outbox> Reading<A> {
             .unwrap_or(Read::Late)
     }
 
-    /// Waits until the window of the read that began at `asked` is over, as
-    /// that read would have with no command. A retry that waits for the same
-    /// instant takes the gate first, as the one that waited behind that read
-    /// would have.
+    /// Waits until the window of the read that began at `asked` is over, cut or
+    /// not: the own node sees the time of every read, so a command moves none.
+    /// Commands run in this pause. The retries keep to the same clock
+    /// (`Shared::next_read`): one that waits for this instant takes the gate
+    /// first, as one that waited behind that read would have.
     async fn rest_of_the_window(&self, asked: Instant) {
         let next = asked + RECEIVE_WINDOW;
         self.shared.borrow_mut().next_read = Some(next);
@@ -237,7 +248,8 @@ impl<A: Outbox> Reading<A> {
 }
 
 /// Reads the inbox until the account cannot be read any more, or until the
-/// quit aborts the task.
+/// quit aborts the task. A read that the quit cuts loses nothing: see
+/// [`Read::Cut`].
 pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
     let commands = reading.shared.borrow().commands.clone();
     // The answer of the open told the UI that the link is up.
@@ -246,16 +258,19 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
         another: false,
     };
     let mut backoff = BACKOFF_START;
-    // A quiet read was cut, and the inbox was not read to empty since.
+    // A command cut a read, and the inbox was not read to empty since.
     let mut behind = false;
     // When the last read asked the node.
     let mut asked = Instant::now();
     // The library waits inside a quiet read: on the notice while the stream is
     // up, at the fallback interval while it is down.
     loop {
-        let catching_up = behind;
-        let read = if catching_up {
+        let away = link.told == LinkState::Unreachable;
+        let is_quiet = !behind && !away;
+        let read = if behind {
             reading.catch_up(&mut asked).await
+        } else if away {
+            reading.ask_again(&commands, &mut asked).await
         } else {
             reading.quiet(&commands, &mut asked).await
         };
@@ -280,6 +295,10 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
             }
             Read::Late => {
                 behind = false;
+                // The mailbox may have answered while the queue is still out.
+                if away {
+                    link.read(&reading.shared, reading.sources().await.as_ref());
+                }
                 reading.rest_of_the_window(asked).await;
                 After::Again
             }
@@ -316,7 +335,7 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
             After::Again => {}
             After::Pause(pause) => {
                 // A quiet read would have told the error at its end.
-                if catching_up {
+                if !is_quiet {
                     reading.rest_of_the_window(asked).await;
                 }
                 tokio::time::sleep(pause).await;
@@ -365,18 +384,19 @@ fn on_error<A: Account>(
 }
 
 /// The text of a message as UTF-8, or `None` for bytes that are not (the
-/// envelope rule of the library makes that impossible; nothing is shown).
+/// envelope rule of the library makes that impossible; nothing is shown). It
+/// leaves the wiping buffer of the library here, as a `String` inside
+/// [`MessageText`], and the caller drops that buffer at once.
 pub(super) fn text_of(bytes: &[u8]) -> Option<MessageText> {
     std::str::from_utf8(bytes)
         .ok()
         .map(|text| MessageText::new(text.to_owned()))
 }
 
-/// The event of a message from `from`: none for a message of the own account,
-/// which the library names for a message of a linked device and which is no
-/// contact. The library never stores such a message and reports no history
-/// error for it, so none of its text is left unsaved. `unsaved` says why the
-/// message was not stored, `None` for one that was. `own` is `None` when no
+/// The event of a message from `from`. A stored one is announced by its sender
+/// only: a screen reads stored text from the history and nowhere else, so each
+/// row shows once and in order. One that was not stored, for the reason
+/// `unsaved`, carries its text, for this session only. `own` is `None` when no
 /// account is open.
 fn message_event(
     own: Option<AccountKey>,
@@ -384,6 +404,8 @@ fn message_event(
     unsaved: Option<NotSavedWhy>,
     text: &[u8],
 ) -> Option<ChatEvent> {
+    // The library names the own account for a message of a linked device. It is no
+    // contact, and none of its text is left unsaved: no history error comes with it.
     if own == Some(from) {
         return None;
     }
@@ -402,7 +424,8 @@ fn heard<A: Account>(shared: &SharedState<A>, from: Option<AccountId>) {
 }
 
 /// Turns one read into an event, has what it queued sent at the next tick, and
-/// tells the node it can let go of it.
+/// tells the node it can let go of it. The text of a message this device cannot
+/// name is shown for this session only.
 pub(super) async fn deliver<A: Account>(
     shared: &SharedState<A>,
     account: &A,

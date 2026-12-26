@@ -18,7 +18,7 @@
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, QuestionPress, ShellControl};
-use super::parts::{LockWhile, PersonNote};
+use super::parts::LockWhile;
 use super::saved_nodes::{OtherNodes, RemoveDialog};
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
@@ -30,7 +30,7 @@ use crate::components::facts::{Fact, Facts};
 use crate::components::field::{Field, FieldState};
 use crate::components::marker::Unbuilt;
 use crate::components::node_id::id_ends;
-use crate::components::note::{Note, NoteKind, NoticeBox};
+use crate::components::note::{Note, NoteKind, NoticeBox, PersonNote};
 use crate::components::texts::texts;
 use crate::model::account_at::Without;
 use crate::model::first_run::NodePhase;

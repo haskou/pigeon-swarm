@@ -41,11 +41,14 @@ use crate::{
 };
 
 mod ahead;
+mod both_sources;
 mod daily;
 mod intro_directory;
 mod late;
 mod redial;
 mod removed;
+mod slow_reads;
+mod slow_step;
 
 use intro_directory::IntroDirectory;
 
@@ -227,7 +230,7 @@ impl Bob {
     /// As [`Bob::receiver`], with `directory` as its directory connection.
     fn receiver_at(&self, directory: &IntroDirectory) -> BobReceiver<'_> {
         self.receiver_opening(Box::new(self.inbox()))
-            .with_directory(Box::new(DirectoryClient::new(directory.clone())))
+            .with_directory(Box::new(DirectoryClient::of_receiver(directory.clone())))
     }
 
     /// As [`Bob::receiver`], with no directory connection.

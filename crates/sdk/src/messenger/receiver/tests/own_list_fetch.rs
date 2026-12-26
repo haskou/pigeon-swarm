@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one fetch of the own list that a refused sibling message triggers (spec section 3.10.4 point
 //! 4): the receiver asks its class N directory connection once per profile open, marks the try
-//! before the request, and opens the blob once more. The refusals the fetch could not change
+//! when the fetch has an end, and opens the blob once more. The refusals the fetch could not change
 //! trigger nothing. A real profile and a scripted handler that refuses with the variant under test;
 //! the directory is a double that counts what it was asked and adopts nothing (the adoption is the
 //! test of `own_adoption`).
@@ -13,13 +13,20 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use pigeon_core::{account::Account, payload::BlobSource};
+use pigeon_crypto::clock::{Timer as _, TimerSleep};
+use pigeon_platform::{clock::SystemClock, monotonic::ManualMonotonicClock, timer::TokioTimer};
 
-use super::doubles::{Fixture, Node, ScriptedOpens, Step};
+use super::{
+    doubles::{Fixture, Node, ScriptedOpens, Step, text_of},
+    reads::{SECOND, WINDOW, quiet_window},
+};
 use crate::{
     error::{SdkError, TransportError},
+    linking::{ExistingDevice, OwnLinking},
     own_recheck::OwnListLearner,
     profile::{Profile, ReceiveError, ReceiverDirectory},
 };
@@ -177,4 +184,120 @@ async fn every_other_own_refusal_triggers_no_fetch() {
         assert_eq!(asked.load(Ordering::SeqCst), 0, "no fetch");
         assert_eq!(opens.times_given(&blob), 1, "no second route");
     }
+}
+
+/// A connection on which the own list takes 3 s, more than one window of the application. A fetch
+/// that a call left out goes on.
+struct SlowList {
+    asked: Arc<AtomicUsize>,
+    out: Option<TimerSleep>,
+}
+
+impl OwnListLearner for SlowList {
+    fn learn_own_list<'call>(
+        &'call mut self,
+        _profile: &'call Profile,
+        _account: &'call Account,
+    ) -> Pin<Box<dyn Future<Output = Result<(), SdkError>> + 'call>> {
+        Box::pin(async {
+            let answer = self.out.get_or_insert_with(|| {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                TokioTimer.sleep(Duration::from_secs(3))
+            });
+            answer.await;
+            self.out = None;
+            Ok(())
+        })
+    }
+}
+
+impl ReceiverDirectory for SlowList {
+    fn forget_request(&mut self) {
+        self.out = None;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sibling_message_stays_at_the_node_until_the_fetch_of_the_own_list_has_an_end() {
+    let (fixture, node) = (Fixture::new(), Node::timed());
+    let blob = b"a sibling message".to_vec();
+    node.put(BlobSource::Mailbox, blob.clone());
+    let opens = ScriptedOpens::default();
+    opens.script(&blob, &[NOT_KEPT, Step::Opens]);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let mut receiver = fixture
+        .receiver_opening(&node, Box::new(opens.clone()))
+        .with_directory(Box::new(SlowList {
+            asked: Arc::clone(&asked),
+            out: None,
+        }));
+
+    quiet_window(&mut receiver).await;
+    assert_eq!(node.held(BlobSource::Mailbox).len(), 1, "it waits");
+    let came = receiver.receive(WINDOW, SECOND).await;
+
+    assert_eq!(text_of(came.ok()), blob);
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "one fetch");
+    assert_eq!(opens.times_given(&blob), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fetch_of_the_own_list_that_went_with_its_receiver_is_made_again_by_the_next_one() {
+    let (fixture, node) = (Fixture::new(), Node::timed());
+    let blob = b"a sibling message".to_vec();
+    node.put(BlobSource::Mailbox, blob.clone());
+    let opens = ScriptedOpens::default();
+    opens.script(&blob, &[NOT_KEPT, NOT_KEPT, Step::Opens]);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let receiver = || {
+        fixture
+            .receiver_opening(&node, Box::new(opens.clone()))
+            .with_directory(Box::new(SlowList {
+                asked: Arc::clone(&asked),
+                out: None,
+            }))
+    };
+
+    let mut first = receiver();
+    quiet_window(&mut first).await;
+    drop(first);
+    let mut second = receiver();
+    quiet_window(&mut second).await;
+    let came = second.receive(WINDOW, SECOND).await;
+
+    assert_eq!(text_of(came.ok()), blob);
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "the try was left");
+}
+
+/// The clock of the limits counts the sleep of the computer, in which nobody could take the answer.
+#[tokio::test(start_paused = true)]
+async fn a_sibling_message_is_opened_after_a_sleep_in_the_fetch_of_the_own_list() {
+    let (fixture, node) = (Fixture::new(), Node::timed());
+    let blob = b"a sibling message".to_vec();
+    node.put(BlobSource::Mailbox, blob.clone());
+    let opens = ScriptedOpens::default();
+    opens.script(&blob, &[NOT_KEPT, Step::Opens]);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let mut receiver = fixture
+        .receiver_opening(&node, Box::new(opens.clone()))
+        .with_directory(Box::new(SlowList {
+            asked: Arc::clone(&asked),
+            out: None,
+        }));
+    let clock = ManualMonotonicClock::stopped();
+    receiver.linking = OwnLinking::of_device(ExistingDevice::new(
+        Arc::new(SystemClock),
+        Arc::new(clock.clone()),
+    ));
+    quiet_window(&mut receiver).await;
+
+    clock.advance(Duration::from_mins(3));
+    assert!(receiver.poll().await.unwrap().is_none(), "it waits");
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "asked again");
+    assert_eq!(node.held(BlobSource::Mailbox).len(), 1, "not refused");
+    TokioTimer.sleep(Duration::from_secs(3)).await;
+    let came = receiver.poll().await.unwrap();
+
+    assert_eq!(text_of(came), blob);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }

@@ -37,7 +37,8 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// A caller that must show or store the message before the node may delete
     /// it calls this once it has; a caller that does not call it has the same
     /// confirm sent by its next poll. Both sources are tried, and the error of
-    /// the first that failed is returned; what failed stays due.
+    /// the first that failed is returned; what failed stays due, and so does the
+    /// intro queue while the answer to a first message is on its way there.
     ///
     /// # Errors
     /// [`SdkError::Transport`] when a node refuses or does not answer the
@@ -81,11 +82,27 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
 
     /// Sends the confirms that are due for `source`, one request per batch, and
     /// stops at the first that fails.
+    ///
+    /// The confirm of the intro queue and the delivery of an answer share one place of the
+    /// connection, and the one that is out keeps it (ADR 0021 section 2.14). While an answer is out
+    /// nothing is confirmed here: the names stay due, and a later round sends them.
     async fn confirm_due(&mut self, source: BlobSource) -> Result<(), SdkError> {
+        if source == BlobSource::IntroQueue {
+            if !self.confirm_is_out && self.after_open.delivers_an_answer() {
+                return Ok(());
+            }
+            self.confirm_is_out = false;
+        }
         for batch in self.cursor_mut(source).due_batches() {
             match source {
                 BlobSource::Mailbox => self.confirm_mailbox(&batch).await?,
-                BlobSource::IntroQueue => self.confirm_intro(&batch).await?,
+                BlobSource::IntroQueue => {
+                    // Stays set when the call is dropped in the wait.
+                    self.confirm_is_out = true;
+                    let sent = self.confirm_intro(&batch).await;
+                    self.confirm_is_out = false;
+                    sent?;
+                }
             }
             self.cursor_mut(source).confirmed(&batch);
         }

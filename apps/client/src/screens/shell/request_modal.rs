@@ -56,12 +56,12 @@ pub fn RequestModal(ask: RequestAsk, says: NoteSays) -> Element {
             Press::offered(may_delete(fault)),
         ),
         RequestAsk::Deleting { line, .. } => delete_box(line, says, None, Press::Runs),
-        RequestAsk::DeleteAll { requests, fault } => delete_many_box(
+        RequestAsk::DeleteMany { requests, fault } => delete_many_box(
             &requests,
             fault.map(delete_fault),
             Press::offered(may_delete(fault)),
         ),
-        RequestAsk::DeletingAll { requests, .. } => delete_many_box(&requests, None, Press::Runs),
+        RequestAsk::DeletingMany { requests, .. } => delete_many_box(&requests, None, Press::Runs),
     }
 }
 

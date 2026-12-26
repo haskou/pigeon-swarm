@@ -400,7 +400,7 @@ impl Shell {
             });
         let none_left = matches!(
             &self.request_ask,
-            Some(RequestAsk::DeleteAll { requests: asked, .. }) if !requests.may_hold(asked)
+            Some(RequestAsk::DeleteMany { requests: asked, .. }) if !requests.may_hold(asked)
         );
         if replaced || none_left {
             self.request_ask = None;

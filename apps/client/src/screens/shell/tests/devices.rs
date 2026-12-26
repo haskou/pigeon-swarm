@@ -382,8 +382,8 @@ const REMOVAL_WORDS: [(RemovalWait, &str, &str); 4] = [
     ),
     (
         RemovalWait::ContactsNotTold,
-        "After a device was removed, your node took a new key for the inbox of this device. Some contacts have not been sent the new key yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open.",
-        "Después de quitar un dispositivo, tu nodo ha aceptado una clave nueva para el buzón de este dispositivo. Algunos contactos aún no han recibido la clave nueva, así que sus mensajes pueden tardar más en llegar. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto.",
+        "The inbox of this device is new or has changed. Some contacts have not been told yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open.",
+        "El buzón de este dispositivo es nuevo o ha cambiado. Algunos contactos aún no lo saben, así que sus mensajes pueden tardar más en llegar. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto.",
     ),
 ];
 

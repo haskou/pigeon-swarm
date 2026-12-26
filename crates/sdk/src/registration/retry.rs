@@ -70,7 +70,7 @@ pub(crate) struct RetryWait {
 
 impl RetryWait {
     /// The wait after the first failure of a step, at `now`.
-    pub(crate) fn after_first_failure(now: SystemTime) -> Self {
+    fn after_first_failure(now: SystemTime) -> Self {
         let mut schedule = RetrySchedule::PRODUCTION;
         let wait = schedule.next_delay();
         Self {
@@ -92,7 +92,7 @@ impl RetryWait {
     }
 
     /// The step failed once more, at `now`: the next wait of the schedule.
-    pub(crate) fn failed_again(&mut self, now: SystemTime) {
+    fn failed_again(&mut self, now: SystemTime) {
         self.failed_attempts = self.failed_attempts.saturating_add(1);
         self.failed_at = now;
         self.wait = self.schedule.next_delay();

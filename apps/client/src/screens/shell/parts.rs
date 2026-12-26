@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Small pieces the views of the contacts share: a line and a notice with a
-//! username of the user or a node address in it, the account number, the box that says who a
-//! question is about, the chip of a trust, and the safety number.
+//! Small pieces the views of the contacts share: the account number, the box
+//! that says who a question is about, the chip of a trust, and the safety
+//! number.
 //!
 //! - A name is always text the client did not write: it is drawn isolated in a
 //!   `bdi`, never in an attribute. The words around it come from the messages the
@@ -22,15 +22,15 @@ use crate::components::avatar::{Avatar, AvatarSize, initial_of};
 use crate::components::button::ButtonKind;
 use crate::components::chip::{Chip, ChipKind};
 use crate::components::doing::Work;
-use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::note::{NoteKind, NoticeBox};
+use crate::components::icon::IconName;
+use crate::components::note::NoticeBox;
 use crate::components::spoken::spoken;
 use crate::components::texts::texts;
-use crate::components::untrusted::{Sentence, Untrusted};
+use crate::components::untrusted::Untrusted;
 use crate::components::user_colour::UserColour;
 use crate::model::shell::official::is_marked;
+use crate::model::shell::strings::NAME_NOTES;
 use crate::model::shell::strings::trust::chip;
-use crate::model::shell::strings::{Line, NAME_NOTES, PersonNotice};
 use crate::model::shell::{NoteSays, ShortNumber, Subject};
 use crate::port::chat::{ContactName, SafetyNumber, Trust};
 use crate::port::first_run::AccountNumber;
@@ -38,19 +38,7 @@ use crate::text::look::ChipTone;
 use crate::text::requests::request;
 use crate::text::shell::{name as name_text, side, trust};
 use crate::text::spoken::SpokenWords;
-use crate::text::{Message, Named, UserText};
-
-/// The words of `line`, with `name` isolated where the message puts it.
-#[component]
-pub fn LineView(line: Line, name: UserText) -> Element {
-    let words = texts();
-    match line {
-        Line::Plain(key) => rsx! { "{words.plain(key)}" },
-        Line::Named(key) => rsx! {
-            Sentence { parts: words.sentence(key, &Named, &[name]) }
-        },
-    }
-}
+use crate::text::{Message, UserText};
 
 /// "Lock Pigeon Swarm", first in the foot of a dialog, while `waiting`: the
 /// dialog waits for its call and cannot be closed, and the user menu behind it
@@ -67,26 +55,6 @@ pub fn LockWhile(waiting: bool) -> Element {
                     kind: ButtonKind::Ghost,
                     label: words.plain(side::USER_MENU_LOCK),
                     icon: IconName::Lock,
-                }
-            }
-        }
-    }
-}
-
-/// A notice with `name` in its title or its sentence: the markup of
-/// [`Note`](crate::components::note::Note), with the name isolated.
-#[component]
-pub fn PersonNote(notice: PersonNotice, name: UserText) -> Element {
-    let kind = NoteKind::of(notice.tone);
-    rsx! {
-        div { class: kind.class(), role: "note",
-            Icon { name: kind.icon(), size: IconSize::Px17 }
-            div { class: "note-words",
-                p { class: "note-title",
-                    LineView { line: notice.title, name: name.clone() }
-                }
-                p { class: "note-text",
-                    LineView { line: notice.text, name }
                 }
             }
         }

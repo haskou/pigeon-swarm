@@ -30,7 +30,7 @@ use super::{
 use crate::{
     ContactCard, ContactDeviceChange, ContactProfileFetch, InboxReads, MessagingTarget, NetworkId,
     NodeRoles, NoticeAnswer, OwnProfile, PendingRotation, ProfileEdit, RecheckSettings,
-    error::{SdkError, TransportError, TrustError},
+    error::{SdkError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
     messenger::{
@@ -151,8 +151,6 @@ commands! {
         PollLinking { receiver: ReceiverId } -> Option<ReplyEvent>,
         Receive { receiver: ReceiverId, timeout: Duration, interval: Duration } -> Handed,
         ConfirmDelivered { receiver: ReceiverId } -> (),
-        LastMailboxError { receiver: ReceiverId } -> Option<TransportError>,
-        LastIntroError { receiver: ReceiverId } -> Option<TransportError>,
         InboxReads { receiver: ReceiverId } -> InboxReads,
         CloseReceiver { receiver: ReceiverId } -> (),
         MarkConversationRead { account: AccountId, place: MessagePlace } -> (),
@@ -222,8 +220,6 @@ impl Command {
             | Self::LinkingStatus { .. }
             | Self::CancelLinking { .. }
             | Self::ConfirmDelivered { .. }
-            | Self::LastMailboxError { .. }
-            | Self::LastIntroError { .. }
             | Self::InboxReads { .. }
             | Self::CloseReceiver { .. }
             | Self::MarkConversationRead { .. }

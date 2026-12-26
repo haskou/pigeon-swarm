@@ -391,9 +391,11 @@ pub(super) async fn queue_ack(
     due: AckDue,
 ) -> Option<SessionRecordAddress> {
     let handle = owner.profile.device_account().unwrap();
+    // As the receiver does before its first wait.
+    owner.profile.keep_ack_owed(&due);
     owner
         .profile
-        .queue_ack(&mut peer.served, &handle, &clock(), due, &public())
+        .queue_ack(&mut peer.served, &handle, &clock(), &due, &public())
         .await
 }
 

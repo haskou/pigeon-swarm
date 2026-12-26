@@ -84,7 +84,7 @@ pub struct Drawn<'a> {
     /// What the view says of it.
     pub mark: Option<Mark>,
     /// It offers no "Try again" now.
-    pub retrying: bool,
+    pub no_retry: bool,
     /// Its place among the paused ones of the chat.
     pub paused: PausedPlace,
     /// What else is said under it.
@@ -149,13 +149,13 @@ fn with_a_copy_below<'a>(
 
 /// The messages `lines`, oldest first, as the view draws them, over the own rows
 /// with the texts `below`. `until_answer` says that only a few messages can go out
-/// until the contact writes. `retrying` says whether an own message offers no "Try
+/// until the contact writes. `no_retry` says whether an own message offers no "Try
 /// again" now, whatever the texts of the chat are.
 pub(in crate::model) fn drawn_of<'a, 'b>(
     lines: Vec<&'a Line>,
     below: impl Iterator<Item = &'b MessageText>,
     until_answer: bool,
-    retrying: impl Fn(&Line) -> bool,
+    no_retry: impl Fn(&Line) -> bool,
 ) -> Vec<Drawn<'a>> {
     let marks = marks_of(&lines);
     let copied = with_a_copy_below(&lines, below);
@@ -173,8 +173,8 @@ pub(in crate::model) fn drawn_of<'a, 'b>(
         .map(|line| Drawn {
             line,
             mark: marks.get(&line.at).copied(),
-            retrying: line.direction == Direction::Sent
-                && (copied.contains(&line.at) || retrying(line)),
+            no_retry: line.direction == Direction::Sent
+                && (copied.contains(&line.at) || no_retry(line)),
             beside: if copied.contains(&line.at) {
                 Beside::SameTextBelow
             } else if newest_waiting == Some(line.at) {
@@ -238,7 +238,7 @@ impl Shell {
         let below = left.map(|unsent| &unsent.text).chain(pending);
         let retries = self.row(chat.with).is_some_and(|row| self.app_retries(row));
         drawn_of(lines, below, retries && self.awaits_answer(), |line| {
-            self.retrying(chat, line.row)
+            self.no_retry(chat, line.row)
         })
     }
 
@@ -248,7 +248,7 @@ impl Shell {
     /// and its line may still be on its way. Or a send runs that could be its own
     /// ([`Shell::sends_unplaced`]), or one ended that could be
     /// ([`Ends::AfterThePage`]).
-    fn retrying(&self, chat: &Conversation, row: RowKey) -> bool {
+    fn no_retry(&self, chat: &Conversation, row: RowKey) -> bool {
         let with = chat.with;
         chat.ends == Ends::AfterThePage
             || self.sends_unplaced(with)
@@ -278,7 +278,7 @@ pub(super) fn retry(shell: &Shell, row: RowKey) -> Step {
     let drawn = shell.drawn(chat);
     let drawn = drawn.iter().find(|drawn| drawn.line.row == row);
     // One that is not drawn is the message of a send that runs.
-    if drawn.is_none_or(|drawn| drawn.retrying) {
+    if drawn.is_none_or(|drawn| drawn.no_retry) {
         return Err(Refusal::Busy);
     }
     let text = line.text.clone();

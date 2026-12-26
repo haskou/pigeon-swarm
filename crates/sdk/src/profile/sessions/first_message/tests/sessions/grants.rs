@@ -91,11 +91,16 @@ pub(super) fn held_grant(owner: &Party, sender: &RemoteDevice, name: &[u8]) -> O
 /// A grant as `pigeon_crypto::write_grant` reads it off the wire: the mailbox
 /// `[7; 32]` in `name` at registration version 1.
 pub(super) fn received_grant(name: &[u8]) -> ReceivedWriteGrant {
+    received_grant_of_version(name, 1)
+}
+
+/// The same of the registration `version` of the mailbox.
+pub(super) fn received_grant_of_version(name: &[u8], version: u64) -> ReceivedWriteGrant {
     let mut record = vec![1, u8::try_from(name.len()).unwrap()];
     record.extend_from_slice(name);
     record.extend_from_slice(&[7_u8; 32]);
     record.extend_from_slice(&[9_u8; 32]);
-    record.extend_from_slice(&1_u64.to_be_bytes());
+    record.extend_from_slice(&version.to_be_bytes());
     crate::grant_node::append_node_for_tests(&mut record, 1);
     WriteGrant::parse(&record).unwrap()
 }

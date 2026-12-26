@@ -60,10 +60,8 @@ impl AddFlow {
             return Some(AddKeys::Compared);
         }
         match self.phase.step() {
-            Some(
-                AddStep::Refused(AddFault::KeysChanged | AddFault::KeysToCompare)
-                | AddStep::Comparing { .. },
-            ) => Some(AddKeys::Changed),
+            Some(AddStep::Refused(fault)) if fault.is_for_keys() => Some(AddKeys::Changed),
+            Some(AddStep::Comparing { .. }) => Some(AddKeys::Changed),
             Some(AddStep::Preview | AddStep::Adding(_) | AddStep::Refused(_)) | None => None,
         }
     }
@@ -167,9 +165,7 @@ impl AddStep {
     pub const fn offers_add(&self) -> bool {
         match self {
             Self::Preview => true,
-            Self::Refused(fault) => {
-                !matches!(fault, AddFault::KeysChanged | AddFault::KeysToCompare)
-            }
+            Self::Refused(fault) => !fault.is_for_keys(),
             Self::Adding(_) | Self::Comparing { .. } => false,
         }
     }
@@ -563,7 +559,7 @@ pub(super) fn added(shell: &Shell, op: Op, answer: Result<AddAnswer, AddFault>) 
             Ok(next.reloading())
         }
         Err(fault) => {
-            let for_keys = matches!(fault, AddFault::KeysChanged | AddFault::KeysToCompare);
+            let for_keys = fault.is_for_keys();
             let mut refused = flow.clone();
             // The keys changed once more: another number is to be compared.
             refused.compared &= !for_keys;
@@ -629,12 +625,7 @@ impl Shell {
     #[must_use]
     pub fn add_compares(&self) -> Option<AccountKey> {
         let phase = &self.add.as_ref()?.phase;
-        let refused = matches!(
-            phase.step(),
-            Some(AddStep::Refused(
-                AddFault::KeysChanged | AddFault::KeysToCompare
-            ))
-        );
+        let refused = matches!(phase.step(), Some(AddStep::Refused(fault)) if fault.is_for_keys());
         asked_for(phase).filter(|account| refused && self.requests.row(*account).is_some())
     }
 }

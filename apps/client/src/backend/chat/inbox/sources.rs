@@ -2,9 +2,9 @@
 //! What the library says of the two places the inbox is read from, and the state
 //! of the link that this gives.
 //!
-//! A node can fail a read, and it can leave one without an answer. The second one
-//! ends in no error: the window of the app cuts the read first. The library
-//! counts how long that lasts, so nothing here holds a state or a clock.
+//! A node can fail a read, and it can leave reads without an answer. The library
+//! tells a failure at once, and of a silence how long it lasts over all windows
+//! and reads, so nothing here holds a state or a clock.
 
 use std::time::Duration;
 
@@ -16,10 +16,11 @@ use crate::port::chat::LinkState;
 /// What the last reads of the inbox came to, by the place that was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::backend::chat) struct Sources {
-    /// The mailbox. Each round reads it first.
+    /// The mailbox. A round reads it first, except after some messages of it in a
+    /// row.
     pub(in crate::backend::chat) mailbox: SourceRead,
-    /// The queue for first messages. While the mailbox gives no answer it is not
-    /// read, and keeps the state it had.
+    /// The queue for first messages. While the mailbox gives no answer it is read
+    /// late or not at all, and keeps the state it had until then.
     pub(in crate::backend::chat) first_messages: SourceRead,
 }
 
@@ -36,7 +37,7 @@ impl Sources {
 
     /// Whether the last read of the mailbox was answered. A silence that is still
     /// short is no answer.
-    pub(super) const fn mailbox_answered(&self) -> bool {
+    pub(in crate::backend::chat) const fn mailbox_answered(&self) -> bool {
         match self.mailbox {
             SourceRead::Answered => true,
             SourceRead::NotRead | SourceRead::NoAnswer { .. } | SourceRead::Failed(_) => false,

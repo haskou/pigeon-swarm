@@ -49,9 +49,10 @@ pub(super) fn next_sequence(highest_sent: Option<u64>, signed: u64) -> Option<u6
 }
 
 /// Where the number of a batch starts from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Start {
     /// One above the highest signed.
+    #[default]
     Next,
     /// A node answered `STALE` with this floor: `max(own, current) + 1`, when
     /// `current` is at most 1 024 above `own` (spec 4.9.6 rule (b)).

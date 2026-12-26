@@ -13,7 +13,7 @@ use super::*;
 use crate::backend::chat::timing::{BUSY_PAUSE, SILENT_AFTER};
 
 /// How long each test looks at the reads.
-const WATCHED: Duration = Duration::from_secs(120);
+const WATCHED: Duration = SILENT_AFTER.saturating_mul(2);
 
 /// Why the list cannot be fetched: the nodes of the contact are silent, and
 /// another node answers at the address of one.
@@ -84,7 +84,7 @@ fn a_held_message_hides_no_failure_of_the_own_mailbox() {
             rig.double.fail_the_mailbox(true);
             tokio::time::sleep(RECEIVE_WINDOW).await;
             assert_eq!(rig.link_told(), Some(LinkState::Unreachable));
-            until("the second read", || rig.count(&read()) == 2).await;
+            until("the second read", || rig.reads() == 2).await;
             assert_eq!(times_of_reads(&rig)[1], RECEIVE_WINDOW + BACKOFF_START);
         }
     });

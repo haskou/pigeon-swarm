@@ -513,7 +513,7 @@ async fn step(profile: &Profile, node: BundleNode) -> (Result<(), RotationError>
     planted::wipe_what_is_due(profile);
     let mut directory = DirectoryClient::new(node);
     let result = profile.keep_static_prekeys(&mut directory).await;
-    (result, directory.into_node())
+    (result.map(drop), directory.into_node())
 }
 
 /// Asserts that the step of `device` at `node` rotated the pair: the record

@@ -11,6 +11,7 @@ use crate::model::first_run::{
     SeedHistory, Session, Stage, Unlock, UnlockState, Welcome,
     finishing::{WayOn, can_start_again, way_on},
 };
+use crate::port::deletion::LeftBehind;
 use crate::port::doubles::{PLANTED_NODE_ID, account_number, node_address, reached_node};
 use crate::port::first_run::{
     AfterPublish, CreateFault, Leftover, LowerTierChoice, NodeEntry, NodeRefusal, PublishFailure,
@@ -509,9 +510,9 @@ fn a_never_signed_account_offers_no_send() {
 const LEFTOVERS: [Leftover; 6] = [
     Leftover::Account,
     Leftover::KeyFile,
-    Leftover::KeyStoreEntry,
-    Leftover::KeyStoreNote,
-    Leftover::DamagedKeyStoreNote,
+    Leftover::KeyStore(LeftBehind::KeyStoreEntry),
+    Leftover::KeyStore(LeftBehind::KeyStoreNote),
+    Leftover::KeyStore(LeftBehind::DamagedNote),
     Leftover::NotRead,
 ];
 
@@ -597,8 +598,12 @@ fn what_the_folder_still_holds_decides_the_way_on() {
         // is gone makes room for a new one, unless what is left is in the way.
         let expected = match left {
             Leftover::Account => Some(unlock_gate(UnlockState::Form { problem: None })),
-            Leftover::KeyStoreEntry | Leftover::KeyStoreNote => Some(first_step()),
-            Leftover::KeyFile | Leftover::DamagedKeyStoreNote | Leftover::NotRead => None,
+            Leftover::KeyStore(LeftBehind::KeyStoreEntry | LeftBehind::KeyStoreNote) => {
+                Some(first_step())
+            }
+            Leftover::KeyFile | Leftover::KeyStore(LeftBehind::DamagedNote) | Leftover::NotRead => {
+                None
+            }
         };
         assert_eq!(way_on(left) == WayOn::Nowhere, expected.is_none());
         if let Some(stage) = expected {

@@ -16,14 +16,14 @@ use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::gate::{Footer, GateCard, GateText, GateTitle, GateWidth, StepLine};
 use crate::components::marker::Unbuilt;
-use crate::components::note::{Note, NoteKind, NoticeBox};
+use crate::components::note::{Note, NoteKind, NoticeBox, PersonNote};
 use crate::components::radio::RadioCard;
 use crate::components::texts::texts;
 use crate::model::first_run::strings::names::{self as notices, Placed};
 use crate::model::first_run::strings::{self, SetupStep};
 use crate::model::first_run::{Names, NamesPhase};
+use crate::model::username_words::{find_text, find_title};
 use crate::port::chat::Findable;
-use crate::screens::shell::parts::PersonNote;
 use crate::text::first_run::{names as key, steps};
 use crate::text::username::rules;
 use crate::text::{Message, UserText};
@@ -141,8 +141,8 @@ pub fn NamesView(state: Names) -> Element {
                         RadioCard {
                             name: forms::FINDABLE,
                             value: forms::findable_value(findable),
-                            title: words.plain(notices::find_title(findable)),
-                            text: notices::find_text(findable)
+                            title: words.plain(find_title(findable)),
+                            text: find_text(findable)
                                 .map_or_else(Message::empty, |sentence| words.plain(sentence)),
                             chosen: findable == chosen,
                         }

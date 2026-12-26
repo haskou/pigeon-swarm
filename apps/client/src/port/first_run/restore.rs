@@ -5,7 +5,7 @@
 //!
 //! A restore that failed says two things apart: why ([`RestoreFault`]), from
 //! the error of the account library, and what is left on this computer
-//! ([`LeftBehind`]), from the folder. Neither is told from the other.
+//! ([`RestoreLeft`]), from the folder. Neither is told from the other.
 //!
 //! No type here holds a seed or a character of one. A refusal names a place or
 //! the number of a group, and keeps both out of every debug print: they are
@@ -169,7 +169,7 @@ pub struct RestoreFailure {
     /// Why.
     pub fault: RestoreFault,
     /// What the folder holds.
-    pub left: LeftBehind,
+    pub left: RestoreLeft,
 }
 
 impl RestoreFailure {
@@ -177,15 +177,15 @@ impl RestoreFailure {
     /// that is kept.
     pub const UNKNOWN: Self = Self {
         fault: RestoreFault::Unclassified,
-        left: LeftBehind::Kept,
+        left: RestoreLeft::Kept,
     };
 }
 
 /// What a restore that failed left in the folder. Only a folder that was read
-/// and holds nothing of it is [`LeftBehind::Nothing`]: every doubt is
-/// [`LeftBehind::Kept`].
+/// and holds nothing of it is [`RestoreLeft::Nothing`]: every doubt is
+/// [`RestoreLeft::Kept`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeftBehind {
+pub enum RestoreLeft {
     /// Nothing of the restore.
     Nothing,
     /// A part of the account, or something that could not be read. The restore

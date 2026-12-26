@@ -32,9 +32,22 @@ use crate::port::chat::{AccountKey, ChatEvent, ContactName, drawn_name, shown_na
 
 /// The handle of the open account, for a call that only reads the profile, or
 /// `None` before the first run handed it over.
-pub(super) fn stored(shared: &SharedState) -> Option<Handle> {
+pub(super) fn stored<A: Account>(shared: &SharedState<A>) -> Option<A> {
     let state = shared.borrow();
     Some(state.session.as_ref()?.handle.clone())
+}
+
+/// What `read`, a port call that reads the profile of the open account, came to,
+/// or `closed` when no account is open before it or at its end.
+pub(super) async fn of_the_open_account<A: Account, T, F: Copy>(
+    shared: &SharedState<A>,
+    closed: F,
+    read: impl AsyncFnOnce(A) -> Result<T, F>,
+) -> Result<T, F> {
+    let handle = stored(shared).ok_or(closed)?;
+    let answer = read(handle).await;
+    // The account may have gone meanwhile, whatever the read says then.
+    stored(shared).map_or(Err(closed), |_| answer)
 }
 
 /// The handle and the node of the open account, for a call that asks a node,

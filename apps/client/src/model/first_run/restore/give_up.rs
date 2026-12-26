@@ -9,16 +9,9 @@
 //! | `Running` | a typed password | nothing |
 //! | `Ended` | the deletion did not take everything | go on, or try again and close the app |
 //!
-//! Rules of this file:
-//!
-//! - Nothing is deleted without the question, and the question comes from the
-//!   answer of the backend alone. A node that shows no list, or hides that this
-//!   device was removed, gives no such answer.
-//! - "Keep it" drops the account that was found and changes nothing.
-//! - A restore that was finished instead opens as after any other restore, and
-//!   the last screen says that nothing was deleted.
-//! - After a deletion that took everything the seed is typed for a new restore,
-//!   in the same folder. After any other the folder is read again.
+//! Nothing is deleted without the question, and the question comes from the
+//! answer of the backend alone. A node that shows no list, or hides that this
+//! device was removed, gives no such answer.
 
 use super::attempt::ended;
 use super::{Restore, RestoreEvent, refused_while_busy, to, to_the_field};
@@ -28,7 +21,7 @@ use crate::model::first_run::{
 use crate::model::removed::Question;
 use crate::model::removed::deletion::{Answer, DeletionEvent, offers_continue};
 use crate::port::deletion::{DeletionEnd, DeletionRefusal};
-use crate::port::first_run::{GiveUp, GiveUpCause, GiveUpFault, LeftBehind, RestoreFault, Tier};
+use crate::port::first_run::{GiveUp, GiveUpCause, GiveUpFault, RestoreFault, RestoreLeft, Tier};
 
 /// Where the way out of a restore stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,13 +81,16 @@ pub(super) fn kept(cause: GiveUpCause, session: &Session) -> Next {
     to(
         Restore::Failed {
             fault: fault_of(cause),
-            left: LeftBehind::Kept,
+            left: RestoreLeft::Kept,
         },
         &session.leading_to(Setup::StoppedRestore),
     )
 }
 
-/// The events on the way out.
+/// The events on the way out. A restore that was finished instead opens as after
+/// any other restore, and the last screen says that nothing was deleted. After a
+/// deletion that took everything the seed is typed for a new restore, in the same
+/// folder.
 pub(super) fn on(state: GivingUp, session: &Session, event: RestoreEvent) -> Step {
     match state {
         GivingUp::Checking => {
@@ -136,7 +132,8 @@ pub(super) fn on(state: GivingUp, session: &Session, event: RestoreEvent) -> Ste
     }
 }
 
-/// The question `question` is open.
+/// The question `question` is open. "Keep it" drops the account that was found and
+/// changes nothing.
 fn asking(why: GiveUp, question: Question, session: &Session, event: DeletionEvent) -> Step {
     match question.on(event) {
         Answer::Open(question) => Ok(to(
@@ -172,7 +169,8 @@ fn level_after(end: DeletionEnd, held: Option<Tier>) -> Option<Tier> {
     }
 }
 
-/// The end `end` is on screen. What is on this device now says the folder.
+/// The end `end` is on screen. What is on this device now says the folder, which is
+/// read again.
 fn after_the_end(end: DeletionEnd, session: &Session, event: DeletionEvent) -> Step {
     let goes_on = offers_continue(end);
     match event {

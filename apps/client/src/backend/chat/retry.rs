@@ -14,7 +14,7 @@
 //!   kept with a contact, holds up no contact after it.
 //! - A pass reads the inbox to empty first and keeps the reads out until it is
 //!   over. A copy can end by its age alone, and the confirmation that it arrived
-//!   may still wait in the mailbox. A mailbox that cannot be read, or that does
+//!   may still wait in the mailbox. A mailbox that gave no answer, or that does
 //!   not run empty within one tick, allows no pass.
 //! - A resend asks for the devices of the contact first, and that can find other
 //!   keys. So the trust in the contact is read after each one, whatever it came
@@ -32,13 +32,13 @@ use super::super::connector;
 use super::account::Account;
 use super::calls::Contact;
 use super::inbox::{self, Sources};
-use super::list::RESTARTS;
+use super::list::from_the_first_page;
 use super::mapping::{InboxError, inbox_error};
 use super::session::{SharedState, key_of};
 use super::tick::PERIOD;
 use super::timing::LONGEST_WAIT;
 use super::trust::trust_found;
-use crate::port::chat::{AccountKey, LinkState, ListFault, Trust};
+use crate::port::chat::{AccountKey, ListFault, Trust};
 
 /// The calls of the retries on the open account.
 pub(super) trait Outbox: Account {
@@ -349,26 +349,20 @@ async fn list_missing<A: Outbox>(shared: &SharedState<A>, open: &Open<A>) {
 /// Every contact the library lists, read again from the first page when the
 /// list changed under the read.
 async fn all_to_send<A: Outbox>(account: &A) -> Result<Vec<AccountId>, HandleError> {
-    let mut restarts = 0;
-    let mut all = Vec::new();
-    let mut cursor = None;
-    loop {
-        match account.to_send(cursor).await {
-            Ok((page, next)) => {
-                all.extend(page);
-                if next.is_none() {
-                    return Ok(all);
-                }
-                cursor = next;
+    let read = async || {
+        let mut all = Vec::new();
+        let mut cursor = None;
+        loop {
+            let (page, next) = account.to_send(cursor).await?;
+            all.extend(page);
+            if next.is_none() {
+                return Ok(all);
             }
-            Err(HandleError::ToSendChanged) if restarts < RESTARTS => {
-                restarts += 1;
-                all.clear();
-                cursor = None;
-            }
-            Err(error) => return Err(error),
+            cursor = next;
         }
-    }
+    };
+    let changed = |error: &HandleError| matches!(error, HandleError::ToSendChanged);
+    from_the_first_page(read, changed).await
 }
 
 /// Reads the inbox until nothing in it is new, and gives the gate of its loop,
@@ -376,7 +370,7 @@ async fn all_to_send<A: Outbox>(account: &A) -> Result<Vec<AccountId>, HandleErr
 /// the gate free in between, so a send waits for one read at most. An inbox
 /// that still gives messages after the period of a tick is left to the loop.
 ///
-/// When a command of the person ended the quiet read this waited behind, it
+/// When a command of the person ended the read this waited behind, it
 /// waits for the end of that window all the same: the own node sees the time of
 /// each read, and this one must not tell it of the command. The loop lets it go
 /// first at that end, so commands in a row do not keep it waiting.
@@ -402,12 +396,11 @@ async fn read_to_empty<'gate, A: Outbox>(
                 }
             }
             Ok(None) => {
-                // An inbox that could not be read gives no message either.
+                // A mailbox that failed, or gave no answer yet, gives no message
+                // either, and the confirmation of a copy may still wait in it.
                 return match open.account.sources(open.inbox).await {
-                    Ok(sources) if sources.link() == LinkState::Unreachable => {
-                        Err(InboxError::Unreachable)
-                    }
-                    Ok(_) => Ok(held),
+                    Ok(sources) if sources.mailbox_answered() => Ok(held),
+                    Ok(_) => Err(InboxError::Unreachable),
                     Err(error) => Err(inbox_error(&error)),
                 };
             }

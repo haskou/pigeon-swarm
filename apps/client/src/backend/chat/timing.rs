@@ -7,6 +7,8 @@
 
 use std::time::Duration;
 
+use pigeon_sdk::port::READ_LIMIT;
+
 /// The longest wait of one read of the inbox. A read returns at once on a
 /// notice of a new message while the notify stream of the node is up, so this
 /// is the longest a quiet read holds the loop gate and the owner thread of the
@@ -27,10 +29,11 @@ pub(super) const RECEIVE_WINDOW: Duration = Duration::from_secs(2);
 pub(super) const FALLBACK_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The longest that a source of the inbox may leave the reads without an answer
-/// before the bar shows it as one that failed. It is the time the transport of
-/// the library gives one request (`OPERATION_TIMEOUT` of `pigeon-libp2p-client`),
-/// so a node is not called silent before one request to it would have failed.
-pub(super) const SILENT_AFTER: Duration = Duration::from_secs(30);
+/// before the bar shows it as one that failed. It is only for the case that no
+/// read ends with an answer or a failure: a failure that the library tells counts
+/// at once. Its four times [`READ_LIMIT`] are the read, one of the other source,
+/// the confirm of what that one brought, and the read asked for again.
+pub(super) const SILENT_AFTER: Duration = READ_LIMIT.saturating_mul(4);
 
 /// The first pause after the node did not answer.
 pub(super) const BACKOFF_START: Duration = Duration::from_secs(1);
@@ -87,6 +90,7 @@ mod tests {
 
     use pigeon_sdk::handle::MAX_RECEIVE_WAIT;
     use pigeon_sdk::messenger::MIN_RECEIVE_POLL_INTERVAL;
+    use pigeon_sdk::port::READ_LIMIT;
 
     use super::{
         BACKOFF_MAX, BACKOFF_START, BUSY_PAUSE, CONFIRM_WAIT_START, FALLBACK_POLL_INTERVAL,
@@ -106,9 +110,9 @@ mod tests {
     }
 
     #[test]
-    fn a_silence_is_shown_only_after_many_windows_went_by() {
-        // One slow answer, or a few, must not look like a node that is gone.
-        assert!(SILENT_AFTER >= RECEIVE_WINDOW * 10);
+    fn a_silence_is_told_after_four_of_the_longest_reads_of_the_library() {
+        assert_eq!(SILENT_AFTER, READ_LIMIT * 4);
+        assert_eq!(SILENT_AFTER, Duration::from_secs(240));
     }
 
     #[test]

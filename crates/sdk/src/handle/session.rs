@@ -291,10 +291,6 @@ where
             Command::ConfirmDelivered { receiver, reply } => {
                 apart(|| self.confirm_delivered(mode, receiver, reply)).await;
             }
-            Command::LastMailboxError { receiver, reply } => {
-                self.last_mailbox_error(receiver, reply);
-            }
-            Command::LastIntroError { receiver, reply } => self.last_intro_error(receiver, reply),
             Command::InboxReads { receiver, reply } => self.inbox_reads(receiver, reply),
             Command::CloseReceiver { receiver, reply } => self.close_receiver(receiver, reply),
             Command::DeleteContact { account, reply } => self.delete_contact(account, reply),

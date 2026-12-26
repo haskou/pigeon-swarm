@@ -66,12 +66,26 @@ struct State {
 }
 
 /// The directory of a test, shared by its connections and the test.
-#[derive(Clone, Default)]
-pub(super) struct IntroDirectory(Arc<Mutex<State>>);
+#[derive(Default)]
+pub(super) struct IntroDirectory {
+    state: Arc<Mutex<State>>,
+    /// The request of this connection that got no answer and that a dropped call left out.
+    out: Option<DirectoryRequest>,
+}
+
+/// Another connection to the same directory.
+impl Clone for IntroDirectory {
+    fn clone(&self) -> Self {
+        Self {
+            state: Arc::clone(&self.state),
+            out: None,
+        }
+    }
+}
 
 impl IntroDirectory {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap()
+        self.state.lock().unwrap()
     }
 
     /// Every bundle from now on gets `answer`.
@@ -207,18 +221,36 @@ impl DirectoryNode for IntroDirectory {
         b"the intro node".to_vec()
     }
 
+    async fn request_on(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> Result<DirectoryResponse, TransportError> {
+        if self.out.as_ref() == Some(&request) {
+            std::future::pending().await
+        } else {
+            self.request(request, via).await
+        }
+    }
+
+    fn forget_request(&mut self) {
+        self.out = None;
+    }
+
     async fn request(
         &mut self,
         request: DirectoryRequest,
         _via: &ViaClient,
     ) -> Result<DirectoryResponse, TransportError> {
+        self.out = None;
         if matches!(request, DirectoryRequest::PublishBundle(_)) {
             self.run_the_hook();
         }
-        match self.answer(request) {
-            Some(answer) => answer,
-            None => std::future::pending().await,
+        if let Some(answer) = self.answer(request.clone()) {
+            return answer;
         }
+        self.out = Some(request);
+        std::future::pending().await
     }
 }
 

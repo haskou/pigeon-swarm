@@ -29,8 +29,8 @@ use super::new_folder::{self, CameFrom};
 use super::{Restore, RestoreEvent, SeedForm, refused_while_busy, to, to_the_field};
 use crate::model::removed::deletion::DeletionEvent;
 use crate::port::first_run::{
-    AccountNumber, GiveUpCause, LeftBehind, NodeEntry, RemovedBecause, RestoreEnd, RestoreFailure,
-    RestoreFault, SavedNode, SessionFault, Tier,
+    AccountNumber, GiveUpCause, NodeEntry, RemovedBecause, RestoreEnd, RestoreFailure,
+    RestoreFault, RestoreLeft, SavedNode, SessionFault, Tier,
 };
 
 /// The events of the states this file has. Any other state has none here.
@@ -129,10 +129,10 @@ pub const fn may_never_end(fault: &RestoreFault) -> bool {
 #[must_use]
 pub const fn offers_to_give_up(
     fault: &RestoreFault,
-    left: LeftBehind,
+    left: RestoreLeft,
     setup: Setup,
 ) -> Option<GiveUpCause> {
-    if matches!(left, LeftBehind::Nothing) {
+    if matches!(left, RestoreLeft::Nothing) {
         return None;
     }
     match fault {
@@ -184,11 +184,13 @@ pub(super) fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Sessio
         }
         Err(RestoreFailure { fault, left }) => {
             let setup = match left {
-                LeftBehind::Nothing => Setup::Restore,
+                RestoreLeft::Nothing => Setup::Restore,
                 // The next node is asked for its proof again before anything is
                 // offered.
-                LeftBehind::Kept if fault == RestoreFault::RemovalNotShown => Setup::StoppedRestore,
-                LeftBehind::Kept => match session.setup() {
+                RestoreLeft::Kept if fault == RestoreFault::RemovalNotShown => {
+                    Setup::StoppedRestore
+                }
+                RestoreLeft::Kept => match session.setup() {
                     giving_up @ Setup::GivingUp(_) => giving_up,
                     Setup::NewAccount | Setup::Restore | Setup::StoppedRestore => {
                         Setup::StoppedRestore
@@ -197,10 +199,10 @@ pub(super) fn ended(answer: Result<RestoreEnd, RestoreFailure>, session: &Sessio
             };
             let mut session = session.leading_to(setup);
             session.tier = match left {
-                LeftBehind::Nothing => None,
+                RestoreLeft::Nothing => None,
                 // The profile stays, so a level that nobody named is one that is
                 // not known.
-                LeftBehind::Kept => Some(session.tier.unwrap_or(Tier::Unrecognised)),
+                RestoreLeft::Kept => Some(session.tier.unwrap_or(Tier::Unrecognised)),
             };
             to(Restore::Failed { fault, left }, &session)
         }
@@ -252,7 +254,7 @@ fn session_opened(answer: Result<AccountNumber, SessionFault>, session: &Session
 
 fn on_failed(
     fault: &RestoreFault,
-    left: LeftBehind,
+    left: RestoreLeft,
     session: &Session,
     event: &RestoreEvent,
 ) -> Step {
@@ -323,9 +325,9 @@ pub enum WayOn {
 impl WayOn {
     /// The way on after `fault` that left `left`.
     #[must_use]
-    pub const fn after(fault: &RestoreFault, left: LeftBehind) -> Self {
+    pub const fn after(fault: &RestoreFault, left: RestoreLeft) -> Self {
         match left {
-            LeftBehind::Kept => match fault {
+            RestoreLeft::Kept => match fault {
                 RestoreFault::DeviceRemoved => Self::GiveUp,
                 RestoreFault::RemovalNotShown => Self::AnotherNode,
                 RestoreFault::DevicesChanged
@@ -344,8 +346,8 @@ impl WayOn {
                 | RestoreFault::Node(_)
                 | RestoreFault::Unclassified => Self::Finish,
             },
-            LeftBehind::Nothing if matches!(fault, RestoreFault::ProfileExists) => Self::Start,
-            LeftBehind::Nothing => Self::TypeAgain,
+            RestoreLeft::Nothing if matches!(fault, RestoreFault::ProfileExists) => Self::Start,
+            RestoreLeft::Nothing => Self::TypeAgain,
         }
     }
 }

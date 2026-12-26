@@ -755,6 +755,89 @@ fn an_add_that_changed_the_nodes_of_a_contact_says_who_is_asked_now_and_a_first_
     }
 }
 
+/// The tag of the button in `html` that says `label` and has `aria-pressed`: one
+/// of the two ways.
+#[track_caller]
+fn way_tag<'a>(html: &'a str, label: &str) -> &'a str {
+    let end = html
+        .match_indices(&format!(">{label}</button>"))
+        .find_map(|(end, _)| {
+            let start = html[..end].rfind("<button")?;
+            html[start..end]
+                .contains("aria-pressed")
+                .then_some((start, end))
+        });
+    let (start, end) = end.unwrap_or_else(|| panic!("no way {label}: {html}"));
+    &html[start..end]
+}
+
+#[test]
+fn the_two_ways_are_not_available_while_a_search_or_the_reading_of_a_card_runs() {
+    let searched = PortAnswer::Searched {
+        op: Op::new(0),
+        answer: Ok(Vec::new()),
+    };
+    let read = PortAnswer::CardRead {
+        op: Op::new(0),
+        answer: Err(PasteFault::NotACard),
+    };
+    let searching = AddPhase::Searching(typed("ana"), Op::new(0));
+    let reading = AddPhase::Reading(Op::new(0));
+    for (way, phase, other, answer, runs) in [
+        (
+            Way::Username,
+            searching,
+            ShellControl::WayCard,
+            searched,
+            text::SEARCHING,
+        ),
+        (
+            Way::Card,
+            reading,
+            ShellControl::WayUsername,
+            read,
+            text::READ_CARD,
+        ),
+    ] {
+        let mut run = Run::at(flow(way, phase));
+        let html = run.html();
+        for label in [text::WAY_USERNAME, text::WAY_CARD] {
+            let tag = way_tag(&html, &say(label));
+            assert!(tag.contains("aria-disabled=\"true\""), "{tag}");
+            // It keeps its place in the tab order and the focus, and belongs to
+            // no form, so a press on it does nothing.
+            assert!(!tag.contains(" disabled="), "{tag}");
+            assert!(tag.contains("type=\"button\""), "{tag}");
+            assert!(!tag.contains(" form="), "{tag}");
+            // The words of the step that runs say why.
+            assert!(
+                tag.contains("aria-describedby=\"add-step\""),
+                "{way:?} {tag}"
+            );
+        }
+        let step = html.split("id=\"add-step\"").nth(1).expect("the step");
+        let step = step.split("</button>").next().expect("its button");
+        assert!(step.ends_with(&say(runs)), "{step}");
+        // The model refuses a press too, and the step runs on.
+        let before = run.model();
+        run.press(other);
+        assert_eq!(run.model(), before);
+
+        run.apply(ShellEvent::Port(answer));
+        let html = run.html();
+        for label in [text::WAY_USERNAME, text::WAY_CARD] {
+            let tag = way_tag(&html, &say(label));
+            assert!(!tag.contains("aria-disabled"), "{tag}");
+            assert!(!tag.contains("aria-describedby"), "{tag}");
+            assert!(tag.contains("type=\"submit\""), "{tag}");
+            assert!(tag.contains(" form=\"shell-way-"), "{tag}");
+        }
+        assert!(run.press(other));
+        let flow = run.model().add.expect("the flow is open");
+        assert_ne!(flow.way, way);
+    }
+}
+
 #[test]
 fn a_running_call_shows_busy_buttons() {
     let html = Run::at(flow(

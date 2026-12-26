@@ -13,8 +13,9 @@ use crate::model::first_run::strings::{
     restore, seed, step_line, unlock, welcome,
 };
 use crate::model::first_run::{ProtectNotice, SeedHistory};
-use crate::model::shell::strings::Line;
+use crate::model::username_words;
 use crate::port::chat::Findable;
+use crate::port::deletion::LeftBehind;
 use crate::port::doubles::{different_node, group, node_address};
 use crate::port::first_run::{
     CreateFault, FindFault, GroupPlaces, IdOrigin, Leftover, MemorySize, NamesFault, NodeRefusal,
@@ -25,7 +26,7 @@ use crate::port::pasted_seed::PastedCopy;
 use crate::port::username::{NodeFault, UsernameFault};
 use crate::test_probes::{english, spanish};
 use crate::text::first_run as keys;
-use crate::text::look::ChipTone;
+use crate::text::look::{ChipTone, Line};
 use crate::text::username::rules;
 use crate::text::{Key, Named, NoArgs, UserText};
 
@@ -630,9 +631,9 @@ fn what_a_removal_left_is_told_apart_and_nothing_removed_is_said_of_one_only() {
     let all = [
         Leftover::Account,
         Leftover::KeyFile,
-        Leftover::KeyStoreEntry,
-        Leftover::KeyStoreNote,
-        Leftover::DamagedKeyStoreNote,
+        Leftover::KeyStore(LeftBehind::KeyStoreEntry),
+        Leftover::KeyStore(LeftBehind::KeyStoreNote),
+        Leftover::KeyStore(LeftBehind::DamagedNote),
         Leftover::NotRead,
     ];
     let mut texts = std::collections::BTreeSet::new();
@@ -1000,7 +1001,7 @@ fn every_choice_of_who_can_find_you_has_its_title() {
         Findable::FullUsernameOnly,
         Findable::ByName,
     ];
-    let titles = choices.map(|findable| say(names::find_title(findable)));
+    let titles = choices.map(|findable| say(username_words::find_title(findable)));
     assert_eq!(
         titles,
         [
@@ -1011,9 +1012,9 @@ fn every_choice_of_who_can_find_you_has_its_title() {
     );
     // The third sentence of the design repeats the typed username, which
     // this client does not hear while it is typed.
-    assert_eq!(names::find_text(Findable::ByName), None);
-    assert!(names::find_text(Findable::NotPublished).is_some());
-    assert!(names::find_text(Findable::FullUsernameOnly).is_some());
+    assert_eq!(username_words::find_text(Findable::ByName), None);
+    assert!(username_words::find_text(Findable::NotPublished).is_some());
+    assert!(username_words::find_text(Findable::FullUsernameOnly).is_some());
 }
 
 #[test]

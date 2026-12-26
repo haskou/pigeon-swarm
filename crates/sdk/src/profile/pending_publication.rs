@@ -52,9 +52,9 @@ pub use first_state::FirstPublication;
 pub(crate) use new_batch::draw_claimed;
 use pigeon_core::registration::resign::SignedFloor;
 pub(crate) use record::PendingPublication;
-pub(crate) use refill::Attempt;
+pub(crate) use refill::Refill;
 #[cfg(test)]
-pub(crate) use refill::{RefillError, ledgered_ids, plant_published_node, retired_ids};
+pub(crate) use refill::{ledgered_ids, plant_published_node, retired_ids};
 pub(crate) use send::send_publication;
 use signed_floor::StoredFloor;
 

@@ -22,9 +22,12 @@ use pigeon_crypto::clock::Clock;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_store::{own_mailboxes::OwnMailbox, received_grants::ReceivedGrant};
 
+use self::after_open::AfterOpen;
 use self::cursor::{Digest, SourceCursor};
 use self::notice::Notices;
+use self::prekeys::PREKEY_RETRY;
 use self::reads::Reads;
+use self::round::{Outcome, Owed, Rounds};
 use super::pacing::{GrantGiver, GrantedMailbox, OutboxPacing};
 use crate::{
     closing::Closing,
@@ -38,6 +41,7 @@ use crate::{
 };
 
 mod ack;
+mod after_open;
 mod answer;
 mod confirm;
 mod cursor;
@@ -50,6 +54,7 @@ mod open;
 mod prekeys;
 mod reads;
 mod refusal;
+mod round;
 #[cfg(test)]
 mod tests;
 
@@ -104,13 +109,10 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     profile: &'profile Profile,
     /// The normal handler: reached only by blobs the linking state left alone.
     opens: Box<dyn Opens + 'profile>,
-    /// The class N directory connection, with its three duties: keeping a
-    /// grant received on a `0x01` record (`GrantKeeper`,
-    /// `device_send/grant_confirm.rs`), answering an intro (`IntroAnswerer`)
-    /// and keeping the prekeys (`PrekeyUpkeep`). `None` when the node could not
-    /// be dialled, and then every such grant is dropped and nothing is
-    /// answered or kept until a later dial works
-    /// (`Messenger::dial_missing_directory`).
+    /// The class N directory connection; the trait [`ReceiverDirectory`] names its duties. `None`
+    /// when the node could not be dialled, and then none of them is done until a later dial works
+    /// (`Messenger::dial_missing_directory`): a grant that must be confirmed first is dropped, and
+    /// so is the answer to an intro.
     directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
     /// The address of the intro node, the only one a missing directory connection is dialled at.
     named_node: String,
@@ -122,10 +124,10 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     linking: OwnLinking,
     /// The digests of the blobs of the mailbox that were handled (see
     /// `cursor`): the node returns the whole mailbox, oldest first, and drops
-    /// only what a confirm names or what expired.
-    mailbox_cursor: SourceCursor,
+    /// only what a confirm names or what expired. Boxed, as `reads`.
+    mailbox_cursor: Box<SourceCursor>,
     /// The same for the intro queue.
-    intro_cursor: SourceCursor,
+    intro_cursor: Box<SourceCursor>,
     /// What was opened and the caller has not taken yet. A blob that opens is put
     /// here before the first await that follows its open, and leaves only when a
     /// round returns it, so a read that is dropped while it waits (a cut
@@ -138,15 +140,16 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// here ([`Receiver::inbox_reads`], [`Receiver::last_mailbox_error`]). Boxed: the futures of
     /// the callers hold a receiver by value, and the two states would grow each of them.
     reads: Box<Reads>,
-    /// The error of the last fetch of a contact's list that a message waits for (`hold`): `None`
-    /// when it was cut before an answer.
-    list_error: Option<TransportError>,
-    /// When the prekey step ran last (`prekeys`; unix seconds on the wall clock of the profile):
-    /// it runs once a day. The wipes of the retired prekeys have their own times, in the profile.
-    prekeys_kept_at: Option<u64>,
-    /// Every owed acknowledgement was tried since this receiver was made, or since a settle that
-    /// did not end (`ack`).
-    owed_settled: bool,
+    /// The round that is open, which goes on over the calls (`round`). Boxed for the same reason.
+    rounds: Box<Rounds>,
+    /// The work that a received message or the day set off and that has no end yet (`after_open`).
+    /// Boxed for the same reason.
+    after_open: Box<AfterOpen<'profile>>,
+    /// Since when the calls of the program ended no round (unix seconds on the wall clock of the
+    /// profile): the start of the first one after the last end; `None` when none began since.
+    no_end_since: Option<u64>,
+    /// A call was dropped while its confirm of the intro queue was out (`confirm`).
+    confirm_is_out: bool,
     /// This receiver's place in the sweep state of the profile: the expired seen message ids are
     /// swept once every receiver has caught up (`Profile::sweep_seen_ids_until`).
     seat: SweepSeat<'profile>,
@@ -217,13 +220,29 @@ fn linking_event(outcome: &InboxOutcome) -> Option<ReplyEvent> {
     }
 }
 
-/// How one source read ended, once a transport failure is kept apart.
-enum Read {
-    Blob(Opened),
-    /// No blob to hand out. The time (unix milliseconds) is when a read to the end began: the
-    /// answer was not full, and every blob in it was opened or refused for good.
-    Nothing(Option<u64>),
-    Failed(TransportError),
+/// Whether a `Put` at `address` is withheld: the roles are split and `address` is `class_u_node`,
+/// the node of the own mailbox, by text or by peer id. A `Put` is class N traffic with the clear
+/// sender header, so it never goes to the node that serves the class U reads from the same address
+/// (ADR 0021 sections 2.13.1, Q3, and 2.16.1, item 1). The one place of this rule.
+fn withholds_put_at(class_u_node: Option<&str>, address: &str) -> bool {
+    let Some(class_u) = class_u_node else {
+        return false;
+    };
+    class_u == address
+        || CardNodes::peer_id_bytes(address)
+            .is_some_and(|peer_id| CardNodes::peer_id_bytes(class_u) == Some(peer_id))
+}
+
+/// Whether a `Put` with `grant` is withheld, so that the grant counts as none: it names a node that
+/// [`withholds_put_at`] withholds, or it was refused in this open ([`Receiver::refuse_put_with`]).
+fn withholds_put_with(
+    pacing: &OutboxPacing,
+    class_u_node: Option<&str>,
+    grant: &ReceivedGrant,
+) -> bool {
+    pacing.is_grant_refused(&GrantGiver::of(grant), &GrantedMailbox::of(grant))
+        || address_of_node(grant.node())
+            .is_some_and(|address| withholds_put_at(class_u_node, &address))
 }
 
 /// The normal handler of a receiver beside its `directory` connection. The inbox refuses a message
@@ -338,13 +357,14 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             directory_dialled_at: seconds_on(profile),
             mailbox,
             linking,
-            mailbox_cursor: SourceCursor::default(),
-            intro_cursor: SourceCursor::default(),
+            mailbox_cursor: Box::default(),
+            intro_cursor: Box::default(),
             opened_early: VecDeque::new(),
             reads,
-            list_error: None,
-            prekeys_kept_at: None,
-            owed_settled: false,
+            rounds: Box::default(),
+            after_open: Box::default(),
+            no_end_since: None,
+            confirm_is_out: false,
             seat: profile.seen_sweep().seat(),
             pacing,
             class_u_node,
@@ -373,26 +393,15 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         self.directory = Some(directory);
     }
 
-    /// Whether a `Put` at `address` is withheld: the roles are split and `address` is the node
-    /// of the own mailbox, by text or by peer id. A `Put` is class N traffic with the clear
-    /// sender header, so it never goes to the node that serves the class U reads from the same
-    /// address (ADR 0021 sections 2.13.1, Q3, and 2.16.1, item 1). The one place of this rule.
+    /// Whether a `Put` at `address` is withheld ([`withholds_put_at`]).
+    #[cfg(test)]
     pub(crate) fn withholds_put_at(&self, address: &str) -> bool {
-        let Some(class_u) = &self.class_u_node else {
-            return false;
-        };
-        class_u == address
-            || CardNodes::peer_id_bytes(address)
-                .is_some_and(|peer_id| CardNodes::peer_id_bytes(class_u) == Some(peer_id))
+        withholds_put_at(self.class_u_node.as_deref(), address)
     }
 
-    /// Whether a `Put` with `grant` is withheld, so that the grant counts as none: it names a node
-    /// that [`Receiver::withholds_put_at`] withholds, or it was refused in this open
-    /// ([`Receiver::refuse_put_with`]).
+    /// Whether a `Put` with `grant` is withheld ([`withholds_put_with`]).
     pub(crate) fn withholds_put_with(&self, grant: &ReceivedGrant) -> bool {
-        self.pacing
-            .is_grant_refused(&GrantGiver::of(grant), &GrantedMailbox::of(grant))
-            || address_of_node(grant.node()).is_some_and(|address| self.withholds_put_at(&address))
+        withholds_put_with(&self.pacing, self.class_u_node.as_deref(), grant)
     }
 
     /// Withholds every `Put` with `grant` until the device that gave it gives another one or the
@@ -440,6 +449,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// when the linking handler took a reply that broke the strict reader (the
     /// linking is over and the blob is not handed on), also at once.
     pub async fn poll(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
+        self.call_begins();
         let taken = self.poll_taking(Take::Everything).await?;
         Ok(taken.map(|opened| self.deliver(opened)))
     }
@@ -476,6 +486,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// [`Receiver::receive`] and link again. The errors of [`Receiver::poll`]
     /// otherwise.
     pub async fn poll_linking(&mut self) -> Result<Option<ReplyEvent>, SdkError> {
+        self.call_begins();
         let taken = self.poll_taking(Take::LinkingOnly).await?;
         Ok(taken
             .map(|opened| self.deliver(opened))
@@ -509,7 +520,17 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         linking_event(&self.deliver(taken)).ok_or(SdkError::NothingReceived)
     }
 
-    /// The round of [`Receiver::poll`] and [`Receiver::poll_linking`].
+    /// A call of the program begins: a read that the last one asked for too late to end is asked for
+    /// anew (`round`).
+    fn call_begins(&mut self) {
+        let dropped = self.rounds.call_begins(|source| self.reads.age(source));
+        if let Some(source) = dropped {
+            self.reads.forgets(source);
+        }
+    }
+
+    /// The round of [`Receiver::poll`] and [`Receiver::poll_linking`]: a new one, or the one that a
+    /// dropped call left (`round`).
     ///
     /// The outcome it returns is not marked yet: the caller marks it as delivered
     /// ([`Receiver::poll`]) or as handed out (`handout`), with no await between.
@@ -518,44 +539,102 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         if take == Take::Everything {
             self.profile.check_late_wipe();
         }
+        self.reads.nobody_waits();
+        self.after_open.round_begins();
         self.release_delivered();
-        if let Some(parked) = self.take_parked(take) {
-            return Ok(Some(parked));
-        }
-        self.profile.start_receive_round();
-        let mailbox = self.poll_source(BlobSource::Mailbox, take).await;
-        let mailbox = Self::settle(BlobSource::Mailbox, mailbox)?;
-        let mailbox = match mailbox {
-            Read::Blob(outcome) => return Ok(Some(outcome)),
-            other => other,
+        let ended = match self.take_parked(take) {
+            Some(parked) => Ok(Some(parked)),
+            None => self.go_on_with_round(take).await,
         };
-        let intro = self.poll_source(BlobSource::IntroQueue, take).await;
-        let intro = Self::settle(BlobSource::IntroQueue, intro)?;
-        if let Read::Blob(outcome) = intro {
-            return Ok(Some(outcome));
+        // A call dropped in the await above never gets here, and leaves the round to the next one.
+        match &ended {
+            Ok(Some(opened)) => self.rounds.handed_out(opened.source),
+            Ok(None) | Err(_) => self.rounds.over(),
         }
+        ended
+    }
+
+    /// Does what the round still owes: the read of a source with no outcome, the confirm after a
+    /// read, and the end of the round.
+    async fn go_on_with_round(&mut self, take: Take) -> Result<Option<Opened>, SdkError> {
+        if self.rounds.goes_on_or_begins(take, self.reads.instant()) {
+            self.profile.start_receive_round();
+            self.notices.new_round();
+        }
+        if take == Take::Everything {
+            self.desk().look();
+            self.keep_up_without_an_end().await;
+        }
+        loop {
+            while let Some(source) = self.reads.takes_one_with_no_end() {
+                self.rounds.got_no_end(source);
+            }
+            let Some(owed) = self.rounds.owes() else {
+                break;
+            };
+            match owed {
+                Owed::Read(source) => {
+                    if let Some(opened) = self.poll_source(source, take).await? {
+                        return Ok(Some(opened));
+                    }
+                }
+                Owed::Confirm(source) => self.confirm_in_round(source).await,
+            }
+        }
+        self.end_round(take).await
+    }
+
+    /// When the calls of an hour ended no round, does what the end of one does and needs no proof. So
+    /// slow nodes, a program that pauses or a message in every call do not keep the prekeys of the
+    /// device as they are for ever.
+    async fn keep_up_without_an_end(&mut self) {
+        let now = seconds_on(self.profile);
+        let since = *self.no_end_since.get_or_insert(now);
+        if period_elapsed(Some(since), now, PREKEY_RETRY) {
+            self.no_end_since = Some(now);
+            self.upkeep().await;
+        }
+    }
+
+    /// The prune of the history and the prekey step, each when it is due. The step waits for its node,
+    /// and a call can be cut there, so it is the last.
+    async fn upkeep(&mut self) {
+        self.profile.prune_history_until(&self.closing);
+        self.keep_prekeys_after_reads().await;
+    }
+
+    /// The end of a round in which neither source gave a blob to hand out.
+    async fn end_round(&mut self, take: Take) -> Result<Option<Opened>, SdkError> {
         // Neither source gave a blob to handle. What needs a proof that nothing waits asks for
         // it: the wipe of the retired prekeys for a read to the end of every own network, the
         // sweep of the expired seen message ids for two answers and no held blob. The upkeep of
         // the prekeys and the prune of the history need none: a node that refuses its reads must
         // not stop the one, nor keep the rows the user chose to delete.
         if take == Take::Everything {
-            if let (Read::Nothing(Some(began)), Read::Nothing(Some(_))) = (&mailbox, &intro) {
+            self.no_end_since = None;
+            if let Some((Outcome::Nothing(Some(mailbox)), Outcome::Nothing(Some(queue)))) =
+                self.rounds.outcomes()
+            {
+                // The older of the two: a first message that came to one source after its read was
+                // asked for has a key that the wipe must leave.
+                let began = *mailbox.min(queue);
                 self.profile
-                    .record_read_to_end(self.mailbox.network(), *began);
+                    .record_read_to_end(self.mailbox.network(), began);
             }
             self.profile.wipe_read_to_end();
-            self.keep_prekeys_after_reads().await;
+            self.upkeep().await;
             if !self.holds_a_message()
-                && matches!((&mailbox, &intro), (Read::Nothing(_), Read::Nothing(_)))
+                && matches!(
+                    self.rounds.outcomes(),
+                    Some((Outcome::Nothing(_), Outcome::Nothing(_)))
+                )
             {
                 self.seat.caught_up();
                 self.profile.sweep_seen_ids_until(&self.closing);
             }
-            self.profile.prune_history_until(&self.closing);
         }
-        match (mailbox, intro) {
-            (Read::Failed(error), Read::Failed(_)) => Err(error.into()),
+        match self.rounds.outcomes() {
+            Some((Outcome::Failed(error), Outcome::Failed(_))) => Err(error.clone().into()),
             _ => Ok(None),
         }
     }
@@ -601,30 +680,35 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     ///
     /// - [`SourceRead::Failed`]: the last read that ended failed. It is told at once, so no wait is
     ///   needed before it is shown.
-    /// - [`SourceRead::NoAnswer`]: no answer came inside the windows of the program. The node may be
-    ///   silent, and it may also work and need longer than one window for a read: each window drops
-    ///   the read it cuts with its later answer, so no message arrives from such a node either. How
-    ///   long a silence is worth showing is the choice of the front end.
+    /// - [`SourceRead::NoAnswer`]: no read since the last answer got one, and none of them failed. The
+    ///   node may be silent, and it may also work on a slow line: the read goes on over the windows
+    ///   of the program, and its messages arrive when the answer does. A silent node becomes
+    ///   [`SourceRead::Failed`] when a request of the read is over its time, 30 s at most. A read
+    ///   that times out at its 60 s is no failure, because a request of it may have had less time;
+    ///   the next read tells a node that is gone. A node that gives its number and then loses each
+    ///   connection can stay here, so a silence that lasts is worth showing. How long a silence is
+    ///   worth showing is the choice of the front end.
     /// - [`SourceRead::Answered`] and [`SourceRead::NotRead`]: nothing speaks against the node.
     ///
-    /// The mailbox comes first: while it gives no answer the intro queue is not reached and keeps
-    /// the state it had, so that state is then an old one.
+    /// The mailbox comes first, except after some messages of it in a row: while it gives no answer
+    /// the intro queue is reached only once that read ended with an error or two got no end in 60 s
+    /// each. Until then the queue keeps the state it had, so that state is an old one.
     #[must_use]
     pub fn inbox_reads(&self) -> InboxReads {
         self.reads.now()
     }
 
-    /// Logs the transport error of one source read (typed, no bytes) and hands it on as an
-    /// outcome of the round, and lets every other error end the poll. The read itself recorded
-    /// how it ended ([`Receiver::read`]).
-    fn settle(source: BlobSource, read: Result<Read, SdkError>) -> Result<Read, SdkError> {
-        read.or_else(|error| match error {
+    /// Logs the transport error of one source read (typed, no bytes) and hands it back as an
+    /// outcome of the round, and lets every other error end the poll. The read itself recorded how
+    /// it ended ([`Receiver::answered`]).
+    fn settle(source: BlobSource, error: SdkError) -> Result<TransportError, SdkError> {
+        match error {
             SdkError::Transport(error) => {
                 tracing::warn!(?source, error = %chain_text(&error), "a source of the receiver cannot be read");
-                Ok(Read::Failed(error))
+                Ok(error)
             }
             other => Err(other),
-        })
+        }
     }
 
     /// Whether this receiver reads the mailbox of `profile`.
@@ -642,9 +726,10 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// # Errors
     /// [`SdkError::PollIntervalBelowFloor`] when `interval` is below the floor;
     /// [`SdkError::NothingReceived`] at the timeout, or, when a source failed on
-    /// its last read, that source's [`SdkError::Transport`] (never a silent
-    /// timeout over a node that could not be read), or, when a message of a
-    /// contact waits at the node for the list of its sender, the
+    /// its last read, that source's [`SdkError::Transport`] (a node that only
+    /// left its reads without an answer gives no error here:
+    /// [`Receiver::inbox_reads`] tells it), or, when a message of a contact
+    /// waits at the node for the list of its sender, the
     /// [`SdkError::Transport`] of the fetch of that list; the errors of
     /// [`Receiver::poll`].
     pub async fn receive(
@@ -668,10 +753,11 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         interval: Duration,
     ) -> Result<Opened, SdkError> {
         check_poll_interval(interval)?;
+        self.call_begins();
         let timer = self.profile.timer();
         let attempt = async {
             loop {
-                self.notices.round_started(timer);
+                self.notices.floor_starts(timer);
                 if let Some(opened) = self.poll_taking(take).await? {
                     return Ok(opened);
                 }
@@ -679,13 +765,14 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
                     Take::Everything => self.held_wait(interval),
                     Take::LinkingOnly => None,
                 };
-                self.wait_for_round(interval, held).await;
+                self.wait_for_round(take, interval, held).await;
             }
         };
         match pigeon_crypto::clock::timeout(timer, timeout, attempt).await {
             Ok(settled) => settled,
             Err(_elapsed) => {
                 self.reads.window_ends();
+                self.rounds.call_ends(|source| self.reads.age(source));
                 Err(self.timeout_error(take))
             }
         }

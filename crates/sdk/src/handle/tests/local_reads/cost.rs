@@ -32,7 +32,7 @@ use super::{
     READ_BOUND, bob_id,
 };
 use crate::{
-    Profile,
+    Profile, SourceRead,
     handle::{
         ContactListPageSize, ConversationListPageSize, Handle, HistoryMessage, HistoryPageSize,
         OutgoingText, PreviewLength, RetentionSetting,
@@ -148,8 +148,8 @@ async fn a_read_beside_a_page_of_introductions_that_do_not_open_is_inside_the_bo
 
         println!("{INTRO_BLOBS} introductions, {name}: longest wait {longest:?} of {reads} reads");
         assert!(matches!(polled, Ok(None)), "the poll went over every blob");
-        let failed = handle.last_intro_error(receiver).await.unwrap();
-        assert_eq!(failed, None, "the intro queue was read");
+        let reads = handle.inbox_reads(receiver).await.unwrap();
+        assert_eq!(reads.intro_queue(), &SourceRead::Answered);
         assert!(longest < READ_BOUND);
     }
     handle.close().await.unwrap();

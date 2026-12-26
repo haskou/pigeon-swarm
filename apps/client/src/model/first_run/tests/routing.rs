@@ -20,14 +20,14 @@ use crate::model::first_run::{
 use crate::model::removed::DeletionEvent;
 use crate::model::shell::Op;
 use crate::port::chat::Findable;
-use crate::port::deletion::{RemainsEnd, RemainsFault};
+use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::doubles::{account_number, group, node_address, reached_node};
 use crate::port::first_run::{
     AccountNode, AfterPublish, CreateFault, FindFault, GiveUpFault, GroupCheck, HeldAccount,
-    LeftBehind, Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeEntry, NodeRefusal,
+    Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeEntry, NodeRefusal,
     OpenAppFault, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, SeedFault, SeedProblem, SendAgainFault, SessionFault,
-    Tier, Unfinished, UnlockFault, Unlocked, Unsendable,
+    RestoreEnd, RestoreFailure, RestoreFault, RestoreLeft, SeedFault, SeedProblem, SendAgainFault,
+    SessionFault, Tier, Unfinished, UnlockFault, Unlocked, Unsendable,
 };
 use crate::port::notices::Unread;
 use crate::secret::{AnswerShape, PasswordVerdict};
@@ -209,7 +209,9 @@ fn late_stages() -> Vec<Stage> {
         Stage::Finishing(Finishing::AskingToRemove { waiting: false }),
         Stage::Finishing(Finishing::Removing),
         Stage::Finishing(Finishing::NotAllRemoved(Leftover::KeyFile)),
-        Stage::Finishing(Finishing::NotAllRemoved(Leftover::KeyStoreEntry)),
+        Stage::Finishing(Finishing::NotAllRemoved(Leftover::KeyStore(
+            LeftBehind::KeyStoreEntry,
+        ))),
         Stage::Finishing(Finishing::OpenFailed(SessionFault::Unclassified)),
         Stage::Names(Names {
             phase: NamesPhase::Editing {
@@ -428,29 +430,29 @@ fn restore_stages() -> Vec<Stage> {
         }),
         Stage::Restore(Restore::Failed {
             fault: RestoreFault::Unclassified,
-            left: LeftBehind::Kept,
+            left: RestoreLeft::Kept,
         }),
         Stage::Restore(Restore::Failed {
             fault: RestoreFault::Unclassified,
-            left: LeftBehind::Nothing,
+            left: RestoreLeft::Nothing,
         }),
         Stage::Restore(Restore::Failed {
             fault: RestoreFault::ProfileExists,
-            left: LeftBehind::Nothing,
+            left: RestoreLeft::Nothing,
         }),
         Stage::Restore(Restore::OpeningSession),
         Stage::Restore(Restore::SessionFailed(SessionFault::Unclassified)),
         Stage::Restore(Restore::Failed {
             fault: RestoreFault::Stuck,
-            left: LeftBehind::Kept,
+            left: RestoreLeft::Kept,
         }),
         Stage::Restore(Restore::Failed {
             fault: RestoreFault::DeviceRemoved,
-            left: LeftBehind::Kept,
+            left: RestoreLeft::Kept,
         }),
         Stage::Restore(Restore::Failed {
             fault: RestoreFault::RemovalNotShown,
-            left: LeftBehind::Kept,
+            left: RestoreLeft::Kept,
         }),
     ]
     .into_iter()

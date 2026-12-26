@@ -1086,6 +1086,30 @@ pub enum AddFault {
     Unclassified,
 }
 
+impl AddFault {
+    /// Whether the add was refused because the keys of this person are marked as
+    /// changed.
+    #[must_use]
+    pub const fn is_for_keys(self) -> bool {
+        match self {
+            Self::KeysChanged | Self::KeysToCompare => true,
+            Self::RecordsDidNotCheck
+            | Self::OwnAccount
+            | Self::Gone
+            | Self::AddressNotPublic
+            | Self::Unreachable
+            | Self::Refused
+            | Self::DeviceRemoved
+            | Self::Store
+            | Self::NotKnown
+            | Self::RequestUnreadable
+            | Self::HistoryFull
+            | Self::Closed
+            | Self::Unclassified => false,
+        }
+    }
+}
+
 /// Why a safety number was not shown or not compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NumberFault {

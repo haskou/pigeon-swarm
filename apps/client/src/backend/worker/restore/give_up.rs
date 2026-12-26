@@ -9,11 +9,6 @@
 //! | the list of the node proves that this device was removed | it signs and sends nothing |
 //! | the node refuses the last step for good | it sends that step once more, and only after the same refusal it takes this device out of the account, and deletes once a list of the node shows that |
 //!
-//! The first one is asked for first: a key that is revoked already needs no exit
-//! that signs. The account that was found stays held while the person is asked.
-//! The typed password opens the profile once more before the account is used up,
-//! so a password that is refused leaves the question as it was.
-//!
 //! After the deletion the folder is read, and "deleted" is the answer of the
 //! folder and never of the call alone.
 
@@ -34,7 +29,8 @@ use crate::secret::SecretText;
 
 /// A restore that can be given up, while the person is asked.
 pub(in crate::backend::worker) struct Asked {
-    /// The account that was found. It holds the seed.
+    /// The account that was found. It holds the seed, and stays held until the
+    /// person answered.
     candidate: RecoveryCandidate,
     /// What the question says that goes. The deletion refuses a profile that
     /// holds more by then.
@@ -77,7 +73,8 @@ impl<D: DirectoryConnector> Worker<'_, D> {
         else {
             return Err(self.failure(RestoreFault::Unclassified));
         };
-        // What refuses both looks is told by the second one.
+        // The removal first: a key that is revoked already needs no exit that
+        // signs. What refuses both looks is told by the second one.
         let causes: &[GiveUpCause] = match wanted {
             GiveUpCause::DeviceRemoved => &[GiveUpCause::DeviceRemoved],
             GiveUpCause::Stuck => &[GiveUpCause::DeviceRemoved, GiveUpCause::Stuck],
@@ -126,6 +123,8 @@ impl<D: DirectoryConnector> Worker<'_, D> {
             return Some(Err(GiveUpFault::Failed(failure)));
         };
         let (node, own) = subject(&asked.candidate);
+        // The password opens the profile before the account is used up, so one
+        // that is refused leaves the question as it was.
         if let Err(error) = self.preview(&asked.candidate, asked.cause, password) {
             if let Some(fault) = mapping::password_not_confirmed(&error) {
                 self.custody.restore = RestoreHeld::Asked(asked);

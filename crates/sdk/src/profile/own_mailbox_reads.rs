@@ -10,8 +10,6 @@
 //!   (ADR 0014 section 2.6.1): the wipe of the retired prekeys counts from the oldest of them. A
 //!   later round that is not to the end leaves the time.
 //! - When the two wipes of the retired prekeys last looked, for all receivers together.
-//! - The kept bundle of a rotation whose request got no answer yet: a prekey step that was cut
-//!   there is settled by the next round (`prekeys::rotation`).
 
 use std::{
     collections::BTreeMap,
@@ -19,9 +17,7 @@ use std::{
 };
 
 use pigeon_core::{
-    registration::{late_wipe::CHECK_PERIOD, rotation_record::RotationRecord},
-    schedule::period_elapsed,
-    time::seconds_of,
+    registration::late_wipe::CHECK_PERIOD, schedule::period_elapsed, time::seconds_of,
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{error::StoreError, own_mailboxes};
@@ -45,8 +41,6 @@ struct Reads {
     judged: Option<u64>,
     /// When a late key was last looked for (unix seconds).
     looked: Option<u64>,
-    /// The record of the rotation whose kept bundle is on its way.
-    on_its_way: Option<RotationRecord>,
 }
 
 impl EmptyReads {
@@ -135,17 +129,6 @@ impl Profile {
             reads.judged = Some(seconds_of(read));
         }
         Ok(oldest)
-    }
-
-    /// Notes that the kept bundle of `record` leaves now.
-    pub(in crate::profile) fn note_bundle_sent(&self, record: &RotationRecord) {
-        self.empty_reads.locked().on_its_way = Some(record.clone());
-    }
-
-    /// Takes the note of [`Profile::note_bundle_sent`]: the code that settles the answer does, so
-    /// a later round finds one only when that code never ran.
-    pub(in crate::profile) fn take_bundle_sent(&self) -> Option<RotationRecord> {
-        self.empty_reads.locked().on_its_way.take()
     }
 
     /// Whether the look for late keys is due at `now` (unix seconds): the first of this open, or

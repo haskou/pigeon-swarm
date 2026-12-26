@@ -12,7 +12,6 @@
 use dioxus::prelude::*;
 
 use super::handlers::{FieldForm, ShellControl};
-use super::parts::PersonNote;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::{Button, ButtonKind};
@@ -21,17 +20,17 @@ use crate::components::dialog::{Backdrop, Dialog, use_return};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
 use crate::components::icon::{Icon, IconName, IconSize};
-use crate::components::note::{Note, NoteKind, NoticeBox};
+use crate::components::note::{Note, NoteKind, NoticeBox, PersonNote};
 use crate::components::radio::RadioCard;
 use crate::components::spoken::spoken;
 use crate::components::texts::texts;
 use crate::components::untrusted::{Sentence, Untrusted};
-use crate::model::first_run::strings::names::find_title;
 use crate::model::shell::strings::username::{
-    NameChip, Placed, choice_text, fault, held_chip, read_fault, standing_note, stopped,
+    NameChip, choice_text, held_chip, read_fault, standing_note, stopped,
 };
 use crate::model::shell::username::{Change, Ended, NameForm, Stopped};
 use crate::model::shell::{NameEdit, NameRead, UsernamePage, WayOn};
+use crate::model::username_words::{Placed, fault, find_title};
 use crate::port::chat::Findable;
 use crate::port::username::{FullNameText, OwnName};
 use crate::screens::first_run::forms::{FINDABLE, FINDABLE_CHOICES, findable_value};

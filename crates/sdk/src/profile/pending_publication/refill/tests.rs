@@ -485,9 +485,7 @@ impl DirectoryNode for PoolNode {
 /// Runs a refill of `profile` at `node` and hands the node back.
 async fn refill(profile: &Profile, node: PoolNode) -> (Result<Refilled, RefillError>, PoolNode) {
     let mut directory = DirectoryClient::new(node);
-    let outcome = profile
-        .refill_one_time_prekeys(&public(), &mut directory)
-        .await;
+    let outcome = profile.refill_for_tests(&public(), &mut directory).await;
     (outcome.result, directory.into_node())
 }
 
@@ -652,11 +650,7 @@ async fn the_merged_set_the_ledger_and_the_sequence_are_stored_before_the_batch_
     let mut directory = DirectoryClient::new(node);
     let kept = {
         let network = public();
-        let mut refilling = pin!(
-            device
-                .profile
-                .refill_one_time_prekeys(&network, &mut directory)
-        );
+        let mut refilling = pin!(device.profile.refill_for_tests(&network, &mut directory));
         let mut context = Context::from_waker(Waker::noop());
 
         assert!(

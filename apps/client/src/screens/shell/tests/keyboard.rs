@@ -16,7 +16,7 @@ use super::{Run, held, open_with_two};
 use crate::model::shell::{Check, Main, Number, PortAnswer, Shell, ShellEvent, UserEvent};
 use crate::port::chat::{Delivery, HistoryFault, NotDeliveredWhy, SendFault, StoreFault, Trust};
 use crate::port::doubles::chat::{ChatScript, Waits, at, contact, key, number, row};
-use crate::screens::shell::conversation::EMPTY_MARK;
+use crate::screens::shell::composer::EMPTY_MARK;
 use crate::screens::shell::handlers::{
     FieldForm, delete_pending_form, delete_unsent_form, device_line_form, retry_form,
     retry_pending_form, retry_unsent_form, row_form,

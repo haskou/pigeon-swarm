@@ -2,7 +2,7 @@
 //! The late rule row by row, with the times as literals: 30 days after the end of the grace a key
 //! is late, a note is old after a full day, and only what was late at the note goes.
 
-use super::{LateKeys, LateNote, LateStep, due_time_of, late_step};
+use super::{LateKeys, LateStep, NotedTime, due_time_of, judged_at, late_step};
 
 const SECOND: u64 = 1_000;
 const DAY: u64 = 86_400 * SECOND;
@@ -27,14 +27,14 @@ fn a_key_is_late_30_days_after_it_was_due() {
 #[test]
 fn with_no_late_key_the_note_goes_and_nothing_else_happens() {
     assert_eq!(
-        late_step(late(0, 0), LateNote::Absent, NOW),
+        late_step(late(0, 0), NotedTime::Absent, NOW),
         LateStep::Leave
     );
     for note in [
-        LateNote::At(NOW),
-        LateNote::At(NOW - 2 * DAY),
-        LateNote::At(NOW + DAY),
-        LateNote::Unreadable,
+        NotedTime::At(NOW),
+        NotedTime::At(NOW - 2 * DAY),
+        NotedTime::At(NOW + DAY),
+        NotedTime::Unreadable,
     ] {
         assert_eq!(
             late_step(late(0, 0), note, NOW),
@@ -46,14 +46,17 @@ fn with_no_late_key_the_note_goes_and_nothing_else_happens() {
 
 #[test]
 fn the_first_late_key_is_noted() {
-    assert_eq!(late_step(late(1, 0), LateNote::Absent, NOW), LateStep::Note);
+    assert_eq!(
+        late_step(late(1, 0), NotedTime::Absent, NOW),
+        LateStep::Note
+    );
 }
 
 #[test]
 fn a_note_of_less_than_a_day_ago_waits() {
     for age in [0, 1, DAY - SECOND] {
         assert_eq!(
-            late_step(late(1, 1), LateNote::At(NOW - age), NOW),
+            late_step(late(1, 1), NotedTime::At(NOW - age), NOW),
             LateStep::Leave,
             "{age} ms"
         );
@@ -67,14 +70,17 @@ fn a_note_of_a_full_day_ago_wipes_what_was_late_at_its_time() {
         late_at: noted,
         note_again,
     };
-    assert_eq!(late_step(late(2, 2), LateNote::At(noted), NOW), wipe(false));
     assert_eq!(
-        late_step(late(2, 1), LateNote::At(noted), NOW),
+        late_step(late(2, 2), NotedTime::At(noted), NOW),
+        wipe(false)
+    );
+    assert_eq!(
+        late_step(late(2, 1), NotedTime::At(noted), NOW),
         wipe(true),
         "one key got late after the note"
     );
     assert_eq!(
-        late_step(late(1, 0), LateNote::At(noted), NOW),
+        late_step(late(1, 0), NotedTime::At(noted), NOW),
         wipe(true),
         "none of them was late at the note"
     );
@@ -86,7 +92,7 @@ fn the_age_of_a_note_is_counted_in_whole_seconds() {
     let noted = NOW + 800 - DAY;
     assert_eq!(noted % SECOND, 923);
     assert!(matches!(
-        late_step(late(1, 1), LateNote::At(noted), NOW),
+        late_step(late(1, 1), NotedTime::At(noted), NOW),
         LateStep::Wipe { .. }
     ));
 }
@@ -94,11 +100,11 @@ fn the_age_of_a_note_is_counted_in_whole_seconds() {
 #[test]
 fn a_note_from_the_future_or_in_another_form_counts_as_old_and_now_stands_in_for_it() {
     for note in [
-        LateNote::At(NOW + 1),
-        LateNote::At(NOW + DAY),
-        LateNote::Unreadable,
+        NotedTime::At(NOW + 1),
+        NotedTime::At(NOW + DAY),
+        NotedTime::Unreadable,
     ] {
-        assert_eq!(note.judged_at(NOW), Some(NOW), "{note:?}");
+        assert_eq!(judged_at(note, NOW), Some(NOW), "{note:?}");
         assert_eq!(
             late_step(late(1, 1), note, NOW),
             LateStep::Wipe {
@@ -112,29 +118,7 @@ fn a_note_from_the_future_or_in_another_form_counts_as_old_and_now_stands_in_for
 
 #[test]
 fn a_note_is_judged_at_its_own_time() {
-    assert_eq!(LateNote::Absent.judged_at(NOW), None);
-    assert_eq!(LateNote::At(NOW - DAY).judged_at(NOW), Some(NOW - DAY));
-    assert_eq!(LateNote::At(NOW).judged_at(NOW), Some(NOW));
-}
-
-#[test]
-fn the_record_is_a_format_byte_and_the_big_endian_milliseconds() {
-    let record = [1, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
-    let time = 0x0102_0304_0506_0708;
-
-    assert_eq!(LateNote::record_at(time), record);
-    assert_eq!(LateNote::read(Some(&record)), LateNote::At(time));
-    assert_eq!(LateNote::read(None), LateNote::Absent);
-}
-
-#[test]
-fn a_record_of_any_other_form_is_unreadable() {
-    let record = LateNote::record_at(NOW);
-    let mut other_format = record.clone();
-    other_format[0] = 2;
-    let mut long = record.clone();
-    long.push(0);
-    for bytes in [&[][..], &record[..8], &long, &other_format] {
-        assert_eq!(LateNote::read(Some(bytes)), LateNote::Unreadable);
-    }
+    assert_eq!(judged_at(NotedTime::Absent, NOW), None);
+    assert_eq!(judged_at(NotedTime::At(NOW - DAY), NOW), Some(NOW - DAY));
+    assert_eq!(judged_at(NotedTime::At(NOW), NOW), Some(NOW));
 }

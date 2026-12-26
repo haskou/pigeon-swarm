@@ -4,11 +4,14 @@
 //! P1 to P4), the wipe of the retired keys (`wipe`, row P5), the keys held and
 //! their ids (`held_prekeys`) and the status the user reads (`status`).
 //!
-//! Three entries. The receiver calls [`Profile::keep_prekeys`] once a day, from its
-//! first round that hands out nothing on, on its directory connection: the static
-//! step, then the refill of the one-time pool. The two wipes need no node:
-//! [`Profile::wipe_read_to_end`] of the receiver, and [`Profile::check_late_wipe`]
-//! of the start of the messenger, of the opening of an inbox and of the receiver.
+//! The entries. The receiver calls [`Profile::keep_prekeys`] once a day, and an hour
+//! after a step with no answer, from its first round that hands out nothing on, on its
+//! directory connection: the static step, then the refill of the one-time pool. The
+//! others need no node:
+//! [`Profile::settle_cut_step`] of the receiver, which settles the bundle that a
+//! step left on its way when nobody goes on with it, [`Profile::wipe_read_to_end`]
+//! of the receiver, and [`Profile::check_late_wipe`] of the start of the messenger,
+//! of the opening of an inbox and of the receiver.
 //! An error of any of them is logged and fails no caller. The first publication,
 //! its exits, the refill, the custody ledger and the retired list are in
 //! `pending_publication`, which this module imports and which never imports this
@@ -18,8 +21,12 @@
 use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::identity_records::NetworkId;
 
-use super::{Profile, pending_publication::Attempt};
-use crate::{directory::DirectoryClient, port::DirectoryNode};
+use super::{Profile, pending_publication::Refill};
+use crate::{
+    directory::DirectoryClient,
+    error::{TransportError, is_refusal},
+    port::DirectoryNode,
+};
 
 mod held_prekeys;
 mod rotation;
@@ -27,27 +34,116 @@ mod status;
 mod wipe;
 
 pub(in crate::profile) use held_prekeys::mark_held_ids_used;
+pub(in crate::profile) use rotation::BundleOnItsWay;
 #[cfg(test)]
 pub(crate) use rotation::tests::planted;
 pub use status::PublicationStatus;
 
+/// How far the prekey step of one day came. It lives over calls: a call that is dropped leaves its
+/// request out, and the next one goes on from here, so a cut makes no request of the step twice; only
+/// a lost connection does, one time (`was_repeated`).
+#[derive(Default)]
+pub(crate) struct PrekeyStep {
+    stage: Stage,
+    /// A batch was handed to the connection of the node, whatever the node answered. Only then the
+    /// silent nodes are stamped.
+    reached: bool,
+    /// A request of the step ended with no answer of the node.
+    unanswered: bool,
+    /// A stage was done once more after its connection was lost.
+    was_repeated: bool,
+}
+
+/// The part of the step that is done next.
+#[derive(Default)]
+enum Stage {
+    /// The static pair.
+    #[default]
+    Static,
+    /// The refill of the one-time pool. The bundle of a retired pair is sent at every step, so with
+    /// no memory of it a step that goes on would send it for ever and never reach the batch.
+    Refill(Refill),
+}
+
+impl PrekeyStep {
+    pub(crate) const fn reached(&self) -> bool {
+        self.reached
+    }
+
+    pub(crate) const fn is_unanswered(&self) -> bool {
+        self.unanswered
+    }
+
+    /// A step that ended so.
+    #[cfg(test)]
+    pub(crate) fn ended_for_a_test(reached: bool, unanswered: bool) -> Self {
+        Self {
+            reached,
+            unanswered,
+            ..Self::default()
+        }
+    }
+
+    /// A request ended with `error`: a refusal is an answer too. `true` when its stage is done once
+    /// more at once, one time in a step: the connection was lost. The node closes one that opened no
+    /// stream for some time, and on some lines the first request of the step meets that at every
+    /// unlock, so without it a program that is never open for an hour would never publish a pair.
+    fn is_repeated_after(&mut self, error: &TransportError) -> bool {
+        if matches!(error, TransportError::Request(_)) && !self.was_repeated {
+            self.was_repeated = true;
+            return true;
+        }
+        self.unanswered |= !is_refusal(error);
+        false
+    }
+}
+
 impl Profile {
     /// Keeps the prekeys of this device at one node of `network` for one day:
-    /// the static step, then the refill of the one-time pool; says whether the
-    /// refill handed a batch to the node. A failed step is logged without a key
-    /// and does not stop the next.
+    /// the static step, then the refill of the one-time pool. A failed part is
+    /// logged without a key and does not stop the next. A call that is dropped
+    /// leaves the rest of `step` to the next one; each call reads the records
+    /// again, so a device that was removed meanwhile sends nothing. The part whose connection was
+    /// lost is done once more, with the same bytes.
     pub(in crate::profile) async fn keep_prekeys<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
         network: &NetworkId,
-    ) -> Attempt {
-        if let Err(error) = self.keep_static_prekeys(directory).await {
-            tracing::warn!(error = %chain_text(&error), "the static prekeys were not kept");
+        step: &mut PrekeyStep,
+    ) {
+        if matches!(step.stage, Stage::Static) {
+            // Once more at most, so nothing that a node answers keeps the step here.
+            for _ in 0..2 {
+                let kept = self.keep_static_prekeys(directory).await;
+                let failed = kept.unwrap_or_else(|error| {
+                    tracing::warn!(error = %chain_text(&error), "the static prekeys were not kept");
+                    None
+                });
+                if !failed.is_some_and(|error| step.is_repeated_after(&error)) {
+                    break;
+                }
+            }
+            step.stage = Stage::Refill(Refill::default());
         }
-        let attempt = self.refill_one_time_prekeys(network, directory).await;
-        if let Err(error) = &attempt.result {
-            tracing::warn!(error = %chain_text(error), "the one-time prekeys were not refilled");
+        // Once more at most here too.
+        for _ in 0..2 {
+            let Stage::Refill(refill) = &mut step.stage else {
+                return;
+            };
+            let refilled = self
+                .refill_one_time_prekeys(network, directory, refill, &mut step.reached)
+                .await;
+            let Err(error) = refilled else {
+                return;
+            };
+            tracing::warn!(error = %chain_text(&error), "the one-time prekeys were not refilled");
+            let error = error.of_the_wire();
+            if !error.is_some_and(|error| step.is_repeated_after(error)) {
+                return;
+            }
+            // From its start, so the batch that was lost is marked as sent before and a refusal of it
+            // offers none of its keys again.
+            step.stage = Stage::Refill(Refill::default());
         }
-        attempt
     }
 }

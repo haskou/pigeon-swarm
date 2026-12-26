@@ -48,6 +48,7 @@ mod strangers;
 
 pub use error::ReceiveError;
 use error::contention;
+pub(crate) use list_due::ContactListFetch;
 #[cfg(test)]
 pub(crate) use read_for_tests::Read;
 pub(crate) use received::{ContactListLearner, Received, ReceiverDirectory};

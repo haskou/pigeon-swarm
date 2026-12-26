@@ -49,9 +49,10 @@ use crate::support::{
     recording_connector::{Recording, RecordingDirectory, RecordingOutbound, RecordingOwn},
 };
 use pigeon_crypto::{
-    log_forms::Watched, mailbox_write_key::MailboxWriteKey, mailbox_write_proof::PutSigner,
+    clock::Clock, log_forms::Watched, mailbox_write_key::MailboxWriteKey,
+    mailbox_write_proof::PutSigner,
 };
-use pigeon_platform::clock::SystemClock;
+use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_sdk::{
     ContactCard, InboxOutcome, Messenger, NodeRoles, Profile, PublishRequest, Receiver,
@@ -313,8 +314,17 @@ struct Device<'profile> {
 impl<'profile> Device<'profile> {
     /// Publishes the inbox of `party` at `roles` and writes its card.
     async fn start(party: &'profile Party, net: &Net, roles: &NodeRoles) -> Self {
-        let messenger =
-            Messenger::new(net.clone(), party.profile(), Arc::new(SystemClock)).unwrap();
+        Self::start_on(party, net, roles, Arc::new(SystemClock)).await
+    }
+
+    /// As [`Device::start`], on `clock`.
+    async fn start_on(
+        party: &'profile Party,
+        net: &Net,
+        roles: &NodeRoles,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        let messenger = Messenger::new(net.clone(), party.profile(), clock).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
         let card = messenger.contact_card(roles).await.unwrap();
         Self {
@@ -762,12 +772,15 @@ async fn two_intro_messages_of_one_device_in_one_open_get_one_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn when_the_first_delivery_is_refused_by_every_node_the_second_message_is_answered() {
+async fn when_the_first_delivery_is_refused_by_every_node_the_fan_out_tells_the_device() {
     let (_node, address) = NodeProcess::busy_identities_and_mailboxes();
     let (alice, bob) = two_parties(&address).await;
     let roles = roles_of(&[&address]);
     let mut alice_device = Device::start(&alice, &Net::default(), &roles).await;
-    let mut bob_device = Device::start(&bob, &Net::default(), &roles).await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let clock = ManualClock::at_unix_secs(now.unwrap().as_secs());
+    let bobs_clock = Arc::new(clock.clone());
+    let mut bob_device = Device::start_on(&bob, &Net::default(), &roles, bobs_clock).await;
     alice_wrote_by_intro_after_bobs_rotation(&mut alice_device, &mut bob_device, b"one", None)
         .await;
     alice_device.send(&bob_device.card, b"two").await;
@@ -785,11 +798,24 @@ async fn when_the_first_delivery_is_refused_by_every_node_the_second_message_is_
     assert_eq!(bob_device.next_message().await, b"two");
     assert_eq!(
         bob_device.net.count("send_intro"),
-        2,
-        "not marked: tried again, and stored"
+        1,
+        "written down for the fan-out: no second answer"
     );
     assert_eq!(bob_device.net.count("put"), 0, "never by Put");
-    alice_device.next_control().await;
+    // The run at the open left Alice for the next one, 60 s later. The acknowledgements of the
+    // texts go before it, and carry no grant.
+    clock.advance(Duration::from_secs(61));
+    let (network, roles) = (network(), &bob_device.roles);
+    let inbox = &mut bob_device.inbox;
+    let messenger = &bob_device.messenger;
+    let sent = messenger.resend_queued(inbox, &alice.account_id, &alice_device.card, &network);
+    sent.await.unwrap();
+    let run = bob_device.messenger.run_due_rotations(&network, roles);
+    assert!(run.await.unwrap().rounds().is_empty(), "no new key");
+    assert_eq!(bob_device.net.count("send_intro"), 2, "told by the fan-out");
+    while alice.grant_version() != 2 {
+        alice_device.next_control().await;
+    }
     assert_eq!(alice.grant_version(), 2);
 }
 

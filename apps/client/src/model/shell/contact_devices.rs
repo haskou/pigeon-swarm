@@ -5,21 +5,11 @@
 //! - Only a press on "Got it" ends a line, with the number that was drawn. The
 //!   account library ends the devices that this number counts and no other.
 //! - Such a line can be the only sign of a removal, so a press that was meant
-//!   for something else must not end it: a press counts only [`SETTLED_AFTER`]
-//!   after the last thing that moved the buttons or changed a number, and never
-//!   while a dialog, the settings or a notice about the own devices lie over
-//!   the chat.
+//!   for something else must not end it ([`SETTLED_AFTER`]).
 //! - The changes are listed when the chat opens, after each ending, each
-//!   failure and each wake of the runtime, one list at a time. An ending uses up
-//!   the numbers of the last list, so no button works until the next one came.
-//!   No list runs by itself: a list that failed runs again with the next wake
-//!   and the next opening.
-//! - A list that a wake asked for waits while the page says that the end of the
-//!   chat is out of view, as a message does ([`super::end`]): a block that is
-//!   added there would move the text in view.
+//!   failure and each wake of the runtime, one list at a time (`Due`).
 //! - The contact can cause a line. So none is spoken, and none takes the focus
-//!   when it comes or changes. After a press the focus goes to a sentence that
-//!   is a new element, or to the message box, and never to a button.
+//!   when it comes or changes ([`Focus`]).
 
 use std::cmp::Ordering;
 use std::time::Duration;
@@ -34,15 +24,20 @@ use crate::port::chat::{
     HistoryFault, HistoryPosition, NotEnded,
 };
 
-/// How long a press does nothing after the buttons moved or a number changed.
+/// How long a press does nothing after the last thing that moved the buttons or
+/// changed a number. A press never counts while a dialog, the settings or a notice
+/// about the own devices lie over the chat.
 pub const SETTLED_AFTER: Duration = ANSWER_WAIT;
 
-/// When the changes are listed again.
+/// When the changes are listed again. No list runs by itself: a list that failed
+/// runs again with the next wake and the next opening.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Due {
     /// Not before something asks for it.
     No,
-    /// Once the end of the chat is not out of view.
+    /// Once the end of the chat is not out of view, as a message waits for it
+    /// ([`super::end`]): a block that is added there would move the text in view.
+    /// A list that a wake asked for waits so.
     AtTheEnd,
     /// As soon as nothing else is asked for.
     Now,
@@ -109,10 +104,10 @@ pub enum Trouble {
     Unread,
 }
 
-/// What takes the focus after a press.
+/// What takes the focus after a press, never a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
-    /// This sentence.
+    /// This sentence, which is a new element.
     Sentence(Element),
     /// The message box, or what stands in its place.
     MessageBox,
@@ -146,7 +141,7 @@ pub struct ContactDevices {
     due: Due,
     runs: Runs,
     /// The numbers of `lines` are those of the last list, and no ending used
-    /// them.
+    /// them. Without them no button works until the next list came.
     held: bool,
     /// The wait that runs.
     wait: Option<Op>,

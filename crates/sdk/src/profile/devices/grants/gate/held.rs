@@ -23,6 +23,16 @@ impl HeldGrant {
     pub(crate) const fn sender(&self) -> &RemoteDevice {
         &self.sender
     }
+
+    /// Whether both came from one device for one network, so only one of them can be kept.
+    pub(crate) fn is_beside(&self, other: &Self) -> bool {
+        self.sender == other.sender && self.grant.network_id() == other.grant.network_id()
+    }
+
+    /// Whether this one is of a later registration of the mailbox than `other`.
+    pub(crate) fn is_newer_than(&self, other: &Self) -> bool {
+        self.grant.registration_version() > other.grant.registration_version()
+    }
 }
 
 /// A grant a sibling sent that passed G5, held for one receive
@@ -48,8 +58,8 @@ pub(crate) struct IntroAnswer {
 }
 
 impl IntroAnswer {
-    /// The device the message was opened on; consumes the token.
-    pub(in crate::profile) const fn into_sender(self) -> RemoteDevice {
-        self.sender
+    /// The device the message was opened on.
+    pub(crate) const fn sender(&self) -> &RemoteDevice {
+        &self.sender
     }
 }

@@ -560,22 +560,6 @@ fn receiver_rows() -> Vec<Row> {
             Care::Whole,
         ),
         (
-            "LastMailboxError",
-            Command::LastMailboxError {
-                receiver: Slot::new(receiver),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
-            "LastIntroError",
-            Command::LastIntroError {
-                receiver: Slot::new(receiver),
-                reply: Reply::channel().0,
-            },
-            Care::Whole,
-        ),
-        (
             "InboxReads",
             Command::InboxReads {
                 receiver: Slot::new(receiver),
@@ -617,7 +601,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 52, "one row per command");
+    assert_eq!(table.len(), 50, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }

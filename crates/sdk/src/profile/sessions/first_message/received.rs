@@ -168,6 +168,9 @@ pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
     fn acks(&mut self) -> Option<&mut dyn AckQueuer> {
         None
     }
+
+    /// Forgets the request that a dropped call left out: the next one asks anew.
+    fn forget_request(&mut self) {}
 }
 
 impl Profile {

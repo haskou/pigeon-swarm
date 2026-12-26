@@ -5,11 +5,12 @@
 //! also sees whether a node was reached at this address, and a [`Tap`] hears
 //! each connection and the bytes it carries.
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 /// Hears what a relay carries. The connections are numbered from 1.
 pub trait Tap: Send + Sync {
@@ -176,22 +177,48 @@ pub(super) fn parts(node: &str) -> (SocketAddr, &str) {
     }
 }
 
-/// Copies the bytes of `connection` to a new connection to `target` and back,
-/// on two threads that end with it. Gives the new connection.
-pub(super) fn carry(connection: &TcpStream, target: SocketAddr) -> io::Result<TcpStream> {
-    carry_heard(connection, target, None)
+/// A new connection to `target` for the bytes of `connection`. On both, each
+/// small frame goes out at once: held back, it waits 40 ms for the answer to the
+/// one before.
+fn onward_to(target: SocketAddr, connection: &TcpStream) -> io::Result<TcpStream> {
+    let onward = TcpStream::connect(target)?;
+    connection.set_nodelay(true)?;
+    onward.set_nodelay(true)?;
+    Ok(onward)
 }
 
-/// As [`carry`], and the tap of `heard` hears both ways. Each small frame goes
-/// out at once: held back, it waits 40 ms for the answer to the one before.
+/// Copies the bytes of `connection` to a new connection to `target` and back, on
+/// threads that end with it. What the node sends arrives as much later as `delay`
+/// says at that moment. Gives the new connection.
+pub(super) fn carry_late(
+    connection: &TcpStream,
+    target: SocketAddr,
+    delay: &Arc<Mutex<Duration>>,
+) -> io::Result<TcpStream> {
+    let onward = onward_to(target, connection)?;
+    let to_node = Way {
+        to: onward.try_clone()?,
+        heard: None,
+        onward: true,
+    };
+    copy(connection.try_clone()?, to_node);
+    copy_late(
+        onward.try_clone()?,
+        connection.try_clone()?,
+        Arc::clone(delay),
+    );
+    Ok(onward)
+}
+
+/// Copies the bytes of `connection` to a new connection to `target` and back, on
+/// two threads that end with it. The tap of `heard` hears both ways. Gives the
+/// new connection.
 fn carry_heard(
     connection: &TcpStream,
     target: SocketAddr,
     heard: Option<Arc<Heard>>,
 ) -> io::Result<TcpStream> {
-    let onward = TcpStream::connect(target)?;
-    connection.set_nodelay(true)?;
-    onward.set_nodelay(true)?;
+    let onward = onward_to(target, connection)?;
     let to_node = Way {
         to: onward.try_clone()?,
         heard: heard.clone(),
@@ -212,5 +239,31 @@ fn copy(mut from: TcpStream, mut way: Way) {
     std::thread::spawn(move || {
         let _ = io::copy(&mut from, &mut way);
         let _ = way.to.shutdown(Shutdown::Write);
+    });
+}
+
+/// Copies `from` to `to` until `from` ends, then closes `to` for writing. Each
+/// piece arrives `delay` after it was sent. The pieces on their way do not wait
+/// for each other, so an answer in many pieces is as late as one in a single one.
+fn copy_late(mut from: TcpStream, mut to: TcpStream, delay: Arc<Mutex<Duration>>) {
+    let (sent, on_the_way) = mpsc::channel::<(Instant, Vec<u8>)>();
+    std::thread::spawn(move || {
+        for (arrival, piece) in on_the_way {
+            std::thread::sleep(arrival.saturating_duration_since(Instant::now()));
+            if to.write_all(&piece).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(Shutdown::Write);
+    });
+    std::thread::spawn(move || {
+        let mut buffer = [0; 8192];
+        while let Ok(read @ 1..) = from.read(&mut buffer) {
+            let late = *delay.lock().unwrap_or_else(PoisonError::into_inner);
+            let piece = buffer.iter().take(read).copied().collect();
+            if sent.send((Instant::now() + late, piece)).is_err() {
+                break;
+            }
+        }
     });
 }

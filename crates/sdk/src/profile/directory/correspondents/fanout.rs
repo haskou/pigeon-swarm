@@ -2,11 +2,16 @@
 //! The fan-out records of a device (spec section 3.8.10; the layout is
 //! `pigeon_store::grant_fanout`): which devices of an account already got the
 //! grant-only message of the own mailbox. The activation of a linked device
-//! writes them, and so does every change of the grant
-//! ([`Profile::rearm_fanouts_in`]); the other calls read them, mark a device
+//! writes them, and so do every change of the grant
+//! ([`Profile::rearm_fanouts_in`]) and an answer that a device did not get
+//! ([`Profile::rearm_device`]); the other calls read them, mark a device
 //! done and delete a record that has nothing left.
 
-use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
+use pigeon_core::contacts::trust::SendGate;
+use pigeon_crypto::{
+    account::{ACCOUNT_ID_LEN, AccountId},
+    identity_records::device_list::RemoteDevice,
+};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     contacts, correspondents,
@@ -18,7 +23,11 @@ use pigeon_store::{
     sessions,
 };
 
-use crate::{contacts::StoredContact, error::SdkError, profile::Profile};
+use crate::{
+    contacts::StoredContact,
+    error::SdkError,
+    profile::{Profile, directory::trust::send_gate_in},
+};
 
 impl Profile {
     /// The fan-out records, ascending by account, and the count of stored
@@ -72,8 +81,8 @@ impl Profile {
 
     /// The networks of [`Profile::fanout_networks`] in which `record` still has a grant-only
     /// message to send: an active device of `contact` is not recorded done there. A device whose
-    /// own grant this device does not hold counts as well: who is told was decided for the whole
-    /// account when the record was written ([`Profile::rearm_fanouts_in`]).
+    /// own grant this device does not hold counts as well: who is told was decided when the record
+    /// was written ([`Profile::rearm_fanouts_in`], [`Profile::rearm_device`]).
     pub(crate) fn fanout_outstanding(
         &self,
         record: &FanoutRecord,
@@ -129,6 +138,45 @@ impl Profile {
             }
         }
         grant_fanout::rearm_in(transaction, self.account_id().as_bytes(), network)
+    }
+
+    /// Writes down that `device` is still to be told of the grant of the own mailbox in `network`,
+    /// after the answer to a message of it did not go out; the other devices of its account stay as
+    /// they are. Whether it was written. Nothing is for a key that is not the active holder of its
+    /// id in the held list. The acceptance of the contact and its mark are read in the transaction:
+    /// one deleted meanwhile does not come back, and one marked changed is written nothing.
+    ///
+    /// # Errors
+    /// [`SdkError::PeerRecord`] for a stored contact that no longer verifies; [`SdkError::Store`].
+    pub(in crate::profile) fn rearm_device(
+        &self,
+        device: &RemoteDevice,
+        network: &NetworkId,
+    ) -> Result<bool, SdkError> {
+        let account = device.account_id();
+        let Some(contact) = self.contact_crypto(account)? else {
+            return Ok(false);
+        };
+        if contact.ensure_holder(device).is_none() {
+            return Ok(false);
+        }
+        let networks = self.fanout_networks(&contact)?;
+        let done_everywhere = |holder: RemoteDevice| {
+            let key_hash = holder.key().device_address_hash();
+            let networks = networks.iter().cloned();
+            networks.map(move |network| DoneEntry::new(key_hash, network))
+        };
+        let holders = contact.active_holders().into_iter();
+        let others = holders.flat_map(done_everywhere).collect();
+        let entry = DoneEntry::new(device.key().device_address_hash(), network.clone());
+        self.database.transaction(|transaction| {
+            let is_clear = matches!(send_gate_in(transaction, account)?, Ok(SendGate::Clear));
+            if !is_clear || !correspondents::contains_in(transaction, account)? {
+                return Ok(false);
+            }
+            grant_fanout::rearm_device_in(transaction, account.as_bytes(), &entry, others)?;
+            Ok(true)
+        })
     }
 
     /// Records in `record`, the one of the own account, that the device whose key hashes to

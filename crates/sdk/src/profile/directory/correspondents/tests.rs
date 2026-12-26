@@ -14,7 +14,12 @@ use std::{
 
 use pigeon_core::{account::Account, registration::network_ids};
 use pigeon_crypto::{
-    account::AccountId, clock::Clock, device_auth::DeviceAuthKey, registration_id::RegistrationId,
+    account::AccountId,
+    clock::Clock,
+    device::DeviceId,
+    device_auth::DeviceAuthKey,
+    identity_records::{RecordSigner, device_list::DeviceSet},
+    registration_id::RegistrationId,
 };
 use pigeon_store::{correspondents::plant_row_for_a_test, heard_from};
 
@@ -78,6 +83,28 @@ impl Owner {
         let account_id = account.account_id().unwrap();
         self.profile
             .accept_contact_crypto(&account_id, &records.identity_doc, &records.device_list)
+            .unwrap();
+        account_id
+    }
+
+    /// As [`Owner::contact_listing`], for an account of two active devices.
+    fn contact_of_two_devices(&self, seed: &[u8; 64], networks: &[Vec<u8>]) -> AccountId {
+        let account_id = self.contact_listing(seed, networks);
+        let held = self.profile.read_contact(&account_id).unwrap().unwrap();
+        let contact = held.contact;
+        let mut devices = DeviceSet::new();
+        for (device_id, key) in contact.device_list_crypto().devices().active() {
+            devices.add(device_id, key).unwrap();
+        }
+        let second = pigeon_crypto::mothers::device_auth_public_key();
+        devices.add(DeviceId::new(2).unwrap(), second).unwrap();
+        let account = Account::from_seed_bytes(seed, RegistrationId::generate()).unwrap();
+        let (identity, identity_pq) = (account.identity().unwrap(), account.identity_pq().unwrap());
+        let signer = RecordSigner::new(&identity, &identity_pq).unwrap();
+        let list = crate::test_support::signing::device_list(&signer, 2, &devices).unwrap();
+        let document = contact.identity_doc_bytes();
+        self.profile
+            .accept_contact_crypto(&account_id, document, &list)
             .unwrap();
         account_id
     }

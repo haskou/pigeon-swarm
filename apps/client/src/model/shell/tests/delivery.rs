@@ -496,7 +496,7 @@ fn try_again_is_off_once_the_new_send_is_stored() {
         shell
             .drawn(conversation(shell))
             .iter()
-            .map(|drawn| !drawn.retrying)
+            .map(|drawn| !drawn.no_retry)
             .collect()
     };
     assert_eq!(offers(&shell), [true, true]);

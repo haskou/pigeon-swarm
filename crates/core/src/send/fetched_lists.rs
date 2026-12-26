@@ -62,8 +62,8 @@ struct Addresses {
     /// Whether a learning fetch of the own list whose answer verified happened
     /// in this open: the served-this-open flag.
     served: bool,
-    /// Whether this open already made the one fetch of the own list that a
-    /// refused sibling message triggers, whatever the answer was.
+    /// Whether the one fetch of the own list that a refused sibling message triggers in this open
+    /// ended, whatever the answer was.
     own_tried: bool,
 }
 
@@ -107,11 +107,35 @@ impl<P> ListsFetched<P> {
         }
     }
 
-    /// Marks that the receive-side fetch of the list of `account` starts at `now_ms`; the next one
-    /// is due `wait_ms` later. Call it before the request: a fetch that is cut counts as failed.
-    pub fn receive_fetch_starts(&self, account: &AccountId, now_ms: u64, wait_ms: u64) {
+    /// Marks that the receive-side fetch of the list of `account` is asked for at `now_ms`: it is
+    /// out until one of the three calls below, a new list, or
+    /// [`FETCH_LIMIT`](super::list_hold::FETCH_LIMIT).
+    pub fn receive_fetch_starts(&self, account: &AccountId, now_ms: u64) {
         if let Ok(mut sets) = self.0.lock() {
-            sets.holds.fetch_starts(account, now_ms, wait_ms);
+            sets.holds.fetch_starts(account, now_ms);
+        }
+    }
+
+    /// Whether the receive-side fetch for `account` is out. A contact that was deleted, or whose
+    /// list came another way, has none, and an answer that comes then is not used. A poisoned lock
+    /// says no.
+    #[must_use]
+    pub fn receive_fetch_is_out(&self, account: &AccountId) -> bool {
+        self.0.lock().is_ok_and(|sets| sets.holds.is_out(account))
+    }
+
+    /// Marks that nobody waits for the receive-side fetch for `account` any more. It is no failure.
+    pub fn receive_fetch_dropped(&self, account: &AccountId) {
+        if let Ok(mut sets) = self.0.lock() {
+            sets.holds.fetch_dropped(account);
+        }
+    }
+
+    /// Marks at `now_ms` that no node answered the receive-side fetch for `account`; the next one
+    /// is due `wait_ms` later.
+    pub fn receive_fetch_failed(&self, account: &AccountId, now_ms: u64, wait_ms: u64) {
+        if let Ok(mut sets) = self.0.lock() {
+            sets.holds.fetch_failed(account, now_ms, wait_ms);
         }
     }
 
@@ -155,16 +179,20 @@ impl<P> ListsFetched<P> {
         self.0.lock().is_ok_and(|sets| sets.served)
     }
 
-    /// Marks the one own-list fetch of this open as tried and says whether this
-    /// is the first time. Marked before the request, so a fetch that fails
-    /// counts. A poisoned lock says no: no node is asked (fail closed).
+    /// Whether the one own-list fetch of this open was not made yet. A poisoned lock says no: no
+    /// node is asked (fail closed).
     #[must_use]
-    pub fn try_first_own_fetch(&self) -> bool {
-        self.0.lock().is_ok_and(|mut sets| {
-            let first = !sets.own_tried;
+    pub fn own_fetch_is_left(&self) -> bool {
+        self.0.lock().is_ok_and(|sets| !sets.own_tried)
+    }
+
+    /// Marks the one own-list fetch of this open as made, once it ended, whatever the answer was. A
+    /// fetch that is still out is not made: the message that waits for it would be refused for
+    /// good.
+    pub fn own_fetch_ended(&self) {
+        if let Ok(mut sets) = self.0.lock() {
             sets.own_tried = true;
-            first
-        })
+        }
     }
 
     /// The standing of a message opened on the session of `holder`, the active
@@ -353,6 +381,33 @@ mod tests {
 
     const HOLD: Duration = Duration::from_mins(10);
 
+    /// A receive-side fetch of the list of the account of `device` that no node answered, at 0.
+    fn receive_fetch_fails(set: &ListsFetched<Proof>, device: &RemoteDevice) {
+        set.receive_fetch_starts(device.account_id(), 0);
+        set.receive_fetch_failed(device.account_id(), 0, 30_000);
+    }
+
+    #[test]
+    fn a_receive_fetch_is_out_until_it_is_dropped() {
+        let set = ListsFetched::<Proof>::default();
+        let device = device();
+        assert!(!set.receive_fetch_is_out(device.account_id()));
+
+        set.receive_fetch_starts(device.account_id(), 0);
+        assert!(set.receive_fetch_is_out(device.account_id()));
+        assert_eq!(
+            set.receive_step(device.account_id(), 0, HOLD),
+            ListStep::Hold { wait_ms: 120_000 }
+        );
+        set.receive_fetch_dropped(device.account_id());
+
+        assert!(!set.receive_fetch_is_out(device.account_id()));
+        assert_eq!(
+            set.receive_step(device.account_id(), 0, HOLD),
+            ListStep::Fetch
+        );
+    }
+
     #[test]
     fn a_receive_fetch_leaves_the_fetched_set_and_the_grant_tries_alone() {
         let set = ListsFetched::<Proof>::default();
@@ -362,7 +417,7 @@ mod tests {
             ListStep::Fetch
         );
 
-        set.receive_fetch_starts(device.account_id(), 0, 30_000);
+        receive_fetch_fails(&set, &device);
 
         assert_eq!(
             set.receive_step(device.account_id(), 1, HOLD),
@@ -385,7 +440,7 @@ mod tests {
     fn a_new_round_of_the_receiver_may_fetch_for_another_account() {
         let set = ListsFetched::<Proof>::default();
         let (first, second) = (device(), device_of(mothers::provisioning_b()));
-        set.receive_fetch_starts(first.account_id(), 0, 30_000);
+        receive_fetch_fails(&set, &first);
         assert_eq!(
             set.receive_step(second.account_id(), 0, HOLD),
             ListStep::Hold { wait_ms: 0 }
@@ -404,7 +459,7 @@ mod tests {
         let set = ListsFetched::default();
         let (listed, other) = (device(), device_of(mothers::provisioning_b()));
         for device in [&listed, &other] {
-            set.receive_fetch_starts(device.account_id(), 0, 30_000);
+            receive_fetch_fails(&set, device);
         }
         set.start_receive_round();
 
@@ -422,11 +477,13 @@ mod tests {
     }
 
     #[test]
-    fn the_own_list_fetch_is_tried_once() {
+    fn the_own_list_fetch_is_left_until_it_ended() {
         let set = ListsFetched::<Proof>::default();
+        assert!(set.own_fetch_is_left());
 
-        assert!(set.try_first_own_fetch());
-        assert!(!set.try_first_own_fetch());
+        set.own_fetch_ended();
+
+        assert!(!set.own_fetch_is_left());
     }
 
     #[test]
@@ -436,7 +493,7 @@ mod tests {
         set.mark_served();
 
         assert!(set.served());
-        assert!(set.try_first_own_fetch());
+        assert!(set.own_fetch_is_left());
     }
 
     #[test]
@@ -459,7 +516,8 @@ mod tests {
         poison(&set);
 
         assert!(!set.try_first_grant_fetch(address(&device)), "fail closed");
-        assert!(!set.try_first_own_fetch(), "fail closed");
+        assert!(!set.own_fetch_is_left(), "fail closed");
+        assert!(!set.receive_fetch_is_out(device.account_id()));
         assert_eq!(
             set.receive_step(device.account_id(), 0, HOLD),
             ListStep::Open,
@@ -484,7 +542,7 @@ mod tests {
             assert!(set.try_first_grant_fetch(address(device)));
         }
         for device in [&deleted, &second] {
-            set.receive_fetch_starts(device.account_id(), 0, 30_000);
+            receive_fetch_fails(&set, device);
         }
         set.start_receive_round();
 

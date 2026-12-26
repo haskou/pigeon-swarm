@@ -19,20 +19,17 @@ use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::{identity_records::NetworkId, mailbox_v1::limits::MAX_GET_BLOBS};
 
 use super::{
-    doubles::{
-        Fixture, NamedConnection, Node, OwnConnection, ScriptedOpens, Step, no_refill, text_of,
-    },
+    doubles::{Fixture, NamedConnection, Node, OwnConnection, ScriptedOpens, Step, text_of},
     duplicate::{holds, plant_expired},
 };
 use crate::{
     contacts::StoredContact,
     error::{SdkError, TransportError},
-    messenger::Receiver,
+    messenger::{Receiver, receiver::Take},
     own_recheck::OwnListLearner,
     profile::{
-        ContactListLearner, Profile, ReceiveError, ReceiverDirectory,
-        devices::grants::receive::PrekeyUpkeep, pending_publication::Attempt,
-        tests::log_capture::Capture,
+        ContactListLearner, PrekeyStep, Profile, ReceiveError, ReceiverDirectory,
+        devices::grants::receive::PrekeyUpkeep, tests::log_capture::Capture,
     },
     test_profile_net::Peer,
 };
@@ -106,9 +103,10 @@ impl PrekeyUpkeep for Contacts {
         &'call mut self,
         _profile: &'call Profile,
         _network: &'call NetworkId,
-    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
+        _step: &'call mut PrekeyStep,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         self.asked().prekey_steps += 1;
-        Box::pin(ready(no_refill()))
+        Box::pin(ready(()))
     }
 }
 
@@ -332,19 +330,21 @@ async fn a_wait_with_a_held_message_ends_at_its_next_step_and_a_wait_with_none_d
     let setting = Setting::over(node);
     let mut receiver = setting.receiver();
     for _ in 0..2 {
-        receiver.wait_for_round(SECOND, None).await;
+        receiver
+            .wait_for_round(Take::Everything, SECOND, None)
+            .await;
     }
 
     let none_held = pigeon_crypto::clock::timeout(
         &TokioTimer,
         10 * NEXT_TRY,
-        receiver.wait_for_round(SECOND, None),
+        receiver.wait_for_round(Take::Everything, SECOND, None),
     )
     .await;
     let held = pigeon_crypto::clock::timeout(
         &TokioTimer,
         NEXT_TRY + SECOND,
-        receiver.wait_for_round(SECOND, Some(NEXT_TRY)),
+        receiver.wait_for_round(Take::Everything, SECOND, Some(NEXT_TRY)),
     )
     .await;
 

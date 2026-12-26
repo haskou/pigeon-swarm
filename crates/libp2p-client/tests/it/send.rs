@@ -28,7 +28,7 @@ use crate::support::{
 };
 
 mod dead_grant;
-mod delivery_ack;
+pub(crate) mod delivery_ack;
 mod identity_change;
 mod inbox_first;
 mod kept_nodes;

@@ -12,6 +12,7 @@
 
 mod account_at;
 mod held;
+mod outage;
 mod own_node;
 mod partly;
 mod person;
@@ -24,26 +25,22 @@ use std::future::Future;
 use std::time::Duration;
 
 use pigeon_sdk::error::SdkError;
-use pigeon_sdk::{HandleError, InboxOutcome, NetworkId, NodeRoles, RecheckSettings};
+use pigeon_sdk::{HandleError, InboxOutcome, RecheckSettings};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::task::LocalSet;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use super::recording::{Call, INBOX, Recording};
-use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::{begin, spawn_once};
 use crate::backend::chat::reopen::Place;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
+use crate::backend::chat::tests::place;
 use crate::backend::chat::thread::shut_down;
 use crate::backend::chat::timing::{BACKOFF_START, FALLBACK_POLL_INTERVAL, RECEIVE_WINDOW};
-use crate::backend::connector::public_network;
 use crate::backend::settings::{LibrarySettings, parse};
 use crate::port::chat::{ChatEvent, LinkState, MessageText};
 use crate::port::devices::RemovalWait;
-
-/// The node of the double: the library reads it as a name only.
-const NODE: &str = "/ip4/127.0.0.1/tcp/4003";
 
 /// The period of the rotation tick in the tests.
 const PERIOD: Duration = Duration::from_millis(100);
@@ -71,8 +68,8 @@ struct Rig {
     double: Recording,
     shared: SharedState<Recording>,
     events: UnboundedReceiver<ChatEvent>,
-    network: NetworkId,
-    roles: NodeRoles,
+    /// Where the account opens. The double reads the node as a name only.
+    place: Place,
 }
 
 impl Rig {
@@ -87,32 +84,23 @@ impl Rig {
     fn with_library(double: Recording, library: LibrarySettings) -> Self {
         let (events_out, events) = mpsc::unbounded_channel();
         let shared = Shared::<Recording>::new(events_out, library);
+        let place = place();
         shared.borrow_mut().session = Some(ChatSession::new(
             double.clone(),
-            NODE.to_owned(),
+            place.node.clone(),
             super::recording::own(9),
         ));
         Self {
             double,
             shared,
             events,
-            network: public_network().expect("the public network id is valid"),
-            roles: roles_of(NODE).expect("one node gives roles"),
-        }
-    }
-
-    /// Where the account opens.
-    fn place(&self) -> Place {
-        Place {
-            network: self.network.clone(),
-            roles: self.roles.clone(),
-            node: NODE.to_owned(),
+            place,
         }
     }
 
     /// The open as `start` makes it, up to the inbox.
     async fn begin(&self) -> u8 {
-        begin(&self.shared, &self.double, &self.place())
+        begin(&self.shared, &self.double, &self.place)
             .await
             .expect("the open works")
     }
@@ -122,8 +110,8 @@ impl Rig {
         spawn_once(
             &self.shared,
             &self.double,
-            &self.network,
-            &self.roles,
+            &self.place.network,
+            &self.place.roles,
             INBOX,
             period,
         )
@@ -132,6 +120,12 @@ impl Rig {
     /// How many calls of the kind `kind` the double saw.
     fn count(&self, kind: &Call) -> usize {
         self.double.count(kind)
+    }
+
+    /// How many reads of the inbox the double saw, also of those that waited for no
+    /// message.
+    fn reads(&self) -> usize {
+        self.count(&read()) + self.count(&Call::Poll)
     }
 }
 

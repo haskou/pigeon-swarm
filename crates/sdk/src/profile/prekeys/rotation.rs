@@ -2,7 +2,8 @@
 //! The rotation of the own static prekey pair (spec 3.2.1 rows P1 to P4,
 //! "Transitions of the own static prekey pair"; ADR 0014 section 2.6.1).
 //!
-//! One step a day of each receiver, after its reads and before the one-time refill, on
+//! One step a day of each receiver, after its reads, or
+//! before them when no round ended for one hour, and before the one-time refill, on
 //! the class N directory connection of the intro node: for a device that is not
 //! removed and whose publication is `Published`, rotate a pair that is due (P1)
 //! and send the kept bundle of the last rotation while its retired pair is held
@@ -36,9 +37,11 @@ mod clock_ahead;
 mod confirm;
 mod error;
 mod kept;
+mod on_its_way;
 mod rotate;
 
 use error::RotationError;
+pub(in crate::profile) use on_its_way::BundleOnItsWay;
 
 /// The name of the record `prekeys.rotation.v1` in the database.
 const RECORD_NAME: &str = "prekeys.rotation.v1";
@@ -48,26 +51,30 @@ impl Profile {
     /// connection of the receiver's intro node (rows P1 and P2 to P4, in the
     /// module documentation). Errors: [`RotationError`] for a damaged or
     /// missing record, a seed that does not open when due, a removed device or
-    /// the store; [`Profile::keep_prekeys`] logs it.
+    /// the store; [`Profile::keep_prekeys`] logs it. Returns how the request
+    /// failed, if it did.
     pub(super) async fn keep_static_prekeys<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
-    ) -> Result<(), RotationError> {
+    ) -> Result<Option<TransportError>, RotationError> {
         let permit = self.refuse_sending_when_removed()?;
         let Some(kept) = self.settle_static_pair()? else {
-            return Ok(());
+            return Ok(None);
         };
         self.note_bundle_sent(&kept);
         let answer = directory
             .publish_bundle(kept.bundle().clone(), permit)
             .await;
         let _ = self.take_bundle_sent();
-        self.settle_after_send(&kept, answer)
+        let failed = answer.as_ref().err().cloned();
+        self.settle_after_send(&kept, answer)?;
+        Ok(failed)
     }
 
-    /// Settles a step that was cut while the kept bundle was on its way as one that timed out, so
-    /// a node that takes the bundle and never answers does not escape the silent bound. Nothing
-    /// when no step was cut there. Synchronous, and an error is only logged, without a key.
+    /// Settles a step whose bundle is on its way and that nobody goes on with as one that timed
+    /// out, so a node that takes the bundle and never answers does not escape the silent bound. A
+    /// window that ends does not call for it: the next call goes on with the bundle. Nothing when
+    /// no bundle is on its way. Synchronous, and an error is only logged, without a key.
     pub(crate) fn settle_cut_step(&self) {
         let Some(kept) = self.take_bundle_sent() else {
             return;

@@ -600,15 +600,15 @@ fn the_texts_of_a_contact_no_message_of_which_is_here_are_the_words_of_the_desig
 
 #[test]
 fn no_text_promises_a_way_or_a_place_that_is_not_built() {
-    use crate::model::first_run::strings::names;
     use crate::model::shell::strings::add;
+    use crate::model::username_words;
     use crate::port::chat::AddFault;
 
     use crate::text::first_run as keys;
     // The built ways to add someone are a search by username or by full
     // username and the contact card: no invite link, and no QR code to scan.
     assert_eq!(
-        names::find_text(Findable::NotPublished).map(say),
+        username_words::find_text(Findable::NotPublished).map(say),
         Some("People can still add you with your contact card.".to_owned())
     );
     for findable in [
@@ -618,8 +618,10 @@ fn no_text_promises_a_way_or_a_place_that_is_not_built() {
     ] {
         let words = format!(
             "{} {}",
-            say(names::find_title(findable)),
-            names::find_text(findable).map(say).unwrap_or_default()
+            say(username_words::find_title(findable)),
+            username_words::find_text(findable)
+                .map(say)
+                .unwrap_or_default()
         );
         assert!(!words.contains("link") && !words.contains("QR"), "{words}");
     }

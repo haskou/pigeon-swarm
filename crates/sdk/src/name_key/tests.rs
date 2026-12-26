@@ -400,3 +400,17 @@ fn no_character_folds_to_a_digit_a_capital_or_a_blank_that_a_rule_would_have_to_
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn two_names_look_alike_for_a_warning_when_their_keys_share_a_text() {
+    let key = |name| NameKey::of(name, &[]);
+    let name = key("Ada Lovelace");
+
+    // The number is one of two texts of the second name; the first name has the other one.
+    assert!(name.looks_alike_for_warning(&key("ADA L0VELACE K7Q2")));
+    assert!(key("ADA L0VELACE K7Q2").looks_alike_for_warning(&name));
+    let other = key("Ada Lovelorn");
+    assert_eq!(name.for_mark(), other.for_mark(), "equal in 8 characters");
+    assert!(!name.looks_alike_for_warning(&other));
+    assert!(!other.looks_alike_for_warning(&name));
+}

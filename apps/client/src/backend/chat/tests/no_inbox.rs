@@ -11,26 +11,19 @@ use pigeon_sdk::test_support::OwnDeviceScene;
 use tokio::sync::mpsc;
 use tokio::task::{LocalSet, spawn_local};
 
-use super::library;
+use super::{NODE, library, place};
 use crate::backend::chat::account::recording::{account, own};
-use crate::backend::chat::calls::roles_of;
 use crate::backend::chat::open::begin;
-use crate::backend::chat::reopen::{Place, press};
+use crate::backend::chat::reopen::press;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState};
 use crate::backend::chat::thread::{Served, serve_one, shut_down};
 use crate::backend::chat::{QuitOnDrop, SdkChatBackend};
-use crate::backend::connector::public_network;
 use crate::backend::sdk_first_run::Joined;
 use crate::port::chat::{
     AcceptFault, MessageText, RequestKey, RequestsPort, SendFault, StartFault, TalkPort,
 };
 use crate::port::doubles::chat::key;
 use crate::port::pasted_seed::PastedCopy;
-
-/// The node of the account. The in-memory network proves the id it names. It is not in the form of
-/// a saved node (`dns4`, not `dns`), so an open asks no real node whether it answers.
-const NODE: &str =
-    "/dns4/localhost/tcp/4003/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
 
 /// Every fault of an open, with what a send and an accept say after it.
 const ROWS: [(StartFault, SendFault, AcceptFault); 7] = [
@@ -115,14 +108,6 @@ impl Rig {
         let start = std::future::ready(Err::<(), _>(fault));
         let answer = press(&self.shared, handle, place(), |_| {}, start).await;
         assert_eq!(answer, Err(fault));
-    }
-}
-
-fn place() -> Place {
-    Place {
-        network: public_network().expect("the public network id is valid"),
-        roles: roles_of(NODE).expect("one node gives roles"),
-        node: NODE.to_owned(),
     }
 }
 

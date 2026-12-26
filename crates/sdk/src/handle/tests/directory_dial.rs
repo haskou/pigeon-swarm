@@ -57,7 +57,7 @@ fn keep_first_keys(profile: &Profile) {
 
 /// The clock of the runtime of the owner thread.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Time {
+pub(super) enum Time {
     /// A wait is over as soon as the thread has nothing else to do.
     Paused,
     /// Real time, for a read that has to wait until the test ends it.
@@ -65,12 +65,12 @@ enum Time {
 }
 
 /// A handle whose receiver was opened, on a wall clock that the test moves.
-struct Open {
+pub(super) struct Open {
     window: Duration,
     script: Arc<Script>,
     clock: ManualClock,
-    handle: Handle,
-    receiver: ReceiverId,
+    pub(super) handle: Handle,
+    pub(super) receiver: ReceiverId,
 }
 
 impl Open {
@@ -79,7 +79,12 @@ impl Open {
         Self::with(Time::Paused, home, script, roles).await
     }
 
-    async fn with(time: Time, home: &Home, script: &Arc<Script>, roles: &NodeRoles) -> Self {
+    pub(super) async fn with(
+        time: Time,
+        home: &Home,
+        script: &Arc<Script>,
+        roles: &NodeRoles,
+    ) -> Self {
         let (path, clock) = (home.path(), ManualClock::at_unix_secs(NOW_SECONDS));
         let environment = ProfileEnvironment::for_open().with_wall_clock(clock.wall_clock());
         let open = move || {

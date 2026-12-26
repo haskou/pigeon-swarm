@@ -840,7 +840,7 @@ async fn an_unconfirmed_first_publication_refills_nothing_and_the_refill_runs_af
         .keep_prekeys_for_tests(&mut node, &public)
         .await;
 
-    assert!(!attempt.reached, "no batch was handed to the node");
+    assert!(!attempt.reached(), "no batch was handed to the node");
     assert!(node.into_node().requests.is_empty(), "nothing was sent");
 
     created
@@ -854,11 +854,8 @@ async fn an_unconfirmed_first_publication_refills_nothing_and_the_refill_runs_af
         .profile
         .keep_prekeys_for_tests(&mut node, &public)
         .await;
-    assert!(
-        attempt.result.is_ok(),
-        "the refill runs after the finish: {:?}",
-        attempt.result
-    );
+    assert!(attempt.reached(), "the refill runs after the finish");
+    assert!(!attempt.is_unanswered());
 }
 
 #[tokio::test]

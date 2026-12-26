@@ -5,13 +5,11 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::model::first_run::strings::names::find_title;
-use crate::model::shell::strings::username::{
-    Placed, choice_text, fault, held_chip, read_fault, standing_note,
-};
-use crate::model::shell::strings::{CLOSED, Line, PersonNotice, TRANSPORT};
+use crate::model::shell::strings::username::{choice_text, held_chip, read_fault, standing_note};
+use crate::model::shell::strings::{CLOSED, TRANSPORT};
+use crate::model::username_words::{Placed, fault, find_title};
 use crate::test_probes::english;
-use crate::text::look::ChipTone;
+use crate::text::look::{ChipTone, Line, PersonNotice};
 use crate::text::{Key, Named, NoArgs, Part, UserText};
 
 /// The English of a message with no name.

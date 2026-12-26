@@ -9,8 +9,9 @@ use dioxus::prelude::*;
 
 use super::icon::{Icon, IconName, IconSize};
 use super::texts::texts;
-use crate::text::Message;
-use crate::text::look::{Notice, Tone};
+use super::untrusted::Sentence;
+use crate::text::look::{Line, Notice, PersonNotice, Tone};
+use crate::text::{Message, Named, UserText};
 
 /// The weight of a notice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +110,38 @@ pub fn NoteLine(
         div { class: kind.class(), role: "note",
             Icon { name: icon.unwrap_or_else(|| kind.icon()), size: IconSize::Px17 }
             p { class: "note-text", "{text}" }
+        }
+    }
+}
+
+/// The words of `line`, with `name` isolated where the message puts it.
+#[component]
+pub fn LineView(line: Line, name: UserText) -> Element {
+    let words = texts();
+    match line {
+        Line::Plain(key) => rsx! { "{words.plain(key)}" },
+        Line::Named(key) => rsx! {
+            Sentence { parts: words.sentence(key, &Named, &[name]) }
+        },
+    }
+}
+
+/// A notice with `name` in its title or its sentence: the markup of
+/// [`Note`], with the name isolated.
+#[component]
+pub fn PersonNote(notice: PersonNotice, name: UserText) -> Element {
+    let kind = NoteKind::of(notice.tone);
+    rsx! {
+        div { class: kind.class(), role: "note",
+            Icon { name: kind.icon(), size: IconSize::Px17 }
+            div { class: "note-words",
+                p { class: "note-title",
+                    LineView { line: notice.title, name: name.clone() }
+                }
+                p { class: "note-text",
+                    LineView { line: notice.text, name }
+                }
+            }
         }
     }
 }

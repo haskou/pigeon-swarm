@@ -36,12 +36,12 @@ fn the_defaults_are_the_values_of_the_design_and_pass_the_checks() {
 }
 
 #[test]
-fn the_list_hold_is_at_least_1_minute() {
-    let shortest = Duration::from_mins(1);
+fn the_list_hold_is_at_least_2_minutes() {
+    let shortest = Duration::from_mins(2);
     let taken = settings(|v| v.list_hold = shortest).unwrap();
     assert_eq!(taken.list_hold(), shortest);
     assert_eq!(
-        settings(|v| v.list_hold = Duration::from_millis(59_999)),
+        settings(|v| v.list_hold = Duration::from_millis(119_999)),
         out_of_range(OutboxValue::ListHold)
     );
 }

@@ -177,11 +177,17 @@ impl Profile {
         Ok(stored)
     }
 
-    /// Marks the one fetch of the own list that a refused sibling message may
-    /// trigger in this open and says whether this is the first time (spec
-    /// section 3.10.4 point 4). Call it before the request.
-    pub(crate) fn try_first_own_list_fetch(&self) -> bool {
-        self.lists_fetched.try_first_own_fetch()
+    /// Whether the one fetch of the own list that a refused sibling message may
+    /// trigger in this open is still to be made or to end (spec section 3.10.4
+    /// point 4).
+    pub(crate) fn own_list_fetch_is_left(&self) -> bool {
+        self.lists_fetched.own_fetch_is_left()
+    }
+
+    /// The one fetch of the own list ended: with an answer, or with none in its
+    /// time. One that its caller only stopped waiting for did not end.
+    pub(crate) fn own_list_fetch_ended(&self) {
+        self.lists_fetched.own_fetch_ended();
     }
 
     /// Records, for a test that has no node to serve a list, that a verified list

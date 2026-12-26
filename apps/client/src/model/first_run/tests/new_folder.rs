@@ -10,8 +10,8 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::{account_number, node_address, reached_node};
 use crate::port::first_run::{
-    CreateFault, FindFault, GiveUpCause, LeftBehind, NodeEntry, ProfileStart, RestoreEnd,
-    RestoreFailure, RestoreFault, Tier,
+    CreateFault, FindFault, GiveUpCause, NodeEntry, ProfileStart, RestoreEnd, RestoreFailure,
+    RestoreFault, RestoreLeft, Tier,
 };
 
 const RESTORE: Event = Event::Existing(ExistingEvent::RestorePressed);
@@ -138,7 +138,7 @@ fn restores_from_the_welcome(flow: &mut FirstRun, start: ProfileStart) {
 
 #[test]
 fn a_restore_that_finds_a_leftover_can_be_started_again_in_the_folder() {
-    for left in [LeftBehind::Nothing, LeftBehind::Kept] {
+    for left in [RestoreLeft::Nothing, RestoreLeft::Kept] {
         let mut flow = flow_with(Stage::Restore(Restore::Restoring), with_node());
         let fault = RestoreFault::NoProfile;
         let _ = moved(&mut flow, ended(Err(RestoreFailure { fault, left })));
@@ -225,7 +225,7 @@ fn only_a_restore_that_may_never_end_leads_to_a_new_folder() {
         RestoreFault::DeviceRemoved,
         RestoreFault::RemovalNotShown,
     ] {
-        let mut flow = at(&fault, LeftBehind::Kept);
+        let mut flow = at(&fault, RestoreLeft::Kept);
         let before = flow.stage().clone();
         assert_eq!(moved(&mut flow, press.clone()), Effect::None);
         let from = CameFrom::Endless(fault.clone());
@@ -235,7 +235,7 @@ fn only_a_restore_that_may_never_end_leads_to_a_new_folder() {
         assert_eq!(flow.stage(), &before);
         assert_eq!(flow.session(), &session);
         // With nothing left the seed is typed again here.
-        let mut flow = at(&fault, LeftBehind::Nothing);
+        let mut flow = at(&fault, RestoreLeft::Nothing);
         assert_eq!(refused(&mut flow, press.clone()), Refusal::Unexpected);
     }
     for fault in [
@@ -247,7 +247,7 @@ fn only_a_restore_that_may_never_end_leads_to_a_new_folder() {
         RestoreFault::Node(FindFault::Unreachable),
         RestoreFault::Unclassified,
     ] {
-        let mut flow = at(&fault, LeftBehind::Kept);
+        let mut flow = at(&fault, RestoreLeft::Kept);
         assert_eq!(refused(&mut flow, press.clone()), Refusal::Unexpected);
     }
 }

@@ -2,18 +2,12 @@
 //! The names that are compared, for the marks and warnings of names that look
 //! equal (ADR 0028 section 2.9).
 //!
-//! - The account library makes the texts of a name ([`NameKey`]), and this is
-//!   the one place that asks for them. The model compares them.
-//! - The names of all contacts are read once, after the signal of their changes
-//!   was taken, so no change falls between the two. After that one contact is
-//!   read for one change, and all of them seldom ([`all_are_due`]).
-//! - The numbers handed to the library are those of the contacts and the own
-//!   one, never of a message request or of an account a search found: a
-//!   stranger changes no text of a contact. When they change, every text is
-//!   made again.
-//! - A read that fails takes no name away: those of the read before stay, and
-//!   the names are not whole. When it was the read of all contacts, it is tried
-//!   again with no change needed ([`Names::next_try`]).
+//! - The account library makes the texts of a name ([`NameKey`]), and the model
+//!   compares them.
+//! - The names of all contacts are read once ([`known_names`]), and then one
+//!   contact for one change ([`follow`]).
+//! - A stranger changes no text of a contact ([`Names::numbers`]), and a read
+//!   that fails takes no name away ([`Names::not_read`]).
 //! - Every name is kept as its row shows it, by the same functions. The texts
 //!   stay in memory and end with the session.
 
@@ -139,7 +133,9 @@ impl Names {
         self.numbers_changed();
     }
 
-    /// The numbers that every text is made with.
+    /// The numbers that every text is made with: those of the contacts and the
+    /// own one, never of a message request or of an account a search found. So a
+    /// stranger changes no text of a contact.
     fn numbers(&self) -> Vec<CheckCode> {
         let contacts = self.contacts.values().map(|entry| entry.number.clone());
         contacts.chain(self.own_number.clone()).collect()
@@ -170,7 +166,7 @@ impl Names {
     }
 
     /// The contacts, or one of them, could not be read. The names of the read
-    /// before are still compared.
+    /// before are still compared, and they are not whole.
     fn not_read(&mut self) {
         self.whole = false;
     }
@@ -325,7 +321,8 @@ pub(super) async fn known_names(shared: &SharedState) -> Arc<KnownNames> {
 }
 
 /// The changes of the names from now on, for the first caller of a session. The
-/// first answer, which asks for every name, is taken: the caller reads them.
+/// first answer, which asks for every name, is taken: the caller reads them after
+/// it, so no change falls between the two.
 async fn take_changes(shared: &SharedState, handle: &Handle) -> Option<ContactNameChanges> {
     {
         let mut state = shared.borrow_mut();
@@ -384,7 +381,7 @@ fn next_try(shared: &SharedState) -> Option<Instant> {
 }
 
 /// Reads again what each of `changes` names, and all contacts when a read of
-/// them failed, until the account is closed.
+/// them failed or they are due ([`all_are_due`]), until the account is closed.
 async fn follow(shared: SharedState, handle: Handle, mut changes: ContactNameChanges) {
     let Some(reserved) = reserved(&shared) else {
         return;

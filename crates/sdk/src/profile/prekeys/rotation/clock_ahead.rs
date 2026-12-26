@@ -12,7 +12,8 @@
 
 use pigeon_core::{
     registration::{
-        clock_ahead::{AheadMark, AheadStep, ahead_step},
+        clock_ahead::{AheadStep, ahead_step},
+        noted_time::NotedTime,
         resign::FIRST_SIGNED,
     },
     time::seconds_of,
@@ -44,7 +45,7 @@ impl Profile {
             AheadStep::Forget => self.forget_ahead_mark()?,
             AheadStep::Mark => self
                 .database
-                .put(MARK_RECORD_NAME, &AheadMark::record_at(now))?,
+                .put(MARK_RECORD_NAME, &NotedTime::record_at(now))?,
             AheadStep::Act => self.bring_back_both_stamps(now),
         }
         Ok(())
@@ -62,9 +63,9 @@ impl Profile {
         Ok(self.database.delete(MARK_RECORD_NAME)?)
     }
 
-    fn ahead_mark(&self) -> Result<AheadMark, ProfileError> {
+    fn ahead_mark(&self) -> Result<NotedTime, ProfileError> {
         let stored = self.database.get(MARK_RECORD_NAME)?;
-        Ok(AheadMark::read(stored.as_deref().map(Vec::as_slice)))
+        Ok(NotedTime::read(stored.as_deref().map(Vec::as_slice)))
     }
 
     fn a_time_is_ahead(&self, now: u64) -> bool {

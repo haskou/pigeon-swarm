@@ -173,7 +173,7 @@ fn remembers(owner: &Party, peer: &Party) -> (bool, bool) {
 
 #[tokio::test]
 async fn a_deleted_request_is_forgotten_by_the_fetched_lists_and_the_answers_of_this_open() {
-    let (alice, bob, carol, dave) = bob_holding_two_requests_and_a_contact().await;
+    let (alice, bob, carol, dave) = Box::pin(bob_holding_two_requests_and_a_contact()).await;
 
     bob.profile
         .delete_message_request(&alice.account_id())
@@ -194,7 +194,7 @@ async fn a_deleted_request_is_forgotten_by_the_fetched_lists_and_the_answers_of_
 
 #[tokio::test]
 async fn a_delete_of_many_forgets_every_deleted_request_and_no_contact() {
-    let (alice, bob, carol, dave) = bob_holding_two_requests_and_a_contact().await;
+    let (alice, bob, carol, dave) = Box::pin(bob_holding_two_requests_and_a_contact()).await;
 
     let deleted = bob
         .profile
@@ -216,7 +216,7 @@ async fn a_delete_of_many_forgets_every_deleted_request_and_no_contact() {
 
 #[tokio::test]
 async fn a_delete_of_many_forgets_no_request_that_was_not_named() {
-    let (alice, bob, carol, _dave) = bob_holding_two_requests_and_a_contact().await;
+    let (alice, bob, carol, _dave) = Box::pin(bob_holding_two_requests_and_a_contact()).await;
     let named = bob.profile.listed_request_names_for_a_test();
     bob.profile
         .delete_message_request(&carol.account_id())
@@ -242,7 +242,7 @@ async fn a_delete_of_many_forgets_no_request_that_was_not_named() {
 
 #[tokio::test]
 async fn a_request_delete_that_rolls_back_forgets_nothing() {
-    let (alice, bob, carol, _dave) = bob_holding_two_requests_and_a_contact().await;
+    let (alice, bob, carol, _dave) = Box::pin(bob_holding_two_requests_and_a_contact()).await;
     let named = bob.profile.listed_request_names_for_a_test();
     let fault = fault_hook::set(|| Err(pigeon_store::error::StoreError::BackendFault(None)));
 
@@ -259,7 +259,7 @@ async fn a_request_delete_that_rolls_back_forgets_nothing() {
 
 #[tokio::test]
 async fn a_delete_of_many_that_the_close_stops_deletes_and_forgets_nothing() {
-    let (alice, bob, carol, dave) = bob_holding_two_requests_and_a_contact().await;
+    let (alice, bob, carol, dave) = Box::pin(bob_holding_two_requests_and_a_contact()).await;
     let before = every_row_of(&bob);
     let named = bob.profile.listed_request_names_for_a_test();
     let close = watch::Sender::new(true);
@@ -279,7 +279,7 @@ async fn a_delete_of_many_that_the_close_stops_deletes_and_forgets_nothing() {
 
 #[tokio::test]
 async fn a_close_after_the_last_request_was_removed_does_not_take_the_delete_of_many_back() {
-    let (alice, bob, carol, _dave) = bob_holding_two_requests_and_a_contact().await;
+    let (alice, bob, carol, _dave) = Box::pin(bob_holding_two_requests_and_a_contact()).await;
     let named = bob.profile.listed_request_names_for_a_test();
     let close = watch::Sender::new(false);
     let closing = Closing::of(close.subscribe());

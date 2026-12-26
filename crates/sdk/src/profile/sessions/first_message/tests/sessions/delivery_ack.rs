@@ -119,9 +119,11 @@ pub(super) async fn queue_ack(
     due: AckDue,
 ) -> Option<SessionRecordAddress> {
     let handle = party.profile.device_account().unwrap();
+    // As the receiver does before its first wait.
+    party.profile.keep_ack_owed(&due);
     party
         .profile
-        .queue_ack(directory, &handle, &clock(), due, &public())
+        .queue_ack(directory, &handle, &clock(), &due, &public())
         .await
 }
 

@@ -144,12 +144,22 @@ struct NodeState {
     confirms: Vec<Confirm>,
     /// The answers of the next confirms, one each; `Ok` once they are used up.
     answers: VecDeque<Result<(), TransportError>>,
-    /// A confirm of the own mailbox waits for ever (a node that does not answer).
-    holds_confirms: bool,
     /// The sources whose reads fail (a node that does not answer on that connection).
     unreadable: Vec<BlobSource>,
     /// The sources whose reads wait for ever (a node that holds its answers back).
     silent: Vec<BlobSource>,
+    /// The reads that were asked for and that no call took to their end.
+    out: Vec<BlobSource>,
+    /// The page that a silent node gave to the read of a source that is out, until a call takes it.
+    given: Vec<(BlobSource, Vec<Vec<u8>>)>,
+    /// Woken when a read that is out may have its answer.
+    answered: Arc<Notify>,
+    /// The sources whose confirms wait. Each goes on when it is asked for again with the same names.
+    silent_confirms: Vec<BlobSource>,
+    /// The confirm of each source that was asked for and that no call took to its end, by its names.
+    confirms_out: Vec<(BlobSource, Vec<Digest>)>,
+    /// The confirms that were asked for; one that goes on is not a new one.
+    confirms_asked: Vec<BlobSource>,
     /// Runs once, when the next read of the intro queue arrives.
     before_intro_read: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -208,11 +218,6 @@ impl Node {
         self.state().answers.push_back(answer);
     }
 
-    /// The confirms of the own mailbox wait for ever while `held` is set: nothing is applied.
-    pub(super) fn hold_confirms(&self, held: bool) {
-        self.state().holds_confirms = held;
-    }
-
     /// The reads of `source` fail while `failing` is set.
     pub(super) fn fail_reads(&self, source: BlobSource, failing: bool) {
         let mut state = self.state();
@@ -236,6 +241,72 @@ impl Node {
         if silent {
             state.silent.push(source);
         }
+        state.answered.notify_waiters();
+    }
+
+    /// The silent node answers the read of `source` that is out, with the page it has now. The
+    /// answer waits for the call that goes on with this read, and a read asked anew does not get
+    /// it.
+    pub(super) fn answer_the_read_that_is_out(&self, source: BlobSource) {
+        let page = self.read(source);
+        let mut state = self.state();
+        assert!(state.out.contains(&source), "no read of {source:?} is out");
+        state.given.push((source, page));
+        state.answered.notify_waiters();
+    }
+
+    /// Whether a read of `source` was asked for and no call has its answer.
+    pub(super) fn is_out(&self, source: BlobSource) -> bool {
+        self.state().out.contains(&source)
+    }
+
+    /// The confirms of `source` wait while `held` is set, and nothing is applied. One that a call
+    /// left out is applied when a later call names the same blobs.
+    pub(super) fn hold_confirms(&self, source: BlobSource, held: bool) {
+        let mut state = self.state();
+        state.silent_confirms.retain(|silent| *silent != source);
+        if held {
+            state.silent_confirms.push(source);
+        }
+        state.answered.notify_waiters();
+    }
+
+    /// How many confirms of `source` were asked for; one that goes on is not a new one.
+    pub(super) fn confirms_asked(&self, source: BlobSource) -> usize {
+        let state = self.state();
+        let asked = state.confirms_asked.iter();
+        asked.filter(|asked| **asked == source).count()
+    }
+
+    /// The confirm of `source`, whose request is new unless one with the same names is out.
+    async fn confirmed(&self, source: BlobSource, confirm: Confirm) -> Result<(), TransportError> {
+        {
+            let mut state = self.state();
+            let named = (source, confirm.digests.clone());
+            if !state.confirms_out.contains(&named) {
+                state.confirms_asked.push(source);
+                state.confirms_out.retain(|(of, _)| *of != source);
+                state.confirms_out.push(named);
+            }
+        }
+        self.wait_while(|state| state.silent_confirms.contains(&source))
+            .await;
+        self.state().confirms_out.retain(|(of, _)| *of != source);
+        self.apply(source, &confirm)
+    }
+
+    /// Returns when `waits` no longer holds.
+    async fn wait_while(&self, waits: impl Fn(&NodeState) -> bool) {
+        let answered = Arc::clone(&self.state().answered);
+        loop {
+            let woken = answered.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            if !waits(&self.state()) {
+                return;
+            }
+            woken.await;
+        }
     }
 
     /// `hook` runs when the next read of the intro queue arrives, before its answer.
@@ -243,8 +314,38 @@ impl Node {
         self.state().before_intro_read = Some(Box::new(hook));
     }
 
-    /// The answer of the node to a read of `source`.
-    async fn answered_read(&self, source: BlobSource) -> Result<Vec<Vec<u8>>, TransportError> {
+    /// The answer of the node to a read of `source`, which is a new request unless `goes_on` finds
+    /// one that an earlier call left out.
+    async fn answered_read(
+        &self,
+        source: BlobSource,
+        goes_on: bool,
+    ) -> Result<Vec<Vec<u8>>, TransportError> {
+        if !(goes_on && self.is_out(source)) {
+            self.ask_anew(source);
+        }
+        self.wait_while(|state| {
+            state.silent.contains(&source) && !state.given.iter().any(|(of, _)| *of == source)
+        })
+        .await;
+        let given = {
+            let mut state = self.state();
+            state.out.retain(|out| *out != source);
+            let at = state.given.iter().position(|(of, _)| *of == source);
+            at.map(|at| state.given.remove(at).1)
+        };
+        if let Some(page) = given {
+            return Ok(page);
+        }
+        if self.state().unreadable.contains(&source) {
+            Err(TransportError::TimedOut)
+        } else {
+            Ok(self.read(source))
+        }
+    }
+
+    /// A new read of `source`: the one that was out is dropped with its answer.
+    fn ask_anew(&self, source: BlobSource) {
         if source == BlobSource::IntroQueue {
             let hook = self.state().before_intro_read.take();
             if let Some(hook) = hook {
@@ -252,21 +353,10 @@ impl Node {
             }
         }
         self.stamp_read(source);
-        let (held, unreadable) = {
-            let state = self.state();
-            (
-                state.silent.contains(&source),
-                state.unreadable.contains(&source),
-            )
-        };
-        if held {
-            std::future::pending::<()>().await;
-        }
-        if unreadable {
-            Err(TransportError::TimedOut)
-        } else {
-            Ok(self.read(source))
-        }
+        let mut state = self.state();
+        state.given.retain(|(of, _)| *of != source);
+        state.out.retain(|out| *out != source);
+        state.out.push(source);
     }
 
     /// The node serves the whole queue, not the first 64 blobs.
@@ -446,7 +536,15 @@ impl OwnMailboxNode for OwnConnection {
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         let node = self.0.clone();
-        async move { node.answered_read(BlobSource::Mailbox).await }
+        async move { node.answered_read(BlobSource::Mailbox, false).await }
+    }
+
+    fn fetch_on(
+        &mut self,
+        _mailbox_key: &MailboxKey,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        let node = self.0.clone();
+        async move { node.answered_read(BlobSource::Mailbox, true).await }
     }
 
     fn subscribe_mailbox(
@@ -478,13 +576,7 @@ impl OwnMailboxNode for OwnConnection {
                 .collect(),
         };
         let node = self.0.clone();
-        async move {
-            let held = node.state().holds_confirms;
-            if held {
-                std::future::pending::<()>().await;
-            }
-            node.apply(BlobSource::Mailbox, &confirm)
-        }
+        async move { node.confirmed(BlobSource::Mailbox, confirm).await }
     }
 }
 
@@ -507,7 +599,16 @@ impl IntroNode for NamedConnection {
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         let node = self.0.clone();
-        async move { node.answered_read(BlobSource::IntroQueue).await }
+        async move { node.answered_read(BlobSource::IntroQueue, false).await }
+    }
+
+    fn read_own_intro_on(
+        &mut self,
+        _own: &OwnIntroQueue,
+        _signer: IntroSigner<'_>,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        let node = self.0.clone();
+        async move { node.answered_read(BlobSource::IntroQueue, true).await }
     }
 
     fn confirm_own_intro(
@@ -525,7 +626,8 @@ impl IntroNode for NamedConnection {
                 .map(|name| *name.as_bytes())
                 .collect(),
         };
-        ready(self.0.apply(BlobSource::IntroQueue, &confirm))
+        let node = self.0.clone();
+        async move { node.confirmed(BlobSource::IntroQueue, confirm).await }
     }
 
     fn subscribe_intro(
@@ -715,9 +817,4 @@ impl Fixture {
             self.scene.profile.linking().clone(),
         )
     }
-}
-
-/// The refill of a double that sends nothing: no node was reached.
-pub(super) fn no_refill() -> crate::profile::pending_publication::Attempt {
-    crate::profile::pending_publication::Attempt::nothing_sent()
 }

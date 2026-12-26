@@ -21,7 +21,7 @@ use crate::components::untrusted::Sentence;
 use crate::model::first_run::restore::attempt::{WayOn, may_never_end, offers_to_give_up};
 use crate::model::first_run::strings::restore as notices;
 use crate::model::first_run::{Restore, Setup};
-use crate::port::first_run::{LeftBehind, NodeAddress, RestoreFault, SessionFault};
+use crate::port::first_run::{NodeAddress, RestoreFault, RestoreLeft, SessionFault};
 use crate::text::arguments::{Counted, Named};
 use crate::text::common::words as common;
 use crate::text::first_run::{
@@ -36,8 +36,8 @@ pub(super) const fn title(state: &Restore) -> Key<NoArgs> {
         Restore::Stopped { .. } => key::STOPPED_TITLE,
         Restore::Restoring | Restore::OpeningSession => key::BUSY_TITLE,
         Restore::Failed { left, .. } => match left {
-            LeftBehind::Nothing => key::FAILED_TITLE,
-            LeftBehind::Kept => key::KEPT_TITLE,
+            RestoreLeft::Nothing => key::FAILED_TITLE,
+            RestoreLeft::Kept => key::KEPT_TITLE,
         },
         Restore::SessionFailed(_) => key::DONE_TITLE,
         Restore::Form(_)
@@ -158,7 +158,7 @@ fn OtherNode(node: NodeAddress, hours: Counted) -> Element {
 /// The restore did not end: why, what is left, and the ways on. `setup` says
 /// whether the person was about to give it up.
 #[component]
-pub(super) fn Failed(fault: RestoreFault, left: LeftBehind, setup: Setup) -> Element {
+pub(super) fn Failed(fault: RestoreFault, left: RestoreLeft, setup: Setup) -> Element {
     let words = texts();
     let offered = offers_to_give_up(&fault, left, setup).is_some();
     let endless = may_never_end(&fault) || offered;

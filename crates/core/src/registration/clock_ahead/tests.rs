@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rows A0 to A4, with the times as literals, and the strict record of the mark.
+//! The rows A0 to A4, with the times as literals.
 
-use super::{AheadMark, AheadStep, ahead_step};
+use super::{AheadStep, NotedTime, ahead_step};
 
 const DAY: u64 = 86_400_000;
 /// A time in Unix milliseconds with a fraction of a second.
@@ -9,8 +9,8 @@ const NOW: u64 = 1_800_000_000_123;
 
 #[test]
 fn every_row_of_the_table() {
-    use AheadMark::{Absent, At, Unreadable};
     use AheadStep::{Act, Forget, Leave, Mark};
+    use NotedTime::{Absent, At, Unreadable};
 
     let time = Some(NOW);
     let old = At(NOW - 30 * DAY);
@@ -34,30 +34,5 @@ fn every_row_of_the_table() {
         ("A4, longer", true, At(0), time, Act),
     ] {
         assert_eq!(ahead_step(is_ahead, mark, now), step, "{row}");
-    }
-}
-
-#[test]
-fn the_record_is_a_format_byte_and_the_big_endian_milliseconds() {
-    let record = [1, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
-    let time = 0x0102_0304_0506_0708;
-
-    assert_eq!(AheadMark::record_at(time), record);
-    assert_eq!(AheadMark::read(Some(&record)), AheadMark::At(time));
-    assert_eq!(AheadMark::read(None), AheadMark::Absent);
-}
-
-#[test]
-fn a_record_of_any_other_length_or_format_is_unreadable() {
-    let record = AheadMark::record_at(NOW);
-    let mut long = record.clone();
-    long.push(0);
-    for bytes in [&[][..], &record[..1], &record[..8], &long] {
-        assert_eq!(AheadMark::read(Some(bytes)), AheadMark::Unreadable);
-    }
-    for format in [0, 2, 255] {
-        let mut other = record.clone();
-        other[0] = format;
-        assert_eq!(AheadMark::read(Some(&other)), AheadMark::Unreadable);
     }
 }

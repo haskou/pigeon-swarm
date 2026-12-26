@@ -28,7 +28,7 @@ use pigeon_sdk::{
     ContactRow, Handle, HandleError, lowercase_hex,
 };
 
-use super::calls::{names_of, reserved, stored};
+use super::calls::{names_of, of_the_open_account, reserved};
 use super::mapping::{list_fault, listed_trust, trust};
 use super::reserved::Reserved;
 use super::session::{SharedState, key_of, number_of};
@@ -38,9 +38,8 @@ use crate::port::chat::{
 };
 
 /// The most times a read starts again from the first page when the list changes
-/// under it. After that a first read of the rows reports the list as
-/// unreadable, and the retries read their list at the next tick.
-pub(super) const RESTARTS: usize = 3;
+/// under it: four reads in all.
+const RESTARTS: usize = 3;
 
 /// Rows read, the counts of the entries with no row, and where the next page
 /// starts, as the cursor `C` of the page source says.
@@ -62,8 +61,10 @@ pub(super) async fn contacts(
     after: Option<ContactsCursor>,
     at_least: usize,
 ) -> Result<ContactPage, ListFault> {
-    let handle = stored(shared).ok_or(ListFault::Unclassified)?;
-    read_contacts(shared, &handle, after, at_least).await
+    of_the_open_account(shared, ListFault::Closed, async |handle| {
+        read_contacts(shared, &handle, after, at_least).await
+    })
+    .await
 }
 
 /// The page after `after`, or the list from its first page up to at least
@@ -117,18 +118,34 @@ pub(super) async fn walk<C: Copy, R>(
     }
 }
 
-/// [`walk`] from the first page, started again when the list changes under it.
+/// What `read` of a list came to, started again from the first page while the
+/// list `changed` under it. After [`RESTARTS`] new starts the last answer stands.
+pub(super) async fn from_the_first_page<T, E>(
+    mut read: impl AsyncFnMut() -> Result<T, E>,
+    changed: impl Fn(&E) -> bool,
+) -> Result<T, E> {
+    let mut restarts = 0;
+    loop {
+        match read().await {
+            Err(error) if restarts < RESTARTS && changed(&error) => restarts += 1,
+            answer => return answer,
+        }
+    }
+}
+
+/// [`walk`] from the first page, started again when the list changes under it. A
+/// list that never stands still is one that cannot be read.
 pub(super) async fn walk_from_start<C: Copy, R>(
     at_least: usize,
     mut fetch: impl AsyncFnMut(Option<C>) -> Result<Pages<C, R>, ListFault>,
 ) -> Result<Pages<C, R>, ListFault> {
-    for _ in 0..RESTARTS {
-        match walk(None, at_least, &mut fetch).await {
-            Err(ListFault::Changed) => {}
-            answer => return answer,
-        }
-    }
-    Err(ListFault::Unclassified)
+    let changed = |fault: &ListFault| *fault == ListFault::Changed;
+    from_the_first_page(async || walk(None, at_least, &mut fetch).await, changed)
+        .await
+        .map_err(|fault| match fault {
+            ListFault::Changed => ListFault::Unclassified,
+            other => other,
+        })
 }
 
 /// The page of the library at `cursor`, as lines.
@@ -376,11 +393,11 @@ async fn line_of(
         Some(trust) => trust,
         None => read_trust(handle, &account).await?,
     };
-    let reserved = reserved(shared).ok_or(ListFault::Unclassified)?;
+    let reserved = reserved(shared).ok_or(ListFault::Closed)?;
     let username = username_of(row, &reserved);
     {
         let mut state = shared.borrow_mut();
-        let session = state.session.as_mut().ok_or(ListFault::Unclassified)?;
+        let session = state.session.as_mut().ok_or(ListFault::Closed)?;
         session.accounts.hold(key, account);
         session.usernames.insert(key, username);
         session.trusts.insert(key, shown);

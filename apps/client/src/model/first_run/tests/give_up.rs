@@ -13,8 +13,8 @@ use crate::model::removed::{DeletionEvent, Question};
 use crate::port::deletion::{DeletionEnd, DeletionRefusal, LeftBehind as Rest};
 use crate::port::doubles::{account_number, node_address};
 use crate::port::first_run::{
-    FindFault, GiveUp, GiveUpCause, GiveUpFault, LeftBehind, LowerTierChoice, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, Tier, UnlockFault,
+    FindFault, GiveUp, GiveUpCause, GiveUpFault, LowerTierChoice, RemovedBecause, RestoreEnd,
+    RestoreFailure, RestoreFault, RestoreLeft, Tier, UnlockFault,
 };
 
 /// The question about a device that was removed.
@@ -86,7 +86,7 @@ fn at(restore: Restore, setup: Setup) -> FirstRun {
 const fn kept(fault: RestoreFault) -> Restore {
     Restore::Failed {
         fault,
-        left: LeftBehind::Kept,
+        left: RestoreLeft::Kept,
     }
 }
 
@@ -365,7 +365,7 @@ fn a_restore_that_was_not_given_up_keeps_the_offer_where_nothing_speaks_against_
     let fault = RestoreFault::Node(FindFault::Unreachable);
     let failure = RestoreFailure {
         fault: fault.clone(),
-        left: LeftBehind::Kept,
+        left: RestoreLeft::Kept,
     };
     moved(&mut flow, gave_up(Err(GiveUpFault::Failed(failure))));
     assert_eq!(flow.stage(), &Stage::Restore(kept(fault)));
@@ -387,8 +387,8 @@ fn only_a_proof_offers_the_deletion() {
             (fault == RestoreFault::DeviceRemoved).then_some(GiveUpCause::DeviceRemoved)
         };
         let offered = |left| offers_to_give_up(&fault, left, Setup::StoppedRestore);
-        assert_eq!(offered(LeftBehind::Kept), expected);
-        assert_eq!(offered(LeftBehind::Nothing), None);
+        assert_eq!(offered(RestoreLeft::Kept), expected);
+        assert_eq!(offered(RestoreLeft::Nothing), None);
         let mut flow = at(kept(fault.clone()), Setup::StoppedRestore);
         if expected.is_none() {
             assert_eq!(refused(&mut flow, press.clone()), Refusal::Unexpected);
@@ -411,7 +411,7 @@ fn only_a_proof_offers_the_deletion() {
 #[test]
 fn a_removal_the_node_does_not_show_leads_to_another_node() {
     let fault = RestoreFault::RemovalNotShown;
-    assert_eq!(WayOn::after(&fault, LeftBehind::Kept), WayOn::AnotherNode);
+    assert_eq!(WayOn::after(&fault, RestoreLeft::Kept), WayOn::AnotherNode);
     let mut flow = at(kept(fault), Setup::StoppedRestore);
     let finish = event(RestoreEvent::FinishPressed);
     assert_eq!(refused(&mut flow, finish), Refusal::Unexpected);
@@ -482,7 +482,7 @@ fn a_node_that_does_not_show_the_removal_sends_the_next_one_through_the_restore_
     let mut flow = at(Restore::GiveUp(GivingUp::Checking), gives_up);
     let hidden = RestoreFailure {
         fault: RestoreFault::RemovalNotShown,
-        left: LeftBehind::Kept,
+        left: RestoreLeft::Kept,
     };
     moved(&mut flow, event(RestoreEvent::Ended(Err(hidden))));
     assert_eq!(

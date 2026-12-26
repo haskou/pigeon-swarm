@@ -5,21 +5,11 @@
 //! The retention is a count of messages, never a time: the account library
 //! keeps the newest `N` messages of each chat, `N` from 100 to 100,000, or
 //! deletes nothing on its own (the default). Turning it on or lowering the
-//! count deletes older messages at once, so those two ask first; raising it or
-//! turning it off deletes nothing and does not. The confirmation names the
-//! number the person typed and never a count of messages that will go: the
-//! library gives the size of the history in bytes only.
+//! count deletes older messages at once, so those two ask first
+//! ([`deletes_now`]).
 //!
-//! The page reads the space once when it first opens, again after a save, and
-//! when it is opened again after a read that failed.
-//!
-//! A save goes on when the settings close ([`Retention`]). Its answer is taken
-//! without the page, and the page that opens again shows the save while it runs
-//! and the failure that nobody saw.
-//!
-//! The choice and the number are read from the form when Save is pressed; a
-//! number that is no whole number in the range is refused on the page and
-//! nothing is asked of the port.
+//! A save goes on when the settings close ([`Retention`]), and its answer is
+//! taken without the page.
 
 use super::{KeepPage, Op, Page, Refusal, Shell, ShellEffect, Step};
 use crate::port::space::{KeepFault, KeepNewest, Space, SpaceFault};
@@ -27,7 +17,9 @@ use crate::port::space::{KeepFault, KeepNewest, Space, SpaceFault};
 /// The number the field starts with when the retention is off.
 pub const SUGGESTED_KEEP: u32 = 1_000;
 
-/// The space and the retention, as the library gave them.
+/// The space and the retention, as the library gave them. The page reads them once
+/// when it first opens, again after a save, and when it is opened again after a
+/// read that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read {
     /// The privacy page was not opened yet, so nothing was asked.
@@ -66,7 +58,9 @@ pub struct Form {
 pub enum Save {
     /// Nothing is being saved.
     Idle,
-    /// The person is asked to confirm the retention `keep`, which deletes.
+    /// The person is asked to confirm the retention `keep`, which deletes. The
+    /// question names this number and never a count of messages that will go: the
+    /// library gives the size of the history in bytes only.
     Confirming(KeepNewest),
     /// The setting `keep` is being saved, for the operation `op`.
     Saving {
@@ -92,7 +86,8 @@ pub struct Retention {
     left: Option<LeftSave>,
 }
 
-/// A save without its page.
+/// A save without its page. The page that opens again shows it while it runs, and
+/// the failure that nobody saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LeftSave {
     /// Where it is.
@@ -155,8 +150,8 @@ impl KeepPage {
 }
 
 /// Whether setting the retention to `new` deletes messages now: only when it
-/// was off, or when `new` is lower than what it was. The one rule of the
-/// confirmation.
+/// was off, or when `new` is lower than what it was. Raising it or turning it off
+/// deletes nothing. The one rule of the confirmation.
 #[must_use]
 pub fn deletes_now(current: Option<KeepNewest>, new: KeepNewest) -> bool {
     current.is_none_or(|current| new.rows() < current.rows())
@@ -228,9 +223,10 @@ pub(super) fn space_loaded(shell: &Shell, op: Op, answer: Result<Space, SpaceFau
     ))
 }
 
-/// Save: the choice and the number as typed. A number that is no whole number
-/// from 100 to 100,000 stays on the page with its error. A retention that
-/// deletes asks first; any other is saved.
+/// Save: the choice and the number as typed, read from the form at the press. A
+/// number that is no whole number from 100 to 100,000 stays on the page with its
+/// error, and nothing is asked of the port. A retention that deletes asks first;
+/// any other is saved.
 pub(super) fn submit(shell: &Shell, choice: Choice, typed: &str) -> Step {
     let settings = shell.settings.as_ref().ok_or(Refusal::Unexpected)?;
     let Read::Loaded(space) = settings.read else {

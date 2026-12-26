@@ -18,8 +18,8 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::{Call, Script, account_number, saved_node};
 use crate::port::first_run::{
-    FindFault, GroupPlaces, LeftBehind, Lookup, LowerTierChoice, OpenAppFault, RemovedBecause,
-    RestoreEnd, RestoreFailure, RestoreFault, SeedProblem, SessionFault, Tier, UnlockAnswer,
+    FindFault, GroupPlaces, Lookup, LowerTierChoice, OpenAppFault, RemovedBecause, RestoreEnd,
+    RestoreFailure, RestoreFault, RestoreLeft, SeedProblem, SessionFault, Tier, UnlockAnswer,
     UnlockPolicy,
 };
 use crate::port::pasted_seed::PastedCopy;
@@ -700,10 +700,10 @@ fn a_new_step_of_the_restore_has_a_new_title_and_show_of_the_seed_has_none() {
 // ---- the restore itself ------------------------------------------------------------
 
 /// The restore that failed with `fault` and left `left`, as the page draws it.
-fn failed(fault: RestoreFault, left: LeftBehind) -> Run {
+fn failed(fault: RestoreFault, left: RestoreLeft) -> Run {
     let session = match left {
-        LeftBehind::Nothing => restoring(),
-        LeftBehind::Kept => finishing_a_restore(),
+        RestoreLeft::Nothing => restoring(),
+        RestoreLeft::Kept => finishing_a_restore(),
     };
     Run::at(at(Restore::Failed { fault, left }), session)
 }
@@ -729,7 +729,7 @@ fn a_failure_with_nothing_left_says_so_and_asks_for_the_seed_again() {
         if fault == RestoreFault::ProfileExists {
             continue;
         }
-        let run = failed(fault, LeftBehind::Nothing);
+        let run = failed(fault, RestoreLeft::Nothing);
         let html = run.html();
         for text in [key::FAILED_TITLE, key::NOTHING_LEFT, key::TYPE_AGAIN] {
             assert_says(&html, &say(text));
@@ -758,7 +758,7 @@ fn a_failure_that_kept_something_says_what_to_keep_and_offers_to_finish_it() {
                 fault,
                 RestoreFault::LastStepRefused | RestoreFault::DeviceNotListed
             );
-        let run = failed(fault, LeftBehind::Kept);
+        let run = failed(fault, RestoreLeft::Kept);
         let html = run.html();
         for text in [key::KEPT_TITLE, key::FINISH] {
             assert_says(&html, &say(text));
@@ -799,7 +799,7 @@ fn no_account_was_left_is_said_only_when_none_is() {
             let empty = matches!(
                 &stage,
                 Stage::Restore(Restore::Failed {
-                    left: LeftBehind::Nothing,
+                    left: RestoreLeft::Nothing,
                     fault,
                 }) if *fault != RestoreFault::ProfileExists
             ) || stage == at(removed_form(RemovedBecause::GivenUp));
@@ -870,7 +870,7 @@ fn each_cause_shows_its_words() {
         (RestoreFault::NoProfile, "Something went wrong"),
         (RestoreFault::Unclassified, "Something went wrong"),
     ] {
-        let html = failed(fault, LeftBehind::Kept).html();
+        let html = failed(fault, RestoreLeft::Kept).html();
         assert!(
             html.contains(&format!("<p class=\"note-title\">{}</p>", escaped(title))),
             "{title} not in {html}"
@@ -898,7 +898,7 @@ fn a_device_the_node_does_not_show_names_both_causes_and_the_way_out() {
     for ((language, words), kept) in LANGUAGES.into_iter().zip(words).zip(kept) {
         let stage = at(Restore::Failed {
             fault: RestoreFault::DeviceNotListed,
-            left: LeftBehind::Kept,
+            left: RestoreLeft::Kept,
         });
         let html = draw_with(stage, PastedCopy::Tried, language);
         for said in words {
@@ -933,7 +933,7 @@ fn the_other_node_is_named_as_text_with_the_hours_that_are_left() {
         (5, "You can use a different node in about 5 hours."),
     ] {
         let node = crate::port::doubles::node_address("<b>/dns4/x</b>");
-        let html = failed(RestoreFault::OtherNode { node, hours }, LeftBehind::Kept).html();
+        let html = failed(RestoreFault::OtherNode { node, hours }, RestoreLeft::Kept).html();
         assert_says(&html, "This restore started with another node");
         assert_says(&html, wait);
         assert!(!html.contains("<b>"), "{html}");
@@ -943,7 +943,7 @@ fn the_other_node_is_named_as_text_with_the_hours_that_are_left() {
 
 #[test]
 fn a_folder_that_got_an_account_offers_the_start_and_no_seed() {
-    let mut run = failed(RestoreFault::ProfileExists, LeftBehind::Nothing);
+    let mut run = failed(RestoreFault::ProfileExists, RestoreLeft::Nothing);
     assert_says(&run.html(), &say(key::FOLDER_TAKEN_TEXT));
     assert_eq!(run.shown(), [Control::RestoreToStart]);
     assert!(run.press(Control::RestoreToStart));
@@ -1167,7 +1167,7 @@ fn finish_and_type_again_each_do_one_thing() {
     assert!(run.press(Control::RestoreFinish));
     assert!(matches!(run.stage(), Stage::Node(_)), "{:?}", run.stage());
     assert_eq!(run.backend.calls(), [Call::Restore]);
-    let mut run = failed(RestoreFault::Memory, LeftBehind::Nothing);
+    let mut run = failed(RestoreFault::Memory, RestoreLeft::Nothing);
     assert!(run.press(Control::RestoreTypeAgain));
     assert_eq!(run.stage(), form());
     assert_eq!(run.backend.calls(), []);

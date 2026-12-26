@@ -7,12 +7,11 @@
 use dioxus::prelude::*;
 
 use super::handlers::{ShellControl, more_form};
-use super::parts::PersonNote;
 use super::{Desk, Fixed};
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
 use crate::components::dialog::inert;
-use crate::components::note::NoticeBox;
+use crate::components::note::{NoticeBox, PersonNote};
 use crate::components::texts::texts;
 use crate::components::untrusted::MessageBody;
 use crate::model::account_at::MISSING;

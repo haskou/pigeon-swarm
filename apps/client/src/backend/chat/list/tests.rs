@@ -8,9 +8,7 @@ use std::cell::RefCell;
 
 use pigeon_sdk::{ContactAddedBy, ContactHasWritten};
 
-use super::{
-    Listed, Pages, RESTARTS, facts_of, one_row, page_size, row_of_held, walk, walk_from_start,
-};
+use super::{Listed, Pages, facts_of, one_row, page_size, row_of_held, walk, walk_from_start};
 use crate::port::chat::{AddedBy, HasWritten, ListFault};
 use crate::port::doubles::block_on;
 use crate::port::doubles::chat::contact;
@@ -200,11 +198,12 @@ fn a_list_that_changed_under_the_read_is_read_again_from_the_first_page() {
 }
 
 #[test]
-fn a_list_that_keeps_changing_is_given_up_after_a_few_reads() {
-    let script = (0..RESTARTS + 2).map(|_| Err(ListFault::Changed)).collect();
+fn a_list_that_changes_on_every_read_is_read_four_times_and_given_up() {
+    let script = (0..9).map(|_| Err(ListFault::Changed)).collect();
     let (answer, calls) = started(script);
     assert_eq!(answer.err(), Some(ListFault::Unclassified));
-    assert_eq!(calls, RESTARTS);
+    // The first read, and three new starts.
+    assert_eq!(calls, 4);
 }
 
 #[test]

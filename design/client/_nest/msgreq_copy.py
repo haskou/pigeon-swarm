@@ -1140,8 +1140,8 @@ REMOVAL_WAITS = {
         "Todavía no se ha terminado de quitar un dispositivo. Este dispositivo aún no ha podido cambiar la clave de tu buzón en tu nodo. Hasta entonces, el dispositivo quitado puede seguir dejando mensajes en este buzón. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto."),
     "shell-devices-removal-refused": ("Removing a device is not finished. Your node did not accept the new key of your inbox. Until it does, the removed device can still leave messages in this inbox. Pigeon Swarm tries again by itself while it is open.",
         "Todavía no se ha terminado de quitar un dispositivo. Tu nodo no ha aceptado la clave nueva de tu buzón. Hasta entonces, el dispositivo quitado puede seguir dejando mensajes en este buzón. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto."),
-    "shell-devices-removal-messages": ("After a device was removed, your node took a new key for the inbox of this device. Some contacts have not been sent the new key yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open.",
-        "Después de quitar un dispositivo, tu nodo ha aceptado una clave nueva para el buzón de este dispositivo. Algunos contactos aún no han recibido la clave nueva, así que sus mensajes pueden tardar más en llegar. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto."),
+    "shell-devices-removal-messages": ("The inbox of this device is new or has changed. Some contacts have not been told yet, so their messages can take longer to arrive. Pigeon Swarm tries again by itself while it is open.",
+        "El buzón de este dispositivo es nuevo o ha cambiado. Algunos contactos aún no lo saben, así que sus mensajes pueden tardar más en llegar. Pigeon Swarm lo vuelve a intentar solo mientras esté abierto."),
     "shell-devices-removal-local": ("Removing a device is not finished. Pigeon Swarm could not read or save data on this device. Check that this device has free space. It tries again by itself while it is open.",
         "Todavía no se ha terminado de quitar un dispositivo. Pigeon Swarm no ha podido leer o guardar datos en este dispositivo. Comprueba que tiene espacio libre. Lo vuelve a intentar solo mientras esté abierto."),
 }
@@ -1182,7 +1182,7 @@ NODE_ACCOUNT = {
     "node-account-closed-title": ("Your node takes no new accounts",
         "Tu nodo no acepta cuentas nuevas"),
     "node-account-closed-text": ("It did not open an inbox for you, so you cannot send or receive messages. Ask its owner, or choose the node that has your account in Settings, Nodes.",
-        "No abrió una bandeja de entrada para ti, así que no puedes enviar ni recibir mensajes. Pregunta a su propietario, o elige en Ajustes, Nodos el nodo que tiene tu cuenta."),
+        "No abrió un buzón para ti, así que no puedes enviar ni recibir mensajes. Pregunta a su propietario, o elige en Ajustes, Nodos el nodo que tiene tu cuenta."),
 }
 
 # Texts that the frames of a node without the account share with the rest of the app.

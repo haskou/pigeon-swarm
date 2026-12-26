@@ -53,8 +53,8 @@ fn checking(double: Recording) -> Rig {
     spawn_renewals(
         &rig.shared,
         &rig.double,
-        &rig.network,
-        &rig.roles,
+        &rig.place.network,
+        &rig.place.roles,
         RENEWAL_CHECK,
     );
     rig
@@ -200,7 +200,13 @@ fn a_renewal_waits_for_a_change_that_runs() {
             .map(|session| std::rc::Rc::clone(&session.username_turns))
             .expect("the rig holds a session");
         let change = turns.lock().await;
-        spawn_renewals(&rig.shared, &rig.double, &rig.network, &rig.roles, DAY);
+        spawn_renewals(
+            &rig.shared,
+            &rig.double,
+            &rig.place.network,
+            &rig.place.roles,
+            DAY,
+        );
         tokio::time::sleep(HOUR).await;
         assert_eq!(rig.count(&Call::RenewUsername), 0);
         drop(change);
@@ -215,7 +221,14 @@ async fn changed(write: &UsernameWrite, error: Option<HandleError>, leaves: Leav
     let double = Recording::default();
     double.change_goes(sam(Findable::ByName, None), error, leaves);
     let rig = Rig::new(double);
-    write_on(&rig.shared, &rig.double, &rig.network, &rig.roles, write).await
+    write_on(
+        &rig.shared,
+        &rig.double,
+        &rig.place.network,
+        &rig.place.roles,
+        write,
+    )
+    .await
 }
 
 #[test]
@@ -290,7 +303,13 @@ fn the_renewals_stop_when_the_account_is_gone_and_at_the_quit() {
         let rig = Rig::new(Recording::answering(vec![removed]));
         assert!(rig.spawn(NO_TICK));
         until("the end of the reads", || rig.shared.borrow().ticks_over()).await;
-        spawn_renewals(&rig.shared, &rig.double, &rig.network, &rig.roles, DAY);
+        spawn_renewals(
+            &rig.shared,
+            &rig.double,
+            &rig.place.network,
+            &rig.place.roles,
+            DAY,
+        );
         tokio::time::sleep(DAY * 2).await;
         assert_eq!(rig.count(&Call::RenewUsername), 0);
 

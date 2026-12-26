@@ -10,7 +10,7 @@ use pigeon_core::{
     time::seconds_of,
 };
 
-use super::{Read, Receiver, open::Answer};
+use super::{Receiver, open::Answer, reads::Reading};
 use crate::{
     error::SdkError,
     port::{IntroNode, OwnMailboxNode},
@@ -19,19 +19,21 @@ use crate::{
 impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// Fetches the own mailbox once and says what is known of every own mailbox now. It opens,
     /// hands out and confirms nothing, so every blob stays for the next poll. A node that does not
-    /// answer is no error: it proves nothing, and the failure is kept in
-    /// [`Receiver::last_mailbox_error`].
+    /// answer is no error: it proves nothing, and [`Receiver::inbox_reads`] says how the read ended.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the networks of the own mailboxes cannot be read.
     pub(in crate::messenger) async fn look_at_own_mailboxes(
         &mut self,
     ) -> Result<OwnMailboxes, SdkError> {
-        let (looked, read) = match self.read(BlobSource::Mailbox).await {
-            Ok(answer) => (Some(self.record_own_read(&answer)), Ok(Read::Nothing(None))),
-            Err(error) => (None, Err(error)),
+        // Asked anew: an answer from before this look is no proof that no acknowledgement waits.
+        let looked = match self.read_mailbox(Reading::Anew).await {
+            Ok(answer) => Some(self.record_own_read(&answer)),
+            Err(error) => {
+                Self::settle(BlobSource::Mailbox, error)?;
+                None
+            }
         };
-        Self::settle(BlobSource::Mailbox, read)?;
         Ok(OwnMailboxes {
             looked,
             others: self

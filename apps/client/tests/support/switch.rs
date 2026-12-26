@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A relay in front of a node that a test cuts, silences and restores: while
-//! it does not carry, the node does not answer at this address, and everything
-//! stays real.
+//! A relay in front of a node that a test cuts, silences, slows down and
+//! restores: while it does not carry, the node does not answer at this address,
+//! and everything stays real.
 
 use std::net::{SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
-use super::relay::{address_at, carry, close, free_port, parts};
+use super::relay::{address_at, carry_late, close, free_port, parts};
 
 /// What a [`Switch`] does with a connection.
 #[derive(Default)]
@@ -22,6 +23,8 @@ struct Line {
     carries: Option<usize>,
     /// The connections it said nothing on because of that limit.
     held: Vec<TcpStream>,
+    /// How many connections it closed at once.
+    refused: usize,
     /// The switch is dropped: its thread ends.
     over: bool,
 }
@@ -32,6 +35,8 @@ pub struct Switch {
     address: String,
     port: SocketAddr,
     line: Arc<Mutex<Line>>,
+    /// How much later the bytes that the node sends arrive.
+    delay: Arc<Mutex<Duration>>,
     accepting: Option<JoinHandle<()>>,
 }
 
@@ -45,9 +50,11 @@ impl Switch {
             silent: None,
             carries: None,
             held: Vec::new(),
+            refused: 0,
             over: false,
         }));
-        let held = Arc::clone(&line);
+        let delay = Arc::<Mutex<Duration>>::default();
+        let (held, late) = (Arc::clone(&line), Arc::clone(&delay));
         let accepting = std::thread::spawn(move || {
             for connection in listener.incoming().flatten() {
                 let mut line = held.lock().unwrap_or_else(PoisonError::into_inner);
@@ -63,7 +70,7 @@ impl Switch {
                     None => {}
                 }
                 let carried = line.carried.as_mut().is_some_and(|carried| {
-                    carry(&connection, target).is_ok_and(|onward| {
+                    carry_late(&connection, target, &late).is_ok_and(|onward| {
                         carried.push(onward);
                         true
                     })
@@ -71,9 +78,11 @@ impl Switch {
                 if carried {
                     continue;
                 }
-                match line.silent.as_mut() {
-                    Some(silent) => silent.push(connection),
-                    None => close(&connection),
+                if let Some(silent) = line.silent.as_mut() {
+                    silent.push(connection);
+                } else {
+                    line.refused += 1;
+                    close(&connection);
                 }
             }
         });
@@ -81,6 +90,7 @@ impl Switch {
             address: address_at(port, peer_id),
             port,
             line,
+            delay,
             accepting: Some(accepting),
         }
     }
@@ -128,6 +138,18 @@ impl Switch {
     /// [`Switch::silence_after`].
     pub fn held(&self) -> usize {
         self.line().held.len()
+    }
+
+    /// Each byte that the node sends from now on arrives `delay` later. The node
+    /// ends a handshake that takes over 5 seconds, so a longer delay than about
+    /// 1.5 seconds lets no connection through.
+    pub fn slow_down(&self, delay: Duration) {
+        *self.delay.lock().unwrap_or_else(PoisonError::into_inner) = delay;
+    }
+
+    /// How many connections it closed at once so far, while it was cut.
+    pub fn refused(&self) -> usize {
+        self.line().refused
     }
 
     /// The node answers here again.

@@ -4,18 +4,21 @@
 //! The words are the messages of `messages/en/shell.ftl`; a key names one
 //! ([`crate::text::shell`]). A text is picked by the variant of a typed state; no text is built
 //! from a value in code. The values that reach a message are counts, places of a group and amounts
-//! of memory: numbers, never a name. A username of the user or the address of a node has a place in a message
-//! of its own ([`Line::Named`]) and the screen puts it there; the name of another person has none.
+//! of memory: numbers, never a name. A username of the user or the address of a node has a place in
+//! a message of its own ([`Line`](crate::text::look::Line)) and the screen puts it there; the name
+//! of another person has none.
 
 use crate::model::account_at;
-use crate::model::first_run::strings::{NotBuilt, Notice, Tone};
+use crate::model::first_run::strings::{NotBuilt, Notice};
+use crate::model::username_words::DEVICE_REMOVED;
 use crate::port::chat::{LinkState, StartFault};
 use crate::text::arguments::Counted;
 use crate::text::profile::not_built as profile_not_built;
 use crate::text::shell::{add as add_text, home, link, name, not_built, notice};
-use crate::text::{Key, Named, NoArgs};
+use crate::text::{Key, NoArgs};
 
 use super::{Link, NoteSays};
+pub use crate::model::username_words::{CLOSED, TRANSPORT};
 
 pub mod account;
 pub mod add;
@@ -31,48 +34,6 @@ pub mod requests;
 pub mod security;
 pub mod trust;
 pub mod username;
-
-/// One line of a notice: a message with no name, or one with the place of a
-/// text the client did not write, which the screen puts there. That text is the
-/// username of the user or the address of a node, never the name of another
-/// person: a name can read as a sentence of the app.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Line {
-    /// A message with no name in it.
-    Plain(Key<NoArgs>),
-    /// A message with the place of a username of the user or of an address.
-    Named(Key<Named>),
-}
-
-/// A notice that may hold a username of the user, or the address of a node, in
-/// its title or its sentence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PersonNotice {
-    /// How loud it is.
-    pub tone: Tone,
-    /// Its title.
-    pub title: Line,
-    /// Its sentence.
-    pub text: Line,
-}
-
-impl PersonNotice {
-    /// A notice with the title `title` and the sentence `text`.
-    #[must_use]
-    pub const fn new(tone: Tone, title: Line, text: Line) -> Self {
-        Self { tone, title, text }
-    }
-
-    /// A notice with neither.
-    #[must_use]
-    pub const fn plain(notice: Notice) -> Self {
-        Self::new(
-            notice.tone,
-            Line::Plain(notice.title),
-            Line::Plain(notice.text),
-        )
-    }
-}
 
 /// The note under the box that says who a dialog is about: a name proves
 /// nothing, and how to ask for the account number.
@@ -96,13 +57,6 @@ pub const NOT_PUBLISHED: Notice = Notice::warn(home::NOT_PUBLISHED_TITLE, home::
 /// in the design. It points at the card, the way to add a person that is
 /// built.
 pub const UNNAMED: Notice = Notice::info(notice::UNNAMED_TITLE, notice::UNNAMED_TEXT);
-
-/// The account is closed, as the notices of the shell say it with a full stop.
-/// Not in the design.
-pub const CLOSED: Notice = Notice::danger(notice::CLOSED_DOT_TITLE, notice::START_AGAIN_TEXT);
-
-/// The node did not answer (find sheet, Transport).
-pub const TRANSPORT: Notice = Notice::warn(notice::TRANSPORT_TITLE, notice::TRANSPORT_TEXT);
 
 /// The status line of the user bar for the link `link`. Not in the design,
 /// but `Connected`.
@@ -156,10 +110,7 @@ pub const fn start_fault(fault: StartFault) -> Notice {
             Notice::danger(notice::OPEN_REFUSED_TITLE, notice::TRY_AGAIN_TEXT)
         }
         StartFault::RegistrationClosed => account_at::CLOSED,
-        StartFault::DeviceRemoved => Notice::danger(
-            notice::OPEN_DEVICE_REMOVED_TITLE,
-            notice::OPEN_DEVICE_REMOVED_TEXT,
-        ),
+        StartFault::DeviceRemoved => DEVICE_REMOVED,
         StartFault::Closed => Notice::danger(notice::CLOSED_TITLE, notice::START_AGAIN_TEXT),
     }
 }

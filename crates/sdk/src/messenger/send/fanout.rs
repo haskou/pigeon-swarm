@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one grant-only message that tells an account of the grant of the own mailbox (ADR 0021
 //! sections 2.5.3 and 2.15), for each account with a fan-out record: the carried correspondents of
-//! a linked device, and the correspondents and the other devices of the account that a change of
-//! the grant wrote down. It is the only way anybody is told, whatever changed the grant.
+//! a linked device, the correspondents and the other devices of the account that a change of the
+//! grant wrote down, and a device of a contact that did not get the answer to its message. It is
+//! the only way anybody is told, whatever changed the grant.
 //!
 //! A run is for one network, on class N connections only, and records each device it served, so a
-//! restart repeats nothing. Who is told was decided with the change and is not asked again. Each
-//! active device, by the list a node served in this run, gets one message in its intro queue, and
-//! never a `Put` (section 2.16.1).
+//! restart repeats nothing. Who is told was decided when the record was written and is not asked
+//! again. Each active device, by the list a node served in this run, gets one message in its intro
+//! queue, and never a `Put` (section 2.16.1).
 //!
 //! A run ends at the first node that does not answer, because the open of the inbox waits for it;
 //! the next tick goes on from there. What is left at the end is tried again after a wait

@@ -84,6 +84,18 @@ async fn request<T>(
         .unwrap_or_else(|| Err(TransportError::request(AccountCloses)))
 }
 
+/// The end of a delivery into an intro queue, as [`request`].
+async fn delivery(
+    closing: &Closing,
+    sent: impl Future<Output = Result<(), IntroSendError>>,
+) -> Result<(), IntroSendError> {
+    answer_of(closing, sent).await.unwrap_or_else(|| {
+        Err(IntroSendError::Transport(TransportError::request(
+            AccountCloses,
+        )))
+    })
+}
+
 /// The answer of a subscription, as [`request`].
 async fn subscribe(
     closing: &Closing,
@@ -125,6 +137,15 @@ impl<N: OwnMailboxNode> OwnMailboxNode for EndingNode<N> {
         mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend {
         request(&self.closing, async { self.node.fetch(mailbox_key).await })
+    }
+
+    fn fetch_on(
+        &mut self,
+        mailbox_key: &MailboxKey,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend {
+        request(&self.closing, async {
+            self.node.fetch_on(mailbox_key).await
+        })
     }
 
     fn confirm(
@@ -179,11 +200,17 @@ impl<N: IntroNode> IntroNode for EndingNode<N> {
         permit: SendPermit<'_>,
     ) -> Result<(), IntroSendError> {
         let sent = async { self.node.send_intro(device, blob, permit).await };
-        answer_of(&self.closing, sent).await.unwrap_or_else(|| {
-            Err(IntroSendError::Transport(TransportError::request(
-                AccountCloses,
-            )))
-        })
+        delivery(&self.closing, sent).await
+    }
+
+    async fn send_intro_on(
+        &mut self,
+        device: &RemoteDevice,
+        blob: Vec<u8>,
+        permit: SendPermit<'_>,
+    ) -> Result<(), IntroSendError> {
+        let sent = async { self.node.send_intro_on(device, blob, permit).await };
+        delivery(&self.closing, sent).await
     }
 
     fn read_own_intro(
@@ -193,6 +220,16 @@ impl<N: IntroNode> IntroNode for EndingNode<N> {
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend {
         request(&self.closing, async {
             self.node.read_own_intro(own, signer).await
+        })
+    }
+
+    fn read_own_intro_on(
+        &mut self,
+        own: &OwnIntroQueue,
+        signer: IntroSigner<'_>,
+    ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + MaybeSend {
+        request(&self.closing, async {
+            self.node.read_own_intro_on(own, signer).await
         })
     }
 
@@ -234,6 +271,20 @@ impl<N: DirectoryNode> DirectoryNode for EndingNode<N> {
         via: &ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + MaybeSend {
         request(&self.closing, async { self.node.request(asked, via).await })
+    }
+
+    fn request_on(
+        &mut self,
+        asked: DirectoryRequest,
+        via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + MaybeSend {
+        request(&self.closing, async {
+            self.node.request_on(asked, via).await
+        })
+    }
+
+    fn forget_request(&mut self) {
+        self.node.forget_request();
     }
 }
 

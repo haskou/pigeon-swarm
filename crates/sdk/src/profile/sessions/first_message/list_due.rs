@@ -60,26 +60,69 @@ impl Profile {
         self.lists_fetched.start_receive_round();
     }
 
-    /// Marks that the fetch of the list of `account` that a message of it waits for starts now. The
-    /// next one is due after the first wait of the outbox settings, jittered. Call it before the
-    /// request, so a fetch that is cut counts as failed.
+    /// The fetch of the list of `account` that a message of it waits for, which starts now and is
+    /// out for as long as the value lives. Make it before the request.
     ///
     /// # Errors
-    /// [`CoreError`] for a clock before 1970: nothing is marked, so ask nothing.
-    pub(crate) fn contact_list_fetch_starts(
+    /// [`CoreError`] for a clock before 1970: nothing is out, so ask nothing.
+    pub(crate) fn contact_list_fetch(
         &self,
-        account: &AccountId,
-        clock: &dyn Clock,
-    ) -> Result<(), CoreError> {
-        let now_ms = self.clock_millis()?;
-        let wait_ms = self.outbox_wait_ms(0, clock);
+        account: AccountId,
+    ) -> Result<ContactListFetch<'_>, CoreError> {
         self.lists_fetched
-            .receive_fetch_starts(account, now_ms, wait_ms);
-        Ok(())
+            .receive_fetch_starts(&account, self.clock_millis()?);
+        Ok(ContactListFetch {
+            profile: self,
+            account,
+        })
+    }
+}
+
+/// The fetch of the list of a contact that a message waits for. While it lives no message of any
+/// account is opened and no other list is fetched for one. A value that is dropped before its end
+/// leaves the fetch as one that nobody made, never as one that failed.
+pub(crate) struct ContactListFetch<'profile> {
+    profile: &'profile Profile,
+    account: AccountId,
+}
+
+impl ContactListFetch<'_> {
+    pub(crate) const fn account(&self) -> &AccountId {
+        &self.account
     }
 
-    /// Marks that a node answered the fetch of the list of `account`, whatever it said.
-    pub(crate) fn contact_list_answered(&self, account: &AccountId) {
-        self.lists_fetched.receive_fetch_answered(account);
+    /// Whether an answer may still be used: not once the contact was deleted, or its list came
+    /// another way.
+    pub(crate) fn is_out(&self) -> bool {
+        self.profile
+            .lists_fetched
+            .receive_fetch_is_out(&self.account)
+    }
+
+    /// A node answered, whatever it said.
+    pub(crate) fn answered(self) {
+        self.profile
+            .lists_fetched
+            .receive_fetch_answered(&self.account);
+    }
+
+    /// No node answered. The next fetch is due after the first wait of the outbox settings,
+    /// jittered, which counts from now. A clock that gives no time makes it a fetch that nobody
+    /// made.
+    pub(crate) fn failed(self, clock: &dyn Clock) {
+        if let Ok(now_ms) = self.profile.clock_millis() {
+            let wait_ms = self.profile.outbox_wait_ms(0, clock);
+            self.profile
+                .lists_fetched
+                .receive_fetch_failed(&self.account, now_ms, wait_ms);
+        }
+    }
+}
+
+impl Drop for ContactListFetch<'_> {
+    fn drop(&mut self) {
+        self.profile
+            .lists_fetched
+            .receive_fetch_dropped(&self.account);
     }
 }

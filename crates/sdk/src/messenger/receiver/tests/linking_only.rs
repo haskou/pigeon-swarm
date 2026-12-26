@@ -9,6 +9,8 @@
 use std::time::Duration;
 
 use pigeon_core::payload::BlobSource;
+use pigeon_crypto::clock::timeout;
+use pigeon_platform::timer::TokioTimer;
 use pigeon_proto::mailbox_v1::limits::{
     MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES,
 };
@@ -111,6 +113,26 @@ async fn a_full_page_of_blobs_the_linking_state_leaves_alone_is_refused_and_noth
     let first = receiver.poll().await.unwrap();
 
     assert_eq!(text_of(first), page[0], "a normal poll reads the page");
+}
+
+/// A cut in the confirm that is due does not turn the refusal into a page with nothing in it.
+#[tokio::test(start_paused = true)]
+async fn a_full_page_is_refused_by_the_next_call_when_the_confirm_before_the_refusal_was_cut() {
+    let fixture = Fixture::new();
+    let node = Node::default();
+    for blob in blobs(MAX_GET_BLOBS + 1, 40) {
+        node.put(BlobSource::Mailbox, blob);
+    }
+    let mut receiver = fixture.receiver_opening(&node, Box::new(ScriptedOpens::default()));
+    assert!(receiver.poll().await.unwrap().is_some(), "one is due");
+    node.hold_confirms(BlobSource::Mailbox, true);
+    let cut = timeout(&TokioTimer, SECOND, receiver.poll_linking()).await;
+    assert!(cut.is_err(), "the confirm waits");
+    node.hold_confirms(BlobSource::Mailbox, false);
+
+    let refused = receiver.poll_linking().await;
+
+    assert_eq!(refused, Err(SdkError::OwnMailboxPageFull));
 }
 
 #[tokio::test]

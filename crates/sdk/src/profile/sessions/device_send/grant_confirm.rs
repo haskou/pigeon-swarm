@@ -8,7 +8,9 @@
 //! so it runs through the seam [`GrantKeeper`]. In this order, the first
 //! failure drops the grant, stores nothing and logs nothing: the device address
 //! was not tried in this open (`ListsFetched`, marked before the request, so
-//! one request at most per address per open); the stored record is still
+//! one request at most per address per open; the turn that took the try goes on
+//! with its request when its call was dropped, and starts again from the first
+//! check); the stored record is still
 //! `0x01`; the sender's `DeviceList` is fetched once on the class N connection
 //! (ADR 0021 section 2.13); `Profile::confirm_bound_session` confirms by that
 //! token (the one reviewed promotion site: the served list must be the
@@ -27,12 +29,13 @@ use crate::{
     directory::{DirectoryClient, OwnAccount},
     port::DirectoryNode,
     profile::{
-        AckQueuer, ContactListLearner, Profile, ReceiverDirectory,
+        AckQueuer, ContactListLearner, PrekeyStep, Profile, ReceiverDirectory,
         devices::grants::{
-            gate::{AnswerNode, HeldGrant, IntroAnswer},
-            receive::{GrantKeeper, IntroAnswerer, PrekeyUpkeep},
+            gate::AnswerNode,
+            receive::{
+                AnswerEnd, GrantKeeper, GrantTurn, IntroAnswerer, PendingAnswer, PrekeyUpkeep,
+            },
         },
-        pending_publication::Attempt,
     },
 };
 
@@ -56,6 +59,10 @@ impl<N: DirectoryNode> ReceiverDirectory for DirectoryClient<N> {
     fn contacts(&mut self) -> Option<&mut dyn ContactListLearner> {
         Some(self)
     }
+
+    fn forget_request(&mut self) {
+        self.forget_left_out();
+    }
 }
 
 impl<N: DirectoryNode> GrantKeeper for DirectoryClient<N> {
@@ -64,9 +71,12 @@ impl<N: DirectoryNode> GrantKeeper for DirectoryClient<N> {
         profile: &'call Profile,
         account: &'call Account,
         clock: &'call Arc<dyn Clock>,
-        held: HeldGrant,
+        turn: &'call mut GrantTurn,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
-        Box::pin(profile.confirm_held_grant(self, account, clock, held))
+        Box::pin(async move {
+            profile.confirm_held_grant(self, account, clock, turn).await;
+            turn.held = None;
+        })
     }
 }
 
@@ -76,10 +86,10 @@ impl<N: DirectoryNode> IntroAnswerer for DirectoryClient<N> {
         profile: &'call Profile,
         account: &'call DeviceAccount,
         clock: &'call Arc<dyn Clock>,
-        answer: IntroAnswer,
+        answer: &'call mut PendingAnswer,
         network: &'call NetworkId,
-        node: &'call mut dyn AnswerNode,
-    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
+        node: Option<&'call mut dyn AnswerNode>,
+    ) -> Pin<Box<dyn Future<Output = AnswerEnd> + 'call>> {
         Box::pin(profile.answer_intro(self, account, clock, answer, network, node))
     }
 }
@@ -89,26 +99,31 @@ impl<N: DirectoryNode> PrekeyUpkeep for DirectoryClient<N> {
         &'call mut self,
         profile: &'call Profile,
         network: &'call NetworkId,
-    ) -> Pin<Box<dyn Future<Output = Attempt> + 'call>> {
-        Box::pin(profile.keep_prekeys(self, network))
+        step: &'call mut PrekeyStep,
+    ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
+        Box::pin(profile.keep_prekeys(self, network, step))
     }
 }
 
 impl Profile {
-    /// Keeps `held` after one fetch of the sender's `DeviceList` from
-    /// `directory`, or drops it (module documentation).
+    /// Keeps the grant of `turn` after one fetch of the sender's `DeviceList` from
+    /// `directory` (module documentation). One that is still in `turn` when this
+    /// returns is not kept.
     async fn confirm_held_grant<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
         account: &Account,
         clock: &Arc<dyn Clock>,
-        held: HeldGrant,
+        turn: &mut GrantTurn,
     ) {
-        let sender = *held.sender();
+        let Some(sender) = turn.held.as_ref().map(|held| *held.sender()) else {
+            return;
+        };
         let Ok(address) = SessionRecordAddress::of(&sender) else {
             return;
         };
-        if !self.lists_fetched.try_first_grant_fetch(address) {
+        turn.took_the_try |= self.lists_fetched.try_first_grant_fetch(address);
+        if !turn.took_the_try {
             return;
         }
         let Ok(Some(read)) = self.read_contact(sender.account_id()) else {
@@ -131,6 +146,8 @@ impl Profile {
             return;
         }
         // Refused or not written: dropped, as at the receive gate.
-        self.keep_grant(held);
+        if let Some(held) = turn.held.take() {
+            self.keep_grant(held);
+        }
     }
 }

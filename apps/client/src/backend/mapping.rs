@@ -608,10 +608,12 @@ pub(super) const fn after_removal(
 ) -> Result<(), Leftover> {
     match stored {
         Ok(StoredProfile::Nothing) => match removed {
-            Some(Ok(ProfileRemoved::T1ItemKept) | Err(_)) => Err(Leftover::KeyStoreEntry),
-            Some(Ok(ProfileRemoved::LocatorKept)) => Err(Leftover::KeyStoreNote),
-            Some(Ok(ProfileRemoved::UnusableT1LocatorKept)) => Err(Leftover::DamagedKeyStoreNote),
-            Some(Ok(ProfileRemoved::Complete)) | None => Ok(()),
+            None => Ok(()),
+            Some(Err(_)) => Err(Leftover::KeyStore(LeftBehind::KeyStoreEntry)),
+            Some(Ok(removed)) => match left_of(*removed) {
+                None => Ok(()),
+                Some(left) => Err(Leftover::KeyStore(left)),
+            },
         },
         Ok(StoredProfile::Profile) => Err(Leftover::Account),
         Ok(StoredProfile::KeyFileWithoutDatabase) => Err(Leftover::KeyFile),

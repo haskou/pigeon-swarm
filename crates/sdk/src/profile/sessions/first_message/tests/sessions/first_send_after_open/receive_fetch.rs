@@ -771,7 +771,11 @@ async fn a_first_message_deferred_for_a_list_stores_nothing_and_asks_once() {
         before,
         "no session, no seen base key, no history row, no spent prekey was stored"
     );
-    alice.profile.contact_list_answered(&bob.account_id());
+    alice
+        .profile
+        .contact_list_fetch(bob.account_id())
+        .unwrap()
+        .answered();
     let opened = asking.read(&alice.account, &first).unwrap();
     assert!(
         is_unconfirmed_with(&opened, b"first"),

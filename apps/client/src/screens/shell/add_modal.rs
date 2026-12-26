@@ -131,7 +131,7 @@ pub fn AddModal(
                             AddedView { added, check, own, shared }
                         },
                         phase => rsx! {
-                            Ways { way: flow.way }
+                            Ways { way: flow.way, busy: phase.is_busy() }
                             match flow.way {
                                 Way::Username => rsx! { SearchPart { phase } },
                                 Way::Card => rsx! { PastePart { phase } },
@@ -287,26 +287,36 @@ fn add_actions(phase: &AddPhase, compares: bool) -> Element {
     }
 }
 
-/// The two ways: by username and by card.
+/// The id of the element around the button whose words say which step runs.
+const STEP_ID: &str = "add-step";
+
+/// The two ways: by username and by card. While a step is `busy` they belong to
+/// no form, so a press does nothing, and they keep the focus.
 #[component]
-fn Ways(way: Way) -> Element {
+fn Ways(way: Way, busy: bool) -> Element {
     let words = texts();
+    let kind = if busy { "button" } else { "submit" };
+    let form = |control: ShellControl| control.form().filter(|_| !busy);
     let pressed = |on: bool| if on { "true" } else { "false" };
     let class = |on: bool| if on { "segment on" } else { "segment" };
     let by_name = way == Way::Username;
     rsx! {
         div { class: "segments", role: "group", "aria-label": words.plain(text::WAYS),
             button {
-                r#type: "submit",
+                r#type: kind,
                 class: class(by_name),
-                form: ShellControl::WayUsername.form(),
+                form: form(ShellControl::WayUsername),
+                "aria-disabled": busy.then_some("true"),
+                "aria-describedby": busy.then_some(STEP_ID),
                 "aria-pressed": pressed(by_name),
                 "{words.plain(text::WAY_USERNAME)}"
             }
             button {
-                r#type: "submit",
+                r#type: kind,
                 class: class(!by_name),
-                form: ShellControl::WayCard.form(),
+                form: form(ShellControl::WayCard),
+                "aria-disabled": busy.then_some("true"),
+                "aria-describedby": busy.then_some(STEP_ID),
                 "aria-pressed": pressed(!by_name),
                 "{words.plain(text::WAY_CARD)}"
             }
@@ -344,10 +354,12 @@ fn SearchPart(phase: AddPhase) -> Element {
                 help: help.map(|key| words.plain(key)),
                 state,
             }
-            Button {
-                kind: ButtonKind::Primary,
-                label: words.plain(if busy { text::SEARCHING } else { text::SEARCH }),
-                busy,
+            div { id: STEP_ID,
+                Button {
+                    kind: ButtonKind::Primary,
+                    label: words.plain(if busy { text::SEARCHING } else { text::SEARCH }),
+                    busy,
+                }
             }
         }
         if let Some(notice) = note {
@@ -428,7 +440,9 @@ fn PastePart(phase: AddPhase) -> Element {
                 help,
                 state,
             }
-            Button { kind: ButtonKind::Primary, label: words.plain(text::READ_CARD), busy }
+            div { id: STEP_ID,
+                Button { kind: ButtonKind::Primary, label: words.plain(text::READ_CARD), busy }
+            }
         }
         if refused.is_some() {
             p { class: "add-support", "{words.plain(text::PASTE_WHOLE)}" }

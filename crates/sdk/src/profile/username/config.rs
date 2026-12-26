@@ -126,17 +126,17 @@ impl UsernameConfig {
     /// the exact name, by [`ReservedNames::check`]. `false` never means that an account is
     /// official: "Pigeon Support" and "Support Team" are not found.
     ///
-    /// Two names look alike when their [`NameKey`]s share a text for a warning. All the keys here
-    /// are made with the one number, so "Support K7QW" is found when the number of the account
+    /// Two names look alike as [`NameKey::looks_alike_for_warning`] says. All the keys here are
+    /// made with the one number, so "Support K7QW" is found when the number of the account
     /// starts with K7QW. Letters that start the number of another account are part of the name.
     #[must_use]
     pub fn imitates_reserved_name(&self, shown_name: &str, account_number: &CheckCode) -> bool {
         let key_of = |name| NameKey::of(name, std::slice::from_ref(account_number));
         let shown = key_of(shown_name);
-        self.reserved.names().map(key_of).any(|reserved| {
-            let texts = reserved.for_warning();
-            shown.for_warning().iter().any(|text| texts.contains(text))
-        })
+        self.reserved
+            .names()
+            .map(key_of)
+            .any(|reserved| shown.looks_alike_for_warning(&reserved))
     }
 
     /// The skew a read tolerates, in seconds.

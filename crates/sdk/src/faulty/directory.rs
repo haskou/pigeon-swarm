@@ -63,10 +63,41 @@ impl<N: DirectoryNode> DirectoryNode for Faulty<N> {
         self.inner.node_peer_id()
     }
 
-    async fn request(
+    fn request(
         &mut self,
         request: DirectoryRequest,
         via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + MaybeSend {
+        self.judged(request, via, Asking::Anew)
+    }
+
+    fn request_on(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+    ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + MaybeSend {
+        self.judged(request, via, Asking::GoesOn)
+    }
+
+    fn forget_request(&mut self) {
+        self.inner.forget_request();
+    }
+}
+
+/// Which of the two requests of the port was called.
+#[derive(Clone, Copy)]
+enum Asking {
+    Anew,
+    GoesOn,
+}
+
+impl<N: DirectoryNode> Faulty<N> {
+    /// `request` under the plan, which judges and counts each call of either kind.
+    async fn judged(
+        &mut self,
+        request: DirectoryRequest,
+        via: &ViaClient,
+        asking: Asking,
     ) -> Result<DirectoryResponse, TransportError> {
         self.plan.note_request(&request);
         let mut call = self.call(Op::of(&request));
@@ -80,7 +111,10 @@ impl<N: DirectoryNode> DirectoryNode for Faulty<N> {
                 | Action::Before(_)
                 | Action::Hold
                 | Action::Fail(Fault::TicketRefused),
-            ) => self.inner.request(request, via).await,
+            ) => match asking {
+                Asking::Anew => self.inner.request(request, via).await,
+                Asking::GoesOn => self.inner.request_on(request, via).await,
+            },
             Some(Action::Fail(Fault::Transport(error))) => Err(error),
             Some(Action::Lose) => {
                 let _ = self.inner.request(request, via).await;

@@ -14,6 +14,7 @@ use pigeon_proto::directory::{
     RecordKind,
 };
 
+use super::net::Gate;
 use crate::{
     error::TransportError,
     linking::ListNode,
@@ -36,6 +37,8 @@ struct State {
     requests: Vec<&'static str>,
     /// How many requests are left to the one that runs the hook, and the hook.
     hook: Option<(usize, Hook)>,
+    /// A batch of prekeys waits here for its answer.
+    prekeys_gate: Option<Arc<Gate>>,
 }
 
 /// What the node of one test keeps.
@@ -45,6 +48,26 @@ pub(super) struct Names(Mutex<State>);
 impl Names {
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().expect("names node state")
+    }
+
+    /// Every batch of prekeys waits at `gate` for its answer.
+    pub(super) fn hold_prekeys(&self, gate: &Arc<Gate>) {
+        self.state().prekeys_gate = Some(Arc::clone(gate));
+    }
+
+    /// A slow answer to `request`, when the test asked for one.
+    async fn wait_for(&self, request: &DirectoryRequest) {
+        let gate = {
+            let mut state = self.state();
+            match (request, state.prekeys_gate.clone()) {
+                (DirectoryRequest::PublishPrekeys(_), Some(gate)) => {
+                    state.requests.push("held prekeys");
+                    gate
+                }
+                _ => return,
+            }
+        };
+        gate.pass().await;
     }
 
     /// The next publishes are answered with `answers`, in order.
@@ -183,6 +206,7 @@ impl DirectoryNode for Directory {
             Self::List(node) => node.request(request, via).await,
             Self::Names(names) => {
                 names.run_the_hook();
+                names.wait_for(&request).await;
                 Ok(names.answer(request))
             }
         }

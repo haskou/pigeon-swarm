@@ -10,7 +10,9 @@
 //! keeps its state (`inbox_first.rs`). [`Messenger::reseal_due`] then seals each due copy again,
 //! after the list of the contact was fetched and its dropped keys were removed: the queued room is
 //! checked, the text is read from its history row, and the copy takes the route of a fresh send of
-//! the device, which queues it, in the transaction of its session row, as the one re-seal.
+//! the device, which queues it, in the transaction of its session row, as the one re-seal. Only the
+//! copies of the drained network are sealed again; one of another network can end here, by rules
+//! that ask no node, and otherwise waits for the drain of its own.
 //!
 //! A new seal never goes on the session state of the first one: the contact may have deleted that
 //! state, and nothing says so. When it is still the current state, the seal starts a new one from
@@ -98,8 +100,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// the ones they end. Copies under any other address of the account are dropped first: a copy
     /// is never sent to a new holder of its device id. A copy that `mailboxes` does not prove
     /// unanswered stays and is counted. Reads the profile only, and each row of the conversation
-    /// once, however many devices hold a copy of its text. Returns the copies that are due for a
-    /// new seal; a close of the handle ends it before the next due copy, which stays as it is.
+    /// once, however many devices hold a copy of its text. Returns the copies of the drained
+    /// network that are due for a new seal, and passes over those of another; a close of the handle
+    /// ends it before the next due copy, which stays as it is.
     pub(super) async fn settle_awaiting(
         &self,
         peer: &AccountId,
@@ -143,7 +146,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 };
                 let id = *record.id();
                 let verdict = verdict(&settings, &facts);
-                if waits_for_inbox(&settings, verdict, record.wait(), now, mailboxes) {
+                let place = record.ack_place();
+                if verdict == ResealVerdict::Reseal && !mailboxes.drains(place.network) {
+                    continue;
+                }
+                if waits_for_inbox(&settings, verdict, place, record.wait(), now, mailboxes) {
                     report.waiting_for_inbox += 1;
                     continue;
                 }
@@ -280,7 +287,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             {
                 Ok(()) => {}
                 Err(SdkError::OutboxFull(_)) if copy.early => {
-                    self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+                    self.wait_after_failure(device, network, timestamp_ms(self.clock.as_ref())?)?;
                     return Ok(ResealEnd::Waits);
                 }
                 Err(SdkError::OutboxFull(_)) => {
@@ -311,7 +318,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             let sealed = self
                 .route_device(inbox, directory, nodes, &target, mailboxes, &mut trail)
                 .await;
-            match self.count_resealed(device, copy, &sealed, report)? {
+            match self.count_resealed(device, copy, network, &sealed, report)? {
                 Resealed::Next => {}
                 Resealed::Last => return Ok(ResealEnd::Waits),
             }
@@ -327,6 +334,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         &self,
         device: &RemoteDevice,
         copy: &DueReseal,
+        network: &NetworkId,
         sealed: &Result<Delivery, SdkError>,
         report: &mut ResendReport,
     ) -> Result<Resealed, SdkError> {
@@ -360,7 +368,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         if !address_waits {
             return Ok(Resealed::Next);
         }
-        self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+        self.wait_after_failure(device, network, timestamp_ms(self.clock.as_ref())?)?;
         Ok(Resealed::Last)
     }
 }

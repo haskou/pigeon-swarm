@@ -56,6 +56,7 @@ mod mailbox_v1_put;
 mod memory_budget;
 mod memory_rss;
 mod negotiation_before_secure;
+mod network_member_process;
 mod node_build_refusal;
 mod node_identity;
 mod node_proof;

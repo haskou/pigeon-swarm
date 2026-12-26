@@ -20,18 +20,21 @@ pub use crate::limits::{
     CHALLENGE_NONCE_BYTES, MAILBOX_PUBLIC_KEY_BYTES, MAX_NODE_PEER_ID_BYTES,
     node_peer_id_length_prefix,
 };
+use crate::signing_domain::{DeviceAuth, SigningDomain};
 
 /// **Retired** (ADR 0021 §2.10, ADR 0001 \[A21\]): the signing domain of the
 /// device-key `Get` proof of the retired `/pigeon/mailbox/0`. Nothing signs it
 /// any more, the message builder being gone; the string stays registered because
 /// old signatures exist, so no other use takes it.
-pub const GET_PROOF_DOMAIN: &[u8] = b"pigeon.mailbox-get.v1";
+pub const GET_PROOF_DOMAIN: SigningDomain<DeviceAuth> =
+    SigningDomain::new(b"pigeon.mailbox-get.v1");
 
 /// **Retired** (ADR 0021 §2.10, ADR 0001 \[A21\]): the signing domain of the
 /// device-key `Register` proof of possession of the retired
 /// `/pigeon/mailbox/0`. Never signed again; kept registered like
 /// [`GET_PROOF_DOMAIN`].
-pub const REGISTER_PROOF_DOMAIN: &[u8] = b"pigeon.mailbox-register.v1";
+pub const REGISTER_PROOF_DOMAIN: SigningDomain<DeviceAuth> =
+    SigningDomain::new(b"pigeon.mailbox-register.v1");
 
 /// A one-time nonce issued by a node for one mailbox.
 ///
@@ -80,13 +83,22 @@ mod tests {
 
     #[test]
     fn the_retired_domains_are_ascii_and_unrelated_to_each_other() {
-        assert_eq!(GET_PROOF_DOMAIN.len(), 21);
-        assert_eq!(REGISTER_PROOF_DOMAIN.len(), 26);
+        assert_eq!(GET_PROOF_DOMAIN.as_bytes().len(), 21);
+        assert_eq!(REGISTER_PROOF_DOMAIN.as_bytes().len(), 26);
         for domain in [GET_PROOF_DOMAIN, REGISTER_PROOF_DOMAIN] {
-            assert!(domain.iter().all(|byte| (0x20..0x7f).contains(byte)));
+            assert!(
+                domain
+                    .as_bytes()
+                    .iter()
+                    .all(|byte| (0x20..0x7f).contains(byte))
+            );
         }
-        assert!(!REGISTER_PROOF_DOMAIN.starts_with(GET_PROOF_DOMAIN));
-        assert!(!GET_PROOF_DOMAIN.starts_with(REGISTER_PROOF_DOMAIN));
+        let (get, register) = (
+            GET_PROOF_DOMAIN.as_bytes(),
+            REGISTER_PROOF_DOMAIN.as_bytes(),
+        );
+        assert!(!register.starts_with(get));
+        assert!(!get.starts_with(register));
     }
 
     #[test]

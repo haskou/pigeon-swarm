@@ -286,7 +286,14 @@ impl ProfileInbox<'_> {
                     Some(sender),
                     Some(RequestStanding::New | RequestStanding::Open),
                     Some(now_ms),
-                ) => keep_request_text_in(writes, sender, &outcome, &verdict, now_ms)?,
+                ) => keep_request_text_in(
+                    writes,
+                    sender,
+                    &outcome,
+                    &verdict,
+                    now_ms,
+                    self.network.as_ref(),
+                )?,
                 _ => false,
             };
             committed = Some(Committed {

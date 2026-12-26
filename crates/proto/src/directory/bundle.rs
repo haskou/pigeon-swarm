@@ -20,7 +20,7 @@ use super::limits::{
     CURVE_PUBLIC_KEY_BYTES, DEVICE_BUNDLE_CONTENT_BYTES, KYBER_PREKEY_BYTES,
     MAX_DEVICE_BUNDLE_BYTES, ML_KEM_1024_KEY_TYPE, SIGNATURE_BYTES,
 };
-use super::{DEVICE_BUNDLE_DOMAIN, decode_canonical, device_id_from_wire, exact, wire};
+use super::{decode_canonical, device_id_from_wire, exact, wire};
 use crate::identity_records::ACCOUNT_ID_BYTES;
 
 /// A signed prekey as the bundle carries it: libsignal's id, the 33-byte key
@@ -72,32 +72,32 @@ pub struct DeviceBundle {
     pub signed_prekey: SignedPrekey,
     /// The Kyber prekey.
     pub kyber_prekey: KyberPrekey,
-    /// The device key's `XEdDSA` signature over [`DeviceBundle::signed_message`].
+    /// The device key's `XEdDSA` signature over
+    /// [`DEVICE_BUNDLE_DOMAIN`](super::DEVICE_BUNDLE_DOMAIN) and
+    /// [`DeviceBundle::signed_fields`].
     pub signature: [u8; SIGNATURE_BYTES],
 }
 
 impl DeviceBundle {
-    /// `domain || layout` (module documentation): the exact bytes the device
-    /// key signs, rebuilt from the values (ADR 0011 §2.1). Every part has a
-    /// fixed length, so nothing can fail here.
+    /// The layout of the module documentation without the domain: the exact
+    /// bytes the device key signs after it, rebuilt from the values (ADR 0011
+    /// §2.1). Every part has a fixed length, so nothing can fail here.
     #[must_use]
-    pub fn signed_message(&self) -> Vec<u8> {
-        let mut message =
-            Vec::with_capacity(DEVICE_BUNDLE_DOMAIN.len() + DEVICE_BUNDLE_CONTENT_BYTES);
-        message.extend_from_slice(DEVICE_BUNDLE_DOMAIN);
-        message.extend_from_slice(&self.account_id);
-        message.push(self.device_id);
-        message.extend_from_slice(&self.version.to_be_bytes());
-        message.extend_from_slice(&self.registration_id.to_be_bytes());
-        message.extend_from_slice(&self.identity_public_key);
-        message.extend_from_slice(&self.device_auth_public_key);
-        message.extend_from_slice(&self.signed_prekey.id.to_be_bytes());
-        message.extend_from_slice(&self.signed_prekey.public_key);
-        message.extend_from_slice(&self.signed_prekey.signature);
-        message.extend_from_slice(&self.kyber_prekey.id.to_be_bytes());
-        message.extend_from_slice(self.kyber_prekey.public_key.as_slice());
-        message.extend_from_slice(&self.kyber_prekey.signature);
-        message
+    pub fn signed_fields(&self) -> Vec<u8> {
+        let mut fields = Vec::with_capacity(DEVICE_BUNDLE_CONTENT_BYTES);
+        fields.extend_from_slice(&self.account_id);
+        fields.push(self.device_id);
+        fields.extend_from_slice(&self.version.to_be_bytes());
+        fields.extend_from_slice(&self.registration_id.to_be_bytes());
+        fields.extend_from_slice(&self.identity_public_key);
+        fields.extend_from_slice(&self.device_auth_public_key);
+        fields.extend_from_slice(&self.signed_prekey.id.to_be_bytes());
+        fields.extend_from_slice(&self.signed_prekey.public_key);
+        fields.extend_from_slice(&self.signed_prekey.signature);
+        fields.extend_from_slice(&self.kyber_prekey.id.to_be_bytes());
+        fields.extend_from_slice(self.kyber_prekey.public_key.as_slice());
+        fields.extend_from_slice(&self.kyber_prekey.signature);
+        fields
     }
 
     /// Checks the rules the types do not hold: the device id range and the

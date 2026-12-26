@@ -108,7 +108,7 @@ use pigeon_crypto::mailbox_key::{
 };
 use pigeon_crypto::mailbox_proof::MailboxProofError;
 use pigeon_crypto::mailbox_registration::{
-    MailboxRegistration, REGISTRATION_CONTENT_LEN, REGISTRATION_SIGNED_LEN, RegistrationOutcome,
+    MailboxRegistration, REGISTRATION_CONTENT_LEN, REGISTRATION_FIELDS_LEN, RegistrationOutcome,
     VerifiedMailboxRegistration, VersionFloor,
 };
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
@@ -159,7 +159,8 @@ use pigeon_directory_charter::DirectoryCharter;
 use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
-use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes};
+use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes, MAILBOX_KEYS_DOMAIN};
+use pigeon_proto::signing_domain::{self, DeviceAuth, Identity, SigningDomain};
 use pigeon_store_charter::StoreCharter;
 use zeroize::Zeroizing;
 
@@ -239,13 +240,20 @@ fn every_public_function_has_the_documented_signature() {
     let _: fn() -> Result<DeviceAuthPublicKey, CryptoError> = DeviceAuthPublicKey::stand_in;
     let _: fn(&DeviceAuthKey) -> Result<DeviceAuthPublicKey, CryptoError> =
         DeviceAuthKey::public_key;
-    let _: fn(&DeviceAuthKey, &[u8]) -> Result<DeviceAuthSignature, CryptoError> =
-        DeviceAuthKey::sign_for_tests;
+    let _: fn(
+        &DeviceAuthKey,
+        SigningDomain<DeviceAuth>,
+        &[u8],
+    ) -> Result<DeviceAuthSignature, CryptoError> = DeviceAuthKey::sign_for_tests;
     let _: fn(&[u8]) -> Result<DeviceAuthPublicKey, IdentityKeyError> =
         DeviceAuthPublicKey::from_serialized;
     let _: fn(&DeviceAuthPublicKey) -> [u8; 33] = DeviceAuthPublicKey::serialize;
-    let _: fn(&DeviceAuthPublicKey, &[u8], &DeviceAuthSignature) -> Result<(), CryptoError> =
-        DeviceAuthPublicKey::verify;
+    let _: fn(
+        &DeviceAuthPublicKey,
+        SigningDomain<DeviceAuth>,
+        &[u8],
+        &DeviceAuthSignature,
+    ) -> Result<(), CryptoError> = DeviceAuthPublicKey::verify;
     let _: fn(&[u8]) -> Result<DeviceAuthSignature, CryptoError> = DeviceAuthSignature::from_bytes;
     let _: for<'a> fn(&'a DeviceAuthSignature) -> &'a [u8; SIGNATURE_LEN] =
         DeviceAuthSignature::as_bytes;
@@ -785,14 +793,14 @@ fn every_hybrid_signature_function_has_the_documented_signature() {
     let _: fn(
         &IdentityPrivateKey,
         &IdentityPqKey,
-        &[u8],
+        SigningDomain<Identity>,
         &[u8],
     ) -> Result<DualSignature, CryptoError> = dual_sign;
     let _: fn(
         &IdentityPublicKey,
         &IdentityPqPublicKey,
         Option<&IdentityPqPublicKey>,
-        &[u8],
+        SigningDomain<Identity>,
         &[u8],
         &DualSignature,
     ) -> Result<(), CryptoError> = dual_verify;
@@ -1104,6 +1112,16 @@ fn every_mailbox_function_has_the_documented_signature() {
     // results.
     let _: fn(&RootKey, &dyn Clock) -> Result<MailboxKey, CryptoError> = MailboxKey::generate;
     let _: fn() -> Result<MailboxKey, CryptoError> = MailboxKey::generate_for_tests;
+    let _: fn(
+        &MailboxKey,
+        SigningDomain<signing_domain::MailboxKey>,
+        &[u8],
+    ) -> Result<MailboxSignature, CryptoError> = MailboxKey::sign_for_tests;
+    let _: fn(
+        &MailboxWriteKey,
+        SigningDomain<signing_domain::MailboxWriteKey>,
+        &[u8],
+    ) -> Result<MailboxSignature, CryptoError> = MailboxWriteKey::sign_for_tests;
     let _: fn() -> Result<MailboxPublicKey, CryptoError> = MailboxPublicKey::stand_in;
     let _: fn(&MailboxKey) -> Result<MailboxPublicKey, CryptoError> = MailboxKey::public_key;
     let _: fn(&[u8]) -> Result<MailboxPublicKey, IdentityKeyError> =
@@ -1159,12 +1177,15 @@ fn every_mailbox_function_has_the_documented_signature() {
         MailboxRegistration::write_public_key;
     let _: for<'a> fn(&'a MailboxRegistration) -> &'a MailboxSignature =
         MailboxRegistration::signature;
-    let _: fn(&MailboxRegistration) -> [u8; REGISTRATION_SIGNED_LEN] =
-        MailboxRegistration::signed_bytes;
+    let _: fn(&MailboxRegistration) -> [u8; REGISTRATION_FIELDS_LEN] =
+        MailboxRegistration::signed_fields;
     let _: fn(&MailboxRegistration) -> [u8; REGISTRATION_CONTENT_LEN] =
         MailboxRegistration::content_bytes;
     assert_eq!(MAILBOX_SIGNATURE_LEN, 64);
-    assert_eq!(REGISTRATION_SIGNED_LEN, 96);
+    assert_eq!(
+        MAILBOX_KEYS_DOMAIN.as_bytes().len() + REGISTRATION_FIELDS_LEN,
+        96
+    );
     assert_eq!(REGISTRATION_CONTENT_LEN, 138);
 }
 

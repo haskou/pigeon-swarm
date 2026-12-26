@@ -7,7 +7,7 @@ use pigeon_proto::{
     mailbox_v1::{ChallengeRequest, Request, notify::NotifyKind},
 };
 
-/// The three kinds of request.
+/// The kinds of request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Need {
     /// The key of a mailbox, which the request itself proves. It names no account.
@@ -18,6 +18,8 @@ pub(super) enum Need {
     Membership,
     /// Linking a device, which only the public network serves.
     Linking,
+    /// Nothing: the challenge of an account proof, which anybody gets for any account.
+    Challenge,
 }
 
 impl Need {
@@ -32,6 +34,7 @@ impl Need {
             | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::ProveAccess(_)
             | DirectoryRequest::OpenNetwork { .. }
             | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Self::Membership,
@@ -56,6 +59,7 @@ impl Need {
             | Request::CloseLinking(_)
             | Request::ConfirmLinkingIntro(_)
             | Request::Challenge(ChallengeRequest::LinkingClose(_)) => Self::Linking,
+            Request::Challenge(ChallengeRequest::NetworkAccess(_)) => Self::Challenge,
         }
     }
 

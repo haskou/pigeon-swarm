@@ -713,7 +713,7 @@ impl Scene {
             }
         });
         let opens = Handing {
-            inner: ProfileOpens::new(self.bob.profile.inbox(clock())),
+            inner: ProfileOpens::new(self.bob.profile.inbox(clock()).reading(&network(b"public"))),
             answers: alice,
             opened_from_intro: false,
             before: Rc::new(RefCell::new(before)),
@@ -841,7 +841,13 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
     let from_stranger = carol
         .first_message_to(&mut scene.bob, b"hello from carol")
         .await;
-    let mut opens = ProfileOpens::new(scene.bob.profile.inbox(clock()));
+    let mut opens = ProfileOpens::new(
+        scene
+            .bob
+            .profile
+            .inbox(clock())
+            .reading(&network(b"public")),
+    );
     let account = &scene.bob.account;
 
     let opened = opens.open(account, &scene.first, BlobSource::IntroQueue);
@@ -880,7 +886,13 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
 #[tokio::test]
 async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_answer() {
     let mut scene = Scene::new().await;
-    let mut opens = ProfileOpens::new(scene.bob.profile.inbox(clock()));
+    let mut opens = ProfileOpens::new(
+        scene
+            .bob
+            .profile
+            .inbox(clock())
+            .reading(&network(b"public")),
+    );
     let account = &scene.bob.account;
     opens
         .open(account, &scene.first, BlobSource::IntroQueue)
@@ -1168,7 +1180,13 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
             named: NamedConnection(node.clone()),
             sent: Arc::clone(&scene.sent),
         },
-        Box::new(ProfileOpens::new(scene.bob.profile.inbox(clock()))),
+        Box::new(ProfileOpens::new(
+            scene
+                .bob
+                .profile
+                .inbox(clock())
+                .reading(&network(b"public")),
+        )),
         mailbox,
         scene.bob.profile.linking().clone(),
     )
@@ -1190,7 +1208,7 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
     let copy = scene
         .bob
         .profile
-        .queue_head(&address, &OwnMailboxes::unread())
+        .queue_head(&address, &OwnMailboxes::unread(b"public"))
         .unwrap()
         .expect("the acknowledgement is queued for Alice's device");
     assert_eq!(
@@ -1273,7 +1291,9 @@ fn bobs_receiver<'p>(
             named: NamedConnection(node.clone()),
             sent: Arc::clone(sent),
         },
-        Box::new(ProfileOpens::new(profile.inbox(clock()))),
+        Box::new(ProfileOpens::new(
+            profile.inbox(clock()).reading(&network(b"public")),
+        )),
         mailbox,
         profile.linking().clone(),
     )

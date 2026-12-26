@@ -471,32 +471,37 @@ async fn a_contact_deleted_while_its_own_list_is_fetched_stays_deleted_and_the_n
     assert_eq!((run.completed(), run.pending()), (1, 0));
 }
 
+/// Queues a control copy for the one device of `contact` that goes by `route`, and says which device
+/// it is.
+fn queue_a_copy(scene: &Scene, contact: &Correspondent, route: CopyRoute) -> RemoteDevice {
+    let held = scene.profile.contact_crypto(&contact.id()).unwrap();
+    let device = held.unwrap().active_holders().remove(0);
+    let now = scene.profile.outbox_now().unwrap();
+    scene
+        .profile
+        .queue_copy_for_tests(&device, &QueueCopy::fresh(route), &[7; 100], now)
+        .unwrap();
+    device
+}
+
 /// The copies of the queue carry the grant of the time they were sealed, and
 /// the last one received holds: the new grant goes after them.
 #[tokio::test]
 async fn an_account_with_unsent_copies_is_told_after_its_queue_is_empty() {
     let scene = scene_with(&[SEED_B, SEED_C]);
     let (waiting, other) = (&scene.correspondents[0], &scene.correspondents[1]);
-    let held = scene
-        .profile
-        .contact_crypto(&waiting.id())
-        .unwrap()
-        .unwrap();
-    let device: RemoteDevice = held.active_holders().remove(0);
-    let copy = QueueCopy::fresh(CopyRoute::Mailbox {
+    let route = CopyRoute::Mailbox {
         network: scene.network.as_bytes().to_vec(),
-    });
-    let now = scene.profile.outbox_now().unwrap();
-    scene
-        .profile
-        .queue_copy_for_tests(&device, &copy, &[7; 100], now)
-        .unwrap();
+    };
+    let device = queue_a_copy(&scene, waiting, route);
     let messenger = scene.messenger();
 
     open_with_a_forced_rotation(&scene, &messenger).await;
 
     assert_eq!((told(&scene, waiting), told(&scene, other)), (0, 1));
     assert_eq!(scene.armed(), sorted(&[waiting.id()]));
+    let asked = scene.mesh.asks_about(waiting.bytes());
+    assert_eq!(asked, 0, "no node is asked about it");
 
     scene
         .profile
@@ -509,6 +514,36 @@ async fn an_account_with_unsent_copies_is_told_after_its_queue_is_empty() {
 
     assert_eq!((told(&scene, waiting), told(&scene, other)), (1, 1));
     assert_eq!(scene.armed(), Vec::<[u8; 32]>::new());
+}
+
+/// A drain of this network never sends the copy, so a grant that waited for it could wait for ever,
+/// and the node that tells everybody else would see that something is unsent elsewhere.
+#[tokio::test]
+async fn a_copy_queued_in_another_network_holds_no_grant_back_and_stays_as_it_was() {
+    let network = || b"private".to_vec();
+    let by_put = CopyRoute::Mailbox { network: network() };
+    let by_intro = CopyRoute::Intro {
+        network: network(),
+        custodian: vec![1],
+    };
+    for route in [by_put, by_intro] {
+        let scene = scene_with(&[SEED_B]);
+        let contact = &scene.correspondents[0];
+        queue_a_copy(&scene, contact, route);
+        let queued = || {
+            let mut rows = scene.profile.rows_for_a_test();
+            rows.retain(|(name, _)| name.starts_with("outbox."));
+            rows
+        };
+        let before = queued();
+        assert_eq!(before.len(), 1);
+
+        open_with_a_forced_rotation(&scene, &scene.messenger()).await;
+
+        assert_eq!(told(&scene, contact), 1);
+        assert_eq!(scene.armed(), Vec::<[u8; 32]>::new());
+        assert!(queued() == before, "the copy stays for its own network");
+    }
 }
 
 #[tokio::test]

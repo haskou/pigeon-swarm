@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use libp2p::PeerId;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind};
 
-use super::{DirectoryJobs, Finished, JobClass, JobSlots, ResponseHold, run_blocking};
+use super::{
+    DirectoryJobs, Finished, Floor, JobClass, JobSlots, ResponseHold, Worked, run_blocking,
+};
 use crate::config::DirectoryBudgets;
 use crate::directory::test_support::{
     Account, Device, Fixture, fetch, open_admission, publish, service_over_profiles,
@@ -72,19 +74,25 @@ fn a_job_that_panics_is_answered_internal() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
-    let answer = runtime.block_on(run_blocking(|| panic!("a store broke an invariant")));
-    assert_eq!(answer, Some(DirectoryResponse::error(ErrorCode::Internal)));
+    let floor = Some(Floor::Always);
+    let broken = runtime.block_on(run_blocking(|| panic!("a store broke an invariant"), floor));
+    let internal = DirectoryResponse::error(ErrorCode::Internal);
+    assert_eq!(broken.response, Some(internal));
+    assert_eq!(broken.floor, floor, "a panic waits as a refusal does");
 }
 
 #[tokio::test]
 async fn a_job_that_returns_is_answered_as_it_says() {
-    let answer = run_blocking(|| Some(DirectoryResponse::stale(3))).await;
-    assert_eq!(answer, Some(DirectoryResponse::stale(3)));
+    let stale = || Some(DirectoryResponse::stale(3));
+    let answer = run_blocking(move || Worked::answered(stale(), None), Some(Floor::Always)).await;
+    assert_eq!(answer.response, stale());
+    assert_eq!(answer.floor, None, "the job names its floor");
 }
 
 #[tokio::test]
 async fn a_job_that_returns_nothing_is_dropped_unanswered() {
-    assert_eq!(run_blocking(|| None).await, None);
+    let answer = run_blocking(|| Worked::answered(None, None), None).await;
+    assert_eq!(answer.response, None);
 }
 
 #[test]

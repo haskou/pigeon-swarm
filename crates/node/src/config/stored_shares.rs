@@ -12,11 +12,9 @@ use pigeon_proto::identity_records::NetworkId;
 
 use super::{Config, IdentityAdmissionError, PrivateNetwork};
 use crate::{
-    intro::{
-        IntroLimits, IntroLimitsError,
-        limits::{MIN_BUDGET_BYTES, RESERVE_DIVISOR},
-    },
+    intro::{IntroLimits, IntroLimitsError, limits::MIN_BUDGET_BYTES},
     records::{
+        MemberLimits,
         handle_entry::{HandleConfig, HandleConfigError},
         identity_doc::{IdentityAdmission, NetworkAdmission},
     },
@@ -95,6 +93,9 @@ pub struct SetLimits {
     pub intro: IntroLimits,
     /// The limits of the username records.
     pub handles: HandleConfig,
+    /// The members that the node keeps in memory: only for a private network, whose
+    /// requests need the proof of an account.
+    pub members: Option<MemberLimits>,
 }
 
 impl Config {
@@ -173,6 +174,7 @@ impl Config {
             registrations: self.admission_policy(),
             intro: self.intro_limits()?,
             handles: self.handles.config(self.public_total_bytes())?,
+            members: None,
         })
     }
 
@@ -223,6 +225,7 @@ impl Config {
             registrations: private_registrations(max_mailboxes),
             intro: self.private_intro_limits()?,
             handles: self.handles.config(total_bytes)?,
+            members: Some(MemberLimits::NODE),
         })
     }
 
@@ -233,9 +236,11 @@ impl Config {
         if budget < MIN_BUDGET_BYTES {
             return Err(SetLimitsError::PrivateIntroBudget);
         }
-        Ok(self
-            .intro
-            .limits(budget, budget / RESERVE_DIVISOR, self.max_blobs_per_mailbox)?)
+        Ok(self.intro.limits(
+            budget,
+            IntroLimits::default_reserve(budget),
+            self.max_blobs_per_mailbox,
+        )?)
     }
 }
 

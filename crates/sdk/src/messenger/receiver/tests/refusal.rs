@@ -133,6 +133,7 @@ fn every_records_refusal_of_this_device_is_classed_by_the_error_it_carries() {
         (SdkError::EveryReachableNodeIsACardNode, RETRYABLE),
         (SdkError::IntroNodeLacksKeys, RETRYABLE),
         (SdkError::ReceiverOfAnotherProfile, RETRYABLE),
+        (SdkError::ReceiverOfAnotherNetwork, RETRYABLE),
         (SdkError::ClockUnusable, RETRYABLE),
         (
             SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidKey)),
@@ -262,7 +263,6 @@ fn every_crypto_refusal_is_classed_as_the_holder_table_says() {
         CryptoError::DuplicateMessage,
         CryptoError::MessageTooLarge,
         CryptoError::InvalidSignature,
-        CryptoError::InvalidDomain,
         CryptoError::PinnedKeyChanged,
         CryptoError::BindingRequired,
         CryptoError::SessionBelowFloor,

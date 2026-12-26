@@ -21,6 +21,7 @@
 //! of the program that runs on it (module `profile_folder`).
 //! The threat class: ADR 0004 section 13.6, `data_dir.rs`.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::AclRefusal;
@@ -34,9 +35,6 @@ pub(crate) mod unix;
 
 pub use locked::{DataDirLock, check_locked, prepare_locked};
 pub use profile_folder::{HeldFolderError, prepare_held};
-
-#[cfg(any(test, feature = "test-support"))]
-use std::io;
 
 /// A data directory that passed the checks of the module documentation.
 ///
@@ -270,6 +268,29 @@ pub fn check(path: &Path) -> Result<DataDir, DataDirError> {
             path: path.to_owned(),
         })
     }
+}
+
+/// Gives the complete new folder `staging` its final name `folder`, on the disk
+/// before this returns: every file in it, the folder, the rename and the entry, in
+/// this order. A power cut leaves the whole folder under its name or no such name.
+///
+/// # Errors
+///
+/// The first step that fails. The folder may then be under either name, and it is
+/// not proven to be on the disk; [`io::ErrorKind::Unsupported`] off unix.
+pub fn name_complete_folder(staging: &Path, folder: &Path) -> io::Result<()> {
+    pigeon_fsio::barrier::name_folder(staging, folder)
+}
+
+/// Puts the entry of the new folder `folder` on the disk, so a power cut cannot take
+/// the folder away with what is made in it after this returns.
+///
+/// # Errors
+///
+/// The directory that holds `folder` cannot be synced;
+/// [`io::ErrorKind::Unsupported`] off unix.
+pub fn keep_new_folder(folder: &Path) -> io::Result<()> {
+    pigeon_fsio::barrier::keep_folder(folder)
 }
 
 /// Sets the permission bits of `path` (unix), for the tests that need a loose

@@ -242,34 +242,31 @@ pub fn drop_every_copy_in(
     Ok(removed)
 }
 
-/// What the age limit did to the queued copies of one account ([`expire_account_in`]).
+/// What the age limit did to the queued copies of one account in the drain of one network
+/// ([`expire_account_in`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExpiredCopies {
-    /// The copies that ended as `Failed(Expired)`.
+    /// The copies that ended as `Failed(Expired)`, of any network.
     pub ended: usize,
-    /// The copies of the re-sealed round, under the limit or past it, that keep their state and are
-    /// not sent until the own mailboxes were read to empty.
+    /// The copies of the re-sealed round of the drained network, under the limit or past it, that
+    /// keep their state and are not sent until the own mailboxes were read to empty.
     pub waiting_for_inbox: usize,
-    /// The copies under the limit that wait for no read: the ones a node may be asked to take.
+    /// The copies of another network that are past the limit and keep their state until an empty
+    /// read of the own mailboxes is recorded.
+    pub waiting_elsewhere: usize,
+    /// The copies of the drained network under the limit that wait for no read: the ones a node
+    /// may be asked to take.
     pub sendable: usize,
-}
-
-impl ExpiredCopies {
-    /// Whether copies are queued and every one of them waits for the inbox: no node of the contact
-    /// has anything to take.
-    #[must_use]
-    pub const fn all_wait_for_the_inbox(&self) -> bool {
-        self.waiting_for_inbox > 0 && self.sendable == 0
-    }
 }
 
 /// Ends as `Failed(Expired)` every queued copy of every device of `account`
 /// that is past the age limit at `now`, in the caller's transaction, whatever
-/// the address holds today. A copy of the re-sealed round ends, and counts as one to send, only
-/// when `mailboxes` proves that no acknowledgement of its first copy waits ([`queued_age`]); else
-/// it stays and is counted. It reads at most one account's share of the queue (`per_account` rows)
-/// and needs no node. A name or value that is not canonical is not counted and is left for the
-/// reader of its address to delete.
+/// the address holds today and whatever network it was sent in. A copy of the re-sealed round ends,
+/// and counts as one to send, only when `mailboxes` proves that no acknowledgement of its first
+/// copy waits ([`queued_age`]); else it stays and is counted. A copy of another network than the
+/// drained one is never one to send. It reads at most one account's share of the queue
+/// (`per_account` rows) and needs no node. A row that is not canonical has no network and no time:
+/// it is deleted with no finished record.
 ///
 /// # Errors
 /// [`StoreError::BackendFault`] and the authentication errors of the store.
@@ -287,16 +284,20 @@ pub fn expire_account_in(
     let mut expired = ExpiredCopies::default();
     for (name, value) in rows.into_iter().take(settings.per_account() as usize) {
         let Some((identity, copy)) = canonical_queued(&name, &value) else {
+            RawRecords::delete(transaction, &name)?;
             continue;
         };
-        let kind = copy.attempt().kind();
-        match queued_age(settings, kind, copy.enqueued_at(), now, mailboxes) {
+        let (kind, place, since) = (copy.attempt().kind(), copy.ack_place(), copy.enqueued_at());
+        let drained = mailboxes.drains(place.network);
+        match queued_age(settings, kind, place, since, now, mailboxes) {
             QueuedAge::Within => {
-                expired.sendable += 1;
+                expired.sendable += usize::from(drained);
                 continue;
             }
             QueuedAge::WaitsForInbox => {
-                expired.waiting_for_inbox += 1;
+                expired.waiting_for_inbox += usize::from(drained);
+                let past = settings.is_expired(since, now);
+                expired.waiting_elsewhere += usize::from(!drained && past);
                 continue;
             }
             QueuedAge::Ends => {}

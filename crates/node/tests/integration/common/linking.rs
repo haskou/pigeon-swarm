@@ -789,9 +789,9 @@ impl Temporary {
     /// to: what an attacker who knows the 32 id bytes can make.
     ///
     /// `IntroReadProof::sign` takes an `AccountId` and the temporary signer
-    /// holds the temporary key only, so the signed bytes are laid out here
-    /// (`domain || u8 len(node) || node || id || device || nonce`, ADR 0021
-    /// section 2.7) and signed with `key`. The product verifier then takes the
+    /// holds the temporary key only, so the signed fields are laid out here
+    /// (`u8 len(node) || node || id || device || nonce`, ADR 0021 section 2.7)
+    /// and signed with `key`. The product verifier then takes the
     /// proof under `key`, so the layout is the product's and the proof is
     /// refused at the node only for its key.
     pub fn foreign_read_proof(
@@ -802,14 +802,18 @@ impl Temporary {
         nonce: &ChallengeNonce,
     ) -> [u8; 64] {
         let node_bytes = node.to_bytes();
-        let mut signed = INTRO_READ_DOMAIN.to_vec();
+        let mut signed = Vec::new();
         signed.push(u8::try_from(node_bytes.len()).unwrap());
         signed.extend_from_slice(&node_bytes);
         signed.extend_from_slice(&self.id());
         signed.push(device_id);
         signed.extend_from_slice(nonce.as_bytes());
-        let proof =
-            IntroReadProof::from_bytes(key.sign_for_tests(&signed).unwrap().as_bytes()).unwrap();
+        let proof = IntroReadProof::from_bytes(
+            key.sign_for_tests(INTRO_READ_DOMAIN, &signed)
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
         proof
             .verify_for_account_bytes(
                 &key.public_key().unwrap(),

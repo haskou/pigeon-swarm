@@ -4,21 +4,21 @@
 //! (and later the governance operations) carry both and a verifier requires
 //! both.
 //!
-//! The domain is the record's registered signing domain (ADR 0011 section 2.2)
-//! and doubles as the FIPS 204 context string; `pigeon_proto::identity_records`
-//! owns the domains and the `fields` encoding. A record with one signature, a
-//! malformed second one, swapped fields, a wrong domain or a PQ key other than
-//! the pinned one is refused. Lengths are checked before any decode, and
+//! The domain is a registered signing domain of the identity key (ADR 0011
+//! section 2.2; its type admits no other) and doubles as the FIPS 204 context
+//! string; `pigeon-proto` owns the domains and the `fields` encoding. A record
+//! with one signature, a malformed second one, swapped fields, a wrong domain or
+//! a PQ key other than the pinned one is refused. Lengths are checked before any decode, and
 //! nothing here panics on network input. Notes: ADR 0012 section 2.13,
 //! `dual_signature.rs`.
 
 use core::fmt;
 
+use pigeon_proto::signing_domain::{Identity, SigningDomain};
+
 use crate::error::CryptoError;
-use crate::error::keys_error;
 use crate::identity::{IdentityPrivateKey, IdentityPublicKey};
 use crate::identity_pq::{self, IdentityPqKey, IdentityPqPublicKey, PQ_SIGNATURE_LEN};
-use crate::random::AbortingRng;
 use pigeon_keys::curve::signature_scalar_is_canonical;
 
 /// Length of an `XEdDSA` signature.
@@ -86,22 +86,19 @@ impl fmt::Debug for DualSignature {
 ///
 /// Both keys must come from the same seed (`Seed::identity` and
 /// `Seed::identity_pq`): the PQ key carries the identity public key of its
-/// seed, and a pair from two seeds is refused before the domain check and
-/// before any signature (ADR 0012 section 2.8, Plan), so no product path
-/// signs a record whose PQ key the account never had.
+/// seed, and a pair from two seeds is refused before any signature (ADR 0012
+/// section 2.8, Plan), so no product path signs a record whose PQ key the
+/// account never had.
 ///
 /// # Errors
 ///
 /// [`CryptoError::UnpairedIdentityKeys`] when `identity_pq` was not derived
-/// from the seed of `identity`;
-/// [`CryptoError::InvalidDomain`] for a domain that is empty, longer than 255
-/// bytes or not graphic ASCII (no space, no control byte);
-/// [`CryptoError::Internal`] if a library refuses
+/// from the seed of `identity`; [`CryptoError::Internal`] if a library refuses
 /// to sign. A generator failure aborts the process (ADR 0013 section 3.6).
 pub fn dual_sign(
     identity: &IdentityPrivateKey,
     identity_pq: &IdentityPqKey,
-    domain: &[u8],
+    domain: SigningDomain<Identity>,
     fields: &[u8],
 ) -> Result<DualSignature, CryptoError> {
     // A 33-byte compare of public values, before any other work.
@@ -119,27 +116,22 @@ pub fn dual_sign(
 pub(crate) fn dual_sign_unpaired(
     identity: &IdentityPrivateKey,
     identity_pq: &IdentityPqKey,
-    domain: &[u8],
+    domain: SigningDomain<Identity>,
     fields: &[u8],
 ) -> Result<DualSignature, CryptoError> {
     sign_both(identity, identity_pq, domain, fields)
 }
 
-/// The one signing body of [`dual_sign`] and `dual_sign_unpaired`: the domain
-/// check, then both signatures over `domain || fields`.
+/// The one signing body of [`dual_sign`] and `dual_sign_unpaired`: both
+/// signatures over `domain || fields`.
 fn sign_both(
     identity: &IdentityPrivateKey,
     identity_pq: &IdentityPqKey,
-    domain: &[u8],
+    domain: SigningDomain<Identity>,
     fields: &[u8],
 ) -> Result<DualSignature, CryptoError> {
-    check_domain(domain)?;
-    let message = [domain, fields].concat();
-    let classical: [u8; CLASSICAL_SIGNATURE_LEN] = identity
-        .curve_key()
-        .sign(&message, &mut AbortingRng)
-        .map_err(keys_error)?;
-    let post_quantum = identity_pq.sign(&message, domain)?;
+    let classical = identity.sign(domain, fields)?;
+    let post_quantum = identity_pq.sign(domain, fields)?;
     Ok(DualSignature {
         classical,
         post_quantum,
@@ -168,28 +160,25 @@ fn sign_both(
 /// # Errors
 ///
 /// [`CryptoError::PinnedKeyChanged`] for a PQ key other than the pinned one;
-/// [`CryptoError::InvalidDomain`] for a malformed domain;
 /// [`CryptoError::InvalidSignature`] if either signature does not verify.
 pub fn dual_verify(
     identity: &IdentityPublicKey,
     identity_pq: &IdentityPqPublicKey,
     pinned_pq: Option<&IdentityPqPublicKey>,
-    domain: &[u8],
+    domain: SigningDomain<Identity>,
     fields: &[u8],
     signature: &DualSignature,
 ) -> Result<(), CryptoError> {
     if pinned_pq.is_some_and(|pinned| pinned != identity_pq) {
         return Err(CryptoError::PinnedKeyChanged);
     }
-    check_domain(domain)?;
-    let message = [domain, fields].concat();
     // The classical signature first, and ML-DSA-87 only if it passed (ADR 0014
     // section 2.5 step 5): the expensive check is spent only on a record that
     // already carries a valid classical signature, on every node in the same
     // order. Both are still required. Everything here is public (keys,
     // message, signatures), so the time can tell which one failed without
     // telling anything secret.
-    if !classical_signature_holds(identity, &message, &signature.classical) {
+    if !classical_signature_holds(identity, domain, fields, &signature.classical) {
         return Err(CryptoError::InvalidSignature);
     }
     #[cfg(test)]
@@ -198,8 +187,8 @@ pub fn dual_verify(
     crate::work_count::record_post_quantum_signature_check();
     if identity_pq::verify(
         identity_pq,
-        &message,
         domain,
+        fields,
         signature.post_quantum.as_slice(),
     ) {
         Ok(())
@@ -209,44 +198,32 @@ pub fn dual_verify(
 }
 
 /// Whether `signature` is a valid `XEdDSA` signature of `identity` over
-/// `message`, with a canonical scalar.
+/// `domain || fields`, with a canonical scalar.
 ///
 /// The one place where an identity signature has its `s < L` check and its
-/// test counter: [`dual_verify`] and the classical-only proof of an identity
+/// test counter: [`dual_verify`], the classical-only proof of an identity
 /// conflict
 /// ([`IdentityConflict::prove`](crate::identity_records::identity_conflict::IdentityConflict::prove))
-/// both verify through it, so neither can drop the check alone. `s < L` is
+/// and the check of a linking bundle, whose temporary identity has no ML-DSA
+/// key, all verify through it, so none can drop the check alone. `s < L` is
 /// required on top of libsignal, which alone also accepts `s + L` (ADR 0011
 /// section 2.6, "One encoding of the classical signature"); a non-canonical
 /// scalar is refused before the check and is not counted.
 pub(crate) fn classical_signature_holds(
     identity: &IdentityPublicKey,
-    message: &[u8],
+    domain: SigningDomain<Identity>,
+    fields: &[u8],
     signature: &[u8; CLASSICAL_SIGNATURE_LEN],
 ) -> bool {
     signature_scalar_is_canonical(signature) && {
         #[cfg(test)]
         verification_count::record_classical_check();
-        identity.verify_xeddsa(message, signature)
+        identity.verify_xeddsa(&[domain.as_bytes(), fields].concat(), signature)
     }
 }
 
-/// A domain is 1 to 255 bytes (the FIPS 204 context limit) of graphic ASCII
-/// (`!` to `~`: no space, no control byte).
-/// Which domains exist is the registry's business (ADR 0001 section 2.3 [A4],
-/// ADR 0011); this only keeps the context string well formed.
-fn check_domain(domain: &[u8]) -> Result<(), CryptoError> {
-    let well_formed = !domain.is_empty()
-        && domain.len() <= identity_pq::MAX_CONTEXT_LEN
-        && domain.iter().all(u8::is_ascii_graphic);
-    if well_formed {
-        Ok(())
-    } else {
-        Err(CryptoError::InvalidDomain)
-    }
-}
-
-/// How many signature checks [`dual_verify`] ran on this thread, for tests
+/// How many identity signature checks ran on this thread, those of
+/// [`dual_verify`], of an identity conflict and of a linking bundle, for tests
 /// that must show a path does no signature work (ADR 0014 section 2.4: a
 /// stale list with nothing new, and the tombstones a `CONFLICT` list teaches,
 /// are not verified a second time). Thread-local, so parallel tests never

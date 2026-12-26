@@ -356,6 +356,10 @@ fn challenge_request(message: &wire::ChallengeRequest) -> Result<ChallengeReques
         ChallengePurpose::IntroRead => Ok(ChallengeRequest::IntroRead(IntroQueueKey::from_wire(
             &message.subject,
         )?)),
+        ChallengePurpose::NetworkAccess => Ok(ChallengeRequest::NetworkAccess(exact(
+            &message.subject,
+            MailboxField::Subject,
+        )?)),
         ChallengePurpose::IntroTicket => Err(MailboxV1Error::TicketPurposeNotRequestable),
     }
 }

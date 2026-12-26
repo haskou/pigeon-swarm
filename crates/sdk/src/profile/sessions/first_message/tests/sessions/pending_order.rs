@@ -206,7 +206,7 @@ async fn a_move_the_store_refuses_leaves_the_text_kept_and_the_session_unmoved()
     assert!(
         alice
             .profile
-            .queue_head(&address_of(&bob), &OwnMailboxes::unread())
+            .queue_head(&address_of(&bob), &OwnMailboxes::unread(b"public"))
             .unwrap()
             .is_none()
     );
@@ -244,7 +244,7 @@ async fn texts_kept_behind_a_queued_copy_go_after_it_and_in_the_order_they_were_
     let mut order = Vec::new();
     while let Some(head) = alice
         .profile
-        .queue_head(&address, &OwnMailboxes::unread())
+        .queue_head(&address, &OwnMailboxes::unread(b"public"))
         .unwrap()
     {
         order.push(*head.id());

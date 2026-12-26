@@ -45,8 +45,8 @@ fn the_blocking_threads_follow_every_bound_of_another_set() {
 }
 
 #[test]
-fn each_private_network_adds_the_blocking_thread_of_its_own_sweep() {
-    for (networks, threads) in [("0a", 594), ("0a,0b,0c", 596)] {
+fn each_private_network_adds_the_blocking_threads_of_its_sweep_and_of_its_member_look() {
+    for (networks, threads) in [("0a", 595), ("0a,0b,0c", 599)] {
         let config = parse(&["--private-network", networks]);
         assert_eq!(config.blocking_threads().unwrap(), threads, "{networks}");
     }

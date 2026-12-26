@@ -23,9 +23,9 @@ use crate::{
 };
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
-    /// A message for a device that has copies queued ahead of it: it is sealed and queued behind
-    /// them, by the route the copy ahead takes (the mailbox when the device holds a grant that is
-    /// not withheld and the copy ahead is a `Put` of this network or an intro copy that starts a
+    /// A message for a device that has copies of its network queued ahead of it: it is sealed and
+    /// queued behind them, by the route the copy ahead takes (the mailbox when the device holds a
+    /// grant that is not withheld and the copy ahead is a `Put` or an intro copy that starts a
     /// session, which goes there too; else the intro queue),
     /// and sent only after them, by the same resend as the copies it waits for. Reports where
     /// that left the new copy.
@@ -45,7 +45,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             mailboxes,
         } = ahead;
         let ahead_may_be_put = match ahead {
-            Route::Mailbox { network } => network.as_slice() == target.network.as_bytes(),
+            Route::Mailbox { .. } => true,
             Route::Intro { .. } => starts_session,
         };
         let by_put =
@@ -64,7 +64,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             queue
         } else {
             let custodian = match ahead {
-                Route::Intro { custodian } => Some(custodian.as_slice()),
+                Route::Intro { custodian, .. } => Some(custodian.as_slice()),
                 Route::Mailbox { .. } => None,
             };
             self.seal_behind(nodes, custodian, target).await?
@@ -145,7 +145,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let mut failure = SdkError::NoNodeAddress;
         for address in nodes.starting_at(custodian) {
             let custodian = CardNodes::peer_id_bytes(address).ok_or(SdkError::NoNodeAddress)?;
-            let queue = target.copy(CopyRoute::Intro { custodian });
+            let queue = target.copy(CopyRoute::Intro {
+                network: target.network.as_bytes().to_vec(),
+                custodian,
+            });
             match self.seal_for_intro(address, target, Some(&queue)).await? {
                 IntroSeal::Blob(_) => return Ok(queue),
                 IntroSeal::Ended(IntroSent::Unsealed(error)) => return Err(error),

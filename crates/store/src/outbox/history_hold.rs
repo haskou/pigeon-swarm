@@ -9,7 +9,7 @@
 //! for a new seal, as long as it may still be sealed again (`OutboxSettings::may_seal_again`);
 //! after that it holds no row either. The read is by the names of the account, by the values of
 //! its queued copies of the re-sealed round, once in a run of the prune ([`PruneRun`]), and by the
-//! 76-byte values of its awaiting rows, so its width is the caps of the account; it writes
+//! short values of its awaiting rows, so its width is the caps of the account; it writes
 //! nothing.
 
 use std::collections::BTreeSet;

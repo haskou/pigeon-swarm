@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use libp2p::{
+    PeerId,
     request_response::{self, Event, Message, ResponseChannel},
     swarm::ConnectionId,
 };
@@ -46,7 +47,8 @@ impl Node {
                 }
                 match request {
                     DirectoryNodeRequest::Wire { request, reserve } => {
-                        self.on_directory_request(connection_id, request, reserve, channel);
+                        let client = (peer, connection_id);
+                        self.on_directory_request(client, request, reserve, channel);
                     }
                     DirectoryNodeRequest::OverBudget => {
                         // Dropped with the channel, no bytes; counted, never logged.
@@ -72,10 +74,11 @@ impl Node {
     }
 
     /// Starts the answer to a request of the directory protocol, in the network of
-    /// its connection. `OpenNetwork` decides that network and starts no job.
+    /// its connection. `OpenNetwork` decides that network and starts no job; an account
+    /// proof decides who asks from then on.
     fn on_directory_request(
         &mut self,
-        connection: ConnectionId,
+        (client, connection): (PeerId, ConnectionId),
         request: DirectoryRequest,
         reserve: Option<Reserve>,
         channel: ResponseChannel<DirectoryAnswer>,
@@ -97,10 +100,17 @@ impl Node {
         if scope != Scope::Closing {
             self.classes.note(connection, RequestClass::Named);
         }
+        let request = match request {
+            DirectoryRequest::ProveAccess(proof) => {
+                return self.prove_access((client, connection), scope, proof, reserve, channel);
+            }
+            request => request,
+        };
         match (scope, &self.networks) {
             (Scope::Public, _) => self.directory.start(requester, request, reserve, channel),
             (Scope::Named(network), Some(networks)) if self.directory.serves() => {
-                let route = networks.directory(&network, &request);
+                let device = self.proofs.device(connection);
+                let route = networks.directory(&network, device, &request);
                 self.directory
                     .start_routed(route, requester, request, reserve, channel);
             }
@@ -110,6 +120,9 @@ impl Node {
 
     /// Hands an answer of the directory jobs to the swarm.
     pub(super) fn send_directory_answer(&mut self, finished: Finished) {
+        if let Some((connection, device)) = finished.proved {
+            self.proofs.proved(connection, device);
+        }
         // As for the mailbox: the reserve goes into the codec with the answer.
         let (channel, answer, slot) = finished.into_answer();
         // A request dropped by a full verification gate has no answer: the

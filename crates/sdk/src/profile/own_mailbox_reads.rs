@@ -3,9 +3,9 @@
 //! open has no proof.
 //!
 //! - When each own mailbox was last read to empty (ADR 0021 section 2.6.2, "The inbox comes
-//!   first"). A drain in one network asks it about the mailboxes of the other networks, for the
-//!   record of a copy names no network and its acknowledgement may wait in any of them. The rule is
-//!   `pigeon_core::outbox::inbox_read`.
+//!   first"). A drain in one network asks it about the mailboxes of the other networks: for the
+//!   copies of those networks, which it may end, and for a message that had a copy by intro, whose
+//!   acknowledgement may wait in any of them. The rule is `pigeon_core::outbox::inbox_read`.
 //! - When each own network was last read to the end, its mailbox and its intro queue in one round
 //!   (ADR 0014 section 2.6.1): the wipe of the retired prekeys counts from the oldest of them. A
 //!   later round that is not to the end leaves the time.
@@ -17,7 +17,10 @@ use std::{
 };
 
 use pigeon_core::{
-    registration::late_wipe::CHECK_PERIOD, schedule::period_elapsed, time::seconds_of,
+    outbox::inbox_read::{MailboxRead, OwnMailboxes},
+    registration::late_wipe::CHECK_PERIOD,
+    schedule::period_elapsed,
+    time::seconds_of,
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{error::StoreError, own_mailboxes};
@@ -72,22 +75,28 @@ impl Profile {
         }
     }
 
-    /// For each own mailbox but the one of `network`, when its last read began if that read was to
-    /// empty (unix seconds), else `None`.
+    /// What is known of the own mailboxes for the drain of `drained`: `looked` is what its mailbox
+    /// showed for this drain, `None` when it was not read or gave no answer, and each own mailbox
+    /// has the time its last read began if that read was to empty.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the networks of the own mailboxes cannot be read.
-    pub(crate) fn other_own_mailbox_reads(
+    pub(crate) fn own_mailboxes(
         &self,
-        network: &NetworkId,
-    ) -> Result<Vec<Option<u64>>, SdkError> {
+        drained: &NetworkId,
+        looked: Option<MailboxRead>,
+    ) -> Result<OwnMailboxes, SdkError> {
         let networks = own_mailboxes::networks(&self.database)?;
         let reads = self.empty_reads.locked();
-        Ok(networks
-            .iter()
-            .filter(|other| *other != network)
-            .map(|other| reads.mailboxes.get(other).copied())
-            .collect())
+        let recorded = networks.iter().map(|network| {
+            let began = reads.mailboxes.get(network).copied();
+            (network.as_bytes().to_vec(), began)
+        });
+        Ok(OwnMailboxes {
+            drained: drained.as_bytes().to_vec(),
+            looked,
+            recorded: recorded.collect(),
+        })
     }
 
     /// Records that a round which began at `began` (unix milliseconds) read the mailbox and the

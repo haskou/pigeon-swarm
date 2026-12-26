@@ -26,6 +26,7 @@ use pigeon_crypto::{
     account::AccountId, identity_records::device_list::RemoteDevice,
     session::record::SessionRecordAddress,
 };
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::outbox::PendingCopy;
 
 use super::{
@@ -205,10 +206,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         SendReport::new(devices, copies, Some(row), false)
     }
 
-    /// The route of one device of a send of a text, in the order of the device's texts: a text
-    /// kept for the device goes first (the pass below moves it on the answer this send already
-    /// has), and a text that finds one still kept is kept behind it. A route that fails before
-    /// anything is committed keeps the text for this device when the failure is [`keepable`].
+    /// The route of one device of a send of a text, in the order of the device's texts in the
+    /// network of the send: a text kept for the device in it goes first (the pass below moves it on
+    /// the answer this send already has), and a text that finds one still kept is kept behind it. A
+    /// route that fails before anything is committed keeps the text for this device when the
+    /// failure is [`keepable`].
     pub(super) async fn route_in_order<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -271,8 +273,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
     }
 
-    /// Moves the texts kept for `device` that may move now, then says whether any is still kept:
-    /// a text of the same device must not be sealed before them.
+    /// Moves the texts kept for `device` in the network of `target` that may move now, then says
+    /// whether any of them is still kept: a text of the same device and network must not be sealed
+    /// before them. The ones kept in another network hold nothing back and are not moved.
     async fn move_kept_ahead<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -282,33 +285,50 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         device: &RemoteDevice,
     ) -> Result<bool, SdkError> {
         let address = SessionRecordAddress::of(device)?;
-        if self.profile.pending_copies(&address)?.is_empty() {
+        if !self.keeps_in(&address, target.network)? {
             return Ok(false);
         }
         let mut report = ResendReport::default();
         let due = self
-            .settle_pending(target.peer, slice::from_ref(device), &mut report)
+            .settle_pending(
+                target.peer,
+                slice::from_ref(device),
+                target.network,
+                &mut report,
+            )
             .await?;
         let mut pass = ResealPass {
             directory,
             nodes,
             network: target.network,
-            mailboxes: &OwnMailboxes::unread(),
+            mailboxes: &OwnMailboxes::unread(target.network.as_bytes()),
         };
         self.move_pending(inbox, &mut pass, device, &due, &mut report)
             .await?;
-        Ok(!self.profile.pending_copies(&address)?.is_empty())
+        self.keeps_in(&address, target.network)
+    }
+
+    /// Whether a text of `network` is kept under exactly `address`.
+    fn keeps_in(
+        &self,
+        address: &SessionRecordAddress,
+        network: &NetworkId,
+    ) -> Result<bool, SdkError> {
+        let kept = self.profile.pending_copies(address)?;
+        Ok(kept.iter().any(|copy| copy.network() == network.as_bytes()))
     }
 
     /// Applies the local rules of a kept text to every one kept under the address of one of
     /// `holders` (active holders of the stored contact `peer`) and ends the ones they end: a text
-    /// that is gone, a text past its age limit. Reads the profile only. Returns the texts that
-    /// may move; a text the send gate holds back stays kept and counts as still queued. A close of
-    /// the handle ends it before the next text, which stays kept.
+    /// that is gone, a text past its age limit. Reads the profile only. Returns the texts of
+    /// `network` that may move; one the send gate holds back stays kept and counts as still queued,
+    /// and one of another network stays kept for the drain of its own. A close of the handle ends
+    /// it before the next text, which stays kept.
     pub(super) async fn settle_pending(
         &self,
         peer: &AccountId,
         holders: &[RemoteDevice],
+        network: &NetworkId,
         report: &mut ResendReport,
     ) -> Result<Vec<DuePending>, SdkError> {
         let settings = self.profile.outbox_settings();
@@ -334,7 +354,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 }
                 let history = history_row_of(&written, &copy);
                 let facts = PendingFacts { now, history, gate };
+                let drained = copy.network() == network.as_bytes();
                 match verdict(&settings, &facts) {
+                    PendingVerdict::Move | PendingVerdict::Stay if !drained => {}
                     PendingVerdict::Move => due.push(DuePending {
                         address: address.clone(),
                         id: *copy.id(),
@@ -402,7 +424,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let mut point = self.closing.rows();
         for (done, copy) in mine.iter().enumerate() {
             if point.stops().await {
-                return self.leave_kept(device, mine.len() - done, report);
+                return self.leave_kept(device, network, mine.len() - done, report);
             }
             if self.profile.queue_state(&address, &copy.id)? != Some(CoreState::Pending) {
                 continue;
@@ -439,22 +461,23 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 Err(other) => return Err(other),
             };
             if stays {
-                return self.leave_kept(device, mine.len() - done, report);
+                return self.leave_kept(device, network, mine.len() - done, report);
             }
         }
         Ok(false)
     }
 
     /// The end of a pass that leaves `left` texts of `device` kept: they are counted and the
-    /// address waits. The answer of [`Messenger::move_pending`] then.
+    /// address waits in `network`. The answer of [`Messenger::move_pending`] then.
     fn leave_kept(
         &self,
         device: &RemoteDevice,
+        network: &NetworkId,
         left: usize,
         report: &mut ResendReport,
     ) -> Result<bool, SdkError> {
         report.still_queued += left;
-        self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+        self.wait_after_failure(device, network, timestamp_ms(self.clock.as_ref())?)?;
         Ok(true)
     }
 

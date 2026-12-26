@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The queued copy and its stored value.
 //!
-//! Format 3, exact, no trailing byte: the format byte, the message id (16), the
+//! Format 4, exact, no trailing byte: the format byte, the message id (16), the
 //! sequence (`u64` big-endian: the place of the copy in the queue of its
 //! address, assigned only by `enqueue_in`), the enqueue time (`u64` big-endian,
-//! unix seconds), the route byte (`0x01` mailbox put, `0x02` intro), then
-//! behind a one-byte length (1 to 255) the network id of a mailbox put or the
-//! custodian node peer id of an intro, the attempt byte (`0x00` control,
-//! `0x01` first, `0x02` re-seal) and the history index (`u64` big-endian, 0
-//! for a control copy), for a text copy only the base key of the session state
-//! the blob was sealed on (33, canonical), then the blob behind a four-byte
-//! length (1 to `MAX_BLOB_BYTES`). An older format has no reader. A value longer than
-//! `MAX_QUEUED_VALUE_BYTES` is refused before a field is read. The blob is
-//! ciphertext, but it names a contact's device: the type has no `Debug`,
+//! unix seconds), the route byte (`0x01` mailbox put, `0x02` intro, `0x03`
+//! mailbox put of a message that had a copy by intro), the network id and, for
+//! an intro only, the custodian node peer id, each behind a one-byte length (1
+//! to 255), the attempt byte (`0x00` control, `0x01` first, `0x02` re-seal), the
+//! history index (`u64` big-endian, 0 for a control copy), for a text copy only
+//! the canonical base key of the session state the blob was sealed on (33), then
+//! the blob behind a four-byte length (1 to `MAX_BLOB_BYTES`). An older format
+//! has no reader. The blob names a contact's device: the type has no `Debug`,
 //! `Display`, `Clone` or serialization. Layout: ADR 0021 section 2.6.2.
 
 use pigeon_core::outbox::{
-    MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId, attempt::Attempt, state::CopyKind,
+    MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId,
+    attempt::Attempt,
+    inbox_read::{AckPlace, AckReach},
+    state::CopyKind,
 };
 use pigeon_core::record::{RecordReader, RecordWriter, require_canonical};
 use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
@@ -28,37 +30,49 @@ use super::state_key::{SealedBlob, StateBaseKey};
 use crate::error::{OutboxError, StoreError};
 
 /// The format byte of the one layout this version writes and reads.
-const FORMAT: u8 = 3;
+const FORMAT: u8 = 4;
 
 /// The route byte of a mailbox put.
-pub(super) const ROUTE_MAILBOX: u8 = 0x01;
+const ROUTE_MAILBOX: u8 = 0x01;
 
 /// The route byte of an intro blob, offered first to the custodian it names.
-pub(super) const ROUTE_INTRO: u8 = 0x02;
+const ROUTE_INTRO: u8 = 0x02;
 
-/// Where a queued copy goes.
+/// The route byte of a mailbox put of a message that had a copy by intro.
+const ROUTE_MAILBOX_AFTER_INTRO: u8 = 0x03;
+
+/// Where a queued copy goes, always inside the one network of its send.
 #[derive(PartialEq, Eq)]
 pub enum Route {
     /// A put to the mailbox of the device, through any node that serves it, by
-    /// the grant of this one network: the copy never goes by the grant of
-    /// another.
+    /// the grant of this network.
     Mailbox {
-        /// The network id bytes, 1 to 255.
+        /// The id bytes of the network of the send, 1 to 255.
         network: Vec<u8>,
     },
     /// An intro blob, sealed at this custodian, which is the node asked first.
     Intro {
+        /// The id bytes of the network of the send, 1 to 255.
+        network: Vec<u8>,
         /// The node peer id of the custodian, 1 to 255 bytes.
         custodian: Vec<u8>,
     },
 }
 
 impl Route {
-    /// The route byte of this route.
-    pub(super) const fn byte(&self) -> u8 {
+    /// The id bytes of the network of the send.
+    #[must_use]
+    pub fn network(&self) -> &[u8] {
         match self {
-            Self::Mailbox { .. } => ROUTE_MAILBOX,
-            Self::Intro { .. } => ROUTE_INTRO,
+            Self::Mailbox { network } | Self::Intro { network, .. } => network,
+        }
+    }
+
+    /// Where the acknowledgement of a copy that goes by this route may arrive.
+    const fn ack_reach(&self) -> AckReach {
+        match self {
+            Self::Mailbox { .. } => AckReach::OwnNetwork,
+            Self::Intro { .. } => AckReach::EveryNetwork,
         }
     }
 }
@@ -71,6 +85,7 @@ pub struct QueuedCopy {
     sequence: u64,
     enqueued_at: u64,
     route: Route,
+    ack_reach: AckReach,
     attempt: Attempt,
     /// The base key of the state the blob was sealed on: a text copy has one, a control copy none.
     state: Option<StateBaseKey>,
@@ -84,7 +99,7 @@ impl QueuedCopy {
     ///
     /// # Errors
     /// [`OutboxError::CopyInvalid`] for an empty blob, a blob above
-    /// `MAX_BLOB_BYTES`, a mailbox route with no network id or one longer than
+    /// `MAX_BLOB_BYTES`, a route with no network id or one longer than
     /// `MAX_NETWORK_ID_BYTES`, an intro route with no custodian or one longer
     /// than `MAX_NODE_PEER_ID_BYTES`.
     pub fn new(
@@ -118,15 +133,19 @@ impl QueuedCopy {
         state: Option<StateBaseKey>,
         blob: Vec<u8>,
     ) -> Option<Self> {
-        let route_fits = match &route {
-            Route::Mailbox { network } => (1..=MAX_NETWORK_ID_BYTES).contains(&network.len()),
-            Route::Intro { custodian } => (1..=MAX_NODE_PEER_ID_BYTES).contains(&custodian.len()),
+        let network_fits = (1..=MAX_NETWORK_ID_BYTES).contains(&route.network().len());
+        let custodian_fits = match &route {
+            Route::Mailbox { .. } => true,
+            Route::Intro { custodian, .. } => {
+                (1..=MAX_NODE_PEER_ID_BYTES).contains(&custodian.len())
+            }
         };
         let blob_fits = (1..=MAX_BLOB_BYTES).contains(&blob.len());
-        (route_fits && blob_fits).then_some(Self {
+        (network_fits && custodian_fits && blob_fits).then_some(Self {
             id,
             sequence: 0,
             enqueued_at,
+            ack_reach: route.ack_reach(),
             route,
             attempt,
             state,
@@ -162,6 +181,16 @@ impl QueuedCopy {
         &self.route
     }
 
+    /// Where the acknowledgement of the message may arrive: of this copy, or of an earlier copy
+    /// that this one replaces.
+    #[must_use]
+    pub fn ack_place(&self) -> AckPlace<'_> {
+        AckPlace {
+            network: self.route.network(),
+            reach: self.ack_reach,
+        }
+    }
+
     /// Which attempt of its message the copy is, with the history row of a
     /// text copy.
     #[must_use]
@@ -184,18 +213,26 @@ impl QueuedCopy {
     /// The stored value of the copy at `sequence`. A copy built by
     /// [`QueuedCopy::new`] always fits the layout, so this does not fail.
     pub(super) fn encode_at(&self, sequence: u64) -> Vec<u8> {
+        self.encode_after(AckReach::OwnNetwork, sequence)
+    }
+
+    /// As [`QueuedCopy::encode_at`], for a copy that replaces one acknowledged within `earlier`: a
+    /// message that had a copy by intro may be acknowledged in any network, whatever its next
+    /// route.
+    pub(super) fn encode_after(&self, earlier: AckReach, sequence: u64) -> Vec<u8> {
         let mut out = RecordWriter::new(FORMAT);
         out.put(self.id.as_bytes());
         out.put_u64(sequence);
         out.put_u64(self.enqueued_at);
-        let bound = match &self.route {
-            Route::Mailbox { network } => network,
-            Route::Intro { custodian } => custodian,
-        };
-        out.put_u8(self.route.byte());
-        // `new` bounds the network id and the custodian to the one-byte length.
-        out.put_u8(u8::try_from(bound.len()).unwrap_or(u8::MAX));
-        out.put(bound);
+        out.put_u8(match (&self.route, self.ack_reach.with(earlier)) {
+            (Route::Intro { .. }, _) => ROUTE_INTRO,
+            (Route::Mailbox { .. }, AckReach::OwnNetwork) => ROUTE_MAILBOX,
+            (Route::Mailbox { .. }, AckReach::EveryNetwork) => ROUTE_MAILBOX_AFTER_INTRO,
+        });
+        put_short(&mut out, self.route.network());
+        if let Route::Intro { custodian, .. } = &self.route {
+            put_short(&mut out, custodian);
+        }
         out.put_u8(self.attempt.as_byte());
         out.put_u64(self.attempt.history_index());
         if let Some(state) = &self.state {
@@ -216,13 +253,15 @@ impl QueuedCopy {
         let id = MessageId::from_bytes(reader.array::<MESSAGE_ID_LEN>().ok()?);
         let sequence = reader.u64().ok()?;
         let enqueued_at = reader.u64().ok()?;
-        let route = match reader.u8().ok()? {
-            ROUTE_MAILBOX => Route::Mailbox {
-                network: reader.prefixed_u8().ok()?.to_vec(),
-            },
-            ROUTE_INTRO => Route::Intro {
-                custodian: reader.prefixed_u8().ok()?.to_vec(),
-            },
+        let route_byte = reader.u8().ok()?;
+        let network = reader.prefixed_u8().ok()?.to_vec();
+        let (route, ack_reach) = match route_byte {
+            ROUTE_MAILBOX => (Route::Mailbox { network }, AckReach::OwnNetwork),
+            ROUTE_MAILBOX_AFTER_INTRO => (Route::Mailbox { network }, AckReach::EveryNetwork),
+            ROUTE_INTRO => {
+                let custodian = reader.prefixed_u8().ok()?.to_vec();
+                (Route::Intro { network, custodian }, AckReach::EveryNetwork)
+            }
             _ => return None,
         };
         let attempt_byte = reader.u8().ok()?;
@@ -237,6 +276,7 @@ impl QueuedCopy {
         reader.finish().ok()?;
         let copy = Self {
             sequence,
+            ack_reach,
             ..Self::of_parts(id, enqueued_at, route, attempt, state, blob)?
         };
         require_canonical(value, &copy.encode_at(sequence)).ok()?;
@@ -244,16 +284,21 @@ impl QueuedCopy {
     }
 }
 
+/// Writes `bytes` behind their one-byte length, to which every maker of a copy bounds them.
+pub(super) fn put_short(out: &mut RecordWriter, bytes: &[u8]) {
+    out.put_u8(u8::try_from(bytes.len()).unwrap_or(u8::MAX));
+    out.put(bytes);
+}
+
 // The fixed part of the stored value is the constant that core derives the
 // largest value from.
-const _: () = assert!(MAX_NETWORK_ID_BYTES == MAX_NODE_PEER_ID_BYTES);
 const _: () = assert!(
     1 + MESSAGE_ID_LEN
         + 8
         + 8
         + 1
-        + 1
-        + MAX_NODE_PEER_ID_BYTES
+        + (1 + MAX_NETWORK_ID_BYTES)
+        + (1 + MAX_NODE_PEER_ID_BYTES)
         + 1
         + 8
         + BASE_KEY_BYTES

@@ -16,7 +16,8 @@
 
 use std::sync::Arc;
 
-use pigeon_crypto::{account::AccountId, device::DeviceId};
+use pigeon_core::outbox::inbox_read::OwnMailboxes;
+use pigeon_crypto::{account::AccountId, device::DeviceId, session::record::SessionRecordAddress};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::grant_fanout::{DoneEntry, FanoutRecord, Pending};
 
@@ -60,9 +61,9 @@ impl FanoutReport {
     }
 
     /// The fan-out records left for a later run: a correspondent that could not
-    /// be reached or fetched or that still has unsent copies, a device a node
-    /// refused, a network this run was not for, and a stored value that does not
-    /// read as a record.
+    /// be reached or fetched or that still has unsent copies in this network, a
+    /// device a node refused, a network this run was not for, and a stored value
+    /// that does not read as a record.
     #[must_use]
     pub const fn pending(&self) -> usize {
         self.pending
@@ -473,8 +474,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
 
     /// Where to tell the held contact `held`, decided from the profile alone, so that no node is
     /// asked about a contact with nothing to tell in this network, one that no grant may go to now
-    /// or one whose queued copies go first. With nothing left to tell by the held list, a node is
-    /// asked for the list once more before the record ends: the held one may be out of date.
+    /// or one whose copies queued in this network go first; a copy of another network holds back no
+    /// grant. With nothing left to tell by the held list, a node is asked for the list once more
+    /// before the record ends: the held one may be out of date.
     fn nodes_of_held(
         &self,
         held: &AccountId,
@@ -496,13 +498,26 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             .profile
             .held_contact_grant_refusal(held, run.network)?
             .is_err();
-        if refused || self.profile.holds_unsent_copy(held)? {
+        if refused || self.queues_in(&contact, run.network)? {
             return Ok(Asked::Nobody(Step::Pending));
         }
         let account = SdkAccountId::from_crypto(*held);
         let target = self.target_of_contact(&account, run.roles)?;
         let nodes = target.card().node_addresses().map(str::to_owned).collect();
         Ok(Asked::At(nodes))
+    }
+
+    /// Whether a copy for an active device of `contact` is queued that a send in `network` would
+    /// queue behind.
+    fn queues_in(&self, contact: &StoredContact, network: &NetworkId) -> Result<bool, SdkError> {
+        let mailboxes = OwnMailboxes::unread(network.as_bytes());
+        for device in contact.active_holders() {
+            let address = SessionRecordAddress::of(&device)?;
+            if self.profile.queue_head(&address, &mailboxes)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The contact of `account` with its list as the first node of `nodes` that answers serves it:

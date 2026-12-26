@@ -19,6 +19,7 @@ use crate::received_write_key::ReceivedWriteKey;
 use crate::registration_id::RegistrationId;
 use crate::secret_payload::SecretPayload;
 use crate::write_grant::{ReceivedWriteGrant, WriteGrant};
+use pigeon_proto::mailbox_v1::{MAILBOX_KEYS_DOMAIN, MAILBOX_PUT_DOMAIN};
 
 /// A record of `kind` with the hedged nonce `wrap` would draw, for any pair of
 /// mailbox id and public half and any scalar: what a writer with a bug could have
@@ -93,8 +94,13 @@ fn a_sealed_mailbox_key_opens_with_its_root_key_and_signs_as_before() {
     let reread = WrappedMailboxKey::from_bytes(&wrapped.to_bytes()).expect("round trip");
     let opened = MailboxKey::open_sealed(&root_key, &reread, &public).expect("open");
     assert_eq!(opened.public_key().expect("public"), public);
-    let signature = opened.sign(b"after a restart").expect("sign");
-    assert_eq!(public.verify(b"after a restart", &signature), Ok(()));
+    let signature = opened
+        .sign(MAILBOX_KEYS_DOMAIN, b"after a restart")
+        .expect("sign");
+    assert_eq!(
+        public.verify(MAILBOX_KEYS_DOMAIN, b"after a restart", &signature),
+        Ok(())
+    );
 }
 
 #[test]
@@ -108,8 +114,13 @@ fn a_sealed_write_key_opens_with_its_root_key_and_signs_as_before() {
     let opened =
         MailboxWriteKey::open_sealed(&root_key, &reread, &mailbox_id, &public).expect("open");
     assert_eq!(opened.public_key().expect("public"), public);
-    let signature = opened.sign(b"after a restart").expect("sign");
-    assert_eq!(public.verify(b"after a restart", &signature), Ok(()));
+    let signature = opened
+        .sign(MAILBOX_PUT_DOMAIN, b"after a restart")
+        .expect("sign");
+    assert_eq!(
+        public.verify(MAILBOX_PUT_DOMAIN, b"after a restart", &signature),
+        Ok(())
+    );
 }
 
 #[test]

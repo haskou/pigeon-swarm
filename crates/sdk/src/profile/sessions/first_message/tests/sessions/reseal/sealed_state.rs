@@ -29,9 +29,9 @@ pub(super) fn current_state(alice: &Party, bob: &Party) -> BaseKey {
 /// The one copy of Alice for Bob's device that a node took.
 fn awaiting(alice: &Party, bob: &Party) -> AwaitingRecord {
     let address = SessionRecordAddress::of(&bob.remote()).unwrap();
-    let copies = alice.profile.due_copies(&address, u64::MAX).unwrap();
+    let mut copies = alice.profile.due_copies(&address, u64::MAX).unwrap();
     assert_eq!(copies.len(), 1);
-    copies[0]
+    copies.remove(0)
 }
 
 /// A message of Bob's device on a state it starts itself, for he read nothing of Alice. It
@@ -131,7 +131,7 @@ async fn a_text_that_a_refused_put_moves_to_the_intro_queue_names_its_new_seal_a
             .profile
             .queue_head(
                 &SessionRecordAddress::of(&bob.remote()).unwrap(),
-                &OwnMailboxes::unread(),
+                &OwnMailboxes::unread(b"public"),
             )
             .unwrap()
             .unwrap()

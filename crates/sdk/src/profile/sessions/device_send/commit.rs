@@ -87,7 +87,8 @@ impl Profile {
     /// as a queued copy for `target.device` in the same transaction, so a copy
     /// the caller then fails to send is sent again by the drain. `silent` is the state that
     /// `conversation` just replaced because the text of `queue` got no answer on it: the other
-    /// texts for the device that a node took and that were sealed on it are due from now on.
+    /// texts for the device in the network of `queue` that a node took and that were sealed on it
+    /// are due from now on. The silence in one network makes no copy of another due.
     pub(super) fn seal_and_commit(
         &self,
         conversation: &mut OutboundConversation,
@@ -100,7 +101,11 @@ impl Profile {
         let DeviceAndBasis { basis, device } = target;
         ensure_holder(basis, device)?;
         let silent = silent
-            .map(|state| SessionRecordAddress::of(device).map(|address| (address, state)))
+            .zip(queue)
+            .map(|(state, queue)| {
+                let of = (state, queue.route.network());
+                SessionRecordAddress::of(device).map(|address| (address, of))
+            })
             .transpose()?;
         // Before the seal: a clock that cannot stamp the copy refuses the send
         // before the ratchet moves.
@@ -151,8 +156,8 @@ impl Profile {
                     history_failed = error.history();
                     error.into_store()
                 })?;
-            if let Some((address, state)) = &silent {
-                make_due_in(transaction, address, Some(state), now)?;
+            if let Some((address, of)) = &silent {
+                make_due_in(transaction, address, Some(*of), now)?;
             }
             Ok(())
         });

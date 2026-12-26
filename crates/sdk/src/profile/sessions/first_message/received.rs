@@ -16,6 +16,7 @@ use std::{future::Future, pin::Pin};
 use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_core::{inbox::OpenOutcome, payload::BlobSource};
 use pigeon_crypto::account::AccountId;
+use pigeon_proto::identity_records::NetworkId;
 use zeroize::Zeroizing;
 
 use crate::error::SdkError;
@@ -199,7 +200,7 @@ impl Profile {
         &self,
         mut opened: OpenOutcome,
         source: &GrantSource<'_>,
-        from: BlobSource,
+        from: ReadFrom<'_>,
         home: Home,
     ) -> Result<(Received, Replies), ShownBefore> {
         let grant = opened.take_write_grant();
@@ -210,10 +211,12 @@ impl Profile {
         let id = opened.message_id().copied();
         let sent_ms = opened.sender_time_ms();
         note_sender_time(&opened);
-        let due = AckDue::minted(self, source.sender, id.as_ref());
+        let due = from
+            .network
+            .and_then(|_| AckDue::minted(self, source.sender, id.as_ref()));
         let entry = id
             .zip(sent_ms)
-            .map(|(id, sent_ms)| ShownId::new(source.sender, id, sent_ms));
+            .map(|(id, sent_ms)| ShownId::new(source.sender, id, sent_ms, from.network));
         let received = match home {
             Home::Request => Received::Request(*source.sender.account_id()),
             Home::Conversation(standing) => Received::of(opened, standing),
@@ -244,7 +247,7 @@ impl Profile {
         }
         let replies = Replies {
             held,
-            answer: IntroAnswer::minted(self, source.sender, from, repeat),
+            answer: IntroAnswer::minted(self, source.sender, from.source, repeat),
             // A text whose id was not recorded was not stored: it is shown and not acknowledged.
             ack: due.filter(|_| state == IdState::Recorded),
             granted,
@@ -278,6 +281,16 @@ impl Profile {
             stored @ (Received::Request(_) | Received::Control) => Ok((stored, IdState::Unnamed)),
         }
     }
+}
+
+/// Where a contact's message was read.
+#[derive(Clone, Copy)]
+pub(in crate::profile) struct ReadFrom<'a> {
+    /// The mailbox or the intro queue.
+    pub(in crate::profile) source: BlobSource,
+    /// The network of that queue, `None` when the reader does not say
+    /// (`ProfileInbox::reading`): nothing is acknowledged then.
+    pub(in crate::profile) network: Option<&'a NetworkId>,
 }
 
 /// A message whose text a second insert of its id found shown already: what is owed for the

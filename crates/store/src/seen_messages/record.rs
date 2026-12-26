@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The values of the records of the set of seen message ids. Each has one fixed length, so a value
-//! that passes its reader is the one value its record is written as:
+//! The values of the records of the set of seen message ids. Each layout is exact, so a value that
+//! passes its reader is the one value its record is written as:
 //!
 //! - shown entry, 17 bytes, format `0x02`: format, first-seen as unix seconds (`u64` big endian),
 //!   sender time as unix milliseconds (`u64` big endian);
-//! - owed entry, 50 bytes, format `0x02`: format, first-seen, sender time, the 32-byte hash of the
-//!   device key of the sender device the copy came from and that device id (`1..=127`);
+//! - owed entry, 52 to 306 bytes, format `0x03`: format, first-seen, sender time, the 32-byte hash
+//!   of the device key of the sender device the copy came from, that device id (`1..=127`) and,
+//!   behind a one-byte length (1 to 255), the id of the network whose mailbox the copy came in;
 //! - count of one account, 3 bytes, format `0x01`: format, the count as `u16` big endian,
 //!   `1..=PER_SENDER_CAP` (no entry is no record);
 //! - count of the set, 5 bytes, format `0x01`: format, the count as `u32` big endian,
@@ -15,28 +16,29 @@
 //! - count of the watermarks, 5 bytes, format `0x01`: format, the count as `u32` big endian,
 //!   `1..=WATERMARK_CAP`.
 //!
-//! The reader refuses every other length, format byte and count (an entry of format `0x01` is no
+//! The reader refuses every other length, format byte and count (an entry of an older format is no
 //! entry: nothing reads it); the writer refuses to write a value the reader would refuse.
 
-use pigeon_core::record::{LayoutError, RecordReader};
+use pigeon_core::record::{LayoutError, RecordReader, RecordWriter};
 use pigeon_core::seen_messages::{PER_SENDER_CAP, TOTAL_CAP, watermark::WATERMARK_CAP};
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
+use pigeon_proto::identity_records::MAX_NETWORK_ID_BYTES;
 
 use super::OwedAck;
 use crate::error::{SeenMessageError, StoreError};
 
-/// The format byte of an entry, shown or owed.
-const ENTRY_FORMAT: u8 = 0x02;
+/// The format byte of a shown entry.
+const SHOWN_FORMAT: u8 = 0x02;
+
+/// The format byte of an owed entry.
+const OWED_FORMAT: u8 = 0x03;
 
 /// The format byte of the counts, the watermarks and the floor.
 const FORMAT: u8 = 0x01;
 
 /// The length of a shown entry.
 pub(super) const SHOWN_LEN: usize = 1 + 8 + 8;
-
-/// The length of an owed entry.
-pub(super) const OWED_LEN: usize = 1 + 8 + 8 + DEVICE_ADDRESS_HASH_LEN + 1;
 
 /// The length of the count of one account.
 pub(super) const COUNT_LEN: usize = 1 + 2;
@@ -71,7 +73,7 @@ fn layout(_: LayoutError) -> StoreError {
 
 /// The value of a shown entry with the times `times`.
 pub(super) fn encode_shown(times: Times) -> [u8; SHOWN_LEN] {
-    let mut value = [ENTRY_FORMAT; SHOWN_LEN];
+    let mut value = [SHOWN_FORMAT; SHOWN_LEN];
     value[1..9].copy_from_slice(&times.first_seen.to_be_bytes());
     value[9..].copy_from_slice(&times.sender_time_ms.to_be_bytes());
     value
@@ -82,36 +84,54 @@ pub(super) fn encode_shown(times: Times) -> [u8; SHOWN_LEN] {
 /// # Errors
 /// [`SeenMessageError::SeenMessageMalformed`] for any value the writer would not write.
 pub(super) fn decode_shown(value: &[u8]) -> Result<Times, StoreError> {
-    let mut reader = RecordReader::open_exact(value, ENTRY_FORMAT, SHOWN_LEN).map_err(layout)?;
+    let mut reader = RecordReader::open_exact(value, SHOWN_FORMAT, SHOWN_LEN).map_err(layout)?;
     times(&mut reader)
 }
 
 /// The value of the owed entry `owed`.
-pub(super) fn encode_owed(owed: &OwedAck) -> [u8; OWED_LEN] {
-    let mut value = [ENTRY_FORMAT; OWED_LEN];
-    value[1..9].copy_from_slice(&owed.first_seen().to_be_bytes());
-    value[9..17].copy_from_slice(&owed.sender_time_ms().to_be_bytes());
-    value[17..17 + DEVICE_ADDRESS_HASH_LEN].copy_from_slice(owed.device_key_hash());
-    value[OWED_LEN - 1] = owed.device_id().get();
+///
+/// # Errors
+/// [`SeenMessageError::SeenMessageMalformed`] for a network id that is empty or above
+/// [`MAX_NETWORK_ID_BYTES`].
+pub(super) fn encode_owed(owed: &OwedAck) -> Result<Vec<u8>, StoreError> {
+    let mut value = RecordWriter::new(OWED_FORMAT);
+    value.put_u64(owed.first_seen());
+    value.put_u64(owed.sender_time_ms());
+    value.put(owed.device_key_hash());
+    value.put_u8(owed.device_id().get());
     value
+        .put_prefixed_u8(network_id(owed.network())?)
+        .map_err(layout)?;
+    Ok(value.finish())
 }
 
 /// The owed entry `value` stands for.
 ///
 /// # Errors
 /// [`SeenMessageError::SeenMessageMalformed`] for any value the writer would not write, a device
-/// id outside `1..=127` included.
+/// id outside `1..=127` and an empty network id included.
 pub(super) fn decode_owed(value: &[u8]) -> Result<OwedAck, StoreError> {
-    let mut reader = RecordReader::open_exact(value, ENTRY_FORMAT, OWED_LEN).map_err(layout)?;
+    let mut reader = RecordReader::open(value, OWED_FORMAT).map_err(layout)?;
     let times = times(&mut reader)?;
     let device_key_hash = reader.array::<DEVICE_ADDRESS_HASH_LEN>().map_err(layout)?;
     let device_id = DeviceId::new(reader.u8().map_err(layout)?).map_err(|_| malformed())?;
+    let network = network_id(reader.prefixed_u8().map_err(layout)?)?.to_vec();
+    reader.finish().map_err(layout)?;
     Ok(OwedAck::new(
         times.first_seen,
         times.sender_time_ms,
         device_key_hash,
         device_id,
+        network,
     ))
+}
+
+/// `bytes` when their length is one a network id has.
+fn network_id(bytes: &[u8]) -> Result<&[u8], StoreError> {
+    (1..=MAX_NETWORK_ID_BYTES)
+        .contains(&bytes.len())
+        .then_some(bytes)
+        .ok_or_else(malformed)
 }
 
 /// The two times at the start of an entry.

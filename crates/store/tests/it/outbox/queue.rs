@@ -397,10 +397,12 @@ fn an_account_with_only_awaiting_copies_is_held_but_has_nothing_queued() {
 
     let held = queued_accounts(&profile.database).unwrap();
 
-    assert!(held.holds_account(&account(SEED_A)) && held.holds_queued(&account(SEED_A)));
-    assert!(held.holds_account(&account(SEED_B)));
-    assert!(
-        !held.holds_queued(&account(SEED_B)),
+    assert!(held.holds_account(&account(SEED_A)) && held.holds_account(&account(SEED_B)));
+    let kinds = held.kinds_by_part();
+    let queued = kinds.iter().filter(|(_, kinds)| kinds.queued).count();
+    assert_eq!(
+        (kinds.len(), queued),
+        (2, 1),
         "a copy a node took is not queued"
     );
 }

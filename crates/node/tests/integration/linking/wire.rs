@@ -297,10 +297,10 @@ async fn a_repeated_bundle_field_or_a_non_minimal_length_is_invalid() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_challenge_purpose_the_node_does_not_know_is_invalid() {
-    // Purposes 0 to 4 are defined (0 and 3 are refused for other reasons);
-    // 5 is not defined in this version.
+    // Purposes 0 to 5 are defined (0 and 3 are refused for other reasons);
+    // 6 is not defined in this version.
     let mut wire = Wire::start().await;
-    wire.expect_invalid(raw_challenge(5, &[0x42; 32]), "purpose 5")
+    wire.expect_invalid(raw_challenge(6, &[0x42; 32]), "purpose 6")
         .await;
 }
 

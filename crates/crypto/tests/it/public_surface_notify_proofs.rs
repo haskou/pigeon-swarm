@@ -40,7 +40,7 @@ fn the_mailbox_subscribe_functions_have_the_documented_signatures() {
         &ChallengeNonce,
     ) -> Result<(), MailboxProofError> = MailboxNotifySubscribe::verify;
     let _: fn(&[u8], &MailboxId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
-        MailboxNotifySubscribe::signed_bytes;
+        MailboxNotifySubscribe::signed_fields;
 }
 
 #[test]
@@ -69,5 +69,5 @@ fn the_intro_subscribe_functions_have_the_documented_signatures() {
         &[u8; ACCOUNT_ID_LEN],
         u8,
         &ChallengeNonce,
-    ) -> Result<Vec<u8>, MailboxProofError> = IntroNotifySubscribe::signed_bytes;
+    ) -> Result<Vec<u8>, MailboxProofError> = IntroNotifySubscribe::signed_fields;
 }

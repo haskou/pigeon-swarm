@@ -16,6 +16,7 @@ use pigeon_crypto::{
         name::HandleName,
     },
     identity_records::handle_entry::HandleEntryDraft,
+    network_access_proof::AccessConnection,
     signature_gate::VerificationGate,
 };
 use pigeon_node::{
@@ -35,12 +36,16 @@ use pigeon_node::{
 };
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{
+    challenge::ChallengeNonce,
     directory::{
-        DirectoryRequest, DirectoryResponse, HandleIndexKind, HandlePublishOutcome, RecordKind,
+        DirectoryRequest, DirectoryResponse, HandleIndexKind, HandlePublishOutcome, ProveAccess,
+        RecordKind,
     },
     handle_entry::HandleKind,
     identity_records::NetworkId,
-    mailbox_v1::{AdmissionTokenBytes, Request, Response, limits::ADMISSION_TOKEN_BYTES},
+    mailbox_v1::{
+        AdmissionTokenBytes, ChallengeRequest, Request, Response, limits::ADMISSION_TOKEN_BYTES,
+    },
 };
 
 use rusqlite::Connection;
@@ -296,6 +301,71 @@ pub async fn connected_in(
             DirectoryResponse::OpenNetwork
         );
     }
+    (client, node)
+}
+
+/// The challenge for a proof of `account` on the connection of `client` to `node`.
+pub async fn access_challenge(
+    client: &mut TestClient,
+    node: PeerId,
+    account: &Account,
+) -> ChallengeNonce {
+    let challenge = ChallengeRequest::NetworkAccess(account.account_id_bytes());
+    let answer = client.request_v1(node, Request::Challenge(challenge)).await;
+    match answer.unwrap() {
+        Response::Challenge { nonce } => nonce,
+        other => panic!("no challenge: {other:?}"),
+    }
+}
+
+/// The proof of `device` of `account` for the connection of `client` to `node` in
+/// `network`, over `nonce`.
+pub fn access_proof(
+    client: &TestClient,
+    node: PeerId,
+    network: &str,
+    (account, device): (&Account, &Device),
+    nonce: &ChallengeNonce,
+) -> ProveAccess {
+    let connection = AccessConnection {
+        network_id: &id(network),
+        node_peer_id: &client.authenticated_peer(node).to_bytes(),
+        client_peer_id: &client.local_peer_id().to_bytes(),
+    };
+    account.access_proof(device, &connection, nonce)
+}
+
+/// Proves `device` of `account` on the connection of `client` to `node`, which is in
+/// `network`, and returns the answer.
+pub async fn prove(
+    client: &mut TestClient,
+    node: PeerId,
+    network: &str,
+    who: (&Account, &Device),
+) -> DirectoryResponse {
+    let nonce = access_challenge(client, node, who.0).await;
+    let proof = access_proof(client, node, network, who, &nonce);
+    let request = DirectoryRequest::ProveAccess(Box::new(proof));
+    client.directory_request(node, request).await.unwrap()
+}
+
+/// The answer to a proof that opens `networks`.
+pub fn opens(networks: &[&str]) -> DirectoryResponse {
+    DirectoryResponse::ProveAccess {
+        networks: networks.iter().map(|network| id(network)).collect(),
+        incomplete: false,
+    }
+}
+
+/// A client whose connection to `served` is in `network` and proved that it is `device`
+/// of `account`, whatever the node made of it.
+pub async fn proven_in(
+    served: &ServedIntro,
+    network: &str,
+    who: (&Account, &Device),
+) -> (TestClient, PeerId) {
+    let (mut client, node) = client_in(served, network).await;
+    prove(&mut client, node, network, who).await;
     (client, node)
 }
 

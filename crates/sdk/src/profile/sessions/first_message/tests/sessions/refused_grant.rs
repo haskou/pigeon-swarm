@@ -232,7 +232,7 @@ async fn a_text_sealed_for_the_intro_queue_after_a_refusal_never_goes_back_to_th
     assert!(queued_rows(&alice) == sealed, "nothing is sealed again");
     let head = alice
         .profile
-        .queue_head(&address_of(&bob), &OwnMailboxes::unread())
+        .queue_head(&address_of(&bob), &OwnMailboxes::unread(b"public"))
         .unwrap()
         .unwrap();
     assert!(matches!(head.route(), Route::Intro { .. }));
@@ -371,6 +371,7 @@ async fn a_text_whose_history_row_is_gone_counts_as_dropped_on_both_routes() {
         network: b"public".to_vec(),
     };
     let to_the_intro_node = || Route::Intro {
+        network: b"public".to_vec(),
         custodian: fixed_peer_id(1).to_bytes(),
     };
     for (route, puts) in [(to_the_mailbox(), 1), (to_the_intro_node(), 0)] {

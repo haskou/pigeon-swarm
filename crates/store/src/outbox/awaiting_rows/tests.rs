@@ -36,7 +36,7 @@ fn due_at(database: &Database, address: &SessionRecordAddress, now: u64) -> Awai
 }
 
 fn holds_due_at(database: &Database, address: &SessionRecordAddress, now: u64) -> bool {
-    holds_due_awaiting(database, address, &OutboxSettings::default(), now).unwrap()
+    holds_due_awaiting(database, address, &[1], &OutboxSettings::default(), now).unwrap()
 }
 
 /// Queues message copy `byte` for `address` and has a node take it: one awaiting row.
@@ -117,12 +117,15 @@ fn a_row_that_is_not_the_record_its_name_says_is_deleted_by_the_read_of_its_addr
     assert_eq!(awaiting_names(&profile.database), [honest]);
 }
 
+/// Where the key stands in the value of a row.
+const KEY: usize = 43;
+
 /// The copy `byte` of `address`, whose stored key becomes a second encoding of the same point:
 /// only a writer that holds the database key makes such a row.
 fn damage_the_key(database: &Database, address: &SessionRecordAddress, byte: u8) {
     let name = awaiting_name(address, &id(byte));
     let mut value = database.get(&name).unwrap().unwrap().to_vec();
-    *value.last_mut().unwrap() |= 0x80;
+    value[KEY + 32] |= 0x80;
     RawRecords::put(database, &name, &value).unwrap();
 }
 
@@ -294,15 +297,14 @@ fn outbox_rows(database: &Database) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
-fn only_the_first_round_copies_of_the_address_on_the_named_state_become_due() {
-    /// Where the attempt byte, the due time and the key stand in the value of a row.
+fn only_the_first_round_copies_of_the_address_on_the_named_state_and_network_become_due() {
+    /// Where the attempt byte and the due time stand in the value of a row.
     const ATTEMPT: usize = 17;
     const DUE_TIME: std::ops::Range<usize> = 27..35;
-    const KEY: usize = 43;
     let moment = NOW + 3600;
     let other_state = mothers::device_auth_public_key().serialize();
     for (named, expected) in [
-        (None, [1, 2].as_slice()),
+        (None, [1, 2, 6].as_slice()),
         (Some(SealedBlob::for_tests(&[]).state), &[1]),
         (Some(StateBaseKey::from_bytes(&other_state).unwrap()), &[2]),
     ] {
@@ -318,6 +320,9 @@ fn only_the_first_round_copies_of_the_address_on_the_named_state_become_due() {
         plant_at(database, &device, 3, ATTEMPT, &[2]);
         // Copy 4 is due already, and its due time stays.
         plant_at(database, &device, 4, DUE_TIME.start, &moment.to_be_bytes());
+        // Copy 6 is on the state of copy 1 and was sent in another network.
+        awaiting(database, &device, 6);
+        plant_at(database, &device, 6, KEY + 33 + 1, &[2]);
         let queued = QueuedCopy::new(
             id(9),
             NOW,
@@ -343,15 +348,31 @@ fn only_the_first_round_copies_of_the_address_on_the_named_state_become_due() {
         work_count::reset();
         database
             .transaction(|transaction| {
-                make_due_in(transaction, &device, named.as_ref(), moment)?;
+                let of = named.as_ref().map(|state| (state, [1].as_slice()));
+                make_due_in(transaction, &device, of, moment)?;
                 // Once more a second later: a copy that is due keeps its due time.
-                make_due_in(transaction, &device, named.as_ref(), moment + 1)
+                make_due_in(transaction, &device, of, moment + 1)
             })
             .unwrap();
 
         assert_eq!(work_count::take().canonical_key_checks, 0);
         assert!(outbox_rows(database) == wanted, "due: {expected:?}");
     }
+}
+
+#[test]
+fn a_due_copy_is_held_in_its_own_network_alone() {
+    let profile = Profile::new();
+    let device = address_of(1, mothers::device_auth_public_key());
+    awaiting(&profile.database, &device, 1);
+    let settings = OutboxSettings::default();
+    let holds = |network: &[u8], now| {
+        holds_due_awaiting(&profile.database, &device, network, &settings, now).unwrap()
+    };
+
+    assert!(holds(&[1], DUE));
+    assert!(!holds(&[1], DUE - 1));
+    assert!(!holds(&[2], DUE));
 }
 
 #[test]

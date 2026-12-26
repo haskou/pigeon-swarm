@@ -20,6 +20,7 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 use pigeon_core::{payload::BlobSource, schedule::period_elapsed, time::seconds_of};
 use pigeon_crypto::clock::Clock;
 use pigeon_platform::error_chain::chain_text;
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{own_mailboxes::OwnMailbox, received_grants::ReceivedGrant};
 
 use self::after_open::AfterOpen;
@@ -245,14 +246,15 @@ fn withholds_put_with(
             .is_some_and(|address| withholds_put_at(class_u_node, &address))
 }
 
-/// The normal handler of a receiver beside its `directory` connection. The inbox refuses a message
-/// for a fetch of its contact's list only for a connection that makes that fetch.
+/// The normal handler of a receiver of `network` beside its `directory` connection. The inbox
+/// refuses a message for a fetch of its contact's list only for a connection that makes that fetch.
 fn handler_beside<'profile>(
     directory: Option<&mut Box<dyn ReceiverDirectory + 'profile>>,
     profile: &'profile Profile,
     clock: &Arc<dyn Clock>,
+    network: &NetworkId,
 ) -> Box<dyn Opens + 'profile> {
-    let mut inbox = profile.inbox(Arc::clone(clock));
+    let mut inbox = profile.inbox(Arc::clone(clock)).reading(network);
     if directory.is_some_and(|directory| directory.contacts().is_some()) {
         inbox = inbox.asking_for_contact_lists();
     }
@@ -263,7 +265,12 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// The receiver over `parts`: its inbox opens the blobs and its one linking
     /// state is asked first.
     pub(super) fn over(mut parts: ReceiverParts<'profile, N, I>) -> Self {
-        let opens = handler_beside(parts.directory.as_mut(), parts.profile, &parts.clock);
+        let opens = handler_beside(
+            parts.directory.as_mut(),
+            parts.profile,
+            &parts.clock,
+            parts.mailbox.network(),
+        );
         let linking = parts.profile.linking().clone();
         Self::assemble(parts, opens, linking)
     }
@@ -389,7 +396,12 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// Takes the `directory` connection that a later dial opened, with the handler that goes with
     /// it. The handler before it kept nothing that is not in the store.
     pub(super) fn take_directory(&mut self, mut directory: Box<dyn ReceiverDirectory + 'profile>) {
-        self.opens = handler_beside(Some(&mut directory), self.profile, &self.clock);
+        self.opens = handler_beside(
+            Some(&mut directory),
+            self.profile,
+            &self.clock,
+            self.mailbox.network(),
+        );
         self.directory = Some(directory);
     }
 
@@ -711,9 +723,23 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         }
     }
 
-    /// Whether this receiver reads the mailbox of `profile`.
-    pub(super) fn is_of(&self, profile: &Profile) -> bool {
-        std::ptr::eq(self.profile, profile)
+    /// Refuses this receiver for a call of a messenger of `profile` in `network` unless it reads
+    /// the mailbox of that profile in that network.
+    ///
+    /// # Errors
+    /// [`SdkError::ReceiverOfAnotherProfile`] and [`SdkError::ReceiverOfAnotherNetwork`].
+    pub(super) fn check_reads(
+        &self,
+        profile: &Profile,
+        network: &NetworkId,
+    ) -> Result<(), SdkError> {
+        if !std::ptr::eq(self.profile, profile) {
+            return Err(SdkError::ReceiverOfAnotherProfile);
+        }
+        if self.mailbox.network() != network {
+            return Err(SdkError::ReceiverOfAnotherNetwork);
+        }
+        Ok(())
     }
 
     /// Polls every `interval` until a message opens, the linking handler takes

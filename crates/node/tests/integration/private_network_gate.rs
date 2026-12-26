@@ -156,7 +156,10 @@ async fn listen<B: NetworkBehaviour>(swarm: &mut Swarm<B>, address: &str) -> Mul
 
 /// Dials `address` from a plain swarm and drives both until the server admits
 /// the connection (`None`) or a behaviour denies it (the reason).
-async fn incoming(server: &mut Swarm<Recorded>, address: &Multiaddr) -> Option<Denial> {
+async fn incoming<B: NetworkBehaviour>(
+    server: &mut Swarm<B>,
+    address: &Multiaddr,
+) -> Option<Denial> {
     let mut client = swarm_with(|_| dummy::Behaviour);
     client
         .dial(
@@ -295,6 +298,19 @@ fn private(key: PublicKey) -> PrivateBehaviour {
             configured_peers: HashSet::new(),
         },
     )
+}
+
+#[tokio::test]
+async fn the_private_behaviour_denies_on_quic_a_peer_that_it_admits_on_tcp() {
+    let mut server = swarm_with(private);
+    let quic = listen(&mut server, QUIC_LISTEN).await;
+    let tcp = listen(&mut server, TCP_LISTEN).await;
+
+    let on_quic = incoming(&mut server, &quic).await;
+    let on_tcp = incoming(&mut server, &tcp).await;
+
+    assert_eq!(on_quic, Some(Denial::Address(AddressRefusal::NotPlainTcp)));
+    assert_eq!(on_tcp, None);
 }
 
 #[tokio::test]

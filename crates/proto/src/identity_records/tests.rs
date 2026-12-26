@@ -1017,23 +1017,26 @@ fn every_signed_message_starts_with_its_records_domain() {
         identity_doc()
             .signed_message()
             .expect("valid")
-            .starts_with(IDENTITY_DOC_DOMAIN)
+            .starts_with(IDENTITY_DOC_DOMAIN.as_bytes())
     );
     assert!(
         device_list()
             .signed_message()
             .expect("valid")
-            .starts_with(DEVICE_LIST_DOMAIN)
+            .starts_with(DEVICE_LIST_DOMAIN.as_bytes())
     );
     assert!(
         profile()
             .signed_message()
             .expect("valid")
-            .starts_with(PROFILE_DOMAIN)
+            .starts_with(PROFILE_DOMAIN.as_bytes())
     );
-    assert_eq!(IdentityDoc::DOMAIN, IDENTITY_DOC_DOMAIN);
-    assert_eq!(DeviceList::DOMAIN, DEVICE_LIST_DOMAIN);
-    assert_eq!(Profile::DOMAIN, PROFILE_DOMAIN);
+    assert_eq!(
+        IdentityDoc::DOMAIN.as_bytes(),
+        IDENTITY_DOC_DOMAIN.as_bytes()
+    );
+    assert_eq!(DeviceList::DOMAIN.as_bytes(), DEVICE_LIST_DOMAIN.as_bytes());
+    assert_eq!(Profile::DOMAIN.as_bytes(), PROFILE_DOMAIN.as_bytes());
 }
 
 /// Each binding field changes the signed bytes, so a signature cannot move to

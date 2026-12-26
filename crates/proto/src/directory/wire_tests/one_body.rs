@@ -69,8 +69,8 @@ fn foreign_first_byte_then_empty_entries(leading: &[u8]) -> (Vec<u8>, usize) {
 
 /// Leading fields protobuf skips as unknown when it reads a request.
 const FOREIGN_LEADING_FIELDS: [&[u8]; 4] = [
-    // A varint field 10 (a tag no message of the protocol has).
-    &[0x50, 0x00],
+    // A varint field 13 (a tag no message of the protocol has).
+    &[0x68, 0x00],
     // A length-delimited field 12, empty.
     &[0x62, 0x00],
     // A varint field 11.
@@ -79,9 +79,10 @@ const FOREIGN_LEADING_FIELDS: [&[u8]; 4] = [
     &[0x5a, 0x00],
 ];
 
-/// Leading bytes that protobuf itself refuses for a request: fields 1 and 9 as
-/// a varint (their bodies are length-delimited) and field number zero.
-const REFUSED_LEADING_FIELDS: [&[u8]; 3] = [&[0x08, 0x01], &[0x48, 0x01], &[0x00, 0x00]];
+/// Leading bytes that protobuf itself refuses for a request: fields 1, 9 and 10
+/// as a varint (their bodies are length-delimited) and field number zero.
+const REFUSED_LEADING_FIELDS: [&[u8]; 4] =
+    [&[0x08, 0x01], &[0x48, 0x01], &[0x50, 0x00], &[0x00, 0x00]];
 
 #[test]
 fn a_short_body_followed_by_a_body_of_any_kind_is_refused_before_protobuf_reads_it() {
@@ -103,8 +104,14 @@ fn a_short_body_followed_by_a_body_of_any_kind_is_refused_before_protobuf_reads_
             *pairs_by_first_tag.entry(bytes[0]).or_default() += 1;
         }
     }
-    // Every kind of first body is tried with at least one second body.
-    assert_eq!(pairs_by_first_tag.len(), every_request().len());
+    // Every kind of first body is tried with at least one second body, but for a
+    // proof of an account: it always fills its cap, so nothing fits behind it.
+    let full = DirectoryRequest::ProveAccess(Box::new(prove_access::proof()))
+        .encode()
+        .unwrap();
+    assert_eq!(caps::request_cap(full[0]), Ok(full.len()));
+    assert!(!pairs_by_first_tag.contains_key(&full[0]));
+    assert_eq!(pairs_by_first_tag.len() + 1, every_request().len());
     assert!(pairs_by_first_tag.values().all(|&pairs| pairs >= 1));
 }
 

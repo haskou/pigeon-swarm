@@ -114,7 +114,7 @@ fn sign_fields(signer_account: &Account, fields: Profile) -> Vec<u8> {
         &signer_account.identity().unwrap(),
         &signer_account.identity_pq().unwrap(),
         Profile::DOMAIN,
-        &message[Profile::DOMAIN.len()..],
+        &message[Profile::DOMAIN.as_bytes().len()..],
     )
     .unwrap();
     Signed {

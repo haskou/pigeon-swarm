@@ -7,7 +7,8 @@
 //! and the new queued row commit together or not at all, and both keep the message id: a message
 //! has one id and one live copy per address over the queued, awaiting and finished families. A
 //! continuation takes the queued caps only, because the message already holds its awaiting room
-//! or its queue place; a full queue refuses it and the caller's transaction rolls back.
+//! or its queue place; a full queue refuses it and the caller's transaction rolls back. It stays
+//! in the network of the copy it replaces, and it keeps where that copy may be acknowledged.
 
 use pigeon_core::outbox::{
     MessageId,
@@ -28,14 +29,14 @@ use crate::error::{OutboxError, StoreError};
 
 /// Seals again the copy `copy.id()` of `address` that awaits its acknowledgement of the first
 /// round: its awaiting record is deleted and `copy`, the one re-sealed copy of the same message
-/// (attempt `0x02`, same id and same history index), is queued at the next sequence of the
+/// (attempt `0x02`, same id, history index and network), is queued at the next sequence of the
 /// address. The only move from an awaiting record to a queued row.
 ///
 /// # Errors
 /// [`OutboxError::Transition`] when the copy does not await its acknowledgement as the first
 /// round (it is queued, finished, already re-sealed or unknown);
 /// [`OutboxError::CopyInvalid`] for a copy that is not a re-seal of the awaiting copy (another
-/// attempt or another history index); [`OutboxError::OutboxFull`] when the queued caps refuse it
+/// attempt, history index or network); [`OutboxError::OutboxFull`] when the queued caps refuse it
 /// (nothing is written); [`OutboxError::RecordMalformed`] for a row of the copy that is not
 /// canonical; [`StoreError::BackendFault`] and the authentication errors of the store.
 pub fn reseal_in(
@@ -53,7 +54,9 @@ pub fn reseal_in(
     let Attempt::Reseal { history_index } = copy.attempt() else {
         return Err(OutboxError::CopyInvalid.into());
     };
-    if record.attempt().history_index() != history_index {
+    let first = record.ack_place();
+    if record.attempt().history_index() != history_index || first.network != copy.route().network()
+    {
         return Err(OutboxError::CopyInvalid.into());
     }
     RawRecords::delete(transaction, &awaiting_name(address, copy.id()))?;
@@ -63,6 +66,7 @@ pub fn reseal_in(
         address,
         rows.next_sequence()?,
         copy,
+        first.reach,
         Admission::Continuation,
     )
 }
@@ -75,10 +79,10 @@ pub fn reseal_in(
 ///
 /// # Errors
 /// [`OutboxError::Transition`] when the copy is not queued (a node took it, it ended or it is
-/// unknown); [`OutboxError::CopyInvalid`] for a blob or a route the layout refuses;
-/// [`OutboxError::OutboxFull`] when the queued caps refuse the new copy (nothing is written);
-/// [`OutboxError::RecordMalformed`] for a row of the copy that is not canonical;
-/// [`StoreError::BackendFault`] and the authentication errors of the store.
+/// unknown); [`OutboxError::CopyInvalid`] for a blob or a route the layout refuses, and for a
+/// route in another network; [`OutboxError::OutboxFull`] when the queued caps refuse the new copy
+/// (nothing is written); [`OutboxError::RecordMalformed`] for a row of the copy that is not
+/// canonical; [`StoreError::BackendFault`] and the authentication errors of the store.
 pub fn reroute_in(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
@@ -93,6 +97,9 @@ pub fn reroute_in(
     let Some(Held::Queued { name, copy: old }) = held else {
         return Err(OutboxError::NotAnEnding.into());
     };
+    if route.network() != old.route().network() {
+        return Err(OutboxError::CopyInvalid.into());
+    }
     let replacement = QueuedCopy::new(*id, old.enqueued_at(), route, old.attempt(), sealed)?;
     RawRecords::delete(transaction, &name)?;
     put_queued(
@@ -101,6 +108,7 @@ pub fn reroute_in(
         address,
         old.sequence(),
         &replacement,
+        old.ack_place().reach,
         Admission::Continuation,
     )
 }

@@ -323,8 +323,9 @@ impl Config {
     }
 
     /// The blocking threads the runtime must allow: one for each job of every
-    /// class (two directory classes and three mailbox classes) and one for the
-    /// intro expiry sweep of each network: they are due at the same time. With
+    /// class (two directory classes and three mailbox classes), one for the
+    /// intro expiry sweep of each network and one for the look for changed members of
+    /// each private one: they are due at the same time. With
     /// fewer, a job past its bound would wait in the pending queue of tokio,
     /// which is unbounded; with this many no job waits there. This is the one
     /// sum, and `main` builds the runtime from it.
@@ -341,10 +342,12 @@ impl Config {
             .map_err(|error| error.to_string())?
             .threads();
         // The sum of the directory holds the sweep of the public network.
-        let sweeps = self
+        let private_networks = self
             .private_networks()
             .map_err(|error| error.to_string())?
             .len();
-        Ok(directory.saturating_add(mailbox).saturating_add(sweeps))
+        Ok(directory
+            .saturating_add(mailbox)
+            .saturating_add(private_networks.saturating_mul(2)))
     }
 }

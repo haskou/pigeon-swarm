@@ -383,7 +383,7 @@ async fn a_mark_stored_while_a_kept_text_is_sealed_stops_the_seal_and_clearing_i
             .profile
             .queue_head(
                 &SessionRecordAddress::of(&bob.remote()).unwrap(),
-                &OwnMailboxes::unread()
+                &OwnMailboxes::unread(b"public")
             )
             .unwrap()
             .is_none(),

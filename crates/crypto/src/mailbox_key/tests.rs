@@ -6,6 +6,7 @@ use super::*;
 use crate::mailbox_scalar::CurveScalar;
 use crate::test_support::assert_zeroize_on_drop;
 use pigeon_keys::test_support::{libsignal_accepts, with_group_order_added};
+use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;
 
 fn key() -> MailboxKey {
     MailboxKey::generate_for_tests().expect("key")
@@ -37,15 +38,20 @@ fn generated_keys_differ_and_have_canonical_public_halves() {
 fn a_signature_verifies_under_its_key_only_and_over_its_message_only() {
     let signer = key();
     let public = signer.public_key().expect("public key");
-    let signature = signer.sign(b"registration bytes").expect("sign");
-    assert_eq!(public.verify(b"registration bytes", &signature), Ok(()));
+    let signature = signer
+        .sign(MAILBOX_KEYS_DOMAIN, b"registration bytes")
+        .expect("sign");
     assert_eq!(
-        public.verify(b"registration byteS", &signature),
+        public.verify(MAILBOX_KEYS_DOMAIN, b"registration bytes", &signature),
+        Ok(())
+    );
+    assert_eq!(
+        public.verify(MAILBOX_KEYS_DOMAIN, b"registration byteS", &signature),
         Err(CryptoError::InvalidSignature)
     );
     let other = key().public_key().expect("public key");
     assert_eq!(
-        other.verify(b"registration bytes", &signature),
+        other.verify(MAILBOX_KEYS_DOMAIN, b"registration bytes", &signature),
         Err(CryptoError::InvalidSignature)
     );
 }
@@ -54,11 +60,15 @@ fn a_signature_verifies_under_its_key_only_and_over_its_message_only() {
 fn signatures_are_randomized_and_both_verify() {
     let signer = key();
     let public = signer.public_key().expect("public key");
-    let first = signer.sign(b"message").expect("sign");
-    let second = signer.sign(b"message").expect("sign");
+    let first = signer.sign(MAILBOX_KEYS_DOMAIN, b"message").expect("sign");
+    let second = signer.sign(MAILBOX_KEYS_DOMAIN, b"message").expect("sign");
     assert_ne!(first, second);
-    assert_eq!(public.verify(b"message", &first), Ok(()));
-    assert_eq!(public.verify(b"message", &second), Ok(()));
+    for signature in [first, second] {
+        assert_eq!(
+            public.verify(MAILBOX_KEYS_DOMAIN, b"message", &signature),
+            Ok(())
+        );
+    }
 }
 
 /// The same rule as for device signatures:
@@ -67,15 +77,18 @@ fn signatures_are_randomized_and_both_verify() {
 fn a_signature_with_the_group_order_added_is_refused() {
     let signer = key();
     let public = signer.public_key().expect("public key");
-    let signature = signer.sign(b"challenge").expect("sign");
+    let signature = signer
+        .sign(MAILBOX_KEYS_DOMAIN, b"challenge")
+        .expect("sign");
     let malleated = with_group_order_added(signature.as_bytes()).expect("s < L");
     assert!(libsignal_accepts(
         &public.serialize(),
-        b"challenge",
+        &[MAILBOX_KEYS_DOMAIN.as_bytes(), b"challenge"].concat(),
         &malleated
     ));
     assert_eq!(
         public.verify(
+            MAILBOX_KEYS_DOMAIN,
             b"challenge",
             &MailboxSignature::from_bytes(&malleated).expect("64 bytes")
         ),

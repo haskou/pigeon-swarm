@@ -54,8 +54,8 @@ answer is a key of the device itself.
    the device's ML-DSA-87 public key under its own label (section 2.2). The entry is under the dual identity signature
    of the list, so the contact, the node and the sibling devices learn the key of a device from the same signed record
    that names its authentication key (section 3).
-3. **Six device proofs carry two signatures** (section 4): the device bundle, CB1, the intro read, the intro confirm,
-   the one-time prekey batch and the history request. Each carries the `XEdDSA` signature of the device authentication
+3. **Seven device proofs carry two signatures** (section 4): the device bundle, CB1, the intro read, the intro confirm,
+   the one-time prekey batch, the history request and the network access proof. Each carries the `XEdDSA` signature of the device authentication
    key and an ML-DSA-87 signature of the device PQ key over the same bytes, with the ML-DSA-87 public key (2 592
    bytes) beside them. A verifier requires both, in a fixed order, and checks the public key against the hash of the
    signer's entry.
@@ -64,7 +64,7 @@ answer is a key of the device itself.
    keeps the proof of the temporary identity (section 4.4): classical under `pigeon.intro-read.v1` until the hybrid
    temporary identity of milestone M2.6b is built.
 5. **The caps follow the limits-file rule** (section 6): the `DeviceEntry` is 86 bytes, a `DeviceList` holds at most
-   640 entries (lowered from 1 024), and the six messages grow by at most 7 243 bytes each.
+   640 entries (lowered from 1 024), and the seven messages grow by at most 7 243 bytes each.
 6. **A first message with its records always uses the 64 KiB bucket or the 256 KiB bucket** (section 6.3). No bucket
    is added and no record is fetched from a node.
 
@@ -75,6 +75,7 @@ answer is a key of the device itself.
 | Intro read | `pigeon.intro-read.v2` | ADR 0021 section 2.7 layout, the domain replaced | the custodian node | M2.6b |
 | Intro confirm | `pigeon.intro-confirm.v2` | ADR 0021 section 2.7 layout, the domain replaced | the custodian node | M2.6b |
 | One-time prekey batch | `pigeon.prekey-batch.v2` | ADR 0014 section 2.6.1 rule 3 layout, the domain replaced | the node on publish | M2.6b |
+| Network access | `pigeon.network-access.v2` | [ADR 0039 section 2.1](0039-account-proof-on-a-private-connection.md#21-the-proof) layout, the domain replaced; `.v1` is built with the classical signature alone | the node of a connection | M2.6b |
 | History request | fixed by the history synchronisation design | not designed yet (section 9.1, row V1) | the node that serves the history | M2.10 |
 
 The `DeviceList` itself keeps its identity-key signatures and moves from `pigeon.device-list.v2` to
@@ -99,7 +100,7 @@ The `DeviceList` itself keeps its identity-key signatures and moves from `pigeon
   `Serialize`; it is read only by the signing function of its module and by the sealing function of section 2.3.
 - **One signer, one verifier.** The signing randomness `rnd` is the one-shot draw of row 21 of ADR 0013 (the same code
   path as `IdentityPqKey::sign`: the build shares the ML-DSA wrapper and does not copy it). A device PQ key signs only
-  the six domains of section 4, given as a closed enumeration, never a free byte string. One function verifies a
+  the seven domains of section 4, given as a closed enumeration, never a free byte string. One function verifies a
   device proof and every carrier calls it (section 4.3); no carrier checks a signature on its own.
 - **Residual of the dependency.** `ml-dsa` 0.1.1 leaves some stack intermediates unwiped (ADR 0012 R8). The device key
   has the same residual as the identity key and no other.
@@ -583,7 +584,7 @@ space limit exists yet and none is added here.
   profiles: two profiles have different root keys, so different `HK` and different ξ. Only a cloned profile repeats a
   draw, and a clone shares its device keys, so it lists one entry. An honest owner never signs a list that rule 2
   refuses (the planner check of rule 2).
-- **Key-use separation.** The device PQ key signs the six domains of section 4 only. The identity key never signs a
+- **Key-use separation.** The device PQ key signs the seven domains of section 4 only. The identity key never signs a
   device domain and the device PQ key never signs an identity domain; every domain is prefix-free against all others
   of all keys (registry test `no_two_signing_domains_are_prefix_related`). The identity ML-DSA key is never a device
   PQ key (rule 3).
@@ -601,7 +602,7 @@ space limit exists yet and none is added here.
   | ξ read only by signing and sealing | visibility (`pub(in crate::local_protection)` for the seal read); no seed read exists, so no pinned seed-reader row is added |
   | both signatures required, in order | one verifier function (section 4.3) taking a proof type that cannot be built with one half; a negative test per part |
   | the read proof form follows the queue owner, never the request | the node's intro read path (section 4.4); a negative test per mismatched shape and owner, and the equal-work test of ADR 0021 section 2.14 for both shapes |
-  | the device PQ key signs only device domains | a closed enumeration of the six domains as the signer's argument |
+  | the device PQ key signs only device domains | a closed enumeration of the seven domains as the signer's argument |
   | one hash function, one label | one function; the registry test `the_spec_registry_matches_the_code` holds the string |
 
   This ADR adds no guard, no source scan and no clippy ban: each rule is a type or visibility rule, a compile-fail
@@ -707,7 +708,7 @@ R3). The entry cap changes with the first of them, so a list of the new layout n
 
 ## Consequences
 
-- **A client** draws and seals one more key per device, signs each of six messages twice (177 us more per signature)
+- **A client** draws and seals one more key per device, signs each of seven messages twice (177 us more per signature)
   and keeps the PQ public key of every device it sends a first message from (inside the frame only). A first message
   is at least 64 KiB: a conversation start costs four times the bytes it did, once per session. Linking carries 32
   bytes more in the reply (section 9.2). A device that loses its sealed PQ key record is a lost device: it is replaced
@@ -715,7 +716,7 @@ R3). The entry cap changes with the first of them, so a list of the new layout n
 - **A node** verifies one more signature on every bundle, batch, intro read and intro confirm (31 us on top of 18 us),
   keeps 32 bytes more per join entry and up to 1.76 MiB per account instead of under 1 MiB, and serves a bundle of up
   to 9 336 bytes. An intro queue holds fewer first messages (V2).
-- **The protocol** gets one more required field in each of six messages and one in the list; every old fixture and
+- **The protocol** gets one more required field in each of seven messages and one in the list; every old fixture and
   vector is regenerated; nothing reads an old form.
 - **A contact or a custodian** learns nothing new from a signature: the public key travels with it and is already
   bound to the account and the device id.

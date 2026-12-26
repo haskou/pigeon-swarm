@@ -832,10 +832,14 @@ halves through `MailboxPublicKey::stand_in`. Tests outside this crate
 draw keys through `MailboxKey::generate_for_tests`, compiled only with the
 `test-support` feature.
 
-`MK` signs only its registered domains: `pigeon.mailbox-keys.v1` in
+`MK` signs only under its registered domains, held by the type
+`SigningDomain<MailboxKey>`: `pigeon.mailbox-keys.v1` in
 `crate::mailbox_registration`, `pigeon.mailbox-read.v1` in
-`crate::mailbox_read_proof` and `pigeon.mailbox-confirm.v1` in
-`crate::mailbox_confirm_proof`; there is no public "sign these bytes" method.
+`crate::mailbox_read_proof`, `pigeon.mailbox-confirm.v1` in
+`crate::mailbox_confirm_proof` and `pigeon.mailbox-notify.v1` in
+`crate::mailbox_notify_proof`. A product build has no public method that signs
+fields of the caller's choice; `MailboxKey::sign_for_tests` exists only in test
+builds.
 
 **Module notes: `crates/crypto/src/mailbox_scalar.rs`.**
 

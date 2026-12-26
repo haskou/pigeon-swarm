@@ -172,7 +172,7 @@ type StateOfRecord = fn(&[u8], &MessageId) -> Option<DeliveryState>;
 /// Where the state of a copy of a family is read.
 #[derive(Clone, Copy)]
 enum StateIn {
-    /// In the name: `None` for a name that is not canonical. The value, up to 262 480 bytes for
+    /// In the name: `None` for a name that is not canonical. The value, up to 262 736 bytes for
     /// a queued copy, is never read, so a page costs the same for a copy of any size.
     Name(fn(&str) -> Option<DeliveryState>),
     /// In the record under a canonical name.

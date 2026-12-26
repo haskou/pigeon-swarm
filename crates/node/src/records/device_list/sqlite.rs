@@ -28,6 +28,7 @@ use super::ports::{AccountKeyLookup, DeviceListStore, DevicePurge, PublishOutcom
 use super::publication::DeviceListPublication;
 use crate::records::database::RecordDatabase;
 use crate::records::device_floors;
+use crate::records::members::Members;
 use crate::records::write_path;
 use crate::records::{RecordFormat, RecordStoreError};
 
@@ -71,6 +72,8 @@ pub struct SqliteDeviceListStore {
     /// The node's one verification gate, shared by every record store.
     gate: NodeGate,
     database: RecordDatabase,
+    /// The members of the network in memory, for the set of a private one.
+    pub(super) members: Option<Arc<Members>>,
 }
 
 impl std::fmt::Debug for SqliteDeviceListStore {
@@ -106,7 +109,14 @@ impl SqliteDeviceListStore {
             purge,
             gate,
             database: RecordDatabase::open(path)?,
+            members: None,
         })
+    }
+
+    /// The same store, which keeps `members` in step with its file.
+    #[must_use]
+    pub(crate) fn with_members(self, members: Option<Arc<Members>>) -> Self {
+        Self { members, ..self }
     }
 
     /// Stores what `change` says, purges every key in `no_longer_active` (the
@@ -140,8 +150,8 @@ impl SqliteDeviceListStore {
         account_id: &AccountId,
         no_longer_active: &[(DeviceId, DeviceAuthPublicKey)],
     ) {
-        for (device_id, key) in no_longer_active {
-            self.purge.purged(account_id, *device_id, key);
+        for (device_id, _) in no_longer_active {
+            self.purge.purged(account_id.as_bytes(), device_id.get());
         }
     }
 }
@@ -207,6 +217,20 @@ pub(in crate::records) fn active_device_in(
         .and_then(|stored| stored.join.active_device(device_id)))
 }
 
+/// The active holder of each device id of `account_id`, the lowest id first, in the
+/// join stored in the file that `connection` is open on; none without a list.
+///
+/// # Errors
+/// As for [`active_device_in`].
+pub(in crate::records) fn active_devices_in(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<Vec<(DeviceId, DeviceAuthPublicKey)>, RecordStoreError> {
+    Ok(read_row(connection, account_id)?
+        .map(|stored| stored.join.devices().active())
+        .unwrap_or_default())
+}
+
 /// The row of `account_id`, with every check of a write: the join in its
 /// canonical form, the format a format, the record at the join's version. A row
 /// that fails one is an error, never "no row" and never repaired.
@@ -214,7 +238,7 @@ pub(in crate::records) fn active_device_in(
 /// The account is the bytes the caller names, compared with the account inside
 /// the stored state (`DeviceListJoin::from_stored_for_account`): no key is looked
 /// up or verified, so a read never takes a verification permit.
-pub(super) fn read_row(
+pub(in crate::records) fn read_row(
     connection: &Connection,
     account_id: &[u8; ACCOUNT_ID_BYTES],
 ) -> Result<Option<StoredList>, RecordStoreError> {

@@ -215,7 +215,8 @@ impl Profile {
         let device = pigeon_crypto::device::DeviceId::new(1).unwrap();
         let holder = contact.holder_of(device).unwrap();
         let sender = self.lists_fetched.confirm(&holder).unwrap();
-        let named = ShownId::new(&holder, id, self.history_time_ms());
+        let network = crate::test_network::network(b"public");
+        let named = ShownId::new(&holder, id, self.history_time_ms(), Some(&network));
         let recorded = self.record_received_text(&sender, text, Some(&named));
         assert_eq!(recorded.history, None);
         !matches!(recorded.id, IdState::Present(_))

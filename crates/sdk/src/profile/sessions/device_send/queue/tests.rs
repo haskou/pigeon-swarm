@@ -62,7 +62,10 @@ fn the_row_of_a_send_keeps_the_index_the_first_copy_wrote() {
 
 #[test]
 fn a_new_seal_is_queued_at_the_whole_seconds_of_its_row_time() {
-    let route = CopyRoute::Intro { custodian: vec![1] };
+    let route = CopyRoute::Intro {
+        network: b"public".to_vec(),
+        custodian: vec![1],
+    };
     let reseal = QueueCopy::resealed(
         MessageId::from_bytes([7; 16]),
         route.clone(),
@@ -79,8 +82,17 @@ fn a_new_seal_is_queued_at_the_whole_seconds_of_its_row_time() {
 #[test]
 fn the_commit_of_a_copy_of_a_text_hands_its_row_index_to_the_copies_that_follow() {
     let row = SentRow::at(5_000);
-    let first = QueueCopy::of_text(CopyRoute::Intro { custodian: vec![1] }, Arc::clone(&row));
-    let control = QueueCopy::fresh(CopyRoute::Intro { custodian: vec![1] });
+    let first = QueueCopy::of_text(
+        CopyRoute::Intro {
+            network: b"public".to_vec(),
+            custodian: vec![1],
+        },
+        Arc::clone(&row),
+    );
+    let control = QueueCopy::fresh(CopyRoute::Intro {
+        network: b"public".to_vec(),
+        custodian: vec![1],
+    });
 
     control.row_written(4);
     assert_eq!(row.index(), None, "a control copy has no row");

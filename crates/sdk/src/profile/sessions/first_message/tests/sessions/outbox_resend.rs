@@ -237,6 +237,7 @@ async fn a_copy_older_than_the_age_limit_ends_as_failed_and_is_never_sent() {
     let account = SdkAccountId::from_crypto(bob.account_id());
     // A copy queued eight days ago, past the age limit of seven.
     let stale = QueueCopy::fresh(CopyRoute::Intro {
+        network: b"public".to_vec(),
         custodian: fixed_peer_id(1).to_bytes(),
     });
     let queued_at = alice.profile.outbox_now().unwrap() - 8 * 24 * 3600;

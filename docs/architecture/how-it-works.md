@@ -1139,7 +1139,7 @@ Source: `pigeon-proto` `directory::bundle`, `directory::prekey_batch`; `pigeon-c
 `device_bundle`, `prekey_batch`; [ADR 0014](../adr/0014-identity-record-transport.md) section 2.6.
 
 Every signing domain the code registers, and who signs it. The list is the one in
-`crates/proto/src/signing_domains.rs`, which the tests compare with the registry of
+`crates/proto/src/signing_domains/registry.rs`, which the tests compare with the registry of
 [ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.3:
 
 | Signed by | Domains | Over |
@@ -1150,21 +1150,30 @@ Every signing domain the code registers, and who signs it. The list is the one i
 | Device key | `pigeon.session-binding.v1` | The CB1 binding of a first message |
 | Device key | `pigeon.intro-read.v1` | Read of an intro queue (also by a temporary device key) |
 | Device key | `pigeon.intro-confirm.v1` | Confirm of read intro blobs; the custodian node deletes them |
+| Device key | `pigeon.intro-notify.v1` | Subscribe to the notices of an intro queue |
+| Device key | `pigeon.network-access.v1` | Proof of an account on a connection, for the networks it opens |
 | Temporary device key | `pigeon.linking-close.v1`, `pigeon.linking-confirm.v1` | Device linking: close an invitation, confirm its intro queue |
 | Mailbox key `MK` | `pigeon.mailbox-keys.v1` | Mailbox registration record |
 | Mailbox key `MK` | `pigeon.mailbox-read.v1` | Read of a mailbox |
 | Mailbox key `MK` | `pigeon.mailbox-confirm.v1` | Confirm of read blobs; the node deletes them and keeps their digests |
+| Mailbox key `MK` | `pigeon.mailbox-notify.v1` | Subscribe to the notices of a mailbox |
 | Write key `WK` | `pigeon.mailbox-put.v1` | Write of a blob |
 | Device key, retired | `pigeon.mailbox-get.v1`, `pigeon.mailbox-register.v1` | Nothing signs them any more; they stay registered |
 | Identity key, retired | `pigeon.identity-doc.v1`, `pigeon.device-list.v1`, `pigeon.profile.v1` | The first layout of the identity records; nothing signs or reads them, they stay registered |
 | Registered, no code yet | `pigeon.governance-op.v1`, `pigeon.mls-binding.v1`, `pigeon.account-seal.v1` (identity key); `pigeon.rendezvous-envelope.v1` (node key) | Designed, not built (section 8) |
+
+A domain of the device key, the identity key, the mailbox key or the write key has a type
+that names its key kind (`SigningDomain<K>`). These keys sign and verify only under a domain
+of their own kind: anything else does not compile. A test that reads the source holds that
+every other `pigeon.` string is registered.
 
 A test refuses any two registered domains, across all keys, where one is a prefix of the other.
 An identity-key domain also never starts with a libsignal key type byte (`0x05`, `0x07`, `0x08`,
 `0x0A`), because the identity key also signs serialized prekeys, so a signed record can never be
 read as a signed prekey.
 
-Source: `pigeon-proto` `signing_domains` (the lists and the tests), `session_binding`,
+Source: `pigeon-proto` `signing_domain` (the type), `signing_domains` (the lists and the
+tests), `session_binding`,
 `mailbox_v1::domains`, `challenge`; `pigeon-crypto` `mailbox_confirm_proof`,
 `intro_confirm_proof`; [ADR 0011](../adr/0011-identity-signing-domains.md) section 2.2.
 
@@ -1245,6 +1254,8 @@ whose session data would pass one largest message. The
 receiver shows a text once, by its message id: the original and its new seal both open and are
 acknowledged under the one id, and the second one is not shown again (the ids it keeps are bounded
 per sender and expire).
+A message never leaves the network it was sent in: each stored copy names that network, and a send or a resend in another
+network neither tries it nor asks a node for it (ADR 0021 section 2.6.2, "The network of a copy").
 The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A text
 for an accepted contact that could not be sealed yet, because no node gave the keys of the contact,
 is kept in the same outbox with no text of its own (the text stays in the local history), shows as
@@ -2049,9 +2060,10 @@ Each item is one line; the guides list the details of what the binaries cannot d
 - Discovery beyond the peer cache and invitations (mDNS, the public DHT, peer exchange), replication and swarm storage.
 - Private networks for clients: a node runs one instance for each private network and keeps stores of
   its own for it ([ADR 0003](../adr/0003-private-network-transport.md) section 4,
-  [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md)), but no client opens a private
-  network yet, a connection cannot prove its account, and the certificate half of the membership gate
-  is not built.
+  [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md)). The owner of the node enters
+  accounts by command, and the node takes the proof of an account on a connection
+  ([ADR 0039](../adr/0039-account-proof-on-a-private-connection.md)). Not built: a client that
+  opens a private network and makes that proof, and the certificate half of the membership gate.
 - Governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The web client and the Node.js binding (section 1).

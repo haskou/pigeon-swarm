@@ -216,7 +216,7 @@ fn a_zero_floor_with_a_nonzero_count_is_refused_and_the_reverse() {
 /// The layout of ADR 0011 §2.2, written out by hand.
 #[test]
 fn the_signed_message_carries_the_checkpoint_byte_for_byte() {
-    let mut expected = DEVICE_LIST_DOMAIN.to_vec();
+    let mut expected = DEVICE_LIST_DOMAIN.as_bytes().to_vec();
     expected.extend_from_slice(&[0xa1; 32]);
     expected.extend_from_slice(&10_u64.to_be_bytes());
     expected.extend_from_slice(&4_u64.to_be_bytes());

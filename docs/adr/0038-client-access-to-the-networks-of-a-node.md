@@ -1,10 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # ADR 0038 — Client access to the networks of a node: one network per connection, stores of its own for each network, one answer for a network that is not there
 
-- Status: **Accepted** (2026-12-23). Built: the scope of a connection (section 2.1), the routing (2.2) without the
-  account proof, the refusal floor (2.3), the stores, their shares and their start states (2.4, 2.5). Not built: the
-  proof of an account on a connection and the membership check. Until they are, no connection reaches the directory or
-  the intro queues of a private network, and a private network takes a member only by the owner's hand.
+- Status: **Accepted** (2026-12-23). Built. The proof of an account on a connection and the membership check are
+  [ADR 0039](0039-account-proof-on-a-private-connection.md).
 - Custom construction: **yes, three, not cryptographic, for external review.** The network scope of a connection, the
   empty set with the refusal floor, and the refusal from memory. No library does any of them.
 - Spec: sections 4.2 (networks), 4.5 (limits of a node) and 3.6.4 (usernames).
@@ -85,8 +83,8 @@ it has a kind.
 | Connection that named N | K | G | Linking |
 |---|---|---|---|
 | N is not served, is closed (2.5), or has no key file | E | E | E (`DENIED`) |
-| N is served, and no account of N is proven on the connection | set of N | E | E (`DENIED`) |
-| N is served, and an account of N is proven on the connection (not built) | set of N | set of N | E (`DENIED`) |
+| N is served, and no member of N is proven on the connection | set of N | E | E (`DENIED`) |
+| N is served, and a member of N is proven on the connection ([ADR 0039](0039-account-proof-on-a-private-connection.md)) | set of N | set of N | E (`DENIED`) |
 
 A connection of a `--peer` that named a network has no replica treatment there: a `--peer` is a peer of the public network.
 Its `Put` with the replica flag is `INVALID` for every id alike.
@@ -101,8 +99,9 @@ true:
 - Every publish is in G: anybody can fetch the public records of an account and send them to N, and "stored" or "stale"
   would tell that N is there. The comparison of the answers turns red without this rule.
 
-**A stranger is refused from memory.** Only a request whose proof verified under a key that N holds, or that carries a
-live admission token of N, reaches the files of N. Every other K request is answered from a table in the memory of the
+**A stranger is refused from memory.** Only a request whose proof verified under a key that N holds, that carries a
+live admission token of N, or that comes from a proven member, reaches the files of N. The members are in a table of their
+own (ADR 0039). Every other K request is answered from a table in the memory of the
 node: it reads no file and waits for no write of a member. The set of each private network and E keep that table. The
 public set does not: there is nothing to hide in it.
 
@@ -134,14 +133,48 @@ transaction committed and before the lock goes. It is never ahead of the file.
 Its lock is held for one look-up or one change, never while a file is read, a signature checked or a hash made. ADR 0021
 section 2.14 has the bound of its memory.
 
-Only a request with a key or a token of N reaches its files, so a failure of a file is told to that holder alone, as
-`INTERNAL`.
+Only a request with a key, a token or a proven member account of N reaches its files, so a failure of a file is told to
+that holder alone, as `INTERNAL`.
 
 **Members and places.** A private network takes no first document from a client. The owner brings an account in. An
 account that the owner added **holds a place** in the set of N, as an account that published its first document on an open
 node does: the decision of the owner is its admission. So a member can publish new versions of its records and a username
 in N within the limits of ADR 0030, while an account whose records are in the set for another reason holds no place and is
 refused before any signature.
+
+`pigeon-node network-member add`, `remove` and `list` with `--network` are the decision of the owner. They run beside the
+node, on `directory.db` of N, and make no file. A file with other tables than this node writes is refused and stays as it
+is, as at the start (section 2.5): the open of the stores would make a lost table new, and an empty one has forgotten the
+version floors and the revoked keys.
+
+- **`add`** takes a file with the signed `IdentityDoc` and `DeviceList` of one account: for each, in this order, its length
+  in 4 bytes (big-endian) and its wire bytes, 1 to 65 520, and nothing after them. Both go through the code of a publish.
+  The document must list N. The count of the places, the place, both records and the row that tells the node (ADR 0039
+  section 2.3) are one write transaction: two commands cannot both take the last of the 28 672 places, and a crash leaves
+  no half member. An account that holds a place already gets the later records. A refusal stores nothing, but for the
+  list of a member, as a publish does (ADR 0014 section 2.4.1): a refused list leaves its revocations, and a list beside a
+  document that is older than the stored one is judged by the stored one and taken, or leaves its revocations. The answer is
+  still the refusal, and its text says what was stored. With a document that is not valid, has an older format, does not
+  list N or is of another account than the list, nothing is stored; an account leaves N by `remove`. The file says nothing about who made it: the owner compares the account id that the command
+  prints with the one that the person gives over another way.
+- **`remove`** deletes the place and every record of the account in `directory.db`, in one write transaction. The access
+  ends at the next request, because a grant is read from the file; an open notice stream of an intro queue ends at the look
+  of the node (ADR 0039 section 2.3). The node has then forgotten the versions and the revocations of the account: it is
+  added again only with a file made now, else an old list brings a revoked device back until a later one arrives.
+- **The intro queues** are in another file, whose bytes the running node counts in memory, so no command touches them. The
+  look deletes the queue of each device that a command revoked or removed. What is left: a change made while the node is
+  stopped, or of an account or a device that is not in memory (ADR 0039 section 2.3), leaves the queue until it expires, at
+  most `--intro-expiry-days` (30 at most), inside the intro share of N; so does a delete that fails, which the log tells. No
+  revoked or removed device can read it.
+- **The mailboxes** stay after `remove`: a mailbox names no account, and the node cannot link one to it (ADR 0021 section
+  2.0). Who holds the key of a mailbox goes on using it, its place in `--private-max-mailboxes` stays taken, and no command
+  removes it. A token that is not spent is taken back with `admission-token revoke`.
+- **`list`** shows each place: the account id, whether its document still lists N, and how many devices are active. An
+  account that left by a document of its own keeps its place in the count until `remove`.
+
+The admission tokens of N are rows of its own `mailboxes.db`. `admission-token issue`, `list` and `revoke` take `--network`
+and open that file alone, so a token of N opens nothing in another network. `issue` counts against
+`--private-max-mailboxes` and keeps the lock of the data directory: a running node reads the tokens at its start.
 
 ### 2.3 The refusal floor
 
@@ -151,7 +184,8 @@ multiple of **50 ms** (`PRIVATE_REFUSAL_FLOOR`) after the request arrived that i
 
 | Class of answer | Waits |
 |---|---|
-| any answer to a G or a linking request with no account proven on the connection | always |
+| any answer to a G or a linking request that was not granted | always |
+| the answer to `ProveAccess` | always |
 | an answer to a K request that is not a success, the status of a notify stream included | always |
 | an answer to a K request that is a success | no |
 | `INVALID` for a message that does not decode, `INTERNAL` for one that finds no room | always |
@@ -256,7 +290,8 @@ The last column depends on what else the machine writes, and does not show the e
 | `networks/none/` holds a row, or cannot be made or opened | the node does not start |
 | a file of the public set is damaged | the node does not start, as before |
 | a store of a private network finds damage while the node runs | the network is closed for its clients until the next start |
-| a store of a private network fails for another reason | `INTERNAL` to who holds a key or a token of the network, which means "ask again"; nobody else reaches it |
+| a store of a private network fails for another reason | `INTERNAL` to who holds a key or a token of the network and to a member who proved his account, which means "ask again"; nobody else reaches it |
+| `directory.db` holds more than 28 672 places (ADR 0039 section 2.4) | the network is closed for this run, as for a damaged file |
 
 A missing file is never made new. A new file would forget the version floors, the revoked keys and the confirmed
 messages, and old signed records would be taken again.

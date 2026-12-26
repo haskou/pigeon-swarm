@@ -7,7 +7,8 @@ Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
   health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
+  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`, or of one of its private networks. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
+  network-member   Add, remove and list the accounts of a private network of the node on `--data-dir`. Each command runs beside a serving node, which takes the change within two seconds. The node must have started once with the network
   invitation       Make a public invitation for a node that has no address yet
   operator-key     Commands on the operator key file (`--operator-key-file`)
   help             Print this message or the help of the given subcommand(s)
@@ -202,7 +203,8 @@ Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
   health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
+  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`, or of one of its private networks. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
+  network-member   Add, remove and list the accounts of a private network of the node on `--data-dir`. Each command runs beside a serving node, which takes the change within two seconds. The node must have started once with the network
   invitation       Make a public invitation for a node that has no address yet
   operator-key     Commands on the operator key file (`--operator-key-file`)
   help             Print this message or the help of the given subcommand(s)
@@ -413,7 +415,8 @@ Usage: pigeon-node [OPTIONS] [COMMAND]
 
 Commands:
   health           Exit 0 only when the node on `--data-dir` is listening and its store is writable; otherwise print why on stderr and exit 1. Meant for container healthchecks (the image has no shell): see `crate::health`
-  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
+  admission-token  Issue, list and revoke the single-use admission tokens of a node that runs with `--mailbox-admission token`, or of one of its private networks. `issue` takes the lock of `--data-dir`, so the node must be stopped; `list` and `revoke` run beside a serving node; none creates the registry
+  network-member   Add, remove and list the accounts of a private network of the node on `--data-dir`. Each command runs beside a serving node, which takes the change within two seconds. The node must have started once with the network
   invitation       Make a public invitation for a node that has no address yet
   operator-key     Commands on the operator key file (`--operator-key-file`)
   help             Print this message or the help of the given subcommand(s)

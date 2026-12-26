@@ -113,7 +113,7 @@ async fn a_sealed_copy_is_stored_with_the_session_row_and_is_the_blob_the_seal_r
 
     let head = alice
         .profile
-        .queue_head(&address_of(&bob), &OwnMailboxes::unread())
+        .queue_head(&address_of(&bob), &OwnMailboxes::unread(b"public"))
         .unwrap()
         .unwrap();
     assert_eq!(head.id(), &queue.id);
@@ -135,7 +135,7 @@ async fn a_send_with_no_queue_stores_no_copy() {
     assert!(
         alice
             .profile
-            .queue_head(&address_of(&bob), &OwnMailboxes::unread())
+            .queue_head(&address_of(&bob), &OwnMailboxes::unread(b"public"))
             .unwrap()
             .is_none()
     );
@@ -152,7 +152,7 @@ async fn copies_of_one_device_come_out_in_the_order_they_were_queued() {
 
     let head = alice
         .profile
-        .queue_head(&address, &OwnMailboxes::unread())
+        .queue_head(&address, &OwnMailboxes::unread(b"public"))
         .unwrap()
         .unwrap();
     assert_eq!(head.id(), &first.id);
@@ -163,7 +163,7 @@ async fn copies_of_one_device_come_out_in_the_order_they_were_queued() {
 
     let head = alice
         .profile
-        .queue_head(&address, &OwnMailboxes::unread())
+        .queue_head(&address, &OwnMailboxes::unread(b"public"))
         .unwrap()
         .unwrap();
     assert_eq!(head.id(), &second.id);
@@ -274,7 +274,7 @@ async fn a_revocation_drops_the_queued_copy_in_the_transaction_that_deletes_the_
     assert!(
         alice
             .profile
-            .queue_head(&address, &OwnMailboxes::unread())
+            .queue_head(&address, &OwnMailboxes::unread(b"public"))
             .unwrap()
             .is_none()
     );
@@ -348,7 +348,7 @@ async fn a_new_holder_of_a_reused_id_gets_no_copy_of_the_revoked_key() {
             .profile
             .queue_head(
                 &SessionRecordAddress::of(&holder).unwrap(),
-                &OwnMailboxes::unread()
+                &OwnMailboxes::unread(b"public")
             )
             .unwrap()
             .is_none()
@@ -445,7 +445,7 @@ async fn a_queued_copy_survives_a_restart_and_is_the_head_after_it() {
 
     let head = alice
         .profile
-        .queue_head(&address_of(&bob), &OwnMailboxes::unread())
+        .queue_head(&address_of(&bob), &OwnMailboxes::unread(b"public"))
         .unwrap()
         .unwrap();
     assert_eq!(head.id(), &queue.id);
@@ -522,7 +522,7 @@ async fn a_list_that_gives_the_id_of_an_unconfirmed_record_to_a_new_key_queues_n
         bob.profile
             .queue_head(
                 &SessionRecordAddress::of(&holder).unwrap(),
-                &OwnMailboxes::unread()
+                &OwnMailboxes::unread(b"public")
             )
             .unwrap()
             .is_none(),

@@ -15,7 +15,7 @@ use pigeon_proto::directory::DirectoryRequest;
 use pigeon_proto::directory::handle_limits::MAX_FETCH_HANDLES_RESPONSE_BYTES;
 use pigeon_proto::directory::limits::{
     ENVELOPE_FRAMING_BYTES, MAX_DIRECTORY_MESSAGE_BYTES, MAX_FETCH_BUNDLE_RESPONSE_BYTES,
-    MAX_SMALL_RESPONSE_BYTES,
+    MAX_PROVE_ACCESS_RESPONSE_BYTES, MAX_SMALL_RESPONSE_BYTES,
 };
 
 use super::response_budget::{ResponseHold, SharedBudget};
@@ -36,6 +36,8 @@ pub(super) const fn answer_reserve(request: &DirectoryRequest) -> usize {
         DirectoryRequest::LookupHandle { .. } | DirectoryRequest::SearchHandles { .. } => {
             MAX_FETCH_HANDLES_RESPONSE_BYTES + ENVELOPE_FRAMING_BYTES
         }
+        // The networks of an account.
+        DirectoryRequest::ProveAccess(_) => MAX_PROVE_ACCESS_RESPONSE_BYTES,
         // A version, two counts or an error code, and the `INVALID` of a message
         // that is not a request.
         DirectoryRequest::PublishRecord { .. }

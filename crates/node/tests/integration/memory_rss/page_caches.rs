@@ -10,17 +10,19 @@ use rusqlite::Connection;
 use super::peak_resident_bytes;
 use crate::{client_networks::support, common::intro_node::IntroNode};
 
-/// The connections of one set: five to the directory, one to the mailboxes and one
-/// to the intro queues.
-const CONNECTIONS_PER_SET: usize = 7;
+/// The connections of one set: a writer and a reader for each of the five stores of the
+/// directory, one to the mailboxes and one to the intro queues.
+const CONNECTIONS_PER_SET: usize = 12;
+/// The look for changed members of a private network, which keeps no page.
+const WITHOUT_A_CACHE: usize = 1;
 /// The sets beside the public one with 3 private networks: theirs and the empty one.
 const SETS: usize = 4;
-/// The cache of one connection at most: the default of `SQLite`, 2 000 KiB, and
-/// nobody sets another.
-const CACHE: usize = 2 << 20;
+/// The cache of one connection at most: 2 000 KiB of pages, the default of `SQLite`, which
+/// nobody changes, and what it keeps beside them.
+const CACHE: usize = 2_100 << 10;
 
-/// The open database files of this process under `networks/`, by folder. A database
-/// with a log is counted by the log, which each connection opens once.
+/// The open database files of this process under `networks/`, by folder. Each connection
+/// opens its database once; the log of one that has read nothing yet is not open.
 fn connections(node: &IntroNode) -> BTreeMap<String, usize> {
     let root = node.data_dir().join("networks");
     let mut found = BTreeMap::new();
@@ -32,7 +34,7 @@ fn connections(node: &IntroNode) -> BTreeMap<String, usize> {
             continue;
         };
         let name = inside.file_name().unwrap().to_str().unwrap();
-        if ["directory.db-wal", "mailboxes.db", "intro.db"].contains(&name) {
+        if ["directory.db", "mailboxes.db", "intro.db"].contains(&name) {
             let folder = inside.parent().unwrap().to_str().unwrap().to_owned();
             *found.entry(folder).or_default() += 1;
         }
@@ -41,7 +43,7 @@ fn connections(node: &IntroNode) -> BTreeMap<String, usize> {
 }
 
 #[test]
-fn a_set_of_stores_holds_seven_connections() {
+fn a_set_of_stores_holds_twelve_connections_with_a_page_cache() {
     // Opened once: the record stores and the intro service of a set refer to each
     // other, so a set that this process opened before keeps its files to the end.
     let flags = support::flags();
@@ -51,7 +53,10 @@ fn a_set_of_stores_holds_seven_connections() {
     // Two private networks and the empty set.
     assert_eq!(sets.len(), 3, "{sets:?}");
     assert!(
-        sets.values().all(|count| *count == CONNECTIONS_PER_SET),
+        sets.iter().all(|(set, count)| match set.as_str() {
+            "none" => *count == CONNECTIONS_PER_SET,
+            _ => *count == CONNECTIONS_PER_SET + WITHOUT_A_CACHE,
+        }),
         "{sets:?}"
     );
 }

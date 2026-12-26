@@ -662,8 +662,8 @@ The proof of a `ConfirmLinkingIntro` (ADR 0025 §2.6.8, and §2.8.3 "The
 confirm"): the new device deletes named blobs of its temporary intro queue
 at one node.
 
-The temporary device authentication key signs, with `XEdDSA`, the bytes
-`pigeon_proto::mailbox_v1::linking_confirm_signed_bytes` builds:
+The temporary device authentication key signs, with `XEdDSA`, the domain
+and the fields that `pigeon_proto::mailbox_v1::node_bound_confirm_fields` builds:
 
 ```text
 pigeon.linking-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || n names (32 each)
@@ -1376,7 +1376,7 @@ At the end of the grace, at a `CloseLinking` or at a node restart, the node dele
 
 **`CloseLinking`.** Signed bytes, by the temporary device key (a device-auth-key domain), node-bound like the intro read proof: `pigeon.linking-close.v1 || u8 len(node_peer_id) || node_peer_id || account_id (32) || nonce (32)`. The domain is 23 ASCII bytes and prefix-free (section 9.12); `node_peer_id` is the peer id the authenticated connection proved, never a value from a message. Steps: size 176, decode, exact lengths (`INVALID`); the nonce is a challenge entry with purpose `LINKING_CLOSE`, subject `intro_queue_key(account_id, 1)`, the same authenticated `PeerId`, unexpired, and is consumed (`DENIED` otherwise); a live bundle for `account_id` whose device key verifies the proof with a canonical scalar (`DENIED` otherwise); delete as above; answer `CloseLinkingResponse`. There is no stand-in-key verification for an unknown account. A close is never needed for safety (expiry deletes everything); it frees the prefix's slot and the reserve early. The new device closes after it accepted a provisioning (N7) and on cancel, **not** when the QR display ends at 120 s; at the end of the read grace (180 s) it sends one best-effort `CloseLinking`: `DENIED` counts as done, any other failure is ignored.
 
-**`ConfirmLinkingIntro`.** Signed bytes, by the temporary device key, node-bound: `pigeon.linking-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || name_1 (32) || ... || name_n (32)`, with `queue_key = intro_queue_key(account_id, 1)`, `1 <= n <= 64` (`MAX_GET_BLOBS`) and the names in strictly ascending byte order (the request carries them in that order; a request that breaks it is refused at decode). The domain is 25 ASCII bytes and prefix-free (section 9.12). The bytes are built by `pigeon_proto::mailbox_v1::linking_confirm_signed_bytes` and never parsed back. A blob's name is `SHA-256(blob)`, not the row id of the node's store (those ids are one counter over every queue); two identical blobs of one queue share a name and a confirm of that name deletes both. Steps:
+**`ConfirmLinkingIntro`.** Signed bytes, by the temporary device key, node-bound: `pigeon.linking-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || name_1 (32) || ... || name_n (32)`, with `queue_key = intro_queue_key(account_id, 1)`, `1 <= n <= 64` (`MAX_GET_BLOBS`) and the names in strictly ascending byte order (the request carries them in that order; a request that breaks it is refused at decode). The domain is 25 ASCII bytes and prefix-free (section 9.12). The fields after the domain are built by `pigeon_proto::mailbox_v1::node_bound_confirm_fields` and never parsed back. A blob's name is `SHA-256(blob)`, not the row id of the node's store (those ids are one counter over every queue); two identical blobs of one queue share a name and a confirm of that name deletes both. Steps:
 
 1. Size 2 992 (from the first byte), decode, exact lengths, 1 to 64 names strictly ascending (`INVALID`).
 2. Expired invitations are closed first, so a confirm after the grace finds no binding even before the sweep.
@@ -1642,7 +1642,7 @@ The custodian's "stored" answer to a `PutIntro` is the only acknowledgement the 
 
 ### 9.12 Registry, network rule and values
 
-**Strings for the registry.** The four strings of the linking are rows of the one registry table, [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4): `pigeon.linking-bundle.v1` (the bundle, section 9.2), `pigeon.linking-fingerprint.v1` (the fingerprint of the code, section 9.3), `pigeon.linking-close.v1` (the close proof, section 9.5) and `pigeon.linking-confirm.v1` (the confirm of the temporary queue, section 9.5). The lines of `IDENTITY_KEY_SIGNING_DOMAINS`, the hash-prefix list and `DEVICE_AUTH_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs` are checked against that table by tests; no HKDF info is registered.
+**Strings for the registry.** The four strings of the linking are rows of the one registry table, [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4): `pigeon.linking-bundle.v1` (the bundle, section 9.2), `pigeon.linking-fingerprint.v1` (the fingerprint of the code, section 9.3), `pigeon.linking-close.v1` (the close proof, section 9.5) and `pigeon.linking-confirm.v1` (the confirm of the temporary queue, section 9.5). The lines of `IDENTITY_KEY_SIGNING_DOMAINS`, the hash-prefix list and `DEVICE_AUTH_SIGNING_DOMAINS` in `crates/proto/src/signing_domains/registry.rs` are checked against that table by tests; no HKDF info is registered.
 
 The four are prefix-free against each other and against every registered string (no registered string starts with `pigeon.l`; `pigeon.linking-close.v1` differs from `pigeon.linking-bundle.v1` at byte 15 and `pigeon.linking-confirm.v1` from `pigeon.linking-close.v1` at byte 16, counting from 0, and both from `pigeon.intro-read.v1` at byte 7), follow `pigeon.<purpose>.v<N>` and start with `p`.
 

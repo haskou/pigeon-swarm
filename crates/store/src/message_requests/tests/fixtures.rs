@@ -363,7 +363,7 @@ pub(super) fn message_id(number: u8) -> MessageId {
 /// An owed seen entry of (`stranger`, `message_id(number)`), as the receive of a text of a request
 /// stores it: first seen at [`NOW`], owed to device 1 of the key hash `[7; 32]`.
 pub(super) fn plant_owed(database: &Database, stranger: &Stranger, number: u8) {
-    let owed = OwedAck::new(NOW, NOW * 1000, [7; 32], DeviceId::new(1).unwrap());
+    let owed = OwedAck::new(NOW, NOW * 1000, [7; 32], DeviceId::new(1).unwrap(), vec![1]);
     let added = database
         .transaction(|transaction| {
             seen_messages::insert_owed_in(

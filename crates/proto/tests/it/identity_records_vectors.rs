@@ -37,7 +37,7 @@ fn the_frozen_identity_doc_decodes_re_encodes_and_rebuilds_its_signed_message() 
     assert_eq!(signed.encode().expect("encodes"), encoded);
     let message = signed.fields.signed_message().expect("valid");
     assert_eq!(message, value("identity_doc.signed"));
-    assert!(message.starts_with(IDENTITY_DOC_DOMAIN));
+    assert!(message.starts_with(IDENTITY_DOC_DOMAIN.as_bytes()));
     assert_eq!(signed.fields.account_id.to_vec(), value("account_id"));
     assert_eq!(signed.fields.version, 1);
     let networks: Vec<&[u8]> = signed
@@ -56,7 +56,7 @@ fn the_frozen_device_list_decodes_re_encodes_and_rebuilds_its_signed_message() {
     assert_eq!(signed.encode().expect("encodes"), encoded);
     let message = signed.fields.signed_message().expect("valid");
     assert_eq!(message, value("device_list.signed"));
-    assert!(message.starts_with(DEVICE_LIST_DOMAIN));
+    assert!(message.starts_with(DEVICE_LIST_DOMAIN.as_bytes()));
     assert_eq!(signed.fields.version, 2);
     // Three keys: device 1, and device 2 with its first key revoked and its
     // id given to a new key (spec §3.10.4).
@@ -126,7 +126,7 @@ fn the_frozen_profile_decodes_re_encodes_and_rebuilds_its_signed_message() {
     assert_eq!(signed.encode().expect("encodes"), encoded);
     let message = signed.fields.signed_message().expect("valid");
     assert_eq!(message, value("profile.signed"));
-    assert!(message.starts_with(PROFILE_DOMAIN));
+    assert!(message.starts_with(PROFILE_DOMAIN.as_bytes()));
     assert_eq!(signed.fields.version, 3);
     assert_eq!(signed.fields.display_name, "Alice");
     assert_eq!(signed.fields.bio, "Courier of notes.\nSecond line \u{3a9}");

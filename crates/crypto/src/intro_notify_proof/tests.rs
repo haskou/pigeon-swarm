@@ -3,6 +3,10 @@
 //! The frozen vectors, with an independent oracle, are in
 //! `tests/it/notify_proof_vectors.rs`.
 
+use pigeon_proto::mailbox_v1::{INTRO_CONFIRM_DOMAIN, INTRO_READ_DOMAIN};
+use pigeon_proto::session_binding::SESSION_BINDING_DOMAIN;
+use pigeon_proto::signing_domain::{DeviceAuth, SigningDomain};
+
 use super::*;
 use crate::intro_read_proof::IntroReadProof;
 use crate::mothers;
@@ -46,22 +50,24 @@ fn public(key: &DeviceAuthKey) -> DeviceAuthPublicKey {
 }
 
 /// A subscribe for (`account_id`, `device_id`) carrying `key`'s signature over
-/// `signed`.
+/// `signed` under `domain`.
 fn subscribe_over(
     key: &DeviceAuthKey,
     account_id: &[u8; ACCOUNT_ID_LEN],
     device_id: DeviceId,
+    domain: SigningDomain<DeviceAuth>,
     signed: &[u8],
 ) -> IntroNotifySubscribe {
     let mut bytes = account_id.to_vec();
     bytes.push(device_id.get());
-    bytes.extend_from_slice(key.sign(signed).expect("sign").as_bytes());
+    bytes.extend_from_slice(key.sign(domain, signed).expect("sign").as_bytes());
     read_back(&bytes)
 }
 
 #[test]
 fn the_signed_bytes_are_the_domain_the_peer_id_the_account_the_device_and_the_nonce() {
-    let signed = IntroNotifySubscribe::signed_bytes(PEER, &[5; 32], 2, &nonce(9)).expect("bytes");
+    let fields = IntroNotifySubscribe::signed_fields(PEER, &[5; 32], 2, &nonce(9)).expect("bytes");
+    let signed = [INTRO_NOTIFY_DOMAIN.as_bytes(), &fields].concat();
     assert_eq!(&signed[..22], b"pigeon.intro-notify.v1");
     assert_eq!(signed[22], 8);
     assert_eq!(&signed[23..31], PEER);
@@ -157,32 +163,27 @@ fn a_read_proof_of_the_same_key_queue_node_and_nonce_is_no_subscribe() {
 fn a_signature_over_another_domain_by_the_same_key_is_refused() {
     let key = device_key();
     let account_bytes = *account_a().as_bytes();
-    let mut next_version = INTRO_NOTIFY_DOMAIN.to_vec();
-    *next_version.last_mut().expect("not empty") = b'2';
-    let signed_under = |domain: &[u8]| {
-        node_bound_message(domain, PEER, &[&account_bytes, &[1], nonce(1).as_bytes()])
-            .expect("bytes")
-    };
+    let signed =
+        IntroNotifySubscribe::signed_fields(PEER, &account_bytes, 1, &nonce(1)).expect("bytes");
     for other_domain in [
-        &b"pigeon.intro-read.v1"[..],
-        b"pigeon.intro-confirm.v1",
-        b"pigeon.mailbox-notify.v1",
-        next_version.as_slice(),
+        INTRO_READ_DOMAIN,
+        INTRO_CONFIRM_DOMAIN,
+        SESSION_BINDING_DOMAIN,
     ] {
-        let subscribe =
-            subscribe_over(&key, &account_bytes, device(1), &signed_under(other_domain));
+        let subscribe = subscribe_over(&key, &account_bytes, device(1), other_domain, &signed);
         assert_eq!(
             subscribe.verify(&public(&key), PEER, &nonce(1)),
             Err(MailboxProofError::InvalidSignature),
             "{}",
-            other_domain.escape_ascii()
+            other_domain.as_bytes().escape_ascii()
         );
     }
     let own = subscribe_over(
         &key,
         &account_bytes,
         device(1),
-        &signed_under(INTRO_NOTIFY_DOMAIN),
+        INTRO_NOTIFY_DOMAIN,
+        &signed,
     );
     assert_eq!(own.verify(&public(&key), PEER, &nonce(1)), Ok(()));
 }
@@ -214,10 +215,14 @@ fn a_device_id_outside_1_to_127_with_a_good_signature_still_does_not_verify() {
     let key = device_key();
     let account_bytes = *account_a().as_bytes();
     let signed =
-        IntroNotifySubscribe::signed_bytes(PEER, &account_bytes, 0, &nonce(1)).expect("bytes");
+        IntroNotifySubscribe::signed_fields(PEER, &account_bytes, 0, &nonce(1)).expect("bytes");
     let mut bytes = account_bytes.to_vec();
     bytes.push(0);
-    bytes.extend_from_slice(key.sign(&signed).expect("sign").as_bytes());
+    bytes.extend_from_slice(
+        key.sign(INTRO_NOTIFY_DOMAIN, &signed)
+            .expect("sign")
+            .as_bytes(),
+    );
     let subscribe = read_back(&bytes);
     assert_eq!(
         subscribe.verify(&public(&key), PEER, &nonce(1)),

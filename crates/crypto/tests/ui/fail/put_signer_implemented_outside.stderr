@@ -5,7 +5,7 @@ error[E0046]: not all trait items implemented, missing: `write_public_key`, `sig
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `write_public_key`, `sign_put` in implementation
   |
   = help: implement the missing item: `fn write_public_key(&self) -> Result<MailboxWritePublicKey, CryptoError> { todo!() }`
-  = help: implement the missing item: `fn sign_put(&self, _: &mailbox_write_proof::sealed::SignedPutMessage) -> Result<MailboxSignature, CryptoError> { todo!() }`
+  = help: implement the missing item: `fn sign_put(&self, _: pigeon_proto::signing_domain::SigningDomain<pigeon_proto::signing_domain::MailboxWriteKey>, _: &mailbox_write_proof::sealed::PutFields) -> Result<MailboxSignature, CryptoError> { todo!() }`
 
 error[E0277]: the trait bound `AnyBytes: mailbox_write_proof::sealed::Sealed` is not satisfied
  --> tests/ui/fail/put_signer_implemented_outside.rs:8:20

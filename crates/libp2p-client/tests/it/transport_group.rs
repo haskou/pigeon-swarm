@@ -10,9 +10,7 @@ use std::{
     time::Duration,
 };
 
-use libp2p::{
-    PeerId, futures::StreamExt as _, identity::Keypair, multiaddr::Protocol, swarm::SwarmEvent,
-};
+use libp2p::{PeerId, futures::StreamExt as _, multiaddr::Protocol, swarm::SwarmEvent};
 use pigeon_crypto::clock::timeout;
 use pigeon_platform::timer::TokioTimer;
 
@@ -36,8 +34,7 @@ const TLS_HANDSHAKE_RECORD: &[u8] = b"\x16\x03";
 
 #[tokio::test]
 async fn the_client_negotiates_x25519mlkem768() {
-    let (mut peer, mut groups) =
-        group_reading_peer(Keypair::ed25519_from_bytes([0x41; 32]).unwrap());
+    let (mut peer, mut groups) = group_reading_peer();
     peer.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
     let address = loop {

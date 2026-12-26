@@ -203,6 +203,11 @@ pub enum SdkError {
     /// of its own mailbox (rule A1 of ADR 0025 section 2.8.4).
     #[error("the receiver belongs to another profile than the messenger")]
     ReceiverOfAnotherProfile,
+    /// The receiver given to a send or a resend reads the mailbox of another network than the one
+    /// of the call: a text is sent in one network, and its acknowledgement comes back there (ADR
+    /// 0021 section 2.6.2). Nothing was asked or written.
+    #[error("the receiver reads another network than the one of the call")]
+    ReceiverOfAnotherNetwork,
     /// A queued copy was past its age limit when it was to be sent (or its age cannot be proven:
     /// the clock moved back), so it ended as failed and was not sent.
     #[error("the queued copy was past its age limit")]

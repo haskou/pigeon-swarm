@@ -345,7 +345,7 @@ async fn a_text_no_node_has_a_ticket_for_goes_once_to_the_mailbox_of_a_held_gran
         let sealed = queued_rows(&alice);
         let head = alice
             .profile
-            .queue_head(&address_of(&bob), &OwnMailboxes::unread())
+            .queue_head(&address_of(&bob), &OwnMailboxes::unread(b"public"))
             .unwrap()
             .unwrap();
         assert_eq!(head.id(), &id.to_core(), "the same message");

@@ -149,6 +149,7 @@ pub(crate) fn reseal_copy(id: MessageId, at: u64, index: u64) -> QueuedCopy {
         id,
         at,
         Route::Intro {
+            network: vec![1],
             custodian: vec![9, 9],
         },
         Attempt::Reseal {

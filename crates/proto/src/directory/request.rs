@@ -20,7 +20,9 @@ use super::handle_limits::HANDLE_INDEX_KEY_BYTES;
 use super::handles::{self, HandleIndexKind};
 use super::limits::{MAX_DEVICE_BUNDLE_BYTES, fits_record_field};
 use super::wire::{self, directory_request::Body};
-use super::{DeviceBundle, DirectoryWireError, PrekeyBatch, RecordKind, WireField, caps};
+use super::{
+    DeviceBundle, DirectoryWireError, PrekeyBatch, ProveAccess, RecordKind, WireField, caps,
+};
 use crate::identity_records::{ACCOUNT_ID_BYTES, MAX_DEVICE_ID, NetworkId};
 
 /// A request of `/pigeon/directory/0`.
@@ -83,6 +85,9 @@ pub enum DirectoryRequest {
         /// The network, compared byte for byte.
         network_id: NetworkId,
     },
+    /// `ProveAccess`: the proof of an account on this connection (ADR 0039 section
+    /// 2.1).
+    ProveAccess(Box<ProveAccess>),
     /// Bytes that fit the stream cap but are not a valid request. **Produced
     /// only by [`DirectoryRequest::decode`], never sent** ([`encode`]
     /// refuses it): it lets the node answer `INVALID` (ADR 0014 section 2.2)
@@ -131,6 +136,9 @@ impl DirectoryRequest {
             Body::LookupHandle(request) => handles::lookup_handle_request(&request),
             Body::SearchHandles(request) => handles::search_handles_request(&request),
             Body::OpenNetwork(request) => open_network(request),
+            Body::ProveAccess(request) => Ok(Self::ProveAccess(Box::new(ProveAccess::from_wire(
+                &request,
+            )?))),
         }
     }
 
@@ -208,6 +216,7 @@ impl DirectoryRequest {
                     network_id: network_id.as_bytes().to_vec(),
                 })
             }
+            Self::ProveAccess(proof) => Body::ProveAccess(proof.to_wire()),
             Self::Unreadable(_) | Self::UnreadableOpenNetwork(_) => {
                 return Err(DirectoryWireError::NotSendable);
             }
@@ -282,7 +291,7 @@ fn account_id(bytes: &[u8]) -> Result<[u8; ACCOUNT_ID_BYTES], DirectoryWireError
 
 /// A device id as received, a `uint32`, before it is narrowed (ADR 0014
 /// section 2.5 step 2): 257 never wraps to 1.
-fn device_id(value: u32) -> Result<u8, DirectoryWireError> {
+pub(super) fn device_id(value: u32) -> Result<u8, DirectoryWireError> {
     u8::try_from(value)
         .ok()
         .filter(|id| (1..=MAX_DEVICE_ID).contains(id))

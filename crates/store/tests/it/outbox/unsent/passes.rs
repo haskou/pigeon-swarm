@@ -65,7 +65,7 @@ const PASSES: [(&str, Pass); 9] = [
     ("expire_account_in", |database, settings| {
         let expired = database
             .transaction(|transaction| {
-                let mailboxes = OwnMailboxes::unread();
+                let mailboxes = OwnMailboxes::unread(&[1]);
                 expire_account_in(transaction, settings, &account(SEED_A), LATER, &mailboxes)
             })
             .unwrap();

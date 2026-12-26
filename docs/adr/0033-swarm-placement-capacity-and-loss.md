@@ -68,7 +68,7 @@ What the design already fixes, which this ADR keeps:
   and 4 627 bytes kept for an ML-DSA-87 signature); after the first release a new field needs blob version 2 [S, 4.3.3.5;
   ADR 0010 amendment line and section 2.3.1].
 - The node key of a network is an Ed25519 key. The only entry of `NODE_KEY_SIGNING_DOMAINS` today is the envelope
-  domain `pigeon.rendezvous-envelope.v1` [S, `crates/proto/src/signing_domains.rs`; ADR 0001 section 2.3.1].
+  domain `pigeon.rendezvous-envelope.v1` [S, `crates/proto/src/signing_domains/registry.rs`; ADR 0001 section 2.3.1].
 - The data plane splits objects into blocks "identified and verified with streaming BLAKE3", each block "verified on
   arrival against the signed manifest" [S, design 4.3, decided by the verdict of ADR 0009]. The study cites this as
   ADR 0009; ADR 0009 itself does not publish it. Not decided: the manifest format and the block size, a configuration
@@ -196,7 +196,7 @@ check [D, study 4].
 **Who signs.** The node, with its per-network node key (Ed25519): the key behind its `PeerId` in that network, the same
 key that signs the envelope of ADR 0010 section 2.3 [S]. No account key, mailbox key or device key signs it. The
 node key is per network (private networks) or the public-network key, so the signature binds the network and the
-record carries no network id [S, 4.3.3.5; `signing_domains.rs`].
+record carries no network id [S, 4.3.3.5; `signing_domains/registry.rs`].
 
 **Encoding.** One exact-length encoding, no varints, big-endian integers. The body is 68 bytes:
 
@@ -592,7 +592,7 @@ edit is written; an edit not yet written comes with the building work of its mil
 | Design `networks.md` | 4.4, "Replication adapts" and "Synchronization"; a new subsection 4.4.2 | Weights, diversity, the declaration and both of its private carriers, the challenge, repair with grace, node-gone, typed unavailable, smoothing of `N` (public only), with the values of section 3 | Written 2026-12-10 |
 | Design `networks.md` | 4.3.3.5 body table and 4.3.3.1 | The field `capacity_declaration`, 132 bytes, after `client_addresses`; sizes and the 984 bytes left | Written 2026-12-10 |
 | `docs/adr/0010-rendezvous-on-amino.md` | 2.3.1 envelope | The same field, before blob version 1 ships | Written 2026-12-10 (amendment line of its Status) |
-| `docs/adr/0001-seed-and-identity-derivation.md` | 2.3.1 registry; `signing_domains.rs` | The four strings of 2.3 and 2.2; the node-key rule row | With the declaration work (M2.5b) |
+| `docs/adr/0001-seed-and-identity-derivation.md` | 2.3.1 registry; `signing_domains/registry.rs` | The four strings of 2.3 and 2.2; the node-key rule row | With the declaration work (M2.5b) |
 | `docs/adr/0013-randomness.md` | 3.3 inventory | Row 43, the capacity challenge nonce: a new draw function with the hedge rules of row 12 (`NHK` at a node, `HK` at a client), domain `pigeon.random.capacity-challenge-nonce.v1`, call sites restricted as for row 12 (section 3.8 rule 4) | With the declaration work (M2.5b) |
 | `docs/adr/0009-data-plane.md` | Status; 2.1 and a new subsection | A pointer line now; the `Have` request and the 69-byte challenge request and 32-byte answer with the data plane | Pointer written 2026-12-10; the subsection with the data plane (M2.3b) |
 | `docs/adr/0014-identity-record-transport.md` | 5, O1 and O6 | O6: intake bounded by the same quota rules as rule (d); O1: the custodian route is unchanged | Written 2026-12-10 |
@@ -798,7 +798,7 @@ node that no member can reach cannot hold data for the network.
   the budget), through the design index.
 - ADR 0001 section 2.3, ADR 0009, ADR 0010 section 2.3, ADR 0012 section 2.8, ADR 0013 section 3.3, ADR 0014
   sections 2.5 and 5, ADR 0018 sections 5 and 11, ADR 0019 section 2.4, ADR 0021 section 2.0, ADR 0028 section 2.2.
-- `crates/proto/src/signing_domains.rs` (`NODE_KEY_SIGNING_DOMAINS`, `LIBP2P_SIGNING_CONTEXTS`).
+- `crates/proto/src/signing_domains/registry.rs` (`NODE_KEY_SIGNING_DOMAINS`, `LIBP2P_SIGNING_CONTEXTS`).
 - `libp2p-identify` 0.48.0 (`src/protocol.rs`, `src/behaviour.rs`) and `libp2p-core` 0.44.0 (`src/peer_record.rs`),
   read in the pinned cargo registry.
 

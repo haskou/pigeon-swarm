@@ -4,6 +4,7 @@
 //! `tests/it/mailbox_proof_vectors.rs`.
 
 use super::*;
+use crate::mailbox_scalar::CurveScalar;
 use crate::mailbox_write_key::MailboxWriteKey;
 
 const PEER: &[u8] = &[0x00, 0x24, 0x08, 0x01, 0x12, 0x20, 0xaa, 0xbb];
@@ -20,10 +21,18 @@ fn nonce(seed: u8) -> ChallengeNonce {
     ChallengeNonce::new([seed; 32])
 }
 
+/// A proof carrying the signature of `scalar` over the whole message `signed`.
+/// By the scalar: the typed signer admits no other domain.
+fn proof_over(scalar: &CurveScalar, signed: &[u8]) -> MailboxReadProof {
+    MailboxReadProof::from_bytes(&scalar.sign_whole_message(signed).expect("sign"))
+        .expect("64 bytes")
+}
+
 #[test]
 fn the_signed_bytes_are_the_domain_the_peer_id_the_mailbox_id_and_the_nonce() {
     let id = MailboxId::new([5; 32]);
-    let signed = MailboxReadProof::signed_bytes(PEER, &id, &nonce(9)).expect("bytes");
+    let fields = MailboxReadProof::signed_fields(PEER, &id, &nonce(9)).expect("bytes");
+    let signed = [MAILBOX_READ_DOMAIN.as_bytes(), &fields].concat();
     assert_eq!(&signed[..22], b"pigeon.mailbox-read.v1");
     assert_eq!(signed[22], 8);
     assert_eq!(&signed[23..31], PEER);
@@ -42,12 +51,13 @@ fn a_signed_proof_verifies_under_the_mailbox_public_key() {
 #[test]
 fn the_proof_names_the_mailbox_of_the_signing_key() {
     let key = mailbox_key();
-    let signed =
-        MailboxReadProof::signed_bytes(PEER, &public(&key).mailbox_id(), &nonce(1)).expect("bytes");
+    let fields = MailboxReadProof::signed_fields(PEER, &public(&key).mailbox_id(), &nonce(1))
+        .expect("bytes");
     let proof = MailboxReadProof::sign(&key, PEER, &nonce(1)).expect("sign");
     assert_eq!(
         public(&key).verify(
-            &signed,
+            MAILBOX_READ_DOMAIN,
+            &fields,
             &MailboxSignature::from_bytes(proof.as_bytes()).expect("64")
         ),
         Ok(())
@@ -105,10 +115,8 @@ fn a_signature_over_another_domain_by_the_same_key_is_refused() {
         signed.extend_from_slice(PEER);
         signed.extend_from_slice(id.as_bytes());
         signed.extend_from_slice(nonce(1).as_bytes());
-        let signature = key.sign(&signed).expect("sign");
-        let proof = MailboxReadProof::from_bytes(signature.as_bytes()).expect("64 bytes");
         assert_eq!(
-            proof.verify(&public(&key), PEER, &nonce(1)),
+            proof_over(key.scalar(), &signed).verify(&public(&key), PEER, &nonce(1)),
             Err(MailboxProofError::InvalidSignature),
             "{}",
             String::from_utf8_lossy(other_domain)
@@ -119,15 +127,14 @@ fn a_signature_over_another_domain_by_the_same_key_is_refused() {
 #[test]
 fn a_signature_over_the_next_version_of_the_domain_is_refused() {
     let key = mailbox_key();
-    let mut domain = MAILBOX_READ_DOMAIN.to_vec();
+    let mut domain = MAILBOX_READ_DOMAIN.as_bytes().to_vec();
     *domain.last_mut().expect("not empty") = b'2';
     let mut signed = domain;
     signed.push(u8::try_from(PEER.len()).expect("short"));
     signed.extend_from_slice(PEER);
     signed.extend_from_slice(public(&key).mailbox_id().as_bytes());
     signed.extend_from_slice(nonce(1).as_bytes());
-    let proof = MailboxReadProof::from_bytes(key.sign(&signed).expect("sign").as_bytes())
-        .expect("64 bytes");
+    let proof = proof_over(key.scalar(), &signed);
     assert_eq!(
         proof.verify(&public(&key), PEER, &nonce(1)),
         Err(MailboxProofError::InvalidSignature)
@@ -138,10 +145,10 @@ fn a_signature_over_the_next_version_of_the_domain_is_refused() {
 fn a_write_key_signature_over_the_read_bytes_is_refused() {
     let key = mailbox_key();
     let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
-    let signed =
-        MailboxReadProof::signed_bytes(PEER, &public(&key).mailbox_id(), &nonce(1)).expect("bytes");
-    let signature = write_key.sign(&signed).expect("sign");
-    let proof = MailboxReadProof::from_bytes(signature.as_bytes()).expect("64 bytes");
+    let fields = MailboxReadProof::signed_fields(PEER, &public(&key).mailbox_id(), &nonce(1))
+        .expect("bytes");
+    let signed = [MAILBOX_READ_DOMAIN.as_bytes(), &fields].concat();
+    let proof = proof_over(write_key.scalar(), &signed);
     assert_eq!(
         proof.verify(&public(&key), PEER, &nonce(1)),
         Err(MailboxProofError::InvalidSignature)

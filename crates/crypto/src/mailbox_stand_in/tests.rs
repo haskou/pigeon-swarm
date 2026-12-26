@@ -6,6 +6,7 @@ use super::*;
 use crate::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
 use crate::random::tests::with_planted_r;
 use crate::test_support::assert_zeroize_on_drop;
+use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;
 
 /// Binds the hand-written markers to the real field type, like the other
 /// secret types.
@@ -94,13 +95,18 @@ fn each_stand_in_registration_has_fresh_keys_not_from_the_hedged_draw() {
 fn a_stand_in_signature_verifies_under_its_own_public_key_only() {
     let key = StandInMailboxKey::generate();
     let public = key.public_key().expect("public key");
-    let signature = key.sign(b"registration bytes").expect("sign");
-    assert_eq!(public.verify(b"registration bytes", &signature), Ok(()));
+    let signature = key
+        .sign(MAILBOX_KEYS_DOMAIN, b"registration bytes")
+        .expect("sign");
+    assert_eq!(
+        public.verify(MAILBOX_KEYS_DOMAIN, b"registration bytes", &signature),
+        Ok(())
+    );
     let other = StandInMailboxKey::generate()
         .public_key()
         .expect("public key");
     assert_eq!(
-        other.verify(b"registration bytes", &signature),
+        other.verify(MAILBOX_KEYS_DOMAIN, b"registration bytes", &signature),
         Err(CryptoError::InvalidSignature)
     );
 }

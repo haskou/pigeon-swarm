@@ -30,10 +30,48 @@ impl SetHealth {
         }
     }
 
+    /// As [`Self::of`], for the stores that are tested without a set.
+    #[cfg(test)]
+    pub(crate) fn for_tests(name: &str) -> Self {
+        Self::of(name)
+    }
+
     /// Whether a damage closed the set.
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.damaged.load(Ordering::Acquire)
+    }
+
+    /// Logs that the file of the members could not be read, and closes the set for a
+    /// damage as [`Self::note`] does. No account is named.
+    pub(crate) fn unread(&self, error: &(impl StoreFailure + 'static)) {
+        tracing::error!(
+            network = %self.name,
+            error = %chain_text(error),
+            "cannot read a member of a private network"
+        );
+        self.note(error);
+    }
+
+    /// Logs that `count` devices of one member have no place in memory (ADR 0039
+    /// section 2.4): the node refuses them. No account is named.
+    pub(crate) fn devices_left_out(&self, count: usize) {
+        tracing::warn!(
+            network = %self.name,
+            devices = count,
+            "the places for the members of a private network are used up; the devices with the \
+             highest ids of an account are refused"
+        );
+    }
+
+    /// Logs that a member is refused because the memory does not have its state in the
+    /// file. No account is named.
+    pub(crate) fn members_behind(&self) {
+        tracing::error!(
+            network = %self.name,
+            "a member of a private network is refused for now: it could not be taken into memory \
+             after a change, and the node tries again every second"
+        );
     }
 
     /// Closes the set when `error` says that a file is damaged, with one line in
@@ -44,7 +82,7 @@ impl SetHealth {
             tracing::error!(
                 network = %self.name,
                 error = %chain_text(error),
-                "a private network has a damaged file; its clients are not served until the next start"
+                "a file of these stores is damaged; no client is served from them until the next start"
             );
         }
     }

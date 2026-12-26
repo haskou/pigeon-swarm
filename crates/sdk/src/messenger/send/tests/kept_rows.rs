@@ -73,7 +73,7 @@ impl PassNode {
             directory: DirectoryClient::new(MemoryDirectory::default()),
             nodes: CardNodes::of(&[ADDRESS_TWO]).unwrap(),
             network: network(b"public"),
-            mailboxes: OwnMailboxes::unread(),
+            mailboxes: OwnMailboxes::unread(b"public"),
         }
     }
 

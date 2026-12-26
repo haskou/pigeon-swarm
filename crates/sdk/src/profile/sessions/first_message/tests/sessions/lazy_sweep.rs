@@ -69,7 +69,7 @@ const USES: [Use; 10] = [
     ("the copy that goes next", |owner, device| {
         let head = owner
             .profile
-            .queue_head(&address_of(device), &OwnMailboxes::unread())
+            .queue_head(&address_of(device), &OwnMailboxes::unread(b"public"))
             .unwrap();
         assert!(head.is_none());
     }),
@@ -82,13 +82,15 @@ const USES: [Use; 10] = [
         assert_eq!(due.unwrap().len(), 0);
     }),
     ("whether a copy that waits is due", |owner, device| {
-        let due = owner.profile.holds_due_copy(&address_of(device), u64::MAX);
+        let due = owner
+            .profile
+            .holds_due_copy(&address_of(device), &public(), u64::MAX);
         assert!(!due.unwrap());
     }),
     ("the end of the copies past their age", |owner, device| {
         owner
             .profile
-            .expire_queued_for_account(device.account_id(), &OwnMailboxes::unread())
+            .expire_queued_for_account(device.account_id(), &OwnMailboxes::unread(b"public"))
             .unwrap();
     }),
     (

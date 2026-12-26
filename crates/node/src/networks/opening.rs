@@ -3,7 +3,11 @@
 //! 2.5). A private network whose files cannot be trusted is closed for the run; the
 //! node and the other networks go on.
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use pigeon_platform::error_chain::chain_text;
 
@@ -139,11 +143,15 @@ impl Opening<'_> {
     /// The set over the files of `folder`: the one function that opens every set.
     fn open(&self, folder: &Path, name: &str, limits: &SetLimits) -> Result<NetworkSet, SetError> {
         let peer = self.shared.node_peer_id();
-        let directory =
-            self.public
-                .open_beside(&folder.join(DIRECTORY_DB_FILE), self.config, peer, limits)?;
-        let store = SqliteMailboxStore::open_unlisted(&folder.join(MAILBOX_DB_FILE), limits.blobs)?;
         let health = SetHealth::of(name);
+        let records = folder.join(DIRECTORY_DB_FILE);
+        let directory = self
+            .public
+            .open_beside(&records, self.config, peer, limits, &health)?;
+        let watch = directory
+            .member_watch(&records)
+            .map_err(DirectoryOpenError::from)?;
+        let store = SqliteMailboxStore::open_unlisted(&folder.join(MAILBOX_DB_FILE), limits.blobs)?;
         let mailboxes = MailboxPorts::of(&Arc::new(WatchedStore::new(
             Arc::new(store),
             health.clone(),
@@ -163,7 +171,12 @@ impl Opening<'_> {
             directory: directory.service().watched_by(health.clone()),
             mailbox: Arc::new(opened.service),
             intro: opened.intro,
+            members: directory.members().cloned(),
+            watch: watch.map(|watch| Arc::new(Mutex::new(watch))),
             health,
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

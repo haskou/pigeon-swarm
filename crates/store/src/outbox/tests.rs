@@ -15,8 +15,9 @@ use pigeon_crypto::mothers;
 use super::names::{NameRange, queued_name, terminal_name};
 use super::test_support::{Profile, account, address_of, id};
 use super::{
-    QueuedCopy, Route, SealedBlob, delivery_state, drop_address_in, drop_history_gone_in,
-    enqueue_in, expire_account_in, finish_in, head_of_line, prune_terminal_in, queued_accounts,
+    ExpiredCopies, QueuedCopy, Route, SealedBlob, delivery_state, drop_address_in,
+    drop_history_gone_in, enqueue_in, expire_account_in, finish_in, head_of_line,
+    prune_terminal_in, queued_accounts,
 };
 use crate::database::{Database, RawRecords};
 use crate::error::{OutboxError, StoreError};
@@ -72,7 +73,7 @@ const STATE_AT: usize = ATTEMPT_AT + 1 + 8;
 
 const DAMAGES: [(&str, Damage); 10] = [
     ("the format byte of the layout before", |mut value| {
-        value[0] = 2;
+        value[0] = 3;
         value
     }),
     ("an attempt byte no copy has", |mut value| {
@@ -98,8 +99,7 @@ const DAMAGES: [(&str, Damage); 10] = [
     }),
     ("an intro route with no custodian", |mut value| {
         value[1 + 16 + 8 + 8] = 0x02;
-        value[1 + 16 + 8 + 8 + 1] = 0;
-        value.remove(1 + 16 + 8 + 8 + 2);
+        value.insert(1 + 16 + 8 + 8 + 3, 0);
         value
     }),
     ("a mailbox route with no network id", |mut value| {
@@ -142,15 +142,14 @@ fn every_malformed_form_is_never_returned_and_is_deleted() {
 const LATER: u64 = NOW + 8 * 24 * 3600;
 
 #[test]
-fn an_over_age_row_that_is_not_the_copy_of_its_name_is_not_ended_by_the_expiry() {
+fn an_over_age_row_that_is_not_the_copy_of_its_name_is_deleted_with_no_finished_record() {
     let device = address_of(1, mothers::device_auth_public_key());
     for (what, damage) in DAMAGES {
         let profile = Profile::new();
         enqueue(&profile.database, &device, 1);
         let name = queued_name(&device, 0, CopyKind::Control, &id(1));
         let good = profile.database.get(&name).unwrap().unwrap().to_vec();
-        let damaged = damage(good);
-        plant(&profile.database, &name, &damaged);
+        plant(&profile.database, &name, &damage(good));
 
         let expired = profile
             .database
@@ -160,17 +159,13 @@ fn an_over_age_row_that_is_not_the_copy_of_its_name_is_not_ended_by_the_expiry()
                     &OutboxSettings::default(),
                     &account(),
                     LATER,
-                    &OwnMailboxes::unread(),
+                    &OwnMailboxes::unread(&[1]),
                 )
             })
             .unwrap();
 
-        assert_eq!(expired.ended, 0, "{what}");
-        assert_eq!(
-            profile.database.get(&name).unwrap().map(|row| row.to_vec()),
-            Some(damaged),
-            "{what}: the row is untouched"
-        );
+        assert_eq!(expired, ExpiredCopies::default(), "{what}");
+        assert_eq!(profile.database.get(&name).unwrap(), None, "{what}");
         assert_eq!(finished_rows(&profile.database), 0, "{what}");
     }
 }
@@ -193,17 +188,17 @@ fn an_over_age_copy_under_the_name_of_another_id_is_not_ended_and_the_honest_one
                 &OutboxSettings::default(),
                 &account(),
                 LATER,
-                &OwnMailboxes::unread(),
+                &OwnMailboxes::unread(&[1]),
             )
         })
         .unwrap();
 
     assert_eq!(expired.ended, 1);
     assert_eq!(profile.database.get(&honest).unwrap(), None);
-    assert!(profile.database.get(&other).unwrap().is_some());
+    assert_eq!(profile.database.get(&other).unwrap(), None);
     assert_eq!(
         delivery_state(&profile.database, &device, &id(0)),
-        Err(OutboxError::RecordMalformed.into()),
+        Ok(None),
         "the row of the name is not its copy: no finished record under the id the value contradicts"
     );
     assert_eq!(finished_rows(&profile.database), 1);

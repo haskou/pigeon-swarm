@@ -156,7 +156,7 @@ impl PublishShares {
     ///
     /// The `match` has no catch-all arm: a new kind of request is a compile error
     /// here until it is classed. An unreadable request costs no work and takes no
-    /// share.
+    /// share; the proof of an account takes its own ([`Self::admit_proof`]).
     pub(super) fn admit(
         &self,
         requester: &Requester,
@@ -171,6 +171,7 @@ impl PublishShares {
             | DirectoryRequest::FetchBundle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::ProveAccess(_)
             | DirectoryRequest::OpenNetwork { .. }
             | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => ShareHold { place: None },
@@ -183,6 +184,12 @@ impl PublishShares {
             request: AdmittedRequest { request, hold },
             share,
         })
+    }
+
+    /// The share of the proof of an account, which costs a signature check as a publish
+    /// does: `None` as for [`Self::admit`].
+    pub(super) fn admit_proof(&self, requester: &Requester) -> Option<ShareHold> {
+        self.take(requester.source)
     }
 
     /// One place of `source` at every level, or `None` when a level has its share in

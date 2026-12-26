@@ -1547,7 +1547,7 @@ note: the acknowledgement of a sent message may wait in the inbox; run `receive`
 
 `receive` ends after one message, so repeat it until it ends at its time limit
 with no message, then run `resend`. The same line appears when the mailbox node
-does not answer, or when the profile has a mailbox in another network; `receive`
+does not answer, or when the message went through an intro node and the profile has a mailbox in another network; `receive`
 does not help there. The exit code does not change.
 
 ```sh

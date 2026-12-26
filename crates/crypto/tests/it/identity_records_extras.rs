@@ -37,6 +37,7 @@ use pigeon_proto::identity_records::{
     RETIRED_DEVICE_LIST_DOMAIN, RETIRED_IDENTITY_DOC_DOMAIN, RETIRED_PROFILE_DOMAIN,
     RecordEncodingError, RecordExtras, RecordSignature, Signed,
 };
+use pigeon_proto::signing_domain::{Identity, SigningDomain};
 
 /// An extension type that no registry knows (the registries are empty); one
 /// byte as a protobuf varint.
@@ -81,7 +82,7 @@ impl Kind {
         ((self.format_field() + 2) << 3) | 2
     }
 
-    fn retired_domain(self) -> &'static [u8] {
+    fn retired_domain(self) -> SigningDomain<Identity> {
         match self {
             Self::IdentityDoc => RETIRED_IDENTITY_DOC_DOMAIN,
             Self::DeviceList => RETIRED_DEVICE_LIST_DOMAIN,
@@ -97,7 +98,7 @@ impl Kind {
         account: &Account,
         version: u64,
         extras: RecordExtras,
-        domain: Option<&[u8]>,
+        domain: Option<SigningDomain<Identity>>,
     ) -> Vec<u8> {
         let encoded = match self {
             Self::IdentityDoc => {
@@ -238,11 +239,11 @@ impl Kind {
 fn signature_over<F: IdentityRecordFields>(
     account: &Account,
     fields: &F,
-    domain: Option<&[u8]>,
+    domain: Option<SigningDomain<Identity>>,
     extension: Option<(u8, bool)>,
 ) -> RecordSignature {
     let message = fields.signed_message().expect("valid values");
-    let mut layout = message[F::DOMAIN.len()..].to_vec();
+    let mut layout = message[F::DOMAIN.as_bytes().len()..].to_vec();
     if let Some((extension_type, critical)) = extension {
         // The tail ends with the extension count (ADR 0011 §2.2); the base
         // values carry none, so one extension follows a count of 1.

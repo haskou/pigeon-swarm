@@ -62,7 +62,7 @@ fn list(account: &Account, version: u64, (floor, count): (u64, u32), items: &[It
         account.identity(),
         account.identity_pq(),
         DEVICE_LIST_DOMAIN,
-        &message[DEVICE_LIST_DOMAIN.len()..],
+        &message[DEVICE_LIST_DOMAIN.as_bytes().len()..],
     )
     .expect("signs");
     Signed {

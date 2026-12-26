@@ -117,7 +117,7 @@ impl Place {
 
     fn run(&self, command: AdmissionCommand) -> (Result<(), AdmissionCliError>, String) {
         let mut out = Vec::new();
-        let outcome = run(&command, &self.config, DB_FILE, &clock(), &mut out);
+        let outcome = run(&command, &self.config, None, DB_FILE, &clock(), &mut out);
         (outcome, String::from_utf8(out).unwrap())
     }
 
@@ -511,6 +511,7 @@ fn an_expired_token_is_not_listed() {
     run(
         &AdmissionCommand::List,
         &place.config,
+        None,
         DB_FILE,
         &ManualClock::at_unix_secs(NOW_SECS + 7_200),
         &mut out,
@@ -535,6 +536,7 @@ fn a_failed_answer_is_an_output_error_and_every_error_has_its_text() {
     let outcome = run(
         &AdmissionCommand::List,
         &place.config,
+        None,
         DB_FILE,
         &clock(),
         &mut Closed,

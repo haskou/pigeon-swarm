@@ -101,6 +101,9 @@ pub enum ChallengePurpose {
     /// Subject: the intro queue key of (temporary account, device 1). Issued
     /// by `Challenge`, redeemed by `CloseLinking` only (ADR 0025 §2.5).
     LinkingClose,
+    /// Subject: the account id. Issued by `Challenge`, redeemed by `ProveAccess`
+    /// of the directory protocol only (ADR 0039 section 2.1).
+    NetworkAccess,
 }
 
 impl ChallengePurpose {
@@ -118,6 +121,7 @@ impl ChallengePurpose {
             Ok(wire::ChallengePurpose::IntroRead) => Ok(Self::IntroRead),
             Ok(wire::ChallengePurpose::IntroTicket) => Ok(Self::IntroTicket),
             Ok(wire::ChallengePurpose::LinkingClose) => Ok(Self::LinkingClose),
+            Ok(wire::ChallengePurpose::NetworkAccess) => Ok(Self::NetworkAccess),
             Ok(wire::ChallengePurpose::Unspecified) | Err(_) => {
                 Err(MailboxV1Error::UnknownPurpose(value))
             }
@@ -130,6 +134,7 @@ impl ChallengePurpose {
             Self::IntroRead => wire::ChallengePurpose::IntroRead,
             Self::IntroTicket => wire::ChallengePurpose::IntroTicket,
             Self::LinkingClose => wire::ChallengePurpose::LinkingClose,
+            Self::NetworkAccess => wire::ChallengePurpose::NetworkAccess,
         }
     }
 }

@@ -77,6 +77,7 @@ pub(super) fn plant_mailbox_copy(owner: &Party, peer: &Party) -> QueueCopy {
 /// A copy bound to the intro node 1, queued eight days ago: past the age limit of seven.
 fn plant_stale_copy(owner: &Party, device: &RemoteDevice) -> QueueCopy {
     let route = CopyRoute::Intro {
+        network: b"public".to_vec(),
         custodian: fixed_peer_id(1).to_bytes(),
     };
     plant_copy(
@@ -792,12 +793,12 @@ async fn a_message_behind_a_put_copy_with_no_grant_is_queued_for_the_intro_node(
         .profile
         .queue_head(
             &SessionRecordAddress::of(&bob.remote()).unwrap(),
-            &OwnMailboxes::unread(),
+            &OwnMailboxes::unread(b"public"),
         )
         .unwrap()
         .unwrap();
     assert!(
-        matches!(head.route(), Route::Intro { custodian } if *custodian == fixed_peer_id(1).to_bytes()),
+        matches!(head.route(), Route::Intro { custodian, .. } if *custodian == fixed_peer_id(1).to_bytes()),
         "a device with no grant is not sent a copy by Put"
     );
 }
@@ -961,12 +962,15 @@ async fn a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits
     let first = run.resend().await.unwrap();
     let second = run.resend().await.unwrap();
 
-    assert_eq!((first.sent(), first.still_queued()), (0, 1));
-    assert_eq!(
-        (second.sent(), second.still_queued()),
-        (0, 1),
-        "nothing failed: the address does not wait"
-    );
+    for report in [first, second] {
+        assert_eq!((report.sent(), report.still_queued()), (0, 0));
+        assert_eq!(report.to_send(), 1, "it is left for its own network");
+        let next = report.next_attempt().unwrap();
+        assert!(
+            next <= clock().now(),
+            "nothing failed: the address does not wait"
+        );
+    }
     assert_eq!(
         mesh.put_attempts([7; 32]),
         0,
@@ -980,11 +984,8 @@ async fn a_put_copy_sealed_for_another_network_is_not_sent_by_this_one_and_waits
 }
 
 #[tokio::test]
-async fn a_message_behind_a_put_copy_of_the_same_network_goes_by_put_and_behind_another_does_not() {
-    for (network, expected, puts) in [
-        (&b"public"[..], Delivery::Put, 2),
-        (&b"private"[..], Delivery::Queued, 0),
-    ] {
+async fn a_message_goes_by_put_after_the_put_copy_of_its_network_and_past_the_one_of_another() {
+    for (network, puts) in [(&b"public"[..], 2), (&b"private"[..], 1)] {
         let (alice, bob, node) = scene(false).await;
         let mesh = node.mesh.clone();
         let mut run = downable(&alice, &bob, node).await;
@@ -998,7 +999,7 @@ async fn a_message_behind_a_put_copy_of_the_same_network_goes_by_put_and_behind_
             .unwrap();
 
         assert!(
-            matches!(behind.devices(), [(_, delivery)] if *delivery == expected),
+            matches!(behind.devices(), [(_, Delivery::Put)]),
             "{behind:?}"
         );
         assert_eq!(mesh.put_attempts([7; 32]), puts);

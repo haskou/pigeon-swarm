@@ -32,6 +32,7 @@ use pigeon_core::{
     seen_messages::SenderTimeRefusal,
 };
 use pigeon_crypto::{account::AccountId, clock::Clock};
+use pigeon_proto::identity_records::NetworkId;
 
 mod begin;
 mod commit;
@@ -102,12 +103,18 @@ pub struct ProfileInbox<'profile> {
     /// The account of the device whose message the last open refused with
     /// [`ReceiveError::ContactListDue`], assigned by every open.
     list_due: Option<AccountId>,
+    /// The network whose mailbox and intro queue the blobs come from
+    /// ([`ProfileInbox::reading`]): the acknowledgement of a text goes out there and nowhere else.
+    /// `None` for a reader that does not say, whose texts are never acknowledged.
+    network: Option<NetworkId>,
 }
 
 impl Profile {
     /// A receiving side over the private prekeys this profile holds. It reads
     /// the record at the first open, so a profile that holds none is refused
-    /// there ([`ReceiveError::NoHeldPrekeys`]).
+    /// there ([`ReceiveError::NoHeldPrekeys`]). A text it opens is not acknowledged to its sender:
+    /// the network the blob came in is not known here, and an acknowledgement never goes out in
+    /// another one. A [`Receiver`](crate::Receiver) reads one network and acknowledges.
     #[must_use]
     pub fn inbox(&self, clock: Arc<dyn Clock>) -> ProfileInbox<'_> {
         ProfileInbox {
@@ -117,6 +124,7 @@ impl Profile {
             duplicate_ack: None,
             asks_for_contact_lists: false,
             list_due: None,
+            network: None,
         }
     }
 }
@@ -311,6 +319,13 @@ impl ProfileInbox<'_> {
     #[must_use]
     pub(crate) const fn asking_for_contact_lists(mut self) -> Self {
         self.asks_for_contact_lists = true;
+        self
+    }
+
+    /// This inbox, for the blobs of the mailbox and the intro queue of `network`.
+    #[must_use]
+    pub(crate) fn reading(mut self, network: &NetworkId) -> Self {
+        self.network = Some(network.clone());
         self
     }
 

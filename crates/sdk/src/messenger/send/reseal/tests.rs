@@ -48,7 +48,7 @@ fn the_rules_of_the_awaiting_copies_give_the_thread_back_between_two_copies() {
         rows.messenger().settle_awaiting(
             rows.account(),
             &[rows.device],
-            &OwnMailboxes::unread(),
+            &OwnMailboxes::unread(b"public"),
             &mut report,
         ),
         || rows.ended(),
@@ -61,7 +61,7 @@ fn the_rules_of_the_awaiting_copies_give_the_thread_back_between_two_copies() {
 async fn the_rules_of_the_awaiting_copies_touch_none_once_a_close_was_requested() {
     let (rows, _) = awaiting();
     let devices = [rows.device];
-    let unread = OwnMailboxes::unread();
+    let unread = OwnMailboxes::unread(b"public");
     let mut report = ResendReport::default();
     let messenger = rows.messenger().ending_at(already_requested());
     messenger

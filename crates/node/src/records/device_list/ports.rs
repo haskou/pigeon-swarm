@@ -135,12 +135,13 @@ pub trait DevicePurge: Send + Sync {
     /// [`DevicePurge::purge`]. It is for state that lives outside the lent
     /// transaction and that a write racing the commit may have added after
     /// `purge` ran: the node's intro queue, whose `PutIntro` checks the join
-    /// before the commit and stores after it.
+    /// before the commit and stores after it. It is also called for a change that another
+    /// process committed.
     ///
     /// It cannot fail the write, which is already durable; an implementor logs
     /// what it could not remove, without any key or identifier. The default
     /// does nothing.
-    fn purged(&self, _account_id: &AccountId, _device_id: DeviceId, _key: &DeviceAuthPublicKey) {}
+    fn purged(&self, _account_id: &[u8; ACCOUNT_ID_BYTES], _device_id: u8) {}
 }
 
 /// Port: the `DeviceList` of each account and the node's view of its devices.

@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::outbox::{
     attempt::Attempt,
+    inbox_read::AckReach,
     settings::OutboxSettings,
     state::{Admission, DeliveryState, TransitionRefused, Trigger, transition},
 };
@@ -129,15 +130,15 @@ fn check_admission(
 /// refusal returns an error the caller propagates, which rolls the transaction
 /// back (no copy, no moved ratchet).
 ///
-/// [`Admission::Kept`] is the one move of a pending text to a queued copy: the copy carries
-/// the id, the history index and the enqueue time of a pending row of `address`, which is deleted
-/// in the same transaction, and takes the next sequence. A fresh copy never takes the id of a
-/// pending text.
+/// [`Admission::Kept`] is the one move of a pending text to a queued copy: the copy carries the id,
+/// the history index, the enqueue time and the network of a pending row of `address`, which is
+/// deleted in the same transaction, and takes the next sequence. A fresh copy never takes the id of
+/// a pending text.
 ///
 /// # Errors
 /// [`OutboxError::CopyInvalid`] for a pair `admission` does not admit, and for a kept copy whose
-/// id is not pending under `address` or whose history index or enqueue time is not the pending
-/// row's;
+/// id is not pending under `address` or whose history index, enqueue time or network is not the
+/// pending row's;
 /// [`OutboxError::Transition`] when a queued copy, a pending text, an awaiting record or a
 /// finished record has the id of a copy that is not kept; [`OutboxError::OutboxFull`];
 /// [`OutboxError::SequenceExhausted`] when the address already holds a copy at
@@ -169,7 +170,10 @@ pub fn enqueue_in(
             let carried = Attempt::First {
                 history_index: pending.history_index(),
             };
-            if copy.attempt() != carried || copy.enqueued_at() != pending.enqueued_at() {
+            if copy.attempt() != carried
+                || copy.enqueued_at() != pending.enqueued_at()
+                || copy.route().network() != pending.network()
+            {
                 return Err(OutboxError::CopyInvalid.into());
             }
             RawRecords::delete(transaction, &name)?;
@@ -189,25 +193,36 @@ pub fn enqueue_in(
         }
     }
     let sequence = rows.next_sequence()?;
-    put_queued(transaction, settings, address, sequence, copy, admission)
+    let earlier = AckReach::OwnNetwork;
+    put_queued(
+        transaction,
+        settings,
+        address,
+        sequence,
+        copy,
+        earlier,
+        admission,
+    )
 }
 
 /// The one write of a queued row: the caps of `admission` and the byte cap are checked against
 /// the rows of this transaction, and the copy is stored under its name at `sequence` of
 /// `address`: the next one for a copy that goes last (read before the caller's own deletes, so it
 /// is above every row the copy replaces), the one of the row it replaces for a copy that keeps the
-/// turn of that row.
+/// turn of that row. `earlier` is where an earlier copy of the message may be acknowledged; the
+/// network of a new message when it has none.
 pub(super) fn put_queued(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
     address: &SessionRecordAddress,
     sequence: u64,
     copy: &QueuedCopy,
+    earlier: AckReach,
     admission: Admission,
 ) -> Result<(), StoreError> {
     let names = counted_names(transaction)?;
     check_admission(transaction, &names, settings, address, admission, None)?;
-    let value = copy.encode_at(sequence);
+    let value = copy.encode_after(earlier, sequence);
     check_bytes(counted_bytes(transaction)?, value.len(), settings)?;
     RawRecords::put(
         transaction,
@@ -315,13 +330,6 @@ impl QueuedAccounts {
     pub fn holds_account(&self, account: &AccountId) -> bool {
         let part = StoredAddressKey::account_part_of(account);
         self.queued.contains(&part) || self.pending.contains(&part) || self.awaiting.contains(&part)
-    }
-
-    /// Whether any queued row, a copy that a node has not taken, belongs to `account`.
-    #[must_use]
-    pub fn holds_queued(&self, account: &AccountId) -> bool {
-        self.queued
-            .contains(&StoredAddressKey::account_part_of(account))
     }
 
     /// What each account part still holds that has to go out, from the names alone: which of the

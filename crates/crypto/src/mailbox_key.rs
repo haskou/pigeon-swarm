@@ -10,15 +10,17 @@
 //! and hedges with `HK`; [`MailboxKey::open_sealed`] decrypts into the block of
 //! `mailbox_scalar.rs`. The field is private to this file, held by its digest
 //! in `tests/capability_files.txt`. Stand-ins ([`crate::mailbox_stand_in`])
-//! never convert into it. `MK` signs only its registered domains, through
-//! [`crate::mailbox_registration`], [`crate::mailbox_read_proof`] and
-//! [`crate::mailbox_confirm_proof`]; no "sign these bytes" method. Notes: ADR
-//! 0013 section 3.9, `mailbox_key.rs`.
+//! never convert into it. `MK` signs only under its registered domains, held by
+//! the type of the domain, through [`crate::mailbox_registration`],
+//! [`crate::mailbox_read_proof`], [`crate::mailbox_confirm_proof`] and
+//! [`crate::mailbox_notify_proof`]. Notes: ADR 0013 section 3.9,
+//! `mailbox_key.rs`.
 
 use std::fmt;
 
 use pigeon_platform::clock::Clock;
 use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::signing_domain::{self, SigningDomain};
 use sha2::{Digest as _, Sha256};
 use zeroize::ZeroizeOnDrop;
 
@@ -129,11 +131,32 @@ impl MailboxKey {
         self.0.public_key().map(MailboxPublicKey)
     }
 
-    /// Signs `message`, which the caller built with a registered domain in
-    /// front. Crate-private on purpose: the public signing functions are the
-    /// ones of the registered domains.
-    pub(crate) fn sign(&self, message: &[u8]) -> Result<MailboxSignature, CryptoError> {
-        self.0.sign(message).map(MailboxSignature::from_array)
+    /// Signs `domain || fields`. The type of `domain` admits only a registered
+    /// domain of this key kind. Crate-private on purpose: the public signing
+    /// functions are the ones of the registered domains.
+    pub(crate) fn sign(
+        &self,
+        domain: SigningDomain<signing_domain::MailboxKey>,
+        fields: &[u8],
+    ) -> Result<MailboxSignature, CryptoError> {
+        self.0
+            .sign(domain, fields)
+            .map(MailboxSignature::from_array)
+    }
+
+    /// [`Self::sign`] for the compile-fail cases, which are other crates and
+    /// show that no domain of another key kind reaches it. Test-only.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal refuses to sign.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sign_for_tests(
+        &self,
+        domain: SigningDomain<signing_domain::MailboxKey>,
+        fields: &[u8],
+    ) -> Result<MailboxSignature, CryptoError> {
+        self.sign(domain, fields)
     }
 
     /// A key of the given scalar, for the frozen vectors of the tests.
@@ -208,14 +231,16 @@ impl MailboxPublicKey {
         MailboxId::new(hasher.finalize().into())
     }
 
-    /// Checks an `XEdDSA` signature over `message`. A scalar `s >= L` is
-    /// refused first, so a signature has one encoding.
+    /// Checks an `XEdDSA` signature over `domain || fields`. A scalar `s >= L`
+    /// is refused first, so a signature has one encoding.
     pub(crate) fn verify(
         &self,
-        message: &[u8],
+        domain: SigningDomain<signing_domain::MailboxKey>,
+        fields: &[u8],
         signature: &MailboxSignature,
     ) -> Result<(), CryptoError> {
-        if self.0.verify_xeddsa(message, &signature.0) {
+        let message = [domain.as_bytes(), fields].concat();
+        if self.0.verify_xeddsa(&message, &signature.0) {
             Ok(())
         } else {
             Err(CryptoError::InvalidSignature)

@@ -26,6 +26,7 @@ use tokio::task::{Id, JoinError, JoinSet};
 use super::{OpenedNetwork, PrivateBehaviour, PrivateBehaviourEvent, transport::private_transport};
 use crate::{
     config::{Config, PeerAddr},
+    listen_address::with_local_peer_id,
     node::{NodeError, reserve_listen_port},
     port_registry::{PortLease, PortRegistry},
 };
@@ -211,7 +212,7 @@ impl PrivateInstance {
     }
 
     fn report_address(&self, address: Multiaddr) {
-        let addr = self.with_local_peer_id(address);
+        let addr = with_local_peer_id(address, self.local_peer_id());
         tracing::info!(network = self.name.as_str(), %addr, "private network listening");
     }
 
@@ -223,14 +224,6 @@ impl PrivateInstance {
     /// looks like a peer that does not answer: `pnet` has no refusal.
     fn report_failed_dial(&self, peer_id: PeerId, error: &DialError) {
         tracing::debug!(network = self.name.as_str(), %peer_id, %error, "private dial failed");
-    }
-
-    /// `address` in the form a peer dials: ending in `/p2p/<own peer id>`.
-    fn with_local_peer_id(&self, address: Multiaddr) -> Multiaddr {
-        address
-            .clone()
-            .with_p2p(self.local_peer_id())
-            .unwrap_or(address)
     }
 }
 
@@ -263,7 +256,9 @@ impl RunningNetworks {
         }
     }
 
-    /// The networks that run: those of the configuration whose key file exists.
+    /// The networks that run. One of the configuration is not among them when the data
+    /// directory has no key file for it, or when its stores are closed for this run
+    /// ([`open_networks`](crate::networks::open_networks)).
     #[must_use]
     pub fn networks(&self) -> &[NetworkId] {
         &self.networks

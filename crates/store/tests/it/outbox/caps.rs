@@ -150,9 +150,8 @@ fn the_byte_cap_counts_the_stored_values_and_refuses_the_copy_that_passes_it() {
         Admission::Control,
     )
     .unwrap();
-    // The largest value is a text by the longest network id: 16 control copies of the largest blob
-    // by a one-byte id leave 16 x (254 + 33) = 4592 bytes under the cap. The value of such a copy
-    // is its blob and 49 bytes of header.
+    // The header of the largest value, 592 bytes, is that of a text by an intro node; a control
+    // copy by a one-byte network id has one of 49, so 16 of them leave 16 x 543 = 8688 bytes.
     let enqueue_blob = |len: usize, low: u8| {
         enqueue(
             &profile.database,
@@ -164,7 +163,7 @@ fn the_byte_cap_counts_the_stored_values_and_refuses_the_copy_that_passes_it() {
     let largest_blob = pigeon_proto::mailbox_v1::limits::MAX_BLOB_BYTES;
     assert_eq!(enqueue_blob(largest_blob, 99), Err(full(CapKind::Bytes)));
     assert_eq!(
-        enqueue_blob(4544, 98),
+        enqueue_blob(8640, 98),
         Err(full(CapKind::Bytes)),
         "one byte over the cap"
     );
@@ -175,14 +174,14 @@ fn the_byte_cap_counts_the_stored_values_and_refuses_the_copy_that_passes_it() {
             transaction,
             &bytes_for_sixteen,
             &seventeenth,
-            &copy_of_len(id(1, 95), NOW, 4544),
+            &copy_of_len(id(1, 95), NOW, 8640),
             Admission::Control,
         )
     });
     assert_eq!(refused, Err(full(CapKind::Bytes)));
     assert_eq!(profile.database.get("beside.the.copy").unwrap(), None);
     assert_eq!(queued_rows(&profile.database), 16);
-    enqueue_blob(4543, 97).unwrap();
+    enqueue_blob(8639, 97).unwrap();
     assert_eq!(
         enqueue_blob(1, 96),
         Err(full(CapKind::Bytes)),

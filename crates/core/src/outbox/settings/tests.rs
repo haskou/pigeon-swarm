@@ -198,9 +198,9 @@ fn the_total_runs_from_twice_the_per_account_cap_to_8192() {
 /// The floor is sixteen of the largest stored copies, written as a number.
 #[test]
 fn the_byte_cap_is_between_sixteen_largest_copies_and_32_mib() {
-    assert!(settings(|v| v.bytes = 4_199_680).is_ok());
+    assert!(settings(|v| v.bytes = 4_203_776).is_ok());
     assert_eq!(
-        settings(|v| v.bytes = 4_199_679),
+        settings(|v| v.bytes = 4_203_775),
         out_of_range(OutboxValue::Bytes)
     );
     assert!(settings(|v| v.bytes = 32 * 1024 * 1024).is_ok());

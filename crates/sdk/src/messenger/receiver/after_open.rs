@@ -217,7 +217,8 @@ impl AfterOpen<'_> {
         front.is_some_and(|answer| answer.sealed.is_some())
     }
 
-    /// Settles what is owed to `account` behind the work that is out.
+    /// Settles what is owed to `account`, in the network of the receiver, behind the work that is
+    /// out.
     pub(super) fn queue_settle_of(&mut self, account: AccountId) {
         self.queue(Entry {
             granted: Some(account),
@@ -591,7 +592,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         if let Some(due) = &ack {
             // Before any wait: a call that is dropped, a full queue or a profile that is closed
             // leaves it owed, and the commit that queues it settles it.
-            self.profile.keep_ack_owed(due);
+            self.profile.keep_ack_owed(due, self.mailbox.network());
         }
         let queued = self.after_open.queue(Entry {
             grant: held.map(|held| match held {

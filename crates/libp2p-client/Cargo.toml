@@ -56,3 +56,16 @@ tracing = { workspace = true }
 # The compile-fail tests of the permits and of the intro signer.
 trybuild = { workspace = true }
 zeroize = { workspace = true }
+
+# No dependency: it only keeps the negative-control example out of a plain
+# `cargo build`.
+[features]
+lint-negative-controls = []
+
+# The negative control of the client peer key bans of four `clippy.toml` files
+# (`tests/client_key_bans.rs`). It sits under `tests/clippy_controls/`,
+# which Cargo does not discover by itself, so the path is explicit.
+[[example]]
+name = "forbidden_client_key_calls"
+path = "tests/clippy_controls/forbidden_client_key_calls.rs"
+required-features = ["lint-negative-controls"]

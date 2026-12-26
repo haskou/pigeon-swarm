@@ -16,9 +16,12 @@
 
 use std::sync::Arc;
 
-use libp2p::request_response::ResponseChannel;
+use libp2p::{request_response::ResponseChannel, swarm::ConnectionId};
+use pigeon_crypto::network_access_proof::ProvenDevice;
 use pigeon_net::{budget::Reserve, directory::codec::DirectoryAnswer};
-use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
+use pigeon_proto::directory::{
+    DirectoryRequest, DirectoryResponse, ErrorCode, limits::MAX_PROVE_ACCESS_RESPONSE_BYTES,
+};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use super::{
@@ -28,16 +31,17 @@ use super::{
 };
 use crate::{
     config::DirectoryBudgets,
-    directory::{Admitted, DirectoryService, Requester, ShareHold},
-    networks::{Answered, Floor, Route},
+    connection_gate::SourceKeys,
+    directory::{Admitted, AdmittedRequest, DirectoryService, Requester, ShareHold},
+    networks::{Answered, Floor, Routed, Settled},
 };
 
 /// The two classes of directory request that have a job bound of their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum JobClass {
     /// A request that can verify a signature and take the write lock: every
-    /// publish, and a request that is not readable (which costs no work but is
-    /// no fetch).
+    /// publish, the proof of an account (which writes nothing), and a request that is
+    /// not readable (which costs no work but is no fetch).
     Publish,
     /// A request that only reads: it never waits for a verification permit.
     Fetch,
@@ -52,6 +56,7 @@ impl JobClass {
             | DirectoryRequest::PublishBundle(_)
             | DirectoryRequest::PublishPrekeys(_)
             | DirectoryRequest::PublishHandle { .. }
+            | DirectoryRequest::ProveAccess(_)
             | DirectoryRequest::OpenNetwork { .. }
             | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Self::Publish,
@@ -132,6 +137,26 @@ pub(super) struct Finished<C = ResponseChannel<DirectoryAnswer>> {
     /// which drops it when the write ends, and not before: it is not dropped
     /// when the job ends. `None` as for the slot.
     hold: Option<ResponseHold>,
+    /// The connection whose account proof this answers, and the device it proved.
+    pub(super) proved: Option<(ConnectionId, ProvenDevice)>,
+}
+
+/// What a job gives back.
+struct Worked {
+    response: Option<DirectoryResponse>,
+    /// The floor of the answer, if it waits.
+    floor: Option<Floor>,
+    proved: Option<(ConnectionId, ProvenDevice)>,
+}
+
+impl Worked {
+    const fn answered(response: Option<DirectoryResponse>, floor: Option<Floor>) -> Self {
+        Self {
+            response,
+            floor,
+            proved: None,
+        }
+    }
 }
 
 impl<C> Finished<C> {
@@ -144,6 +169,7 @@ impl<C> Finished<C> {
             response,
             slot,
             hold,
+            proved: _,
         } = self;
         let answer = response.map(|response| DirectoryAnswer::held(response, hold));
         (channel, answer, slot)
@@ -201,32 +227,88 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         channel: C,
     ) {
         if let Some(service) = self.service.clone() {
-            self.answer_with(service, None, requester, request, reserve, channel);
+            let admitting = service.clone();
+            let work = move |request| Worked::answered(service.handle(&requester, request), None);
+            self.answer_with(&admitting, None, requester, request, reserve, channel, work);
         }
     }
 
     /// [`Self::start`] for a connection that named a network: `route` holds the
-    /// service of the set that answers and the floor of its answers.
+    /// services that may answer and the floor of a request that is not granted.
     pub(super) fn start_routed(
         &mut self,
-        route: Route<DirectoryService>,
+        route: impl Into<Routed<DirectoryService>>,
         requester: Requester,
         request: DirectoryRequest,
         reserve: Option<Reserve>,
         channel: C,
     ) {
-        let Route { service, floor } = route;
-        self.answer_with(service, Some(floor), requester, request, reserve, channel);
+        let route = route.into();
+        let (admitting, floor) = (route.refusing().clone(), route.floor());
+        let work = move |request| match route.settle() {
+            Settled::Answers(service, floor) => {
+                Worked::answered(service.handle(&requester, request), floor)
+            }
+            Settled::Unread(floor) => {
+                let failed = DirectoryResponse::error(ErrorCode::Internal);
+                Worked::answered(Some(failed), Some(floor))
+            }
+        };
+        self.answer_with(
+            &admitting,
+            Some(floor),
+            requester,
+            request,
+            reserve,
+            channel,
+            work,
+        );
     }
 
+    /// Starts answering the account proof of `connection` with `check`, which gives the
+    /// answer and the device that was proved. The answer always waits for the floor, and
+    /// is dropped as in [`Self::start`]: the proof is spent all the same.
+    pub(super) fn start_proof(
+        &mut self,
+        connection: ConnectionId,
+        requester: Requester,
+        reserve: Option<Reserve>,
+        channel: C,
+        check: impl FnOnce() -> (DirectoryResponse, Option<ProvenDevice>) + Send + 'static,
+    ) {
+        let share = self
+            .service
+            .as_ref()
+            .and_then(|service| service.admit_proof(&requester));
+        let Some(share) = share else {
+            return;
+        };
+        let size = MAX_PROVE_ACCESS_RESPONSE_BYTES;
+        let Some(held) = self.places(JobClass::Publish, share, requester.source, size) else {
+            return;
+        };
+        let floor = Some(Floor::Always);
+        self.spawn_answer(held, floor, requester.at.into(), channel, move || {
+            let _reserve = reserve;
+            let (response, device) = check();
+            Worked {
+                response: Some(response),
+                floor,
+                proved: device.map(|device| (connection, device)),
+            }
+        });
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "the parts of one request, 8/7")]
     fn answer_with(
         &mut self,
-        service: DirectoryService,
+        admitting: &DirectoryService,
         floor: Option<Floor>,
         requester: Requester,
         request: DirectoryRequest,
         reserve: Option<Reserve>,
         channel: C,
+        work: impl FnOnce(AdmittedRequest) -> Worked + Send + 'static,
     ) {
         let class = JobClass::of(&request);
         // Read before `admit` takes the request: the answer is as big as the
@@ -237,25 +319,36 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         // first, so a prefix over its share takes no job slot; a refusal
         // below drops `share` with this frame, so a publish the job bound refuses
         // gives its place back.
-        let Some(Admitted { request, share }) = service.admit(&requester, request) else {
+        let Some(Admitted { request, share }) = admitting.admit(&requester, request) else {
             return;
         };
-        let Some(slot) = self.slots.try_take(class) else {
+        let Some(held) = self.places(class, share, requester.source, answer_bytes) else {
             return;
         };
-        let slot = slot.holding(share);
-        // After the slot and before the task: no room for the answer ends the
-        // request here, and it costs nothing more than this check.
-        let Some(hold) = self.responses.try_reserve(requester.source, answer_bytes) else {
-            self.drops.over_budget();
-            return;
-        };
-        let floor = floor.map(|floor| (floor, tokio::time::Instant::from_std(requester.at)));
-        self.spawn_answer((slot, hold), floor, channel, move || {
+        self.spawn_answer(held, floor, requester.at.into(), channel, move || {
             // The read reserve goes with the request, when the job is done with it.
             let _reserve = reserve;
-            service.handle(&requester, request)
+            work(request)
         });
+    }
+
+    /// The slot of a request of `class`, which holds `share`, and the reserve of its
+    /// answer; `None` when there is no room for one of them.
+    fn places(
+        &mut self,
+        class: JobClass,
+        share: ShareHold,
+        source: Option<SourceKeys>,
+        answer_bytes: usize,
+    ) -> Option<(JobSlot, ResponseHold)> {
+        let slot = self.slots.try_take(class)?.holding(share);
+        // After the slot and before the task: no room for the answer ends the
+        // request here, and it costs nothing more than this check.
+        let hold = self.responses.try_reserve(source, answer_bytes);
+        if hold.is_none() {
+            self.drops.over_budget();
+        }
+        Some((slot, hold?))
     }
 
     /// Counts one request refused by the read budget, which the codec turned into
@@ -270,23 +363,28 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         self.drops.flush();
     }
 
-    /// Runs `job` on the blocking pool and queues its answer, with `slot`, the
-    /// reserve of the answer and `channel`, for the loop. The slot goes with the
-    /// answer, not before it. An answer that waits for the `floor` of a request that
-    /// arrived at that moment gives both back first (ADR 0038 section 2.3).
+    /// Runs `job` on the blocking pool and queues its answer, with the slot and the
+    /// reserve of the answer in `held` and with `channel`, for the loop. The slot goes
+    /// with the answer, not before it. An answer that waits for a floor, counted from the
+    /// `arrival` of its request, gives both back first (ADR 0038 section 2.3); `floor` is
+    /// the one of a job that panics.
     fn spawn_answer(
         &self,
         held: (JobSlot, ResponseHold),
-        floor: Option<(Floor, tokio::time::Instant)>,
+        floor: Option<Floor>,
+        arrival: tokio::time::Instant,
         channel: C,
-        job: impl FnOnce() -> Option<DirectoryResponse> + Send + 'static,
+        job: impl FnOnce() -> Worked + Send + 'static,
     ) {
         let finished = self.finished_sender.clone();
         tokio::spawn(async move {
-            let response = run_blocking(job).await;
-            // A directory answer on such a connection waits whatever it says.
-            let leaves_at =
-                floor.and_then(|(floor, arrival)| floor.leaves_at(arrival, Answered::Refusal));
+            let Worked {
+                response,
+                floor,
+                proved,
+            } = run_blocking(job, floor).await;
+            // A directory answer that has a floor waits whatever it says.
+            let leaves_at = floor.and_then(|floor| floor.leaves_at(arrival, Answered::Refusal));
             let kept = match leaves_at {
                 None => (Some(held.0), Some(held.1)),
                 Some(moment) => {
@@ -301,6 +399,7 @@ impl<C: Send + 'static> DirectoryJobs<C> {
                 response: response.map(sendable),
                 slot: kept.0,
                 hold: kept.1,
+                proved,
             });
         });
     }
@@ -314,7 +413,10 @@ impl<C: Send + 'static> DirectoryJobs<C> {
         channel: C,
         job: impl FnOnce() -> Option<DirectoryResponse> + Send + 'static,
     ) {
-        self.spawn_answer((slot, hold), None, channel, job);
+        let now = tokio::time::Instant::now();
+        self.spawn_answer((slot, hold), None, now, channel, || {
+            Worked::answered(job(), None)
+        });
     }
 
     /// The next answer that is ready. Never ends: this struct keeps a sender.
@@ -335,14 +437,15 @@ fn sendable(response: DirectoryResponse) -> DirectoryResponse {
 }
 
 /// Runs `job` on the blocking pool. A job that panics (a store that broke an
-/// invariant) is answered `INTERNAL` instead of leaving the stream unanswered;
-/// a job that returns `None` is dropped unanswered.
+/// invariant) is answered `INTERNAL`, at `floor`, instead of leaving the stream
+/// unanswered; a job that returns no response is dropped unanswered.
 async fn run_blocking(
-    job: impl FnOnce() -> Option<DirectoryResponse> + Send + 'static,
-) -> Option<DirectoryResponse> {
+    job: impl FnOnce() -> Worked + Send + 'static,
+    floor: Option<Floor>,
+) -> Worked {
     tokio::task::spawn_blocking(job).await.unwrap_or_else(|_| {
         tracing::error!("a directory request panicked in the record store");
-        Some(DirectoryResponse::error(ErrorCode::Internal))
+        Worked::answered(Some(DirectoryResponse::error(ErrorCode::Internal)), floor)
     })
 }
 

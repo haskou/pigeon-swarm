@@ -17,12 +17,12 @@ use super::{
     directory_budgets::DirectoryBudgetArgs, handle_limits::HandleArgs, id,
     identity_admission::IdentityAdmissionArgs, intro::IntroArgs, invitation_command,
     invitation_source, mailbox_admission::MailboxAdmissionArgs, mailbox_budgets::MailboxBudgetArgs,
-    mailbox_jobs::MailboxJobArgs, node_proof::NodeProofArgs, notify_limits::NotifyArgs,
-    peer_cache::PeerCacheArgs, port_range::PortRangeArgs, private_networks::PrivateNetworkArgs,
-    verification_limits::VerificationArgs, write::WriteArgs,
+    mailbox_jobs::MailboxJobArgs, network_member_command, node_proof::NodeProofArgs,
+    notify_limits::NotifyArgs, peer_cache::PeerCacheArgs, port_range::PortRangeArgs,
+    private_networks::PrivateNetworkArgs, verification_limits::VerificationArgs, write::WriteArgs,
 };
 
-/// The whole program: `pigeon-node` and its `health`, `admission-token`,
+/// The whole program: `pigeon-node` and its `health`, `admission-token`, `network-member`,
 /// `invitation create` and `operator-key create` commands.
 pub(super) fn command() -> ClapCommand {
     ClapCommand::new("pigeon-node")
@@ -122,6 +122,7 @@ pub(super) fn command() -> ClapCommand {
         .arg(invitation_source::argument())
         .subcommand(health())
         .subcommand(admission_token_command::definition())
+        .subcommand(network_member_command::definition())
         .subcommand(invitation_command::definition())
         .subcommand(operator_key())
 }

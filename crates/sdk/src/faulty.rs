@@ -99,7 +99,8 @@ impl Op {
             DirectoryRequest::PublishHandle { .. } => Some(Self::PublishHandle),
             DirectoryRequest::LookupHandle { .. } => Some(Self::LookupHandle),
             DirectoryRequest::SearchHandles { .. } => Some(Self::SearchHandles),
-            DirectoryRequest::OpenNetwork { .. }
+            DirectoryRequest::ProveAccess(_)
+            | DirectoryRequest::OpenNetwork { .. }
             | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => None,
         }

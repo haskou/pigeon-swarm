@@ -21,8 +21,8 @@ fn new_identities_are_off_by_default_and_the_defaults_are_valid() {
     config.validate().unwrap();
     assert!(!config.identity_admission.allow_new_identities);
     assert_eq!(
-        config.identity_admission.policy_or_closed(),
-        IdentityAdmission::Closed
+        config.identity_admission.policy(),
+        Ok(IdentityAdmission::Closed)
     );
 }
 
@@ -32,10 +32,10 @@ fn the_switch_with_a_quota_opens_the_node() {
 
     config.validate().unwrap();
     assert_eq!(
-        config.identity_admission.policy_or_closed(),
-        IdentityAdmission::Open {
+        config.identity_admission.policy(),
+        Ok(IdentityAdmission::Open {
             max_identities: NonZeroU64::new(250).unwrap(),
-        }
+        })
     );
 }
 
@@ -80,10 +80,7 @@ fn a_configuration_that_validation_refuses_never_opens_the_node() {
     ] {
         let config = parse(extra);
         assert!(config.validate().is_err(), "{extra:?}");
-        assert_eq!(
-            config.identity_admission.policy_or_closed(),
-            IdentityAdmission::Closed
-        );
+        assert!(config.identity_admission.policy().is_err(), "{extra:?}");
     }
 }
 

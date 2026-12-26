@@ -74,7 +74,7 @@ async fn no_control_message_marks_its_sender() {
     let address = queue_ack(&bob, &mut alice.served, due).await.unwrap();
     let copy = bob
         .profile
-        .queue_head(&address, &OwnMailboxes::unread())
+        .queue_head(&address, &OwnMailboxes::unread(b"public"))
         .unwrap()
         .unwrap();
 

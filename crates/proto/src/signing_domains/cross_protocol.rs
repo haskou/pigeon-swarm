@@ -15,7 +15,7 @@
 //! scan of the parent module reads it, and its controls must not register
 //! anything.
 
-use super::all_signing_domains;
+use super::registry::all_signing_domains;
 
 /// One message prefix that libsignal signs, at libsignal `b2a5c30` (v0.105.4,
 /// ADR 0001 §2.8). The prefix is the concatenation of `parts`.

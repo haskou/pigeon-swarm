@@ -292,47 +292,6 @@ fn grant_in(name: &[u8]) -> pigeon_crypto::write_grant::ReceivedWriteGrant {
 }
 
 #[tokio::test]
-async fn a_new_seal_goes_out_in_the_network_of_the_drain_by_the_grant_held_there() {
-    let clock = start();
-    let (alice, bob, node) = parties(&clock).await;
-    let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
-    let second = network(b"second");
-    let second_network = SdkNetworkId::from_proto(second.clone());
-    let mut second_inbox = run
-        .messenger
-        .publish_inbox(&second_network, &roles())
-        .await
-        .unwrap();
-    let sender = bob.remote();
-    alice.profile.keep_received_grant(
-        &GrantSource {
-            held_holder: Some(&sender),
-            sender: &sender,
-            sender_networks: std::slice::from_ref(&second),
-        },
-        &grant_in(b"second"),
-    );
-    run.pass(WAIT);
-    // The acknowledgement could wait in the mailbox of either network.
-    assert!(run.inbox.poll().await.unwrap().is_none());
-    let (intros, puts) = (run.intros(), run.mesh.all_put_attempts());
-
-    let report = run
-        .messenger
-        .resend_queued(&mut second_inbox, &run.account, &run.card, &second_network)
-        .await
-        .unwrap();
-
-    assert_eq!(counts(&report), (1, 0, 0, 0));
-    assert_eq!(
-        run.mesh.all_put_attempts(),
-        puts + 1,
-        "a Put by the grant of the second network"
-    );
-    assert_eq!(run.intros(), intros, "no intro blob: a grant is held there");
-}
-
-#[tokio::test]
 async fn a_new_seal_that_no_node_took_stays_queued_and_the_address_waits() {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
@@ -530,6 +489,7 @@ fn queue_text_copy(
 ) -> bool {
     let queue = QueueCopy::of_text(
         CopyRoute::Intro {
+            network: b"public".to_vec(),
             custodian: vec![custodian],
         },
         Arc::clone(row),
@@ -1089,7 +1049,10 @@ async fn a_full_queue_at_the_commit_rolls_the_seal_back_and_ends_the_copy_as_fai
     let _hook = test_hook::set(move || {
         // Between the seal and its commit the queue of the device fills, as another process would.
         for _ in 0..16 {
-            let filler = QueueCopy::fresh(CopyRoute::Intro { custodian: vec![1] });
+            let filler = QueueCopy::fresh(CopyRoute::Intro {
+                network: b"public".to_vec(),
+                custodian: vec![1],
+            });
             let _ = other
                 .profile
                 .queue_copy_for_tests(&device, &filler, &[1; 8], 1);
@@ -1250,7 +1213,7 @@ async fn the_copy_of_the_next_route_that_fails_to_commit_leaves_the_copy_before_
         .profile
         .queue_head(
             &SessionRecordAddress::of(&bob.remote()).unwrap(),
-            &OwnMailboxes::unread(),
+            &OwnMailboxes::unread(b"public"),
         )
         .unwrap()
         .unwrap();
@@ -1325,6 +1288,7 @@ async fn a_history_write_error_in_the_commit_of_the_first_copy_fails_the_whole_s
 
 mod inbox_first;
 mod new_state;
+mod other_network;
 mod queued_again;
 mod request_settle;
 mod sealed_state;

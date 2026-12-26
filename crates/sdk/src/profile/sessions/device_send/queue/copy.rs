@@ -27,22 +27,33 @@ pub(crate) enum CopyRoute {
         /// The network id bytes.
         network: Vec<u8>,
     },
-    /// An intro blob sealed with the bundle of the node `custodian` (its peer
-    /// id) and offered to that node first, then to the other nodes of the target.
+    /// An intro blob of a send in the network `network`, sealed with the bundle of the node
+    /// `custodian` (its peer id) and offered to that node first, then to the other nodes of the
+    /// target.
     Intro {
+        /// The network id bytes.
+        network: Vec<u8>,
         /// The node peer id of the custodian.
         custodian: Vec<u8>,
     },
 }
 
 impl CopyRoute {
+    /// The id bytes of the network of the send.
+    pub(in crate::profile::sessions::device_send) fn network(&self) -> &[u8] {
+        match self {
+            Self::Mailbox { network } | Self::Intro { network, .. } => network,
+        }
+    }
+
     /// The route as the store keeps it.
     pub(super) fn to_store(&self) -> Route {
         match self {
             Self::Mailbox { network } => Route::Mailbox {
                 network: network.clone(),
             },
-            Self::Intro { custodian } => Route::Intro {
+            Self::Intro { network, custodian } => Route::Intro {
+                network: network.clone(),
                 custodian: custodian.clone(),
             },
         }

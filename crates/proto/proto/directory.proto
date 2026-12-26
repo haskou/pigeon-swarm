@@ -33,6 +33,7 @@ message DirectoryRequest {
     LookupHandleRequest lookup_handle = 7;
     SearchHandlesRequest search_handles = 8;
     OpenNetworkRequest open_network = 9;
+    ProveAccessRequest prove_access = 10;
   }
 }
 
@@ -47,6 +48,7 @@ message DirectoryResponse {
     FetchHandlesResponse fetch_handles = 7;
     PublishHandleResponse publish_handle = 8;
     OpenNetworkResponse open_network = 9;
+    ProveAccessResponse prove_access = 10;
   }
 }
 
@@ -59,6 +61,31 @@ message OpenNetworkRequest {
 }
 // Always empty, whether the node serves the network or not.
 message OpenNetworkResponse {}
+
+// The proof of an account on this connection, sent once: the signature of a
+// device of the account over a challenge of the purpose NETWORK_ACCESS (ADR 0039
+// section 2.1). `pigeon.network-access.v1` is the domain of the signed bytes.
+message ProveAccessRequest {
+  // 32 bytes.
+  bytes account_id = 1;
+  // 1 to 127, checked as a uint32 before any narrowing.
+  uint32 device_id = 2;
+  // 33 bytes, canonical.
+  bytes device_auth_public_key = 3;
+  // 32 bytes: the challenge.
+  bytes nonce = 4;
+  // 64 bytes, XEdDSA by device_auth_public_key.
+  bytes signature = 5;
+}
+// The networks of the node that the account is in, strictly ascending. A proof
+// that is refused gets the list of an account that is in none.
+message ProveAccessResponse {
+  // Each 1 to 255 bytes; at most 65, `public` included.
+  repeated bytes network_ids = 1;
+  // The node could not read whether the account is in one more network. Only a
+  // member of that network ever sees it.
+  bool incomplete = 2;
+}
 
 // An IdentityDoc, DeviceList or Profile exactly as `pigeon.identity.v1`
 // encodes it. `kind` only chooses the decoder; the signature

@@ -36,8 +36,9 @@ fn owed(first_seen: u64) -> Vec<u8> {
         first_seen * 1_000,
         [7; 32],
         DeviceId::new(1).expect("device"),
+        vec![1],
     ))
-    .to_vec()
+    .expect("owed")
 }
 
 /// Plants an entry without the counts, as a defect or an older writer would.

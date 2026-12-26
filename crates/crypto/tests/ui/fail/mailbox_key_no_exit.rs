@@ -4,10 +4,11 @@
 // The crate-private signing function and scalar accessor, the field itself, and the
 // constructor from a scalar (removed) are out of reach of a caller.
 use pigeon_crypto::mailbox_key::MailboxKey;
+use pigeon_proto::mailbox_v1::MAILBOX_READ_DOMAIN;
 
 fn main() {
     fn reach_in(key: MailboxKey) {
-        let _ = key.sign(b"anything");
+        let _ = key.sign(MAILBOX_READ_DOMAIN, b"anything");
         let _ = key.scalar();
         let _ = MailboxKey::from_scalar;
         let _ = &key.0;

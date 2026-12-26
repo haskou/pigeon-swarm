@@ -5,11 +5,13 @@
 //! the same id.
 
 use pigeon_core::outbox::attempt::Attempt;
+use pigeon_core::outbox::inbox_read::AckReach;
 use pigeon_core::outbox::settings::CapKind;
 use pigeon_core::outbox::state::{
     Admission, CopyKind, DeliveryState, FailureReason, Round, TransitionRefused, Trigger,
     Unconfirmed,
 };
+use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
     QueuedCopy, Route, SealedBlob, StateBaseKey, acknowledge_in, awaiting_record, delivery_state,
@@ -215,6 +217,18 @@ fn only_a_copy_that_awaits_its_acknowledgement_is_sealed_again() {
     );
 }
 
+/// The re-seal of copy `id(1, 0)`, text 7, for a mailbox put in `network`.
+fn reseal_by_put(network: Vec<u8>) -> QueuedCopy {
+    QueuedCopy::new(
+        id(1, 0),
+        NOW,
+        Route::Mailbox { network },
+        Attempt::Reseal { history_index: 7 },
+        SealedBlob::for_tests(&[4, 5, 6]),
+    )
+    .unwrap()
+}
+
 #[test]
 fn a_copy_that_is_not_the_re_seal_of_the_awaiting_one_is_refused_and_nothing_moves() {
     let profile = Profile::new();
@@ -226,6 +240,7 @@ fn a_copy_that_is_not_the_re_seal_of_the_awaiting_one_is_refused_and_nothing_mov
         reseal_copy(id(1, 0), NOW, 8),
         // The first attempt is a new seal, not a re-seal.
         message_copy(id(1, 0), NOW, 7),
+        reseal_by_put(vec![2]),
     ] {
         let result = profile
             .database
@@ -445,8 +460,90 @@ fn the_re_sealed_round_ends_as_failed_and_is_never_sealed_a_second_time() {
 
 fn route(custodian: u8) -> Route {
     Route::Intro {
+        network: vec![1],
         custodian: vec![custodian],
     }
+}
+
+#[test]
+fn a_copy_of_the_next_route_in_another_network_is_refused_and_the_queued_one_stays() {
+    let profile = Profile::new();
+    let device = address(SEED_A, 1, key());
+    let all = settings(|_| {});
+    enqueue(
+        &profile.database,
+        &all,
+        &device,
+        &message_copy(id(1, 0), NOW, 7),
+    )
+    .unwrap();
+    let elsewhere = Route::Intro {
+        network: vec![2],
+        custodian: vec![3],
+    };
+
+    let result = profile.database.transaction(|transaction| {
+        let sealed = SealedBlob::for_tests(&[7, 7]);
+        reroute_in(transaction, &all, &device, &id(1, 0), elsewhere, sealed)
+    });
+
+    assert_eq!(result, Err(OutboxError::CopyInvalid.into()));
+    let head = head_of_line(&profile.database, &device, |_| false).unwrap();
+    assert_eq!(head.copy.unwrap().route().network(), [1]);
+}
+
+/// Where the message copy `id(1, 0)` of `device` may be acknowledged, once a node took it.
+fn awaited_in(profile: &Profile, device: &SessionRecordAddress) -> AckReach {
+    take(
+        &profile.database,
+        &settings(|_| {}),
+        device,
+        &id(1, 0),
+        NOW + 9,
+    );
+    let record = awaiting_record(&profile.database, device, &id(1, 0));
+    let record = record.unwrap().unwrap();
+    assert_eq!(record.ack_place().network, [1]);
+    record.ack_place().reach
+}
+
+#[test]
+fn a_message_that_had_a_copy_by_intro_awaits_in_every_network_whatever_carried_it_last() {
+    let all = settings(|_| {});
+    let device = address(SEED_A, 1, key());
+    let put = || Route::Mailbox { network: vec![1] };
+    let reseal = |profile: &Profile| {
+        profile.database.transaction(|transaction| {
+            reseal_in(transaction, &all, &device, &reseal_by_put(vec![1]))
+        })
+    };
+    let reroute = |profile: &Profile, route| {
+        profile.database.transaction(|transaction| {
+            let sealed = SealedBlob::for_tests(&[7, 7]);
+            reroute_in(transaction, &all, &device, &id(1, 0), route, sealed)
+        })
+    };
+    let first = message_copy(id(1, 0), NOW, 7);
+
+    let put_alone = Profile::new();
+    enqueue(&put_alone.database, &all, &device, &first).unwrap();
+    assert_eq!(awaited_in(&put_alone, &device), AckReach::OwnNetwork);
+    reseal(&put_alone).unwrap();
+    assert_eq!(awaited_in(&put_alone, &device), AckReach::OwnNetwork);
+
+    let by_intro_between = Profile::new();
+    enqueue(&by_intro_between.database, &all, &device, &first).unwrap();
+    reroute(&by_intro_between, route(3)).unwrap();
+    reroute(&by_intro_between, put()).unwrap();
+    assert_eq!(
+        awaited_in(&by_intro_between, &device),
+        AckReach::EveryNetwork
+    );
+    reseal(&by_intro_between).unwrap();
+    assert_eq!(
+        awaited_in(&by_intro_between, &device),
+        AckReach::EveryNetwork
+    );
 }
 
 #[test]

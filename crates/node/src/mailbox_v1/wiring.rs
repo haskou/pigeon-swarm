@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The production wiring of `/pigeon/mailbox/1`: the one function that `main`
-//! and the end-to-end tests both call, so a test runs the wiring of the binary
-//! and not a lookalike.
+//! The production wiring of `/pigeon/mailbox/1`: [`build_public`], which `main` and the
+//! end-to-end tests both call, so a test runs the wiring of the binary and not a
+//! lookalike, and [`build_set`], which every set of stores goes through.
 
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -26,6 +26,7 @@ use crate::{
         DirectoryStoredAccounts, LinkingLimits, LinkingMode, LinkingParts, LinkingService,
         PublishRateError,
     },
+    networks::AccountProofs,
     nonce_source::NonceSource,
     notify::{ClosingRegistry, NotifyHub, NotifyServing, SubscribeAuth, SubscribeAuthSetupError},
     read_auth::{MailboxReadAuth, ReadAuthSetupError},
@@ -34,8 +35,8 @@ use crate::{
     store::{MailboxStore, SqliteMailboxStore},
 };
 
-/// Why the service of `/pigeon/mailbox/1` could not be built. Each variant
-/// stops the node.
+/// Why the service of `/pigeon/mailbox/1` could not be built. For the public set and the
+/// empty one the node does not start; a private network is closed for the run, and only it.
 #[derive(Debug, thiserror::Error)]
 pub enum MailboxV1WiringError {
     /// A prefix length of the challenge limits is out of range.
@@ -131,6 +132,11 @@ impl NodeShared {
         &self.node_peer_id
     }
 
+    /// What makes the challenges of the account proofs and checks the proofs.
+    pub(crate) fn account_proofs(&self) -> AccountProofs {
+        AccountProofs::new(self.node_peer_id, Arc::clone(&self.challenges))
+    }
+
     /// The same parts for another set: a landing there wakes no stream of this
     /// one.
     pub(crate) fn for_another_set(&self) -> Self {
@@ -181,29 +187,11 @@ pub struct SetParts<'set> {
     pub mailboxes: MailboxPorts,
 }
 
-/// Builds the service of `/pigeon/mailbox/1` for the public network, over the parts
-/// it makes for the node.
-///
-/// # Errors
-/// [`MailboxV1WiringError`] when a limit is refused or the intro database cannot
-/// be opened.
-pub fn build(
-    config: &Config,
-    store: &Arc<SqliteMailboxStore>,
-    directory: &DirectoryStores,
-    node_peer_id: &PeerId,
-    clock: &Arc<dyn Clock>,
-    nonce_source: Arc<dyn NonceSource>,
-) -> Result<MailboxV1Parts, MailboxV1WiringError> {
-    let shared = NodeShared::new(config, node_peer_id, clock, nonce_source)?;
-    build_public(config, &shared, store, directory)
-}
-
 /// Builds the service of `/pigeon/mailbox/1` for the public network of the node
 /// with the parts `shared`.
 ///
 /// # Errors
-/// As [`build`].
+/// As [`build_set`].
 pub fn build_public(
     config: &Config,
     shared: &NodeShared,
@@ -312,7 +300,8 @@ pub fn build_set(
     .serving_intro(intro.clone())
     .serving_linking(linking)
     .serving_confirms(Arc::new(confirms))
-    .serving_notify(notify);
+    .serving_notify(notify)
+    .serving_account_proofs(shared.account_proofs());
     Ok(MailboxV1Parts { service, intro })
 }
 

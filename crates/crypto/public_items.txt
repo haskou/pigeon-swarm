@@ -167,6 +167,9 @@ const fn local_protection::record_tag::RecordSetSum::to_bytes(&self)->[u8;Self::
 const fn local_protection::record_tag::RecordTag::to_bytes(&self)->[u8;Self::LEN]
 const fn local_protection::seed_wrap::SealedSeed::to_bytes(&self)->[u8;Self::LEN]
 const fn mailbox_notify_proof::MailboxNotifySubscribe::mailbox_id(&self)->&MailboxId
+const fn network_access_proof::ProvenDevice::account_id(&self)->&[u8;ACCOUNT_ID_LEN]
+const fn network_access_proof::ProvenDevice::device_id(&self)->DeviceId
+const fn network_access_proof::ProvenDevice::key(&self)->&DeviceAuthPublicKey
 const fn node_pow::NodeProof::to_bytes(self)->[u8;PROOF_LEN]
 const fn node_pow::PowDifficulty::bits(self)->u8
 const fn node_pow::PowDifficulty::new(bits:u8)->Result<Self,DifficultyOutOfRange>
@@ -232,9 +235,9 @@ const local_protection::record_tag::RecordTag::LEN:usize
 const local_protection::seed_wrap::SealedSeed::LEN:usize
 const mailbox_key::MAILBOX_SIGNATURE_LEN:usize
 const mailbox_registration::REGISTRATION_CONTENT_LEN:usize
-const mailbox_registration::REGISTRATION_SIGNED_LEN:usize
+const mailbox_registration::REGISTRATION_FIELDS_LEN:usize
 const mailbox_write_proof::BLOB_DIGEST_LEN:usize
-const mailbox_write_proof::WRITE_PROOF_SIGNED_LEN:usize
+const mailbox_write_proof::WRITE_PROOF_FIELDS_LEN:usize
 const mailbox_write_proof::WRITE_PROOF_STORED_LEN:usize
 const node_pow::OWN_DIFFICULTY:PowDifficulty
 const node_pow::PROOF_LEN:usize
@@ -369,6 +372,9 @@ derive Clone for mailbox_registration::VersionFloor
 derive Clone for mailbox_write_key::MailboxWritePublicKey
 derive Clone for mailbox_write_proof::BlobDigest
 derive Clone for mailbox_write_proof::MailboxWriteProof
+derive Clone for network_access_proof::AccessConnection
+derive Clone for network_access_proof::NetworkAccessProofError
+derive Clone for network_access_proof::ProvenDevice
 derive Clone for node_keys::NodeInstance
 derive Clone for node_keys::NodeKeyFileError
 derive Clone for node_pow::DifficultyOutOfRange
@@ -476,6 +482,9 @@ derive Copy for mailbox_registration::VersionFloor
 derive Copy for mailbox_write_key::MailboxWritePublicKey
 derive Copy for mailbox_write_proof::BlobDigest
 derive Copy for mailbox_write_proof::MailboxWriteProof
+derive Copy for network_access_proof::AccessConnection
+derive Copy for network_access_proof::NetworkAccessProofError
+derive Copy for network_access_proof::ProvenDevice
 derive Copy for node_keys::NodeKeyFileError
 derive Copy for node_pow::DifficultyOutOfRange
 derive Copy for node_pow::NodeKeyRefusal
@@ -589,6 +598,7 @@ derive Debug for mailbox_registration::RegistrationOutcome
 derive Debug for mailbox_registration::VerifiedMailboxRegistration
 derive Debug for mailbox_registration::VersionFloor
 derive Debug for mailbox_write_proof::MailboxWriteProof
+derive Debug for network_access_proof::NetworkAccessProofError
 derive Debug for node_keys::NodeInstance
 derive Debug for node_keys::NodeKeyFileError
 derive Debug for node_pow::DifficultyOutOfRange
@@ -720,6 +730,8 @@ derive Eq for mailbox_registration::VersionFloor
 derive Eq for mailbox_write_key::MailboxWritePublicKey
 derive Eq for mailbox_write_proof::BlobDigest
 derive Eq for mailbox_write_proof::MailboxWriteProof
+derive Eq for network_access_proof::NetworkAccessProofError
+derive Eq for network_access_proof::ProvenDevice
 derive Eq for node_keys::NodeInstance
 derive Eq for node_keys::NodeKeyFileError
 derive Eq for node_pow::DifficultyOutOfRange
@@ -773,6 +785,7 @@ derive Error for identity_records::listing_grant::TypedSeedGrantError
 derive Error for kdf::HeaderError
 derive Error for kdf::KdfError
 derive Error for mailbox_proof::MailboxProofError
+derive Error for network_access_proof::NetworkAccessProofError
 derive Error for node_keys::NodeKeyFileError
 derive Error for node_pow::DifficultyOutOfRange
 derive Error for node_pow::NodeKeyRefusal
@@ -903,6 +916,8 @@ derive PartialEq for mailbox_registration::VersionFloor
 derive PartialEq for mailbox_write_key::MailboxWritePublicKey
 derive PartialEq for mailbox_write_proof::BlobDigest
 derive PartialEq for mailbox_write_proof::MailboxWriteProof
+derive PartialEq for network_access_proof::NetworkAccessProofError
+derive PartialEq for network_access_proof::ProvenDevice
 derive PartialEq for node_keys::NodeInstance
 derive PartialEq for node_keys::NodeKeyFileError
 derive PartialEq for node_pow::DifficultyOutOfRange
@@ -977,6 +992,7 @@ enum local_protection::protection::UnlockMode
 enum mailbox_proof::MailboxProofError
 enum mailbox_registration::RegistrationOutcome
 enum mailbox_registration::VersionFloor
+enum network_access_proof::NetworkAccessProofError
 enum node_keys::NodeInstance
 enum node_keys::NodeKeyFileError
 enum node_pow::NodeKeyRefusal
@@ -1016,6 +1032,9 @@ field local_protection::UnlockEnvironment.kdf_cost:KdfCost
 field local_protection::UnlockEnvironment.memory:&'a dyn MemoryProbe
 field local_protection::UnlockEnvironment.password_rule:PasswordRule
 field local_protection::UnlockEnvironment.upgrade_gate:&'a UpgradeGate
+field network_access_proof::AccessConnection.client_peer_id:&'a[u8]
+field network_access_proof::AccessConnection.network_id:&'a NetworkId
+field network_access_proof::AccessConnection.node_peer_id:&'a[u8]
 field node_pow::DifficultyOutOfRange.bits:u8
 field node_pow::DifficultyOutOfRange.ceiling:u8
 field node_pow::DifficultyOutOfRange.floor:u8
@@ -1049,7 +1068,7 @@ fn device_auth::DeviceAuthPublicKey::device_address_hash(&self)->[u8;DEVICE_ADDR
 fn device_auth::DeviceAuthPublicKey::from_serialized(bytes:&[u8])->Result<Self,IdentityKeyError>
 fn device_auth::DeviceAuthPublicKey::serialize(&self)->[u8;PUBLIC_KEY_LEN]
 fn device_auth::DeviceAuthPublicKey::stand_in()->Result<Self,CryptoError>
-fn device_auth::DeviceAuthPublicKey::verify(&self,message:&[u8],signature:&DeviceAuthSignature)->Result<(),CryptoError>
+fn device_auth::DeviceAuthPublicKey::verify(&self,domain:SigningDomain<DeviceAuth>,fields:&[u8],signature:&DeviceAuthSignature)->Result<(),CryptoError>
 fn device_auth::DeviceAuthSignature::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn device_auth::DeviceAuthSignature::from_bytes(bytes:&[u8])->Result<Self,CryptoError>
 fn device_bundle::VerifiedDeviceBundle::public_bundle(&self,one_time_prekey:Option<&OneTimePrekey>)->Result<PublicBundle,DirectoryError>
@@ -1059,8 +1078,8 @@ fn device_bundle::sign_device_bundle(device_key:&DeviceAuthKey,own:&AccountKeys,
 fn device_fingerprint::DeviceFingerprint::of(device_key:&DeviceAuthPublicKey)->Self
 fn dual_signature::DualSignature::from_parts(classical:&[u8],post_quantum:&[u8])->Result<Self,CryptoError>
 fn dual_signature::DualSignature::post_quantum(&self)->&[u8;PQ_SIGNATURE_LEN]
-fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:&[u8],fields:&[u8])->Result<DualSignature,CryptoError>
-fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&IdentityPqPublicKey,pinned_pq:Option<&IdentityPqPublicKey>,domain:&[u8],fields:&[u8],signature:&DualSignature)->Result<(),CryptoError>
+fn dual_signature::dual_sign(identity:&IdentityPrivateKey,identity_pq:&IdentityPqKey,domain:SigningDomain<Identity>,fields:&[u8])->Result<DualSignature,CryptoError>
+fn dual_signature::dual_verify(identity:&IdentityPublicKey,identity_pq:&IdentityPqPublicKey,pinned_pq:Option<&IdentityPqPublicKey>,domain:SigningDomain<Identity>,fields:&[u8],signature:&DualSignature)->Result<(),CryptoError>
 fn factor::derive_factor(source:&dyn FactorSource,locator:&KeyLocator)->Result<Factor,FactorError>
 fn handle::index_key::HandleIndexKey::full_handle(name:&HandleName,suffix:&HandleSuffix)->Self
 fn handle::index_key::HandleIndexKey::name(name:&HandleName)->Self
@@ -1223,18 +1242,18 @@ fn identity_records::profile::original_matches(reference:&ImageReference,origina
 fn intro_confirm_proof::IntroConfirmProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn intro_confirm_proof::IntroConfirmProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn intro_confirm_proof::IntroConfirmProof::sign(device_key:&DeviceAuthKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<Self,MailboxProofError>
-fn intro_confirm_proof::IntroConfirmProof::signed_bytes(node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<Vec<u8>,MailboxProofError>
+fn intro_confirm_proof::IntroConfirmProof::signed_fields(node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<Vec<u8>,MailboxProofError>
 fn intro_confirm_proof::IntroConfirmProof::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce,names:&IntroBlobNames)->Result<(),MailboxProofError>
 fn intro_notify_proof::IntroNotifySubscribe::from_wire(layout:&IntroNotifyLayout)->Result<Self,MailboxProofError>
 fn intro_notify_proof::IntroNotifySubscribe::sign(device_key:&DeviceAuthKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
-fn intro_notify_proof::IntroNotifySubscribe::signed_bytes(node_peer_id:&[u8],account_id:&[u8;ACCOUNT_ID_LEN],device_id:u8,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
+fn intro_notify_proof::IntroNotifySubscribe::signed_fields(node_peer_id:&[u8],account_id:&[u8;ACCOUNT_ID_LEN],device_id:u8,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
 fn intro_notify_proof::IntroNotifySubscribe::to_wire(&self)->IntroNotifyLayout
 fn intro_notify_proof::IntroNotifySubscribe::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn intro_queue_key::intro_queue_key(account_id:&[u8;ACCOUNT_ID_LEN],device_id:u8)->IntroQueueKey
 fn intro_read_proof::IntroReadProof::as_bytes(&self)->&[u8;SIGNATURE_LEN]
 fn intro_read_proof::IntroReadProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn intro_read_proof::IntroReadProof::sign(device_key:&DeviceAuthKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
-fn intro_read_proof::IntroReadProof::signed_bytes(node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
+fn intro_read_proof::IntroReadProof::signed_fields(node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
 fn intro_read_proof::IntroReadProof::verify(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn intro_read_proof::IntroReadProof::verify_for_account_bytes(&self,device_public_key:&DeviceAuthPublicKey,node_peer_id:&[u8],account_id:&[u8],device_id:DeviceId,nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn kdf::UnlockBudget::new(budget:Duration)->Result<Self,KdfError>
@@ -1284,7 +1303,7 @@ fn local_protection::unlock_password_only(wrapped:&WrappedRootKey,password:&Pass
 fn mailbox_confirm_proof::MailboxConfirmProof::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_confirm_proof::MailboxConfirmProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_confirm_proof::MailboxConfirmProof::sign(mailbox_key:&MailboxKey,confirm_ts_ms:u64,digests:&MailboxBlobDigests)->Result<Self,MailboxProofError>
-fn mailbox_confirm_proof::MailboxConfirmProof::signed_bytes(mailbox_id:&MailboxId,confirm_ts_ms:u64,digests:&MailboxBlobDigests)->Vec<u8>
+fn mailbox_confirm_proof::MailboxConfirmProof::signed_fields(mailbox_id:&MailboxId,confirm_ts_ms:u64,digests:&MailboxBlobDigests)->Vec<u8>
 fn mailbox_confirm_proof::MailboxConfirmProof::verify(&self,mailbox_public_key:&MailboxPublicKey,confirm_ts_ms:u64,digests:&MailboxBlobDigests)->Result<(),MailboxProofError>
 fn mailbox_confirm_proof::confirm_digest(digest:&BlobDigest)->MailboxBlobDigest
 fn mailbox_key::MailboxKey::generate(root_key:&RootKey,clock:&dyn Clock)->Result<Self,CryptoError>
@@ -1299,13 +1318,13 @@ fn mailbox_key::MailboxSignature::from_bytes(bytes:&[u8])->Result<Self,CryptoErr
 fn mailbox_key::mailbox_id_of(mailbox_public_key:&[u8])->Result<MailboxId,IdentityKeyError>
 fn mailbox_notify_proof::MailboxNotifySubscribe::from_wire(layout:&MailboxNotifyLayout)->Result<Self,MailboxProofError>
 fn mailbox_notify_proof::MailboxNotifySubscribe::sign(mailbox_key:&MailboxKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
-fn mailbox_notify_proof::MailboxNotifySubscribe::signed_bytes(node_peer_id:&[u8],mailbox_id:&MailboxId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
+fn mailbox_notify_proof::MailboxNotifySubscribe::signed_fields(node_peer_id:&[u8],mailbox_id:&MailboxId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
 fn mailbox_notify_proof::MailboxNotifySubscribe::to_wire(&self)->MailboxNotifyLayout
 fn mailbox_notify_proof::MailboxNotifySubscribe::verify(&self,mailbox_public_key:&MailboxPublicKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn mailbox_read_proof::MailboxReadProof::as_bytes(&self)->&[u8;MAILBOX_SIGNATURE_LEN]
 fn mailbox_read_proof::MailboxReadProof::from_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_read_proof::MailboxReadProof::sign(mailbox_key:&MailboxKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<Self,MailboxProofError>
-fn mailbox_read_proof::MailboxReadProof::signed_bytes(node_peer_id:&[u8],mailbox_id:&MailboxId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
+fn mailbox_read_proof::MailboxReadProof::signed_fields(node_peer_id:&[u8],mailbox_id:&MailboxId,nonce:&ChallengeNonce)->Result<Vec<u8>,MailboxProofError>
 fn mailbox_read_proof::MailboxReadProof::verify(&self,mailbox_public_key:&MailboxPublicKey,node_peer_id:&[u8],nonce:&ChallengeNonce)->Result<(),MailboxProofError>
 fn mailbox_registration::MailboxRegistration::content_bytes(&self)->[u8;REGISTRATION_CONTENT_LEN]
 fn mailbox_registration::MailboxRegistration::from_parts(mailbox_public_key:&[u8],version:u64,write_public_key:&[u8],signature:&[u8])->Result<Self,MailboxRegistrationError>
@@ -1313,7 +1332,7 @@ fn mailbox_registration::MailboxRegistration::mailbox_id(&self)->MailboxId
 fn mailbox_registration::MailboxRegistration::mailbox_public_key(&self)->&MailboxPublicKey
 fn mailbox_registration::MailboxRegistration::sign(mailbox_key:&MailboxKey,version:u64,write_public_key:&MailboxWritePublicKey)->Result<Self,MailboxRegistrationError>
 fn mailbox_registration::MailboxRegistration::signature(&self)->&MailboxSignature
-fn mailbox_registration::MailboxRegistration::signed_bytes(&self)->[u8;REGISTRATION_SIGNED_LEN]
+fn mailbox_registration::MailboxRegistration::signed_fields(&self)->[u8;REGISTRATION_FIELDS_LEN]
 fn mailbox_registration::MailboxRegistration::stand_in()->Result<Self,MailboxRegistrationError>
 fn mailbox_registration::MailboxRegistration::verify(&self,floor:&VersionFloor<'_>)->Result<RegistrationOutcome,MailboxRegistrationError>
 fn mailbox_registration::MailboxRegistration::verify_signature(&self)->Result<VerifiedMailboxRegistration,MailboxRegistrationError>
@@ -1334,10 +1353,12 @@ fn mailbox_write_proof::MailboxWriteProof::from_parts(timestamp_ms:u64,signature
 fn mailbox_write_proof::MailboxWriteProof::from_stored_bytes(bytes:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_write_proof::MailboxWriteProof::sign<Signer:PutSigner+?Sized>(write_key:&Signer,mailbox_id:&MailboxId,timestamp_ms:u64,blob:&[u8])->Result<Self,MailboxProofError>
 fn mailbox_write_proof::MailboxWriteProof::signature(&self)->&MailboxSignature
-fn mailbox_write_proof::MailboxWriteProof::signed_bytes(mailbox_id:&MailboxId,timestamp_ms:u64,digest:&BlobDigest)->[u8;WRITE_PROOF_SIGNED_LEN]
+fn mailbox_write_proof::MailboxWriteProof::signed_fields(mailbox_id:&MailboxId,timestamp_ms:u64,digest:&BlobDigest)->[u8;WRITE_PROOF_FIELDS_LEN]
 fn mailbox_write_proof::MailboxWriteProof::timestamp_ms(&self)->u64
 fn mailbox_write_proof::MailboxWriteProof::to_stored_bytes(&self)->[u8;WRITE_PROOF_STORED_LEN]
 fn mailbox_write_proof::MailboxWriteProof::verify(&self,write_public_key:&MailboxWritePublicKey,mailbox_id:&MailboxId,digest:&BlobDigest)->Result<(),MailboxProofError>
+fn network_access_proof::AccessConnection<'_>::sign(&self,device_key:&DeviceAuthKey,account_id:&AccountId,device_id:DeviceId,nonce:&ChallengeNonce)->Result<ProveAccess,NetworkAccessProofError>
+fn network_access_proof::AccessConnection<'_>::verify(&self,proof:&ProveAccess)->Result<ProvenDevice,NetworkAccessProofError>
 fn node_keys::NetworkKey::with_pnet_key_bytes<R>(self,build:impl FnOnce(&[u8;32])->R)->R
 fn node_keys::NodeHedgeKey::derive(_charter:&NodeCharter,node_secret:&NodeSecret)->Self
 fn node_keys::NodeIdentitySeed::with_keypair_bytes<R>(self,build:impl FnOnce(&mut[u8;32])->R)->R
@@ -1547,6 +1568,7 @@ impl sealed::Sealed for identity_records::listing_grant::PasswordAct
 impl sealed::Sealed for identity_records::listing_grant::TypedSeedAct
 impl sealed::Sealed for mailbox_write_key::MailboxWriteKey
 impl sealed::Sealed for received_write_key::ReceivedWriteKey
+impl std::fmt::Debug for network_access_proof::ProvenDevice
 impl<O:GateOwner> fmt::Debug for signature_gate::VerificationGate<O>
 mod account
 mod account::claim
@@ -1634,6 +1656,7 @@ mod mailbox_registration
 mod mailbox_stand_in
 mod mailbox_write_key
 mod mailbox_write_proof
+mod network_access_proof
 mod node_keys
 mod node_pow
 mod password
@@ -1778,6 +1801,8 @@ struct mailbox_write_key::MailboxWriteKey
 struct mailbox_write_key::MailboxWritePublicKey
 struct mailbox_write_proof::BlobDigest
 struct mailbox_write_proof::MailboxWriteProof
+struct network_access_proof::AccessConnection
+struct network_access_proof::ProvenDevice
 struct node_keys::NetworkKey
 struct node_keys::NodeHedgeKey
 struct node_keys::NodeIdentitySeed
@@ -1884,7 +1909,7 @@ test-support fn canary_bytes::node_hedge_key(hedge_key:&NodeHedgeKey)->Zeroizing
 test-support fn canary_bytes::node_secret(secret:&NodeSecret)->Zeroizing<[u8;32]>
 test-support fn canary_bytes::received_write_key(key:&ReceivedWriteKey)->Zeroizing<[u8;32]>
 test-support fn device_auth::DeviceAuthKey::generate_for_tests()->Result<Self,CryptoError>
-test-support fn device_auth::DeviceAuthKey::sign_for_tests(&self,message:&[u8])->Result<DeviceAuthSignature,CryptoError>
+test-support fn device_auth::DeviceAuthKey::sign_for_tests(&self,domain:SigningDomain<DeviceAuth>,fields:&[u8])->Result<DeviceAuthSignature,CryptoError>
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_device_list_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::conflicting_identity_doc_for_tests(identity:&IdentityPrivateKey,victim:&AccountKeys,foreign_pq:&IdentityPqKey,version:u64,network_ids:Vec<NetworkId>)->Result<Vec<u8>,RecordError>
 test-support fn identity_records::conflicting_signer::RecordSigner<'_>::shared_classical_key_device_list_for_tests(identity:&IdentityPrivateKey,foreign_pq:&IdentityPqKey,version:u64,devices:&DeviceSet)->Result<Vec<u8>,RecordError>
@@ -1909,7 +1934,9 @@ test-support fn log_forms::assert_no_leaks(log:&str,watched:&[Watched])
 test-support fn log_forms::every_print_of(value:&(impl Debug+Display+?Sized))->String
 test-support fn log_forms::leaks(log:&str,watched:&[Watched])->Vec<Leak>
 test-support fn mailbox_key::MailboxKey::generate_for_tests()->Result<Self,CryptoError>
+test-support fn mailbox_key::MailboxKey::sign_for_tests(&self,domain:SigningDomain<signing_domain::MailboxKey>,fields:&[u8])->Result<MailboxSignature,CryptoError>
 test-support fn mailbox_write_key::MailboxWriteKey::generate_for_tests()->Result<Self,CryptoError>
+test-support fn mailbox_write_key::MailboxWriteKey::sign_for_tests(&self,domain:SigningDomain<signing_domain::MailboxWriteKey>,fields:&[u8])->Result<MailboxSignature,CryptoError>
 test-support fn mothers::Account::account_id_bytes(&self)->[u8;ACCOUNT_ID_BYTES]
 test-support fn mothers::Account::device_list(&self,version:u64,devices:&DeviceSet)->Vec<u8>
 test-support fn mothers::Account::doc(&self,version:u64,networks:&[&str])->Vec<u8>
@@ -1993,7 +2020,7 @@ trait session::first_message::HeldSessions
 trait session::record::SessionRecordStore
 trait session::seen_base_key::SeenBaseKeys
 trait signature_gate::GateOwner
-trait-item mailbox_write_proof::PutSigner::fn sign_put(&self,message:&sealed::SignedPutMessage)->Result<MailboxSignature,CryptoError>
+trait-item mailbox_write_proof::PutSigner::fn sign_put(&self,domain:SigningDomain<MailboxWriteKey>,fields:&sealed::PutFields)->Result<MailboxSignature,CryptoError>
 trait-item mailbox_write_proof::PutSigner::fn write_public_key(&self)->Result<MailboxWritePublicKey,CryptoError>
 trait-item session::first_message::HeldSessions::fn held_session(&self,peer:&SessionPeer)->Result<Option<&Session>,CryptoError>
 trait-item session::record::SessionRecordStore::fn read_record(&self,address:&SessionRecordAddress,reader:StoredRowReader<'_>)->Result<Option<ExportedSessionRecord>,SessionStoreFailure>
@@ -2025,7 +2052,6 @@ variant error::CryptoError::DuplicateOneTimePrekeyId
 variant error::CryptoError::Internal
 variant error::CryptoError::InvalidBundle
 variant error::CryptoError::InvalidDeviceId
-variant error::CryptoError::InvalidDomain
 variant error::CryptoError::InvalidRegistrationId
 variant error::CryptoError::InvalidSignature
 variant error::CryptoError::MalformedMessage
@@ -2225,6 +2251,10 @@ variant mailbox_registration::RegistrationOutcome::Repeat
 variant mailbox_registration::VersionFloor::Held(&'a MailboxRegistration)
 variant mailbox_registration::VersionFloor::Tombstone{highest_version:u64}
 variant mailbox_registration::VersionFloor::Unset
+variant network_access_proof::NetworkAccessProofError::Internal
+variant network_access_proof::NetworkAccessProofError::InvalidSignature
+variant network_access_proof::NetworkAccessProofError::KeyNotCanonical
+variant network_access_proof::NetworkAccessProofError::Statement(NetworkAccessError)
 variant node_keys::NodeInstance::Private(NetworkId)
 variant node_keys::NodeInstance::Public
 variant node_keys::NodeKeyFileError::AllZeroOperatorKey

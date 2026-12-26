@@ -30,6 +30,7 @@ use pigeon_crypto::session::Session;
 use pigeon_crypto::write_grant::WriteGrant;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::mailbox_v1::{INTRO_READ_DOMAIN, MAILBOX_PUT_DOMAIN, MAILBOX_READ_DOMAIN};
 use serde_json::Value;
 use support::{Peer, SEED_V1, SEED_V2, from_hex};
 
@@ -107,7 +108,11 @@ fn every_write_proof_vector_has_the_oracle_bytes_and_verifies() {
         );
         let timestamp = entry["timestamp_ms"].as_u64().expect("timestamp");
         assert_eq!(
-            MailboxWriteProof::signed_bytes(&mailbox, timestamp, &digest).as_slice(),
+            [
+                MAILBOX_PUT_DOMAIN.as_bytes(),
+                &MailboxWriteProof::signed_fields(&mailbox, timestamp, &digest)
+            ]
+            .concat(),
             bytes(entry, "signed_bytes"),
             "{id}"
         );
@@ -172,7 +177,11 @@ fn every_read_proof_vector_has_the_oracle_bytes_and_verifies() {
             "{id}"
         );
         assert_eq!(
-            MailboxReadProof::signed_bytes(&peer, &key.mailbox_id(), &nonce).expect("bytes"),
+            [
+                MAILBOX_READ_DOMAIN.as_bytes(),
+                &MailboxReadProof::signed_fields(&peer, &key.mailbox_id(), &nonce).expect("bytes")
+            ]
+            .concat(),
             bytes(entry, "signed_bytes"),
             "{id}"
         );
@@ -248,9 +257,11 @@ fn every_intro_read_proof_vector_has_the_oracle_bytes_and_verifies() {
     for entry in entries(&file, "intro_proofs") {
         let id = text(entry, "id");
         let parts = intro_parts(entry);
+        let fields =
+            IntroReadProof::signed_fields(&parts.peer, &parts.account, parts.device, &parts.nonce)
+                .expect("bytes");
         assert_eq!(
-            IntroReadProof::signed_bytes(&parts.peer, &parts.account, parts.device, &parts.nonce)
-                .expect("bytes"),
+            [INTRO_READ_DOMAIN.as_bytes(), &fields].concat(),
             bytes(entry, "signed_bytes"),
             "{id}"
         );

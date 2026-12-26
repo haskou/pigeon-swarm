@@ -19,6 +19,7 @@ mod handles;
 mod one_body;
 mod open_network;
 mod prekey_count_ingress;
+mod prove_access;
 mod response_one_body;
 
 const ACCOUNT: [u8; 32] = [0xa0; 32];
@@ -95,6 +96,7 @@ fn every_request() -> Vec<DirectoryRequest> {
         DirectoryRequest::OpenNetwork {
             network_id: NetworkId::new(vec![1, 2, 3]).unwrap(),
         },
+        DirectoryRequest::ProveAccess(Box::new(prove_access::proof())),
     ]
 }
 
@@ -124,6 +126,10 @@ fn every_response() -> Vec<DirectoryResponse> {
         },
         DirectoryResponse::PublishHandle(HandlePublishOutcome::Stored { version: 3 }),
         DirectoryResponse::OpenNetwork,
+        DirectoryResponse::ProveAccess {
+            networks: vec![NetworkId::new(vec![1, 2, 3]).unwrap(), NetworkId::public()],
+            incomplete: true,
+        },
         DirectoryResponse::error(ErrorCode::NotFound),
         DirectoryResponse::stale(12),
     ]

@@ -406,7 +406,7 @@ fn sign_profile(signer: &Account, fields: Profile) -> Vec<u8> {
         &signer.identity().unwrap(),
         &signer.identity_pq().unwrap(),
         Profile::DOMAIN,
-        &message[Profile::DOMAIN.len()..],
+        &message[Profile::DOMAIN.as_bytes().len()..],
     )
     .unwrap();
     Signed {

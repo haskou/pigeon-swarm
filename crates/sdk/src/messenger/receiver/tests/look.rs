@@ -23,13 +23,13 @@ const UNREAD: Option<MailboxRead> = Some(MailboxRead {
 /// Whether a drain in another network has an empty read of the mailbox of `fixture`.
 fn is_proven_elsewhere(fixture: &Fixture) -> bool {
     let another = NetworkId::new(b"another".to_vec()).unwrap();
-    let reads = fixture
-        .scene
-        .profile
-        .other_own_mailbox_reads(&another)
-        .unwrap();
-    assert_eq!(reads.len(), 1, "the one own mailbox of the profile");
-    reads[0].is_some()
+    let known = fixture.scene.profile.own_mailboxes(&another, None).unwrap();
+    assert_eq!(
+        known.recorded.len(),
+        1,
+        "the one own mailbox of the profile"
+    );
+    known.recorded.values().all(Option::is_some)
 }
 
 #[tokio::test]
@@ -43,7 +43,12 @@ async fn the_look_opens_hands_out_and_confirms_nothing() {
     for _ in 0..2 {
         let looked = receiver.look_at_own_mailboxes().await.unwrap();
         assert_eq!(looked.looked, UNREAD);
-        assert_eq!(looked.others, [], "the own network is not another one");
+        assert!(looked.drains(receiver.mailbox.network().as_bytes()));
+        assert_eq!(
+            looked.recorded.into_values().collect::<Vec<_>>(),
+            [None],
+            "a mailbox with an unread blob gives no empty read"
+        );
     }
 
     assert_eq!(opens.times_given(&BLOB), 0);

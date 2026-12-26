@@ -343,6 +343,8 @@ async fn a_failed_check_releases_the_send_at_once() {
 async fn a_send_without_a_check_of_its_network_waits_for_nothing() {
     let open = Open::new();
     let (messenger, card) = (open.messenger(), open.removal.card());
+    let other = network(b"other");
+    let mut in_other = messenger.publish_inbox(&other, &roles()).await.unwrap();
     let mut inbox = open.inbox(&messenger).await;
     let asked = open.directory_connects();
     {
@@ -352,8 +354,7 @@ async fn a_send_without_a_check_of_its_network_waits_for_nothing() {
 
     beside_the_recheck(&messenger, async {
         let asked = open.directory_connects();
-        let other = network(b"other");
-        let mut sending = pin!(messenger.send(&mut inbox, &card, &other, b"two"));
+        let mut sending = pin!(messenger.send(&mut in_other, &card, &other, b"two"));
         assert!(open.time_to_a_connect(asked, &mut sending).await <= STEP);
     })
     .await;

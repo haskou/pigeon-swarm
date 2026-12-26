@@ -24,6 +24,11 @@ fn record(mailbox_key: &MailboxKey, version: u64) -> MailboxRegistration {
     MailboxRegistration::sign(mailbox_key, version, &write_public()).expect("record")
 }
 
+/// The whole message that the signer of `record` puts together.
+fn message(record: &MailboxRegistration) -> Vec<u8> {
+    [MAILBOX_KEYS_DOMAIN.as_bytes(), &record.signed_fields()].concat()
+}
+
 #[test]
 fn a_signed_record_verifies_when_nothing_is_held() {
     let record = record(&mailbox_key(), 1);
@@ -37,7 +42,7 @@ fn a_signed_record_verifies_when_nothing_is_held() {
 fn the_signed_bytes_are_the_domain_the_key_the_version_and_the_write_key() {
     let mailbox_key = mailbox_key();
     let record = record(&mailbox_key, 0x0102_0304_0506_0708);
-    let signed = record.signed_bytes();
+    let signed = message(&record);
     assert_eq!(signed.len(), 96);
     assert_eq!(&signed[..22], b"pigeon.mailbox-keys.v1");
     assert_eq!(
@@ -125,7 +130,9 @@ fn a_changed_field_breaks_the_signature() {
 fn a_signature_by_another_mailbox_key_is_refused() {
     let record = record(&mailbox_key(), 1);
     let squatter = mailbox_key();
-    let stolen_signature = squatter.sign(&record.signed_bytes()).expect("sign");
+    let stolen_signature = squatter
+        .sign(MAILBOX_KEYS_DOMAIN, &record.signed_fields())
+        .expect("sign");
     let forged_record = MailboxRegistration::from_parts(
         &record.mailbox_public_key().serialize(),
         1,
@@ -141,19 +148,23 @@ fn a_signature_by_another_mailbox_key_is_refused() {
 
 /// The same fields under another domain are not a registration: each domain has
 /// its own meaning (ADR 0021 section 2.10). The read domain of the mailbox key is
-/// covered by the frozen vector `signed-under-the-read-domain`.
+/// covered by the frozen vector `signed-under-the-read-domain`. Signed by the
+/// scalar: the typed signer admits no unregistered domain.
 #[test]
 fn a_signature_over_another_domain_is_not_a_registration() {
     let mailbox_key = mailbox_key();
     let record = record(&mailbox_key, 1);
-    let mut under_other_domain = record.signed_bytes();
+    let mut under_other_domain = message(&record);
     under_other_domain[..22].copy_from_slice(&[b'x'; 22]);
-    let signature = mailbox_key.sign(&under_other_domain).expect("sign");
+    let signature = mailbox_key
+        .scalar()
+        .sign_whole_message(&under_other_domain)
+        .expect("sign");
     let swapped = MailboxRegistration::from_parts(
         &record.mailbox_public_key().serialize(),
         1,
         &record.write_public_key().serialize(),
-        signature.as_bytes(),
+        &signature,
     )
     .expect("well-formed");
     assert_eq!(
@@ -168,7 +179,7 @@ fn a_signature_with_the_group_order_added_is_refused() {
     let malleated = with_group_order_added(record.signature().as_bytes()).expect("s < L");
     assert!(libsignal_accepts(
         &record.mailbox_public_key().serialize(),
-        &record.signed_bytes(),
+        &message(&record),
         &malleated
     ));
     let swapped = MailboxRegistration::from_parts(
@@ -370,7 +381,9 @@ fn a_valid_signature_gives_a_verified_record_equal_to_the_input() {
 #[test]
 fn a_signature_by_another_mailbox_key_never_gives_a_verified_record() {
     let record = record(&mailbox_key(), 1);
-    let stolen = mailbox_key().sign(&record.signed_bytes()).expect("sign");
+    let stolen = mailbox_key()
+        .sign(MAILBOX_KEYS_DOMAIN, &record.signed_fields())
+        .expect("sign");
     assert_eq!(
         with_signature(&record, stolen.as_bytes()).verify_signature(),
         Err(MailboxRegistrationError::InvalidSignature)
@@ -383,7 +396,7 @@ fn a_signature_with_the_group_order_added_never_gives_a_verified_record() {
     let malleated = with_group_order_added(record.signature().as_bytes()).expect("s < L");
     assert!(libsignal_accepts(
         &record.mailbox_public_key().serialize(),
-        &record.signed_bytes(),
+        &message(&record),
         &malleated
     ));
     assert_eq!(
@@ -421,7 +434,7 @@ fn verify_signature_is_one_classical_check_and_no_hash_and_no_key_check() {
     let wrong_key = with_signature(
         &record,
         mailbox_key()
-            .sign(&record.signed_bytes())
+            .sign(MAILBOX_KEYS_DOMAIN, &record.signed_fields())
             .expect("sign")
             .as_bytes(),
     );

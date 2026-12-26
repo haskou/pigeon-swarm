@@ -33,6 +33,9 @@ enum ChallengePurpose {
   // Subject: the intro queue key of (temporary account, device 1). Issued by
   // `ChallengeRequest`, redeemed only by `CloseLinking` (ADR 0025 section 2.5).
   CHALLENGE_PURPOSE_LINKING_CLOSE = 4;
+  // Subject: the account id. Issued by `ChallengeRequest`, redeemed only by
+  // `ProveAccess` of `/pigeon/directory/0` (ADR 0039 section 2.1).
+  CHALLENGE_PURPOSE_NETWORK_ACCESS = 5;
 }
 
 // Stores one opaque (already encrypted and padded) blob in a mailbox, with

@@ -6,6 +6,7 @@ use std::io;
 use super::*;
 use crate::{
     logging::{subscriber, test_support::Capture},
+    networks::files::EMPTY_SET_FOLDER,
     storage_policy::StoragePolicyError,
     store::Corruption,
 };
@@ -87,4 +88,21 @@ fn the_log_names_the_set_once_for_every_holder_of_its_health() {
     assert!(health.is_closed(), "the clones share the state");
     let text = capture.text();
     assert!(text.contains("network=01ba"), "{text}");
+}
+
+/// The empty set is no network, so the line is about stores.
+#[test]
+fn the_damage_line_of_the_empty_set_speaks_of_stores() {
+    let capture = Capture::default();
+    let health = SetHealth::of(EMPTY_SET_FOLDER);
+    tracing::subscriber::with_default(subscriber(capture.clone(), Some("info")), || {
+        health.note(&IntroStoreError::QueueKeyLength);
+    });
+
+    let text = capture.text();
+    assert!(
+        text.contains("a file of these stores is damaged; no client is served from them"),
+        "{text}"
+    );
+    assert!(!text.contains("private network"), "{text}");
 }

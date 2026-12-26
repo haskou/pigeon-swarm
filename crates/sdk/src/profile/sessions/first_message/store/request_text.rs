@@ -13,6 +13,7 @@
 use pigeon_core::inbox::OpenOutcome;
 use pigeon_core::time::seconds_of;
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     database::Transaction,
     message_requests::{ArrivedText, keep_text_in},
@@ -22,8 +23,8 @@ use super::super::ReceiveError;
 use crate::profile::{Profile, sessions::owed_acks::ShownId, sessions::seen_verdict::SeenVerdict};
 
 /// Keeps the text that `outcome` opened for the request of the account of `sender`, at the time
-/// `now_ms` of the verdict. `false` for a message with no text and for one whose `verdict` says
-/// that it is not new: nothing is written then.
+/// `now_ms` of the verdict; its acknowledgement is owed in `network`. `false` for a message with no
+/// text and for one whose `verdict` says that it is not new: nothing is written then.
 ///
 /// # Errors
 /// The store errors of a record that does not read back; [`ReceiveError::AlreadyShown`] for an id
@@ -35,6 +36,7 @@ pub(in super::super) fn keep_request_text_in(
     outcome: &OpenOutcome,
     verdict: &SeenVerdict,
     now_ms: u64,
+    network: Option<&NetworkId>,
 ) -> Result<bool, ReceiveError> {
     let (Some(id), Some(sender_time_ms), SeenVerdict::Unseen) =
         (outcome.message_id(), outcome.sender_time_ms(), verdict)
@@ -48,7 +50,7 @@ pub(in super::super) fn keep_request_text_in(
         text: &outcome.plaintext,
     };
     if keep_text_in(transaction, sender.account_id().as_bytes(), &arrived)? {
-        let entry = ShownId::new(sender, *id, sender_time_ms);
+        let entry = ShownId::new(sender, *id, sender_time_ms, network);
         if Profile::add_shown_id_in(transaction, &entry, seconds_of(now_ms))?.is_some() {
             return Err(ReceiveError::AlreadyShown);
         }

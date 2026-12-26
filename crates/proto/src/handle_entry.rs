@@ -21,6 +21,7 @@ use crate::identity_records::{
     ACCOUNT_ID_BYTES, AccountPrefix, CLASSICAL_SIGNATURE_BYTES, IDENTITY_PQ_PUBLIC_KEY_BYTES,
     IDENTITY_PUBLIC_KEY_BYTES, NetworkId, POST_QUANTUM_SIGNATURE_BYTES, RecordSignature,
 };
+use crate::signing_domain::{Identity, SigningDomain};
 
 pub use limits::{
     HANDLE_ENTRY_LIFETIME_SECONDS, HANDLE_SUFFIX_BYTES, MAX_HANDLE_ENTRY_ENCODED,
@@ -29,7 +30,8 @@ pub use limits::{
 
 /// Signing domain of a `HandleEntry`, also the ML-DSA-87 context (spec 3.6.4,
 /// ADR 0012 section 10.6, ADR 0001 section 2.3.1).
-pub const HANDLE_ENTRY_DOMAIN: &[u8] = b"pigeon.handle-entry.v1";
+pub const HANDLE_ENTRY_DOMAIN: SigningDomain<Identity> =
+    SigningDomain::new(b"pigeon.handle-entry.v1");
 /// SHA-256 prefix of the full-handle index key (spec 3.6.4).
 pub const HANDLE_INDEX_KEY_PREFIX: &[u8] = b"pigeon.handle-index-key.v1";
 /// SHA-256 prefix of the name-only index key (spec 3.6.4).
@@ -136,7 +138,7 @@ impl HandleEntry {
     /// from the values (ADR 0011 section 2.2).
     #[must_use]
     pub fn signed_message(&self) -> Vec<u8> {
-        [HANDLE_ENTRY_DOMAIN, &self.signed_fields()].concat()
+        [HANDLE_ENTRY_DOMAIN.as_bytes(), &self.signed_fields()].concat()
     }
 
     /// The signed fields in layout order, without the domain: the start of

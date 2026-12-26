@@ -279,12 +279,13 @@ fraction is unknown until nodes ship). The public option needs the service and a
   (then the capability is a promise of the policy, and `signal_slack` can be 0 in practice). An option only.
 
 **2.8.4 Public network: the gateway resolves, as in a private one (proposed, needs decision).** A client cannot run the
-lookup or read Identify: its swarm runs `request_response` only, and ADR 0018 §3.3 requires an amendment for any other
-behaviour. It cannot hold a routing table either. So the public node the client is connected to answers **the same
-request as 2.8.3**: given the derived key it runs the lookup, walks down the result in order, reads each candidate's
-Identify list, and returns at most 8 client endpoints of the nearest nodes that list `/pigeon/signal/0`. Reasons: the
-client swarm stays as ADR 0018 §3.3 fixes it, there is one client implementation for both networks, and the derived key
-goes to one party that already knows the client's IP. The options rejected (5.7, 5.8) and the cost follow.
+lookup or read Identify: its swarm runs `request_response` and the notify behaviour of ADR 0036 only, and ADR 0018 §3.3
+requires an amendment for any further behaviour. It cannot hold a routing table either. So the public node the client is
+connected to answers **the same request as 2.8.3**: given the derived key it runs the lookup, walks down the result in
+order, reads each candidate's Identify list, and returns at most 8 client endpoints of the nearest nodes that list
+`/pigeon/signal/0`. Reasons: the client swarm stays as ADR 0018 §3.3 fixes it, there is one client implementation for
+both networks, and the derived key goes to one party that already knows the client's IP. The options rejected (5.7, 5.8)
+and the cost follow.
 
 *Cost.* One request per derived key, cached by the gateway and by the client; the gateway pays one lookup and up to 20
 candidate connections per uncached key. **Latency of an uncached first resolve:** the sender waits for it before the

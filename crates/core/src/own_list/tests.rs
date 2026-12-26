@@ -219,7 +219,7 @@ pub(super) fn sign_fields(account: &Account, fields: DeviceList) -> Vec<u8> {
         &identity,
         &identity_pq,
         DeviceList::DOMAIN,
-        &message[DeviceList::DOMAIN.len()..],
+        &message[DeviceList::DOMAIN.as_bytes().len()..],
     )
     .unwrap();
     Signed {

@@ -31,7 +31,7 @@ use pigeon_crypto::session::binding::BindingError;
 use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::initiator::ProvisioningSession;
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::{DEVICE_BUNDLE_DOMAIN, DeviceBundle, PREKEY_BATCH_DOMAIN};
 use pigeon_proto::mailbox_v1::{IntroBlobName, IntroBlobNames};
 use pigeon_store::device_state::DeviceState;
 
@@ -79,7 +79,9 @@ fn own_list_of(state: &DeviceState, account: &Account) -> VerifiedDeviceList {
 fn signed_by(bundle: &DeviceBundle, public: &DeviceAuthPublicKey) -> bool {
     let signature = DeviceAuthSignature::from_bytes(&bundle.signature).unwrap();
     bundle.device_auth_public_key == public.serialize()
-        && public.verify(&bundle.signed_message(), &signature).is_ok()
+        && public
+            .verify(DEVICE_BUNDLE_DOMAIN, &bundle.signed_fields(), &signature)
+            .is_ok()
 }
 
 #[test]
@@ -231,11 +233,19 @@ fn the_batch_signer_signs_a_batch_for_the_node_with_the_key_of_the_state() {
     let signature = DeviceAuthSignature::from_bytes(&batch.signature).unwrap();
     assert_eq!(batch.device_id, 3);
     assert_eq!(
-        public.verify(&batch.signed_message(NODE).unwrap(), &signature),
+        public.verify(
+            PREKEY_BATCH_DOMAIN,
+            &batch.signed_fields(NODE).unwrap(),
+            &signature
+        ),
         Ok(())
     );
     assert_eq!(
-        public.verify(&batch.signed_message(b"another node").unwrap(), &signature),
+        public.verify(
+            PREKEY_BATCH_DOMAIN,
+            &batch.signed_fields(b"another node").unwrap(),
+            &signature
+        ),
         Err(CryptoError::InvalidSignature)
     );
 }

@@ -30,6 +30,7 @@ use crate::{
     connection_gate::SourceKeys,
     intro::IntroService,
     linking::LinkingService,
+    networks::AccountProofs,
     notify::NotifyServing,
     registration::RegistrationService,
     store::MailboxStore,
@@ -95,6 +96,9 @@ pub struct MailboxV1Service {
     /// The notify streams of the mailboxes and intro queues, when this node
     /// serves them (ADR 0036).
     notify: Option<NotifyServing>,
+    /// The proofs of an account on a connection, when this node takes them (ADR
+    /// 0039).
+    account_proofs: Option<AccountProofs>,
 }
 
 impl MailboxV1Service {
@@ -117,6 +121,7 @@ impl MailboxV1Service {
             linking: None,
             confirms: None,
             notify: None,
+            account_proofs: None,
         }
     }
 
@@ -158,6 +163,20 @@ impl MailboxV1Service {
         self
     }
 
+    /// Serves the challenges of the account proofs with `proofs`, with which the node
+    /// also checks a proof. Without this they are `DENIED` and every proof fails.
+    #[must_use]
+    pub fn serving_account_proofs(mut self, proofs: AccountProofs) -> Self {
+        self.account_proofs = Some(proofs);
+        self
+    }
+
+    /// What this node takes the account proofs with, if anything.
+    #[must_use]
+    pub const fn account_proofs(&self) -> Option<&AccountProofs> {
+        self.account_proofs.as_ref()
+    }
+
     /// The notify service this node was given, if any.
     #[must_use]
     pub const fn notify(&self) -> Option<&NotifyServing> {
@@ -194,6 +213,12 @@ impl MailboxV1Service {
             Request::Challenge(ChallengeRequest::LinkingClose(queue)) => {
                 self.close_linking_challenge(queue, &peers.asker())
             }
+            // ADR 0039 section 2.1: the same answer for every account.
+            Request::Challenge(ChallengeRequest::NetworkAccess(account_id)) => self
+                .account_proofs
+                .as_ref()
+                .and_then(|proofs| proofs.challenge(account_id, &peers.asker()))
+                .map_or_else(denied, |nonce| Response::Challenge { nonce }),
             // ADR 0021 §2.8, §2.11: the mailbox confirm.
             Request::ConfirmMailbox(confirm) => self
                 .confirms

@@ -16,7 +16,7 @@ use crate::records::{RecordFormat, RecordStoreError};
 
 /// What the store holds for one account.
 #[derive(Debug, PartialEq)]
-pub(super) struct StoredList {
+pub(in crate::records) struct StoredList {
     /// The bytes of the highest accepted list, served unchanged.
     pub(super) record: Vec<u8>,
     /// The join of every accepted list, with the learned tombstones.
@@ -66,14 +66,14 @@ impl Verdict {
 
 /// What the cheap decode tells before the account's keys are looked up.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Header {
-    pub(super) account_id: [u8; ACCOUNT_ID_BYTES],
+pub(in crate::records) struct Header {
+    pub(in crate::records) account_id: [u8; ACCOUNT_ID_BYTES],
     pub(super) version: u64,
 }
 
 /// Size cap, canonical decode and structure of a received list (ADR 0014
 /// section 2.5 steps 1 and 2); no key form and no signature yet.
-pub(super) fn peek(record: &[u8]) -> Result<Header, RecordError> {
+pub(in crate::records) fn peek(record: &[u8]) -> Result<Header, RecordError> {
     let signed = Signed::<DeviceList>::decode(record)?;
     Ok(Header {
         account_id: signed.fields.account_id,

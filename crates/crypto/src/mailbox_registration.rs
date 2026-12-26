@@ -15,6 +15,7 @@
 
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;
+use pigeon_proto::signing_domain::{self, SigningDomain};
 
 use crate::error::{CryptoError, MailboxRegistrationError};
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};
@@ -22,25 +23,21 @@ use crate::mailbox_stand_in::StandInMailboxKey;
 use crate::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_keys::curve::PUBLIC_KEY_LEN;
 
-/// Signing domain of the registration record, signed by `MK`; defined in
-/// `pigeon-proto` (ADR 0021 section 2.3, ADR 0001 \[A21\]).
-const REGISTRATION_DOMAIN: &[u8] = MAILBOX_KEYS_DOMAIN;
+/// Bytes of the signed fields, without the domain: `MK_public`, the version,
+/// `WK_public`.
+pub const REGISTRATION_FIELDS_LEN: usize = PUBLIC_KEY_LEN + 8 + PUBLIC_KEY_LEN;
 
-/// Bytes of the signed message: the domain, `MK_public`, the version, `WK_public`.
-pub const REGISTRATION_SIGNED_LEN: usize = 22 + PUBLIC_KEY_LEN + 8 + PUBLIC_KEY_LEN;
-
-/// Bytes of the record content on the wire: `MK_public`, the version,
-/// `WK_public` and the signature (ADR 0021 section 2.3).
-pub const REGISTRATION_CONTENT_LEN: usize =
-    PUBLIC_KEY_LEN + 8 + PUBLIC_KEY_LEN + MAILBOX_SIGNATURE_LEN;
+/// Bytes of the record content on the wire: the signed fields and the
+/// signature (ADR 0021 section 2.3).
+pub const REGISTRATION_CONTENT_LEN: usize = REGISTRATION_FIELDS_LEN + MAILBOX_SIGNATURE_LEN;
 
 /// The version of the stand-in record: the version of a first registration
 /// (ADR 0021 section 2.3). The stand-in only has to decode like a stored
 /// record, so any version would do; this one is the most common.
 const STAND_IN_VERSION: u64 = 1;
 
-const _: () = assert!(REGISTRATION_DOMAIN.len() == 22);
-const _: () = assert!(REGISTRATION_SIGNED_LEN == 96);
+const _: () = assert!(MAILBOX_KEYS_DOMAIN.as_bytes().len() == 22);
+const _: () = assert!(MAILBOX_KEYS_DOMAIN.as_bytes().len() + REGISTRATION_FIELDS_LEN == 96);
 const _: () = assert!(REGISTRATION_CONTENT_LEN == 138);
 
 /// What the verifier already holds for the mailbox id of a record (ADR 0021
@@ -98,9 +95,12 @@ impl MailboxRegistration {
         let mailbox_public_key = mailbox_key
             .public_key()
             .map_err(|_| MailboxRegistrationError::Internal)?;
-        Self::signed_with(mailbox_public_key, version, write_public_key, |message| {
-            mailbox_key.sign(message)
-        })
+        Self::signed_with(
+            mailbox_public_key,
+            version,
+            write_public_key,
+            |domain, fields| mailbox_key.sign(domain, fields),
+        )
     }
 
     /// A valid record that nobody holds the keys of, for the constant-work
@@ -126,7 +126,7 @@ impl MailboxRegistration {
             mailbox_public_key,
             STAND_IN_VERSION,
             &write_public_key,
-            |message| mailbox_key.sign(message),
+            |domain, fields| mailbox_key.sign(domain, fields),
         )
     }
 
@@ -137,10 +137,14 @@ impl MailboxRegistration {
         mailbox_public_key: MailboxPublicKey,
         version: u64,
         write_public_key: &MailboxWritePublicKey,
-        sign: impl FnOnce(&[u8]) -> Result<MailboxSignature, CryptoError>,
+        sign: impl FnOnce(
+            SigningDomain<signing_domain::MailboxKey>,
+            &[u8],
+        ) -> Result<MailboxSignature, CryptoError>,
     ) -> Result<Self, MailboxRegistrationError> {
-        let signed = signed_bytes_of(&mailbox_public_key, version, write_public_key);
-        let signature = sign(&signed).map_err(|_| MailboxRegistrationError::Internal)?;
+        let fields = signed_fields_of(&mailbox_public_key, version, write_public_key);
+        let signature =
+            sign(MAILBOX_KEYS_DOMAIN, &fields).map_err(|_| MailboxRegistrationError::Internal)?;
         let record = Self {
             mailbox_public_key,
             version,
@@ -254,11 +258,11 @@ impl MailboxRegistration {
         &self.signature
     }
 
-    /// The 96 bytes that the mailbox key signs, rebuilt from the fields (a
-    /// receiver never takes them from the sender).
+    /// The 74 bytes that the mailbox key signs after the registration domain,
+    /// rebuilt from the record (a receiver never takes them from the sender).
     #[must_use]
-    pub fn signed_bytes(&self) -> [u8; REGISTRATION_SIGNED_LEN] {
-        signed_bytes_of(
+    pub fn signed_fields(&self) -> [u8; REGISTRATION_FIELDS_LEN] {
+        signed_fields_of(
             &self.mailbox_public_key,
             self.version,
             &self.write_public_key,
@@ -269,11 +273,9 @@ impl MailboxRegistration {
     /// signature. Two records are the same bytes exactly when these are equal.
     #[must_use]
     pub fn content_bytes(&self) -> [u8; REGISTRATION_CONTENT_LEN] {
-        let signed = self.signed_bytes();
         let mut bytes = [0_u8; REGISTRATION_CONTENT_LEN];
-        let fields = &signed[REGISTRATION_DOMAIN.len()..];
-        bytes[..fields.len()].copy_from_slice(fields);
-        bytes[fields.len()..].copy_from_slice(self.signature.as_bytes());
+        bytes[..REGISTRATION_FIELDS_LEN].copy_from_slice(&self.signed_fields());
+        bytes[REGISTRATION_FIELDS_LEN..].copy_from_slice(self.signature.as_bytes());
         bytes
     }
 
@@ -314,7 +316,7 @@ impl MailboxRegistration {
 
     fn check_signature(&self) -> Result<(), MailboxRegistrationError> {
         self.mailbox_public_key
-            .verify(&self.signed_bytes(), &self.signature)
+            .verify(MAILBOX_KEYS_DOMAIN, &self.signed_fields(), &self.signature)
             .map_err(|_| MailboxRegistrationError::InvalidSignature)
     }
 }
@@ -357,21 +359,18 @@ impl VerifiedMailboxRegistration {
     }
 }
 
-/// The signed message of ADR 0021 section 2.3: every field has a fixed length.
-fn signed_bytes_of(
+/// The signed fields of ADR 0021 section 2.3, each of a fixed length.
+fn signed_fields_of(
     mailbox_public_key: &MailboxPublicKey,
     version: u64,
     write_public_key: &MailboxWritePublicKey,
-) -> [u8; REGISTRATION_SIGNED_LEN] {
-    let mut bytes = [0_u8; REGISTRATION_SIGNED_LEN];
-    let domain_end = REGISTRATION_DOMAIN.len();
-    let key_end = domain_end + PUBLIC_KEY_LEN;
-    let version_end = key_end + 8;
-    bytes[..domain_end].copy_from_slice(REGISTRATION_DOMAIN);
-    bytes[domain_end..key_end].copy_from_slice(&mailbox_public_key.serialize());
-    bytes[key_end..version_end].copy_from_slice(&version.to_be_bytes());
-    bytes[version_end..].copy_from_slice(&write_public_key.serialize());
-    bytes
+) -> [u8; REGISTRATION_FIELDS_LEN] {
+    let mut fields = [0_u8; REGISTRATION_FIELDS_LEN];
+    let version_end = PUBLIC_KEY_LEN + 8;
+    fields[..PUBLIC_KEY_LEN].copy_from_slice(&mailbox_public_key.serialize());
+    fields[PUBLIC_KEY_LEN..version_end].copy_from_slice(&version.to_be_bytes());
+    fields[version_end..].copy_from_slice(&write_public_key.serialize());
+    fields
 }
 
 #[cfg(test)]

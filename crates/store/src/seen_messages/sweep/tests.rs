@@ -38,8 +38,9 @@ fn add(database: &Database, form: Form, account: &AccountBytes, number: u16, fir
             times(first_seen).sender_time_ms,
             [3; 32],
             DeviceId::new(2).expect("device"),
+            vec![1],
         ))
-        .to_vec(),
+        .expect("owed"),
     };
     assert_eq!(
         database

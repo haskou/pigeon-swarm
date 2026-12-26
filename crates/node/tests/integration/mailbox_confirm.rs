@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `ConfirmMailbox` through the service `main` builds
-//! (`pigeon_node::mailbox_v1::wiring::build`), on real `SQLite` files (ADR 0021
+//! (`pigeon_node::mailbox_v1::wiring::build_public`), on real `SQLite` files (ADR 0021
 //! section 2.8, audit A02): the reader's confirm deletes the blob, a `Put` of
 //! it is then answered as applied and stores nothing, and the floor and the
 //! confirmed set survive a restart. A replayed confirm commits nothing, which a

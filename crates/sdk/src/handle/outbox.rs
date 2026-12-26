@@ -111,16 +111,18 @@ impl Handle {
         })
     }
 
-    /// Sends again the copies for `account` that no node took, in the order they were
-    /// queued: [`Messenger::resend_queued`]. A front end calls it after a send reported a copy as
-    /// queued. The report says what is left after the run, read from the stored rows
-    /// ([`ResendReport::to_send`], [`ResendReport::awaiting_ack`]) and when to call again
-    /// ([`ResendReport::next_attempt`]); the counts of the run alone are zero while an address
-    /// waits, so a front end clears a contact only when [`ResendReport::nothing_left`]. While
-    /// [`ResendReport::waiting_for_inbox`] is above zero, read the inbox of every network of the
-    /// profile until it gives nothing, then resend again at once; if that resend still counts
-    /// copies, or the inbox cannot be read, wait as after a failed send before the next try. `target` is a
-    /// [`ContactCard`](crate::ContactCard) or a [`MessagingTarget`](crate::MessagingTarget).
+    /// Sends again the copies for `account` that no node took, in the order they were queued:
+    /// [`Messenger::resend_queued`]. A front end calls it after a send reported a copy as queued.
+    /// It is of one network, the one that `receiver` reads: what was sent in another network stays,
+    /// and goes out in a resend of that one. The report says what is left after the run, read from
+    /// the stored rows ([`ResendReport::to_send`], [`ResendReport::awaiting_ack`]) and when to call
+    /// again ([`ResendReport::next_attempt`]); the counts of the run alone are zero while an
+    /// address waits, so a front end clears a contact only when [`ResendReport::nothing_left`].
+    /// While [`ResendReport::waiting_for_inbox`] is above zero, read the inbox of every network of
+    /// the profile until it gives nothing, then resend again at once; if that resend still counts
+    /// copies, or the inbox cannot be read, wait as after a failed send before the next try.
+    /// `target` is a [`ContactCard`](crate::ContactCard) or a
+    /// [`MessagingTarget`](crate::MessagingTarget).
     ///
     /// [`Messenger::resend_queued`]: crate::Messenger::resend_queued
     pub fn resend_queued<T: AsMessagingTarget + ?Sized>(

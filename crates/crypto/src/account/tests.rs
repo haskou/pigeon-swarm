@@ -114,8 +114,9 @@ fn accounts_with_the_same_classical_key_and_different_pq_keys_differ() {
 }
 
 /// The kind byte is none of the bytes in `LIBSIGNAL_KEY_TYPE_BYTES` of
-/// `pigeon-proto` `signing_domains.rs` (`0x05` Djb, `0x07` Kyber768, `0x08`
-/// Kyber1024, `0x0A` ML-KEM-1024), so a PQ kind never reads as a libsignal key.
+/// `pigeon-proto` `signing_domains/registry.rs` (`0x05` Djb, `0x07` Kyber768,
+/// `0x08` Kyber1024, `0x0A` ML-KEM-1024), so a PQ kind never reads as a libsignal
+/// key.
 #[test]
 fn the_pq_key_kind_byte_is_no_libsignal_key_type() {
     assert_eq!(K_MLDSA87, 0x87);

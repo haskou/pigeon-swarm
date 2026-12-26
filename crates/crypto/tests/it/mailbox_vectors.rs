@@ -19,6 +19,7 @@ use pigeon_crypto::error::MailboxRegistrationError;
 use pigeon_crypto::mailbox_key::{MailboxPublicKey, mailbox_id_of};
 use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
+use pigeon_proto::mailbox_v1::MAILBOX_KEYS_DOMAIN;
 use serde_json::Value;
 use support::from_hex;
 
@@ -141,7 +142,7 @@ fn the_signed_bytes_and_the_content_are_the_oracle_bytes_and_verify_from_nothing
         let id = text(entry, "id");
         let record = parse(entry).expect("well-formed");
         assert_eq!(
-            record.signed_bytes().as_slice(),
+            [MAILBOX_KEYS_DOMAIN.as_bytes(), &record.signed_fields()].concat(),
             bytes(entry, "signed_bytes"),
             "{id}"
         );

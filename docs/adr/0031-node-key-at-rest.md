@@ -210,10 +210,12 @@ bypassed, by the tag. One secret has one encoding.
    one key would sign as one witness twice (governance design 4.6.13, H1).
    The same lock covers every command that reads a key file: it takes the lock with a try that never waits, refuses with a
    typed error while a node serves or another command runs, and holds the lock for its whole run (`admission-token issue`
-   and `invitation create` are such commands). Four commands take no lock and run beside a serving node: `health` (it
-   reads the status file), `operator-key create` (it writes a file outside the data directory), and `admission-token list`
+   and `invitation create` are such commands). Five commands take no lock and run beside a serving node: `health` (it
+   reads the status file), `operator-key create` (it writes a file outside the data directory), `admission-token list`
    and `admission-token revoke` (they read no key file; they open the node's registry file, `mailboxes.db`, read-write,
-   which the node also holds, and wait at most `REGISTRY_BUSY_TIMEOUT` for its writes).
+   which the node also holds, and wait at most `REGISTRY_BUSY_TIMEOUT` for its writes), and `network-member` (it reads no
+   key file; it opens the `directory.db` of a private network, read-write, and the node looks for its changes: ADR 0039
+   section 2.3).
 2. **Order at start.** (1) Check and read the operator key file (section 5.1). (2) Check the data directory (node
    guide) and take the lock. (3) Classify the files of each network (the table below). (4) First start only: make the
    node secret, seal it, write it, then derive `NHK`. (5) Make the identity seed hedged by `NHK`, seal it, write it.

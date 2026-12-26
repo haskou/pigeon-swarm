@@ -19,8 +19,8 @@ use super::identity_doc::IdentityDocStore as _;
 use super::versioned::RecordPublishOutcome;
 
 /// Alice has devices 1 and 2 with a bundle, a floor and a pool of two keys
-/// each; Bob has device 1. Alice and Bob each have a profile and an admitted
-/// row, so every protected table holds at least one row.
+/// each; Bob has device 1. Alice and Bob each have a profile, an admitted
+/// row and a row of the changed members, so every protected table holds at least one row.
 struct Fixture {
     node: Node,
     alice_devices: [Device; 2],
@@ -59,6 +59,12 @@ fn fixture() -> Fixture {
             writer
                 .execute(
                     "INSERT INTO admitted_identities (account_id) VALUES (?1)",
+                    [account.account_id_bytes().as_slice()],
+                )
+                .unwrap();
+            writer
+                .execute(
+                    "INSERT INTO member_changes (account_id) VALUES (?1)",
                     [account.account_id_bytes().as_slice()],
                 )
                 .unwrap();
@@ -226,6 +232,15 @@ fn replace_cases(fixture: &Fixture) -> Vec<ReplaceCase> {
             .to_owned(),
         update_or_replace: "UPDATE OR REPLACE admitted_identity_counter SET singleton = 1"
             .to_owned(),
+    });
+
+    cases.push(ReplaceCase {
+        table: "member_changes",
+        insert_or_replace: format!(
+            "INSERT OR REPLACE INTO member_changes (seq, account_id) VALUES (1, {alice})"
+        ),
+        replace_into: format!("REPLACE INTO member_changes (seq, account_id) VALUES (1, {alice})"),
+        update_or_replace: "UPDATE OR REPLACE member_changes SET seq = 2 WHERE seq = 1".to_owned(),
     });
 
     cases.extend(device_cases(fixture));

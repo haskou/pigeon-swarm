@@ -24,6 +24,7 @@ use super::{
     mailbox_admission::MailboxAdmissionArgs,
     mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs,
+    network_member_command,
     node_proof::NodeProofArgs,
     notify_limits::NotifyArgs,
     peer_cache::PeerCacheArgs,
@@ -40,8 +41,9 @@ fn command(matches: &mut ArgMatches) -> Result<Option<Command>, ExtractError> {
     };
     match name.as_str() {
         "health" => Ok(Some(Command::Health)),
-        "admission-token" => Ok(Some(Command::AdmissionToken(
-            admission_token_command::command(inner)?,
+        "admission-token" => admission_token_command::command(inner).map(Some),
+        "network-member" => Ok(Some(Command::NetworkMember(
+            network_member_command::command(inner)?,
         ))),
         "invitation" => Ok(Some(Command::InvitationCreate(
             invitation_command::command(inner)?,

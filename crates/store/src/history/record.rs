@@ -4,7 +4,7 @@
 //! endian, the 16 bytes of the id of the row, then the text (the text rule of
 //! `pigeon_proto::payload_envelope`: 1 to `MAX_TEXT_BYTES` bytes of strict UTF-8). The layout
 //! is fixed, so a value that passes the reader is the one value its message is written as. A
-//! row of an older format is [`HistoryError::HistoryMalformed`], never read as another layout.
+//! row of an older format is malformed, never read as another layout.
 //!
 //! The writer builds the value in one zeroizing buffer of its exact size, so no
 //! regrowth leaves a copy of the text behind. The reader refuses what the writer
@@ -12,23 +12,22 @@
 
 use pigeon_core::history::charge::{MAX_SEND_DEVICES, sent_row_bytes};
 use pigeon_core::history::row_id::RowId;
-use pigeon_core::record::{LayoutError, RecordReader};
+use pigeon_core::record::RecordReader;
+use pigeon_crypto::random::history_row_id::HISTORY_ROW_ID_LEN;
 use pigeon_proto::payload_envelope::{MAX_ENVELOPE_BYTES, text_body_length};
 use zeroize::Zeroizing;
 
+use super::counter::{layout, malformed};
 use super::read_place::MessagePlace;
 use super::{Direction, StoredMessage};
-use crate::error::{HistoryError, StoreError};
+use crate::error::StoreError;
 
 /// The only format byte this version writes and reads.
 const FORMAT: u8 = 0x03;
 
 /// The bytes before the text: format, direction, the 8 bytes of the time and the 16 bytes of the
 /// id.
-const HEADER_LEN: usize = 1 + 1 + 8 + ROW_ID_LEN;
-
-/// The length of the id of a row.
-const ROW_ID_LEN: usize = 16;
+const HEADER_LEN: usize = 1 + 1 + 8 + HISTORY_ROW_ID_LEN;
 
 /// The shortest value a row has: the header and a text of one byte.
 pub(super) const SMALLEST_VALUE_LEN: u64 = HEADER_LEN as u64 + 1;
@@ -67,20 +66,10 @@ impl Direction {
     }
 }
 
-/// The error of a value or a text that is not what the store writes.
-const fn malformed() -> StoreError {
-    StoreError::History(HistoryError::HistoryMalformed)
-}
-
-/// The error of a value whose layout is wrong, whichever way.
-fn layout(_: LayoutError) -> StoreError {
-    malformed()
-}
-
 /// The value of the message `id` of `direction` at `time_ms` with `text`.
 ///
 /// # Errors
-/// [`HistoryError::HistoryMalformed`] when `text` is not one valid text.
+/// [`malformed`] when `text` is not one valid text.
 pub(super) fn encode(
     direction: Direction,
     time_ms: u64,
@@ -107,7 +96,7 @@ pub(super) struct Header {
 /// The header of the stored `value`, whatever its text: what a reader that needs no text reads.
 ///
 /// # Errors
-/// [`HistoryError::HistoryMalformed`] for another format, an unknown direction or a short header.
+/// [`malformed`] for another format, an unknown direction or a short header.
 pub(super) fn header(value: &[u8]) -> Result<Header, StoreError> {
     let mut reader = RecordReader::open(value, FORMAT).map_err(layout)?;
     Ok(Header {
@@ -130,7 +119,7 @@ pub(super) fn sent_id(value: &[u8]) -> Option<RowId> {
 /// the buffer it was read into: the header is taken off its front.
 ///
 /// # Errors
-/// [`HistoryError::HistoryMalformed`] for any value the writer would not write:
+/// [`malformed`] for any value the writer would not write:
 /// another format (the older ones included), an unknown direction, a short header, an empty, oversize or
 /// non-UTF-8 text.
 pub(super) fn decode(

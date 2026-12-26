@@ -34,6 +34,7 @@ fn intro_copy() -> QueuedCopy {
         MessageId::from_bytes(ID),
         5,
         Route::Intro {
+            network: vec![0xE0, 0xE1],
             custodian: vec![0xC0, 0xC1],
         },
         Attempt::Control,
@@ -42,9 +43,16 @@ fn intro_copy() -> QueuedCopy {
     .unwrap()
 }
 
-/// Where the attempt byte of a stored mailbox or intro copy with a two-byte
-/// route is: format, id, sequence, time, route byte, length, two bytes.
-const ATTEMPT_AT: usize = 1 + 16 + 8 + 8 + 1 + 1 + 2;
+/// Where the route byte of a stored copy is: format, id, sequence, time.
+const ROUTE_AT: usize = 1 + 16 + 8 + 8;
+
+/// Where the attempt byte of a stored mailbox copy with a two-byte network id
+/// is: route byte, length, two bytes.
+const ATTEMPT_AT: usize = ROUTE_AT + 1 + 1 + 2;
+
+/// Where the attempt byte of a stored intro copy with a two-byte network id and
+/// a two-byte custodian is.
+const INTRO_ATTEMPT_AT: usize = ATTEMPT_AT + 1 + 2;
 
 /// Where the base key of the state of such a text copy is, and the blob length of a control copy.
 const AFTER_INDEX_AT: usize = ATTEMPT_AT + 1 + 8;
@@ -53,8 +61,8 @@ const AFTER_INDEX_AT: usize = ATTEMPT_AT + 1 + 8;
 const BLOB_LENGTH_AT: usize = AFTER_INDEX_AT + 33;
 
 #[test]
-fn a_text_copy_carries_its_network_its_attempt_its_history_index_and_its_state_in_format_three() {
-    let mut expected = vec![3];
+fn a_text_copy_carries_its_network_its_attempt_its_history_index_and_its_state_in_format_four() {
+    let mut expected = vec![4];
     expected.extend_from_slice(&ID);
     expected.extend_from_slice(&[0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8]);
     expected.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
@@ -67,12 +75,12 @@ fn a_text_copy_carries_its_network_its_attempt_its_history_index_and_its_state_i
 }
 
 #[test]
-fn an_intro_control_copy_carries_its_custodian_and_the_control_attempt_with_no_state() {
-    let mut expected = vec![3];
+fn an_intro_control_copy_carries_its_network_its_custodian_and_the_control_attempt_with_no_state() {
+    let mut expected = vec![4];
     expected.extend_from_slice(&ID);
     expected.extend_from_slice(&7_u64.to_be_bytes());
     expected.extend_from_slice(&5_u64.to_be_bytes());
-    expected.extend_from_slice(&[0x02, 2, 0xC0, 0xC1]);
+    expected.extend_from_slice(&[0x02, 2, 0xE0, 0xE1, 2, 0xC0, 0xC1]);
     expected.push(0x00);
     expected.extend_from_slice(&[0; 8]);
     expected.extend_from_slice(&[0, 0, 0, 1, 1]);
@@ -141,9 +149,37 @@ fn the_accessors_give_back_what_the_copy_was_made_with_and_what_was_read() {
     assert!(
         intro.route()
             == &Route::Intro {
+                network: vec![0xE0, 0xE1],
                 custodian: vec![0xC0, 0xC1]
             }
     );
+    assert_eq!(intro.route().network(), [0xE0, 0xE1]);
+    assert_eq!(mailbox_copy().route().network(), [0xAB, 0xCD]);
+}
+
+/// The place where `copy`, stored in the place of a copy acknowledged within `earlier`, may be
+/// acknowledged, and its route byte.
+fn stored_after(copy: &QueuedCopy, earlier: AckReach) -> (AckReach, u8) {
+    let value = copy.encode_after(earlier, 0);
+    let read = QueuedCopy::decode(&value).expect("reads");
+    assert_eq!(read.ack_place().network, copy.route().network());
+    (read.ack_place().reach, value[ROUTE_AT])
+}
+
+#[test]
+fn a_message_that_had_a_copy_by_intro_may_be_acknowledged_in_every_network_by_any_later_route() {
+    use AckReach::{EveryNetwork, OwnNetwork};
+    let (put, intro) = (mailbox_copy(), intro_copy());
+    assert_eq!(put.ack_place().reach, OwnNetwork);
+    assert_eq!(intro.ack_place().reach, EveryNetwork);
+    for (copy, earlier, stored) in [
+        (&put, OwnNetwork, (OwnNetwork, 0x01)),
+        (&put, EveryNetwork, (EveryNetwork, 0x03)),
+        (&intro, OwnNetwork, (EveryNetwork, 0x02)),
+        (&intro, EveryNetwork, (EveryNetwork, 0x02)),
+    ] {
+        assert_eq!(stored_after(copy, earlier), stored);
+    }
 }
 
 #[test]
@@ -152,6 +188,7 @@ fn the_largest_copy_is_stored_and_read_at_the_value_limit() {
         MessageId::from_bytes(ID),
         1,
         Route::Intro {
+            network: vec![6; MAX_NETWORK_ID_BYTES],
             custodian: vec![7; MAX_NODE_PEER_ID_BYTES],
         },
         Attempt::Reseal {
@@ -186,16 +223,15 @@ fn a_copy_that_no_reader_would_accept_is_not_made() {
     assert!(invalid(mailbox(vec![1]), vec![0; MAX_BLOB_BYTES + 1]));
     assert!(invalid(mailbox(Vec::new()), vec![1]));
     assert!(invalid(mailbox(vec![1; MAX_NETWORK_ID_BYTES + 1]), vec![1]));
+    let intro = |network, custodian| Route::Intro { network, custodian };
+    assert!(invalid(intro(vec![1], Vec::new()), vec![1]));
     assert!(invalid(
-        Route::Intro {
-            custodian: Vec::new()
-        },
+        intro(vec![1], vec![1; MAX_NODE_PEER_ID_BYTES + 1]),
         vec![1]
     ));
+    assert!(invalid(intro(Vec::new(), vec![1]), vec![1]));
     assert!(invalid(
-        Route::Intro {
-            custodian: vec![1; MAX_NODE_PEER_ID_BYTES + 1]
-        },
+        intro(vec![1; MAX_NETWORK_ID_BYTES + 1], vec![1]),
         vec![1]
     ));
 }
@@ -204,7 +240,7 @@ fn a_copy_that_no_reader_would_accept_is_not_made() {
 fn every_malformed_form_reads_as_no_copy() {
     let good = mailbox_copy().encode_at(0);
     let mut forms: Vec<(&str, Vec<u8>)> = vec![("empty", Vec::new())];
-    for format in [0_u8, 1, 2, 4] {
+    for format in [0_u8, 1, 2, 3, 5] {
         let mut bad_format = good.clone();
         bad_format[0] = format;
         forms.push((
@@ -218,10 +254,10 @@ fn every_malformed_form_reads_as_no_copy() {
         forms.push(("an unknown attempt byte", bad_attempt));
     }
     let mut indexed_control = intro_copy().encode_at(0);
-    indexed_control[ATTEMPT_AT + 8] = 1;
+    indexed_control[INTRO_ATTEMPT_AT + 8] = 1;
     forms.push(("a control copy with a history index", indexed_control));
     let mut control_with_state = intro_copy().encode_at(0);
-    control_with_state.splice(AFTER_INDEX_AT..AFTER_INDEX_AT, STATE);
+    control_with_state.splice(INTRO_ATTEMPT_AT + 9..INTRO_ATTEMPT_AT + 9, STATE);
     forms.push(("a control copy with a state", control_with_state));
     let mut text_without_state = good.clone();
     text_without_state.drain(AFTER_INDEX_AT..BLOB_LENGTH_AT);
@@ -256,20 +292,34 @@ fn every_malformed_form_reads_as_no_copy() {
     trailing.push(0);
     forms.push(("a trailing byte", trailing));
     forms.push(("a cut value", good[..good.len() - 1].to_vec()));
-    let mut bad_route = good.clone();
-    bad_route[1 + 16 + 16] = 0x03;
-    forms.push(("an unknown route", bad_route));
-    let mut mailbox_without_network = good.clone();
-    mailbox_without_network[1 + 16 + 16 + 1] = 0;
-    mailbox_without_network.drain(1 + 16 + 16 + 2..1 + 16 + 16 + 4);
+    for route in [0x00_u8, 0x04, 0xFF] {
+        let mut bad_route = good.clone();
+        bad_route[ROUTE_AT] = route;
+        forms.push(("an unknown route", bad_route));
+    }
+    let empty_id = |mut value: Vec<u8>, length_at: usize| {
+        value[length_at] = 0;
+        value.drain(length_at + 1..length_at + 3);
+        value
+    };
     forms.push((
         "a mailbox route with no network id",
-        mailbox_without_network,
+        empty_id(good.clone(), ROUTE_AT + 1),
     ));
-    let mut intro_without_custodian = intro_copy().encode_at(0);
-    intro_without_custodian[1 + 16 + 16 + 1] = 0;
-    intro_without_custodian.drain(1 + 16 + 16 + 2..1 + 16 + 16 + 4);
-    forms.push(("an intro route with no custodian", intro_without_custodian));
+    forms.push((
+        "an intro route with no network id",
+        empty_id(intro_copy().encode_at(0), ROUTE_AT + 1),
+    ));
+    forms.push((
+        "an intro route with no custodian",
+        empty_id(intro_copy().encode_at(0), ROUTE_AT + 4),
+    ));
+    let mut intro_of_the_layout_before = intro_copy().encode_at(0);
+    intro_of_the_layout_before.drain(ROUTE_AT + 1..ROUTE_AT + 4);
+    forms.push((
+        "an intro route that names no network",
+        intro_of_the_layout_before,
+    ));
     let mut short_blob = good.clone();
     short_blob[BLOB_LENGTH_AT + 3] = 2;
     forms.push(("a blob length below the bytes left", short_blob));

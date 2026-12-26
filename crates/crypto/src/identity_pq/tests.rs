@@ -12,12 +12,14 @@
 
 use std::cell::Cell;
 
+use pigeon_proto::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN};
+
 use super::*;
 use crate::seed::Seed;
 use crate::test_support::{assert_wiped_on_drop, assert_zeroize_on_drop};
 
 thread_local! {
-    /// How many times [`verify`] ran on this thread: lets the dual-signature
+    /// How many times [`verify_with`] ran on this thread: lets the dual-signature
     /// tests prove that ML-DSA-87 is skipped when the classical signature
     /// fails (ADR 0014 section 2.5 step 5). A count of real verifications,
     /// not a replacement for one.
@@ -114,7 +116,7 @@ fn every_acvp_sigver_case_of_the_external_pure_group_is_judged_as_expected() {
     assert_eq!(cases.len(), 15);
     for case in cases {
         let key = IdentityPqPublicKey::from_bytes(&unhex(case[2])).expect("2592 bytes");
-        let verdict = verify(&key, &unhex(case[3]), &unhex(case[4]), &unhex(case[5]));
+        let verdict = verify_with(&key, &unhex(case[3]), &unhex(case[4]), &unhex(case[5]));
         assert_eq!(verdict, case[1] == "1", "tcId {}", case[0]);
     }
 }
@@ -128,14 +130,14 @@ fn every_acvp_siggen_hedged_signature_verifies_and_a_changed_one_does_not() {
         let (message, context, signature) = (unhex(case[2]), unhex(case[3]), unhex(case[5]));
         assert_eq!(unhex(case[4]).len(), 32, "tcId {}: rnd", case[0]);
         assert!(
-            verify(&key, &message, &context, &signature),
+            verify_with(&key, &message, &context, &signature),
             "tcId {}",
             case[0]
         );
         let mut changed = signature.clone();
         changed[100] ^= 0x01;
         assert!(
-            !verify(&key, &message, &context, &changed),
+            !verify_with(&key, &message, &context, &changed),
             "tcId {}",
             case[0]
         );
@@ -261,7 +263,7 @@ fn the_signing_path_matches_openssl_for_every_record_domain() {
         );
         for other in &domains {
             assert_eq!(
-                verify(
+                verify_with(
                     &public_key,
                     &message,
                     other.as_bytes(),
@@ -272,7 +274,7 @@ fn the_signing_path_matches_openssl_for_every_record_domain() {
             );
         }
         assert!(
-            !verify(&public_key, &message, b"", signature.as_slice()),
+            !verify_with(&public_key, &message, b"", signature.as_slice()),
             "empty context"
         );
     }
@@ -282,19 +284,19 @@ fn the_signing_path_matches_openssl_for_every_record_domain() {
 fn fresh_signatures_differ_and_verify() {
     let key = kat_seed().identity_pq().expect("derive");
     let public_key = key.public_key().expect("key");
-    let first = key.sign(b"message", b"context").expect("sign");
-    let second = key.sign(b"message", b"context").expect("sign");
+    let first = key.sign(IDENTITY_DOC_DOMAIN, b"message").expect("sign");
+    let second = key.sign(IDENTITY_DOC_DOMAIN, b"message").expect("sign");
     assert_ne!(first, second, "rnd is fresh per signature");
     assert!(verify(
         &public_key,
+        IDENTITY_DOC_DOMAIN,
         b"message",
-        b"context",
         first.as_slice()
     ));
     assert!(verify(
         &public_key,
+        IDENTITY_DOC_DOMAIN,
         b"message",
-        b"context",
         second.as_slice()
     ));
 }
@@ -332,23 +334,58 @@ fn a_signer_without_randomness_fails_cleanly() {
     );
 }
 
+/// FIPS 204 allows a context of 255 bytes at most, and `ml-dsa` keeps that rule
+/// on both sides. No signing domain is longer.
 #[test]
 fn a_context_over_255_bytes_is_refused_on_both_sides() {
     let key = kat_seed().identity_pq().expect("derive");
+    let sign = |context: &[u8]| key.sign_with(b"m", context, OneShotBlock::drawn());
     let long = [b'a'; 256];
-    assert_eq!(
-        key.sign(b"m", &long).err(),
-        Some(CryptoError::InvalidDomain)
-    );
+    assert_eq!(sign(&long).err(), Some(CryptoError::Internal));
     let public_key = key.public_key().expect("key");
-    let signature = key.sign(b"m", &long[..255]).expect("255 is the limit");
-    assert!(verify(
+    let signature = sign(&long[..255]).expect("255 is the limit");
+    assert!(verify_with(
         &public_key,
         b"m",
         &long[..255],
         signature.as_slice()
     ));
-    assert!(!verify(&public_key, b"m", &long, signature.as_slice()));
+    assert!(!verify_with(&public_key, b"m", &long, signature.as_slice()));
+}
+
+/// The typed signer and verifier use the domain as the message prefix and as the
+/// FIPS 204 context.
+#[test]
+fn the_domain_is_the_message_prefix_and_the_context() {
+    let key = kat_seed().identity_pq().expect("derive");
+    let public_key = key.public_key().expect("key");
+    let domain = IDENTITY_DOC_DOMAIN.as_bytes();
+    let message = [domain, b"fields"].concat();
+    let typed = key.sign(IDENTITY_DOC_DOMAIN, b"fields").expect("sign");
+    assert!(verify_with(&public_key, &message, domain, typed.as_slice()));
+    let raw = key
+        .sign_with(&message, domain, OneShotBlock::drawn())
+        .expect("sign");
+    assert!(verify(
+        &public_key,
+        IDENTITY_DOC_DOMAIN,
+        b"fields",
+        raw.as_slice()
+    ));
+    for (other_message, other_context) in [
+        (&message[..], DEVICE_LIST_DOMAIN.as_bytes()),
+        (b"fields", domain),
+    ] {
+        let other = key
+            .sign_with(other_message, other_context, OneShotBlock::drawn())
+            .expect("sign");
+        assert!(!verify(
+            &public_key,
+            IDENTITY_DOC_DOMAIN,
+            b"fields",
+            other.as_slice()
+        ));
+    }
 }
 
 /// Condition 5: a signature of the wrong length is `false`, never a panic.
@@ -356,7 +393,7 @@ fn a_context_over_255_bytes_is_refused_on_both_sides() {
 fn signatures_of_the_wrong_length_or_all_one_value_are_refused() {
     let key = kat_seed().identity_pq().expect("derive");
     let public_key = key.public_key().expect("key");
-    let signature = key.sign(b"m", b"c").expect("sign");
+    let signature = key.sign(IDENTITY_DOC_DOMAIN, b"m").expect("sign");
     for bad in [
         Vec::new(),
         signature[..PQ_SIGNATURE_LEN - 1].to_vec(),
@@ -366,7 +403,7 @@ fn signatures_of_the_wrong_length_or_all_one_value_are_refused() {
         vec![0x00; PQ_SIGNATURE_LEN],
     ] {
         assert!(
-            !verify(&public_key, b"m", b"c", &bad),
+            !verify(&public_key, IDENTITY_DOC_DOMAIN, b"m", &bad),
             "{} bytes",
             bad.len()
         );
@@ -381,14 +418,19 @@ const HINT_ENCODING_LEN: usize = 75 + 8;
 fn a_garbage_hint_section_is_refused() {
     let key = kat_seed().identity_pq().expect("derive");
     let public_key = key.public_key().expect("key");
-    let mut garbage_hint = key.sign(b"m", b"c").expect("sign").to_vec();
+    let mut garbage_hint = key.sign(IDENTITY_DOC_DOMAIN, b"m").expect("sign").to_vec();
     for byte in garbage_hint
         .iter_mut()
         .skip(PQ_SIGNATURE_LEN - HINT_ENCODING_LEN)
     {
         *byte = 0xff;
     }
-    assert!(!verify(&public_key, b"m", b"c", &garbage_hint));
+    assert!(!verify(
+        &public_key,
+        IDENTITY_DOC_DOMAIN,
+        b"m",
+        &garbage_hint
+    ));
 }
 
 /// The ML-DSA-65 lengths (FIPS 204, table 2): the parameter set the identity
@@ -414,9 +456,14 @@ fn keys_of_the_wrong_length_are_refused() {
 #[test]
 fn an_all_ff_key_decodes_but_verifies_nothing() {
     let key = kat_seed().identity_pq().expect("derive");
-    let signature = key.sign(b"m", b"c").expect("sign");
+    let signature = key.sign(IDENTITY_DOC_DOMAIN, b"m").expect("sign");
     let all_ff = IdentityPqPublicKey::from_bytes(&[0xff; PQ_PUBLIC_KEY_LEN]).expect("length");
-    assert!(!verify(&all_ff, b"m", b"c", signature.as_slice()));
+    assert!(!verify(
+        &all_ff,
+        IDENTITY_DOC_DOMAIN,
+        b"m",
+        signature.as_slice()
+    ));
 }
 
 /// Condition 3: the wrapper's marker is bound to its field type, and the

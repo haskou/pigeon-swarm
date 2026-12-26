@@ -10,10 +10,22 @@ use std::time::Instant;
 
 use libp2p::request_response::{self, Event, Message, ResponseChannel};
 use pigeon_net::mailbox_v1::{Answer, NodeRequest, WireRequest};
-use pigeon_proto::mailbox_v1::ErrorCode;
+use pigeon_proto::mailbox_v1::{ChallengeRequest, ErrorCode, Request};
 
 use super::{Node, drop_summary::Protocol, mailbox_jobs::Caller};
 use crate::{networks::Scope, notify::RequestClass};
+
+/// Whether `request` asks for the challenge of an account proof, which may come before
+/// the request that names the network of the connection (ADR 0039 section 2.1).
+const fn is_access_challenge(request: &NodeRequest) -> bool {
+    matches!(
+        request,
+        NodeRequest::Wire {
+            wire: WireRequest::Request(Request::Challenge(ChallengeRequest::NetworkAccess(_))),
+            ..
+        }
+    )
+}
 
 impl Node {
     /// A request of `/pigeon/mailbox/1`. It spends one token of its connection
@@ -43,7 +55,12 @@ impl Node {
                     return;
                 }
                 let now = Instant::now();
-                let named = match self.scopes.of(connection_id) {
+                let scope = if is_access_challenge(&request) {
+                    self.scopes.seen(connection_id)
+                } else {
+                    self.scopes.of(connection_id)
+                };
+                let named = match scope {
                     Scope::Public => None,
                     Scope::Named(network) => Some(network),
                     Scope::Closing => return,
@@ -71,7 +88,8 @@ impl Node {
                                     .start(&caller, request, reserve, channel, now);
                             }
                             (Some(network), Some(networks)) => {
-                                let route = networks.mailbox(network, &request);
+                                let device = self.proofs.device(connection_id);
+                                let route = networks.mailbox(network, device, &request);
                                 self.mailbox_jobs
                                     .start_routed(route, &caller, request, reserve, channel, now);
                             }

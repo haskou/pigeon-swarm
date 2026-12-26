@@ -37,7 +37,9 @@ impl RequestClass {
             | Request::Challenge(ChallengeRequest::MailboxRead(_)) => Self::Own,
             Request::Put(_)
             | Request::Challenge(
-                ChallengeRequest::IntroRead(_) | ChallengeRequest::LinkingClose(_),
+                ChallengeRequest::IntroRead(_)
+                | ChallengeRequest::LinkingClose(_)
+                | ChallengeRequest::NetworkAccess(_),
             )
             | Request::ReserveIntro(_)
             | Request::PutIntro(_)

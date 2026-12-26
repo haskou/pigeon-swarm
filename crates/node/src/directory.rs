@@ -41,6 +41,7 @@ pub use publish_shares::{
     PublishShares, ShareHold, publish_share,
 };
 pub use service::{DirectoryService, Requester};
+pub(crate) use stores::open_member_register;
 pub use stores::{
     DIRECTORY_DB_FILE, DirectoryCharter, DirectoryGate, DirectoryOpenError, DirectoryStores,
     NodeGate,

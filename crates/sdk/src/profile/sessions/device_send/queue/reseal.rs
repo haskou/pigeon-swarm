@@ -6,6 +6,7 @@
 
 use pigeon_core::outbox::state::DropReason;
 use pigeon_crypto::{account::AccountId, session::record::SessionRecordAddress};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     outbox::{self, AwaitingRecord},
     received_grants::{self, SenderAccountId},
@@ -30,11 +31,12 @@ impl Profile {
         Ok(copies)
     }
 
-    /// Whether a copy awaiting its acknowledgement under exactly `address` is due at `now` (unix
-    /// seconds).
+    /// Whether a copy of `network` awaiting its acknowledgement under exactly `address` is due at
+    /// `now` (unix seconds).
     pub(crate) fn holds_due_copy(
         &self,
         address: &SessionRecordAddress,
+        network: &NetworkId,
         now: u64,
     ) -> Result<bool, SdkError> {
         self.sweep_contact_of(address)?;
@@ -42,6 +44,7 @@ impl Profile {
         Ok(outbox::holds_due_awaiting(
             &self.database,
             address,
+            network.as_bytes(),
             &settings,
             now,
         )?)

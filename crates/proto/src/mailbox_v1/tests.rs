@@ -209,6 +209,7 @@ fn all_requests() -> Vec<Request> {
         Request::PutIntro(put_intro()),
         Request::ReadIntro(read_intro()),
         Request::Challenge(ChallengeRequest::LinkingClose(intro_queue_key())),
+        Request::Challenge(ChallengeRequest::NetworkAccess([0x5a; 32])),
         Request::PublishLinkingBundle(linking_bundle()),
         Request::FetchLinkingBundle(fetch_linking_bundle()),
         Request::CloseLinking(close_linking()),

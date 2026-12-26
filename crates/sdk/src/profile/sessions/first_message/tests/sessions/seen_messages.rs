@@ -319,7 +319,7 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
         send_id(&alice, &mut bob, b"hello", id(7)).await,
         send_id(&alice, &mut bob, b"hello", id(7)).await,
     );
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     // Another handle on the file, as a second receiver of the profile would be.
     let path = bob.directory.path().join("profile.db");
     let other = Profile::sharing_the_file(|| {
@@ -341,6 +341,7 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
             *second.borrow_mut() = Some(
                 other
                     .inbox(clock())
+                    .reading(&network(b"public"))
                     .read_handing(&account, &two, BlobSource::Mailbox)
                     .map(|(received, ..)| received.as_slice().to_vec()),
             );
@@ -372,15 +373,20 @@ async fn two_copies_of_one_id_that_race_past_the_lookup_are_shown_once() {
 
 /// `owner` holds a grant of `sender`'s mailbox in `public`.
 pub(super) fn holds_grant_of(owner: &Party, sender: &Party) {
+    holds_grant_in(owner, sender, b"public");
+}
+
+/// `owner` holds a grant of `sender`'s mailbox in the network called `name`.
+fn holds_grant_in(owner: &Party, sender: &Party, name: &[u8]) {
     let device = sender.remote();
-    let networks = [public()];
+    let networks = [network(name)];
     owner.profile.keep_received_grant(
         &GrantSource {
             held_holder: Some(&device),
             sender: &device,
             sender_networks: &networks,
         },
-        &super::grants::received_grant(b"public"),
+        &super::grants::received_grant(name),
     );
 }
 
@@ -392,7 +398,7 @@ pub(super) async fn queue_ack(
 ) -> Option<SessionRecordAddress> {
     let handle = owner.profile.device_account().unwrap();
     // As the receiver does before its first wait.
-    owner.profile.keep_ack_owed(&due);
+    owner.profile.keep_ack_owed(&due, &public());
     owner
         .profile
         .queue_ack(&mut peer.served, &handle, &clock(), &due, &public())
@@ -405,7 +411,7 @@ pub(super) fn queued_for(owner: &Party, peer: &Party) -> usize {
     usize::from(
         owner
             .profile
-            .queue_head(&address, &OwnMailboxes::unread())
+            .queue_head(&address, &OwnMailboxes::unread(b"public"))
             .unwrap()
             .is_some(),
     )
@@ -430,7 +436,7 @@ async fn an_accepted_correspondents_text_is_written_owed_and_the_queued_acknowle
 {
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
@@ -455,10 +461,24 @@ async fn an_accepted_correspondents_text_is_written_owed_and_the_queued_acknowle
 }
 
 #[tokio::test]
+async fn a_text_read_by_an_inbox_that_names_no_network_is_shown_and_never_acknowledged() {
+    let (alice, mut bob) = bob_accepted_alice().await;
+    let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
+    let mut inbox = bob.profile.inbox(clock());
+
+    let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
+
+    assert_eq!(received.as_slice(), b"hello");
+    assert!(replies.ack.is_none());
+    let shown = entry(&bob, &alice, &id(7));
+    assert!(matches!(shown, Some(Seen::Shown { .. })), "{shown:?}");
+}
+
+#[tokio::test]
 async fn an_owed_entry_that_two_listings_name_gets_one_acknowledgement_not_two() {
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     open_in(&bob, &mut inbox, &sealed).unwrap();
     // Two receivers of one profile list the same owed entry before either of them seals.
     let first = bob.profile.owed_acks(None).pop().expect("an owed entry");
@@ -486,6 +506,55 @@ async fn an_owed_entry_that_two_listings_name_gets_one_acknowledgement_not_two()
 }
 
 #[tokio::test]
+async fn a_late_acknowledgement_of_one_network_leaves_the_entry_owed_in_another() {
+    let (mut alice, mut bob) = bob_accepted_alice().await;
+    let second = network(b"second");
+    with_mailbox(&bob, b"second");
+    let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
+    let mut inbox = bob.profile.inbox(clock()).reading(&public());
+    open_in(&bob, &mut inbox, &sealed).unwrap();
+    let listed = || bob.profile.owed_acks(None).pop().expect("an owed entry");
+    let (first, late) = (listed(), listed());
+    assert!(queue_ack(&bob, &mut alice, first).await.is_some());
+    // The receiver of the second network reads one more copy of the text.
+    let again = AckDue::shown_again_for_a_test(alice.remote(), id(7));
+    bob.profile.keep_ack_owed(&again, &second);
+    let queued = || {
+        let names = bob.profile.database.names_with_prefix("outbox.q.v1.");
+        names.unwrap().len()
+    };
+
+    let sent = queue_ack(&bob, &mut alice, late).await;
+
+    assert!(sent.is_none(), "the entry is owed in the other network");
+    let Some(Seen::Owed(owed)) = entry(&bob, &alice, &id(7)) else {
+        panic!("the entry stays owed");
+    };
+    assert_eq!(owed.network(), second.as_bytes());
+    let listed_in = |network| {
+        let due = bob.profile.owed_acks_of(&alice.account_id(), network);
+        due.len()
+    };
+    // The first text of the session is owed in `public`: each network lists only its own entry.
+    assert_eq!(listed_in(&second), 1);
+    assert_eq!(listed_in(&public()), 1);
+    assert_eq!(queued(), 1, "the acknowledgement of the first network");
+
+    holds_grant_in(&bob, &alice, b"second");
+    let handle = bob.profile.device_account().unwrap();
+    let sent = bob
+        .profile
+        .queue_ack(&mut alice.served, &handle, &clock(), &again, &second)
+        .await;
+    assert!(sent.is_some());
+    assert!(matches!(
+        entry(&bob, &alice, &id(7)),
+        Some(Seen::Shown { .. })
+    ));
+    assert_eq!(queued(), 2);
+}
+
+#[tokio::test]
 async fn an_acknowledgement_that_cannot_be_queued_leaves_the_entry_owed() {
     let (alice, mut bob) = established().await;
     // Accepted, no grant of her mailbox held: nothing can be queued.
@@ -493,7 +562,7 @@ async fn an_acknowledgement_that_cannot_be_queued_leaves_the_entry_owed() {
     bob.profile.accept_request_for_a_test(&alice.account_id());
     let mut alice = alice;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let (_, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
     let queued = queue_ack(&bob, &mut alice, replies.ack.unwrap()).await;
@@ -507,7 +576,7 @@ async fn an_acknowledgement_that_cannot_be_queued_leaves_the_entry_owed() {
 async fn an_acknowledgement_that_finds_the_outbox_full_leaves_the_entry_owed_and_queues_nothing() {
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let (_, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
     super::delivery_ack::fill_the_acknowledgement_share(&bob).await;
 
@@ -524,7 +593,7 @@ async fn a_duplicate_of_a_shown_entry_of_an_accepted_correspondent_is_acknowledg
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let once_more = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let (_, replies) = open_in(&bob, &mut inbox, &first).unwrap();
     queue_ack(&bob, &mut alice, replies.ack.unwrap())
         .await
@@ -559,7 +628,7 @@ async fn a_duplicate_of_an_owed_entry_sends_nothing() {
     bob.profile.accept_request_for_a_test(&alice.account_id());
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     open_in(&bob, &mut inbox, &first).unwrap();
     assert!(matches!(entry(&bob, &alice, &id(7)), Some(Seen::Owed(_))));
 
@@ -580,7 +649,7 @@ async fn a_duplicate_from_an_account_that_is_not_accepted_is_acknowledged_by_nob
     let (alice, mut bob) = established().await;
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let (_, replies) = open_in(&bob, &mut inbox, &first).unwrap();
     assert!(replies.ack.is_none());
     assert!(matches!(entry(&bob, &alice, &id(7)), Some(Seen::Owed(_))));
@@ -598,7 +667,7 @@ async fn a_message_request_read_and_not_accepted_is_shown_once_when_its_copy_is_
     let (alice, mut bob) = established().await;
     let request = send_id(&alice, &mut bob, b"may I?", id(7)).await;
     let resealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     assert_eq!(
         open_in(&bob, &mut inbox, &request).unwrap().0.as_slice(),
         b"may I?"
@@ -619,7 +688,7 @@ async fn a_re_acknowledgement_that_cannot_be_queued_turns_the_shown_entry_into_a
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     // The acknowledgement of the first copy is queued, so the entry is in the shown form.
     let (_, replies) = open_in(&bob, &mut inbox, &first).unwrap();
     queue_ack(&bob, &mut alice, replies.ack.unwrap())
@@ -692,12 +761,14 @@ async fn an_owed_entry_whose_device_no_longer_holds_its_key_is_settled_with_noth
     bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     let name = pigeon_store::seen_messages::owed_row_name(&alice.account_id(), &id(7));
-    // An owed entry for device 1 of Alice written for a key she does not hold.
-    let mut value = vec![0x02];
+    // An owed entry of another network for device 1 of Alice, for a key she does not hold.
+    let mut value = vec![0x03];
     value.extend_from_slice(&5_u64.to_be_bytes());
     value.extend_from_slice(&6_u64.to_be_bytes());
     value.extend_from_slice(&[0xEE; 32]);
     value.push(alice.account.device_id().get());
+    value.push(7);
+    value.extend_from_slice(b"another");
     bob.plant_row_at(&name, &value);
 
     let due = bob.profile.owed_acks(None);
@@ -831,7 +902,7 @@ async fn a_text_whose_id_cannot_be_recorded_is_still_shown_and_acknowledged_by_n
             planted.set(true);
         })
     };
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
@@ -847,7 +918,7 @@ async fn the_handler_of_the_receiver_hands_over_the_acknowledgement_of_a_copy_it
     let (mut alice, mut bob) = bob_accepted_alice().await;
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut opens = ProfileOpens::new(bob.profile.inbox(clock()));
+    let mut opens = ProfileOpens::new(bob.profile.inbox(clock()).reading(&network(b"public")));
 
     opens
         .open(&bob.account, &first, BlobSource::Mailbox)

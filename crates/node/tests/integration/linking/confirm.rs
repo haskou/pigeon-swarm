@@ -25,9 +25,9 @@ use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
         ChallengeRequest, ConfirmLinkingIntro, IntroBlobName, IntroBlobNames, IntroQueueKey,
-        IntroTicket, PutIntro, ReadIntro, Request, ReserveIntro, Response,
+        IntroTicket, LINKING_CONFIRM_DOMAIN, PutIntro, ReadIntro, Request, ReserveIntro, Response,
         limits::{ACCOUNT_ID_BYTES, MAX_GET_BLOBS},
-        linking_confirm_signed_bytes,
+        node_bound_confirm_fields,
     },
 };
 
@@ -147,12 +147,15 @@ fn confirm_signed_by(
     nonce: ChallengeNonce,
 ) -> ConfirmLinkingIntro {
     let statement =
-        linking_confirm_signed_bytes(&node.peer.to_bytes(), &queue_of(account_id), &nonce, names)
+        node_bound_confirm_fields(&node.peer.to_bytes(), &queue_of(account_id), &nonce, names)
             .unwrap();
     ConfirmLinkingIntro {
         account_id: *account_id,
         names: names.clone(),
-        auth_proof: *key.sign_for_tests(&statement).unwrap().as_bytes(),
+        auth_proof: *key
+            .sign_for_tests(LINKING_CONFIRM_DOMAIN, &statement)
+            .unwrap()
+            .as_bytes(),
         challenge_nonce: nonce,
     }
 }
@@ -244,7 +247,7 @@ fn a_confirm_of_a_device_queue_is_denied_even_with_its_custodian_key() {
     let names = sorted(blobs_and_names(read(&node)).1);
     let reader = PeerId::random();
     let nonce = read_challenge(&node, &reader, queue_of(&alice.account_id_bytes()));
-    let statement = linking_confirm_signed_bytes(
+    let statement = node_bound_confirm_fields(
         &node.peer.to_bytes(),
         &queue_of(&alice.account_id_bytes()),
         &nonce,
@@ -254,7 +257,7 @@ fn a_confirm_of_a_device_queue_is_denied_even_with_its_custodian_key() {
     let confirm = ConfirmLinkingIntro {
         account_id: alice.account_id_bytes(),
         names,
-        auth_proof: device.sign(&statement),
+        auth_proof: device.sign(LINKING_CONFIRM_DOMAIN, &statement),
         challenge_nonce: nonce,
     };
     assert_eq!(

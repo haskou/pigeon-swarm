@@ -2,8 +2,8 @@
 //! The proof of a `ConfirmLinkingIntro` (ADR 0025 section 2.6.8, and section
 //! 2.8.3 "The confirm"): the new device deletes named blobs of its temporary
 //! intro queue at one node. The temporary device key signs with `XEdDSA` the
-//! bytes of `pigeon_proto::mailbox_v1::linking_confirm_signed_bytes` (domain
-//! `pigeon.linking-confirm.v1`).
+//! domain `pigeon.linking-confirm.v1` and the fields of
+//! `pigeon_proto::mailbox_v1::node_bound_confirm_fields`.
 //!
 //! The layout and its canonical form are `pigeon-proto`'s; the node rebuilds
 //! the bytes and verifies with the device key of the bundle it stored, so this
@@ -15,14 +15,14 @@
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::{
     ConfirmStatementError, IntroBlobNames, IntroQueueKey, LINKING_CONFIRM_DOMAIN,
-    linking_confirm_signed_bytes,
+    node_bound_confirm_fields,
 };
 
 use super::temporary_device_key::TemporaryDeviceAuthKey;
 use crate::device_auth::{DeviceAuthSignature, SIGNATURE_LEN};
 use crate::mailbox_proof::MailboxProofError;
 
-const _: () = assert!(LINKING_CONFIRM_DOMAIN.len() == 25);
+const _: () = assert!(LINKING_CONFIRM_DOMAIN.as_bytes().len() == 25);
 
 /// A confirm proof: the temporary device key's signature over the confirm
 /// bytes of one node, queue, challenge nonce and list of names. Public data.
@@ -43,13 +43,13 @@ impl LinkingConfirmProof {
         let device_public = device_key
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
-        let signed = linking_confirm_signed_bytes(node_peer_id, queue, nonce, names)
+        let signed = node_bound_confirm_fields(node_peer_id, queue, nonce, names)
             .map_err(statement_error)?;
         let signature = device_key
-            .sign(&signed)
+            .sign(LINKING_CONFIRM_DOMAIN, &signed)
             .map_err(|_| MailboxProofError::Internal)?;
         device_public
-            .verify(&signed, &signature)
+            .verify(LINKING_CONFIRM_DOMAIN, &signed, &signature)
             .map_err(|_| MailboxProofError::Internal)?;
         Ok(Self(signature))
     }

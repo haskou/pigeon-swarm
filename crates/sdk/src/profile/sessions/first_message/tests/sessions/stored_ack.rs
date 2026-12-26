@@ -25,7 +25,7 @@ async fn open_while_the_history_refuses(fault: fn() -> StoreError, reason: Histo
     let owed_before = bob.profile.owed_acks(None).len();
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let _fault = fault_hook::set(move || Err(fault()));
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
@@ -90,7 +90,7 @@ async fn the_second_copy_of_a_lost_text_is_stored_and_acknowledged_once_there_is
     fill_to_the_conversation_bound(&bob, &alice);
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let second = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let (lost, replies) = open_in(&bob, &mut inbox, &first).unwrap();
     assert!(matches!(
         *lost,
@@ -122,7 +122,7 @@ async fn the_second_copy_of_a_lost_text_while_the_history_stays_full_is_shown_ag
     fill_to_the_conversation_bound(&bob, &alice);
     let first = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let second = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let rows = texts(&bob, &alice).len();
 
     for blob in [&first, &second] {
@@ -148,7 +148,7 @@ async fn a_crash_between_the_ratchet_step_and_the_history_row_acknowledges_nothi
     let second = send_id(&alice, &mut bob, b"hello", id(7)).await;
     // The process ends after the commit of the ratchet step and before the history transaction.
     let crash = fault_hook::before_write(|| panic!("the process ends here"));
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         drop(open_in(&bob, &mut inbox, &first));
     }));
@@ -170,7 +170,7 @@ async fn a_crash_between_the_ratchet_step_and_the_history_row_acknowledges_nothi
 
     // The next run fetches the list of Alice again, as its first send does.
     send(&bob, &mut alice, b"back again").await.unwrap();
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let (recovered, replies) = open_in(&bob, &mut inbox, &second).unwrap();
 
     assert!(matches!(*recovered, Received::Message(_, _, None)));
@@ -192,7 +192,7 @@ async fn a_text_of_a_sender_no_list_confirmed_in_this_open_has_no_row_no_id_and_
     let owed_before = bob.profile.owed_acks(None).len();
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
     let again = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
@@ -207,7 +207,7 @@ async fn a_text_of_a_sender_no_list_confirmed_in_this_open_has_no_row_no_id_and_
     assert_eq!(bob.profile.owed_acks(None).len(), owed_before);
     // Control: the second copy of the same text, once a send of this open fetched the list.
     send(&bob, &mut alice, b"to Alice").await.unwrap();
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let (stored, replies) = open_in(&bob, &mut inbox, &again).unwrap();
     assert!(matches!(*stored, Received::Message(_, _, None)));
     assert_eq!(texts(&bob, &alice).len(), 2, "its row");

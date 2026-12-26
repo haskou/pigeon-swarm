@@ -14,7 +14,7 @@ error[E0308]: mismatched types
    |                 |
    |                 arguments to this function are incorrect
    |
-   = note: expected reference `&MailboxWriteKey`
+   = note: expected reference `&pigeon_crypto::mailbox_write_key::MailboxWriteKey`
               found reference `&ReceivedWriteKey`
 note: method defined here
   --> src/local_protection/mailbox_key_wrap.rs

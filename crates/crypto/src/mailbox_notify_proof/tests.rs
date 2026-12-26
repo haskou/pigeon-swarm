@@ -33,26 +33,30 @@ fn nonce(seed: u8) -> ChallengeNonce {
     ChallengeNonce::new([seed; 32])
 }
 
-/// A subscribe for `mailbox_id` carrying `key`'s signature over `signed`.
+/// A subscribe for `mailbox_id` carrying the signature of `key` over the whole
+/// message `signed`. By the scalar: the typed signer admits no other domain.
 fn subscribe_over(
     key: &MailboxKey,
     mailbox_id: &MailboxId,
     signed: &[u8],
 ) -> MailboxNotifySubscribe {
     let mut bytes = mailbox_id.as_bytes().to_vec();
-    bytes.extend_from_slice(key.sign(signed).expect("sign").as_bytes());
+    bytes.extend_from_slice(&key.scalar().sign_whole_message(signed).expect("sign"));
     read_back(&bytes)
 }
 
 /// The signed bytes of the subscribe under another `domain`, same layout.
 fn signed_under(domain: &[u8], mailbox_id: &MailboxId) -> Vec<u8> {
-    node_bound_message(domain, PEER, &[mailbox_id.as_bytes(), nonce(1).as_bytes()]).expect("bytes")
+    let fields =
+        node_bound_fields(PEER, &[mailbox_id.as_bytes(), nonce(1).as_bytes()]).expect("bytes");
+    [domain, &fields].concat()
 }
 
 #[test]
 fn the_signed_bytes_are_the_domain_the_peer_id_the_mailbox_id_and_the_nonce() {
     let id = MailboxId::new([5; 32]);
-    let signed = MailboxNotifySubscribe::signed_bytes(PEER, &id, &nonce(9)).expect("bytes");
+    let fields = MailboxNotifySubscribe::signed_fields(PEER, &id, &nonce(9)).expect("bytes");
+    let signed = [MAILBOX_NOTIFY_DOMAIN.as_bytes(), &fields].concat();
     assert_eq!(&signed[..24], b"pigeon.mailbox-notify.v1");
     assert_eq!(signed[24], 8);
     assert_eq!(&signed[25..33], PEER);
@@ -111,11 +115,12 @@ fn a_subscribe_is_refused_for_another_node_or_nonce() {
 fn a_valid_signature_for_a_mailbox_the_key_does_not_name_is_refused() {
     let key = mailbox_key();
     let other_mailbox = MailboxId::new([7; 32]);
-    let signed =
-        MailboxNotifySubscribe::signed_bytes(PEER, &other_mailbox, &nonce(1)).expect("bytes");
+    let signed = signed_under(MAILBOX_NOTIFY_DOMAIN.as_bytes(), &other_mailbox);
+    let fields =
+        MailboxNotifySubscribe::signed_fields(PEER, &other_mailbox, &nonce(1)).expect("bytes");
     let subscribe = subscribe_over(&key, &other_mailbox, &signed);
     assert_eq!(
-        public(&key).verify(&signed, &subscribe.proof),
+        public(&key).verify(MAILBOX_NOTIFY_DOMAIN, &fields, &subscribe.proof),
         Ok(()),
         "the signature itself holds"
     );
@@ -142,7 +147,7 @@ fn a_read_proof_of_the_same_key_node_and_nonce_is_no_subscribe() {
 fn a_signature_over_another_domain_by_the_same_key_is_refused() {
     let key = mailbox_key();
     let id = public(&key).mailbox_id();
-    let mut next_version = MAILBOX_NOTIFY_DOMAIN.to_vec();
+    let mut next_version = MAILBOX_NOTIFY_DOMAIN.as_bytes().to_vec();
     *next_version.last_mut().expect("not empty") = b'2';
     for other_domain in [
         &b"pigeon.mailbox-read.v1"[..],
@@ -159,7 +164,11 @@ fn a_signature_over_another_domain_by_the_same_key_is_refused() {
             other_domain.escape_ascii()
         );
     }
-    let own = subscribe_over(&key, &id, &signed_under(MAILBOX_NOTIFY_DOMAIN, &id));
+    let own = subscribe_over(
+        &key,
+        &id,
+        &signed_under(MAILBOX_NOTIFY_DOMAIN.as_bytes(), &id),
+    );
     assert_eq!(own.verify(&public(&key), PEER, &nonce(1)), Ok(()));
 }
 
@@ -168,9 +177,14 @@ fn a_write_key_signature_over_the_subscribe_bytes_is_refused() {
     let key = mailbox_key();
     let id = public(&key).mailbox_id();
     let write_key = MailboxWriteKey::generate_for_tests().expect("write key");
-    let signed = MailboxNotifySubscribe::signed_bytes(PEER, &id, &nonce(1)).expect("bytes");
+    let signed = signed_under(MAILBOX_NOTIFY_DOMAIN.as_bytes(), &id);
     let mut bytes = id.as_bytes().to_vec();
-    bytes.extend_from_slice(write_key.sign(&signed).expect("sign").as_bytes());
+    bytes.extend_from_slice(
+        &write_key
+            .scalar()
+            .sign_whole_message(&signed)
+            .expect("sign"),
+    );
     let subscribe = read_back(&bytes);
     assert_eq!(
         subscribe.verify(&public(&key), PEER, &nonce(1)),

@@ -54,6 +54,7 @@ impl DirectoryNode for StoringNode {
             | DirectoryRequest::PublishHandle { .. }
             | DirectoryRequest::LookupHandle { .. }
             | DirectoryRequest::SearchHandles { .. }
+            | DirectoryRequest::ProveAccess(_)
             | DirectoryRequest::OpenNetwork { .. }
             | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Err(TransportError::UnexpectedResponse),

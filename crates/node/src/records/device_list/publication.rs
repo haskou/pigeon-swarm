@@ -16,13 +16,14 @@ use super::ports::PublishOutcome;
 use super::sqlite::{SqliteDeviceListStore, read_row};
 use crate::records::RecordStoreError;
 use crate::records::identity_doc::{KeyCheck, check_keys};
+use crate::records::members::Refresh;
 use crate::records::write_path::{Decided, Publication};
 
 /// A decision to store: the answer to give, the change that goes with it, the
 /// keys that stop being the active holder of their id by it and the keys it
 /// drops from the join.
 #[derive(Debug)]
-pub(super) struct Pending {
+pub(in crate::records) struct Pending {
     outcome: PublishOutcome,
     change: Change,
     /// Purged inside the transaction and announced again after the commit
@@ -34,8 +35,15 @@ pub(super) struct Pending {
     dropped: Vec<DeviceAuthPublicKey>,
 }
 
+impl Pending {
+    /// The answer that goes with the change: a refused list can have one, too.
+    pub(in crate::records) const fn outcome(&self) -> PublishOutcome {
+        self.outcome
+    }
+}
+
 /// One received list, for the account of `keys`.
-pub(super) struct DeviceListPublication<'received> {
+pub(in crate::records) struct DeviceListPublication<'received> {
     store: &'received SqliteDeviceListStore,
     record: &'received [u8],
     header: Header,
@@ -43,7 +51,7 @@ pub(super) struct DeviceListPublication<'received> {
 }
 
 impl<'received> DeviceListPublication<'received> {
-    pub(super) const fn new(
+    pub(in crate::records) const fn new(
         store: &'received SqliteDeviceListStore,
         record: &'received [u8],
         header: Header,
@@ -118,6 +126,11 @@ impl Publication for DeviceListPublication<'_> {
             &pending.dropped,
         )?;
         Ok(pending.outcome)
+    }
+
+    fn member(&self) -> Option<Refresh<'_>> {
+        let members = self.store.members.as_ref()?;
+        Some(members.refresh(self.keys.account_id().as_bytes()))
     }
 
     fn committed(&self, pending: &Pending) {

@@ -14,6 +14,7 @@
 //! `Default` or `PartialEq`; wiped on drop. Notes: ADR 0025 section 2.8.8,
 //! `linking_bundle/temporary_device_key.rs`.
 
+use pigeon_proto::signing_domain::{DeviceAuth, SigningDomain};
 use zeroize::ZeroizeOnDrop;
 
 use crate::device_auth::{DeviceAuthPublicKey, DeviceAuthSignature};
@@ -57,20 +58,29 @@ impl TemporaryDeviceAuthKey {
         DeviceAuthPublicKey::from_serialized(&public.serialize()).map_err(|_| CryptoError::Internal)
     }
 
-    /// Signs `message` with `XEdDSA`, as a device authentication key does. The
-    /// caller has already put the signing domain in `message`.
+    /// Signs `domain || fields` with `XEdDSA`, as a device authentication key
+    /// does and under the domains of that key kind.
     ///
     /// # Errors
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
-    pub(crate) fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
-        let signature = self.0.sign(message, &mut AbortingRng).map_err(keys_error)?;
+    pub(crate) fn sign(
+        &self,
+        domain: SigningDomain<DeviceAuth>,
+        fields: &[u8],
+    ) -> Result<DeviceAuthSignature, CryptoError> {
+        let signature = self
+            .0
+            .sign(&[domain.as_bytes(), fields].concat(), &mut AbortingRng)
+            .map_err(keys_error)?;
         DeviceAuthSignature::from_bytes(&signature).map_err(|_| CryptoError::Internal)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use pigeon_proto::mailbox_v1::{LINKING_CLOSE_DOMAIN, LINKING_CONFIRM_DOMAIN};
+
     use super::*;
     use crate::random::tests::with_planted_r;
     use crate::test_support::assert_zeroize_on_drop;
@@ -89,12 +99,20 @@ mod tests {
     fn a_temporary_key_signs_what_its_public_half_verifies() {
         let key = TemporaryDeviceAuthKey::generate();
         let public = key.public_key().expect("public");
-        let signature = key.sign(b"challenge").expect("sign");
-        assert_eq!(public.verify(b"challenge", &signature), Ok(()));
+        let signature = key.sign(LINKING_CLOSE_DOMAIN, b"challenge").expect("sign");
         assert_eq!(
-            public.verify(b"another challenge", &signature),
-            Err(CryptoError::InvalidSignature)
+            public.verify(LINKING_CLOSE_DOMAIN, b"challenge", &signature),
+            Ok(())
         );
+        for (domain, fields) in [
+            (LINKING_CLOSE_DOMAIN, &b"another challenge"[..]),
+            (LINKING_CONFIRM_DOMAIN, b"challenge"),
+        ] {
+            assert_eq!(
+                public.verify(domain, fields, &signature),
+                Err(CryptoError::InvalidSignature)
+            );
+        }
     }
 
     /// The temporary key is OS only: a planted hedged `R` does not reach it,

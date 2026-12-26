@@ -195,7 +195,7 @@ filter = """
 | ((package(pigeon-cli) | package(pigeon-node)) & binary(generator_check))
 | (package(pigeon-sdk) & binary(linking_state_ui))
 | (package(pigeon-key-protection) & binary(handle_ui))
-| (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui)))
+| (package(pigeon-libp2p-client) & (binary(f06_link_device) | binary(permits_ui) | binary(client_key_bans)))
 | (package(pigeon-sdk) & (test(/^profile::devices::own_observation::tests::exemption::/) | test(/^profile::devices::own_observation::tests::source::/)))
 | (package(pigeon-client) & binary(source_rules))
 """

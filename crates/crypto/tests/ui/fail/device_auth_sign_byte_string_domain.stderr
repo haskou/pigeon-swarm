@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/device_auth_sign_byte_string_domain.rs:8:36
+  |
+8 |         let _ = key.sign_for_tests(b"pigeon.session-binding.v1", b"fields");
+  |                     -------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `SigningDomain<DeviceAuth>`, found `&[u8; 25]`
+  |                     |
+  |                     arguments to this method are incorrect
+  |
+  = note: expected struct `pigeon_proto::signing_domain::SigningDomain<pigeon_proto::signing_domain::DeviceAuth>`
+          found reference `&'static [u8; 25]`
+note: method defined here
+ --> src/device_auth.rs
+  |
+  |     pub fn sign_for_tests(
+  |            ^^^^^^^^^^^^^^

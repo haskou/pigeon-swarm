@@ -11,6 +11,8 @@ use crate::support;
 
 use pigeon_crypto::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature};
 use pigeon_crypto::error::{CryptoError, IdentityKeyError};
+use pigeon_proto::mailbox_v1::INTRO_READ_DOMAIN;
+use pigeon_proto::session_binding::SESSION_BINDING_DOMAIN;
 use support::{from_hex, hex};
 
 fn new_key() -> DeviceAuthKey {
@@ -21,27 +23,63 @@ fn new_key() -> DeviceAuthKey {
 fn a_signature_verifies_under_the_matching_public_key() {
     let key = new_key();
     let public = key.public_key().expect("public key");
-    let signature = key.sign_for_tests(b"mailbox challenge").expect("signs");
-    assert_eq!(public.verify(b"mailbox challenge", &signature), Ok(()));
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"mailbox challenge")
+        .expect("signs");
+    assert_eq!(
+        public.verify(SESSION_BINDING_DOMAIN, b"mailbox challenge", &signature),
+        Ok(())
+    );
 }
 
 #[test]
 fn a_signature_does_not_verify_over_another_message() {
     let key = new_key();
     let public = key.public_key().expect("public key");
-    let signature = key.sign_for_tests(b"challenge one").expect("signs");
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"challenge one")
+        .expect("signs");
     assert_eq!(
-        public.verify(b"challenge two", &signature),
+        public.verify(SESSION_BINDING_DOMAIN, b"challenge two", &signature),
         Err(CryptoError::InvalidSignature)
     );
 }
 
 #[test]
+fn a_signature_does_not_verify_under_another_domain() {
+    let key = new_key();
+    let public = key.public_key().expect("public key");
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"challenge")
+        .expect("signs");
+    assert_eq!(
+        public.verify(INTRO_READ_DOMAIN, b"challenge", &signature),
+        Err(CryptoError::InvalidSignature)
+    );
+}
+
+/// The signed bytes are the domain, then the fields, and nothing between them.
+#[test]
+fn the_signed_message_is_the_domain_then_the_fields() {
+    let key = new_key();
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"challenge")
+        .expect("signs");
+    assert!(pigeon_keys::test_support::libsignal_accepts(
+        &key.public_key().expect("public key").serialize(),
+        &[b"pigeon.session-binding.v1".as_slice(), b"challenge"].concat(),
+        signature.as_bytes()
+    ));
+}
+
+#[test]
 fn a_signature_does_not_verify_under_another_devices_key() {
-    let signature = new_key().sign_for_tests(b"challenge").expect("signs");
+    let signature = new_key()
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"challenge")
+        .expect("signs");
     let other = new_key().public_key().expect("public key");
     assert_eq!(
-        other.verify(b"challenge", &signature),
+        other.verify(SESSION_BINDING_DOMAIN, b"challenge", &signature),
         Err(CryptoError::InvalidSignature)
     );
 }
@@ -50,13 +88,15 @@ fn a_signature_does_not_verify_under_another_devices_key() {
 fn a_flipped_signature_bit_does_not_verify() {
     let key = new_key();
     let public = key.public_key().expect("public key");
-    let signature = key.sign_for_tests(b"challenge").expect("signs");
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"challenge")
+        .expect("signs");
     for position in [0, 31, 32, 63] {
         let mut bytes = *signature.as_bytes();
         bytes[position] ^= 0x01;
         let corrupted = DeviceAuthSignature::from_bytes(&bytes).expect("64 bytes");
         assert_eq!(
-            public.verify(b"challenge", &corrupted),
+            public.verify(SESSION_BINDING_DOMAIN, b"challenge", &corrupted),
             Err(CryptoError::InvalidSignature),
             "bit flipped in byte {position}"
         );
@@ -67,21 +107,33 @@ fn a_flipped_signature_bit_does_not_verify() {
 fn signatures_are_randomized_but_both_verify() {
     let key = new_key();
     let public = key.public_key().expect("public key");
-    let first = key.sign_for_tests(b"same message").expect("signs");
-    let second = key.sign_for_tests(b"same message").expect("signs");
+    let first = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"same message")
+        .expect("signs");
+    let second = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"same message")
+        .expect("signs");
     assert_ne!(first, second, "XEdDSA draws fresh randomness per signature");
-    assert_eq!(public.verify(b"same message", &first), Ok(()));
-    assert_eq!(public.verify(b"same message", &second), Ok(()));
+    assert_eq!(
+        public.verify(SESSION_BINDING_DOMAIN, b"same message", &first),
+        Ok(())
+    );
+    assert_eq!(
+        public.verify(SESSION_BINDING_DOMAIN, b"same message", &second),
+        Ok(())
+    );
 }
 
 #[test]
-fn the_empty_message_can_be_signed() {
+fn empty_fields_can_be_signed() {
     let key = new_key();
-    let signature = key.sign_for_tests(&[]).expect("signs");
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, &[])
+        .expect("signs");
     assert_eq!(
         key.public_key()
             .expect("public key")
-            .verify(&[], &signature),
+            .verify(SESSION_BINDING_DOMAIN, &[], &signature),
         Ok(())
     );
 }
@@ -106,8 +158,13 @@ fn the_public_key_survives_serialization_and_still_verifies() {
     assert_eq!(bytes[0], 0x05);
 
     let received = DeviceAuthPublicKey::from_serialized(&bytes).expect("canonical");
-    let signature = key.sign_for_tests(b"challenge").expect("signs");
-    assert_eq!(received.verify(b"challenge", &signature), Ok(()));
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"challenge")
+        .expect("signs");
+    assert_eq!(
+        received.verify(SESSION_BINDING_DOMAIN, b"challenge", &signature),
+        Ok(())
+    );
 }
 
 #[test]

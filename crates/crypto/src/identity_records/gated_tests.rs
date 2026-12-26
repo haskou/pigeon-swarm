@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::thread;
 use std::time::Duration;
 
-use pigeon_proto::directory::{DeviceBundle, PrekeyBatch};
+use pigeon_proto::directory::{DEVICE_BUNDLE_DOMAIN, DeviceBundle, PrekeyBatch};
 use pigeon_proto::handle_entry::{HandleKind, SignedHandleEntry};
 use pigeon_proto::identity_records::{IdentityDoc, NetworkId};
 
@@ -858,7 +858,7 @@ fn gated_and_ungated_entries_answer_the_same_for_bundles() {
     forged_prekey.signed_prekey.signature[0] ^= 1;
     forged_prekey.signature = *fixture
         .first_device
-        .sign(&forged_prekey.signed_message())
+        .sign(DEVICE_BUNDLE_DOMAIN, &forged_prekey.signed_fields())
         .expect("signs")
         .as_bytes();
     let summary = |bundle: VerifiedDeviceBundle| (*bundle.device(), bundle.version());

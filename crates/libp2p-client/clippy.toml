@@ -154,6 +154,18 @@ disallowed-methods = [
   { path = "tokio::time::interval_at", reason = "clock rule: a timer outside the Timer port; sleep and time out through pigeon_crypto::clock::Timer and timeout (ADR 0004 section 4)" },
   { path = "std::thread::sleep", reason = "clock rule: blocks the executor and panics on wasm32; sleep through pigeon_crypto::clock::Timer (ADR 0004 section 4)" },
   # ---- clock rule: end ----
+  # ---- client peer key bans: begin (hand-written; ADR 0018 section 8 row O3, held by tests/client_key_bans.rs of crates/libp2p-client) ----
+  { path = "libp2p::SwarmBuilder::with_existing_identity", reason = "takes a key that another connection may have shown; a client connection makes its own with with_new_identity (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::ed25519_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::from_protobuf_encoding", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::try_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::SecretKey::try_from_bytes", reason = "builds the key of a client from stored or derived bytes; the key of a connection is new, random and never stored (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::to_protobuf_encoding", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::try_into_ed25519", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::Keypair::derive_secret", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::to_bytes", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::Keypair::secret", reason = "hands out the private key of a connection, which lives in memory only and is written nowhere (ADR 0018 section 3.1)" },
+  # ---- client peer key bans: end ----
 ]
 disallowed-types = [
   { path = "rand_core::OsRng", reason = "the operating-system generator is held only by the draw functions of DRAW_SITES; draw through the aborting path of pigeon-crypto (ADR 0013 sections 3.1 and 3.6)" },
@@ -166,4 +178,8 @@ disallowed-types = [
   { path = "tokio::time::Instant", reason = "clock rule: spelling the type is how a helper takes or returns the Instant of a clock that stops while the device is suspended (ADR 0025 sections 2.8.4 and 2.8.5); use a MonotonicClock" },
   { path = "async_io::Timer", reason = "clock rule: a timer fires on the Instant of a clock that stops while the device is suspended and has no deadline taken from a MonotonicClock (ADR 0025 sections 2.8.4 and 2.8.5)" },
   # ---- clock rule: end ----
+  # ---- client peer key bans: begin (hand-written; see the methods array) ----
+  { path = "libp2p_identity::ed25519::Keypair", reason = "names the inner key, whose conversions (`From`, `TryInto`, `AsRef`) move private bytes with no method of the list; a client keeps the key inside the swarm (ADR 0018 section 3.1)" },
+  { path = "libp2p_identity::ed25519::SecretKey", reason = "names the inner key, whose conversions (`From`, `TryInto`, `AsRef`) move private bytes with no method of the list; a client keeps the key inside the swarm (ADR 0018 section 3.1)" },
+  # ---- client peer key bans: end ----
 ]

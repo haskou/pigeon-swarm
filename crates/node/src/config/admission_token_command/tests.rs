@@ -3,6 +3,7 @@
 //! entry points.
 
 use clap::Parser as _;
+use pigeon_proto::identity_records::NetworkId;
 
 use crate::{
     admission_cli::AdmissionCommand,
@@ -16,6 +17,14 @@ fn parsed(extra: &[&str]) -> Result<Option<Command>, clap::Error> {
     Config::try_parse_from(arguments).map(|config| config.command)
 }
 
+/// `command` for the public network.
+const fn public(command: AdmissionCommand) -> Command {
+    Command::AdmissionToken {
+        network: None,
+        command,
+    }
+}
+
 fn ttl(secs: u64) -> TokenTtl {
     TokenTtl::new(std::time::Duration::from_secs(secs)).unwrap()
 }
@@ -24,7 +33,7 @@ fn ttl(secs: u64) -> TokenTtl {
 fn issue_takes_the_default_lifetime_or_one_in_range() {
     assert_eq!(
         parsed(&["issue"]).unwrap(),
-        Some(Command::AdmissionToken(AdmissionCommand::Issue {
+        Some(public(AdmissionCommand::Issue {
             ttl: TokenTtl::DEFAULT
         }))
     );
@@ -37,9 +46,7 @@ fn issue_takes_the_default_lifetime_or_one_in_range() {
     ] {
         assert_eq!(
             parsed(&["issue", "--ttl", text]).unwrap(),
-            Some(Command::AdmissionToken(AdmissionCommand::Issue {
-                ttl: ttl(secs)
-            })),
+            Some(public(AdmissionCommand::Issue { ttl: ttl(secs) })),
             "{text}"
         );
     }
@@ -56,13 +63,13 @@ fn issue_refuses_a_lifetime_out_of_range_or_badly_written() {
 fn list_takes_no_argument_and_revoke_takes_one_id() {
     assert_eq!(
         parsed(&["list"]).unwrap(),
-        Some(Command::AdmissionToken(AdmissionCommand::List))
+        Some(public(AdmissionCommand::List))
     );
     assert!(parsed(&["list", "extra"]).is_err());
     let id = TokenId::from_bytes([0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f, 0x60, 0x71]);
     assert_eq!(
         parsed(&["revoke", "0a1b2c3d4e5f6071"]).unwrap(),
-        Some(Command::AdmissionToken(AdmissionCommand::Revoke { id }))
+        Some(public(AdmissionCommand::Revoke { id }))
     );
     for other in [
         "0A1B2C3D4E5F6071",
@@ -99,4 +106,32 @@ fn the_mode_and_the_quota_are_read_after_the_subcommand_too() {
             max_mailboxes: std::num::NonZeroU64::new(9).unwrap()
         }
     );
+}
+
+#[test]
+fn each_subcommand_takes_a_network_and_refuses_what_is_no_network_id() {
+    let id = TokenId::from_bytes([0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f, 0x60, 0x71]);
+    let default = AdmissionCommand::Issue {
+        ttl: TokenTtl::DEFAULT,
+    };
+    for (arguments, command) in [
+        (&["issue"][..], default),
+        (&["list"], AdmissionCommand::List),
+        (
+            &["revoke", "0a1b2c3d4e5f6071"],
+            AdmissionCommand::Revoke { id },
+        ),
+    ] {
+        let with = |network| [arguments, &["--network", network]].concat();
+        assert_eq!(
+            parsed(&with("6f6e65")).unwrap(),
+            Some(Command::AdmissionToken {
+                network: Some(NetworkId::new(b"one".to_vec()).unwrap()),
+                command,
+            })
+        );
+        for bad in ["", "6F6E65", "6f6e6", "one"] {
+            assert!(parsed(&with(bad)).is_err(), "{arguments:?} {bad:?}");
+        }
+    }
 }

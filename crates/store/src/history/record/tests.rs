@@ -11,7 +11,7 @@ fn stored(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
 }
 
 fn id(byte: u8) -> RowId {
-    RowId::from_bytes([byte; ROW_ID_LEN])
+    RowId::from_bytes([byte; HISTORY_ROW_ID_LEN])
 }
 
 #[test]

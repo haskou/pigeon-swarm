@@ -164,6 +164,11 @@ impl Device {
         DeviceId::new(self.id).unwrap()
     }
 
+    /// The private half, for a proof that a test signs.
+    pub(crate) const fn key(&self) -> &DeviceAuthKey {
+        &self.key
+    }
+
     /// The authentication key of the device, the one a custodian lookup answers with.
     pub(crate) const fn public_key(&self) -> DeviceAuthPublicKey {
         self.public

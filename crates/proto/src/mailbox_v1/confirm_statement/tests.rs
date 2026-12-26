@@ -3,9 +3,44 @@
 //! by field and by a known answer.
 
 use super::*;
-use crate::mailbox_v1::{IntroBlobName, MailboxBlobDigest, limits::INTRO_QUEUE_KEY_BYTES};
+use crate::mailbox_v1::{
+    INTRO_CONFIRM_DOMAIN, IntroBlobName, LINKING_CONFIRM_DOMAIN, MAILBOX_CONFIRM_DOMAIN,
+    MailboxBlobDigest, limits::INTRO_QUEUE_KEY_BYTES,
+};
 
 const DOMAIN_BYTES: usize = 25;
+
+/// The whole message that the signer of a linking confirm puts together.
+fn linking_confirm_signed_bytes(
+    node_peer_id: &[u8],
+    queue: &IntroQueueKey,
+    nonce: &ChallengeNonce,
+    names: &IntroBlobNames,
+) -> Result<Vec<u8>, ConfirmStatementError> {
+    node_bound_confirm_fields(node_peer_id, queue, nonce, names)
+        .map(|fields| [LINKING_CONFIRM_DOMAIN.as_bytes(), &fields].concat())
+}
+
+/// The whole message that the signer of an intro confirm puts together.
+fn intro_confirm_signed_bytes(
+    node_peer_id: &[u8],
+    queue: &IntroQueueKey,
+    nonce: &ChallengeNonce,
+    names: &IntroBlobNames,
+) -> Result<Vec<u8>, ConfirmStatementError> {
+    node_bound_confirm_fields(node_peer_id, queue, nonce, names)
+        .map(|fields| [INTRO_CONFIRM_DOMAIN.as_bytes(), &fields].concat())
+}
+
+/// The whole message that the signer of a mailbox confirm puts together.
+fn mailbox_confirm_signed_bytes(
+    mailbox_id: &MailboxId,
+    confirm_ts_ms: u64,
+    digests: &MailboxBlobDigests,
+) -> Vec<u8> {
+    let fields = mailbox_confirm_signed_fields(mailbox_id, confirm_ts_ms, digests);
+    [MAILBOX_CONFIRM_DOMAIN.as_bytes(), &fields].concat()
+}
 
 fn name(fill: u8) -> IntroBlobName {
     IntroBlobName::new([fill; INTRO_BLOB_NAME_BYTES])
@@ -29,7 +64,7 @@ fn every_field_sits_at_its_offset_of_the_layout() {
     let bytes = linking_confirm_signed_bytes(&peer_id, &queue(), &nonce(), &names(&[1, 2]))
         .expect("a valid statement");
     let p = peer_id.len();
-    assert_eq!(&bytes[..DOMAIN_BYTES], LINKING_CONFIRM_DOMAIN);
+    assert_eq!(&bytes[..DOMAIN_BYTES], LINKING_CONFIRM_DOMAIN.as_bytes());
     assert_eq!(bytes[DOMAIN_BYTES], 3);
     assert_eq!(&bytes[26..26 + p], &peer_id);
     assert_eq!(&bytes[26 + p..58 + p], queue().as_bytes());
@@ -156,7 +191,7 @@ fn a_known_intro_confirm_has_its_pinned_bytes() {
 #[test]
 fn every_mailbox_confirm_field_sits_at_its_offset_of_the_layout() {
     let bytes = mailbox_confirm_signed_bytes(&confirmed_mailbox(), 7, &digests(&[1, 2]));
-    assert_eq!(&bytes[..25], MAILBOX_CONFIRM_DOMAIN);
+    assert_eq!(&bytes[..25], MAILBOX_CONFIRM_DOMAIN.as_bytes());
     assert_eq!(&bytes[25..57], confirmed_mailbox().as_bytes());
     assert_eq!(&bytes[57..65], &7_u64.to_be_bytes());
     assert_eq!(bytes[65], 2);
@@ -171,7 +206,10 @@ fn every_intro_confirm_field_sits_at_its_offset_of_the_layout() {
     let bytes = intro_confirm_signed_bytes(&peer_id, &queue(), &nonce(), &names(&[1, 2]))
         .expect("a valid statement");
     let p = peer_id.len();
-    assert_eq!(&bytes[..INTRO_DOMAIN_BYTES], INTRO_CONFIRM_DOMAIN);
+    assert_eq!(
+        &bytes[..INTRO_DOMAIN_BYTES],
+        INTRO_CONFIRM_DOMAIN.as_bytes()
+    );
     assert_eq!(bytes[23], 3);
     assert_eq!(&bytes[24..24 + p], &peer_id);
     assert_eq!(&bytes[24 + p..56 + p], queue().as_bytes());
@@ -256,8 +294,11 @@ fn an_intro_confirm_and_a_linking_confirm_of_the_same_fields_differ_only_in_the_
         .expect("a valid statement");
     let linking = linking_confirm_signed_bytes(&[0xAB, 0xCD], &queue(), &nonce(), &names(&[1, 2]))
         .expect("a valid statement");
-    assert_eq!(&intro[..INTRO_DOMAIN_BYTES], INTRO_CONFIRM_DOMAIN);
-    assert_eq!(&linking[..DOMAIN_BYTES], LINKING_CONFIRM_DOMAIN);
+    assert_eq!(
+        &intro[..INTRO_DOMAIN_BYTES],
+        INTRO_CONFIRM_DOMAIN.as_bytes()
+    );
+    assert_eq!(&linking[..DOMAIN_BYTES], LINKING_CONFIRM_DOMAIN.as_bytes());
     assert_eq!(&intro[INTRO_DOMAIN_BYTES..], &linking[DOMAIN_BYTES..]);
     assert_ne!(intro, linking);
 }

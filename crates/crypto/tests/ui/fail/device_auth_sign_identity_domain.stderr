@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+ --> tests/ui/fail/device_auth_sign_identity_domain.rs:9:36
+  |
+9 |         let _ = key.sign_for_tests(DEVICE_LIST_DOMAIN, b"fields");
+  |                     -------------- ^^^^^^^^^^^^^^^^^^ expected `SigningDomain<DeviceAuth>`, found `SigningDomain<Identity>`
+  |                     |
+  |                     arguments to this method are incorrect
+  |
+  = note: expected struct `SigningDomain<DeviceAuth>`
+             found struct `SigningDomain<Identity>`
+note: method defined here
+ --> src/device_auth.rs
+  |
+  |     pub fn sign_for_tests(
+  |            ^^^^^^^^^^^^^^

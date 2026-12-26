@@ -358,7 +358,7 @@ async fn a_copy_re_delivered_after_the_cap_gave_its_entry_up_is_refused() {
     // cap gives up first. The set holds it and 4 095 more, first seen later.
     bob.profile
         .database
-        .transaction(|transaction| settle_in(transaction, &alice.account_id(), &id(1)))
+        .transaction(|transaction| settle_in(transaction, &alice.account_id(), &id(1), b"public"))
         .unwrap();
     bob.profile
         .plant_shown_ids_for_a_test(&alice.account_id(), 4_095, (4_000_000_000, SENT + 100));

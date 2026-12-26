@@ -100,7 +100,7 @@ async fn negotiated_group(
 #[tokio::test]
 async fn a_tcp_handshake_with_the_node_negotiates_x25519mlkem768() {
     let (mut node, target) = start_node_swarm().await;
-    let (mut peer, mut groups) = group_reading_peer(test_keypair());
+    let (mut peer, mut groups) = group_reading_peer();
     let address: Multiaddr = format!("/ip4/{}/tcp/{}", target.ip(), target.port())
         .parse()
         .unwrap();
@@ -114,7 +114,7 @@ async fn a_tcp_handshake_with_the_node_negotiates_x25519mlkem768() {
 #[tokio::test]
 async fn a_tcp_handshake_that_the_node_dials_negotiates_x25519mlkem768() {
     let (mut node, _) = start_node_swarm().await;
-    let (mut peer, mut groups) = group_reading_peer(test_keypair());
+    let (mut peer, mut groups) = group_reading_peer();
     peer.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
     let address = loop {

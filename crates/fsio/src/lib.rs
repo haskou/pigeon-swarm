@@ -13,9 +13,9 @@
 //! - the dump filter of the process can only be emptied (Linux and Android).
 //!
 //! No public item takes a raw flag or mode but `owner_only::set_mode_for_a_test`
-//! and `test_files::rustix_open` (feature `test-support`); `barrier::move_onto` and `barrier::remove_durably`
-//! take raw paths, as the rules that bind them to the profile lock stay in
-//! `pigeon-platform`, the only dependent, which re-exports none of these items.
+//! and `test_files::rustix_open` (feature `test-support`); `barrier::move_onto`, `barrier::remove_durably`,
+//! `barrier::name_folder` and `barrier::keep_folder` take raw paths, as the rules that
+//! bind them to a lock or a data directory stay in `pigeon-platform`, the only dependent, which re-exports none of these items.
 //! Off unix every file function answers `Unsupported` before any file call.
 
 pub mod barrier;

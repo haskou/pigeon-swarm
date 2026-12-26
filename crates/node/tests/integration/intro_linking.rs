@@ -63,10 +63,11 @@ use pigeon_platform::clock::ManualClock;
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ChallengePurpose, ChallengeRequest, ConfirmIntro, ErrorCode, IntroBlobName, IntroBlobNames,
-        IntroQueueKey, IntroTicket, PutIntro, ReadIntro, Request, ReserveIntro, Response,
-        intro_confirm_signed_bytes,
+        ChallengePurpose, ChallengeRequest, ConfirmIntro, ErrorCode, INTRO_CONFIRM_DOMAIN,
+        IntroBlobName, IntroBlobNames, IntroQueueKey, IntroTicket, PutIntro, ReadIntro, Request,
+        ReserveIntro, Response,
         limits::{ACCOUNT_ID_BYTES, MAX_GET_BLOBS, SIGNATURE_BYTES},
+        node_bound_confirm_fields,
     },
 };
 use rusqlite::Connection;
@@ -1454,12 +1455,12 @@ fn confirm_on_nonce(
 ) -> ConfirmIntro {
     let names = sorted_names(names);
     let queue = intro_queue_key(account_id, DEVICE_ID);
-    let statement = intro_confirm_signed_bytes(&peer.to_bytes(), &queue, &nonce, &names).unwrap();
+    let statement = node_bound_confirm_fields(&peer.to_bytes(), &queue, &nonce, &names).unwrap();
     ConfirmIntro {
         account_id: *account_id,
         device_id: DEVICE_ID,
         names,
-        auth_proof: signer.sign(&statement),
+        auth_proof: signer.sign(INTRO_CONFIRM_DOMAIN, &statement),
         challenge_nonce: nonce,
     }
 }

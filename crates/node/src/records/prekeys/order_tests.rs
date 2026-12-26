@@ -7,7 +7,7 @@
 
 use pigeon_crypto::error::DirectoryError;
 use pigeon_crypto::prekey_batch::VerifiedPrekeyBatch;
-use pigeon_proto::directory::PrekeyBatch;
+use pigeon_proto::directory::{PREKEY_BATCH_DOMAIN, PrekeyBatch};
 use rusqlite::params;
 
 use super::PrekeyPublishOutcome;
@@ -178,8 +178,12 @@ fn a_batch_signed_for_another_node_is_refused_before_any_key_form_check() {
             one_time_prekeys: vec![bad_key()],
             signature: [0; 64],
         };
-        let message = batch.signed_message(&other_node.to_bytes()).unwrap();
-        batch.signature = *device.key.sign_for_tests(&message).unwrap().as_bytes();
+        let fields = batch.signed_fields(&other_node.to_bytes()).unwrap();
+        batch.signature = *device
+            .key
+            .sign_for_tests(PREKEY_BATCH_DOMAIN, &fields)
+            .unwrap()
+            .as_bytes();
         batch.encode().unwrap()
     };
     let before = key_form_checks::count();

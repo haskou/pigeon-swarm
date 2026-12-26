@@ -9,14 +9,15 @@
 //! the signature under the current write key of the registration (`s < L`). The
 //! digest is computed here, because only `pigeon-crypto` names a hash (ADR
 //! 0004). [`PutSigner`] is a sealed trait of the two write key types and no
-//! `XEdDSA` oracle: its message is built only by [`MailboxWriteProof::sign`],
-//! with the write domain in front. Notes: ADR 0021 section 2.5.3,
+//! `XEdDSA` oracle: its fields are built only by [`MailboxWriteProof::sign`],
+//! and its domain is one of a write key by type. Notes: ADR 0021 section 2.5.3,
 //! `mailbox_write_proof.rs`.
 
 use std::fmt;
 
 use pigeon_proto::mailbox_id::{MAILBOX_ID_BYTES, MailboxId};
 use pigeon_proto::mailbox_v1::MAILBOX_PUT_DOMAIN;
+use pigeon_proto::signing_domain::{MailboxWriteKey, SigningDomain};
 use sha2::{Digest as _, Sha256};
 
 use crate::error::CryptoError;
@@ -31,17 +32,16 @@ pub const BLOB_DIGEST_LEN: usize = 32;
 /// big-endian `u64` (ADR 0021 section 2.5).
 const TIMESTAMP_LEN: usize = size_of::<u64>();
 
-/// Bytes of the signed message: the domain, the mailbox id, the timestamp, the
-/// digest (ADR 0021 section 2.5: 93 bytes).
-pub const WRITE_PROOF_SIGNED_LEN: usize =
-    MAILBOX_PUT_DOMAIN.len() + MAILBOX_ID_BYTES + TIMESTAMP_LEN + BLOB_DIGEST_LEN;
+/// Bytes of the signed fields, without the domain: the mailbox id, the
+/// timestamp, the digest (ADR 0021 section 2.5: 93 bytes with the domain).
+pub const WRITE_PROOF_FIELDS_LEN: usize = MAILBOX_ID_BYTES + TIMESTAMP_LEN + BLOB_DIGEST_LEN;
 
 /// Bytes of a stored proof: the timestamp and the signature (ADR 0021 section
 /// 2.5: 72 bytes, stored with the blob so a replica can verify it later).
 pub const WRITE_PROOF_STORED_LEN: usize = TIMESTAMP_LEN + MAILBOX_SIGNATURE_LEN;
 
-const _: () = assert!(MAILBOX_PUT_DOMAIN.len() == 21);
-const _: () = assert!(WRITE_PROOF_SIGNED_LEN == 93);
+const _: () = assert!(MAILBOX_PUT_DOMAIN.as_bytes().len() == 21);
+const _: () = assert!(MAILBOX_PUT_DOMAIN.as_bytes().len() + WRITE_PROOF_FIELDS_LEN == 93);
 const _: () = assert!(WRITE_PROOF_STORED_LEN == 72);
 
 /// A key that signs `Put` proofs: `MailboxWriteKey` or `ReceivedWriteKey`.
@@ -63,38 +63,41 @@ pub trait PutSigner: sealed::Sealed + Sync {
     /// [`CryptoError::Internal`] if the derived key is not canonical.
     fn write_public_key(&self) -> Result<MailboxWritePublicKey, CryptoError>;
 
-    /// Signs a message that only [`MailboxWriteProof::sign`] builds, so no
-    /// caller outside this crate reaches it with bytes of its choice, through a
-    /// generic, `dyn` or a concrete key
-    /// (`tests/ui/fail/put_signer_chosen_message.rs`).
+    /// Signs `domain || fields`, with fields that only
+    /// [`MailboxWriteProof::sign`] builds, so no caller outside this crate
+    /// reaches it with bytes of its choice, through a generic, `dyn` or a
+    /// concrete key (`tests/ui/fail/put_signer_chosen_message.rs`).
     ///
     /// # Errors
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
-    fn sign_put(&self, message: &sealed::SignedPutMessage)
-    -> Result<MailboxSignature, CryptoError>;
+    fn sign_put(
+        &self,
+        domain: SigningDomain<MailboxWriteKey>,
+        fields: &sealed::PutFields,
+    ) -> Result<MailboxSignature, CryptoError>;
 }
 
 /// The two names of [`PutSigner`] that another crate must not name.
 pub(crate) mod sealed {
-    use super::WRITE_PROOF_SIGNED_LEN;
+    use super::WRITE_PROOF_FIELDS_LEN;
 
     /// The supertrait of [`super::PutSigner`].
     pub(crate) trait Sealed {}
 
-    /// The bytes a write key signs: built only inside `mailbox_write_proof.rs`,
-    /// from [`super::MailboxWriteProof::signed_bytes`], so the write domain
-    /// `pigeon.mailbox-put.v1` is always in front (ADR 0021 section 2.5).
-    pub(crate) struct SignedPutMessage([u8; WRITE_PROOF_SIGNED_LEN]);
+    /// The bytes a write key signs after its domain: built only inside
+    /// `mailbox_write_proof.rs`, from [`super::MailboxWriteProof::signed_fields`]
+    /// (ADR 0021 section 2.5).
+    pub(crate) struct PutFields([u8; WRITE_PROOF_FIELDS_LEN]);
 
-    impl SignedPutMessage {
-        /// Wraps bytes the caller of this module rebuilt from the fields.
-        pub(super) const fn new(bytes: [u8; WRITE_PROOF_SIGNED_LEN]) -> Self {
-            Self(bytes)
+    impl PutFields {
+        /// Wraps the fields that the caller in this file built.
+        pub(super) const fn new(fields: [u8; WRITE_PROOF_FIELDS_LEN]) -> Self {
+            Self(fields)
         }
 
-        /// The bytes to sign, for the two key types.
-        pub(crate) const fn as_bytes(&self) -> &[u8; WRITE_PROOF_SIGNED_LEN] {
+        /// The fields to sign, for the two key types.
+        pub(crate) const fn as_bytes(&self) -> &[u8; WRITE_PROOF_FIELDS_LEN] {
             &self.0
         }
     }
@@ -173,9 +176,9 @@ impl MailboxWriteProof {
             .write_public_key()
             .map_err(|_| MailboxProofError::Internal)?;
         let digest = BlobDigest::of(blob);
-        let signed = Self::signed_bytes(mailbox_id, timestamp_ms, &digest);
+        let fields = Self::signed_fields(mailbox_id, timestamp_ms, &digest);
         let signature = write_key
-            .sign_put(&sealed::SignedPutMessage::new(signed))
+            .sign_put(MAILBOX_PUT_DOMAIN, &sealed::PutFields::new(fields))
             .map_err(|_| MailboxProofError::Internal)?;
         let proof = Self {
             timestamp_ms,
@@ -234,29 +237,27 @@ impl MailboxWriteProof {
         mailbox_id: &MailboxId,
         digest: &BlobDigest,
     ) -> Result<(), MailboxProofError> {
-        let signed = Self::signed_bytes(mailbox_id, self.timestamp_ms, digest);
+        let fields = Self::signed_fields(mailbox_id, self.timestamp_ms, digest);
         write_public_key
-            .verify(&signed, &self.signature)
+            .verify(MAILBOX_PUT_DOMAIN, &fields, &self.signature)
             .map_err(|_| MailboxProofError::InvalidSignature)
     }
 
-    /// The 93 bytes that the write key signs, rebuilt from the fields (a
-    /// receiver never takes them from the sender).
+    /// The 72 bytes that the write key signs after the write domain, rebuilt from
+    /// the values the verifier holds (a receiver never takes them from the
+    /// sender).
     #[must_use]
-    pub fn signed_bytes(
+    pub fn signed_fields(
         mailbox_id: &MailboxId,
         timestamp_ms: u64,
         digest: &BlobDigest,
-    ) -> [u8; WRITE_PROOF_SIGNED_LEN] {
-        let mut bytes = [0_u8; WRITE_PROOF_SIGNED_LEN];
-        let domain_end = MAILBOX_PUT_DOMAIN.len();
-        let id_end = domain_end + MAILBOX_ID_BYTES;
-        let timestamp_end = id_end + TIMESTAMP_LEN;
-        bytes[..domain_end].copy_from_slice(MAILBOX_PUT_DOMAIN);
-        bytes[domain_end..id_end].copy_from_slice(mailbox_id.as_bytes());
-        bytes[id_end..timestamp_end].copy_from_slice(&timestamp_ms.to_be_bytes());
-        bytes[timestamp_end..].copy_from_slice(digest.as_bytes());
-        bytes
+    ) -> [u8; WRITE_PROOF_FIELDS_LEN] {
+        let mut fields = [0_u8; WRITE_PROOF_FIELDS_LEN];
+        let timestamp_end = MAILBOX_ID_BYTES + TIMESTAMP_LEN;
+        fields[..MAILBOX_ID_BYTES].copy_from_slice(mailbox_id.as_bytes());
+        fields[MAILBOX_ID_BYTES..timestamp_end].copy_from_slice(&timestamp_ms.to_be_bytes());
+        fields[timestamp_end..].copy_from_slice(digest.as_bytes());
+        fields
     }
 
     /// The 72 bytes a node stores with the blob: the timestamp (big endian)

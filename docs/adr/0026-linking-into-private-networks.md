@@ -56,7 +56,8 @@ credential:
   new identity there (ADR 0014 section 2.4: an update of a known account is accepted).
 - The requests the new device needs are all ordinary client requests: a `DeviceList` fetch and a `Put` (class N), and
   mailbox registrations (class U) (ADR 0021 section 2.13.1). None of them asks for anything beyond the client endpoint.
-  In a private network the `DeviceList` fetch needs an account proof that a device not yet listed cannot make, and a
+  In a private network the `DeviceList` fetch needs an account proof
+  ([ADR 0039](0039-account-proof-on-a-private-connection.md)) that a device not yet listed cannot make, and a
   mailbox needs a token of the node ([ADR 0038](0038-client-access-to-the-networks-of-a-node.md)); how a new device gets both is
   open and is decided before this ADR is built.
 

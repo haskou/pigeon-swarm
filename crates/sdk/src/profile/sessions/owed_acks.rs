@@ -13,47 +13,59 @@
 //!   marks of its account cover, is a duplicate (`seen_verdict.rs`).
 //! - An owed entry settles when the acknowledgement is queued (`delivery_ack.rs`), at the commit
 //!   that stores a grant of its sender and at a drain: [`Profile::owed_acks_of`] lists, in name
-//!   order, the entries of an accepted correspondent with a stored contact, one owed range read
-//!   for each account of [`Profile::accounts_for_owed_acks`]; strangers are never read. Any other
-//!   entry stays owed until it expires or its account is accepted.
+//!   order, the entries of one network of an accepted correspondent with a stored contact, one owed
+//!   range read for each account of [`Profile::accounts_for_owed_acks`]; strangers are never read.
+//!   Any other entry stays owed until it expires, its account is accepted or its network is
+//!   drained.
 
 use pigeon_core::outbox::MessageId;
 use pigeon_crypto::{account::AccountId, identity_records::device_list::RemoteDevice};
+use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{
     database::Transaction,
     error::StoreError,
-    seen_messages::{Insert, OwedAck, Seen, insert_owed_in, lookup_in, owe_in, owed_in, settle_in},
+    seen_messages::{
+        Insert, OwedAck, Seen, insert_owed_in, insert_shown_in, lookup_in, owe_in, owed_in,
+        settle_in,
+    },
 };
 
 use super::delivery_ack::AckDue;
 use crate::profile::{Profile, wall_clock::unix_seconds};
+#[cfg(test)]
+use crate::test_network::network;
 
-/// The id of a text about to be shown, with the sender time of the copy and the sender device it
-/// came from.
+/// The id of a text about to be shown, with the sender time of the copy, the sender device it came
+/// from and the network whose mailbox it was read in.
 pub(in crate::profile) struct ShownId<'a> {
     sender: &'a RemoteDevice,
     id: MessageId,
     sender_time_ms: u64,
+    network: Option<&'a NetworkId>,
 }
 
 impl<'a> ShownId<'a> {
     /// The id `id` of a text of `sender` that carried the sender time `sender_time_ms` (unix
-    /// milliseconds). It is written owed: its acknowledgement is queued later, if at all.
+    /// milliseconds). It is written owed: its acknowledgement is queued later, if at all, in
+    /// `network`. With no network it is written shown, for no mailbox is known to be the one where
+    /// the sender waits for an acknowledgement.
     pub(in crate::profile) const fn new(
         sender: &'a RemoteDevice,
         id: MessageId,
         sender_time_ms: u64,
+        network: Option<&'a NetworkId>,
     ) -> Self {
         Self {
             sender,
             id,
             sender_time_ms,
+            network,
         }
     }
 }
 
 /// What held the id of a text that was about to be added.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::profile) enum Found {
     /// The set holds the id, in this form.
     Entry(Seen),
@@ -72,7 +84,7 @@ impl Found {
 }
 
 /// How the id of a text that is about to be shown stands once its record was tried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::profile) enum IdState {
     /// The text has no id: nothing was tried.
     Unnamed,
@@ -105,13 +117,25 @@ impl Profile {
         first_seen: u64,
     ) -> Result<Option<Found>, StoreError> {
         let account = entry.sender.account_id();
-        let owed = OwedAck::new(
-            first_seen,
-            entry.sender_time_ms,
-            entry.sender.key().device_address_hash(),
-            entry.sender.device_id(),
-        );
-        let inserted = insert_owed_in(transaction, account, &entry.id, &owed)?;
+        let inserted = match entry.network {
+            Some(network) => {
+                let owed = OwedAck::new(
+                    first_seen,
+                    entry.sender_time_ms,
+                    entry.sender.key().device_address_hash(),
+                    entry.sender.device_id(),
+                    network.as_bytes().to_vec(),
+                );
+                insert_owed_in(transaction, account, &entry.id, &owed)?
+            }
+            None => insert_shown_in(
+                transaction,
+                account,
+                &entry.id,
+                first_seen,
+                entry.sender_time_ms,
+            )?,
+        };
         match inserted {
             Insert::Added => Ok(None),
             Insert::AtOrBelowWatermark => Ok(Some(Found::BelowWatermark)),
@@ -119,9 +143,9 @@ impl Profile {
         }
     }
 
-    /// Turns the shown entry of (`sender`, `id`) into an owed one: its acknowledgement could not
-    /// be queued. A store that fails leaves the entry shown, as it was.
-    pub(super) fn owe_ack(&self, sender: &RemoteDevice, id: &MessageId) {
+    /// Turns the shown entry of (`sender`, `id`) into an owed one of `network`: its acknowledgement
+    /// could not be queued. A store that fails leaves the entry shown, as it was.
+    pub(super) fn owe_ack(&self, sender: &RemoteDevice, id: &MessageId, network: &NetworkId) {
         let owed = self.transact_with::<_, StoreError>(|transaction| {
             owe_in(
                 transaction,
@@ -129,6 +153,7 @@ impl Profile {
                 id,
                 sender.key().device_address_hash(),
                 sender.device_id(),
+                network.as_bytes(),
             )
         });
         if let Err(error) = owed {
@@ -160,18 +185,19 @@ impl Profile {
         }
     }
 
-    /// The acknowledgements owed to `account` that can be sent now, in the order of their ids. An
-    /// entry whose sender device is no longer the holder of the key it was written for is settled
-    /// here, with nothing sent. An account whose state cannot be read gives none and its entries
-    /// stay owed.
-    pub(crate) fn owed_acks_of(&self, account: &AccountId) -> Vec<AckDue> {
-        self.list_owed_acks_of(account).unwrap_or_else(|error| {
-            tracing::warn!(
-                error = %pigeon_platform::error_chain::chain_text(&error),
-                "the owed acknowledgements of one account could not be listed"
-            );
-            Vec::new()
-        })
+    /// The acknowledgements owed to `account` for its texts in `network` that can be sent now, in
+    /// the order of their ids. An entry of any network whose sender device is no longer the holder
+    /// of the key it was written for is settled here, with nothing sent. An account whose state
+    /// cannot be read gives none and its entries stay owed.
+    pub(crate) fn owed_acks_of(&self, account: &AccountId, network: &NetworkId) -> Vec<AckDue> {
+        self.list_owed_acks_of(account, network)
+            .unwrap_or_else(|error| {
+                tracing::warn!(
+                    error = %pigeon_platform::error_chain::chain_text(&error),
+                    "the owed acknowledgements of one account could not be listed"
+                );
+                Vec::new()
+            })
     }
 
     /// [`Profile::owed_acks_of`]: none for an account that is not an accepted correspondent with a
@@ -184,6 +210,7 @@ impl Profile {
     fn list_owed_acks_of(
         &self,
         account: &AccountId,
+        network: &NetworkId,
     ) -> Result<Vec<AckDue>, crate::error::SdkError> {
         if !self.is_accepted_correspondent(account)? {
             return Ok(Vec::new());
@@ -206,9 +233,12 @@ impl Profile {
                     .holder_of(owed.device_id())
                     .filter(|holder| holder.key().device_address_hash() == *owed.device_key_hash());
                 match holder {
-                    Some(holder) => due.push(AckDue::owed(holder, id)),
+                    Some(holder) if owed.network() == network.as_bytes() => {
+                        due.push(AckDue::owed(holder, id));
+                    }
+                    Some(_) => {}
                     None => {
-                        settle_in(transaction, account, &id)?;
+                        settle_in(transaction, account, &id, owed.network())?;
                     }
                 }
             }
@@ -220,11 +250,12 @@ impl Profile {
 
 #[cfg(test)]
 impl Profile {
-    /// Everything a settle would try: the owed acknowledgements of `only`, or of each account.
+    /// Everything a settle would try in the network `public`: the owed acknowledgements of `only`,
+    /// or of each account.
     pub(crate) fn owed_acks(&self, only: Option<&AccountId>) -> Vec<AckDue> {
         self.accounts_for_owed_acks(only)
             .iter()
-            .flat_map(|account| self.owed_acks_of(account))
+            .flat_map(|account| self.owed_acks_of(account, &network(b"public")))
             .collect()
     }
 
@@ -239,13 +270,7 @@ impl Profile {
     ) {
         self.database
             .transaction(|transaction| {
-                pigeon_store::seen_messages::insert_shown_in(
-                    transaction,
-                    account,
-                    id,
-                    first_seen,
-                    sender_time_ms,
-                )
+                insert_shown_in(transaction, account, id, first_seen, sender_time_ms)
             })
             .unwrap();
     }
@@ -264,7 +289,7 @@ impl Profile {
                 for number in 0..count {
                     let mut bytes = [0xA5; 16];
                     bytes[..4].copy_from_slice(&(1_000_000 + number).to_be_bytes());
-                    pigeon_store::seen_messages::insert_shown_in(
+                    insert_shown_in(
                         transaction,
                         account,
                         &MessageId::from_bytes(bytes),
@@ -304,6 +329,7 @@ impl Profile {
             self.clock_millis().unwrap(),
             device_key_hash.unwrap_or_else(|| holder.key().device_address_hash()),
             device_id,
+            b"public".to_vec(),
         );
         self.database
             .transaction(|transaction| {
@@ -332,6 +358,7 @@ impl Profile {
             self.clock_millis().unwrap(),
             holder.key().device_address_hash(),
             device_id,
+            b"public".to_vec(),
         );
         self.database
             .transaction(|transaction| insert_owed_in(transaction, account, id, &owed))

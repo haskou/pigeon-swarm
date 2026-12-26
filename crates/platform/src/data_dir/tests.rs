@@ -23,9 +23,9 @@ use pigeon_fsio::test_files;
 use pigeon_test_support::files;
 
 use super::{
-    DataDir, DataDirError, check, prepare, private_tempdir, set_permission_bits,
-    unix::EntryRefusal, unix::LeafRefusal, unix::judge_entry, unix::judge_leaf, unix::prepare_as,
-    unix::require_entries_of_trusted_owners,
+    DataDir, DataDirError, check, keep_new_folder, name_complete_folder, prepare, private_tempdir,
+    set_permission_bits, unix::EntryRefusal, unix::LeafRefusal, unix::judge_entry,
+    unix::judge_leaf, unix::prepare_as, unix::require_entries_of_trusted_owners,
 };
 use crate::{AclRefusal, place_check::effective_user};
 
@@ -563,4 +563,26 @@ fn an_access_list_that_cannot_be_read_is_told_with_the_object_that_has_it() {
             )
         );
     }
+}
+
+#[test]
+fn a_complete_new_folder_moves_whole_to_its_name_and_its_entry_is_kept() {
+    let root = private_tempdir().unwrap();
+    let (staging, folder) = (root.path().join(".new"), root.path().join("named"));
+    prepare(&staging).unwrap();
+    files::write(staging.join("file"), b"content").unwrap();
+
+    name_complete_folder(&staging, &folder).unwrap();
+    keep_new_folder(&folder).unwrap();
+
+    assert!(!staging.exists());
+    assert_eq!(fs::read(folder.join("file")).unwrap(), b"content");
+}
+
+#[test]
+fn a_new_folder_that_is_not_there_is_an_error_and_never_a_success() {
+    let root = private_tempdir().unwrap();
+    let missing = root.path().join("missing");
+    assert!(name_complete_folder(&missing, &root.path().join("named")).is_err());
+    assert!(keep_new_folder(&missing.join("folder")).is_err());
 }

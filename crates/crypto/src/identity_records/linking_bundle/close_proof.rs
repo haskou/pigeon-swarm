@@ -18,9 +18,9 @@ use super::temporary_device_key::TemporaryDeviceAuthKey;
 use super::temporary_id::{LINKING_TEMPORARY_ID_LEN, LinkingTemporaryId};
 use super::verified::VerifiedLinkingBundle;
 use crate::device_auth::{DeviceAuthSignature, SIGNATURE_LEN};
-use crate::mailbox_proof::{MailboxProofError, node_bound_message};
+use crate::mailbox_proof::{MailboxProofError, node_bound_fields};
 
-const _: () = assert!(LINKING_CLOSE_DOMAIN.len() == 23);
+const _: () = assert!(LINKING_CLOSE_DOMAIN.as_bytes().len() == 23);
 const _: () = assert!(LINKING_TEMPORARY_ID_LEN == 32);
 
 /// A close proof: the temporary device key's signature over a node-bound
@@ -40,12 +40,12 @@ impl LinkingCloseProof {
         let device_public = device_key
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
-        let signed = signed_bytes(node_peer_id, temporary_id, nonce)?;
+        let signed = signed_fields(node_peer_id, temporary_id, nonce)?;
         let signature = device_key
-            .sign(&signed)
+            .sign(LINKING_CLOSE_DOMAIN, &signed)
             .map_err(|_| MailboxProofError::Internal)?;
         device_public
-            .verify(&signed, &signature)
+            .verify(LINKING_CLOSE_DOMAIN, &signed, &signature)
             .map_err(|_| MailboxProofError::Internal)?;
         Ok(Self(signature))
     }
@@ -78,10 +78,10 @@ impl LinkingCloseProof {
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<(), MailboxProofError> {
-        let signed = signed_bytes(node_peer_id, bundle.temporary_id(), nonce)?;
+        let signed = signed_fields(node_peer_id, bundle.temporary_id(), nonce)?;
         bundle
             .device_auth_public_key()
-            .verify(&signed, &self.0)
+            .verify(LINKING_CLOSE_DOMAIN, &signed, &self.0)
             .map_err(|_| MailboxProofError::InvalidSignature)
     }
 
@@ -92,15 +92,11 @@ impl LinkingCloseProof {
     }
 }
 
-/// The bytes the device key signs, rebuilt from the values the verifier holds.
-fn signed_bytes(
+/// The bytes the device key signs after the domain, rebuilt from the values the verifier holds.
+fn signed_fields(
     node_peer_id: &[u8],
     temporary_id: &LinkingTemporaryId,
     nonce: &ChallengeNonce,
 ) -> Result<Vec<u8>, MailboxProofError> {
-    node_bound_message(
-        LINKING_CLOSE_DOMAIN,
-        node_peer_id,
-        &[temporary_id.as_bytes(), nonce.as_bytes()],
-    )
+    node_bound_fields(node_peer_id, &[temporary_id.as_bytes(), nonce.as_bytes()])
 }

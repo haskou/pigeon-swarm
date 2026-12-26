@@ -18,6 +18,7 @@ use super::limits::{
     MAX_BANNER_THUMBNAIL_BYTES,
 };
 use super::text_rules::{check_bio, check_display_name};
+use crate::signing_domain::{Identity, SigningDomain};
 
 /// Image format of a thumbnail or an original: a closed list that holds only
 /// simple lossy WebP, the one form a reader decodes (ADR 0017 section 2.4).
@@ -124,7 +125,7 @@ impl fmt::Debug for Profile {
 }
 
 impl IdentityRecordFields for Profile {
-    const DOMAIN: &'static [u8] = PROFILE_DOMAIN;
+    const DOMAIN: SigningDomain<Identity> = PROFILE_DOMAIN;
     const KNOWN_EXTENSION_TYPES: &'static [u32] = KNOWN_PROFILE_EXTENSIONS;
 
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES] {

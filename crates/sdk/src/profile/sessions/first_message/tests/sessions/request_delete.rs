@@ -111,7 +111,7 @@ async fn a_new_seal_of_a_deleted_text_gets_one_acknowledgement_once_the_sender_i
     alice.profile.delete_contact(&bob.account_id()).unwrap();
     let resealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
     assert!(starts_session(&resealed));
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
 
     let second = open_in(&bob, &mut inbox, &resealed);
 
@@ -318,7 +318,7 @@ async fn a_shown_text_sealed_again_on_a_new_session_after_the_delete_of_a_contac
     );
     assert!(bob.profile.database.get(&tombstone).unwrap().is_some());
     let before = every_row_of(&bob);
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
 
     let refused = open_in(&bob, &mut inbox, &again).err();
 

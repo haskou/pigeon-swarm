@@ -83,7 +83,8 @@ pub struct IntroNode {
 impl IntroNode {
     /// A node with the default flags of [`node_flags`] and `extra` after them.
     pub fn new(extra: &[&str]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        // A command of the owner refuses a directory that others can open.
+        let dir = pigeon_platform::data_dir::private_tempdir().unwrap();
         Self::in_dir(dir, extra)
     }
 

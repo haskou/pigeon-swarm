@@ -294,7 +294,7 @@ pub fn negative_control_enabling(
             hits.push(ConfigHit {
                 line: index + 1,
                 detail: format!(
-                    "`{NEGATIVE_CONTROL_FEATURE}` is enabled or named here; the examples behind it must never compile, so only the clippy control test of pigeon-crypto or pigeon-node may turn it on, on the command line, and only their own manifest may define it (`pigeon-node` as exactly `[]`)"
+                    "`{NEGATIVE_CONTROL_FEATURE}` is enabled or named here; the examples behind it must never compile, so only the clippy control test of pigeon-crypto, pigeon-libp2p-client or pigeon-node may turn it on, on the command line, and only their own manifest may define it (as exactly `[]` in every one but pigeon-crypto)"
                 ),
             });
         }
@@ -457,7 +457,7 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
     }
 
     #[test]
-    fn only_the_crypto_and_node_manifests_may_define_the_negative_control_feature() {
+    fn only_a_listed_manifest_may_define_the_negative_control_feature() {
         let defined = "[features]\nlint-negative-controls = [\"dep:argon2\"]\n\n[[example]]\nname = \"x\"\nrequired-features = [\"lint-negative-controls\"]\n";
         assert!(
             feature_lines(defined, "pigeon-crypto").is_empty(),
@@ -552,11 +552,11 @@ foo = { version = "1", features = ["a", "b"], default-features = false }
     }
 
     #[test]
-    fn the_list_of_negative_control_crates_is_exactly_crypto_and_node() {
+    fn the_list_of_negative_control_crates_is_exactly_crypto_libp2p_client_and_node() {
         assert_eq!(
             NEGATIVE_CONTROL_CRATES,
-            ["pigeon-crypto", "pigeon-node"],
-            "a third crate is a reviewed change of the closed list"
+            ["pigeon-crypto", "pigeon-libp2p-client", "pigeon-node"],
+            "a fourth crate is a reviewed change of the closed list"
         );
     }
 }

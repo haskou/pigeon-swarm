@@ -339,9 +339,13 @@ fn public() -> NetworkId {
     network(b"public")
 }
 
-/// `party` opens `blob` with a fresh inbox: nothing is held in memory.
+/// `party` opens `blob` of the network `public` with a fresh inbox: nothing is held in memory.
 fn open(party: &Party, blob: &[u8]) -> Result<Read, ReceiveError> {
-    party.profile.inbox(clock()).read(&party.account, blob)
+    party
+        .profile
+        .inbox(clock())
+        .reading(&public())
+        .read(&party.account, blob)
 }
 
 fn bundle_fetches(directory: &DirectoryClient<MemoryDirectory>) -> usize {

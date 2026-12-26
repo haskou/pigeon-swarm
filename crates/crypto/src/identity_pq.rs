@@ -19,6 +19,7 @@ use core::fmt;
 
 use ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};
 use ml_dsa::{B32, EncodedVerifyingKey, KeyInit, MlDsa87, Signature, SigningKey, VerifyingKey};
+use pigeon_proto::signing_domain::{Identity, SigningDomain};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::error::CryptoError;
@@ -37,8 +38,6 @@ pub const PQ_SIGNATURE_LEN: usize = 4627;
 const XI_LEN: usize = 32;
 /// Length of the signing randomness `rnd` (FIPS 204 Algorithm 2).
 const RND_LEN: usize = random::BLOCK_LEN;
-/// The largest FIPS 204 context string.
-pub(crate) const MAX_CONTEXT_LEN: usize = 255;
 
 /// The account's ML-DSA-87 signing key, as its 32-byte seed ξ. A secret type:
 /// zeroized on drop, no `Debug`, `Display`, `Clone`, `Serialize` or getter of
@@ -169,26 +168,25 @@ impl IdentityPqKey {
         Ok(self.public_key.clone())
     }
 
-    /// Signs `message` under the FIPS 204 `context` with fresh randomness from
-    /// ADR 0013's aborting draw path.
+    /// Signs `domain || fields` with `domain` as the FIPS 204 context and fresh
+    /// randomness from ADR 0013's aborting draw path.
     pub(crate) fn sign(
         &self,
-        message: &[u8],
-        context: &[u8],
+        domain: SigningDomain<Identity>,
+        fields: &[u8],
     ) -> Result<Box<[u8; PQ_SIGNATURE_LEN]>, CryptoError> {
-        self.sign_with(message, context, OneShotBlock::drawn())
+        let message = [domain.as_bytes(), fields].concat();
+        self.sign_with(&message, domain.as_bytes(), OneShotBlock::drawn())
     }
 
     /// Signs with the given one-shot randomness (the vectors pass a fixed one).
+    /// `ml-dsa` itself refuses a context over 255 bytes.
     fn sign_with(
         &self,
         message: &[u8],
         context: &[u8],
         mut randomness: OneShotBlock,
     ) -> Result<Box<[u8; PQ_SIGNATURE_LEN]>, CryptoError> {
-        if context.len() > MAX_CONTEXT_LEN {
-            return Err(CryptoError::InvalidDomain);
-        }
         let signing_key = signing_key(&self.xi)?;
         let signature = signing_key
             .expanded_key()
@@ -215,10 +213,22 @@ fn signing_key(xi: &Secret<[u8; XI_LEN]>) -> Result<SigningKey<MlDsa87>, CryptoE
     Ok(<SigningKey<MlDsa87> as KeyInit>::new(xi))
 }
 
-/// Whether `signature` is a valid ML-DSA-87 signature of `message` under
-/// `context` by `key`. Lengths are checked before any decode; a malformed
-/// signature, a context over 255 bytes or a wrong key is `false`, never a panic.
+/// Whether `signature` is a valid ML-DSA-87 signature of `domain || fields`
+/// under the context `domain` by `key`. The length is checked before any decode;
+/// a malformed signature or a wrong key is `false`, never a panic.
 pub(crate) fn verify(
+    key: &IdentityPqPublicKey,
+    domain: SigningDomain<Identity>,
+    fields: &[u8],
+    signature: &[u8],
+) -> bool {
+    let message = [domain.as_bytes(), fields].concat();
+    verify_with(key, &message, domain.as_bytes(), signature)
+}
+
+/// [`verify`] over a message and a FIPS 204 context given apart, as the vectors
+/// give them. `ml-dsa` itself refuses a context over 255 bytes.
+fn verify_with(
     key: &IdentityPqPublicKey,
     message: &[u8],
     context: &[u8],
@@ -226,7 +236,7 @@ pub(crate) fn verify(
 ) -> bool {
     #[cfg(test)]
     tests::VERIFY_CALLS.with(|calls| calls.set(calls.get() + 1));
-    if signature.len() != PQ_SIGNATURE_LEN || context.len() > MAX_CONTEXT_LEN {
+    if signature.len() != PQ_SIGNATURE_LEN {
         return false;
     }
     let Ok(signature) = Signature::<MlDsa87>::try_from(signature) else {

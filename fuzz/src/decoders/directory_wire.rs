@@ -11,13 +11,14 @@ use pigeon_net::budget::ByteBudget;
 use pigeon_net::directory::codec::{
     DirectoryClientCodec, DirectoryCodec, DirectoryNodeRequest, protocol,
 };
+use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::directory::limits::{
     CURVE_PUBLIC_KEY_BYTES, KYBER_PREKEY_BYTES, MAX_DIRECTORY_MESSAGE_BYTES,
     MAX_OPEN_NETWORK_REQUEST_BYTES, ML_KEM_1024_KEY_TYPE,
 };
 use pigeon_proto::directory::{
     DeviceBundle, DirectoryRequest, DirectoryResponse, ErrorCode, KyberPrekey, OneTimePrekey,
-    PrekeyBatch, RecordKind, SignedPrekey, request_cap, response_cap,
+    PrekeyBatch, ProveAccess, RecordKind, SignedPrekey, request_cap, response_cap,
 };
 use pigeon_proto::identity_records::{MAX_NETWORK_ID_BYTES, NetworkId, PUBLIC_NETWORK_ID};
 
@@ -268,6 +269,13 @@ fn open_network(id: &[u8]) -> DirectoryRequest {
 
 fn requests() -> Vec<DirectoryRequest> {
     vec![
+        DirectoryRequest::ProveAccess(Box::new(ProveAccess {
+            account_id: [0x11; 32],
+            device_id: 1,
+            device_auth_public_key: curve_key(0x22),
+            nonce: ChallengeNonce::new([0x27; 32]),
+            signature: [0x28; 64],
+        })),
         open_network(b"net"),
         open_network(&[0x6e; MAX_NETWORK_ID_BYTES]),
         DirectoryRequest::FetchRecord {
@@ -287,9 +295,23 @@ fn requests() -> Vec<DirectoryRequest> {
     ]
 }
 
+/// The networks `names`, which the wire takes in ascending order only.
+fn proven(names: &[&[u8]], incomplete: bool) -> DirectoryResponse {
+    DirectoryResponse::ProveAccess {
+        networks: names
+            .iter()
+            .filter_map(|name| NetworkId::new(name.to_vec()).ok())
+            .collect(),
+        incomplete,
+    }
+}
+
 fn responses() -> Vec<DirectoryResponse> {
     vec![
         DirectoryResponse::OpenNetwork,
+        proven(&[], false),
+        proven(&[b"net", PUBLIC_NETWORK_ID], false),
+        proven(&[PUBLIC_NETWORK_ID], true),
         DirectoryResponse::PublishRecord { version: 3 },
         DirectoryResponse::PublishPrekeys {
             stored: 2,

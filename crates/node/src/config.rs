@@ -14,6 +14,7 @@ use std::{
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use libp2p::{Multiaddr, PeerId};
 use pigeon_platform::error_chain::chain_text;
+use pigeon_proto::identity_records::NetworkId;
 
 mod admission_token_command;
 mod builder;
@@ -34,6 +35,7 @@ mod mailbox_admission;
 mod mailbox_budgets;
 mod mailbox_jobs;
 mod network_id;
+mod network_member_command;
 mod node_proof;
 mod notify_limits;
 pub mod operator_key;
@@ -82,6 +84,7 @@ use crate::{
     directory::PublishShareError,
     intro::sweep::{ExpirySweepInterval, SweepIntervalError},
     invitation_cli::InvitationRequest,
+    network_member_cli::MemberCommand,
     peer_cache::pinned_peer,
     records::{
         prekeys::{PrekeyLimits, PrekeyLimitsError},
@@ -130,7 +133,15 @@ pub fn parse_peer_addr(text: &str) -> Result<PeerAddr, String> {
 pub enum Command {
     /// Issue, list or revoke the admission tokens of the node on `--data-dir`;
     /// see [`crate::admission_cli`].
-    AdmissionToken(AdmissionCommand),
+    AdmissionToken {
+        /// The private network of the tokens; none for the public one.
+        network: Option<NetworkId>,
+        /// What to do.
+        command: AdmissionCommand,
+    },
+    /// Add, remove or list the accounts of a private network of the node on
+    /// `--data-dir`; see [`crate::network_member_cli`].
+    NetworkMember(MemberCommand),
     /// Make a public invitation for the node on `--data-dir`; see
     /// [`crate::invitation_cli`].
     InvitationCreate(InvitationRequest),

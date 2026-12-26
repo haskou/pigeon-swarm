@@ -45,10 +45,11 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
 }
 
 impl<I: IntroNode> Desk<'_, '_, I> {
-    /// Queues the acknowledgements that are owed (`Profile::owed_acks`): those of `only` when
-    /// given, else of every accepted correspondent that holds a contact, in the order of the
-    /// listing the grants use, listed one account at a time. An acknowledgement that cannot be
-    /// queued now (no grant, a cap full) stays owed for the next trigger.
+    /// Queues the acknowledgements that are owed for the texts of the network this receiver reads
+    /// (`Profile::owed_acks_of`): those of `only` when given, else of every accepted correspondent
+    /// that holds a contact, in the order of the listing the grants use, listed one account at a
+    /// time. An acknowledgement that cannot be queued now (no grant, a cap full) stays owed for the
+    /// next trigger, and one of another network for a receiver of that network.
     ///
     /// A settle that does not end, because the handle closes or its poll is dropped between two
     /// rows, leaves the rest owed and `AfterOpen::owed_settled` unset, so the next drain settles
@@ -61,7 +62,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
                 return;
             }
             let mut entries = self.closing.rows();
-            for due in self.profile.owed_acks_of(&account) {
+            for due in self.profile.owed_acks_of(&account, self.network) {
                 if entries.stops().await {
                     return;
                 }
@@ -104,8 +105,11 @@ impl<I: IntroNode> Desk<'_, '_, I> {
         let Ok(now_ms) = timestamp_ms(self.clock.as_ref()) else {
             return;
         };
-        self.pacing
-            .hold_until(address.as_str(), now_ms.saturating_add(wait_ms));
+        self.pacing.hold_until(
+            address.as_str(),
+            self.network,
+            now_ms.saturating_add(wait_ms),
+        );
     }
 
     /// [`Receiver::withholds_put_with`].

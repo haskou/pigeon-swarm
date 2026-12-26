@@ -6,7 +6,7 @@
 use pigeon_crypto::device_auth::DeviceAuthKey;
 use pigeon_crypto::device_bundle::VerifiedDeviceBundle;
 use pigeon_crypto::error::DirectoryError;
-use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::{DEVICE_BUNDLE_DOMAIN, DeviceBundle};
 
 use super::test_support::{
     Device, Node, bundle_bytes, revoking, set_of, standby_and_active, users_limits,
@@ -119,7 +119,7 @@ fn a_stale_bundle_with_a_bad_signature_does_not_reveal_the_floor() {
     let mallory = DeviceAuthKey::generate_for_tests().unwrap();
     let mut forged = DeviceBundle::decode(&bundle_bytes(&node.alice, &device, 4)).unwrap();
     forged.signature = *mallory
-        .sign_for_tests(&forged.signed_message())
+        .sign_for_tests(DEVICE_BUNDLE_DOMAIN, &forged.signed_fields())
         .unwrap()
         .as_bytes();
     assert_eq!(
@@ -240,7 +240,7 @@ fn a_bundle_for_another_account_signed_by_a_device_of_this_account_is_refused() 
     let mut forged = DeviceBundle::decode(&bundle_bytes(&node.bob, &bobs, 1)).unwrap();
     forged.signature = *alices
         .key
-        .sign_for_tests(&forged.signed_message())
+        .sign_for_tests(DEVICE_BUNDLE_DOMAIN, &forged.signed_fields())
         .unwrap()
         .as_bytes();
     assert_eq!(
@@ -262,7 +262,7 @@ fn a_bundle_signed_with_another_devices_key_is_invalid() {
     let mut bundle = DeviceBundle::decode(&bundle_bytes(&node.alice, &first, 1)).unwrap();
     bundle.signature = *second
         .key
-        .sign_for_tests(&bundle.signed_message())
+        .sign_for_tests(DEVICE_BUNDLE_DOMAIN, &bundle.signed_fields())
         .unwrap()
         .as_bytes();
     assert_eq!(

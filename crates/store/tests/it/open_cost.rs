@@ -253,6 +253,7 @@ fn insert_seen(transaction: &Transaction<'_>, entry: &SeenEntry<'_>) -> Result<(
         entry.sender_time_ms,
         [0x44; 32],
         DeviceId::new(3).unwrap(),
+        vec![1; 255],
     );
     let inserted = insert_owed_in(
         transaction,
@@ -285,7 +286,7 @@ fn insert_seen_entries<'a>(
 
 /// Fills the seen message ids to `TOTAL_CAP` entries of `TOTAL_CAP` accounts (one counter each),
 /// with `WATERMARK_CAP` watermarks of other accounts and a floor, through `insert_owed_in` (the
-/// largest stored form of an entry, 50 bytes) and `sweep` only.
+/// largest stored form of an entry, 306 bytes) and `sweep` only.
 fn fill_seen(database: &Database) {
     let total = u32::try_from(TOTAL_CAP).unwrap();
     let cohorts = env_number(COHORTS_VARIABLE)
@@ -439,7 +440,9 @@ impl Outbox {
         QueuedCopy::new(
             id,
             NOW,
-            Route::Mailbox { network: vec![1] },
+            Route::Mailbox {
+                network: vec![1; MAX_NETWORK_ID_BYTES],
+            },
             Attempt::First {
                 history_index: self.next_id,
             },
@@ -1310,7 +1313,7 @@ fn largest_identity_doc(identity: &IdentityPrivateKey, identity_pq: &IdentityPqK
         ..Signed::<IdentityDoc>::decode(&small).unwrap().fields
     };
     let message = fields.signed_message().unwrap();
-    let layout = &message[IdentityDoc::DOMAIN.len()..];
+    let layout = &message[IdentityDoc::DOMAIN.as_bytes().len()..];
     let signature = dual_sign(identity, identity_pq, IdentityDoc::DOMAIN, layout).unwrap();
     let signature =
         RecordSignature::new(*signature.classical(), Box::new(*signature.post_quantum()));

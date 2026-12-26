@@ -82,11 +82,9 @@ where
 
 /// A swarm over TCP that offers TLS and Yamux and runs no protocol, and the group of each
 /// handshake it finishes, as listener or as dialer.
-pub fn group_reading_peer(
-    keypair: Keypair,
-) -> (Swarm<dummy::Behaviour>, mpsc::UnboundedReceiver<String>) {
+pub fn group_reading_peer() -> (Swarm<dummy::Behaviour>, mpsc::UnboundedReceiver<String>) {
     let (groups, negotiated) = mpsc::unbounded_channel();
-    let swarm = SwarmBuilder::with_existing_identity(keypair)
+    let swarm = SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),

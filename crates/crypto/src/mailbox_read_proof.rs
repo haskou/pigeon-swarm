@@ -20,9 +20,9 @@ use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::MAILBOX_READ_DOMAIN;
 
 use crate::mailbox_key::{MAILBOX_SIGNATURE_LEN, MailboxKey, MailboxPublicKey, MailboxSignature};
-use crate::mailbox_proof::{MailboxProofError, node_bound_message};
+use crate::mailbox_proof::{MailboxProofError, node_bound_fields};
 
-const _: () = assert!(MAILBOX_READ_DOMAIN.len() == 22);
+const _: () = assert!(MAILBOX_READ_DOMAIN.as_bytes().len() == 22);
 
 /// A read proof: the mailbox key's signature over a node-bound read challenge.
 /// Public data.
@@ -51,9 +51,9 @@ impl MailboxReadProof {
         let mailbox_public_key = mailbox_key
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
-        let signed = Self::signed_bytes(node_peer_id, &mailbox_public_key.mailbox_id(), nonce)?;
+        let fields = Self::signed_fields(node_peer_id, &mailbox_public_key.mailbox_id(), nonce)?;
         let signature = mailbox_key
-            .sign(&signed)
+            .sign(MAILBOX_READ_DOMAIN, &fields)
             .map_err(|_| MailboxProofError::Internal)?;
         let proof = Self(signature);
         proof
@@ -90,28 +90,24 @@ impl MailboxReadProof {
         node_peer_id: &[u8],
         nonce: &ChallengeNonce,
     ) -> Result<(), MailboxProofError> {
-        let signed = Self::signed_bytes(node_peer_id, &mailbox_public_key.mailbox_id(), nonce)?;
+        let fields = Self::signed_fields(node_peer_id, &mailbox_public_key.mailbox_id(), nonce)?;
         mailbox_public_key
-            .verify(&signed, &self.0)
+            .verify(MAILBOX_READ_DOMAIN, &fields, &self.0)
             .map_err(|_| MailboxProofError::InvalidSignature)
     }
 
-    /// The bytes that the mailbox key signs, rebuilt from the values the
-    /// verifier holds.
+    /// The bytes that the mailbox key signs after the domain, rebuilt from the
+    /// values the verifier holds.
     ///
     /// # Errors
     ///
     /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
-    pub fn signed_bytes(
+    pub fn signed_fields(
         node_peer_id: &[u8],
         mailbox_id: &MailboxId,
         nonce: &ChallengeNonce,
     ) -> Result<Vec<u8>, MailboxProofError> {
-        node_bound_message(
-            MAILBOX_READ_DOMAIN,
-            node_peer_id,
-            &[mailbox_id.as_bytes(), nonce.as_bytes()],
-        )
+        node_bound_fields(node_peer_id, &[mailbox_id.as_bytes(), nonce.as_bytes()])
     }
 
     /// The 64 signature bytes.

@@ -221,10 +221,10 @@ impl Profile {
                 )?;
                 outbox::enqueue_in(transaction, &settings, &address, &copy, entry.admission)?;
                 // A copy that settles an owed entry carries its acknowledgement only while the
-                // entry is still owed: a second settle rolls the transaction back, so one id
-                // never has two acknowledgements queued.
+                // entry is still owed in the network of the copy: any other settle rolls the
+                // transaction back, so one entry never has two acknowledgements queued.
                 if let Some((sender, id)) = &queue.settles
-                    && !seen_messages::settle_in(transaction, sender, id)?
+                    && !seen_messages::settle_in(transaction, sender, id, queue.route.network())?
                 {
                     return Err(StoreError::from(SeenMessageError::SeenMessageNotOwed).into());
                 }
@@ -328,12 +328,11 @@ impl Profile {
         })?)
     }
 
-    /// Ends as `Failed(Expired)` every queued copy of every device of
-    /// `account` that is past the age limit, under every address of the
-    /// account and in a transaction of its own. It needs no active
-    /// holder, so a contact whose nodes are gone still gives its room back. A copy that was sealed
-    /// again ends only when `mailboxes` proves that no acknowledgement of its first copy waits.
-    /// Returns what it did to the queued copies.
+    /// Ends as `Failed(Expired)` every queued copy of every device of `account` that is past the
+    /// age limit, under every address of the account, in whatever network it was sent, and in a
+    /// transaction of its own. It needs no active holder, so a contact whose nodes are gone still
+    /// gives its room back. A copy that was sealed again ends only when `mailboxes` proves that no
+    /// acknowledgement of its first copy waits. Returns what it did to the queued copies.
     pub(crate) fn expire_queued_for_account(
         &self,
         account: &AccountId,
@@ -348,9 +347,9 @@ impl Profile {
     }
 
     /// The copy of `device` that goes next: the queued one with the lowest
-    /// sequence, or `None`. Rows that are not canonical copies are deleted. A copy that waits for
-    /// the inbox, by what is known of the `mailboxes`, is passed over: it is not sent, so it holds
-    /// no copy behind it.
+    /// sequence, or `None`. Rows that are not canonical copies are deleted. A copy of another
+    /// network than the one `mailboxes` were read for, and one that waits for the inbox by what is
+    /// known of them, is passed over: it is not sent, so it holds no copy behind it.
     pub(crate) fn queue_head(
         &self,
         address: &SessionRecordAddress,
@@ -358,8 +357,10 @@ impl Profile {
     ) -> Result<Option<QueuedCopy>, SdkError> {
         self.sweep_contact_of(address)?;
         let now = self.outbox_now()?;
-        let held =
-            |copy: &QueuedCopy| self.age_at_send(copy, now, mailboxes) == QueuedAge::WaitsForInbox;
+        let held = |copy: &QueuedCopy| {
+            !mailboxes.drains(copy.route().network())
+                || self.age_at_send(copy, now, mailboxes) == QueuedAge::WaitsForInbox
+        };
         Ok(outbox::head_of_line(&self.database, address, held)?.copy)
     }
 
@@ -373,6 +374,7 @@ impl Profile {
         queued_age(
             &self.outbox_settings(),
             copy.attempt().kind(),
+            copy.ack_place(),
             copy.enqueued_at(),
             now,
             mailboxes,
@@ -392,12 +394,6 @@ impl Profile {
         &self,
     ) -> Result<Vec<(AccountId, outbox::ToSendKinds)>, SdkError> {
         Ok(outbox::accounts_to_send(&self.database)?)
-    }
-
-    /// Whether any copy of the account `account` is queued, that is, no node took it: only those
-    /// need a node to be sent. A pending text needs one only when the local rules let it move.
-    pub(crate) fn holds_unsent_copy(&self, account: &AccountId) -> Result<bool, SdkError> {
-        Ok(outbox::queued_accounts(&self.database)?.holds_queued(account))
     }
 
     /// What `account` still holds in the outbox, from the rows: the copies and kept texts to
@@ -495,8 +491,8 @@ impl Profile {
         })?)
     }
 
-    /// Queues one unsent copy `id` for `device` as of `queued_at` (unix seconds), bypassing the
-    /// send path, to give the age limit something to end.
+    /// Queues one unsent copy `id` for `device` in the network `public` as of `queued_at` (unix
+    /// seconds), bypassing the send path, to give the age limit something to end.
     #[cfg(test)]
     pub(crate) fn plant_queued_copy_for_tests(
         &self,
@@ -509,7 +505,9 @@ impl Profile {
         let copy = QueuedCopy::new(
             id,
             queued_at,
-            outbox::Route::Mailbox { network: vec![1] },
+            outbox::Route::Mailbox {
+                network: b"public".to_vec(),
+            },
             Attempt::First { history_index: 1 },
             SealedBlob::for_tests(&[1, 2, 3]),
         )

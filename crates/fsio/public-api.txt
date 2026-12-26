@@ -6,8 +6,10 @@ pub fn pigeon_fsio::barrier::SyncedTemporary::remove(self) -> core::io::error::R
 impl core::fmt::Debug for pigeon_fsio::barrier::SyncedTemporary
 pub fn pigeon_fsio::barrier::SyncedTemporary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn pigeon_fsio::barrier::directory_of(&std::path::Path) -> &std::path::Path
+pub fn pigeon_fsio::barrier::keep_folder(&std::path::Path) -> core::io::error::Result<()>
 pub fn pigeon_fsio::barrier::link_new(pigeon_fsio::barrier::SyncedTemporary, &std::path::Path) -> core::io::error::Result<()>
 pub fn pigeon_fsio::barrier::move_onto(&std::path::Path, &std::path::Path) -> core::io::error::Result<()>
+pub fn pigeon_fsio::barrier::name_folder(&std::path::Path, &std::path::Path) -> core::io::error::Result<()>
 pub fn pigeon_fsio::barrier::remove_durably(&std::path::Path) -> core::io::error::Result<()>
 pub fn pigeon_fsio::barrier::replace(pigeon_fsio::barrier::SyncedTemporary, &std::path::Path) -> core::io::error::Result<()>
 pub mod pigeon_fsio::clock

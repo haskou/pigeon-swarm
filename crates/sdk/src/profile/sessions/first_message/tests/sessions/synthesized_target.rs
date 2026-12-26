@@ -251,7 +251,7 @@ async fn a_synthesized_target_whose_node_serves_another_account_seals_nothing() 
             .profile
             .queue_head(
                 &SessionRecordAddress::of(&bob.remote()).unwrap(),
-                &OwnMailboxes::unread()
+                &OwnMailboxes::unread(b"public")
             )
             .unwrap()
             .is_none(),

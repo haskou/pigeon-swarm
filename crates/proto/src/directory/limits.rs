@@ -7,8 +7,10 @@
 //! and the prekey batch need and the caps of the other messages of
 //! `/pigeon/directory/0`.
 
+use crate::challenge::CHALLENGE_NONCE_BYTES;
 use crate::identity_records::{
-    ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, MAX_NETWORK_ID_BYTES, MAX_RECORD_BYTES,
+    ACCOUNT_ID_BYTES, CLASSICAL_SIGNATURE_BYTES, MAX_NETWORK_ID_BYTES, MAX_NETWORKS,
+    MAX_RECORD_BYTES, PUBLIC_NETWORK_ID,
 };
 
 /// Every request and response of `/pigeon/directory/0` at most: the
@@ -22,6 +24,18 @@ pub const MAX_FETCH_REQUEST_BYTES: usize = 128;
 /// at its longest, with a tag and a length of two bytes around the id and around
 /// the body (ADR 0038 section 2.1).
 pub const MAX_OPEN_NETWORK_REQUEST_BYTES: usize = 3 + (3 + MAX_NETWORK_ID_BYTES);
+/// The most a `ProveAccessRequest` may be, its envelope included, which is also the
+/// least: every field has one length (ADR 0039 section 2.1).
+pub const MAX_PROVE_ACCESS_REQUEST_BYTES: usize = 3
+    + (2 + ACCOUNT_ID_BYTES)
+    + 2
+    + (2 + CURVE_PUBLIC_KEY_BYTES)
+    + (2 + CHALLENGE_NONCE_BYTES)
+    + (2 + SIGNATURE_BYTES);
+/// The most a `ProveAccessResponse` may be, its envelope included: 64 network ids at
+/// their longest, `public` and the mark `incomplete` (ADR 0039 section 2.1).
+pub const MAX_PROVE_ACCESS_RESPONSE_BYTES: usize =
+    4 + MAX_NETWORKS * (3 + MAX_NETWORK_ID_BYTES) + (2 + PUBLIC_NETWORK_ID.len()) + 2;
 /// The most an `ErrorResponse` and the small responses may be (ADR 0014 §2.8).
 pub const MAX_SMALL_RESPONSE_BYTES: usize = 128;
 /// The most a `FetchBundleResponse` may be: the bundle at its cap, one
@@ -88,6 +102,8 @@ const MAX_PUBLISH_PREKEYS_ENCODED: usize = (ACCOUNT_ID_BYTES + FIELD_OVERHEAD)
     + (SIGNATURE_BYTES + FIELD_OVERHEAD);
 
 const _: () = assert!(MAX_OPEN_NETWORK_REQUEST_BYTES == 261);
+const _: () = assert!(MAX_PROVE_ACCESS_REQUEST_BYTES == 174);
+const _: () = assert!(MAX_PROVE_ACCESS_RESPONSE_BYTES == 16_526);
 const _: () = assert!(DEVICE_BUNDLE_CONTENT_BYTES == 1913);
 const _: () = assert!(MAX_DEVICE_BUNDLE_ENCODED <= MAX_DEVICE_BUNDLE_BYTES);
 const _: () = assert!(ONE_TIME_PREKEY_ENCODED <= 45);

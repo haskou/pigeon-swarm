@@ -158,7 +158,7 @@ fn an_account_with_only_a_pending_text_is_listed_so_the_drain_looks_at_it() {
         (1, 0),
         "the only row of the account is a pending text"
     );
-    assert!(!held.holds_queued(&account(SEED_A)));
+    assert!(!held.kinds_by_part()[0].1.queued);
     assert!(!held.holds_account(&account(SEED_B)));
     assert_eq!((held.len(), held.is_empty()), (1, false));
 }
@@ -345,13 +345,14 @@ fn the_byte_cap_counts_the_stored_length_of_a_pending_row() {
         )
         .unwrap();
     }
-    // 4592 bytes are left; the value of a control copy is its blob and 49 bytes, a pending value
-    // with a one-byte network id is 43 bytes: a filler of 4 500 bytes leaves exactly one pending row.
+    // 8688 bytes are left; the value of a control copy is its blob and 49 bytes, a pending value
+    // with a one-byte network id is 43 bytes: a filler of 8 596 bytes leaves exactly one pending
+    // row.
     enqueue(
         &profile.database,
         &sixteen,
         &device,
-        &copy_of_len(id(1, 99), NOW, 4500),
+        &copy_of_len(id(1, 99), NOW, 8596),
     )
     .unwrap();
     let other = address(SEED_A, 2, key());
@@ -523,7 +524,7 @@ fn a_message_copy_whose_id_is_not_pending_at_its_address_is_refused_and_writes_n
 }
 
 #[test]
-fn a_message_copy_carries_the_history_index_and_the_enqueue_time_of_its_pending_row() {
+fn a_message_copy_carries_the_history_index_the_enqueue_time_and_the_network_of_its_pending_row() {
     let profile = Profile::new();
     let device = address(SEED_A, 1, key());
     let all = settings(|_| {});
@@ -543,6 +544,18 @@ fn a_message_copy_carries_the_history_index_and_the_enqueue_time_of_its_pending_
         seal(&profile, &all, &device, &message_copy(id(1, 0), NOW + 1, 4)),
         Err(INVALID),
         "a move never refreshes the age of the text"
+    );
+    let in_another_network = QueuedCopy::new(
+        id(1, 0),
+        NOW,
+        Route::Mailbox { network: vec![2] },
+        Attempt::First { history_index: 4 },
+        SealedBlob::for_tests(&[1, 2, 3]),
+    )
+    .unwrap();
+    assert_eq!(
+        seal(&profile, &all, &device, &in_another_network),
+        Err(INVALID)
     );
     assert_eq!(
         delivery_state(&profile.database, &device, &id(1, 0)).unwrap(),
@@ -710,13 +723,13 @@ fn a_move_refused_by_the_byte_cap_rolls_back_with_the_pending_text_in_place() {
         )
         .unwrap();
     }
-    // 4592 left minus the 43 bytes of the pending row; a filler leaves 41 bytes: the move frees 43
+    // 8688 left minus the 43 bytes of the pending row; a filler leaves 41 bytes: the move frees 43
     // and needs 85 (the value of a text with a three-byte blob), a net 42.
     enqueue(
         &profile.database,
         &sixteen,
         &other,
-        &copy_of_len(id(2, 99), NOW, 4592 - 43 - 41 - 49),
+        &copy_of_len(id(2, 99), NOW, 8688 - 43 - 41 - 49),
     )
     .unwrap();
 
@@ -769,7 +782,7 @@ fn a_move_that_fits_by_one_byte_is_stored() {
         &profile.database,
         &sixteen,
         &other,
-        &copy_of_len(id(2, 99), NOW, 4592 - 43 - 42 - 49),
+        &copy_of_len(id(2, 99), NOW, 8688 - 43 - 42 - 49),
     )
     .unwrap();
 
@@ -1193,6 +1206,7 @@ fn a_pending_text_is_sealed_over_the_route_the_seal_chose_and_not_one_it_was_kep
         id(1, 0),
         NOW,
         Route::Intro {
+            network: vec![1],
             custodian: vec![7, 7],
         },
         Attempt::First { history_index: 3 },
@@ -1206,7 +1220,7 @@ fn a_pending_text_is_sealed_over_the_route_the_seal_chose_and_not_one_it_was_kep
         .unwrap()
         .copy
         .unwrap();
-    assert!(matches!(head.route(), Route::Intro { custodian } if custodian == &[7, 7]));
+    assert!(matches!(head.route(), Route::Intro { custodian, .. } if custodian == &[7, 7]));
 }
 
 #[test]

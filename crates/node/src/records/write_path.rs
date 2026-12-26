@@ -19,6 +19,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use super::RecordStoreError;
 use super::database::RecordDatabase;
+use super::members::Refresh;
 
 /// What the decision on a received record is.
 #[derive(Debug)]
@@ -76,6 +77,12 @@ pub(super) trait Publication {
         None
     }
 
+    /// The new read of the account by the members in memory, when the commit may change
+    /// what they hold (ADR 0039 section 2.3). Made before the commit.
+    fn member(&self) -> Option<Refresh<'_>> {
+        None
+    }
+
     /// Called after the commit, with the write connection still held, for state
     /// kept in memory that must follow the commit and never run ahead of it.
     fn committed(&self, _change: &Self::Change) {}
@@ -122,7 +129,23 @@ pub(super) fn publish<P: Publication>(
         }
         Err(error) => return Err(error),
     };
-    transaction.commit()?;
+    commit(transaction, publication.member())?;
     publication.committed(&change);
     Ok(answer)
+}
+
+/// Commits `transaction`, then runs `refresh` whatever the commit answered: a commit
+/// that answers an error may have changed the file. The transaction is gone by then.
+///
+/// # Errors
+/// [`RecordStoreError::Database`]: the answer of the commit.
+pub(super) fn commit(
+    transaction: Transaction<'_>,
+    refresh: Option<Refresh<'_>>,
+) -> Result<(), RecordStoreError> {
+    let committed = super::probe::commit(transaction);
+    if let Some(refresh) = refresh {
+        refresh.run();
+    }
+    Ok(committed?)
 }

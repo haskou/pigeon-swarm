@@ -9,6 +9,8 @@
 //! `pigeon-node operator-key create` makes the operator key file on the host (ADR 0031
 //! section 5.1) and runs no node; `pigeon-node admission-token` issues, lists and
 //! revokes the admission tokens of the node on a data directory and runs no node;
+//! `pigeon-node network-member` adds, removes and lists the accounts of a private
+//! network, also beside the running node;
 //! `pigeon-node invitation create` makes the public invitation of a stopped node.
 //!
 //! `pigeon-node health` does not run a node: it exits 0 only if the node on the
@@ -44,6 +46,7 @@ use pigeon_node::{
     invitation_input::refuse_invitation_in_input,
     invitation_intake, logging,
     mailbox_v1::wiring::{NodeShared, build_public},
+    network_member_cli::{self, MemberCommand},
     networks::open_networks,
     node::{Node, NodeEvent},
     nonce_source::{NonceSource, SystemNonceSource},
@@ -63,6 +66,7 @@ use pigeon_platform::{
     secure_process,
     terminal::UnbufferedStdout,
 };
+use pigeon_proto::identity_records::NetworkId;
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
@@ -93,7 +97,10 @@ fn main() -> ExitCode {
     match &config.command {
         // Quiet on purpose: a healthcheck runs every few seconds.
         Some(Command::Health) => return run_health(&config),
-        Some(Command::AdmissionToken(command)) => return run_admission_token(&config, command),
+        Some(Command::AdmissionToken { network, command }) => {
+            return run_admission_token(&config, network.as_ref(), command);
+        }
+        Some(Command::NetworkMember(command)) => return run_network_member(&config, command),
         Some(Command::InvitationCreate(request)) => return run_invitation_create(&config, request),
         Some(Command::OperatorKeyCreate) => return run_operator_key_create(&config),
         None => {}
@@ -151,7 +158,11 @@ fn secret_output(command: &str) -> Result<UnbufferedStdout, ExitCode> {
 
 /// `pigeon-node admission-token`: the answer on stdout, the reason on stderr.
 /// It never starts the node, never creates the registry and never makes a key.
-fn run_admission_token(config: &Config, command: &AdmissionCommand) -> ExitCode {
+fn run_admission_token(
+    config: &Config,
+    network: Option<&NetworkId>,
+    command: &AdmissionCommand,
+) -> ExitCode {
     if let Err(err) = config.validate() {
         eprintln!("pigeon-node admission-token: {err}");
         return ExitCode::FAILURE;
@@ -160,11 +171,34 @@ fn run_admission_token(config: &Config, command: &AdmissionCommand) -> ExitCode 
         Ok(out) => out,
         Err(code) => return code,
     };
-    let outcome = admission_cli::run(command, config, MAILBOX_DB_FILE, &SystemClock, &mut out);
+    let outcome = admission_cli::run(
+        command,
+        config,
+        network,
+        MAILBOX_DB_FILE,
+        &SystemClock,
+        &mut out,
+    );
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("pigeon-node admission-token: {}", chain_text(&err));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `pigeon-node network-member`: the answer on stdout, the reason on stderr. It never
+/// starts the node and makes no file.
+fn run_network_member(config: &Config, command: &MemberCommand) -> ExitCode {
+    if let Err(err) = config.validate() {
+        eprintln!("pigeon-node network-member: {err}");
+        return ExitCode::FAILURE;
+    }
+    match network_member_cli::run(command, config, &mut std::io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("pigeon-node network-member: {}", chain_text(&err));
             ExitCode::FAILURE
         }
     }
@@ -376,6 +410,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let cache = PeerCache::load(&cache_file, config.peer_cache_cap()?, config.dial_policy());
     let sweep_interval = config.intro_expiry_sweep_interval()?.get();
     let sweeping_networks = tokio::spawn(networks.expiry_sweeps(sweep_interval));
+    let looking_for_members = tokio::spawn(networks.member_looks());
     let node = Node::with_identity(&config, &identity, &own_proof)?
         .starting_from(cache, cache_file, invitation_entries)
         .serving_directory(directory.service())
@@ -410,6 +445,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     node.run(shutdown, events).await;
     sweeping.abort();
     sweeping_networks.abort();
+    looking_for_members.abort();
     // The node dropped its sender: the publisher removes the status file and ends.
     publishing.await?;
     failed.map_or(Ok(()), |ended| Err(ended.into()))

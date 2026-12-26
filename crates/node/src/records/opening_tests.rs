@@ -26,7 +26,7 @@ use super::identity_doc::SqliteIdentityDocStore;
 use super::profile::SqliteProfileStore;
 
 /// The tables and triggers of the file, in the order they were created.
-const EXPECTED_SCHEMA: [(&str, &str); 51] = [
+const EXPECTED_SCHEMA: [(&str, &str); 54] = [
     ("table", "identity_docs"),
     ("table", "handle_records"),
     ("table", "handle_network_bytes"),
@@ -56,6 +56,7 @@ const EXPECTED_SCHEMA: [(&str, &str); 51] = [
     ("trigger", "device_floors_need_an_identity_doc"),
     ("trigger", "prekey_pools_need_an_identity_doc"),
     ("trigger", "one_time_prekeys_need_an_identity_doc"),
+    ("table", "member_changes"),
     // The delete flag, then a delete guard and a key guard per table.
     ("table", "record_delete_flag"),
     ("trigger", "identity_docs_deletes_need_a_helper"),
@@ -83,6 +84,8 @@ const EXPECTED_SCHEMA: [(&str, &str); 51] = [
     ("trigger", "prekey_pools_key_changes_need_a_helper"),
     ("trigger", "one_time_prekeys_deletes_need_a_helper"),
     ("trigger", "one_time_prekeys_key_changes_need_a_helper"),
+    ("trigger", "member_changes_deletes_need_a_helper"),
+    ("trigger", "member_changes_key_changes_need_a_helper"),
 ];
 
 /// Collaborators that never touch the file, so that the store under test is

@@ -16,6 +16,7 @@
 
 use pigeon_platform::clock::Clock;
 use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::signing_domain::SigningDomain;
 use subtle::ConstantTimeEq as _;
 use zeroize::ZeroizeOnDrop;
 
@@ -166,13 +167,33 @@ impl CurveScalar {
         self.0.public_key().map_err(keys_error)
     }
 
-    /// An `XEdDSA` signature over `message`, randomized from the aborting draw
-    /// path. The caller has already put the signing domain in `message`.
+    /// An `XEdDSA` signature over `domain || fields`, randomized from the
+    /// aborting draw path. The key type around this scalar fixes the kind `K`.
     ///
     /// # Errors
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
-    pub(crate) fn sign(&self, message: &[u8]) -> Result<[u8; SIGNATURE_LEN], CryptoError> {
+    pub(crate) fn sign<K>(
+        &self,
+        domain: SigningDomain<K>,
+        fields: &[u8],
+    ) -> Result<[u8; SIGNATURE_LEN], CryptoError> {
+        self.0
+            .sign(&[domain.as_bytes(), fields].concat(), &mut AbortingRng)
+            .map_err(keys_error)
+    }
+
+    /// An `XEdDSA` signature over `message` as it is, for the unit tests that
+    /// forge a signature under a wrong domain or with the wrong key kind.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Internal`] if libsignal refuses to sign.
+    #[cfg(test)]
+    pub(crate) fn sign_whole_message(
+        &self,
+        message: &[u8],
+    ) -> Result<[u8; SIGNATURE_LEN], CryptoError> {
         self.0.sign(message, &mut AbortingRng).map_err(keys_error)
     }
 

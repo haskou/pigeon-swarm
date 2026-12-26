@@ -11,7 +11,8 @@
 //! and a plain `cargo test` would spend it in the first of the modules.
 //!
 //! These stay binaries of their own, for the reason given: `permits_ui`
-//! (compile-fail runs in a nested build), `os_keychain_profile_daemon` (Secret
+//! (compile-fail runs in a nested build), `client_key_bans` (clippy runs in a
+//! nested build), `os_keychain_profile_daemon` (Secret
 //! Service stage, selected by `binary()`), and `node_wire` and `f06_link_device`
 //! (named in the always-on union of the card-tier recipes, `card_always_on` in the
 //! `justfile`).
@@ -25,6 +26,7 @@ mod support;
 mod relay;
 
 mod account_at_node;
+mod client_presence;
 mod client_redial;
 mod client_transport_limits;
 mod connections_per_node;
@@ -46,8 +48,10 @@ mod node_join_states;
 mod node_probe_states;
 mod own_node_move;
 mod prekey_rotation;
+mod probe_node;
 mod protocol_floor;
 mod publish_order;
+mod raw_peer;
 mod recovery;
 mod revocation;
 mod revoked_device_at_the_node;

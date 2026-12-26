@@ -27,6 +27,7 @@ use crate::{
         },
     },
     profile::{HistoryWriteError, SentRow},
+    test_network::network,
 };
 
 #[test]
@@ -53,6 +54,7 @@ fn a_failure_that_says_the_text_can_never_go_keeps_nothing() {
         SdkError::OwnDeviceRemoved,
         SdkError::ClockUnusable,
         SdkError::ReceiverOfAnotherProfile,
+        SdkError::ReceiverOfAnotherNetwork,
         SdkError::OwnListAsContactList,
         SdkError::OwnRecordsNotPublished,
         SdkError::NoNodeAddress,
@@ -132,8 +134,12 @@ fn the_rules_of_the_kept_texts_give_the_thread_back_between_two_texts() {
     let mut report = ResendReport::default();
 
     let counts = counted_after_each_poll(
-        rows.messenger()
-            .settle_pending(rows.account(), &[rows.device], &mut report),
+        rows.messenger().settle_pending(
+            rows.account(),
+            &[rows.device],
+            &network(b"public"),
+            &mut report,
+        ),
         || ROWS - rows.kept(),
     );
 
@@ -147,7 +153,12 @@ async fn the_rules_of_the_kept_texts_touch_none_once_a_close_was_requested() {
     let due = rows
         .messenger()
         .ending_at(already_requested())
-        .settle_pending(rows.account(), &[rows.device], &mut report)
+        .settle_pending(
+            rows.account(),
+            &[rows.device],
+            &network(b"public"),
+            &mut report,
+        )
         .await
         .unwrap();
     assert!(due.is_empty());
@@ -157,7 +168,12 @@ async fn the_rules_of_the_kept_texts_touch_none_once_a_close_was_requested() {
     for ended in [ROWS, 0] {
         let mut report = ResendReport::default();
         rows.messenger()
-            .settle_pending(rows.account(), &[rows.device], &mut report)
+            .settle_pending(
+                rows.account(),
+                &[rows.device],
+                &network(b"public"),
+                &mut report,
+            )
             .await
             .unwrap();
         assert_eq!(report.failed, ended, "each once after the reopen");

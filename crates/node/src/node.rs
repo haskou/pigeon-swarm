@@ -17,6 +17,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -38,8 +39,9 @@ use crate::{
         NodeKeypair,
         proof::{OwnProof, grind_target},
     },
+    listen_address::{is_plain_tcp_listen, with_local_peer_id},
     mailbox_v1::{MailboxV1Service, replica::ReplicaPeers},
-    networks::{ClientNetworks, ConnectionScopes},
+    networks::{AccountProofs, ClientNetworks, ConnectionProofs, ConnectionScopes},
     node_proof::{ConnectionClass, GateEvent},
     notify::{ConnectionClasses, NotifyServing},
     peer_cache::PeerCache,
@@ -112,9 +114,14 @@ pub struct Node {
     classes: ConnectionClasses,
     /// The network each open connection is in (ADR 0038 section 2.1).
     scopes: ConnectionScopes,
+    /// The account that each open connection proved (ADR 0039 section 2.1).
+    proofs: ConnectionProofs,
+    /// What checks the account proofs, when this node serves mailboxes: they are
+    /// where the challenges come from. Without it every proof fails.
+    account_proofs: Option<AccountProofs>,
     /// The sets of stores beside the public one. Without them a connection that
     /// named a network gets no answer, never one of the public network.
-    networks: Option<ClientNetworks>,
+    networks: Option<Arc<ClientNetworks>>,
     connected: HashSet<PeerId>,
     /// The peer cache, the addresses of the invitation the node was started
     /// with, and the rounds of dials that join them (ADR 0010).
@@ -140,17 +147,6 @@ fn swarm_proof(
         policy,
         own: own.proof(),
     })
-}
-
-/// Whether `address` is plain TCP: an IP address followed by a TCP port and
-/// nothing else. Everything else (QUIC `quic-v1`, `quic` draft 29, a bare UDP
-/// address) is a UDP surface, which the node warns about (spec section 4.5).
-fn is_plain_tcp_listen(address: &Multiaddr) -> bool {
-    use libp2p::multiaddr::Protocol;
-    matches!(
-        address.iter().collect::<Vec<_>>().as_slice(),
-        [Protocol::Ip4(_) | Protocol::Ip6(_), Protocol::Tcp(_)]
-    )
 }
 
 /// Warns once for every listen address that is not plain TCP. A QUIC Initial
@@ -253,6 +249,8 @@ impl Node {
             notify: None,
             classes: ConnectionClasses::default(),
             scopes: ConnectionScopes::default(),
+            proofs: ConnectionProofs::default(),
+            account_proofs: None,
             networks: None,
             connected: HashSet::new(),
             bootstrap: Bootstrap::idle(gate.limits.handshake_timeout + proof.policy.deadline),
@@ -297,6 +295,7 @@ impl Node {
     #[must_use]
     pub fn serving_mailbox_v1(mut self, service: MailboxV1Service) -> Self {
         self.notify = service.notify().cloned();
+        self.account_proofs = service.account_proofs().cloned();
         self.mailbox_jobs.serve(service);
         self
     }
@@ -304,7 +303,7 @@ impl Node {
     /// Serves the connections that name a network with `networks`.
     #[must_use]
     pub fn serving_networks(mut self, networks: ClientNetworks) -> Self {
-        self.networks = Some(networks);
+        self.networks = Some(Arc::new(networks));
         self
     }
 
@@ -361,14 +360,6 @@ impl Node {
         self.swarm.behaviour().class_of(connection)
     }
 
-    /// `address` in the form the node reports: ending in `/p2p/<own peer id>`.
-    fn with_local_peer_id(&self, address: Multiaddr) -> Multiaddr {
-        address
-            .clone()
-            .with_p2p(self.local_peer_id())
-            .unwrap_or(address)
-    }
-
     fn dial_missing_peers(&mut self) {
         for peer in &self.peers {
             if self.connected.contains(&peer.peer_id) {
@@ -389,12 +380,12 @@ impl Node {
     ) {
         match event {
             SwarmEvent::NewListenAddr { address, .. } => {
-                let full = self.with_local_peer_id(address);
+                let full = with_local_peer_id(address, self.local_peer_id());
                 tracing::info!(addr = %full, "listening");
                 let _ = events.send(NodeEvent::Listening(full));
             }
             SwarmEvent::ExpiredListenAddr { address, .. } => {
-                let full = self.with_local_peer_id(address);
+                let full = with_local_peer_id(address, self.local_peer_id());
                 tracing::warn!(addr = %full, "listen address expired");
                 let _ = events.send(NodeEvent::StoppedListening(full));
             }
@@ -407,7 +398,7 @@ impl Node {
                 // (a QUIC listener turned off, networks design section 4.2.3 rule 9).
                 self.port_leases.remove(&listener_id);
                 for address in addresses {
-                    let full = self.with_local_peer_id(address);
+                    let full = with_local_peer_id(address, self.local_peer_id());
                     tracing::warn!(addr = %full, "listener closed");
                     let _ = events.send(NodeEvent::StoppedListening(full));
                 }
@@ -435,6 +426,7 @@ impl Node {
                 self.request_policy.connection_closed(connection_id);
                 self.classes.forget(connection_id);
                 self.scopes.forget(connection_id);
+                self.proofs.forget(connection_id);
                 let changed = self.bootstrap.closed(connection_id);
                 Self::report_authenticated(changed, events);
                 if num_established == 0 {
@@ -638,6 +630,31 @@ mod tests {
                 .max_pending_incoming
                 .div_ceil(limits.max_pending_per_prefix),
             16
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_listen_address_is_reported_with_the_peer_id_of_the_node() {
+        let config =
+            Config::try_parse_from(["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"]).unwrap();
+        let (keypair, own) = test_node_identity();
+        let mut node = Node::with_registry(&config, &keypair, &own, &PortRegistry::new()).unwrap();
+        let (events, mut reported) = mpsc::unbounded_channel();
+        let new = address("/ip4/127.0.0.1/tcp/4001");
+
+        node.on_swarm_event(
+            SwarmEvent::NewListenAddr {
+                listener_id: ListenerId::next(),
+                address: new.clone(),
+            },
+            &events,
+        );
+
+        assert_eq!(
+            reported.try_recv(),
+            Ok(NodeEvent::Listening(
+                new.with_p2p(node.local_peer_id()).unwrap()
+            ))
         );
     }
 

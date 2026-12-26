@@ -171,7 +171,7 @@ pub(crate) fn checkpoint_list(
         identity,
         identity_pq,
         DEVICE_LIST_DOMAIN,
-        &message[DEVICE_LIST_DOMAIN.len()..],
+        &message[DEVICE_LIST_DOMAIN.as_bytes().len()..],
     )
     .unwrap();
     Signed {

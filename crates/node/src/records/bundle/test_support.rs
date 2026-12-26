@@ -21,7 +21,7 @@ use pigeon_crypto::prekey_batch::{
 use pigeon_crypto::prekeys::generate_static_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::clock::ManualClock;
-use pigeon_proto::directory::{OneTimePrekey, PrekeyBatch};
+use pigeon_proto::directory::{OneTimePrekey, PREKEY_BATCH_DOMAIN, PrekeyBatch};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::Connection;
 
@@ -344,8 +344,12 @@ impl Node {
             one_time_prekeys: keys,
             signature: [0; 64],
         };
-        let message = batch.signed_message(&self.peer.to_bytes()).unwrap();
-        batch.signature = *device.key.sign_for_tests(&message).unwrap().as_bytes();
+        let fields = batch.signed_fields(&self.peer.to_bytes()).unwrap();
+        batch.signature = *device
+            .key
+            .sign_for_tests(PREKEY_BATCH_DOMAIN, &fields)
+            .unwrap()
+            .as_bytes();
         batch.encode().unwrap()
     }
 

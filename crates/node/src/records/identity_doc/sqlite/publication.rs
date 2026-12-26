@@ -19,6 +19,7 @@ use crate::records::identity_doc::admission::is_full;
 use crate::records::identity_doc::{
     AdmissionRefusal, NetworkAdmission, admitted, peek, refusal_before_a_signature,
 };
+use crate::records::members::Refresh;
 use crate::records::verification_gate::refused_or_busy;
 use crate::records::versioned::{
     self, FloorVerdict, Header, RecordPublishOutcome, RecordTable, StoredRecord, check_floor,
@@ -28,14 +29,21 @@ use crate::records::{RecordFormat, RecordStoreError};
 
 /// A decision to store: the keys that were verified, the version and the format.
 #[derive(Debug)]
-pub(super) struct Pending {
+pub(in crate::records) struct Pending {
     keys: AccountKeys,
     version: u64,
     format: RecordFormat,
 }
 
+impl Pending {
+    /// The keys of the document that was verified.
+    pub(in crate::records) const fn keys(&self) -> &AccountKeys {
+        &self.keys
+    }
+}
+
 /// One received document.
-pub(super) struct IdentityDocPublication<'received> {
+pub(in crate::records) struct IdentityDocPublication<'received> {
     pub(super) store: &'received SqliteIdentityDocStore,
     pub(super) record: &'received [u8],
     pub(super) header: Header,
@@ -207,6 +215,11 @@ impl Publication for IdentityDocPublication<'_> {
         Ok(RecordPublishOutcome::Accepted {
             version: pending.version,
         })
+    }
+
+    fn member(&self) -> Option<Refresh<'_>> {
+        let members = self.store.members.as_ref()?;
+        Some(members.refresh(&self.header.account_id))
     }
 
     fn committed(&self, pending: &Pending) {

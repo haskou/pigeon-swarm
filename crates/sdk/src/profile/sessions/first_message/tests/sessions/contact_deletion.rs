@@ -183,7 +183,7 @@ async fn a_deleted_contact_has_only_its_tombstone_left_and_another_contact_is_un
 fn hold_queued_id(owner: &Party, to: &Party) -> pigeon_core::outbox::MessageId {
     *owner
         .profile
-        .queue_head(&address_of(to), &OwnMailboxes::unread())
+        .queue_head(&address_of(to), &OwnMailboxes::unread(b"public"))
         .unwrap()
         .unwrap()
         .id()

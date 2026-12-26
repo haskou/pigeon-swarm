@@ -23,6 +23,7 @@ use super::fingerprint::LinkingFingerprint;
 use super::temporary_id::LinkingTemporaryId;
 use crate::device::DeviceId;
 use crate::device_auth::DeviceAuthPublicKey;
+use crate::dual_signature::classical_signature_holds;
 use crate::identity::IdentityPublicKey;
 use crate::intro_queue_key::intro_queue_key;
 use crate::registration_id::RegistrationId;
@@ -139,9 +140,15 @@ impl CanonicalLinkingBundle {
     pub fn verify(self) -> Result<VerifiedLinkingBundle, LinkingBundleError> {
         let fields = self.bundle.fields();
         let identity = &self.keys.identity;
-        let signed_message = signed_message(&self.temporary_id, fields);
-        let checks: [(&[u8], &[u8; 64]); 3] = [
-            (&signed_message, &fields.bundle_signature),
+        if !classical_signature_holds(
+            identity,
+            LINKING_BUNDLE_DOMAIN,
+            &signed_fields(&self.temporary_id, fields),
+            &fields.bundle_signature,
+        ) {
+            return Err(LinkingBundleError::InvalidSignature);
+        }
+        let prekeys: [(&[u8], &[u8; 64]); 2] = [
             (
                 self.keys.signed_prekey.as_bytes(),
                 &fields.signed_prekey_signature,
@@ -151,7 +158,7 @@ impl CanonicalLinkingBundle {
                 &fields.kyber_prekey_signature,
             ),
         ];
-        for (message, signature) in checks {
+        for (message, signature) in prekeys {
             if !identity.verify_xeddsa(message, signature) {
                 return Err(LinkingBundleError::InvalidSignature);
             }
@@ -164,16 +171,11 @@ impl CanonicalLinkingBundle {
     }
 }
 
-/// `pigeon.linking-bundle.v1 || temporary id (32) || bundle[0 .. 1817]`, 1 873
-/// bytes, rebuilt from the parsed fields (ADR 0025 §2.3, ADR 0011 §2.1).
-pub(super) fn signed_message(temporary_id: &LinkingTemporaryId, fields: &Fields) -> Vec<u8> {
-    let signed_part = fields.signed_part();
-    let mut message =
-        Vec::with_capacity(LINKING_BUNDLE_DOMAIN.len() + ACCOUNT_ID_BYTES + signed_part.len());
-    message.extend_from_slice(LINKING_BUNDLE_DOMAIN);
-    message.extend_from_slice(temporary_id.as_bytes());
-    message.extend_from_slice(&signed_part);
-    message
+/// `temporary id (32) || bundle[0 .. 1817]`, 1 849 bytes, rebuilt from the parsed
+/// fields: what the identity key signs after [`LINKING_BUNDLE_DOMAIN`] (ADR 0025
+/// §2.3, ADR 0011 §2.1).
+pub(super) fn signed_fields(temporary_id: &LinkingTemporaryId, fields: &Fields) -> Vec<u8> {
+    [temporary_id.as_bytes().as_slice(), &fields.signed_part()].concat()
 }
 
 /// A linking bundle whose structure, key forms, derived account and three

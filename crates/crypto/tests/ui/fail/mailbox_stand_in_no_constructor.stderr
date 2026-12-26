@@ -1,18 +1,22 @@
 error[E0624]: method `sign` is private
- --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:9:17
-  |
-9 |     let _ = key.sign(b"anything");
-  |                 ^^^^ private method
-  |
- ::: src/mailbox_stand_in.rs
-  |
-  |     pub(crate) fn sign(&self, message: &[u8]) -> Result<MailboxSignature, CryptoError> {
-  |     ---------------------------------------------------------------------------------- private method defined here
-
-error[E0624]: method `public_key` is private
   --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:10:17
    |
-10 |     let _ = key.public_key();
+10 |       let _ = key.sign(MAILBOX_KEYS_DOMAIN, b"anything");
+   |                   ^^^^ private method
+   |
+  ::: src/mailbox_stand_in.rs
+   |
+   | /     pub(crate) fn sign(
+   | |         &self,
+   | |         domain: SigningDomain<MailboxKey>,
+   | |         fields: &[u8],
+   | |     ) -> Result<MailboxSignature, CryptoError> {
+   | |______________________________________________- private method defined here
+
+error[E0624]: method `public_key` is private
+  --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:11:17
+   |
+11 |     let _ = key.public_key();
    |                 ^^^^^^^^^^ private method
    |
   ::: src/mailbox_stand_in.rs
@@ -21,9 +25,9 @@ error[E0624]: method `public_key` is private
    |     ------------------------------------------------------------------------ private method defined here
 
 error[E0624]: method `public_key` is private
-  --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:11:23
+  --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:12:23
    |
-11 |     let _ = write_key.public_key();
+12 |     let _ = write_key.public_key();
    |                       ^^^^^^^^^^ private method
    |
   ::: src/mailbox_stand_in.rs
@@ -32,9 +36,9 @@ error[E0624]: method `public_key` is private
    |     ----------------------------------------------------------------------------- private method defined here
 
 error[E0624]: associated function `generate` is private
-  --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:15:32
+  --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:16:32
    |
-15 |     let _ = StandInMailboxKey::generate();
+16 |     let _ = StandInMailboxKey::generate();
    |                                ^^^^^^^^ private associated function
    |
   ::: src/mailbox_stand_in.rs
@@ -43,9 +47,9 @@ error[E0624]: associated function `generate` is private
    |     -------------------------------- private associated function defined here
 
 error[E0624]: associated function `generate` is private
-  --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:16:37
+  --> tests/ui/fail/mailbox_stand_in_no_constructor.rs:17:37
    |
-16 |     let _ = StandInMailboxWriteKey::generate();
+17 |     let _ = StandInMailboxWriteKey::generate();
    |                                     ^^^^^^^^ private associated function
    |
   ::: src/mailbox_stand_in.rs

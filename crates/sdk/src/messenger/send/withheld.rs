@@ -38,7 +38,7 @@ pub(super) enum Settled {
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
-    /// Whether `copy` is a `Put` copy of `network` whose grant is withheld.
+    /// Whether `copy`, the head of the queue of `network`, is a `Put` copy whose grant is withheld.
     fn withheld_put_copy(
         &self,
         inbox: &Receiver<'profile, C::Own, C::Outbound>,
@@ -46,8 +46,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         network: &NetworkId,
         copy: &QueuedCopy,
     ) -> Result<bool, SdkError> {
-        if !matches!(copy.route(), Route::Mailbox { network: bound } if bound.as_slice() == network.as_bytes())
-        {
+        if !matches!(copy.route(), Route::Mailbox { .. }) {
             return Ok(false);
         }
         Ok(self

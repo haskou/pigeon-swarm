@@ -144,7 +144,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 directory,
                 nodes,
                 target,
-                &OwnMailboxes::unread(),
+                &OwnMailboxes::unread(target.network.as_bytes()),
                 &mut trail,
             )
             .await
@@ -156,7 +156,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// The route of one device, with its `trail` and what is known of the own `mailboxes`: a send
-    /// read none, so it passes a queued copy of the re-sealed round over.
+    /// read none, so it passes a queued copy of the re-sealed round over. A queued copy of another
+    /// network is passed over too, and the new one never waits behind it.
     pub(super) async fn route_device<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -447,7 +448,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 let Some(custodian) = CardNodes::peer_id_bytes(address) else {
                     return Ok(IntroSent::Unsealed(SdkError::NoNodeAddress));
                 };
-                let route = CopyRoute::Intro { custodian };
+                let route = CopyRoute::Intro {
+                    network: target.network.as_bytes().to_vec(),
+                    custodian,
+                };
                 Some(match earlier {
                     Some(id) => QueueCopy::rerouted(id, route),
                     None => target.copy(route),

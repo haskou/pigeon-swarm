@@ -17,9 +17,10 @@ use crate::{
 };
 
 impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
-    /// Fetches the own mailbox once and says what is known of every own mailbox now. It opens,
-    /// hands out and confirms nothing, so every blob stays for the next poll. A node that does not
-    /// answer is no error: it proves nothing, and [`Receiver::inbox_reads`] says how the read ended.
+    /// Fetches the own mailbox once and says what is known of every own mailbox now, for the drain
+    /// of the network this receiver reads. It opens, hands out and confirms nothing, so every blob
+    /// stays for the next poll. A node that does not answer is no error: it proves nothing, and
+    /// [`Receiver::inbox_reads`] says how the read ended.
     ///
     /// # Errors
     /// [`SdkError::Store`] when the networks of the own mailboxes cannot be read.
@@ -34,12 +35,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 None
             }
         };
-        Ok(OwnMailboxes {
-            looked,
-            others: self
-                .profile
-                .other_own_mailbox_reads(self.mailbox.network())?,
-        })
+        self.profile.own_mailboxes(self.mailbox.network(), looked)
     }
 
     /// What `answer`, an answer of the own mailbox, shows now, recorded in the profile for the

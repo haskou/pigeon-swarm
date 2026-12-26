@@ -252,7 +252,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
-    /// [`SdkError::ReceiverOfAnotherProfile`] for a receiver of another profile;
+    /// [`SdkError::ReceiverOfAnotherProfile`] for a receiver of another profile and
+    /// [`SdkError::ReceiverOfAnotherNetwork`] for one that does not read `network`;
     /// [`SdkError::Transport`] when no intro node of the card answers the
     /// directory; [`SdkError::PeerRecord`] and [`SdkError::PeerBundle`] when the
     /// node serves a document of another account or records that do not verify;
@@ -293,7 +294,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
     /// Sends the unsent text `row` (ADR 0021 section 2.6.2, "Unsent") to the account `target`
     /// names: [`Messenger::send`] with its text, in the network it was stored for, under the id it
-    /// has. The message has the time of this call, not the time the text was stored at.
+    /// has. `inbox` is the receiver of that network. The message has the time of this call, not the
+    /// time the text was stored at.
     ///
     /// The transaction that writes the history row of the message ends the unsent text, so the text
     /// is in one of the two places and never in both, and an unsent text that is still there proves
@@ -437,9 +439,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         network: &NetworkId,
         outgoing: Option<Outgoing<'_>>,
     ) -> Result<Delivered, SdkError> {
-        if !inbox.is_of(self.profile) {
-            return Err(SdkError::ReceiverOfAnotherProfile);
-        }
+        inbox.check_reads(self.profile, network)?;
         let card = target.card();
         // Read before the first wait: a contact that is deleted from here on stays deleted.
         let held_at_start = self.profile.held_contact_account_crypto(card);

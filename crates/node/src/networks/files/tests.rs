@@ -3,7 +3,10 @@
 //! start of a whole node.
 
 use super::*;
-use crate::store::tests::LIMITS;
+use crate::{
+    logging::{subscriber, test_support::Capture},
+    store::tests::LIMITS,
+};
 
 /// The node may not search the folder of the sets, so it cannot tell whether the set is
 /// there.
@@ -18,4 +21,25 @@ fn a_folder_that_cannot_be_looked_at_is_not_taken_for_a_missing_one() {
     assert!(may(0o700));
 
     assert!(matches!(found, Err(FolderError::Folder(_))), "{found:?}");
+}
+
+/// The empty set is no network, so the line is about stores.
+#[test]
+fn the_line_about_the_new_empty_set_speaks_of_stores() {
+    let root = data_dir::private_tempdir().unwrap();
+    let tables = FreshTables::make().unwrap();
+    let capture = Capture::default();
+
+    tracing::subscriber::with_default(subscriber(capture.clone(), Some("info")), || {
+        tables
+            .folder(root.path(), EMPTY_SET_FOLDER, LIMITS)
+            .unwrap();
+    });
+
+    let text = capture.text();
+    assert!(
+        text.contains("a folder of new and empty stores was made"),
+        "{text}"
+    );
+    assert!(!text.contains("for a network"), "{text}");
 }

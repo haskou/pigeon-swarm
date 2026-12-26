@@ -330,7 +330,7 @@ fn compacted_list(
         &owner.identity,
         &owner.identity_pq,
         DEVICE_LIST_DOMAIN,
-        &message[DEVICE_LIST_DOMAIN.len()..],
+        &message[DEVICE_LIST_DOMAIN.as_bytes().len()..],
     )
     .expect("signs");
     Signed {

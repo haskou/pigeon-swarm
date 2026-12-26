@@ -25,7 +25,7 @@ use pigeon_crypto::mailbox_read_proof::MailboxReadProof;
 use pigeon_crypto::mailbox_registration::MailboxRegistration;
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::mailbox_write_proof::{
-    BLOB_DIGEST_LEN, BlobDigest, MailboxWriteProof, PutSigner, WRITE_PROOF_SIGNED_LEN,
+    BLOB_DIGEST_LEN, BlobDigest, MailboxWriteProof, PutSigner, WRITE_PROOF_FIELDS_LEN,
     WRITE_PROOF_STORED_LEN,
 };
 use pigeon_crypto::received_write_key::ReceivedWriteKey;
@@ -40,7 +40,7 @@ use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{
-    IntroBlobNames, IntroQueueKey, MailboxBlobDigest, MailboxBlobDigests,
+    IntroBlobNames, IntroQueueKey, MAILBOX_PUT_DOMAIN, MailboxBlobDigest, MailboxBlobDigests,
 };
 
 #[test]
@@ -73,14 +73,17 @@ fn the_write_proof_functions_have_the_documented_signatures() {
         &MailboxId,
         &BlobDigest,
     ) -> Result<(), MailboxProofError> = MailboxWriteProof::verify;
-    let _: fn(&MailboxId, u64, &BlobDigest) -> [u8; WRITE_PROOF_SIGNED_LEN] =
-        MailboxWriteProof::signed_bytes;
+    let _: fn(&MailboxId, u64, &BlobDigest) -> [u8; WRITE_PROOF_FIELDS_LEN] =
+        MailboxWriteProof::signed_fields;
     let _: fn(&MailboxWriteProof) -> [u8; WRITE_PROOF_STORED_LEN] =
         MailboxWriteProof::to_stored_bytes;
     let _: fn(&MailboxWriteProof) -> u64 = MailboxWriteProof::timestamp_ms;
     let _: for<'a> fn(&'a MailboxWriteProof) -> &'a MailboxSignature = MailboxWriteProof::signature;
     assert_eq!(BLOB_DIGEST_LEN, 32);
-    assert_eq!(WRITE_PROOF_SIGNED_LEN, 93);
+    assert_eq!(
+        MAILBOX_PUT_DOMAIN.as_bytes().len() + WRITE_PROOF_FIELDS_LEN,
+        93
+    );
     assert_eq!(WRITE_PROOF_STORED_LEN, 72);
 }
 
@@ -96,7 +99,7 @@ fn the_read_proof_functions_have_the_documented_signatures() {
         &ChallengeNonce,
     ) -> Result<(), MailboxProofError> = MailboxReadProof::verify;
     let _: fn(&[u8], &MailboxId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
-        MailboxReadProof::signed_bytes;
+        MailboxReadProof::signed_fields;
     let _: for<'a> fn(&'a MailboxReadProof) -> &'a [u8; MAILBOX_SIGNATURE_LEN] =
         MailboxReadProof::as_bytes;
 }
@@ -128,7 +131,7 @@ fn the_intro_read_proof_functions_have_the_documented_signatures() {
         &ChallengeNonce,
     ) -> Result<(), MailboxProofError> = IntroReadProof::verify_for_account_bytes;
     let _: fn(&[u8], &AccountId, DeviceId, &ChallengeNonce) -> Result<Vec<u8>, MailboxProofError> =
-        IntroReadProof::signed_bytes;
+        IntroReadProof::signed_fields;
     let _: for<'a> fn(&'a IntroReadProof) -> &'a [u8; SIGNATURE_LEN] = IntroReadProof::as_bytes;
 }
 
@@ -150,7 +153,7 @@ fn the_mailbox_confirm_proof_functions_have_the_documented_signatures() {
         u64,
         &MailboxBlobDigests,
     ) -> Result<(), MailboxProofError> = MailboxConfirmProof::verify;
-    let _: fn(&MailboxId, u64, &MailboxBlobDigests) -> Vec<u8> = MailboxConfirmProof::signed_bytes;
+    let _: fn(&MailboxId, u64, &MailboxBlobDigests) -> Vec<u8> = MailboxConfirmProof::signed_fields;
     let _: for<'a> fn(&'a MailboxConfirmProof) -> &'a [u8; MAILBOX_SIGNATURE_LEN] =
         MailboxConfirmProof::as_bytes;
     let _: fn(&BlobDigest) -> MailboxBlobDigest = confirm_digest;
@@ -183,7 +186,7 @@ fn the_intro_confirm_proof_functions_have_the_documented_signatures() {
         DeviceId,
         &ChallengeNonce,
         &IntroBlobNames,
-    ) -> Result<Vec<u8>, MailboxProofError> = IntroConfirmProof::signed_bytes;
+    ) -> Result<Vec<u8>, MailboxProofError> = IntroConfirmProof::signed_fields;
     let _: for<'a> fn(&'a IntroConfirmProof) -> &'a [u8; SIGNATURE_LEN] =
         IntroConfirmProof::as_bytes;
 }

@@ -5,7 +5,7 @@
 //!
 //! Read only: a row that is not canonical is left for the pass that deletes it. The queued and the
 //! kept rows are counted by their canonical name alone, so no blob is loaded; an awaiting record
-//! counts only when its name and its 76 byte value are both canonical, but for the form of the key
+//! counts only when its name and its value are both canonical, but for the form of the key
 //! of its session state, which this read does not give out and does not check.
 
 use std::collections::BTreeMap;
@@ -32,6 +32,8 @@ pub struct AddressCopies {
 pub struct AwaitingCopyRow {
     /// The address text, as for [`AddressCopies`].
     pub address: String,
+    /// The id bytes of the network the copy was sent in.
+    pub network: Vec<u8>,
     /// When a node took the copy and when it is due.
     pub wait: AckWait,
 }
@@ -74,6 +76,7 @@ pub fn left_of_account(
         .filter_map(|(name, value)| canonical_awaiting(&name, &value))
         .map(|(identity, record)| AwaitingCopyRow {
             address: identity.address,
+            network: record.network().to_vec(),
             wait: record.wait(),
         })
         .collect();

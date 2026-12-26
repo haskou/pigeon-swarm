@@ -43,8 +43,8 @@ use pigeon_proto::directory::{
 use pigeon_proto::{
     challenge::ChallengeNonce,
     mailbox_v1::{
-        ConfirmIntro, ErrorCode, IntroBlobNames, IntroQueueKey, Request, Response,
-        intro_confirm_signed_bytes,
+        ConfirmIntro, ErrorCode, INTRO_CONFIRM_DOMAIN, IntroBlobNames, IntroQueueKey, Request,
+        Response, node_bound_confirm_fields,
     },
 };
 use rusqlite::{Connection, params};
@@ -101,7 +101,7 @@ fn confirm_of(
 ) -> Request {
     let nonce = read_challenge(node, reader, account, device);
     let names = IntroBlobNames::new(vec![intro_blob_name(blob)]).unwrap();
-    let signed = intro_confirm_signed_bytes(
+    let signed = node_bound_confirm_fields(
         &node.peer.to_bytes(),
         &queue_key_of(account, device),
         &nonce,
@@ -112,7 +112,7 @@ fn confirm_of(
         account_id: account.account_id_bytes(),
         device_id: device.id,
         names,
-        auth_proof: device.sign(&signed),
+        auth_proof: device.sign(INTRO_CONFIRM_DOMAIN, &signed),
         challenge_nonce: nonce,
     })
 }

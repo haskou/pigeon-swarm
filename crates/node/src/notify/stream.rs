@@ -39,16 +39,46 @@ use super::{
 };
 use crate::{
     connection_gate::SourceKeys,
-    networks::{Answered, Floor},
+    networks::{Answered, Floor, Routed, Settled},
 };
 
+/// What serves the streams of a connection.
+pub(crate) enum Served {
+    /// The service of the public network.
+    Public(NotifyServing),
+    /// For a connection that named a network: the service of a set, which the file of
+    /// the network decides when a member may be asking.
+    Routed(Routed<NotifyServing>),
+}
+
 /// Serves `stream` to its end. The stream and its share of the connection are
-/// dropped when this returns.
-pub(crate) async fn serve(
+/// dropped when this returns. A stream of a member ends as soon as the device is no
+/// longer one of a member, and at once when the file could not say whether it is.
+pub(crate) async fn serve(served: Served, stream: NotifyStream, source: SourceKeys) {
+    let route = match served {
+        Served::Public(serving) => return exchange(serving, None, stream, source).await,
+        Served::Routed(route) => route,
+    };
+    let Some(candidate) = route.candidate() else {
+        let floor = route.floor();
+        return exchange(route.refusing().clone(), Some(floor), stream, source).await;
+    };
+    let settled = tokio::task::spawn_blocking(move || route.settle()).await;
+    match settled {
+        Ok(Settled::Answers(serving, None)) => tokio::select! {
+            () = exchange(serving, None, stream, source) => {}
+            () = candidate.gone() => {}
+        },
+        Ok(Settled::Answers(serving, floor)) => exchange(serving, floor, stream, source).await,
+        Ok(Settled::Unread(_)) | Err(_) => {}
+    }
+}
+
+async fn exchange(
     serving: NotifyServing,
+    floor: Option<Floor>,
     mut stream: NotifyStream,
     source: SourceKeys,
-    floor: Option<Floor>,
 ) {
     let kind = stream.kind();
     let (reader, writer) = stream.stream_mut().split();

@@ -13,114 +13,23 @@
 //! the peer never sends).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::{pin::Pin, time::Duration};
+use std::time::Duration;
 
 use libp2p::{
-    PeerId, Transport as _,
-    core::{
-        muxing::{StreamMuxerBox, StreamMuxerExt as _, SubstreamBox},
-        transport::{Boxed, ListenerId, TransportEvent},
-        upgrade::Version,
-    },
-    futures::{AsyncReadExt as _, AsyncWriteExt as _, future::poll_fn},
+    core::muxing::SubstreamBox,
+    futures::{AsyncReadExt as _, AsyncWriteExt as _},
     identity::Keypair,
-    multiaddr::Multiaddr,
-    quic, tcp, tls, yamux,
 };
-use pigeon_crypto::clock::timeout as bounded;
-use pigeon_platform::timer::TokioTimer;
-use tokio::sync::{mpsc, oneshot};
+
+use crate::raw_peer::{
+    ANSWER, MULTISTREAM_HEADER, RawPeer, quic_transport, tcp_transport, timeout,
+};
 
 /// The streams a client connection holds on `yamux` (`Vc`, ADR 0021 section 2.14).
 const CLIENT_TCP_STREAMS: usize = 3;
-/// The time the peer waits for the answer of a stream that the client holds.
-const ANSWER: Duration = Duration::from_secs(5);
 /// The time the peer waits for a stream the client does not allow, which no library default would
 /// make it wait for.
 const REFUSAL: Duration = Duration::from_secs(2);
-
-/// `future` or an error after `limit`, on the tokio timer (the clock rule of ADR 0004 section 4).
-async fn timeout<F: std::future::Future>(limit: Duration, future: F) -> Result<F::Output, ()> {
-    bounded(&TokioTimer, limit, future).await.map_err(|_| ())
-}
-
-/// The opening line of `multistream-select`: its length, then the protocol name.
-const MULTISTREAM_HEADER: &[u8] = b"\x13/multistream/1.0.0\n";
-
-type Opening = oneshot::Sender<SubstreamBox>;
-
-/// The raw peer: a muxer that a task drives, and the way to ask that task for a stream.
-struct RawPeer {
-    openings: mpsc::UnboundedSender<Opening>,
-}
-
-impl RawPeer {
-    /// The peer on `transport`, listening on `listen`: its address with the peer id, and the
-    /// peer once the client has dialed it.
-    async fn listen(
-        mut transport: Boxed<(PeerId, StreamMuxerBox)>,
-        peer_id: PeerId,
-        listen: &str,
-    ) -> (String, oneshot::Receiver<Self>) {
-        transport
-            .listen_on(ListenerId::next(), listen.parse().unwrap())
-            .unwrap();
-        let address: Multiaddr = loop {
-            let event = poll_fn(|cx| Pin::new(&mut transport).poll(cx)).await;
-            if let TransportEvent::NewAddress { listen_addr, .. } = event {
-                break listen_addr;
-            }
-        };
-        let (accepted, peer) = oneshot::channel();
-        tokio::spawn(async move {
-            loop {
-                let event = poll_fn(|cx| Pin::new(&mut transport).poll(cx)).await;
-                if let TransportEvent::Incoming { upgrade, .. } = event {
-                    let (_, muxer) = upgrade.await.unwrap();
-                    let (openings, requests) = mpsc::unbounded_channel();
-                    tokio::spawn(drive(muxer, requests));
-                    let _ = accepted.send(Self { openings });
-                    return;
-                }
-            }
-        });
-        (format!("{address}/p2p/{peer_id}"), peer)
-    }
-
-    /// The next stream the peer opens; it waits for as long as the client allows no stream.
-    async fn open(&self) -> SubstreamBox {
-        let (reply, stream) = oneshot::channel();
-        self.openings.send(reply).unwrap();
-        stream.await.unwrap()
-    }
-}
-
-/// Drives the muxer of the peer and opens one stream per request.
-async fn drive(mut muxer: StreamMuxerBox, mut requests: mpsc::UnboundedReceiver<Opening>) {
-    loop {
-        tokio::select! {
-            event = poll_fn(|cx| muxer.poll_unpin(cx)) => {
-                if event.is_err() {
-                    return;
-                }
-            }
-            request = requests.recv() => {
-                let Some(reply) = request else { return };
-                let stream = poll_fn(|cx| {
-                    let _ = muxer.poll_unpin(cx);
-                    muxer.poll_outbound_unpin(cx)
-                })
-                .await;
-                match stream {
-                    Ok(stream) => {
-                        let _ = reply.send(stream);
-                    }
-                    Err(_) => return,
-                }
-            }
-        }
-    }
-}
 
 /// Writes the opening line on a stream and reports whether the client answers with its own: it
 /// does when it holds the stream in negotiation.
@@ -131,29 +40,9 @@ async fn client_answers(stream: &mut SubstreamBox, wait: Duration) -> bool {
     matches!(timeout(wait, stream.read(&mut line)).await, Ok(Ok(read)) if read > 0)
 }
 
-fn tcp_transport(keypair: &Keypair) -> Boxed<(PeerId, StreamMuxerBox)> {
-    tcp::tokio::Transport::new(tcp::Config::default())
-        .upgrade(Version::V1)
-        .authenticate(tls::Config::new(keypair).unwrap())
-        .multiplex(yamux::Config::default())
-        .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
-        .boxed()
-}
-
-fn quic_transport(keypair: &Keypair) -> Boxed<(PeerId, StreamMuxerBox)> {
-    quic::tokio::Transport::new(quic::Config::new(keypair))
-        .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
-        .boxed()
-}
-
-/// A peer identity that needs no random source.
-fn peer_key(seed: u8) -> Keypair {
-    Keypair::ed25519_from_bytes([seed; 32]).unwrap()
-}
-
 #[tokio::test]
 async fn a_client_on_tcp_holds_three_streams_of_a_node_and_refuses_the_fourth() {
-    let key = peer_key(7);
+    let key = Keypair::generate_ed25519();
     let (address, peer) = RawPeer::listen(
         tcp_transport(&key),
         key.public().to_peer_id(),
@@ -186,7 +75,7 @@ async fn a_client_on_tcp_holds_three_streams_of_a_node_and_refuses_the_fourth() 
 
 #[tokio::test]
 async fn a_client_on_quic_lets_a_node_open_no_stream() {
-    let key = peer_key(9);
+    let key = Keypair::generate_ed25519();
     let (address, peer) = RawPeer::listen(
         quic_transport(&key),
         key.public().to_peer_id(),

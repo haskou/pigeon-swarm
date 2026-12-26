@@ -39,15 +39,17 @@ mod store_tests;
 
 use pigeon_crypto::error::RecordError;
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, IdentityDoc, Signed};
+use rusqlite::Connection;
 
 use super::RecordStoreError;
-use super::versioned::{Header, RecordPublishOutcome};
+use super::versioned::{self, Header, RecordPublishOutcome, RecordTable, StoredRecord};
 
 pub use admission::{AdmissionRefusal, IdentityAdmission, NetworkAdmission};
 pub(super) use admitted::create_table as create_admitted_table;
 use pinned::refusal_before_a_signature;
 pub(super) use pinned::{KeyCheck, check_keys};
 pub use sqlite::SqliteIdentityDocStore;
+pub(super) use sqlite::{Pending as PendingDocument, delete_records};
 
 /// Port: the `IdentityDoc` of each account.
 pub trait IdentityDocStore: Send + Sync {
@@ -103,6 +105,18 @@ pub trait IdentityDocStore: Send + Sync {
     /// [`RecordStoreError`] when the database fails; nothing was removed.
     fn remove_account(&self, account_id: &[u8; ACCOUNT_ID_BYTES])
     -> Result<bool, RecordStoreError>;
+}
+
+/// The stored document of `account_id`, read through `connection`.
+///
+/// # Errors
+/// [`RecordStoreError::CorruptRecord`] for a row that does not decode or is of another
+/// account.
+pub(super) fn stored_document(
+    connection: &Connection,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<Option<StoredRecord>, RecordStoreError> {
+    versioned::read(connection, RecordTable::IdentityDoc, account_id, peek)
 }
 
 /// The cheap decode of a received document (ADR 0014 section 2.5 steps 1, 2):

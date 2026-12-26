@@ -119,6 +119,7 @@ impl ProfileInbox<'_> {
                                 &outcome,
                                 &verdict,
                                 now_ms,
+                                self.network.as_ref(),
                             )?;
                         }
                         verdict

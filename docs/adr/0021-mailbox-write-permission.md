@@ -118,7 +118,7 @@ These are the head rules of the node and of mailboxes. The values and rules of e
 - **Node owner configuration:**
   - quota per network (0 = it only acts as a gateway; **Not built yet:** the node has one total, `--max-total-bytes`, of which each private network takes 1/8, [ADR 0038 section 2.4](0038-client-access-to-the-networks-of-a-node.md#24-files-and-shares));
   - allow or not new identities through this node, both to create an identity and for an existing identity to enter one of its networks for the first time;
-  - space limit per identity (**Not built yet**);
+  - space limit per identity (**Not built yet**; a private network is bounded by the number of its accounts, [ADR 0039 section 2.4](0039-account-proof-on-a-private-connection.md#24-the-memory-bound));
   - request limits per device and per peer;
   - **connection and request limits (decided on 2026-10-23, 2026-11-22, 2026-12-10 and 2026-12-12):** at most 118 established incoming connections (the total of the node, of which each private network takes a part, see "Private networks" below; the notify stream adds one to `V`, and ten connections fewer keep the transport window term where it was, [ADR 0036](0036-mailbox-new-message-notice.md) section 3.4), 128 incoming connections in their handshake (for each instance), 4 established connections per peer and 16 incoming connections per source prefix (IPv4 /32, IPv6 /56), of which at most 8 in their handshake (`--max-pending-per-prefix`); a native IPv6 source also counts per `/48` (16 incoming connections, of which 8 in their handshake: `--max-incoming-per-ipv6-48`, `--max-pending-per-ipv6-48`) and per `/32` (64, of which 32: `--max-incoming-per-ipv6-32`, `--max-pending-per-ipv6-32`, see "IPv6 levels" below); a connection may stay in its handshake for 5 s on TCP and on QUIC (`--handshake-timeout-secs`, one setting, 2 to 10); 15 established slots are held back for the `--peer` nodes (`--peer-reserved-slots`, 0 to 15, see "Handshake pool and reserve" below); each connection may send 10 mailbox requests per second with a burst of 20, and a request over the rate is dropped unanswered. `Config::validate` refuses a zero count, a per-peer or per-prefix share above the incoming total, a handshake timeout outside 2 to 10 s, a pending share of 0 or above the largest value that is at most the per-prefix share and has 8 times it below the handshake pool (15 at the defaults), a reserve at or above the per-prefix share, an IPv6 cap out of its order (in each stage the per-prefix share is at most the `/48` cap, which is at most the `/32` cap, which is at most the total, `--max-pending-incoming` for the handshake caps and `--max-incoming-connections` for the combined caps; each handshake cap is at most its combined cap; and 8 times the `/48` handshake cap is below the handshake pool, 15 at the defaults), a kept-bucket total (`--max-parked-request-buckets`) below the incoming total or above 262144 (so `--max-incoming-connections` above 262144 has no valid configuration), and a prefix length out of range. The connection gate is the first behaviour of the swarm, so a refused connection costs no stream, buffer or task; it acts after the transport accepted the connection, so it does not bound QUIC Initial floods (§4.3.2 row f, the vendored QUIC patch and the QUIC hardening, not built yet). A connection limit that the owner can lower is refused at validation when it leaves no room for the member connections that a witness keeps to the other witnesses (§4.6.13, W-12).
     - **Handshake pool and reserve (decided on 2026-12-10):** one timeout for TCP and QUIC, because an attacker uses the transport with the longest hold; the default of 5 s is the QUIC hold of the library and halves the TCP hold from 10 s, so holding the pool takes 128 / 5 = 25.6 connections a second (it took 12.8). The ceiling of 10 s is the TCP hold before the setting existed: no value widens it. The floor of 2 s is the listener side of a handshake (multistream-select, TLS 1.3 and the `yamux` select, about 3 round trips, 1.43 s) over a satellite link of at least 0.477 s per round trip (4 x 35 786 km / c); below it that client fails even without loss. The pending share is 8 = 16 connections per prefix / 2 connections per client device at rest (section 2.13.1): 8 devices of one household with one handshake each in flight; filling the pool then takes 128 / 8 = 16 prefixes (8 before), and the rule "8 times the share below the pool" keeps any configuration from making the pool cheaper than that. The reserve R is `min(setting, distinct peer ids in --peer)`: a connection whose handshake authenticated a peer id of the `--peer` list is admitted while all established incoming connections are below `--max-incoming-connections`, any other peer only while the connections of other peers are below `--max-incoming-connections` less R, and the per-peer limit of 4 still applies; with no `--peer`, R = 0 and strangers keep all 118 slots. A reserve below the per-prefix share costs the strangers at most one prefix: ceil((118 - 15) / 16) = 7 prefixes still hold their slots. The reserve is an exemption for the operator's own list, like the request-rate exemption below, and is never counted in a bound (ADR 0018 section 3.2). It acts at the established stage only: a `--peer` node that dials in still needs a handshake slot, and the node's own redial of its `--peer` list is not counted by the pending pool.
@@ -131,7 +131,7 @@ These are the head rules of the node and of mailboxes. The values and rules of e
     - **Reconnecting does not bring back the burst:** when a connection closes, its request bucket is kept under its source prefix until it would be full again, and the next connection from that prefix takes the fullest kept bucket instead of a fresh one. A prefix with `k` slots is therefore served at most `k x (burst + rate x t)` requests over `t` (a probe that reconnects as fast as possible gets 6 requests in 2 s, against a bound of 7 for one slot). The kept buckets are bounded by the prefix share per prefix and by `--max-parked-request-buckets` over all prefixes (decided on 2026-11-04: default **65536**, not below `--max-incoming-connections`, at most **262144**, the ceiling of `--max-challenges`); a bucket that is full again is removed and does not count towards the total, and the store is indexed, so closing a connection never scans it. Past a bound the bucket that regains fullness first is dropped, and dropping is no reset: until the dropped bucket would have been full, and while the store is at its total, a prefix with no kept bucket opens with an empty bucket, so the bound `k x (burst + rate x t)` holds at any total. A request on a connection the node never saw open is refused. A connection the node dials starts with a full bucket. **IPv6 levels (decided on 2026-12-18):** a kept bucket of a native IPv6 source is also counted at its `/48` and its `/32`, by the level rule of "IPv6 levels" above: at most the prefix share `q` at the `/48` (16 at the defaults) and at most `min(4 x q, floor(total / 2))`, never below `q`, at the `/32` (64 at the defaults, total 65536). Past a cap of a level the bucket of that `/48` or `/32` that is full again first is dropped, and dropping is no reset for that `/48` or `/32`: until the dropped bucket would have been full, a connection from it with no kept bucket opens empty. The wait is kept for that `/48` or `/32` alone (a table of at most the total, memory only); a drop at the prefix share or at the total withholds the burst from every source, as before, and so does a drop at a `/48` or `/32` when that table is full. Each level holds at most as many buckets as the total. An IPv4 or folded source, and a connection with no IP, has the one level it had. What is left is the next bullet.
     - **Residuals of these limits.** The stated residuals of the connection and request limits are in the threat model, section 2.9: "Residual, kept request buckets", "Residual, `Register` prefix table at its cap" with its open-admission sub-bullet, "Residual, half-open and established connections" with its restatement of 2026-11-22, and "Residual, QUIC listener turned on by its owner". They are closed in these milestones: half-open and established connections in M2.1 for the TCP and established part (the handshake timeout, the pending share and the reserve of the bullet above, and the IPv6 `/48` and `/32` caps with the fold of 6to4, Teredo and NAT64 sources, built: 16 IPv4 addresses, or 16 `/48`s in at least 4 `/32`s, fill the handshake pool; 8 IPv4 addresses, or 8 `/48`s in at least 2 `/32`s, hold the established slots left for strangers (computed from the defaults); what is left is the many-address remainder of M5); the QUIC listener in M2.3a (the handshake pool is only measured, in M2.2); the `Register` table and its open-admission sub-bullet in M2.1 and M5; the kept request buckets in M5 alone (it measures the handshake rate that holding the store takes); section 4 states the rest of the residuals of this ADR. Residual of the fold (relay): A host that receives the node's replies for a translation prefix (a 6to4 or Teredo relay, or a NAT64 translator, on the node's route to that prefix) can complete handshakes for any embedded IPv4 address. It is bounded only by the totals and the `--peer` reserve, the class of an on-path attacker. Without the fold it held as many `/56`s (6to4 and Teredo), so the fold does not widen it.
     - **Configured peers are exempt from the request rate (decided on 2026-10-23):** a request whose TLS-authenticated `PeerId` is in this node's `--peer` list is never dropped for its rate, so replica `Put`s between configured nodes are not lost; those peers stay bound by the connection limits (4 connections per peer). The exemption works only on the node that lists the sender: if A replicates to B, B must list A, otherwise B limits A's replicas like any other connection.
-    - **Which key a limit uses (decided on 2026-10-30; [ADR 0018 section 3.2](0018-client-peer-id.md#32-a-per-peerid-limit-is-never-a-security-bound-section-5)):** a client `PeerId` is a fresh key per connection and costs one key generation (a client `PeerId` carries no proof of work, ADR 0018 section 11), so a limit that has to hold against an attacker is never keyed by `PeerId`. It is keyed by the source prefix (IPv4 /32, IPv6 /56), by the connection, or by a resource the attacker cannot mint (a mailbox id, a `signal_id`, a target device). A prefix is scarcer than a `PeerId`, not unforgeable: an IPv6 attacker holds many /56 prefixes (the residuals of the threat model, section 2.9), so a prefix limit raises the price of an attack and does not forbid it. A limit keyed by `PeerId` stays as a fairness backstop and is never counted in a bound: the 4 established connections per peer and the 16 open challenges per requesting peer above are of this kind. **Built:** the node counts at most **16 open challenges per source prefix** (`--max-challenges-per-prefix`; the same IPv4 /32 and IPv6 /56 as the connection limits, no prefix setting of its own) and evicts from the prefix that holds the most. A native IPv6 source is also counted at its `/48` (at most **16**) and its `/32` (at most **64**), and a full level drops one challenge inside itself ("Challenge limits" above, decided on 2026-12-18), so rotating the `/56` prefixes of one `/48` gives no fresh share: the allocations an attacker needs are counted in `/48`s and `/32`s, not `/56` prefixes. The two costs of that count: a prefix is not unforgeable, and a co-tenant of a shared prefix (one NAT, one VPN exit) can evict the others' challenges. **An authentication binding is not a limit and stays on the handshake-authenticated `PeerId`:** only the peer a challenge was issued to can redeem it (mailbox and signal listen); keyed by prefix, a thief behind the same NAT or VPN prefix could redeem or burn a leaked nonce. A client `PeerId` is never added to `--peer`, which names nodes, and a block that has to last is by source prefix with an expiry: a `PeerId` is only ever disconnected. The client swarm sends no stable tag (`request_response` only; no Identify, no Kademlia server): [ADR 0018 section 3.3](0018-client-peer-id.md#33-the-client-sends-no-stable-tag).
+    - **Which key a limit uses (decided on 2026-10-30; [ADR 0018 section 3.2](0018-client-peer-id.md#32-a-per-peerid-limit-is-never-a-security-bound-section-5)):** a client `PeerId` is a fresh key per connection and costs one key generation (a client `PeerId` carries no proof of work, ADR 0018 section 11), so a limit that has to hold against an attacker is never keyed by `PeerId`. It is keyed by the source prefix (IPv4 /32, IPv6 /56), by the connection, or by a resource the attacker cannot mint (a mailbox id, a `signal_id`, a target device). A prefix is scarcer than a `PeerId`, not unforgeable: an IPv6 attacker holds many /56 prefixes (the residuals of the threat model, section 2.9), so a prefix limit raises the price of an attack and does not forbid it. A limit keyed by `PeerId` stays as a fairness backstop and is never counted in a bound: the 4 established connections per peer and the 16 open challenges per requesting peer above are of this kind. **Built:** the node counts at most **16 open challenges per source prefix** (`--max-challenges-per-prefix`; the same IPv4 /32 and IPv6 /56 as the connection limits, no prefix setting of its own) and evicts from the prefix that holds the most. A native IPv6 source is also counted at its `/48` (at most **16**) and its `/32` (at most **64**), and a full level drops one challenge inside itself ("Challenge limits" above, decided on 2026-12-18), so rotating the `/56` prefixes of one `/48` gives no fresh share: the allocations an attacker needs are counted in `/48`s and `/32`s, not `/56` prefixes. The two costs of that count: a prefix is not unforgeable, and a co-tenant of a shared prefix (one NAT, one VPN exit) can evict the others' challenges. **An authentication binding is not a limit and stays on the handshake-authenticated `PeerId`:** only the peer a challenge was issued to can redeem it (mailbox and signal listen); keyed by prefix, a thief behind the same NAT or VPN prefix could redeem or burn a leaked nonce. A client `PeerId` is never added to `--peer`, which names nodes, and a block that has to last is by source prefix with an expiry: a `PeerId` is only ever disconnected. The client swarm sends no stable tag of its own (`request_response` and the notify behaviour of ADR 0036 only; no Identify, no Kademlia, no ping): [ADR 0018 section 3.3](0018-client-peer-id.md#33-the-client-sends-no-stable-tag).
 
 - **Identity records and prekeys (decided on 2026-10-24 for the limit; ADR 0014):** the node is also a prekey directory (section 2.0), on the protocol `/pigeon/directory/0`. Its values, rules, limits and decision rows are in [ADR 0014](0014-identity-record-transport.md), blocks 2.1.1 to 2.12.1 and section 8.
 
@@ -493,7 +493,7 @@ pigeon.mailbox-read.v1 || u8 len(node_peer_id) || node_peer_id || mailbox_id (32
 The proof is node-bound (the node's `PeerId`), the nonce is one-time, the challenge limits of section 2.0 apply and redemption is bound to the authenticated `PeerId` (ADR 0018 §5). Any node that holds the registration verifies
 it, because the registration carries `MK_public`; that is how "any node of the swarm can verify the signature" (section 2.0) holds when the record is replicated. The read-and-confirm is signed by `MK` too (section 2.8.1).
 
-**Every challenge has a purpose.** Each open entry of the node's challenge store carries one of four purposes, and a
+**Every challenge has a purpose.** Each open entry of the node's challenge store carries one of five purposes, and a
 redemption matches the purpose, the subject, the nonce and the authenticated `PeerId`, and the entry must not have
 expired:
 
@@ -503,8 +503,9 @@ expired:
 | intro read | intro queue key | `Challenge` | `ReadIntro`, intro confirm (for the temporary queue of device linking: `ConfirmLinkingIntro`, §3.8.5) |
 | intro ticket | intro queue key | `ReserveIntro` only, after the intro limiter (section 2.7.1) | `PutIntro` only |
 | linking close (§3.8.5) | intro queue key of (temporary id, 1) | `Challenge` | `CloseLinking` only |
+| network access | `account_id` | `Challenge`, for any account | `ProveAccess` only ([ADR 0039 section 2.1](0039-account-proof-on-a-private-connection.md#21-the-proof)) |
 
-A `Challenge` request names the purpose "mailbox read", "intro read" or "linking close"; one that names "intro ticket" is refused, so
+A `Challenge` request names the purpose "mailbox read", "intro read", "linking close" or "network access"; one that names "intro ticket" is refused, so
 an intro ticket can never be had without passing the limiter, and a read nonce can never admit an intro write (and the
 reverse). The proofs already differ by domain; the purpose tag closes the paths that verify no signature.
 
@@ -528,8 +529,8 @@ The grant, its carriers, the accept rules, the store rules and the checks of eve
   sender key active. The assurance is the one R3 gives a send: a node that serves the list the sender holds still
   confirms (ADR 0014 section 2.9 row 1, closed in milestone M2.6b). The rule is section 2.5.1.
 - **A received key is its own type** because it holds any 32 bytes its granter chose. It signs a `Put` through a sealed trait
-  implemented only by the two key types, and the signer takes a crate-private message type, so no caller chooses what is
-  signed past the domain.
+  implemented only by the two key types, and the signer takes a domain of the write key by type and fields of a
+  crate-private type, so no caller chooses what is signed past the domain.
 - **Store rule 2.** A rotation keeps the mailbox and raises only the version (2.1, 2.6), so a different mailbox id is not a
   rotation, and a version number of one mailbox cannot order a different mailbox. v1 has no replacement of a mailbox: an
   account does not move. **Rule 4:** one version of one mailbox has one write key.
@@ -709,9 +710,9 @@ of the activation (§3.8.10), resumed at the next open and, while the app is ope
   device made and has no key getter. A received key is sealed only as its own kind (section 2.2.1), carried on to a linked device
   as the record it was read from (`ReceivedWriteGrant::append_to`, `ProvisioningPlaintext::append_received_grant`) and
   signs a `Put` through the sealed trait `PutSigner` of `crates/crypto/src/mailbox_write_proof.rs`, implemented only by
-  the two key types; the signer takes a crate-private message type, so no caller chooses what is signed past the domain
-  `pigeon.mailbox-put.v1`. The registration check of a grant (`check_registration`) is on `ReceivedWriteGrant`. The
-  stored grant record is format 2 (§3.12.2 V20).
+  the two key types; the signer takes a `SigningDomain<MailboxWriteKey>` and fields of a crate-private type, so no caller
+  chooses what is signed past the domain `pigeon.mailbox-put.v1`. The registration check of a grant
+  (`check_registration`) is on `ReceivedWriteGrant`. The stored grant record is format 2 (§3.12.2 V20).
 
 **What the store enforces for a received grant.** The record is named by (sender device address, network), so there is
 at most one grant per pair, and `crates/store/src/received_grants.rs` (`store`) decides as follows. The checks run in
@@ -1137,8 +1138,8 @@ The proof of a `ConfirmIntro` (section 2.7): a device confirms
 blobs of its own intro queue that it has processed, at one node.
 
 The **device authentication key**, the active holder of `device_id` in the
-node's join of the `DeviceList`s, signs with `XEdDSA` the bytes
-`pigeon_proto::mailbox_v1::intro_confirm_signed_bytes` builds:
+node's join of the `DeviceList`s, signs with `XEdDSA` the domain
+and the fields that `pigeon_proto::mailbox_v1::node_bound_confirm_fields` builds:
 
 ```text
 pigeon.intro-confirm.v1 || u8 len(node_peer_id) || node_peer_id || queue_key (32) || nonce (32) || u8 n || n names (32 each)
@@ -1182,8 +1183,8 @@ The proof of a `ConfirmMailbox` (sections 2.8 and 2.11): the
 reader of a mailbox confirms blobs it has processed, so the nodes of the
 mailbox swarm may delete them.
 
-The mailbox key `MK` signs, with `XEdDSA`, the bytes
-`pigeon_proto::mailbox_v1::mailbox_confirm_signed_bytes` builds:
+The mailbox key `MK` signs, with `XEdDSA`, the domain and then the fields
+that `pigeon_proto::mailbox_v1::mailbox_confirm_signed_fields` builds:
 
 ```text
 pigeon.mailbox-confirm.v1 || mailbox_id (32) || u64 BE confirm_ts_ms || u8 n || n digests (32 each)
@@ -1206,8 +1207,8 @@ The domain differs from `pigeon.mailbox-keys.v1` and
 **Module notes: `crates/crypto/src/mailbox_proof.rs`.**
 
 What the mailbox proofs share (sections 2.4, 2.5, 2.7 and 2.8, ADR
-0025 section 2.6.5): the typed error and the node-bound message layout of
-the two read proofs and of the linking close proof.
+0025 section 2.6.5): the typed error and the node-bound field layout of
+the two read proofs, the two notify subscribes and the linking close proof.
 
 The proofs themselves are `crate::mailbox_write_proof` (`Put`, signed by
 the write key), `crate::mailbox_read_proof` (`Get`, signed by the
@@ -1266,8 +1267,8 @@ here, because only `pigeon-crypto` names a hash (ADR 0004).
 
 Who signs is `PutSigner`, a sealed trait of the two write key types: the
 key this device made and the key it read from a grant. The
-trait is not an `XEdDSA` oracle: its signing method takes a message that only
-`MailboxWriteProof::sign` builds, always with the write domain in front.
+trait is not an `XEdDSA` oracle: its signing method takes a domain whose type
+is the one of the write key, and fields that only `MailboxWriteProof::sign` builds.
 
 **Module notes: `crates/crypto/src/write_grant.rs`.**
 
@@ -1364,8 +1365,9 @@ field of a free length, so it has a one-byte length prefix, the layout of
 the other node-bound proofs (`pigeon.intro-read.v1`,
 `pigeon.linking-close.v1`). The names come last, after a one-byte count,
 each exactly 32 bytes. The two layouts are the same after the domain, so
-the domain is the only separator (`d` is its length, 25 for
-`LINKING_CONFIRM_DOMAIN`, 23 for `INTRO_CONFIRM_DOMAIN`):
+one builder, `node_bound_confirm_fields`, gives the fields of both, and the domain
+that the signer and the verifier put in front is the only separator (`d` is its
+length, 25 for `LINKING_CONFIRM_DOMAIN`, 23 for `INTRO_CONFIRM_DOMAIN`):
 
 | Offset | Field | Bytes |
 |---|---|---|
@@ -1379,7 +1381,8 @@ the domain is the only separator (`d` is its length, 25 for
 
 **Mailbox confirm (self-certifying).** No node peer id and no nonce: the
 nodes of the mailbox swarm apply the same confirm (§2.11, "not
-node-bound"), so every field has a fixed length or a count:
+node-bound"), so every field has a fixed length or a count.
+`mailbox_confirm_signed_fields` gives the fields after the domain:
 
 | Offset | Field | Bytes |
 |---|---|---|
@@ -1671,7 +1674,7 @@ defaults and no other constant holds a value. Tests inject the draw and never us
 | queued copies per peer device address | 256 | 16 to 1024 | a busy day to one offline device; more is stale backlog |
 | queued copies, pending texts and unsent texts per account | 512 | per-device cap to total / 2, at most 4096 | one contact, or the own account, never holds more than half of the outbox. The maximum follows the total: the sum of the open and the calls of a full profile at the range maximum took 1 017 ms with it at 8192 and the total at 16384, and 945 ms with the two at 4096 and 8192 (ADR 0028 section 2.10, "Lowered maximum") |
 | queued copies, pending texts and unsent texts in total | 4096 | 2 x per-account cap to 8192 | bounds the open-time read and the name scans. The maximum was 16384 until the sum of the open and the calls of a full profile at the range maximum took 1 017 ms; at 8192 it took 945 ms (ADR 0028 section 2.10, "Lowered maximum") |
-| bytes of queued copies, pending texts and unsent texts in total | 32 MiB | 16 x `MAX_QUEUED_VALUE_BYTES` = 4 199 680 to 32 MiB | the sum of the STORED value lengths (header plus blob) over the queued, pending and unsent ranges; accepted at stored + incoming = cap, refused at cap + 1. The maximum is the default: the open of a full profile reads every page, about 2.6 ms for each MiB, and took 1.93 s with this cap at 512 MiB; at 64 MiB the open plus the delivery of the worst page by row id plus a send took 1 029 ms (ADR 0028 section 2.10, "Lowered maximum") |
+| bytes of queued copies, pending texts and unsent texts in total | 32 MiB | 16 x `MAX_QUEUED_VALUE_BYTES` = 4 203 776 to 32 MiB | the sum of the STORED value lengths (header plus blob) over the queued, pending and unsent ranges; accepted at stored + incoming = cap, refused at cap + 1. The maximum is the default: the open of a full profile reads every page, about 2.6 ms for each MiB, and took 1.93 s with this cap at 512 MiB; at 64 MiB the open plus the delivery of the worst page by row id plus a send took 1 029 ms (ADR 0028 section 2.10, "Lowered maximum") |
 | terminal records in total | 4096 | 256 to 4096 | status only; the oldest finished is pruned first. The maximum is the default: the maximum was 16384 until the sum of the open and the calls of a full profile at the range maximum took 1 044 ms; it took 1 022 ms at 8192 and 1 017 ms at 4096, and 945 ms once the total and the per-account cap were lowered too (ADR 0028 section 2.10, "Lowered maximum") |
 | terminal record retention | 7 days | 1 h to 30 days | status only; pruning loses no message |
 | maximum age of a queued copy | 7 days | 1 h to 30 days | a message delivered a week late misleads, and a sealed copy should not sit at rest long; 30 days is the libsignal unacknowledged session age and the node's intro expiry |
@@ -1683,8 +1686,8 @@ defaults and no other constant holds a value. Tests inject the draw and never us
 
 `new` also refuses per-device above per-account, twice per-account above total, awaiting per-account below per-account,
 twice awaiting per-account above awaiting total, and first delay above max delay. The wait before a re-seal is one validated field with its range and no relation; a value outside the range is refused at `new`. The byte floor is one range check, not a
-second relation. `MAX_QUEUED_HEADER_BYTES` is 336 (format 1, id 16, sequence 8, enqueue time 8, route 1, length 1, up to 255
-bytes of custodian or network, attempt 1, history index 8, base key of the session state 33, blob length 4), `MAX_QUEUED_VALUE_BYTES` is 336 plus the largest blob.
+second relation. `MAX_QUEUED_HEADER_BYTES` is 592 (format 1, id 16, sequence 8, enqueue time 8, route 1, length 1 and up to 255
+bytes of network, length 1 and up to 255 bytes of custodian, attempt 1, history index 8, base key of the session state 33, blob length 4), `MAX_QUEUED_VALUE_BYTES` is 592 plus the largest blob.
 Age is the injected wall clock minus the enqueue time; a copy enqueued after now plus the max delay (the clock moved back, the
 age cannot be proven) ends as `Failed(Expired)`: fail closed, never kept forever.
 
@@ -1704,10 +1707,10 @@ away messages to everyone. A full outbox never blocks a drop.
 
 | Record | Name and value |
 |---|---|
-| queued copy | `outbox.q.v1.<session address>.<sequence>.<kind>.<message id>`: the session address is `SessionRecordAddress::as_str()`; the sequence is 16 lower-case hex digits (a `u64`, so name order is number order); the kind is one lower-case letter that repeats the attempt of the value (`c` a control copy, `f` the first seal of a text, `r` a new seal), so the delivery state of a queued copy is read from its name and its value is not; the message id is 32 lower-case hex. Value, format `0x03` (no reader of an older format), no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds), route byte, a one-byte length and the bytes it counts, attempt (1), history index (8, big endian), for attempts `0x01` and `0x02` only the base key of the session state the blob was sealed on (33 bytes, canonical, `0x05` then 32), blob length (4, 1 to `MAX_BLOB_BYTES`), blob. Route `0x01` (`Put`): the bytes are the id of the network whose grant the `Put` uses (1 to 255). Route `0x02` (intro): the bytes are the node peer id of the custodian the copy was sealed at, which is the node asked first (1 to 255). Attempt `0x00`: a control copy (a grant-only answer, an acknowledgement), history index 0; `0x01`: the first seal of a text; `0x02`: a new seal of a text; for `0x01` and `0x02` the history index is the row of the text in the history of the conversation. Any other attempt, a control copy with an index or with a base key, and a text copy without a base key, is malformed. The base key is read from the session after the seal and stored in the commit of the seal; the copy of the next route stores the key of its own seal |
+| queued copy | `outbox.q.v1.<session address>.<sequence>.<kind>.<message id>`: the session address is `SessionRecordAddress::as_str()`; the sequence is 16 lower-case hex digits (a `u64`, so name order is number order); the kind is one lower-case letter that repeats the attempt of the value (`c` a control copy, `f` the first seal of a text, `r` a new seal), so the delivery state of a queued copy is read from its name and its value is not; the message id is 32 lower-case hex. Value, format `0x04` (no reader of an older format), no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds), route byte, a one-byte length (1 to 255) and the id of the network of the send, for route `0x02` only a one-byte length (1 to 255) and the custodian, attempt (1), history index (8, big endian), for attempts `0x01` and `0x02` only the base key of the session state the blob was sealed on (33 bytes, canonical, `0x05` then 32), blob length (4, 1 to `MAX_BLOB_BYTES`), blob. Route `0x01`: a `Put` by the grant of that network. Route `0x02`: an intro blob; the custodian is the node peer id of the node the copy was sealed at, which is asked first. Route `0x03`: a `Put` of a message that had a copy by intro before ("The inbox comes first" below). Attempt `0x00`: a control copy (a grant-only answer, an acknowledgement), history index 0; `0x01`: the first seal of a text; `0x02`: a new seal of a text; for `0x01` and `0x02` the history index is the row of the text in the history of the conversation. Any other attempt, a control copy with an index or with a base key, and a text copy without a base key, is malformed. The base key is read from the session after the seal and stored in the commit of the seal; the copy of the next route stores the key of its own seal |
 | unsent text | `outbox.u.v1.<account>.<sequence>.<row id>`: a text that no send took yet ("Unsent"). The sequence is assigned per account in the transaction of the store. Value, format `0x01`, no trailing byte: row id (16), sequence (8, big endian), time of the press (8, big endian, milliseconds), a one-byte length (1 to 255) and the network id, text length (4, big endian), text (1 to 60 000 bytes, UTF-8) |
 | pending text | `outbox.p.v1.<session address>.<sequence>.<message id>`: the sequence is 16 lower-case hex digits, assigned in the transaction of the keep (1 plus the largest pending sequence of the address, 0 for none; `u64::MAX` is refused as `SequenceExhausted`). Value, format `0x01`, no trailing byte: id (16), sequence (8, big endian), enqueue time (8, unix seconds: the time of the history row of the text), history index (8, big endian), a one-byte length (1 to 255) and the network id of the send, 43 to 297 bytes. It holds no text and no blob: the text lives only in the history row (ADR 0028 section 2.10) and the row is read at the seal. The address is the one of the device the text is kept for, so a key that is revoked or a holder that changes takes its pending rows with it |
-| awaiting record | `outbox.s.v1.<session address>.<message id>`: a copy of a text a node took, awaiting its acknowledgement. Exactly 76 bytes, format `0x02` (no reader of an older format), id (16), attempt (1: the round of the copy, `0x01` for the first seal, `0x02` for the one re-seal), route byte (1), sent time (8, unix seconds), due time (8, unix seconds), history index (8), base key of the session state of the copy (33, canonical); never a blob. The due time of a first copy is its sent time plus the re-seal wait. The due time of a re-sealed copy is the later of that and two waits after the text was written. It is fixed when a node takes the copy: a later change of the setting does not move it. Only a new session state makes a copy of the first round due sooner ("Re-seal" below); the sent time stays. The base key moves here from the queued row and is never read again from the session. A read that gives out the base key or compares it checks its canonical form first; the move that makes copies due early compares the raw bytes with a canonical key, so only the same canonical bytes match. The reads that give out none (the delivery state of a copy by its message id, what is left of an account, the history retention, the drop of a deleted conversation) apply every other rule of the layout and check no key: the check is a curve operation of about 32 microseconds and one page reads the records of up to 6 350 copies. A resend checks the keys of the due copies only; a due record whose key is not canonical is deleted there, like every record that breaks the layout. Never pruned: it ends only by a move of the state table |
+| awaiting record | `outbox.s.v1.<session address>.<message id>`: a copy of a text a node took, awaiting its acknowledgement. 78 to 332 bytes, format `0x03` (no reader of an older format), id (16), attempt (1: the round of the copy, `0x01` for the first seal, `0x02` for the one re-seal), reach byte (1: `0x01` when only the own mailbox of its network can hold the acknowledgement, `0x02` when a copy of the message went by intro and the mailbox of any network can), sent time (8, unix seconds), due time (8, unix seconds), history index (8), base key of the session state of the copy (33, canonical), a one-byte length (1 to 255) and the id of the network of the send; never a blob. The due time of a first copy is its sent time plus the re-seal wait. The due time of a re-sealed copy is the later of that and two waits after the text was written. It is fixed when a node takes the copy: a later change of the setting does not move it. Only a new session state makes a copy of the first round due sooner ("Re-seal" below); the sent time stays. The base key moves here from the queued row and is never read again from the session. A read that gives out the base key or compares it checks its canonical form first; the move that makes copies due early compares the raw bytes with a canonical key, so only the same canonical bytes match. The reads that give out none (the delivery state of a copy by its message id, what is left of an account, the history retention, the drop of a deleted conversation) apply every other rule of the layout and check no key: the check is a curve operation of about 32 microseconds and one page reads the records of up to 6 350 copies. A resend checks the keys of the due copies only; a due record whose key is not canonical is deleted there, like every record that breaks the layout. Never pruned: it ends only by a move of the state table |
 | terminal record | `outbox.t.v1.<session address>.<message id>`: exactly 27 bytes, format `0x01`, id (16), state, reason, finish time (8); never a blob. Closed pairs: Sent `0x02 0x00`; Failed `0x03` with Expired `0x01`, Unreachable `0x02`, Unacknowledged `0x04` or Unanswered `0x05` (reason `0x03` is retired: a record that carries it is malformed); Dropped `0x04` with Revoked `0x01`, AccountSealed `0x02`, DeviceNotActive `0x03`, ContactGone `0x04`, HistoryGone `0x05`, OwnDeviceRemovedUnsent `0x06` or OwnDeviceRemovedQueued `0x07`; Acknowledged `0x05 0x00` |
 
 The sequence is assigned only inside the seal transaction (1 plus the largest of the address, 0 for none; `u64::MAX` is refused as
@@ -1721,7 +1724,7 @@ transaction (`sum_value_lengths`, ADR 0028 section 2.1), never an in-memory tall
 
 **How the caps and the delivery states are read.** The counts and the byte sum of a send and the delivery states of a history
 page read the names of the outbox ranges, the stored length of each value and, for copies that await their acknowledgement or
-are finished, small records of 76 and 27 bytes; the state of a queued or pending copy comes from its name (the kind letter of a
+are finished, small records of at most 332 and 27 bytes; the state of a queued or pending copy comes from its name (the kind letter of a
 queued name) and no value of a queued or pending copy is read, so their cost grows with the rows of the ranges (bounded by the
 count caps) and with the copies a page names (up to 127 for each row), and not with the queued bytes. They are derived from the rows: no counter and no index is stored. The records table has no rowid, so the b-tree that
 holds a row holds its whole value, and a comparison of a key with a row whose value has overflow pages loads that row with
@@ -1762,7 +1765,7 @@ copy a node took once this device was removed from its account. The client shows
 | Queued (control copy) | Sent | a node took it: one transaction deletes the q row and writes the t record |
 | Queued (text copy) | Sent, awaiting its acknowledgement | a node took it: one transaction deletes the q row and writes the s record with the sent time |
 | Sent, awaiting its acknowledgement | Acknowledged | an acknowledgement of its id opened on a session of exactly its address: one transaction deletes the s record and writes the t record `0x05 0x00` |
-| Sent, awaiting (first round) | Queued (re-sealed round) | the copy is due, by its wait or early ("Re-seal" below), with no acknowledgement, and the own mailbox was read to empty ("The inbox comes first" below) and every check of "Re-seal" below passed: one transaction deletes the s record and writes the q row of the new seal (attempt `0x02`, the same message id and history index) with its session row. Once per text: a copy of the re-sealed round has no such move |
+| Sent, awaiting (first round) | Queued (re-sealed round) | the network of the copy is drained, the copy is due, by its wait or early ("Re-seal" below), with no acknowledgement, and the own mailbox was read to empty ("The inbox comes first" below) and every check of "Re-seal" below passed: one transaction deletes the s record and writes the q row of the new seal (attempt `0x02`, the same message id and history index) with its session row. Once per text: a copy of the re-sealed round has no such move |
 | Sent, awaiting (re-sealed round) | Sent, awaiting (re-sealed round) | a node took the new seal: the q row becomes an s record of attempt `0x02` |
 | Sent, awaiting (first round) | Failed(Expired) | the text is past the age limit when the wait passes and the own mailbox was read to empty; no node but the own mailbox node is asked |
 | Sent, awaiting | Failed(Unacknowledged) or Failed(Unanswered) | the re-sealed round got no acknowledgement within the wait too and the own mailbox was read to empty, or the queued room was full at the commit of the new seal. Unanswered only when the sender holds no received write grant of any device of the account in any network; a read that fails leaves the copy awaiting |
@@ -1791,14 +1794,17 @@ crash after the node took a copy and before the Sent commit sends it once more; 
 **Drain rules** (`crates/sdk/src/messenger/send/outbox.rs`).
 1. Copies of one address go lowest sequence first, and a later copy is not sent while an earlier one of the address is queued,
    because a `SignalMessage` that reaches the receiver before the `PreKeySignalMessage` is a permanent drop. A new send behind any
-   queued copy of the address queues too (behind a `Put` copy of another network, it is an intro copy), and reports the real reason of the state it meets.
+   queued copy of the address in its network queues too, and reports the real reason of the state it meets. A queued copy of another
+   network is passed over, by a send as by a drain, and holds nothing back ("The network of a copy" below).
    A copy that waits for the inbox is passed over: it is not sent until the mailbox was read to empty, so nothing waits behind it,
    as nothing waits behind a copy that ended. A send reads no mailbox, so it passes every queued copy of the re-sealed round over.
    A target that names other nodes than the row does not hold the address back (rule 6).
    Each look for the head of a queue reads the values of the copies it passes over, at most the queued bytes of the address (32 MiB
    in all).
-2. The backoff is per address and in memory. At every open every address with queued copies is due, so a reopen after a kill sends
-   the copy once.
+2. The backoff is per address and network, and in memory: a failure in one network never delays, and so never shows in, another. At every open every address with queued copies is due, so a reopen after a kill sends
+   the copy once. The count of failures starts again only when nothing is left to send to the address in that network. A node that
+   takes some copies and refuses the next is at its limit, and each refused ticket shows an intro node the account and the device
+   asked for, so copies that went out do not shorten the wait (16 min at most).
 3. A drain send is a send: rule R4 of ADR 0011 applies. The first send per address after each open runs the R3 fetch, so a
    restored profile learns revocations and drops the copies of a revoked key before sending any.
 4. The target is never read from the store. The drain takes the stored contact (the own list for own devices), the active holder
@@ -1823,8 +1829,7 @@ crash after the node took a copy and before the Sent commit sends it once more; 
    that they are one message, which the sender and the session key in the clear header show as well; the receiver shows it once. A
    text queued behind an intro copy is sealed with the first node, in the same order, that gives a bundle. When the route of a send
    moves on, the next route seals a new copy that takes the place of the old one under the same id, in the transaction that stores
-   it, never before. A route-`0x01` copy goes only through the network named in its
-   row: a resend over another network leaves it queued and sends nothing. A route-`0x01` copy goes only to the node of the grant held for the address (section 2.16.1, item 1), read at
+   it, never before. A route-`0x01` copy goes only to the node of the grant held for the address (section 2.16.1, item 1), read at
    every attempt: a copy whose address holds no grant (any longer) leaves it queued and sends nothing.
 7. Retries go through the serial transport; no parallel burst.
 8. The pending rows are settled before the queued copies of their address are sent ("Pending" below).
@@ -1841,7 +1846,7 @@ crash after the node took a copy and before the Sent commit sends it once more; 
    pause: the longest one, 16 min, is shorter than the 30 min in which an empty bucket of a requester and a device fills again, so
    no ticket is lost by waiting. The age limit ends the copy.
 10. A grant goes first. A queued route-`0x02` copy that starts a session is offered as a `Put` with the grant held for its address,
-    in the network of the drain, before an intro node is asked, with the same bytes: a message that starts a session has one size and
+    in the network of the copy, before an intro node is asked, with the same bytes: a message that starts a session has one size and
     is read the same from the mailbox and from the intro queue. So a contact that answers gets the waiting texts at once, in order,
     and a full intro queue does not hold a conversation that a grant serves. A text sent behind such a copy is sealed for the `Put`.
     A grant that is withheld (section 2.16.1, item 1) counts as none. A `DENIED` that stays after the recovery sends the copy to the
@@ -1861,6 +1866,33 @@ crash after the node took a copy and before the Sent commit sends it once more; 
     mailbox, and after the `DENIED` one for each intro node it asks (at most three). A text that starts a session costs no seal for
     the mailbox, because the same bytes go there. After the refusal the row is an intro copy, which is only offered.
 
+**The network of a copy.** A message is sent in one network and never leaves it. The nodes of another network must not learn that
+this device has a message for a contact, when it was sent or that it waits, so every live row names the network of its send (the q,
+p, s and u rows, and the owed form of a seen message id for the text it acknowledges), and a drain is of one network. The drain, or a
+send, in network B does this with what belongs to network A:
+
+| Row of network A | In a drain or a send of network B |
+|---|---|
+| unsent text | nothing: `send_unsent` sends it in A, and refuses a receiver of another network |
+| pending text | stays kept: no bundle is asked for and no seal is made, and it does not hold a text of B back. Its age limit and the loss of its history row end it |
+| queued copy | passed over: it is not offered to a grant or to an intro node, it holds no copy of B back, and a new copy of B never takes its route. Its age limit ends it; one of the re-sealed round only with the empty read below |
+| awaiting record | it is not sealed again, and its due time makes the drain read no mailbox. Its age limit and the end of its re-sealed round end it, by the empty reads already recorded |
+| owed acknowledgement | stays owed: none is sealed or queued. The entry of a device that was replaced settles, with nothing sent |
+
+The local ends of the state table that rest on the contact, the device, the history or the removal of this device apply in every
+network. The re-seal and the copy of the next route stay in the network of the copy they replace: the store refuses a new seal that
+names another one (`CopyInvalid`). `Messenger::send`, `send_unsent`, `accept` and `resend_queued` refuse a receiver that reads
+another network than the one of the call (`SdkError::ReceiverOfAnotherNetwork`) before any node is asked: a read that such a call
+makes of the own mailbox, or an acknowledgement it settles, would show the traffic of one network at a node of the other.
+
+When network A is never drained again, its copies are counted in `to_send`, `awaiting_ack` and, past their limit with no empty
+read, `waiting_for_inbox` of every resend. A copy that no node took ends at its age limit. A copy that a node took, or that was
+sealed again, ends only once the mailbox of A was read to empty in the same process; when that mailbox is never read again it
+keeps its state ("What stays open", item 3). One thing stays shared between the networks: the session with a contact device is one
+for all of them, so somebody who runs a node in both can link the two by the clear header of the blobs. Pins:
+`crates/sdk/src/profile/sessions/first_message/tests/sessions/reseal/other_network.rs` and `other_network/`, and
+`an_unsent_text_of_one_network_with_a_receiver_of_another_is_refused_with_no_request` (`.../sessions/unsent_sends/refused.rs`).
+
 Pins of rules 6 and 9 to 11: `waiting_copy.rs`, `refused_ticket.rs` and `refused_grant.rs` in
 `crates/sdk/src/profile/sessions/first_message/tests/sessions/`, and on real nodes `replaced_card.rs`, `refused_ticket.rs` and
 `dead_grant.rs` in `crates/libp2p-client/tests/it/send/`.
@@ -1879,6 +1911,7 @@ the same names (a revoked key, a sealed account, a holder that changed, a contac
 ends every text copy of the account, queued or awaiting, as `HistoryGone` in its own transaction, so a history index that restarts
 at 0 is never read for a copy of the old conversation; a control copy holds no text and stays. Expiry is the same range logic over the account
 range (`expire_account_in`), run before the contact is looked up, so the copies to a contact whose nodes are gone still end. It
+ends the copies of every network, and deletes a row that is not canonical, which has no age and no network, with no t record. It
 runs once more after the look at the own mailbox when a copy of the re-sealed round is queued.
 The drop ranges above cover the p rows of their names too (`outbox.p.v1.`), and the deletion of a conversation ends them as
 `HistoryGone`. A p row is not in the range of `expire_account_in`, which reads q only: it ages out by the verdict of the
@@ -2022,14 +2055,14 @@ original the receiver already opened, or a message request read and not yet acce
   two forms, `seen-message.v1.n.<account 64 hex>` and `seen-message.v1.total`, and for the eviction watermark
   `seen-message.v1.w.<account 64 hex>`, `seen-message.v1.g` and `seen-message.v1.wn`); a name is read back only through a parse that
   recomputes the name from the account and id it carries and compares it with the stored one, so one record has one name. Values
-  are exactly the sizes below; any other length, format byte or count is `SeenMessageMalformed`. The entries `s` and `o` have
-  format byte `0x02` and carry the sender time of the copy; an entry of format `0x01` (9 or 42 bytes) is malformed: nothing reads
-  it and nothing migrates it. The counts and the watermark records have format byte `0x01`.
+  are exactly the sizes below; any other length, format byte or count is `SeenMessageMalformed`. The entries `s` and `o` carry
+  the sender time of the copy, with format byte `0x02` for `s` and `0x03` for `o`; an entry of any other format is malformed: nothing
+  reads it and nothing migrates it. The counts and the watermark records have format byte `0x01`.
 
   | Record | Value | Bytes |
   |---|---|---|
   | `s`, shown | format `0x02`, first-seen unix seconds `u64` big endian (the injected wall clock), sender time `u64` in unix milliseconds | 17 |
-  | `o`, acknowledgement owed | format `0x02`, first-seen `u64`, sender time `u64`, key hash of the sender device (32), device id (1, 1 to 127) | 50 |
+  | `o`, acknowledgement owed | format `0x03`, first-seen `u64`, sender time `u64`, key hash of the sender device (32), device id (1, 1 to 127), length (1, 1 to 255) and the id of the network the copy came in | 52 to 306 |
   | `n`, entries of one account | format, count `u16` big endian, 1 to 4 096 (0 is no record) | 3 |
   | `total`, entries of the set | format, count `u32` big endian, 1 to 65 536 (0 is no record) | 5 |
   | `w`, eviction watermark of one sender account | format, `M` `u64` in unix milliseconds, never 0 | 9 |
@@ -2159,10 +2192,13 @@ original the receiver already opened, or a message request read and not yet acce
   the request), stays owed. The entry
   settles in the transaction that queues its acknowledgement
   (`o` becomes `s` with the same first-seen time, sender time included), so the mark leaves exactly when the copy is queued.
+  Only an acknowledgement for the network that the entry names settles it. One for another network is not queued, and the entry
+  stays owed in its own.
   Settling runs (a) in `Messenger::deliver` after the correspondent is added (an idempotent add), so on every send and accept to that
   contact, for the entries of that account; there is no hook in a contact add or in the public `add_correspondent`, which queue
   nothing by themselves and are settled by (b) or (c); (b) after the commit that stores a grant of that sender's device, and (c) at
-  the first drain after an open and at each drain that ended a copy; the receive itself queues the acknowledgement of a text of an
+  the first drain after an open and at each drain that ended a copy, each time for the entries of the network of the receiver that
+  settles; the receive itself queues the acknowledgement of a text of an
   accepted correspondent when it can. A trigger reads the owed range of the one account it names, or of each accepted correspondent that
   holds a contact (the one listing of the correspondent records that the grants use, one contact row each): one listing and one
   owed range per accepted account, and neither the entries nor the contacts of strangers are read; an account whose state cannot be
@@ -2199,10 +2235,9 @@ still the current one, its silence may mean that the receiver no longer holds it
 evicted the request), so the re-seal starts a new state from a verified bundle (rule R4 of ADR 0011) in the same record, and
 the old state stays archived. When another state is current, the re-seal uses that one. So one device address gets at most
 one stored new state for each re-seal wait, however many texts wait; only a late message that makes the silent state current
-again adds one. The network of a re-seal is the network of the drain that runs it, as for a fresh send (the awaiting record
-keeps none): a copy first sent by `Put` in one network is sealed again by `Put` in another when the sender holds a grant of
-that device's mailbox there, else by the intro queue; pinned by
-`a_new_seal_goes_out_in_the_network_of_the_drain_by_the_grant_held_there`. The plaintext is read from the history row of the
+again adds one. The network of a re-seal is the network of the copy: only the drain
+of that network seals it, by `Put` when the sender holds a grant of that device's mailbox there, else by the intro queue. A
+grant held in another network is never used; pinned by `a_new_seal_goes_out_only_in_the_drain_of_the_network_of_its_copy`. The plaintext is read from the history row of the
 text (ADR 0028 section 2.10) at the moment of the seal and dropped with the copy: the outbox keeps sealed bytes only and no second
 plaintext exists. The checks run in this order, the first that fires decides, and nothing is sealed before every one has passed:
 
@@ -2242,8 +2277,8 @@ pass, and the address waits as after any new seal that failed: the bundle was fe
 A copy of the first round is due before its wait has passed in two cases. The device of the contact started a new session state
 with this device: it may have removed the session it had, or never had it, for example when both sides write first at the same
 moment. Or this device started a new state because another copy sealed on the same state stayed silent. The transaction that stores
-the new state makes the copies of that device address due: all of them in the first case, those sealed on the silent state in the
-second. The own mailboxes are still read to empty first, a copy is still sealed again only once, a copy with no room in the queue
+the new state makes the copies of that device address due: all of them, in every network, in the first case; in the second those of
+the network of the silent copy that were sealed on the silent state, so a silence in one network causes no traffic in another. The own mailboxes are still read to empty first, a copy is still sealed again only once, a copy with no room in the queue
 stays awaiting, and no copy ends as failed for a missing acknowledgement before two waits after the text was written. A copy that no
 node had taken at that moment keeps its own wait. In the first case the random delay of the acknowledgement holds these copies only
 when an acknowledgement was queued before them: a new state that carries no text, or whose acknowledgement is still owed, sets no
@@ -2269,18 +2304,24 @@ once the text is older than its age limit plus the re-seal wait (`OutboxSettings
 **The inbox comes first.** (`crates/core/src/outbox/inbox_read.rs` for the rule, `crates/sdk/src/messenger/send/inbox_first.rs` and
 `crates/sdk/src/messenger/receiver/look.rs` for the look.) A copy a node took is sealed again, or ended because nothing acknowledged
 it, only after the own mailbox was read to empty. When a copy is due, the drain fetches the own mailbox once and opens nothing. The
-mailbox is empty when the answer is not full and the receiver has already handled every blob in it. A profile with mailboxes in
-several networks needs the same of each: an empty read that began after the copy became due and is not older than the longest delay.
-Without that proof the copy stays sent, and the report counts it (`waiting_for_inbox`). So one mailbox out of reach holds every due
-copy, also one sent in a network whose mailbox answers, and the command line, which reads one network in each process, ends no copy of
-a profile with mailboxes in two networks. The proof lives in memory. There is no time limit: the awaiting caps bound the room, a full
+mailbox is empty when the answer is not full and the receiver has already handled every blob in it. Which mailbox it is
+depends on how the copies of the message went (`AckPlace`). A `Put` copy arrives in the mailbox of its network, and the
+acknowledgement of a text goes out in the network it came in, so a message whose copies all went by `Put` needs its own mailbox
+alone. An intro node does not say in which network the receiver reads its queue, so a message that had a copy by intro may be
+acknowledged in any network: it needs an empty read of every own mailbox, and it keeps that need when a later copy goes by `Put` (the
+route byte `0x03` and the reach byte of its record). The mailbox of the drained network is read at that moment for its own copies.
+Any other mailbox needs an empty read that began after the copy became due and is not older than the longest delay, and a drain never
+makes that read: it uses what the receiver of that network recorded. So a drain ends a copy of another network with no request, once
+the mailbox of the copy was read. Without the proof the copy stays sent, and the report counts it (`waiting_for_inbox`). A profile
+with mailboxes in two networks ends the copies that went by `Put` with the command line too, which reads one network in each process;
+a message that had a copy by intro waits there until one process reads both, and its text reads as sent, never as delivered. The proof lives in memory. There is no time limit: the awaiting caps bound the room, a full
 room refuses a new text and removes nothing, and a copy that can no longer be sealed again does not hold the history retention (ADR
 0028 section 2.10). A copy that no node took in any round is not held back.
 
 A copy of the re-sealed round that is still queued follows the same rule, because a node took the first copy of the text: it is
 sent, and it ends as `Failed(Expired)` at its age limit, only with that proof. So a custodian that refuses it for good ends it only
 after the own mailboxes were read to empty; an acknowledgement that lands between that read and the refusal, a window of one drain,
-comes too late, as for an awaiting copy. For the mailbox of another network the empty read must not be older than the
+comes too late, as for an awaiting copy. For a mailbox that is not the one of the drained network the empty read must not be older than the
 longest delay nor have begun before the text was written, and at the age limit it must have begun at or after that limit. The new
 seal itself needed a read that began since its first copy was due, by its wait or early. Without the proof it keeps
 its state, the report counts it in `waiting_for_inbox`, and it is not sent. The other copies of the contact go out past it, and
@@ -2354,8 +2395,9 @@ the wait of its address. The counts of the run are zero while an address waits, 
 `ResendReport::nothing_left`. After a reopen the rows give the same counts; the wait of an address is in memory, so every address is due
 and `next_attempt` of the copies to send is the time of the call. A copy of an ended send is in neither number. A time that
 is not after the call means that the wait of the address is over, not that a resend moves the copy: a kept text or a queued copy held
-by a closed send gate, and a copy bound to another network (`Attempt::OtherNetwork`), are due at once and stay until the identity is
-reconfirmed or a resend runs on that network, so `to_send` stays above zero. A copy that is due early ("Re-seal") and whose text is
+by a closed send gate, and a copy or kept text of another network, are due at once and stay until the identity is
+reconfirmed or a resend runs on that network, so `to_send` stays above zero. The count of the copies to send of an address does not
+tell the networks apart, so their time is the first wait to end among the networks in which the address waits. A copy that is due early ("Re-seal") and whose text is
 past its age limit is due at once too and stays awaiting until its own wait has passed.
 
 **The id of a sent message and the contacts that still have something to send** (`crates/core/src/history/row_id.rs`,
@@ -2480,7 +2522,8 @@ read it stops the seal and the row stays kept. A device added to the contact aft
    | The node of the own mailbox hides an acknowledgement | A text that the contact read is sealed again once and ends as not acknowledged | One new seal for each text, which the receiver shows once; the node can already withhold every message | Milestone M2.5b: before a text ends for lack of an acknowledgement, the mailbox is also read at a second node of the swarm | `after_an_empty_read_the_copy_ends_as_before` |
    | The own mailbox moved to another node | An acknowledgement put at the old node is never read, with the same effect ("Residual: a node move", section 2.16.1) | Only after a change of the mailbox node, and only for contacts that hold the old grant | Milestone M2.5: the replication of registrations and of message blobs between the nodes of a swarm | `a_put_to_an_old_node_that_still_holds_the_version_is_taken_and_nothing_reaches_the_new_node` (`.../sessions/synthesized_target.rs`) |
    | A contact that holds a grant, or the node, keeps the own mailbox from running empty | The due copies to every contact keep their state, not only the ones to that contact; with the awaiting room or the queued room full new texts are refused | The awaiting caps, 4 096 copies for each account and 16 384 in all, and the queued caps for the copies sealed again that are queued; deleting a contact or its conversation frees its copies | For a contact, milestone M2.7: blocking a contact rotates the write key, and the blocked contact writes no more. A node can always refuse a read | `a_full_page_is_no_empty_read`, `a_full_awaiting_room_refuses_a_new_text_and_keeps_every_copy` |
-   | Mailboxes in several networks, one of them out of reach or not read | Every due copy keeps its state, also one of another network | The same caps | Milestone M2.2: each outbox row names the network of its send, so a copy needs the empty read of its own network only | `the_mailbox_of_a_second_network_must_be_read_too` |
+   | A message that had a copy by intro, when the sender or the receiver has mailboxes in several networks | A node keeps one intro queue for a device, whatever the network, so the receiver may read the copy in another network than the one of its send, and it owes the acknowledgement there. The copies keep their state, and the text reads as sent, while one mailbox of the sender is out of reach or not read in the same process. When the receiver holds no grant of the sender in the network where it read the copy, no acknowledgement is sent, and the text ends as not acknowledged although it was read | One new seal for each text, which the receiver shows once; the awaiting and queued caps; a message whose copies all went by `Put` needs its own mailbox alone | Milestone M2.2: a node keeps an intro queue for each network and every connection names its network, so a copy is read and acknowledged only in the network of its send, and needs the mailbox of that network alone | `the_mailbox_of_a_second_network_must_be_read_too`, `a_text_whose_first_copy_went_by_intro_needs_every_mailbox_after_it_went_by_put_too`, `an_owed_acknowledgement_is_queued_only_in_the_network_its_text_came_in` |
+   | A network whose mailbox this device reads no more | A copy that a node took, or that was sealed again, has no end: its text reads as sent, `waiting_for_inbox` counts it, and its row keeps its place, also against a new text of another network | 4 096 awaiting copies for each account and 16 384 in all, and the queued caps for the copies sealed again; deleting the contact or its conversation frees them | Milestone M2.2: the program can end the use of a network on this device, which ends every copy of that network here with no request. Until then the caps bound it: without an empty read of that mailbox an end would call a text that may have been read a failure | `what_is_left_of_a_network_keeps_its_state_until_its_mailbox_is_read` |
 
 **Code anchors.** `crates/core/src/outbox.rs` (`outbox/attempt.rs`, `outbox/settings.rs`, `outbox/state.rs`, `outbox/timing.rs`),
 `outbox/reseal.rs` (the verdict of the re-seal and the checks it shares with the pending verdict), `outbox/pending.rs` (the verdict on a kept text), `crates/core/src/time.rs` (seconds and milliseconds),
@@ -2982,7 +3025,7 @@ the setting does not cover: section 4, "Refusing strangers".
 after a rotation and no new grant by its next read) sends through the intro queue with a ticket, padded as above. The
 owner device answers a message that passes decrypt-then-bind from an accepted correspondent's device with a grant-only
 message (section 2.5.1), sent through that device's intro queue at the node the message came through and never `Put`,
-even when the owner holds a grant for that device (section 2.16.1, item 6). A blocked contact gets no answer. The owner device answers at most once per sender device, network and own registration version in one profile open, in memory only, and marks that answer once a node stored its blob or the device is written down for the fan-out (bound B1). When that node does not take the answer, the device is written down as still to be told, and the fan-out (section 2.15) tells it at the nodes of its contact. This is not at once. The copies for the contact that no node took go first, the acknowledgement of its message among them (15 s to 30 s), and the run that finds one waits 60 s for the next. A network that already waits because somebody else is still to be told keeps its wait, 16 min at most. A copy that no node takes holds the message back until its age limit (7 days by default). Until then the texts of the contact arrive through the intro queue. The device is written down in the same way for an answer that could not be sealed and for one whose node did not answer a request in its time. A device whose account was deleted, is marked changed or no longer lists it is not written down. Only when neither happened is the device answered again at its next intro message. Every answer is itself an intro message (section 2.16), so the answer of one device is a message from the other's intro queue: within one open B1 ends that exchange. Across opens it ends at the answer token: a grant-only control message whose grant the owner already holds at that registration version or a higher one brought nothing new and gets no answer (`IntroAnswer::minted`, read from the public header of the held grant before the gate stores the new one), so each device answers a given version of the other device's grant at most once. A message with text, and a control message whose grant the owner does not hold yet or holds at a lower version, are answered: that is the heal of a lost or stale grant. Only two devices that each refuse the other's grant (so neither is ever stored) still answer each other once per open each, as before 2.16.
+even when the owner holds a grant for that device (section 2.16.1, item 6). A blocked contact gets no answer. The owner device answers at most once per sender device, network and own registration version in one profile open, in memory only, and marks that answer once a node stored its blob or the device is written down for the fan-out (bound B1). When that node does not take the answer, the device is written down as still to be told, and the fan-out (section 2.15) tells it at the nodes of its contact. This is not at once. The copies for the contact in that network that no node took go first, the acknowledgement of its message among them (15 s to 30 s), and the run that finds one waits 60 s for the next. A network that already waits because somebody else is still to be told keeps its wait, 16 min at most. A copy of that network that no node takes holds the message back until its age limit (7 days by default); a copy of another network does not. Until then the texts of the contact arrive through the intro queue. The device is written down in the same way for an answer that could not be sealed and for one whose node did not answer a request in its time. A device whose account was deleted, is marked changed or no longer lists it is not written down. Only when neither happened is the device answered again at its next intro message. Every answer is itself an intro message (section 2.16), so the answer of one device is a message from the other's intro queue: within one open B1 ends that exchange. Across opens it ends at the answer token: a grant-only control message whose grant the owner already holds at that registration version or a higher one brought nothing new and gets no answer (`IntroAnswer::minted`, read from the public header of the held grant before the gate stores the new one), so each device answers a given version of the other device's grant at most once. A message with text, and a control message whose grant the owner does not hold yet or holds at a lower version, are answered: that is the heal of a lost or stale grant. Only two devices that each refuse the other's grant (so neither is ever stored) still answer each other once per open each, as before 2.16.
 
 **Linking a device (flow F06).** The temporary bundle's publication also opens a **temporary intro queue** at the node of the QR (§3.8.5), keyed by the same rule from the temporary id and device id and bound to the device authentication key that the temporary bundle carries (in place of a `DeviceList` join). The node accepts the temporary bundle, and with it the binding, only under the identity key whose hash is the temporary id, so nobody can open or bind a temporary queue for a temporary id whose key it does not hold. The queue lives as long as the temporary bundle (§3.8.12, LV1) and is deleted with it; its blobs draw on the linking reserve only, with the per-queue caps. After scan, check, confirm and the password or presence gate the existing device takes a ticket with `ReserveIntro` under the same limiter and purpose rules and puts the provisioning (§3.8.7) with `PutIntro`; the node address and the temporary id are public in the code and nothing secret is added. The provisioning carries the existing device's write grant and every grant the account received (section 2.5.1, "Received grants are account-wide"), so the new device writes its answers of linking step 3 to the existing device's mailbox as an own device and writes to every correspondent with a normal `Put` to the node the carried grant names (section 2.16.1), through the intro queue until then. The new device reads the temporary queue with `ReadIntro`, proven by the temporary bundle's device key, and accepts only a provisioning that passes the linking checks (§3.2). The publication limits (per requester prefix, live bundles per prefix and per node) are in §3.8.5 and §3.8.12. The earmark of the reserve is counted from two in-memory totals (the stored bytes of the reserve and the unused part of the earmarks, kept as one running sum), so it adds no walk over the queues and no store read to a `PutIntro` into a temporary queue; a publish that the reserve cannot hold is refused with the same one in-memory lookup as the global cap, before any signature (§3.8.5).
 
@@ -3116,7 +3159,7 @@ withdrawn). The intro ticket uses row 12 (the challenge nonce) unchanged. The `P
 read from the clock port, not drawn.
 
 The strings of this construction are held by the registry of `pigeon.` strings (ADR 0001 section 2.3; the signing domains are in
-`crates/proto/src/signing_domains.rs`) and, for the HKDF infos, by ADR 0013.
+`crates/proto/src/signing_domains/registry.rs`) and, for the HKDF infos, by ADR 0013.
 
 The strings of this construction are rows of that registry and are not copied here: `pigeon.mailbox-id.v1`, `pigeon.admission-token.v1` (a hash prefix, not a signed domain), `pigeon.intro-queue-key.v1`, `pigeon.mailbox-keys.v1`, `pigeon.mailbox-read.v1`, `pigeon.mailbox-put.v1`, `pigeon.intro-read.v1`, `pigeon.mailbox-confirm.v1`, `pigeon.intro-confirm.v1`, `pigeon.random.mailbox-key.v1`, `pigeon.random.mailbox-write-key.v1`, `pigeon.random.rotation-delay.v1`, `pigeon.random.recheck-interval.v1`, `pigeon.random.recheck-node.v1`, `pigeon.store.received-write-key.v1`, `pigeon.random.received-write-key-nonce.v1`, the retired `pigeon.mailbox-get.v1` and `pigeon.mailbox-register.v1` (they stay registered, old signatures exist, and are never signed again) and the withdrawn `pigeon.random.mailbox-id.v1` (it stays registered so no other work takes it).
 
@@ -3331,7 +3374,8 @@ The rule amends ADR 0018 §3.1 item 2 (one connection per node carried every pro
 - **Class N (named or outbound):** everything else: directory requests, `ReserveIntro`, `PutIntro`, `Challenge` with
   the purpose "intro read" (its subject is derived from the account), `ReadIntro` and intro confirm, `Put` into other
   mailboxes (in v1 the clear envelope header names the sender), signal `Send`; and the linking requests of
-  §3.8.4: `PublishLinkingBundle`, `FetchLinkingBundle`, `CloseLinking` and `Challenge` with the purpose "linking close".
+  §3.8.4: `PublishLinkingBundle`, `FetchLinkingBundle`, `CloseLinking` and `Challenge` with the purpose "linking close";
+  and `ProveAccess` with its `Challenge` of the purpose "network access", which name the account ([ADR 0039](0039-account-proof-on-a-private-connection.md)).
 - **Rule.** A client never sends class U and class N requests on the same connection. Each connection has its own
   fresh `PeerId` (ADR 0018 option A). A client that holds mailboxes in several networks uses separate connections per
   network anyway (each network is its own libp2p instance, §4.2).
@@ -3442,20 +3486,30 @@ is decoded, stored or spawned.
 
 `2 x RB + SB` is 384 MiB and `2 x RBd + SBd` is 96 MiB: that is what the four ledgers bound (480 MiB together).
 
-**Private networks add one term to the sum: the page caches of their stores.** `--max-incoming-connections` is the total of the node, and each private network
+**Private networks add two terms to the sum: the page caches of their stores and their members in memory.** `--max-incoming-connections` is the total of the node, and each private network
 takes a fixed part of it (16 by default, the dials to its own peers included). With 3 private networks the public instance
 admits 70 connections and the networks hold 3 x 16 = 48, 118 in all, so the transport windows stay at 118 x 13 x 801 312 B =
 1 229 212 608 B and the frame bodies at 118 MiB. Clients reach every network through the one client endpoint, whose requests draw
 on the same four ledgers, so those stay one set for the node. Each private network, and the empty set beside them, has stores of its
-own ([ADR 0038 section 2.4](0038-client-access-to-the-networks-of-a-node.md)): 7 SQLite connections, 5 to the directory, 1
-to the mailboxes and 1 to the intro queues, each with a page cache of at most 2 MiB (the SQLite default of 2 000 KiB, rounded up). With 3
-private networks that is 4 x 7 x 2 MiB = 56 MiB, so the sum is 1 786.3 + 56 = 1 842.3 MiB = **1.80 GiB**, 1 906.3 MiB = 1.86 GiB with
-the 64 MiB baseline, under 2 GiB (computed). A 2 GiB host then has about 141 MiB for what is outside the sum, and about 89 MiB with
-a QUIC listener on. **Measured** (2026-12-23, release, `memory_rss::page_caches`): 28 connections with a full cache hold 44 636 KiB,
-1 594 KiB each. Each private network also keeps its registrations and the hashes of its admission tokens in memory
+own ([ADR 0038 section 2.4](0038-client-access-to-the-networks-of-a-node.md)): 12 SQLite connections, a writer and a
+reader for each of the 5 stores of the directory, 1
+to the mailboxes and 1 to the intro queues, each with a page cache of at most 2 100 KiB (the SQLite default of 2 000 KiB of pages, and what
+it keeps beside them). With 3 private networks that is 4 x 12 x 2 100 KiB = 98.4 MiB. Each private network keeps its members in memory, at most 11.66 MiB
+([ADR 0039 section 2.4](0039-account-proof-on-a-private-connection.md#24-the-memory-bound)), 35.0 MiB for 3. So the sum is
+1 786.3 + 98.4 + 35.0 = 1 919.7 MiB = **1.87 GiB**, 1 983.7 MiB = 1.94 GiB with
+the 64 MiB baseline, under 2 GiB (computed). A 2 GiB host then has about 64 MiB for what is outside the sum, and about 12 MiB with
+a QUIC listener on: too little, because the defaults are sized for a node with no private network. A node with private
+networks needs 2.25 GiB for up to 3 of them and 37 MiB more for each further one, or a lower `--max-incoming-connections`: by
+6 for the first network and by 4 for each further one (118 to 104 with 3), and by 17 in all with QUIC on and 3 networks (118
+to 101). That keeps about 198 MiB for what is outside the sum (computed: 24.6 MiB of page caches for a set of stores, 11.66 MiB
+of members, 10.93 MiB for a TCP connection and 11.4 MiB for a QUIC one). With 3 networks at 104 connections strangers have 41
+slots of the public instance and not 55. **Measured** (2026-12-25, release, `memory_rss::page_caches`): 48 connections with a full cache hold 100 772 KiB,
+2 099 KiB each. Each private network also keeps its registrations and the hashes of its admission tokens in memory
 ([ADR 0038 section 2.2](0038-client-access-to-the-networks-of-a-node.md)): at most 512 bytes for each mailbox and 64 for each token, so
 (512 + 64) x its share of the stored bytes / 1 MiB, which is 72 KiB for each network at the defaults and 72 MiB at a share of
-128 GiB (computed; `an_entry_of_the_table_stays_under_its_bound` holds the sizes). What grows with the networks is outside the sum, as it is for the
+128 GiB (computed; `an_entry_of_the_table_stays_under_its_bound` holds the sizes). And it has one more connection to its
+directory, for the look for changed members (ADR 0039 section 2.3), which keeps no page: the 100 KiB that a connection holds
+beside its pages, for each private network (computed). These are outside the sum. What grows with the networks is outside the sum, as it is for the
 public instance: each instance has its own pool of 128 connections in their handshake, 4 x 128 = 512 at 3 networks, which the
 measurement below does not fill. **Measured** (2026-12-23, release,
 loopback, Linux on x86-64, `memory_rss::private_networks`): a node with 3 private networks and 118 connections open (70 public,

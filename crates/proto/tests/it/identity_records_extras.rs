@@ -438,21 +438,30 @@ fn appended(kind: Kind, with_format: bool, tail: &[u8]) -> Vec<u8> {
 #[test]
 fn the_records_are_signed_under_the_v2_domains_and_the_v1_strings_are_retired() {
     assert_eq!(RECORD_FORMAT, 2);
-    assert_eq!(IDENTITY_DOC_DOMAIN, Kind::IdentityDoc.domain());
-    assert_eq!(DEVICE_LIST_DOMAIN, Kind::DeviceList.domain());
-    assert_eq!(PROFILE_DOMAIN, Kind::Profile.domain());
+    assert_eq!(IDENTITY_DOC_DOMAIN.as_bytes(), Kind::IdentityDoc.domain());
+    assert_eq!(DEVICE_LIST_DOMAIN.as_bytes(), Kind::DeviceList.domain());
+    assert_eq!(PROFILE_DOMAIN.as_bytes(), Kind::Profile.domain());
     assert_eq!(
-        <IdentityDoc as IdentityRecordFields>::DOMAIN,
-        IDENTITY_DOC_DOMAIN
+        <IdentityDoc as IdentityRecordFields>::DOMAIN.as_bytes(),
+        IDENTITY_DOC_DOMAIN.as_bytes()
     );
     assert_eq!(
-        <DeviceList as IdentityRecordFields>::DOMAIN,
-        DEVICE_LIST_DOMAIN
+        <DeviceList as IdentityRecordFields>::DOMAIN.as_bytes(),
+        DEVICE_LIST_DOMAIN.as_bytes()
     );
-    assert_eq!(<Profile as IdentityRecordFields>::DOMAIN, PROFILE_DOMAIN);
-    assert_eq!(RETIRED_IDENTITY_DOC_DOMAIN, &b"pigeon.identity-doc.v1"[..]);
-    assert_eq!(RETIRED_DEVICE_LIST_DOMAIN, &b"pigeon.device-list.v1"[..]);
-    assert_eq!(RETIRED_PROFILE_DOMAIN, &b"pigeon.profile.v1"[..]);
+    assert_eq!(
+        <Profile as IdentityRecordFields>::DOMAIN.as_bytes(),
+        PROFILE_DOMAIN.as_bytes()
+    );
+    assert_eq!(
+        RETIRED_IDENTITY_DOC_DOMAIN.as_bytes(),
+        &b"pigeon.identity-doc.v1"[..]
+    );
+    assert_eq!(
+        RETIRED_DEVICE_LIST_DOMAIN.as_bytes(),
+        &b"pigeon.device-list.v1"[..]
+    );
+    assert_eq!(RETIRED_PROFILE_DOMAIN.as_bytes(), &b"pigeon.profile.v1"[..]);
 }
 
 #[test]

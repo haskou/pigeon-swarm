@@ -2,11 +2,10 @@
 //! The proof of a `ConfirmIntro` (ADR 0021 section 2.7): a device confirms
 //! processed blobs of its own intro queue at one node. The device
 //! authentication key, the active holder of `device_id` in the node's join,
-//! signs with `XEdDSA` the bytes of
-//! `pigeon_proto::mailbox_v1::intro_confirm_signed_bytes` (domain
-//! `pigeon.intro-confirm.v1`).
+//! signs with `XEdDSA` the domain `pigeon.intro-confirm.v1` and the fields of
+//! `pigeon_proto::mailbox_v1::node_bound_confirm_fields`.
 //!
-//! The layout is the linking confirm's after the domain (ADR 0025 section
+//! The fields are the linking confirm's (ADR 0025 section
 //! 2.8.3), so the domain is the only separator: it differs at byte 7, and from
 //! `pigeon.intro-read.v1` at byte 13. The queue key is derived here from the
 //! account and the device ([`crate::intro_queue_key`]) on both sides, so the
@@ -17,7 +16,7 @@
 
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_v1::{
-    ConfirmStatementError, INTRO_CONFIRM_DOMAIN, IntroBlobNames, intro_confirm_signed_bytes,
+    ConfirmStatementError, INTRO_CONFIRM_DOMAIN, IntroBlobNames, node_bound_confirm_fields,
 };
 
 use crate::account::AccountId;
@@ -26,7 +25,7 @@ use crate::device_auth::{DeviceAuthKey, DeviceAuthPublicKey, DeviceAuthSignature
 use crate::intro_queue_key::intro_queue_key;
 use crate::mailbox_proof::MailboxProofError;
 
-const _: () = assert!(INTRO_CONFIRM_DOMAIN.len() == 23);
+const _: () = assert!(INTRO_CONFIRM_DOMAIN.as_bytes().len() == 23);
 
 /// An intro confirm proof: the device authentication key's signature over the
 /// confirm of a list of blob names of its intro queue at one node. Public
@@ -58,9 +57,9 @@ impl IntroConfirmProof {
         let device_public_key = device_key
             .public_key()
             .map_err(|_| MailboxProofError::Internal)?;
-        let signed = Self::signed_bytes(node_peer_id, account_id, device_id, nonce, names)?;
+        let signed = Self::signed_fields(node_peer_id, account_id, device_id, nonce, names)?;
         let signature = device_key
-            .sign(&signed)
+            .sign(INTRO_CONFIRM_DOMAIN, &signed)
             .map_err(|_| MailboxProofError::Internal)?;
         let proof = Self(signature);
         proof
@@ -107,20 +106,20 @@ impl IntroConfirmProof {
         nonce: &ChallengeNonce,
         names: &IntroBlobNames,
     ) -> Result<(), MailboxProofError> {
-        let signed = Self::signed_bytes(node_peer_id, account_id, device_id, nonce, names)?;
+        let signed = Self::signed_fields(node_peer_id, account_id, device_id, nonce, names)?;
         device_public_key
-            .verify(&signed, &self.0)
+            .verify(INTRO_CONFIRM_DOMAIN, &signed, &self.0)
             .map_err(|_| MailboxProofError::InvalidSignature)
     }
 
-    /// The bytes that the device key signs, rebuilt from the values the
-    /// verifier holds; the queue key is derived from `account_id` and
+    /// The bytes that the device key signs after `INTRO_CONFIRM_DOMAIN`, rebuilt
+    /// from the values the verifier holds; the queue key is derived from `account_id` and
     /// `device_id`.
     ///
     /// # Errors
     ///
     /// [`MailboxProofError::NodePeerId`] for an empty or over-long peer id.
-    pub fn signed_bytes(
+    pub fn signed_fields(
         node_peer_id: &[u8],
         account_id: &AccountId,
         device_id: DeviceId,
@@ -128,7 +127,7 @@ impl IntroConfirmProof {
         names: &IntroBlobNames,
     ) -> Result<Vec<u8>, MailboxProofError> {
         let queue = intro_queue_key(account_id.as_bytes(), device_id.get());
-        intro_confirm_signed_bytes(node_peer_id, &queue, nonce, names).map_err(statement_error)
+        node_bound_confirm_fields(node_peer_id, &queue, nonce, names).map_err(statement_error)
     }
 
     /// The 64 signature bytes, the `auth_proof` field of the request.

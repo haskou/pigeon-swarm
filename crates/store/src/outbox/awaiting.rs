@@ -2,79 +2,91 @@
 //! The record of a message copy a node took, which waits for the end-to-end
 //! acknowledgement of its receiver (ADR 0021 section 2.6.2): no blob, ever.
 //!
-//! Format 2, exactly 76 bytes: the format byte, the message id (16), the
-//! attempt byte (`0x01` first, `0x02` re-seal: only a message copy waits), the
-//! route byte of the copy (`0x01` mailbox put, `0x02` intro), the time a node
-//! took it and the time it is due (`u64` big-endian each, unix seconds), the
-//! history index of its text (`u64` big-endian) and the base key of the session
-//! state it was sealed on (33, canonical). Anything else is not a record; an
-//! older format has no reader. It is never pruned: only a move of the state
-//! table ends it.
+//! Format 3, exact, no trailing byte, 78 to 332 bytes: the format byte, the
+//! message id (16), the attempt byte (`0x01` first, `0x02` re-seal: only a
+//! message copy waits), the reach byte (`0x01` the acknowledgement may arrive in
+//! the network of the copy alone, `0x02` in any), the time a node took it and
+//! the time it is due (`u64` big-endian each, unix seconds), the history index
+//! of its text (`u64` big-endian), the base key of the session state it was
+//! sealed on (33, canonical) and, behind a one-byte length (1 to 255), the id of
+//! the network it was sent in. Anything else is not a record; an older format
+//! has no reader. It is never pruned: only a move of the state table ends it.
 
 use pigeon_core::outbox::{
     MESSAGE_ID_LEN, MessageId,
     attempt::Attempt,
+    inbox_read::{AckPlace, AckReach},
     settings::OutboxSettings,
     state::{CopyKind, Round},
     timing::AckWait,
 };
-use pigeon_core::record::RecordReader;
+use pigeon_core::record::{RecordReader, RecordWriter};
 use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
 
-use super::copy::{QueuedCopy, ROUTE_INTRO, ROUTE_MAILBOX};
+use super::copy::{QueuedCopy, put_short};
 use super::state_key::StateBaseKey;
 
 /// The format byte of the one layout this version writes and reads.
-const FORMAT: u8 = 2;
+const FORMAT: u8 = 3;
 
-/// The exact length of a record.
-pub(super) const LENGTH: usize = 1 + MESSAGE_ID_LEN + 1 + 1 + 8 + 8 + 8 + BASE_KEY_BYTES;
+/// The reach byte of a copy that is acknowledged in its own network alone.
+const REACH_OWN_NETWORK: u8 = 0x01;
+
+/// The reach byte of a copy of a message that had a copy by intro.
+const REACH_EVERY_NETWORK: u8 = 0x02;
 
 /// What an awaiting record says without the state of its copy, for the reads that return no key:
 /// the check of a key is a curve operation, and one page of a conversation reads thousands of
 /// records.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct AwaitingFacts {
     id: MessageId,
     attempt: Attempt,
     round: Round,
-    route: u8,
+    ack_reach: AckReach,
     wait: AckWait,
+    network: Vec<u8>,
 }
 
 impl AwaitingFacts {
-    /// The facts of the message copy `id`, `attempt` of its message, sent by the route of `route`
-    /// (a route byte of a queued copy), which waits as `wait` says; `None` for a control attempt or
-    /// a route byte that is not one.
-    fn new(id: MessageId, attempt: Attempt, route: u8, wait: AckWait) -> Option<Self> {
+    /// The facts of the message copy `id`, `attempt` of its message, sent in the network of `place`
+    /// and acknowledged within its reach, which waits as `wait` says; `None` for a control attempt
+    /// or a place with no network id.
+    fn new(id: MessageId, attempt: Attempt, place: AckPlace<'_>, wait: AckWait) -> Option<Self> {
         let CopyKind::Message(round) = attempt.kind() else {
             return None;
         };
-        let known_route = route == ROUTE_MAILBOX || route == ROUTE_INTRO;
-        known_route.then_some(Self {
+        (!place.network.is_empty()).then(|| Self {
             id,
             attempt,
             round,
-            route,
+            ack_reach: place.reach,
             wait,
+            network: place.network.to_vec(),
         })
     }
 
     /// The facts and the unchecked bytes of the state of a stored value, or `None` for a value
-    /// that breaks any other rule of the layout: the length is checked before any field is read.
+    /// that breaks any other rule of the layout.
     fn read(value: &[u8]) -> Option<(Self, [u8; BASE_KEY_BYTES])> {
-        let mut reader = RecordReader::open_exact(value, FORMAT, LENGTH).ok()?;
+        let mut reader = RecordReader::open(value, FORMAT).ok()?;
         let id = MessageId::from_bytes(reader.array::<MESSAGE_ID_LEN>().ok()?);
         let attempt_byte = reader.u8().ok()?;
-        let route = reader.u8().ok()?;
+        let reach = match reader.u8().ok()? {
+            REACH_OWN_NETWORK => AckReach::OwnNetwork,
+            REACH_EVERY_NETWORK => AckReach::EveryNetwork,
+            _ => return None,
+        };
         let wait = AckWait {
             sent_at: reader.u64().ok()?,
             due_at: reader.u64().ok()?,
         };
         let attempt = Attempt::from_parts(attempt_byte, reader.u64().ok()?)?;
         let state = reader.array::<BASE_KEY_BYTES>().ok()?;
+        let network = reader.prefixed_u8().ok()?;
         reader.finish().ok()?;
-        Some((Self::new(id, attempt, route, wait)?, state))
+        let place = AckPlace { network, reach };
+        Some((Self::new(id, attempt, place, wait)?, state))
     }
 
     /// The facts a stored value holds. Every rule of the layout applies but the canonical form of
@@ -95,16 +107,19 @@ impl AwaitingFacts {
 
     /// The stored value of these facts and the bytes `state` of the state of the copy.
     fn encode(&self, state: &[u8; BASE_KEY_BYTES]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(LENGTH);
-        out.push(FORMAT);
-        out.extend_from_slice(self.id.as_bytes());
-        out.push(self.attempt.as_byte());
-        out.push(self.route);
-        out.extend_from_slice(&self.wait.sent_at.to_be_bytes());
-        out.extend_from_slice(&self.wait.due_at.to_be_bytes());
-        out.extend_from_slice(&self.attempt.history_index().to_be_bytes());
-        out.extend_from_slice(state);
-        out
+        let mut out = RecordWriter::new(FORMAT);
+        out.put(self.id.as_bytes());
+        out.put_u8(self.attempt.as_byte());
+        out.put_u8(match self.ack_reach {
+            AckReach::OwnNetwork => REACH_OWN_NETWORK,
+            AckReach::EveryNetwork => REACH_EVERY_NETWORK,
+        });
+        out.put_u64(self.wait.sent_at);
+        out.put_u64(self.wait.due_at);
+        out.put_u64(self.attempt.history_index());
+        out.put(state);
+        put_short(&mut out, &self.network);
+        out.finish()
     }
 
     /// Which seal of its text the copy was.
@@ -116,11 +131,16 @@ impl AwaitingFacts {
     pub(super) const fn wait(&self) -> AckWait {
         self.wait
     }
+
+    /// The id bytes of the network the copy was sent in.
+    pub(super) fn network(&self) -> &[u8] {
+        &self.network
+    }
 }
 
 /// A message copy a node took, awaiting its acknowledgement. Public data: no
 /// secret key, no address, no blob; its `Debug` output shows no byte of the base key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AwaitingRecord {
     facts: AwaitingFacts,
     state: StateBaseKey,
@@ -136,7 +156,7 @@ impl AwaitingRecord {
         let facts = AwaitingFacts::new(
             *copy.id(),
             copy.attempt(),
-            copy.route().byte(),
+            copy.ack_place(),
             settings.ack_wait(round, copy.enqueued_at(), now),
         )?;
         let state = copy.state()?;
@@ -162,10 +182,14 @@ impl AwaitingRecord {
         self.facts.round()
     }
 
-    /// Whether the copy went by the intro queue (else by a mailbox put).
+    /// Where the acknowledgement of the copy may arrive: the network it was sent in, and whether
+    /// any other may hold it too.
     #[must_use]
-    pub const fn went_by_intro(&self) -> bool {
-        self.facts.route == ROUTE_INTRO
+    pub fn ack_place(&self) -> AckPlace<'_> {
+        AckPlace {
+            network: self.facts.network(),
+            reach: self.facts.ack_reach,
+        }
     }
 
     /// When a node took the copy and when it is due: as fixed when the node took it, or sooner for
@@ -187,7 +211,7 @@ impl AwaitingRecord {
     }
 
     /// The record a stored value holds, or `None` for a value that is not
-    /// exactly one: the length is checked before any field is read.
+    /// exactly one.
     pub(super) fn decode(value: &[u8]) -> Option<Self> {
         let (facts, state) = AwaitingFacts::read(value)?;
         let state = StateBaseKey::from_bytes(&state).ok()?;
@@ -196,17 +220,19 @@ impl AwaitingRecord {
 }
 
 /// The stored value `value` with its copy due at `now` (unix seconds) or before, as it was, or
-/// `None` for one that no new session state moves: no copy of the first round, or one sealed on
-/// another state than `sealed_on`. The time a node took the copy stays, and the key of the state is
-/// copied as it is, with no check.
+/// `None` for one that no new session state moves: a copy of the re-sealed round, or one that was
+/// not sealed on the state and sent in the network of `of`. The time a node took the copy stays,
+/// and the key of the state is copied as it is, with no check.
 pub(super) fn due_at_the_latest(
     value: &[u8],
-    sealed_on: Option<&StateBaseKey>,
+    of: Option<(&StateBaseKey, &[u8])>,
     now: u64,
 ) -> Option<Vec<u8>> {
     let (mut facts, state) = AwaitingFacts::read(value)?;
     let moves = facts.round == Round::First
-        && sealed_on.is_none_or(|sealed_on| *sealed_on.as_bytes() == state);
+        && of.is_none_or(|(sealed_on, network)| {
+            *sealed_on.as_bytes() == state && facts.network == network
+        });
     moves.then(|| {
         facts.wait.due_at = facts.wait.due_at.min(now);
         facts.encode(&state)

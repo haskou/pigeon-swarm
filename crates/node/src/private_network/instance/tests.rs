@@ -65,7 +65,7 @@ async fn listening(instance: &mut PrivateInstance) -> Multiaddr {
         _ => None,
     })
     .await;
-    instance.with_local_peer_id(address)
+    with_local_peer_id(address, instance.local_peer_id())
 }
 
 fn socket(address: &Multiaddr) -> SocketAddr {

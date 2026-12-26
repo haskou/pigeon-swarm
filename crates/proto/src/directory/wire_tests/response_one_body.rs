@@ -9,8 +9,8 @@
 use super::one_body::with_unreadable_tail;
 use super::*;
 
-/// The tag of every response body field (`DirectoryResponse` fields 1 to 9).
-const RESPONSE_TAGS: [u8; 9] = [0x0a, 0x12, 0x1a, 0x22, 0x2a, 0x32, 0x3a, 0x42, 0x4a];
+/// The tag of every response body field (`DirectoryResponse` fields 1 to 10).
+const RESPONSE_TAGS: [u8; 10] = [0x0a, 0x12, 0x1a, 0x22, 0x2a, 0x32, 0x3a, 0x42, 0x4a, 0x52];
 
 fn response_tag(response: &DirectoryResponse) -> u8 {
     response.encode().unwrap()[0]

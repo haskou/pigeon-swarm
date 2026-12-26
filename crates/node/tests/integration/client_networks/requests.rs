@@ -11,12 +11,14 @@ use pigeon_proto::{
     directory::{DirectoryRequest, DirectoryResponse, HandleIndexKind, RecordKind},
     mailbox_v1::{
         ChallengeRequest, CloseLinking, ConfirmIntro, ConfirmLinkingIntro, FetchLinkingBundle, Get,
-        IntroBlobNames, IntroTicket, LinkingBundleBytes, Request, Response,
-        intro_confirm_signed_bytes, notify::NotifyKind,
+        INTRO_CONFIRM_DOMAIN, IntroBlobNames, IntroTicket, LinkingBundleBytes, Request, Response,
+        node_bound_confirm_fields, notify::NotifyKind,
     },
 };
 
-use super::support::{answer, ask_set, client_in, intro_blob, publish, username, username_key};
+use super::support::{
+    answer, ask_set, client_in, intro_blob, proven_in, publish, username, username_key,
+};
 use crate::common::{
     TestClient, WAIT,
     intro_node::{
@@ -75,8 +77,9 @@ const fn directory_kind(request: &DirectoryRequest) -> usize {
         DirectoryRequest::LookupHandle { .. } => 11,
         DirectoryRequest::SearchHandles { .. } => 12,
         // They are about the connection, and no set answers them: `open_network`
-        // has their tests.
+        // and `access` have their tests.
         DirectoryRequest::OpenNetwork { .. }
+        | DirectoryRequest::ProveAccess(_)
         | DirectoryRequest::Unreadable(_)
         | DirectoryRequest::UnreadableOpenNetwork(_) => KINDS,
     }
@@ -100,6 +103,8 @@ const fn mailbox_kind(request: &Request) -> usize {
         Request::Challenge(ChallengeRequest::LinkingClose(_)) => 25,
         Request::CloseLinking(_) => 26,
         Request::ConfirmLinkingIntro(_) => 27,
+        // As above: it is about the connection.
+        Request::Challenge(ChallengeRequest::NetworkAccess(_)) => KINDS,
     }
 }
 
@@ -178,6 +183,8 @@ impl Sets<'_> {
 struct Talk<'a> {
     line: Line<'a>,
     peer: PeerId,
+    /// The device that every connection proves to be, of the account of the asker.
+    proven: Option<&'a Device>,
     said: Vec<Said>,
 }
 
@@ -238,7 +245,9 @@ impl Talk<'_> {
         if let Line::Sets(..) = self.line {
             return;
         }
-        let (mut client, peer) = client_in(asker.served, asker.scope).await;
+        // A connection that proved an account holds no stream of a mailbox either.
+        let proven = self.proven.filter(|_| matches!(kind, NotifyKind::Intro));
+        let (mut client, peer) = asker.client(proven).await;
         let mut stream = client.open_unsubscribed(peer, kind).await;
         let nonce = stream.nonce(&mut client).await;
         let bytes = subscribe(&peer, &nonce);
@@ -259,8 +268,25 @@ impl Asker<'_> {
     /// Sends one request of every kind, one after the other, and returns what the
     /// node said in the order of the kinds.
     pub async fn ask_all(&self) -> Vec<Said> {
-        let (client, peer) = client_in(self.served, self.scope).await;
-        let said = self.ask_on(Line::Connection(Box::new(client)), peer).await;
+        self.ask_all_as(None).await
+    }
+
+    /// The same on connections that prove to be the device of the asker.
+    pub async fn ask_all_proven(&self) -> Vec<Said> {
+        self.ask_all_as(Some(self.device)).await
+    }
+
+    async fn client(&self, proven: Option<&Device>) -> (TestClient, PeerId) {
+        match proven {
+            None => client_in(self.served, self.scope).await,
+            Some(device) => proven_in(self.served, self.scope, (self.account, device)).await,
+        }
+    }
+
+    async fn ask_all_as(&self, proven: Option<&Device>) -> Vec<Said> {
+        let (client, peer) = self.client(proven).await;
+        let line = Line::Connection(Box::new(client));
+        let said = self.ask_on(line, peer, proven).await;
         let kinds: Vec<_> = said.iter().map(|said| said.kind).collect();
         assert_eq!(
             kinds,
@@ -273,13 +299,14 @@ impl Asker<'_> {
     /// The same requests, but the notify streams, to the services of `sets` themselves.
     pub async fn ask_sets(&self, sets: &Sets<'_>) -> Vec<Said> {
         let node = &self.served.node;
-        self.ask_on(Line::Sets(node, sets), node.peer).await
+        self.ask_on(Line::Sets(node, sets), node.peer, None).await
     }
 
-    async fn ask_on(&self, line: Line<'_>, peer: PeerId) -> Vec<Said> {
+    async fn ask_on(&self, line: Line<'_>, peer: PeerId, proven: Option<&Device>) -> Vec<Said> {
         let mut talk = Talk {
             line,
             peer,
+            proven,
             said: Vec::new(),
         };
         self.ask_directory(&mut talk).await;
@@ -384,7 +411,7 @@ impl Asker<'_> {
             .await;
         let nonce = talk.challenge(read_intro).await;
         let names = IntroBlobNames::new(vec![intro_blob_name(&intro_blob(self.network))]).unwrap();
-        let signed = intro_confirm_signed_bytes(
+        let signed = node_bound_confirm_fields(
             &talk.peer.to_bytes(),
             &queue_key_of(account, device),
             &nonce,
@@ -395,7 +422,7 @@ impl Asker<'_> {
             account_id: account.account_id_bytes(),
             device_id: device.id,
             names,
-            auth_proof: key_of.sign(&signed),
+            auth_proof: key_of.sign(INTRO_CONFIRM_DOMAIN, &signed),
             challenge_nonce: nonce,
         }))
         .await;

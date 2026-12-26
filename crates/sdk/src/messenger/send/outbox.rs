@@ -6,9 +6,14 @@
 //! also after a restart. A text kept as a pending row (ADR 0021 section 2.6.2, "Pending") is
 //! settled first, by the verdict of `pending.rs` for each row, and sealed per device before the
 //! queued copies of that device are sent.
+//!
+//! A drain is of one network. A text, a copy or an owed acknowledgement of another network causes
+//! no request and no change of its row, but for the local ends that apply in every network: the age
+//! limit, a re-sealed round nothing answered, a holder, contact or history row that is gone. It
+//! goes out when its own network is drained, and the report counts it as left until then.
 
 use pigeon_core::outbox::{
-    inbox_read::{OwnMailboxes, QueuedAge},
+    inbox_read::QueuedAge,
     left::{AddressToSend, AwaitingCopy, Left},
     state::{DeliveryState as CoreState, DropReason, Trigger},
 };
@@ -17,7 +22,10 @@ use pigeon_crypto::{
     session::record::SessionRecordAddress,
 };
 use pigeon_proto::identity_records::NetworkId;
-use pigeon_store::outbox::{QueuedCopy, Route};
+use pigeon_store::{
+    error::{OutboxError, StoreError},
+    outbox::{QueuedCopy, Route},
+};
 
 use super::{
     CardNodes,
@@ -55,17 +63,15 @@ pub(super) enum Attempt {
     /// Its grant was refused, or it was acknowledged while a node was asked: the head of the queue
     /// is read again and settled by what holds now.
     LookAgain,
-    /// A `Put` copy sealed for another network than this resend names: it stays queued, and
-    /// no wait is set, for nothing failed.
-    OtherNetwork,
 }
 
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// Sends again the copies the outbox holds for `account`, in the order they
     /// were queued, for the devices whose wait is over (module documentation). A front end calls
     /// it at the open and on a tick while unlocked, as it calls
-    /// [`Messenger::run_due_rotations`](crate::Messenger::run_due_rotations); `network` is the
-    /// network the copies were sent in, whose grants the `Put` copies go by. `target` names the
+    /// [`Messenger::run_due_rotations`](crate::Messenger::run_due_rotations), once for each network
+    /// of the profile: only the copies that were sent in `network`, which `inbox` must read, go
+    /// out, and the others are left for a resend in their own network. `target` names the
     /// nodes to ask and must name `account`: a [`ContactCard`] the recipient issued, or a
     /// [`MessagingTarget`] this device made of the held contact; a `Put` copy goes to the node the
     /// held grant names, whichever target is passed (ADR 0021 section 2.16.1).
@@ -81,15 +87,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// The inbox comes first: when the wait of a copy that a node took is over, or a copy that was
     /// sealed again is still queued, the own mailbox of `inbox` is fetched once, and nothing in it
-    /// is opened, handed out or confirmed. Until the own mailboxes were read to empty the copy
-    /// keeps its state, is not sent, and [`ResendReport::waiting_for_inbox`] counts it: read the
-    /// inbox of every network of the profile until it gives nothing, then resend again at once. If
-    /// that resend still counts copies, or the inbox cannot be read, wait as after a failed send
-    /// before the next try.
+    /// is opened, handed out or confirmed. Until the mailbox of its network was read to empty the
+    /// copy keeps its state, is not sent, and [`ResendReport::waiting_for_inbox`] counts it; a
+    /// message that had a copy by intro needs the mailbox of every network. Read the inbox of every
+    /// network of the profile until it gives nothing, then resend again at once. If that resend
+    /// still counts copies, or the inbox cannot be read, wait as after a failed send before the
+    /// next try.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
-    /// [`SdkError::ReceiverOfAnotherProfile`] for a receiver of another profile;
+    /// [`SdkError::ReceiverOfAnotherProfile`] for a receiver of another profile and
+    /// [`SdkError::ReceiverOfAnotherNetwork`] for one that does not read `network`;
     /// [`SdkError::Transport`] when no intro node of the card answers the directory (every copy
     /// stays queued and its address waits); [`SdkError::PeerRecord`], [`SdkError::PeerBundle`]
     /// and [`SdkError::PeerEquivocation`] for records a node served that do not verify;
@@ -103,6 +111,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         target: &T,
         network: &SdkNetworkId,
     ) -> Result<ResendReport, SdkError> {
+        // Before the drain and the settle after it: both ask nodes in the network of the receiver.
+        inbox.check_reads(self.profile, network.as_proto())?;
         let target = target.messaging_target();
         let drained = self.drain_queued(inbox, account, &target, network).await;
         let ended = drained
@@ -115,8 +125,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// What the outbox holds for `account` after a run, read from the stored rows and the waits of
-    /// this open: the copies and kept texts to send, the copies awaiting their acknowledgement
-    /// and the earliest time a resend has something to do (`pigeon_core::outbox::left`).
+    /// this open, in every network: the copies and kept texts to send, the copies awaiting their
+    /// acknowledgement and the earliest time a resend has something to do
+    /// (`pigeon_core::outbox::left`).
     fn left_of(&self, account: &AccountId) -> Result<Left, SdkError> {
         let rows = self.profile.outbox_left_rows(account)?;
         let now_ms = timestamp_ms(self.clock.as_ref())?;
@@ -127,17 +138,22 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .iter()
             .map(|row| AddressToSend {
                 copies: row.copies,
-                due_ms: self.outbox.due_at(&row.address, now_ms, longest_ms),
+                due_ms: self
+                    .outbox
+                    .earliest_due_at(&row.address, now_ms, longest_ms),
             })
             .collect();
-        let awaiting: Vec<AwaitingCopy> = rows
-            .awaiting
-            .iter()
-            .map(|row| AwaitingCopy {
+        let mut awaiting = Vec::with_capacity(rows.awaiting.len());
+        for row in &rows.awaiting {
+            let network = NetworkId::new(row.network.clone())
+                .map_err(|_| StoreError::from(OutboxError::RecordMalformed))?;
+            awaiting.push(AwaitingCopy {
                 reseal_due_ms: settings.reseal_due_ms(row.wait, now_ms),
-                address_due_ms: self.outbox.due_at(&row.address, now_ms, longest_ms),
-            })
-            .collect();
+                address_due_ms: self
+                    .outbox
+                    .due_at(&row.address, &network, now_ms, longest_ms),
+            });
+        }
         Ok(Left::of(&to_send, &awaiting))
     }
 
@@ -150,13 +166,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         network: &SdkNetworkId,
     ) -> Result<ResendReport, SdkError> {
         let card = target.card();
-        if !inbox.is_of(self.profile) {
-            return Err(SdkError::ReceiverOfAnotherProfile);
-        }
-        self.first_own_check_over(network.as_proto()).await;
+        let network = network.as_proto();
+        self.first_own_check_over(network).await;
         self.refuse_when_removed_dropping()?;
         self.profile.prune_finished_copies()?;
-        let network = network.as_proto();
         let claimed = *account.as_crypto();
         // The card says which nodes to ask; a card of another account has no copy to send here.
         if card.account_bytes() != claimed.as_bytes() || !self.profile.queues_account(&claimed)? {
@@ -167,14 +180,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // address of the account, so a contact whose nodes are gone still gives its room back.
         let aged = self
             .profile
-            .expire_queued_for_account(&claimed, &OwnMailboxes::unread())?;
+            .expire_queued_for_account(&claimed, &self.profile.own_mailboxes(network, None)?)?;
         report.failed += aged.ended;
         if !self.profile.queues_account(&claimed)? {
             return Ok(report);
         }
         // The look waits for the own mailbox node, so everything below is read after it.
         let mailboxes = self
-            .look_when_due(inbox, &claimed, aged.waiting_for_inbox > 0)
+            .look_when_due(inbox, &claimed, network, aged.waiting_for_inbox > 0)
             .await?;
         // What the stored contact says before any other node is asked: the devices whose copies
         // could go, and whether the contact exists at all.
@@ -190,22 +203,24 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .settle_awaiting(&claimed, &before, &mailboxes, &mut report)
             .await?;
         // The kept texts the local rules end or let move, before any other node is asked.
-        let due_pending = self.settle_pending(&claimed, &before, &mut report).await?;
+        let due_pending = self
+            .settle_pending(&claimed, &before, network, &mut report)
+            .await?;
         // Nothing to send and nothing to seal: no other node is asked. A copy that waits for the
-        // inbox is queued and not sent.
-        if due_reseals.is_empty()
-            && due_pending.is_empty()
-            && (aged.all_wait_for_the_inbox() || !self.profile.holds_unsent_copy(&claimed)?)
-        {
+        // inbox and a copy of another network are queued and not sent.
+        if due_reseals.is_empty() && due_pending.is_empty() && aged.sendable == 0 {
             return Ok(report);
         }
         let now_ms = timestamp_ms(self.clock.as_ref())?;
         let settings = self.profile.outbox_settings();
         let due = |device: &RemoteDevice| -> Result<bool, SdkError> {
             let address = SessionRecordAddress::of(device)?;
-            Ok(self
-                .outbox
-                .is_due(address.as_str(), now_ms, duration_ms(settings.max_delay())))
+            Ok(self.outbox.is_due(
+                address.as_str(),
+                network,
+                now_ms,
+                duration_ms(settings.max_delay()),
+            ))
         };
         let mut any_due = false;
         for device in &before {
@@ -223,7 +238,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             Ok(fetched) => fetched,
             Err(error) => {
                 for device in &before {
-                    self.wait_after_failure(device, now_ms)?;
+                    self.wait_after_failure(device, network, now_ms)?;
                 }
                 return Err(error);
             }
@@ -303,7 +318,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             dropped += self
                 .profile
                 .drop_queued_for_address(&address, DropReason::DeviceNotActive)?;
-            self.outbox.cleared(address.as_str());
+            self.outbox.forgotten(address.as_str());
         }
         Ok(dropped)
     }
@@ -324,18 +339,23 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
         let address = SessionRecordAddress::of(device)?;
         let now_ms = timestamp_ms(self.clock.as_ref())?;
-        let failures = self.outbox.failures(address.as_str());
-        let due_ms = self.outbox.due_at(address.as_str(), now_ms, u64::MAX);
+        let network = pass.network;
+        let failures = self.outbox.failures(address.as_str(), network);
+        let due_ms = self
+            .outbox
+            .due_at(address.as_str(), network, now_ms, u64::MAX);
         let flushed = self.flush_address(inbox, pass, device).await;
-        self.outbox.failed(address.as_str(), failures, due_ms);
+        self.outbox
+            .failed(address.as_str(), network, failures, due_ms);
         flushed
     }
 
-    /// Sends the copies of `device` in the order they were queued, until the queue is empty or one
-    /// stays queued. Each copy that is past its age limit ends as `Failed(Expired)` first, and is
-    /// not counted (a resend ends the copies past the limit before it comes here); one that waits
-    /// for the inbox, by what is known of the own mailboxes, is passed over and stays queued; the
-    /// send gate runs before every send. A close of the handle ends it before the next copy.
+    /// Sends the copies of `device` in the drained network, in the order they were queued, until
+    /// none is left to send or one stays queued. Each copy that is past its age limit ends as
+    /// `Failed(Expired)` first, and is not counted (a resend ends the copies past the limit before
+    /// it comes here); one that waits for the inbox, by what is known of the own mailboxes, is
+    /// passed over and stays queued; the send gate runs before every send. A close of the handle
+    /// ends it before the next copy.
     pub(super) async fn flush_address<N: DirectoryNode>(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
@@ -352,7 +372,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         for _ in 0..settings.per_device() {
             let stops = point.stops().await;
             let Some(copy) = self.profile.queue_head(&address, pass.mailboxes)? else {
-                self.outbox.cleared(address.as_str());
+                self.outbox.cleared(address.as_str(), pass.network);
                 return Ok(flush);
             };
             if stops {
@@ -384,7 +404,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     continue;
                 }
                 Settled::Waits => {
-                    self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+                    self.wait_after_failure(
+                        device,
+                        pass.network,
+                        timestamp_ms(self.clock.as_ref())?,
+                    )?;
                     flush.still_queued += 1;
                     return Ok(flush);
                 }
@@ -412,32 +436,35 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     if self.profile.queue_state(&address, copy.id())?
                         == Some(CoreState::Acknowledged) => {}
                 Attempt::Retry => {
-                    self.wait_after_failure(device, timestamp_ms(self.clock.as_ref())?)?;
+                    self.wait_after_failure(
+                        device,
+                        pass.network,
+                        timestamp_ms(self.clock.as_ref())?,
+                    )?;
                     flush.still_queued += 1;
                     return Ok(flush);
                 }
                 Attempt::LookAgain => {}
-                Attempt::OtherNetwork => {
-                    flush.still_queued += 1;
-                    return Ok(flush);
-                }
             }
         }
         Ok(flush)
     }
 
-    /// Sets the wait of `device`'s address after one more failure: the backoff of the number of
-    /// failures in a row, drawn from the hedged generator of the profile (ADR 0013 row 36).
+    /// Sets the wait of `device`'s address in `network` after one more failure: the backoff of the
+    /// failures since nothing was left to send there, drawn from the hedged generator of the
+    /// profile (ADR 0013 row 36).
     pub(super) fn wait_after_failure(
         &self,
         device: &RemoteDevice,
+        network: &NetworkId,
         now_ms: u64,
     ) -> Result<(), SdkError> {
         let address = SessionRecordAddress::of(device)?;
-        let failures = self.outbox.failures(address.as_str());
+        let failures = self.outbox.failures(address.as_str(), network);
         let wait_ms = self.profile.outbox_wait_ms(failures, self.clock.as_ref());
         self.outbox.failed(
             address.as_str(),
+            network,
             failures.saturating_add(1),
             now_ms.saturating_add(wait_ms),
         );
@@ -454,11 +481,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         copy: &QueuedCopy,
     ) -> Result<Attempt, SdkError> {
         match copy.route() {
-            Route::Mailbox { network: bound } if bound.as_slice() != pass.network.as_bytes() => {
-                Ok(Attempt::OtherNetwork)
-            }
             Route::Mailbox { .. } => self.put_copy(inbox, device, pass.network, copy).await,
-            Route::Intro { custodian } => {
+            Route::Intro { custodian, .. } => {
                 self.send_waiting_copy(inbox, pass, device, custodian, copy)
                     .await
             }

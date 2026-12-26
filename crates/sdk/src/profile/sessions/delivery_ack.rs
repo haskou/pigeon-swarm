@@ -182,11 +182,12 @@ impl Profile {
             .await
     }
 
-    /// The acknowledgement of `due` is not queued yet: the entry of a copy shown before becomes
-    /// owed, and the entry of a first copy was written owed and stays so.
-    pub(crate) fn keep_ack_owed(&self, due: &AckDue) {
+    /// The acknowledgement of `due` is not queued yet for the mailbox in `network`: the entry of a
+    /// copy shown before becomes owed there, and the entry of a first copy was written owed and
+    /// stays so.
+    pub(crate) fn keep_ack_owed(&self, due: &AckDue, network: &NetworkId) {
         if due.entry == SeenForm::Shown {
-            self.owe_ack(&due.sender, &due.id);
+            self.owe_ack(&due.sender, &due.id, network);
         }
     }
 

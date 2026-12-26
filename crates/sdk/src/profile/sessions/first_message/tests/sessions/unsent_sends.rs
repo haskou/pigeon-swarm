@@ -14,6 +14,7 @@ use pigeon_store::{error::StoreError, history::Direction};
 
 use super::{
     outbox::smallest_device_cap,
+    outbox_paths::roles,
     outbox_resend::texts_of,
     pending_scene::{Kept, parties, start, two_devices},
     send_conflict::OtherHandle,
@@ -176,6 +177,8 @@ async fn an_unsent_text_goes_in_the_network_of_its_press_and_at_the_time_of_its_
         .profile
         .store_unsent(&account, &private, b"to bob", None);
     let row = HistoryRowId::from_core(row.unwrap());
+    let inbox = run.messenger.publish_inbox(&private, &roles()).await;
+    run.inbox = inbox.unwrap();
     run.pass(std::time::Duration::from_hours(24 * 8));
     run.down();
 

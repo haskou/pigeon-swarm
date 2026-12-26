@@ -59,6 +59,8 @@ pub use limits::{
 pub use profile_fields::{ImageFormat, ImageReference, Profile, Thumbnail};
 pub use text_rules::is_control_character;
 
+use crate::signing_domain::{Identity, SigningDomain};
+
 /// The one `format` a record carries and a reader accepts: the version of the
 /// signing domains below (spec §3.10.3, §3.12.2 V5).
 pub const RECORD_FORMAT: u32 = 2;
@@ -68,19 +70,24 @@ pub const RECORD_FORMAT: u32 = 2;
 pub const PUBLIC_NETWORK_ID: &[u8] = b"public";
 
 /// Signing domain of [`IdentityDoc`] (ADR 0011 §2.2, ADR 0001 §2.3.1 \[A34\]).
-pub const IDENTITY_DOC_DOMAIN: &[u8] = b"pigeon.identity-doc.v2";
+pub const IDENTITY_DOC_DOMAIN: SigningDomain<Identity> =
+    SigningDomain::new(b"pigeon.identity-doc.v2");
 /// Signing domain of [`DeviceList`] (ADR 0011 §2.2, ADR 0001 §2.3.1 \[A34\]).
-pub const DEVICE_LIST_DOMAIN: &[u8] = b"pigeon.device-list.v2";
+pub const DEVICE_LIST_DOMAIN: SigningDomain<Identity> =
+    SigningDomain::new(b"pigeon.device-list.v2");
 /// Signing domain of [`Profile`] (ADR 0011 §2.2, ADR 0001 §2.3.1 \[A34\]).
-pub const PROFILE_DOMAIN: &[u8] = b"pigeon.profile.v2";
+pub const PROFILE_DOMAIN: SigningDomain<Identity> = SigningDomain::new(b"pigeon.profile.v2");
 
 /// The retired domain of the first `IdentityDoc` layout: registered so it is
 /// never reused, never signed, no decoder (ADR 0001 §2.3.1 \[A34\]).
-pub const RETIRED_IDENTITY_DOC_DOMAIN: &[u8] = b"pigeon.identity-doc.v1";
+pub const RETIRED_IDENTITY_DOC_DOMAIN: SigningDomain<Identity> =
+    SigningDomain::new(b"pigeon.identity-doc.v1");
 /// The retired domain of the first `DeviceList` layout (ADR 0001 §2.3.1 \[A34\]).
-pub const RETIRED_DEVICE_LIST_DOMAIN: &[u8] = b"pigeon.device-list.v1";
+pub const RETIRED_DEVICE_LIST_DOMAIN: SigningDomain<Identity> =
+    SigningDomain::new(b"pigeon.device-list.v1");
 /// The retired domain of the first `Profile` layout (ADR 0001 §2.3.1 \[A34\]).
-pub const RETIRED_PROFILE_DOMAIN: &[u8] = b"pigeon.profile.v1";
+pub const RETIRED_PROFILE_DOMAIN: SigningDomain<Identity> =
+    SigningDomain::new(b"pigeon.profile.v1");
 
 #[cfg(test)]
 mod tests;

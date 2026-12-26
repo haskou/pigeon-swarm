@@ -46,15 +46,20 @@ use pigeon_crypto::seed::Seed;
 use pigeon_crypto::session::Session;
 use pigeon_crypto::session::first_message::HeldSessions;
 use pigeon_crypto::work_count::{self, NO_WORK, WorkCounts};
+use pigeon_proto::directory::DEVICE_BUNDLE_DOMAIN;
 use pigeon_proto::handle_entry::{HandleEntryEncodingError, HandleKind, SignedHandleEntry};
-use pigeon_proto::identity_records::{ImageFormat, NetworkId, RecordSignature};
+use pigeon_proto::identity_records::{
+    IDENTITY_DOC_DOMAIN, ImageFormat, NetworkId, RecordSignature,
+};
 use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::session_binding::SESSION_BINDING_DOMAIN;
+use pigeon_proto::signing_domain::{Identity, SigningDomain};
 use support::{Peer, SEED_V1, SEED_V2, clock};
 
 /// A test-only dual-signature domain. It deliberately does not start with
 /// `pigeon.`, so the workspace registry of `pigeon.` literals (the `pigeon-proto`
 /// test `every_pigeon_literal_in_the_workspace_is_registered`) does not see it.
-const DOMAIN: &[u8] = b"test.work-count.v1";
+const DOMAIN: SigningDomain<Identity> = IDENTITY_DOC_DOMAIN;
 const FIELDS: &[u8] = b"record fields";
 /// The prefixes that spec section 3.13.7, ADR 0021 sections 2.1 and 2.7, ADR
 /// 0025 section 2.4, ADR 0011 section 2.6 and ADR 0001 section 2.10 hash in
@@ -314,12 +319,16 @@ fn a_write_proof_with_a_non_canonical_scalar_is_refused_before_the_check() {
 fn a_device_signature_check_costs_one_classical_check() {
     let key = DeviceAuthKey::generate_for_tests().expect("random source");
     let public = key.public_key().expect("public key");
-    let signature = key.sign_for_tests(b"challenge").expect("signs");
-    let (result, counts) = counted(|| public.verify(b"challenge", &signature));
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"challenge")
+        .expect("signs");
+    let (result, counts) =
+        counted(|| public.verify(SESSION_BINDING_DOMAIN, b"challenge", &signature));
     assert_eq!((result, counts), (Ok(()), ONE_CLASSICAL_CHECK));
     let malleated =
         DeviceAuthSignature::from_bytes(&add_group_order(signature.as_bytes())).expect("length");
-    let (result, counts) = counted(|| public.verify(b"challenge", &malleated));
+    let (result, counts) =
+        counted(|| public.verify(SESSION_BINDING_DOMAIN, b"challenge", &malleated));
     assert!(result.is_err());
     assert_eq!(counts, NO_WORK);
 }
@@ -328,9 +337,12 @@ fn a_device_signature_check_costs_one_classical_check() {
 fn a_device_signature_that_does_not_hold_still_costs_one_classical_check() {
     let key = DeviceAuthKey::generate_for_tests().expect("random source");
     let public = key.public_key().expect("public key");
-    let signature = key.sign_for_tests(b"challenge").expect("signs");
+    let signature = key
+        .sign_for_tests(SESSION_BINDING_DOMAIN, b"challenge")
+        .expect("signs");
     // A canonical scalar over another message: the check runs and refuses.
-    let (result, counts) = counted(|| public.verify(b"another challenge", &signature));
+    let (result, counts) =
+        counted(|| public.verify(SESSION_BINDING_DOMAIN, b"another challenge", &signature));
     assert!(result.is_err());
     assert_eq!(counts, ONE_CLASSICAL_CHECK);
 }
@@ -365,7 +377,7 @@ fn a_device_bundle_forged_at_the_signed_prekey_signature_stops_after_two_signatu
     wire.signed_prekey.signature[0] ^= 1;
     wire.signature = *peer
         .device_key
-        .sign_for_tests(&wire.signed_message())
+        .sign_for_tests(DEVICE_BUNDLE_DOMAIN, &wire.signed_fields())
         .expect("signs")
         .as_bytes();
     let (result, counts) = counted(|| peer.verify(&wire));

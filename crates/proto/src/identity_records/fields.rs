@@ -20,13 +20,14 @@ use super::limits::{
     IDENTITY_PUBLIC_KEY_BYTES, MAX_NETWORK_ID_BYTES, MAX_NETWORKS, POST_QUANTUM_SIGNATURE_BYTES,
 };
 use super::{IDENTITY_DOC_DOMAIN, PUBLIC_NETWORK_ID};
+use crate::signing_domain::{Identity, SigningDomain};
 
 /// What the three records have in common: a signing domain, the account and
 /// version they are bound to (ADR 0011 §2.1), the structural rules and the
 /// bytes both signatures cover.
 pub trait IdentityRecordFields {
     /// The record's signing domain (ADR 0011 §2.2), also the ML-DSA context.
-    const DOMAIN: &'static [u8];
+    const DOMAIN: SigningDomain<Identity>;
 
     /// The extension types this record kind knows (spec §3.12.2 V23): an
     /// unknown one marked critical refuses the record.
@@ -217,7 +218,7 @@ impl fmt::Debug for IdentityDoc {
 }
 
 impl IdentityRecordFields for IdentityDoc {
-    const DOMAIN: &'static [u8] = IDENTITY_DOC_DOMAIN;
+    const DOMAIN: SigningDomain<Identity> = IDENTITY_DOC_DOMAIN;
     const KNOWN_EXTENSION_TYPES: &'static [u32] = KNOWN_IDENTITY_DOC_EXTENSIONS;
 
     fn account_id(&self) -> &[u8; ACCOUNT_ID_BYTES] {

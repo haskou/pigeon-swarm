@@ -126,6 +126,7 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::EveryReachableNodeIsACardNode
         | SdkError::IntroNodeLacksKeys
         | SdkError::ReceiverOfAnotherProfile
+        | SdkError::ReceiverOfAnotherNetwork
         | SdkError::ClockUnusable
         | SdkError::OwnRecordInvalid(_)
         | SdkError::OwnRecordsNotPublished
@@ -229,7 +230,6 @@ fn of_crypto_error(error: CryptoError) -> Refusal {
         | CryptoError::DuplicateMessage
         | CryptoError::MessageTooLarge
         | CryptoError::InvalidSignature
-        | CryptoError::InvalidDomain
         | CryptoError::PinnedKeyChanged
         | CryptoError::BindingRequired
         | CryptoError::SessionBelowFloor

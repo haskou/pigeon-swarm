@@ -26,7 +26,7 @@ use pigeon_proto::directory::{
 use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 use super::answer;
-use super::publish_shares::{Admitted, AdmittedRequest, PublishShares};
+use super::publish_shares::{Admitted, AdmittedRequest, PublishShares, ShareHold};
 use crate::connection_gate::SourceKeys;
 use crate::networks::SetHealth;
 use crate::records::bundle::{BundleFetchOutcome, BundleStore};
@@ -147,6 +147,12 @@ impl DirectoryService {
         self.shares.admit(requester, request)
     }
 
+    /// The place that the proof of an account holds in the share of the source prefix of
+    /// `requester`, or `None` as for [`DirectoryService::admit`].
+    pub(crate) fn admit_proof(&self, requester: &Requester) -> Option<ShareHold> {
+        self.shares.admit_proof(requester)
+    }
+
     /// Whether an `IdentityDoc` of `account_id` is stored: an existence test
     /// that copies no record. It is not a wire request; the node's own
     /// code asks it, for example the stored-account check of a linking publish.
@@ -217,9 +223,10 @@ impl DirectoryService {
                 .handles
                 .search(&self.network, &name_key, after_account_id.as_ref())
                 .map(answer::handle_page),
-            // `OpenNetwork` is about the connection: the node answers it before
-            // any set is chosen.
+            // They are about the connection: the node answers them before any set is
+            // chosen.
             DirectoryRequest::OpenNetwork { .. }
+            | DirectoryRequest::ProveAccess(_)
             | DirectoryRequest::UnreadableOpenNetwork(_)
             | DirectoryRequest::Unreadable(_) => Ok(DirectoryResponse::error(ErrorCode::Invalid)),
         };

@@ -3,6 +3,8 @@
 //! queued copy of the account that is past the limit ends as `Failed(Expired)` under every
 //! address of its range, and the room it held is free again.
 
+use std::collections::BTreeMap;
+
 use pigeon_core::outbox::inbox_read::{MailboxRead, OwnMailboxes};
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
 use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, FailureReason, Round};
@@ -61,7 +63,7 @@ fn every_over_age_copy_of_the_account_ends_under_every_address_and_no_other_copy
                 &all,
                 &account(SEED_A),
                 NOW,
-                &OwnMailboxes::unread(),
+                &OwnMailboxes::unread(&[1]),
             )
         })
         .unwrap();
@@ -71,6 +73,7 @@ fn every_over_age_copy_of_the_account_ends_under_every_address_and_no_other_copy
         ExpiredCopies {
             ended: 3,
             waiting_for_inbox: 0,
+            waiting_elsewhere: 0,
             sendable: 1
         }
     );
@@ -128,7 +131,7 @@ fn a_copy_one_second_inside_its_age_limit_stays_and_one_at_the_limit_ends() {
                 &all,
                 &account(SEED_A),
                 NOW,
-                &OwnMailboxes::unread(),
+                &OwnMailboxes::unread(&[1]),
             )
         })
         .unwrap();
@@ -171,7 +174,7 @@ fn contacts_whose_copies_expired_no_longer_fill_the_total_cap() {
                     &caps,
                     &account(seed),
                     NOW,
-                    &OwnMailboxes::unread(),
+                    &OwnMailboxes::unread(&[1]),
                 )
             })
             .unwrap();
@@ -204,14 +207,15 @@ fn a_copy_sealed_again_may_be_sent_or_end_only_when_the_mailboxes_were_read_to_e
         .unwrap();
     let limit = NOW + all.max_age().as_secs();
     let resealed = DeliveryState::Queued(CopyKind::Message(Round::Reseal));
-    let unread = OwnMailboxes::unread();
+    let unread = OwnMailboxes::unread(&[1]);
     let empty = OwnMailboxes {
         looked: Some(EMPTY_READ),
-        others: vec![],
+        ..OwnMailboxes::unread(&[1])
     };
     let counted = |ended, waiting_for_inbox, sendable| ExpiredCopies {
         ended,
         waiting_for_inbox,
+        waiting_elsewhere: 0,
         sendable,
     };
 
@@ -261,15 +265,49 @@ fn a_held_copy_is_passed_over_and_keeps_its_row() {
 }
 
 #[test]
-fn all_wait_for_the_inbox_only_when_a_copy_waits_and_none_may_be_sent() {
-    for (waiting_for_inbox, sendable, expected) in
-        [(0, 0, false), (1, 0, true), (1, 1, false), (0, 1, false)]
-    {
-        let copies = ExpiredCopies {
-            ended: 1,
-            waiting_for_inbox,
-            sendable,
-        };
-        assert_eq!(copies.all_wait_for_the_inbox(), expected, "{copies:?}");
+fn a_copy_of_another_network_is_never_one_to_send_and_ends_at_its_own_limit() {
+    let profile = Profile::new();
+    let all = settings(|_| {});
+    let device = address(SEED_A, 1, key());
+    awaiting_first(&profile.database, &all, &device, id(1, 0), NOW, 4);
+    profile
+        .database
+        .transaction(|transaction| {
+            reseal_in(transaction, &all, &device, &reseal_copy(id(1, 0), NOW, 4))
+        })
+        .unwrap();
+    enqueue(&profile.database, &all, &device, &copy(id(1, 1), NOW)).unwrap();
+    let limit = NOW + all.max_age().as_secs();
+    let in_second = |of_first| OwnMailboxes {
+        looked: Some(EMPTY_READ),
+        recorded: BTreeMap::from([(vec![1], of_first), (vec![2], None)]),
+        ..OwnMailboxes::unread(&[2])
+    };
+    // The copy sealed again went by intro first, so the mailbox of the drained network counts too.
+    let both = OwnMailboxes {
+        recorded: BTreeMap::from([(vec![1], Some(limit)), (vec![2], Some(limit))]),
+        ..in_second(None)
+    };
+    let counted = |ended, waiting_elsewhere| ExpiredCopies {
+        ended,
+        waiting_elsewhere,
+        ..ExpiredCopies::default()
+    };
+
+    for (now, mailboxes, expected) in [
+        (limit - 1, &in_second(None), counted(0, 0)),
+        (limit, &in_second(None), counted(1, 1)),
+        (limit, &in_second(Some(limit)), counted(0, 1)),
+        (limit, &both, counted(1, 0)),
+    ] {
+        let done = profile
+            .database
+            .transaction(|transaction| {
+                expire_account_in(transaction, &all, &account(SEED_A), now, mailboxes)
+            })
+            .unwrap();
+
+        assert_eq!(done, expected);
     }
+    assert_eq!(queued_rows(&profile.database), 0);
 }

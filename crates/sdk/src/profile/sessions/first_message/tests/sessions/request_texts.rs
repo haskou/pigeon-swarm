@@ -86,7 +86,11 @@ async fn a_first_and_a_later_text_are_stored_with_their_owed_ids_and_neither_is_
     let later = send_id(&alice, &mut bob, b"later", id(2)).await;
     assert!(!starts_session(&later));
 
-    let received = bob.profile.inbox(clock()).open(&bob.account, &later);
+    let received = bob
+        .profile
+        .inbox(clock())
+        .reading(&network(b"public"))
+        .open(&bob.account, &later);
 
     let Ok(Received::Request(account)) = received else {
         panic!("{received:?}");
@@ -202,7 +206,7 @@ async fn a_text_over_the_bound_is_not_kept_not_owed_and_arrives_in_the_chat_when
     );
     // The one new seal of the sender is judged again: the account is accepted now.
     let again = send_id(&alice, &mut bob, &long("b"), id(3)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     let (received, replies) = open_in(&bob, &mut inbox, &again).unwrap();
     assert_eq!(received.as_slice(), long("b"));
     assert!(replies.ack.is_some(), "it is acknowledged");
@@ -462,7 +466,7 @@ async fn the_text_of_a_removed_device_is_deleted_counted_and_never_acknowledged(
         let second_address = SessionRecordAddress::of(&second.remote()).unwrap();
         let to_the_removed = alice
             .profile
-            .queue_head(&second_address, &OwnMailboxes::unread())
+            .queue_head(&second_address, &OwnMailboxes::unread(b"public"))
             .unwrap();
         assert!(to_the_removed.is_none(), "{action:?}");
     }

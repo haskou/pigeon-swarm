@@ -17,6 +17,7 @@ use pigeon_platform::data_dir::{self, DataDirError};
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 
 use crate::{
+    config::PrivateNetwork,
     directory::DIRECTORY_DB_FILE,
     intro::{IntroStore, IntroStoreError, wiring::INTRO_DB_FILE},
     records::{self, RecordStoreError},
@@ -130,10 +131,7 @@ impl FreshTables {
         match fs::symlink_metadata(&folder) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 make(root, name, &folder, limits)?;
-                tracing::info!(
-                    network = name,
-                    "new and empty stores were made for a network"
-                );
+                tracing::info!(network = name, "a folder of new and empty stores was made");
             }
             Ok(_) | Err(_) => self.check(&folder)?,
         }
@@ -144,10 +142,7 @@ impl FreshTables {
         data_dir::check(folder)?;
         // Every file is there before the first one is opened.
         for (file, _) in &self.0 {
-            let path = folder.join(file);
-            if !fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
-                return Err(FolderError::Missing { path });
-            }
+            require_file(&folder.join(file))?;
         }
         for (file, fresh) in &self.0 {
             check_file(&folder.join(file), fresh)?;
@@ -178,9 +173,50 @@ impl FreshTables {
 pub(super) fn root(data: &Path) -> Result<PathBuf, FolderError> {
     let path = data.join(NETWORKS_FOLDER);
     data_dir::prepare(&path)?;
-    match sync(data) {
+    match data_dir::keep_new_folder(&path) {
         Ok(()) => Ok(path),
         Err(reason) => Err(FolderError::Make { path, reason }),
+    }
+}
+
+/// The file `name` of the stores of `network` in the data directory `data`, for a command
+/// that runs beside the node: it is there, each folder on the way is one the node takes,
+/// and it begins like a database. Nothing is made and nothing is read whole. The caller
+/// checks the tables, as [`existing_records`] does.
+///
+/// # Errors
+/// [`FolderError`] naming the folder or the file that is refused.
+pub(crate) fn existing_file(
+    data: &Path,
+    network: &PrivateNetwork,
+    name: &str,
+) -> Result<PathBuf, FolderError> {
+    let root = data.join(NETWORKS_FOLDER);
+    data_dir::check(&root)?;
+    let folder = root.join(network.instance_name().as_str());
+    data_dir::check(&folder)?;
+    let path = folder.join(name);
+    require_file(&path)?;
+    require_database(&path)?;
+    Ok(path)
+}
+
+/// As [`existing_file`], for the directory records. A file with other tables than this node
+/// writes is refused and stays as it is, as at the start: the open of the stores would make
+/// a lost table new, and an empty one has forgotten the version floors and the revoked keys.
+///
+/// # Errors
+/// [`FolderError`] naming the folder or the file that is refused.
+pub(crate) fn existing_records(
+    data: &Path,
+    network: &PrivateNetwork,
+) -> Result<PathBuf, FolderError> {
+    let path = existing_file(data, network, DIRECTORY_DB_FILE)?;
+    let fresh = records::empty_tables()?;
+    match open(&path).and_then(|found| same_tables(&found, &fresh)) {
+        Ok(true) => Ok(path),
+        Ok(false) => Err(FolderError::OtherSchema { path }),
+        Err(reason) => Err(FolderError::Unreadable { path, reason }),
     }
 }
 
@@ -203,18 +239,8 @@ fn make(root: &Path, name: &str, folder: &Path, limits: StoreLimits) -> Result<(
         limits,
     )?);
     drop(IntroStore::open(&staging.join(INTRO_DB_FILE))?);
-    // The log beside a database holds rows too.
-    for file in fs::read_dir(&staging).map_err(failed)? {
-        file.and_then(|file| sync(&file.path())).map_err(failed)?;
-    }
-    sync(&staging).map_err(failed)?;
-    fs::rename(&staging, folder).map_err(failed)?;
-    sync(root).map_err(failed)
-}
-
-/// Writes a file or the entries of a folder to the disk.
-fn sync(path: &Path) -> io::Result<()> {
-    fs::File::open(path)?.sync_all()
+    // Every file of the folder: the log beside a database holds rows too.
+    data_dir::name_complete_folder(&staging, folder).map_err(failed)
 }
 
 /// Opens a file that is there. It never makes one, and it writes only what
@@ -241,25 +267,36 @@ fn begins_like_a_database(path: &Path) -> io::Result<bool> {
     Ok(first == DATABASE_MAGIC)
 }
 
-fn check_file(path: &Path, fresh: &Connection) -> Result<(), FolderError> {
-    match begins_like_a_database(path) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(FolderError::NotADatabase {
-                path: path.to_owned(),
-            });
-        }
-        Err(reason) => {
-            return Err(FolderError::Read {
-                path: path.to_owned(),
-                reason,
-            });
-        }
+/// Refuses a path that is not a file; a link is none.
+fn require_file(path: &Path) -> Result<(), FolderError> {
+    if fs::symlink_metadata(path).is_ok_and(|found| found.is_file()) {
+        Ok(())
+    } else {
+        Err(FolderError::Missing {
+            path: path.to_owned(),
+        })
     }
+}
+
+fn require_database(path: &Path) -> Result<(), FolderError> {
+    match begins_like_a_database(path) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(FolderError::NotADatabase {
+            path: path.to_owned(),
+        }),
+        Err(reason) => Err(FolderError::Read {
+            path: path.to_owned(),
+            reason,
+        }),
+    }
+}
+
+fn check_file(path: &Path, fresh: &Connection) -> Result<(), FolderError> {
+    require_database(path)?;
     let read = || {
         let found = open(path)?;
         let whole: String = found.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
-        Ok((whole == "ok", tables(&found)? == tables(fresh)?))
+        Ok((whole == "ok", same_tables(&found, fresh)?))
     };
     match read() {
         Ok((true, true)) => Ok(()),
@@ -286,6 +323,10 @@ fn tables(database: &Connection) -> rusqlite::Result<Tables> {
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok((number, objects))
+}
+
+fn same_tables(found: &Connection, fresh: &Connection) -> rusqlite::Result<bool> {
+    Ok(tables(found)? == tables(fresh)?)
 }
 
 /// How many rows the tables hold together. The tables that `SQLite` keeps for

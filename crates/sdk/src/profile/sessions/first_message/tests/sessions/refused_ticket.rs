@@ -287,13 +287,13 @@ async fn a_node_with_no_ticket_passes_the_text_to_the_next_node_under_one_id() {
         );
         let waiting = alice
             .profile
-            .queue_head(&address_of(&bob), &OwnMailboxes::unread())
+            .queue_head(&address_of(&bob), &OwnMailboxes::unread(b"public"))
             .unwrap();
         assert_eq!(waiting.is_some(), delivery == Delivery::Queued);
         if let Some(copy) = waiting {
             assert_eq!(copy.id(), &id.to_core());
             assert!(
-                matches!(copy.route(), Route::Intro { custodian } if *custodian == fixed_peer_id(3).to_bytes()),
+                matches!(copy.route(), Route::Intro { custodian, .. } if *custodian == fixed_peer_id(3).to_bytes()),
                 "bound to the last node it was sealed for"
             );
         }

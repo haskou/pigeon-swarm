@@ -16,6 +16,7 @@
 //! Notes: ADR 0013 section 3.9, `received_write_key.rs`.
 
 use pigeon_proto::mailbox_id::MailboxId;
+use pigeon_proto::signing_domain::{MailboxWriteKey, SigningDomain};
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::{CryptoError, LocalProtectionError};
@@ -125,14 +126,15 @@ impl PutSigner for ReceivedWriteKey {
 
     #[expect(
         private_interfaces,
-        reason = "the sealed signer: the message type is private to this crate"
+        reason = "the sealed signer: the type of the fields is private to this crate"
     )]
     fn sign_put(
         &self,
-        message: &sealed::SignedPutMessage,
+        domain: SigningDomain<MailboxWriteKey>,
+        fields: &sealed::PutFields,
     ) -> Result<MailboxSignature, CryptoError> {
         self.0
-            .sign(message.as_bytes())
+            .sign(domain, fields.as_bytes())
             .map(MailboxSignature::from_array)
     }
 }

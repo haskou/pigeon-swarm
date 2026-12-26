@@ -19,6 +19,30 @@ const EMPTY: MailboxRead = MailboxRead {
     all_handled: true,
 };
 
+/// The network that every drain of these tests is of.
+const DRAINED: &[u8] = b"drained";
+
+/// A copy of the drained network whose acknowledgement may arrive in any mailbox.
+const ANYWHERE: AckPlace<'_> = AckPlace {
+    network: DRAINED,
+    reach: AckReach::EveryNetwork,
+};
+
+/// A drain of [`DRAINED`] that `looked` into its mailbox, with these reads of the other ones and
+/// a read of its own that is never looked at.
+fn mailboxes(looked: Option<MailboxRead>, others: &[Option<u64>]) -> OwnMailboxes {
+    let mut recorded: BTreeMap<_, _> = (0_u8..)
+        .zip(others)
+        .map(|(number, began)| (vec![number], *began))
+        .collect();
+    recorded.insert(DRAINED.to_vec(), None);
+    OwnMailboxes {
+        looked,
+        recorded,
+        ..OwnMailboxes::unread(DRAINED)
+    }
+}
+
 /// Whether a copy that `verdict` would move at `now` waits, with these reads.
 fn waits(
     verdict: ResealVerdict,
@@ -29,15 +53,13 @@ fn waits(
     waits_for_inbox(
         &OutboxSettings::default(),
         verdict,
+        ANYWHERE,
         AckWait {
             sent_at: SENT_AT,
             due_at: DUE_AT,
         },
         now,
-        &OwnMailboxes {
-            looked,
-            others: others.to_vec(),
-        },
+        &mailboxes(looked, others),
     )
 }
 
@@ -121,12 +143,10 @@ fn the_read_must_begin_at_the_stored_due_time_whatever_the_setting_says() {
             waits_for_inbox(
                 &OutboxSettings::default(),
                 ResealVerdict::GiveUp,
+                ANYWHERE,
                 late,
                 DUE_AT + 60,
-                &OwnMailboxes {
-                    looked: Some(EMPTY),
-                    others: vec![Some(began)],
-                },
+                &mailboxes(Some(EMPTY), &[Some(began)]),
             ),
             !proof,
             "{began}"
@@ -169,12 +189,10 @@ fn age(kind: CopyKind, now: u64, looked: Option<MailboxRead>, others: &[Option<u
     queued_age(
         &OutboxSettings::default(),
         kind,
+        ANYWHERE,
         SENT_AT,
         now,
-        &OwnMailboxes {
-            looked,
-            others: others.to_vec(),
-        },
+        &mailboxes(looked, others),
     )
 }
 
@@ -225,13 +243,11 @@ fn a_copy_that_is_due_early_waits_for_an_empty_read_since_then() {
         (Some(early.due_at), true),
         (Some(now), true),
     ] {
-        let mailboxes = OwnMailboxes {
-            looked: Some(EMPTY),
-            others: vec![Some(now), began],
-        };
+        let reads = mailboxes(Some(EMPTY), &[Some(now), began]);
         let settings = OutboxSettings::default();
+        let verdict = ResealVerdict::Reseal;
         assert_eq!(
-            waits_for_inbox(&settings, ResealVerdict::Reseal, early, now, &mailboxes),
+            waits_for_inbox(&settings, verdict, ANYWHERE, early, now, &reads),
             !proof,
             "{began:?}"
         );
@@ -271,5 +287,97 @@ fn below_the_age_limit_every_other_mailbox_needs_a_recent_empty_read_since_the_t
     ] {
         let read = [Some(began)];
         assert_eq!(age(reseal, now, Some(EMPTY), &read), expected, "{what}");
+    }
+}
+
+/// Whether a due copy of `network` with this reach waits, in a drain that `looked` into the
+/// mailbox of [`DRAINED`] and knows the reads of `recorded`.
+fn waits_in(
+    (network, reach): (&[u8], AckReach),
+    looked: Option<MailboxRead>,
+    recorded: &[(&[u8], Option<u64>)],
+) -> bool {
+    let recorded = recorded
+        .iter()
+        .map(|(network, began)| (network.to_vec(), *began));
+    waits_for_inbox(
+        &OutboxSettings::default(),
+        ResealVerdict::Expire,
+        AckPlace { network, reach },
+        AckWait {
+            sent_at: SENT_AT,
+            due_at: DUE_AT,
+        },
+        DUE_AT,
+        &OwnMailboxes {
+            looked,
+            recorded: recorded.collect(),
+            ..OwnMailboxes::unread(DRAINED)
+        },
+    )
+}
+
+#[test]
+fn a_copy_of_the_drained_network_asks_the_look_and_one_with_an_intro_copy_every_other_mailbox() {
+    use AckReach::{EveryNetwork, OwnNetwork};
+    let unread = [(DRAINED, Some(DUE_AT)), (&b"other"[..], None)];
+    let read = [(DRAINED, None), (&b"other"[..], Some(DUE_AT))];
+    for (reach, looked, recorded, waits) in [
+        (OwnNetwork, Some(EMPTY), &unread, false),
+        (OwnNetwork, None, &unread, true),
+        (OwnNetwork, None, &read, true),
+        (EveryNetwork, Some(EMPTY), &unread, true),
+        (EveryNetwork, Some(EMPTY), &read, false),
+        (EveryNetwork, None, &read, true),
+    ] {
+        let place = (DRAINED, reach);
+        assert_eq!(waits_in(place, looked, recorded), waits, "{reach:?}");
+    }
+}
+
+#[test]
+fn a_copy_of_another_network_asks_the_recorded_read_of_its_own_mailbox_and_not_the_look() {
+    use AckReach::{EveryNetwork, OwnNetwork};
+    let (own, third) = (&b"own"[..], &b"third"[..]);
+    let read = Some(DUE_AT);
+    let early = Some(DUE_AT - 1);
+    for (reach, recorded, waits) in [
+        (OwnNetwork, vec![(own, read), (DRAINED, None)], false),
+        (OwnNetwork, vec![(own, early), (DRAINED, read)], true),
+        (OwnNetwork, vec![(own, None), (DRAINED, read)], true),
+        (OwnNetwork, vec![(DRAINED, read)], true),
+        (EveryNetwork, vec![(own, read), (DRAINED, read)], false),
+        (EveryNetwork, vec![(own, read), (DRAINED, None)], true),
+        (EveryNetwork, vec![(own, read), (third, early)], true),
+    ] {
+        for looked in [None, Some(EMPTY)] {
+            let place = (own, reach);
+            assert_eq!(waits_in(place, looked, &recorded), waits, "{recorded:?}");
+        }
+    }
+}
+
+#[test]
+fn an_unread_drain_proves_nothing_for_any_copy() {
+    let nothing = OwnMailboxes::unread(DRAINED);
+    assert!(nothing.drains(DRAINED));
+    assert!(!nothing.drains(b"own"));
+    for network in [DRAINED, b"own"] {
+        for reach in [AckReach::OwnNetwork, AckReach::EveryNetwork] {
+            assert!(waits_in((network, reach), None, &[]));
+        }
+    }
+}
+
+#[test]
+fn one_copy_that_reaches_every_network_widens_the_reach_of_its_message() {
+    use AckReach::{EveryNetwork, OwnNetwork};
+    for (one, other, both) in [
+        (OwnNetwork, OwnNetwork, OwnNetwork),
+        (OwnNetwork, EveryNetwork, EveryNetwork),
+        (EveryNetwork, OwnNetwork, EveryNetwork),
+        (EveryNetwork, EveryNetwork, EveryNetwork),
+    ] {
+        assert_eq!(one.with(other), both, "{one:?} and {other:?}");
     }
 }

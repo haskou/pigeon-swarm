@@ -1,34 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A network id as a flag gives it: the hexadecimal of its 1 to 255 bytes.
+//! A network id as a flag gives it: the lowercase hexadecimal of its 1 to 255 bytes.
 
-use pigeon_proto::identity_records::NetworkId;
+use clap::Arg;
+use pigeon_proto::identity_records::{MAX_NETWORK_ID_BYTES, NetworkId};
 
-/// The network id that `text` writes in hexadecimal, or `None` when it is not
-/// 1 to 255 bytes of hexadecimal.
+/// The value of `--network` is not a network id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a network id is 1 to {MAX_NETWORK_ID_BYTES} bytes written as lowercase hexadecimal")]
+pub(super) struct BadNetworkId;
+
+/// The identifier and the long form of `--network`.
+pub(super) const NETWORK: &str = "network";
+
+/// `--network` of a command, which works on one of the networks of the node.
+pub(super) fn argument(help: &'static str) -> Arg {
+    Arg::new(NETWORK)
+        .long(NETWORK)
+        .value_name("NETWORK_ID")
+        .value_parser(|text: &str| from_hex(text).ok_or(BadNetworkId))
+        .help(help)
+}
+
+/// The network id that `text` writes in its one text form, or `None` when it is not
+/// 1 to 255 bytes of lowercase hexadecimal.
 pub(super) fn from_hex(text: &str) -> Option<NetworkId> {
+    NetworkId::new(bytes_of(text)?).ok()
+}
+
+/// The bytes that `text` writes, two lowercase hexadecimal digits for each.
+pub(super) fn bytes_of(text: &str) -> Option<Vec<u8>> {
     let digits = text.as_bytes();
     if !digits.len().is_multiple_of(2) {
         return None;
     }
     let (pairs, _) = digits.as_chunks::<2>();
-    let bytes = pairs
+    pairs
         .iter()
         .map(|[high, low]| Some(nibble(*high)? * 16 + nibble(*low)?))
-        .collect::<Option<Vec<u8>>>()?;
-    NetworkId::new(bytes).ok()
-}
-
-/// As [`from_hex`] for an id in its one text form, lowercase: an uppercase
-/// digit is refused.
-pub(super) fn from_lowercase_hex(text: &str) -> Option<NetworkId> {
-    if text.bytes().any(|digit| digit.is_ascii_uppercase()) {
-        return None;
-    }
-    from_hex(text)
+        .collect()
 }
 
 fn nibble(digit: u8) -> Option<u8> {
-    char::from(digit)
+    Some(char::from(digit))
+        .filter(|digit| !digit.is_ascii_uppercase())?
         .to_digit(16)
         .and_then(|value| u8::try_from(value).ok())
 }
@@ -50,6 +64,13 @@ mod tests {
     #[test]
     fn a_digit_that_is_not_hexadecimal_is_refused_in_either_place() {
         for text in ["g0", "0g", "00g0", "000g", " 0", "0 ", "+1", "0"] {
+            assert_eq!(from_hex(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_uppercase_digit_is_refused_so_an_id_has_one_text_form() {
+        for text in ["0F", "F0", "00Ab"] {
             assert_eq!(from_hex(text), None, "{text:?}");
         }
     }

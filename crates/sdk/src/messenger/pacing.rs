@@ -3,7 +3,7 @@
 //! open of the profile: nothing is stored, so a new messenger starts with every
 //! address and every message due.
 //!
-//! - [`OutboxPacing`]: the wait of each address of the outbox after a failed
+//! - [`OutboxPacing`]: the wait of each address of the outbox in each network after a failed
 //!   send, and the hold on the first try of an acknowledgement (ADR 0013 row 36). It also
 //!   remembers the grant of each contact device that is of no use (ADR 0021 section 2.6.2, rule
 //!   11).
@@ -32,13 +32,29 @@ mod fan_out;
 use self::fan_out::FanOutWait;
 pub(in crate::messenger) use self::fan_out::{FanOutEnd, FanOutProgress, NodeAnswers, Told};
 
-/// The wait before the next attempt of one address: how many attempts failed in a row and when
-/// the next is due, in milliseconds on the wall clock.
+/// The wait before the next attempt of one address in one network: how many attempts failed since
+/// nothing was left to send to the address in that network, and when the next is due, in
+/// milliseconds on the wall clock.
 #[derive(Clone, Copy)]
 struct Backoff {
     failures: u32,
     due_ms: u64,
 }
+
+impl Backoff {
+    /// When the address may be tried: the end of the wait, or `now_ms` when it is over or ends
+    /// further away than `longest_ms` (a clock that moved back), so no address waits for ever.
+    fn due_at(self, now_ms: u64, longest_ms: u64) -> u64 {
+        if self.due_ms.saturating_sub(now_ms) <= longest_ms {
+            self.due_ms.max(now_ms)
+        } else {
+            now_ms
+        }
+    }
+}
+
+/// The waits of one address, by network.
+type NetworkWaits = BTreeMap<NetworkId, Backoff>;
 
 /// Who gave a grant: the contact device, and the network of the grant.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -76,9 +92,10 @@ impl GrantedMailbox {
 
 /// What the messenger remembers of the addresses it sent to in this open of the profile: the
 /// backoff and the refused grants, in memory. Nothing is stored, so at every open every address
-/// with a copy is due and every held grant is tried.
+/// with a copy is due and every held grant is tried. A failure in one network holds back no copy
+/// of another, so the time of a request in one network tells nothing of a failure in the other.
 pub(crate) struct OutboxPacing {
-    waits: Mutex<HashMap<String, Backoff>>,
+    waits: Mutex<HashMap<String, NetworkWaits>>,
     /// The last refused grant: at most one entry for each contact device and network that gave a
     /// grant in this open; the entry of a removed device stays until the close and matches no
     /// other device. The key is who gave the grant and never the mailbox id it names: all the
@@ -116,50 +133,103 @@ impl OutboxPacing {
         self.refused_grants().get(giver) == Some(mailbox)
     }
 
-    fn waits(&self) -> MutexGuard<'_, HashMap<String, Backoff>> {
+    fn waits(&self) -> MutexGuard<'_, HashMap<String, NetworkWaits>> {
         self.waits.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// When `address` may be tried, in milliseconds on the wall clock: the end of its wait, or
-    /// `now_ms` when it has none, it is over, or it ends further away than `longest_ms` (a clock
-    /// that moved back), so no address waits for ever.
-    pub(in crate::messenger) fn due_at(&self, address: &str, now_ms: u64, longest_ms: u64) -> u64 {
-        match self.waits().get(address) {
-            Some(wait) if wait.due_ms.saturating_sub(now_ms) <= longest_ms => {
-                wait.due_ms.max(now_ms)
-            }
-            _ => now_ms,
+    /// The wait of `address` in `network`, if it has one.
+    fn wait_of(&self, address: &str, network: &NetworkId) -> Option<Backoff> {
+        self.waits().get(address)?.get(network).copied()
+    }
+
+    /// When `address` may be tried in `network`, in milliseconds on the wall clock: the end of its
+    /// wait, or `now_ms` when it has none ([`Backoff::due_at`]).
+    pub(in crate::messenger) fn due_at(
+        &self,
+        address: &str,
+        network: &NetworkId,
+        now_ms: u64,
+        longest_ms: u64,
+    ) -> u64 {
+        self.wait_of(address, network)
+            .map_or(now_ms, |wait| wait.due_at(now_ms, longest_ms))
+    }
+
+    /// The earliest end of the waits of `address` over the networks in which it has one, else
+    /// `now_ms`: for a count of its copies that does not tell their networks apart.
+    pub(in crate::messenger) fn earliest_due_at(
+        &self,
+        address: &str,
+        now_ms: u64,
+        longest_ms: u64,
+    ) -> u64 {
+        self.waits()
+            .get(address)
+            .and_then(|waits| {
+                waits
+                    .values()
+                    .map(|wait| wait.due_at(now_ms, longest_ms))
+                    .min()
+            })
+            .unwrap_or(now_ms)
+    }
+
+    /// Whether `address` may be tried in `network` at `now_ms` ([`OutboxPacing::due_at`]).
+    pub(in crate::messenger) fn is_due(
+        &self,
+        address: &str,
+        network: &NetworkId,
+        now_ms: u64,
+        longest_ms: u64,
+    ) -> bool {
+        self.due_at(address, network, now_ms, longest_ms) <= now_ms
+    }
+
+    /// How many attempts of `address` in `network` failed since nothing was left to send to the
+    /// address in that network.
+    pub(in crate::messenger) fn failures(&self, address: &str, network: &NetworkId) -> u32 {
+        self.wait_of(address, network)
+            .map_or(0, |wait| wait.failures)
+    }
+
+    pub(in crate::messenger) fn failed(
+        &self,
+        address: &str,
+        network: &NetworkId,
+        failures: u32,
+        due_ms: u64,
+    ) {
+        self.waits()
+            .entry(address.to_owned())
+            .or_default()
+            .insert(network.clone(), Backoff { failures, due_ms });
+    }
+
+    /// Ends the wait of `address` in `network`; its waits in other networks stay.
+    pub(in crate::messenger) fn cleared(&self, address: &str, network: &NetworkId) {
+        if let Some(waits) = self.waits().get_mut(address) {
+            waits.remove(network);
         }
     }
 
-    /// Whether `address` may be tried at `now_ms` ([`OutboxPacing::due_at`]).
-    pub(in crate::messenger) fn is_due(&self, address: &str, now_ms: u64, longest_ms: u64) -> bool {
-        self.due_at(address, now_ms, longest_ms) <= now_ms
-    }
-
-    /// The number of failures in a row of `address`.
-    pub(in crate::messenger) fn failures(&self, address: &str) -> u32 {
-        self.waits().get(address).map_or(0, |wait| wait.failures)
-    }
-
-    pub(in crate::messenger) fn failed(&self, address: &str, failures: u32, due_ms: u64) {
-        self.waits()
-            .insert(address.to_owned(), Backoff { failures, due_ms });
-    }
-
-    pub(in crate::messenger) fn cleared(&self, address: &str) {
+    /// Ends the waits of `address` in every network: its device has no copy any more.
+    pub(in crate::messenger) fn forgotten(&self, address: &str) {
         self.waits().remove(address);
     }
 
-    /// Holds `address` back until `due_ms` at least, with its count of
+    /// Holds `address` back in `network` until `due_ms` at least, with its count of
     /// failures kept: the first try of a copy that must not go at once (an
     /// acknowledgement). A later due time already set stays.
-    pub(in crate::messenger) fn hold_until(&self, address: &str, due_ms: u64) {
+    pub(in crate::messenger) fn hold_until(&self, address: &str, network: &NetworkId, due_ms: u64) {
         let mut waits = self.waits();
-        let wait = waits.entry(address.to_owned()).or_insert(Backoff {
-            failures: 0,
-            due_ms,
-        });
+        let wait = waits
+            .entry(address.to_owned())
+            .or_default()
+            .entry(network.clone())
+            .or_insert(Backoff {
+                failures: 0,
+                due_ms,
+            });
         wait.due_ms = wait.due_ms.max(due_ms);
     }
 }

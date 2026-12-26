@@ -18,7 +18,7 @@ use super::limits::{
     SIGNATURE_BYTES,
 };
 use super::prekey_count::check_one_time_prekey_count;
-use super::{PREKEY_BATCH_DOMAIN, decode_canonical, device_id_from_wire, exact, wire};
+use super::{decode_canonical, device_id_from_wire, exact, wire};
 use crate::identity_records::ACCOUNT_ID_BYTES;
 use crate::limits::{MAX_NODE_PEER_ID_BYTES, node_peer_id_length_prefix};
 
@@ -68,21 +68,23 @@ pub struct PrekeyBatch {
     pub sequence: u64,
     /// 0 to [`MAX_ONE_TIME_PREKEYS_PER_PUBLISH`] keys; zero is a status query.
     pub one_time_prekeys: Vec<OneTimePrekey>,
-    /// The device key's `XEdDSA` signature over [`PrekeyBatch::signed_message`].
+    /// The device key's `XEdDSA` signature over
+    /// [`PREKEY_BATCH_DOMAIN`](super::PREKEY_BATCH_DOMAIN) and
+    /// [`PrekeyBatch::signed_fields`].
     pub signature: [u8; SIGNATURE_BYTES],
 }
 
 impl PrekeyBatch {
-    /// `domain || layout` (module documentation) for the node `node_peer_id`:
-    /// the exact bytes the device key signs, rebuilt from the values (ADR 0011
-    /// §2.1). Validates first.
+    /// The layout of the module documentation without the domain, for the node
+    /// `node_peer_id`: the exact bytes the device key signs after the domain,
+    /// rebuilt from the values (ADR 0011 §2.1). Validates first.
     ///
     /// # Errors
     ///
     /// [`DirectoryEncodingError::FieldLength`] for a node peer id that is empty
     /// or longer than [`MAX_NODE_PEER_ID_BYTES`]; otherwise the first rule the
     /// values break.
-    pub fn signed_message(&self, node_peer_id: &[u8]) -> Result<Vec<u8>, DirectoryEncodingError> {
+    pub fn signed_fields(&self, node_peer_id: &[u8]) -> Result<Vec<u8>, DirectoryEncodingError> {
         self.validate()?;
         let peer_id_length = node_peer_id_length_prefix(node_peer_id).ok_or(
             DirectoryEncodingError::FieldLength {
@@ -96,26 +98,23 @@ impl PrekeyBatch {
                 max: MAX_ONE_TIME_PREKEYS_PER_PUBLISH,
             }
         })?;
-        let mut message = Vec::with_capacity(
-            PREKEY_BATCH_DOMAIN.len()
-                + 1
-                + MAX_NODE_PEER_ID_BYTES
+        let mut fields = Vec::with_capacity(
+            1 + MAX_NODE_PEER_ID_BYTES
                 + ACCOUNT_ID_BYTES
                 + 10
                 + self.one_time_prekeys.len() * (4 + CURVE_PUBLIC_KEY_BYTES),
         );
-        message.extend_from_slice(PREKEY_BATCH_DOMAIN);
-        message.push(peer_id_length);
-        message.extend_from_slice(node_peer_id);
-        message.extend_from_slice(&self.account_id);
-        message.push(self.device_id);
-        message.extend_from_slice(&self.sequence.to_be_bytes());
-        message.push(count);
+        fields.push(peer_id_length);
+        fields.extend_from_slice(node_peer_id);
+        fields.extend_from_slice(&self.account_id);
+        fields.push(self.device_id);
+        fields.extend_from_slice(&self.sequence.to_be_bytes());
+        fields.push(count);
         for prekey in &self.one_time_prekeys {
-            message.extend_from_slice(&prekey.id.to_be_bytes());
-            message.extend_from_slice(&prekey.public_key);
+            fields.extend_from_slice(&prekey.id.to_be_bytes());
+            fields.extend_from_slice(&prekey.public_key);
         }
-        Ok(message)
+        Ok(fields)
     }
 
     /// Checks the rules the types do not hold: the device id range and the

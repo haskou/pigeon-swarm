@@ -116,13 +116,6 @@ impl IdentityAdmissionArgs {
     pub fn validate(&self) -> Result<(), String> {
         self.policy().map(drop).map_err(|error| error.to_string())
     }
-
-    /// The policy, or [`IdentityAdmission::Closed`] when the flags do not make
-    /// one: an unvalidated configuration never opens the node.
-    #[must_use]
-    pub fn policy_or_closed(&self) -> IdentityAdmission {
-        self.policy().unwrap_or_default()
-    }
 }
 
 #[cfg(test)]

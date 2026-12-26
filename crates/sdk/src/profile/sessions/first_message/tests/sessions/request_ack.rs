@@ -70,7 +70,7 @@ async fn a_request_is_stored_owed_and_nothing_is_listed_or_queued_before_the_acc
     // Even a grant of her mailbox does not make a stranger acknowledged: acceptance decides.
     holds_grant_of(&bob, &alice);
     let sealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
@@ -145,7 +145,7 @@ async fn a_copy_re_delivered_while_the_id_is_owed_adds_no_entry_and_no_acknowled
     with_mailbox(&bob, b"public");
     let request = send_id(&alice, &mut bob, b"may I?", id(7)).await;
     let resealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     open_in(&bob, &mut inbox, &request).unwrap();
     let before = entry(&bob, &alice, &id(7));
     bob.profile.accept_request_for_a_test(&alice.account_id());
@@ -167,7 +167,7 @@ async fn a_re_sealed_copy_that_decrypts_after_the_settle_gets_the_single_re_ackn
     with_mailbox(&bob, b"public");
     let request = send_id(&alice, &mut bob, b"may I?", id(7)).await;
     let resealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
     open_in(&bob, &mut inbox, &request).unwrap();
     bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
@@ -259,26 +259,33 @@ async fn an_owed_entry_of_a_replaced_device_ends_without_a_send() {
     bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
     // The entry of the first text was written for the key of Alice's device; a request text
-    // written for another key (the device id was reused by a new holder) is never sent to.
-    let name = owed_row_name(&alice.account_id(), &id(7));
-    let mut value = vec![0x02];
-    value.extend_from_slice(&5_u64.to_be_bytes());
-    value.extend_from_slice(&6_u64.to_be_bytes());
-    value.extend_from_slice(&[0xEE; 32]);
-    value.push(alice.account.device_id().get());
-    bob.plant_row_at(&name, &value);
+    // written for another key (the device id was reused by a new holder) is never sent to, in
+    // whichever network it is owed.
+    for (number, network) in [(7, b"public"), (8, b"second")] {
+        let name = owed_row_name(&alice.account_id(), &id(number));
+        let mut value = vec![0x03];
+        value.extend_from_slice(&5_u64.to_be_bytes());
+        value.extend_from_slice(&6_u64.to_be_bytes());
+        value.extend_from_slice(&[0xEE; 32]);
+        value.push(alice.account.device_id().get());
+        value.push(6);
+        value.extend_from_slice(network);
+        bob.plant_row_at(&name, &value);
+    }
 
     let queued = settle(&bob, &mut alice, None).await;
 
     assert_eq!(queued, 1, "the first text only");
-    assert_eq!(
-        entry(&bob, &alice, &id(7)),
-        Some(Seen::Shown {
-            first_seen: 5,
-            sender_time_ms: 6
-        }),
-        "settled with nothing sent"
-    );
+    for number in [7, 8] {
+        assert_eq!(
+            entry(&bob, &alice, &id(number)),
+            Some(Seen::Shown {
+                first_seen: 5,
+                sender_time_ms: 6
+            }),
+            "settled with nothing sent"
+        );
+    }
     assert_eq!(queued_copies(&bob, &alice), 1);
 }
 
@@ -335,6 +342,7 @@ async fn a_first_message_from_the_intro_queue_of_a_stranger_is_stored_owed() {
     let (received, _held) = bob
         .profile
         .inbox(clock())
+        .reading(&network(b"public"))
         .read_from(&bob.account, &first, BlobSource::IntroQueue)
         .unwrap();
 
@@ -351,7 +359,7 @@ async fn a_text_whose_accepted_state_cannot_be_read_is_stored_owed() {
     );
     bob.plant_row_at(&name, &[9]);
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock());
+    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Private networks with the real binary: which key files let a network run,
-//! which stop the start, and that no log holds the `pnet` key (ADR 0031
-//! sections 5.3, 5.6 and 5.8). The key comes only from sealed files.
+//! which stop the start, that no log holds the `pnet` key (ADR 0031 sections
+//! 5.3, 5.6 and 5.8), and that a client needs no key while a private listener
+//! refuses it (ADR 0018 section 8, O8). The key comes only from sealed files.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup
@@ -10,15 +11,19 @@
 
 use std::{fs, net::TcpListener, path::Path, process::Command};
 
-use libp2p::pnet::PreSharedKey;
+use libp2p::{Multiaddr, pnet::PreSharedKey};
 use pigeon_crypto::node_keys::{
     NodeInstance, OperatorKey, open_network_key, seal_network_key_for_tests,
 };
 use pigeon_node_charter::NodeCharter;
-use pigeon_platform::locked_memory::LockedBytes;
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_platform::{data_dir::private_tempdir, locked_memory::LockedBytes};
+use pigeon_proto::{
+    directory::{DirectoryRequest, RecordKind},
+    identity_records::NetworkId,
+};
 
 use crate::{
+    common::{NodeProcess, OPERATOR_KEY_BYTES, TestClient, raw_streams::RawClient, test_keypair},
     key_canary::assert_log_clean,
     node_identity::fixture::{
         OPERATOR_KEY, OTHER_OPERATOR_KEY, Place, file_set, log_until, node, refuse, serve,
@@ -203,4 +208,53 @@ fn two_members_connect_and_no_log_holds_the_network_key() {
     for log in [&first, &dialer, &of_listener] {
         assert_no_key(log);
     }
+}
+
+/// A client is no member of a network, so the check of a private listener must never reach the
+/// endpoint that serves clients. What a private instance does with a connection that is not TCP is
+/// in `private_network_gate`.
+#[tokio::test]
+async fn a_client_without_the_network_key_is_served_and_the_private_listener_refuses_it() {
+    let dir = private_tempdir().unwrap();
+    seal_key_file(dir.path(), &OPERATOR_KEY_BYTES, NETWORK, NETWORK);
+    let private = format!("/ip4/127.0.0.1/tcp/{}", free_port());
+    let node = NodeProcess::spawn(
+        dir.path(),
+        &[
+            "--listen",
+            "/ip4/127.0.0.1/tcp/0",
+            "--private-network",
+            "0a",
+            "--private-listen",
+            &format!("0a={private}"),
+            "--handshake-timeout-secs",
+            "2",
+        ],
+    );
+    let public = node.listen_addr("/tcp/");
+    let peer = private_peer(&node.wait_log(&["private network listening"]));
+    let private: Multiaddr = format!("{private}{peer}").parse().unwrap();
+    let request = || DirectoryRequest::FetchRecord {
+        kind: RecordKind::Profile,
+        account_id: [1; 32],
+    };
+
+    let mut client = TestClient::new();
+    let endpoint = client.connect(&public).await;
+    let answer = client.directory_request(endpoint, request()).await;
+    let admitted = client.try_connect(&private).await;
+    let later = client.directory_request(endpoint, request()).await;
+
+    assert!(answer.is_ok(), "the client endpoint answers: {answer:?}");
+    assert!(
+        !admitted,
+        "a client without the key is on the private listener"
+    );
+    assert!(
+        later.is_ok(),
+        "the refusal does not reach the client endpoint"
+    );
+    // It panics when the handshake fails: the listener is up and the key alone opens it.
+    let key = network_key(dir.path(), &OPERATOR_KEY_BYTES, NETWORK);
+    RawClient::connect_pnet_as(&private, &test_keypair(), key).await;
 }

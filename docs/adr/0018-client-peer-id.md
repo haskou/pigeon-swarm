@@ -9,7 +9,8 @@
 
   Accepted on 2026-12-10 with rules 3.2 and 3.3 and every row of section 5 as written. Decision source: the choices
   of 2026-10-30 (section 11); rules 3.2 and 3.3 stand as written (2026-11-18; open point O1, closed). Section 4 (what each choice lets a node link) is analysis and needs no decision.
-  What is built is in section 1.1 and section 11; the follow-ups of section 8 are not.
+  What is built is in section 1.1, section 8 and section 11; open in section 8 are row O7 and the half of row O8 that
+  needs a membership log.
 - Date: 2026-10-24
 - Where the values are: **the values of this page are in this ADR.** The decided values are listed in the status and in
   section 11. The rules of 3.1 to 3.3 are repeated where the node and the threat model state them (section 7). The rules this note relies on are cited in the next line.
@@ -35,6 +36,9 @@ Amended 2026-12-05: the status says what is decided (section 11) and what is bui
 Amended 2026-12-10: Q1 supersedes decision (11) of 2026-10-24 (a proof of work for every `PeerId`, clients included); the status says which rules are still proposed; the challenge row of section 5 states what the node counts today and names its closer (open point O5, milestone M2.1); no value changed.
 Amended 2026-12-10: Accepted; rules 3.2 and 3.3 and the rows of section 5 are no longer proposed; open points O1 and O9 are closed; the text of section 7 is applied (the node paragraph of the networks design, one row of the threat model section 2 claim table, the limit-keying rule of ADR 0021 section 2.0); no value changed.
 Amended 2026-12-24: 3.1 item 2, 4.3 and section 6: the number of connections is that of ADR 0021 section 2.13.1.
+Amended 2026-12-25: 1.1, 3.3 and O4: the client swarm also holds the notify behaviour of ADR 0036, and 3.3 says what it
+shows a node; 1.1: the test responder draws its key too; 3.1 item 4: a connection replaces its swarm, as the code does;
+the status and section 8: rows O2, O3, O4 and O8 say what is built and by what it is held; no value changed.
 
 ## 1. Context
 
@@ -63,10 +67,11 @@ mailbox reads, signal listens and directory fetches.
   pair and one connection to one node**; the doc comment of both modules says so ("a fresh in-memory identity"). The
   key is never written anywhere and is dropped with the swarm.
 - No other client-side crate builds a libp2p identity: `crates/net` holds the codecs and the protocol types,
-  `crates/core`, `crates/cli` and the apps build none, and `crates/node` builds the node's own key. The only fixed-key
-  swarm in `crates/libp2p-client` is the test responder `tests/support/raw_mailbox_responder.rs`, which plays a node.
-- The client swarm has one behaviour, `request_response` (outbound only). It runs no Identify, no Kademlia server
-  and no ping, so it sends no agent string, no listen address and no signed peer record (relevant to 3.3).
+  `crates/core`, `crates/cli` and the apps build none, and `crates/node` builds the node's own key. No
+  swarm in `crates/libp2p-client` has a fixed key, the test peers that play a node included.
+- The client swarm has two behaviours and no more: `request_response` (outbound only) and the notify behaviour of
+  [ADR 0036](0036-mailbox-new-message-notice.md), which opens a stream only when asked and serves none. It runs no Identify, no
+  Kademlia and no ping, so it sends no agent string, no listen address and no signed peer record (relevant to 3.3).
 - The node side keys four things by `PeerId`: at most 4 established connections per peer
   (`connection_gate/ledger.rs`), at most 16 open challenges per requesting peer as a backstop
   (`challenge.rs`, ADR 0021 section 2.0; the fair share counts per source prefix, section 5), the configured-peer exemption from the request rate (ADR 0021 section 2.0, `--peer`), and, as an
@@ -113,9 +118,9 @@ Decided on 2026-10-30: 3.1 (option A), the answer of 3.4 (Q1) and the count of 1
    signal `Send`). Each connection has its own fresh key, under item 1 and item 4; how many a device holds is ADR 0021 section 2.13.1.
 3. A reconnect is a new `PeerId`. Nothing in v1 needs the node to recognise a returning client (4.3).
 4. **The invariant that makes item 1 true:** one swarm per connection, and no redial inside the same swarm.
-   `Libp2pNode` owns one swarm with one connection and never redials; when the connection closes (for example after
-   the 60 s idle timeout) the next request builds a new `Libp2pNode`, so a new key. Code that redialled inside one
-   swarm would silently turn A into B.
+   A `Connection` holds one swarm with one connection, and that swarm dials once; when the connection closes (for
+   example after the 60 s idle timeout) the next request replaces the swarm with a new one, so with a new key. Code that
+   redialled inside one swarm would silently turn A into B.
 
 Why A and not another: the `PeerId` adds to what a node already knows from the IP address exactly two things, the
 ability to follow a device **across an IP change** and the ability to **join colluding nodes**. A gives neither. B
@@ -138,10 +143,21 @@ because an attacker can choose his own key but not the victim's (5).
 
 ### 3.3 The client sends no stable tag
 
-**Accepted on 2026-12-10.** A fresh `PeerId` is worth nothing if another field repeats. The client swarm runs
-`request_response` only; it does not run Identify (agent string, listen addresses, signed peer record), Kademlia in
-server mode or any other behaviour that announces something stable. Any future behaviour on the client swarm needs
-this ADR amended.
+**Accepted on 2026-12-10.** A fresh `PeerId` is worth nothing if the swarm sends another field that repeats. This rule
+is about what a connection shows by itself; a request names what it asks for, and sections 4.1 and 4.2 and [ADR 0021
+section 3.1](0021-mailbox-write-permission.md) say what those names link. The client swarm runs two behaviours and no
+more: `request_response` (outbound only) and the notify behaviour of [ADR 0036](0036-mailbox-new-message-notice.md),
+which opens a stream only when asked and serves none. It does not run Identify (agent string, listen addresses, signed
+peer record), Kademlia, ping or any other behaviour that announces something stable. Any further behaviour on the client
+swarm needs this ADR amended.
+
+The notify behaviour adds no tag of its own. Until the client asks for a stream it sends nothing. On a stream the node
+sees the protocol name, which is the same for every client; the subscribe, which is the mailbox id, or the account id
+and the device id, with a signature over the nonce that the node drew for this stream; and one constant byte in answer
+to each frame of the node. Those ids are stable: they repeat from one connection to the next, and a node links the
+connections that name the same one. The reads on the same connection name the same ids (ADR 0036 section 2.2, rule 1),
+so the stream links no two connections that the reads do not link already. What it adds is time: how long the client
+stays online and how fast it answers a notice (ADR 0036 section 2.5).
 
 ### 3.4 Open question: proof of work
 
@@ -168,7 +184,7 @@ only when the IP changes or is shared, and when nodes collude.
 | at one node, after the client's IP changed (Wi-Fi to mobile, VPN on or off) | not linked by the `PeerId`; reads of one mailbox are linked to each other by its id (it is the same mailbox), and to no device or account (see below) | **linked** | **linked** | **linked** |
 | at one node, in a later run (app restart, another day) | not linked | not linked | **linked** | **linked** |
 | at two nodes that compare notes (colluding, or one operator running both) | IP only | **linked** while the process lives | IP only | **linked** |
-| at nodes of two different networks (the identity is in both; in a private network a node serves a client its mailboxes only, [ADR 0038 section 2.2](0038-client-access-to-the-networks-of-a-node.md#22-one-set-of-stores-for-each-network-and-one-empty-set)) | IP only | **linked** | IP only | **linked**; [ADR 0003 section 3.1](0003-private-network-transport.md#31-transport-matrix) gives every private network its own node `PeerId` so the same node cannot be correlated, and D hands them one client `PeerId` |
+| at nodes of two different networks (the identity is in both; in a private network a client names it with the proof of a member account, [ADR 0039](0039-account-proof-on-a-private-connection.md)) | IP only | **linked** | IP only | **linked**; [ADR 0003 section 3.1](0003-private-network-transport.md#31-transport-matrix) gives every private network its own node `PeerId` so the same node cannot be correlated, and D hands them one client `PeerId` |
 | from two accounts hosted by one process (a bot runner, the CLI) | not linked | **linked** | not linked if the device secret is per account | **linked** unless one key per account |
 | from two devices of one account | not linked | not linked | not linked | not linked (the key is device-local) |
 
@@ -288,13 +304,13 @@ where the per-prefix limits live. This ADR keeps the rules and the values; those
 | # | Point |
 |---|---|
 | O1 | **Closed (2026-12-10).** A, Q1 and the count of 16 open challenges per source prefix are decided (2026-10-30) and the count is built (O5). Rules 3.2 and 3.3 stand as written (2026-11-18) and are accepted with this ADR |
-| O2 | Test in `crates/libp2p-client`: two `connect`s to one node present two different client `PeerId`s, the node sees no `PeerId` of a previous connection, and a request after an idle close of the connection builds a new `Libp2pNode` with a new `PeerId` instead of redialling in the old swarm (3.1 item 4). Planned for milestone M2.2. |
-| O3 | Guard with a negative control in `tools/guards`: no `with_existing_identity`, `ed25519_from_bytes`, `Keypair::from_protobuf_encoding` or file/keystore write of a libp2p key in `sdk`, `cli`, `sdk-node` and `apps/client`. Planned for milestone M2.2. |
-| O4 | Test: the client swarm's behaviour set is `request_response` only (no Identify, no Kademlia server), so 3.3 cannot regress silently. Planned for milestone M2.2. |
+| O2 | **Closed (2026-12-25).** `two_connections_and_the_one_after_an_idle_close_present_three_peer_ids` (`crates/libp2p-client/tests/it/client_presence.rs`) reads the `PeerId`s at the node's end: two connections to one node present two different ones, and a request after the node closed the idle connection arrives on a new connection with a third one, because the client builds a new swarm with a new key instead of redialling in the old one (3.1 item 4). |
+| O3 | **Closed (2026-12-25).** Rows of the `clippy.toml` of `crates/libp2p-client`, `crates/sdk`, `crates/cli` and `apps/client` hold it, not a check of `tools/guards`. They ban every function of `libp2p-identity` that builds a key from bytes or protobuf (`ed25519_from_bytes`, `from_protobuf_encoding`, `try_from_bytes`), every one that hands private bytes out (`to_protobuf_encoding`, `try_into_ed25519`, `derive_secret`, `to_bytes`, `secret`) and the two inner key types, whose conversions do the same; with no private bytes, no key can reach a file or a keystore. `SwarmBuilder::with_existing_identity` is banned where `libp2p` is in the closure, which leaves out `crates/sdk`. The lints are `forbid`, so there is no exception, tests included. `crates/sdk-node` has no dependency and therefore no row; the test of the bans fails when it gets one. The negative control is `crates/libp2p-client/tests/client_key_bans.rs`. |
+| O4 | **Closed (2026-12-25).** `crates/libp2p-client/tests/it/client_presence.rs` holds 3.3 from the node's end of the connection: `a_client_that_asks_the_directory_opens_that_stream_only_and_serves_nothing` and `a_client_that_waits_for_its_mailbox_opens_that_stream_only_and_serves_nothing` see the one stream that the client was asked to open and no Identify, Kademlia or ping stream, and the client refuses each of those protocols and both notify protocols when the node proposes them. The negative control `a_raw_peer_sees_the_streams_and_the_service_of_a_client_that_announces_itself` shows that the same peer sees Identify and ping where a client runs them. |
 | O5 | **Closed (2026-12-11).** Challenge fair share keyed by source prefix instead of `PeerId` (section 5): the unit test `many_peer_ids_on_one_prefix_hit_the_prefix_limit_and_lose_the_oldest_of_the_prefix` (`crates/node/src/challenge.rs`) shows that one prefix with many `PeerId`s cannot hold more than its share, and `a_nonce_issued_to_one_peer_cannot_be_redeemed_by_another_peer_of_the_same_prefix` that a thief on the same prefix still cannot redeem another peer's challenge: the redemption binding stays on the `PeerId`. |
 | O6 | **Closed (2026-12-10).** ADR 0015 O4 is closed by reference to section 11 of this ADR, which is accepted. |
 | O7 | Confirm in the browser end-to-end test of the WebRTC-direct transport that the page presents a fresh `PeerId` per dial over WebRTC-direct and that the page does not persist the key (IndexedDB). Planned with the web client (milestone M4). |
-| O8 | Node test: a connection from a `PeerId` that is in no membership log is accepted on the client endpoint of a private-network node and refused on the node-to-node endpoint, so the membership gate of private networks cannot spread to clients by accident. Planned for the membership gate (milestone M3); the part that needs no membership log, for milestone M2.2. |
+| O8 | **The half without a membership log is built (2026-12-25):** `a_client_without_the_network_key_is_served_and_the_private_listener_refuses_it` (`crates/node/tests/integration/private_network_process.rs`) shows one client, with no `pnet` key, served on the client endpoint of a node and refused on the listener of its private network, and `the_private_behaviour_denies_on_quic_a_peer_that_it_admits_on_tcp` (`private_network_gate.rs`, same folder) that a private instance denies a connection that is not TCP. Open: a connection from a `PeerId` that is in no membership log is accepted on the client endpoint and refused on the node-to-node endpoint. It comes with the certificate half of the membership gate (milestone M3). |
 
 ## 9. Alternatives rejected
 

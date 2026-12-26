@@ -225,7 +225,7 @@ fn names_another_state(alice: &Party, index: u64) {
     for name in database.names_with_prefix("outbox.s.v1.").unwrap() {
         let mut row = database.get(&name).unwrap().unwrap().to_vec();
         if row[35..43] == index.to_be_bytes() {
-            row[43..].copy_from_slice(other.as_bytes());
+            row[43..76].copy_from_slice(other.as_bytes());
             alice.plant_row_at(&name, &row);
             changed += 1;
         }

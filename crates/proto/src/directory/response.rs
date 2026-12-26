@@ -10,12 +10,13 @@
 
 use prost::Message as _;
 
+use super::access;
 use super::handles::{self, HandlePublishOutcome};
 use super::limits::fits_record_field;
 use super::request::check_one_body_field;
 use super::wire::{self, directory_response::Body};
 use super::{DeviceBundle, DirectoryWireError, OneTimePrekey, WireField, caps};
-use crate::identity_records::ACCOUNT_ID_BYTES;
+use crate::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
 
 pub use super::wire::ErrorCode;
 
@@ -70,6 +71,14 @@ pub enum DirectoryResponse {
     /// `OpenNetwork`: the connection is in the network it named. It does not say
     /// whether the node serves that network (ADR 0038 section 2.1).
     OpenNetwork,
+    /// `ProveAccess`: the networks of the node that the account is in. A refused
+    /// proof gets the list of an account that is in none (ADR 0039 section 2.1).
+    ProveAccess {
+        /// Strictly ascending, at most [`MAX_ACCESS_NETWORKS`](super::MAX_ACCESS_NETWORKS).
+        networks: Vec<NetworkId>,
+        /// The node could not read whether the account is in one more network.
+        incomplete: bool,
+    },
     /// The request was refused (ADR 0014 section 2.2, `ErrorResponse`).
     Error {
         /// Why.
@@ -134,6 +143,7 @@ impl DirectoryResponse {
             Body::FetchHandles(response) => handles::fetch_handles_response(response),
             Body::PublishHandle(response) => handles::publish_handle_response(&response),
             Body::OpenNetwork(wire::OpenNetworkResponse {}) => Ok(Self::OpenNetwork),
+            Body::ProveAccess(response) => access::response(response),
         }
     }
 
@@ -183,6 +193,10 @@ impl DirectoryResponse {
                 Body::PublishHandle(handles::publish_handle_response_message(*outcome))
             }
             Self::OpenNetwork => Body::OpenNetwork(wire::OpenNetworkResponse {}),
+            Self::ProveAccess {
+                networks,
+                incomplete,
+            } => Body::ProveAccess(access::response_message(networks, *incomplete)?),
             Self::Error { code, current } => Body::Error(error_message(*code, *current)?),
         };
         let bytes = wire::DirectoryResponse { body: Some(body) }.encode_to_vec();

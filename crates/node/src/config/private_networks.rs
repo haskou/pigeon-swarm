@@ -28,6 +28,7 @@ use super::{
 };
 use crate::{
     connection_gate::{GateConfig, PrefixLengthError},
+    listen_address::is_plain_tcp_listen,
     private_network::{AddressRefusal, check_tcp_address},
 };
 
@@ -356,7 +357,7 @@ impl PrivateNetworkArgs {
 
 /// The network id that `text`, a value of `flag`, writes.
 fn parse_id(flag: &'static str, text: &str) -> Result<NetworkId, PrivateNetworksError> {
-    network_id::from_lowercase_hex(text).ok_or(PrivateNetworksError::BadNetworkId { flag })
+    network_id::from_hex(text).ok_or(PrivateNetworksError::BadNetworkId { flag })
 }
 
 /// The index of the network in `networks` and the rest of `text`, a value
@@ -381,10 +382,10 @@ fn of_network<'text>(
 /// A listen address: an IP address and a TCP port, 0 for a port of the range.
 fn parse_listen(text: &str) -> Result<Multiaddr, PrivateNetworksError> {
     let address: Multiaddr = text.parse().map_err(|_| PrivateNetworksError::BadListen)?;
-    let parts: Vec<_> = address.iter().collect();
-    match parts.as_slice() {
-        [Protocol::Ip4(_) | Protocol::Ip6(_), Protocol::Tcp(_)] => Ok(address),
-        _ => Err(PrivateNetworksError::BadListen),
+    if is_plain_tcp_listen(&address) {
+        Ok(address)
+    } else {
+        Err(PrivateNetworksError::BadListen)
     }
 }
 
@@ -419,6 +420,21 @@ impl Config {
             });
         }
         Ok(networks)
+    }
+
+    /// The private network that `--network` of a command names.
+    ///
+    /// # Errors
+    /// [`PrivateNetworksError::UnknownNetwork`] when `--private-network` does not list it;
+    /// the errors of [`Self::private_networks`].
+    pub fn commanded_network(
+        &self,
+        id: &NetworkId,
+    ) -> Result<PrivateNetwork, PrivateNetworksError> {
+        self.private_networks()?
+            .into_iter()
+            .find(|network| network.id == *id)
+            .ok_or(PrivateNetworksError::UnknownNetwork { flag: "--network" })
     }
 
     /// The established incoming connections of the public instance: the total

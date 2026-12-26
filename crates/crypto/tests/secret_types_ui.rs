@@ -63,6 +63,13 @@
 //! that could name one (the boundary case `same_account_rule_is_not_a_public_trait`
 //! holds the adapter side).
 //!
+//! `signing_domain_constructor_is_private` and the `device_auth_*_domain`,
+//! `dual_*_domain`, `mailbox_key_sign_*_domain` and
+//! `mailbox_write_key_sign_*_domain` cases hold the typed signing domains of
+//! ADR 0001 section 2.3.1: no crate but `pigeon-proto` makes a domain, and a
+//! byte string or a domain of another key kind does not reach a signer or a
+//! verifier; their twins are in `pass/signing_domain_twins.rs`.
+//!
 //! `tests/ui/pass/` is the negative control: a deliberately printable,
 //! cloneable, copyable, comparable, hashable, defaultable, serializable and
 //! deserializable dummy type, and the public names of the secret types, must

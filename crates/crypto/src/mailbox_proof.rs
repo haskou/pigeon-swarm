@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the mailbox proofs share (ADR 0021 sections 2.4, 2.5, 2.7 and 2.8, ADR
-//! 0025 section 2.6.5): the typed error and the node-bound message layout of
-//! the two read proofs and of the linking close proof.
+//! 0025 section 2.6.5): the typed error and the node-bound field layout of
+//! the two read proofs, the two notify subscribes and the linking close proof.
 //!
 //! The proofs: [`crate::mailbox_write_proof`], [`crate::mailbox_read_proof`],
 //! [`crate::intro_read_proof`], the confirms [`crate::mailbox_confirm_proof`]
@@ -44,8 +44,8 @@ pub enum MailboxProofError {
     Internal,
 }
 
-/// The signed bytes of a node-bound read proof:
-/// `domain || u8 len(node_peer_id) || node_peer_id || tail...`.
+/// The fields a key signs for a node-bound proof, after the domain of the proof:
+/// `u8 len(node_peer_id) || node_peer_id || tail...`.
 ///
 /// The peer id is the only variable-length field, so it gets a one-byte length
 /// prefix, the one the retired `pigeon.mailbox-get.v1` proof message had (ADR
@@ -53,22 +53,20 @@ pub enum MailboxProofError {
 /// layout lives on here.
 /// `node_peer_id` must be the peer id that the authenticated connection to the
 /// node proved, never one the node names in a message.
-pub(crate) fn node_bound_message(
-    domain: &[u8],
+pub(crate) fn node_bound_fields(
     node_peer_id: &[u8],
     tail: &[&[u8]],
 ) -> Result<Vec<u8>, MailboxProofError> {
     let length_prefix =
         node_peer_id_length_prefix(node_peer_id).ok_or(MailboxProofError::NodePeerId)?;
     let tail_len: usize = tail.iter().map(|part| part.len()).sum();
-    let mut message = Vec::with_capacity(domain.len() + 1 + node_peer_id.len() + tail_len);
-    message.extend_from_slice(domain);
-    message.push(length_prefix);
-    message.extend_from_slice(node_peer_id);
+    let mut fields = Vec::with_capacity(1 + node_peer_id.len() + tail_len);
+    fields.push(length_prefix);
+    fields.extend_from_slice(node_peer_id);
     for part in tail {
-        message.extend_from_slice(part);
+        fields.extend_from_slice(part);
     }
-    Ok(message)
+    Ok(fields)
 }
 
 #[cfg(test)]
@@ -82,19 +80,19 @@ mod tests {
     use crate::mailbox_write_proof::MailboxWriteProof;
 
     #[test]
-    fn the_message_is_domain_length_peer_id_and_tail() {
-        let message = node_bound_message(b"dom", &[7, 8], &[&[1, 2], &[3]]).expect("message");
-        assert_eq!(message, [b'd', b'o', b'm', 2, 7, 8, 1, 2, 3]);
+    fn the_fields_are_length_peer_id_and_tail() {
+        let fields = node_bound_fields(&[7, 8], &[&[1, 2], &[3]]).expect("fields");
+        assert_eq!(fields, [2, 7, 8, 1, 2, 3]);
     }
 
     /// Wiring: the peer id passes the length rule, whose case table is in the
     /// `limits` module of `pigeon-proto`. The proofs that call
-    /// [`node_bound_message`] (mailbox read, intro read and linking close) keep
-    /// one wiring test each.
+    /// [`node_bound_fields`] (mailbox read, intro read, mailbox notify, intro
+    /// notify and linking close) keep one wiring test each.
     #[test]
     fn a_peer_id_outside_the_length_rule_is_refused() {
         assert_eq!(
-            node_bound_message(b"dom", &[9_u8; 256], &[]),
+            node_bound_fields(&[9_u8; 256], &[]),
             Err(MailboxProofError::NodePeerId)
         );
     }

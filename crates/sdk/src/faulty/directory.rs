@@ -24,6 +24,7 @@ fn account_of(request: &DirectoryRequest) -> Option<[u8; 32]> {
         | DirectoryRequest::PublishHandle { .. }
         | DirectoryRequest::LookupHandle { .. }
         | DirectoryRequest::SearchHandles { .. }
+        | DirectoryRequest::ProveAccess(_)
         | DirectoryRequest::OpenNetwork { .. }
         | DirectoryRequest::UnreadableOpenNetwork(_)
         | DirectoryRequest::Unreadable(_) => None,

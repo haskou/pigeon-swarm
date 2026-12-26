@@ -15,7 +15,9 @@
 //! [`mailbox_v1`], `/pigeon/mailbox/1`, the only mailbox protocol
 //! (ADR 0021 section 2.12); [`one_body`], the one-canonical-body check of a
 //! `oneof` envelope; [`session_binding`], the CB1 statement (ADR 0011 section
-//! 2.6); [`payload_envelope`] (ADR 0012 section 10.2 row V21); and
+//! 2.6); [`network_access`], the statement of a `ProveAccess` (ADR 0039 section
+//! 2.1); [`payload_envelope`] (ADR 0012 section 10.2 row V21);
+//! [`signing_domain`], a domain typed with the kind of the key that signs it; and
 //! `signing_domains` (tests only), the registry check that no two signing
 //! domains are equal or prefix-related, across every signing key: the device
 //! auth key, the account identity key, the node key, the mailbox key and the
@@ -34,8 +36,10 @@ pub mod invitation;
 mod limits;
 pub mod mailbox_id;
 pub mod mailbox_v1;
+pub mod network_access;
 pub mod one_body;
 pub mod payload_envelope;
 pub mod session_binding;
+pub mod signing_domain;
 #[cfg(test)]
 mod signing_domains;

@@ -63,7 +63,7 @@ fn signed_under_another_domain(bytes: &[u8]) -> Vec<u8> {
     let other_domain = RETIRED_DEVICE_LIST_DOMAIN;
     let message = signed.fields.signed_message().expect("message");
     let layout = message
-        .strip_prefix(DeviceList::DOMAIN)
+        .strip_prefix(DeviceList::DOMAIN.as_bytes())
         .expect("domain prefix");
     let signature = dual_sign(&identity, &identity_pq, other_domain, layout).expect("signed");
     encode(&Signed {

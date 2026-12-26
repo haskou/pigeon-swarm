@@ -34,7 +34,7 @@ use pigeon_node::directory::{NodeGate, PublishLimits};
 use pigeon_node::{
     config::Config,
     directory::{DIRECTORY_DB_FILE, DirectoryStores},
-    mailbox_v1,
+    mailbox_v1::wiring::{NodeShared, build_public},
     node::{Node, NodeEvent},
     records::{handle_entry::HandleStoreSetup, identity_doc::NetworkAdmission},
     store::SqliteMailboxStore,
@@ -288,15 +288,9 @@ async fn serve_both(extra_args: &[&str]) -> Served {
         SqliteMailboxStore::open(&data.path().join("mailboxes.db"), config.store_limits()).unwrap(),
     );
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let mailbox_v1 = mailbox_v1::wiring::build(
-        &config,
-        &mailboxes,
-        &stores,
-        &peer_id,
-        &clock,
-        crate::common::test_nonce_source(),
-    )
-    .unwrap();
+    let nonces = crate::common::test_nonce_source();
+    let shared = NodeShared::new(&config, &peer_id, &clock, nonces).unwrap();
+    let mailbox_v1 = build_public(&config, &shared, &mailboxes, &stores).unwrap();
     let node = Node::with_identity(&config, &identity.keypair, &identity.own)
         .unwrap()
         .serving_directory(stores.service())

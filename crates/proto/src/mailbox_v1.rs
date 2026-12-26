@@ -34,8 +34,7 @@ mod tests;
 pub use blob_names::{IntroBlobName, IntroBlobNames, MailboxBlobDigest, MailboxBlobDigests};
 pub use confirm_kinds::{ConfirmIntro, ConfirmMailbox};
 pub use confirm_statement::{
-    ConfirmStatementError, intro_confirm_signed_bytes, linking_confirm_signed_bytes,
-    mailbox_confirm_signed_bytes,
+    ConfirmStatementError, mailbox_confirm_signed_fields, node_bound_confirm_fields,
 };
 pub use domains::{
     INTRO_CONFIRM_DOMAIN, INTRO_NOTIFY_DOMAIN, INTRO_READ_DOMAIN, LINKING_BUNDLE_DOMAIN,

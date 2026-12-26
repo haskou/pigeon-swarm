@@ -178,10 +178,6 @@ pub enum CryptoError {
     /// (`IdentityPqPublicKey::from_bytes`: a key that cannot have signed).
     #[error("the signature is not valid")]
     InvalidSignature,
-    /// A signing domain (also the ML-DSA context) that is empty, longer than
-    /// 255 bytes or not graphic ASCII, no space (ADR 0012 section 2.8).
-    #[error("the signing domain is malformed")]
-    InvalidDomain,
     /// The ML-DSA-87 identity key differs from the one pinned for this
     /// account; a pinned key is never replaced (ADR 0012 section 2.8).
     #[error("the post-quantum identity key changed for a pinned account")]

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The CB1 session binding (ADR 0011 section 2.6): a signature by the
-//! initiating device's authentication key over the 190 bytes that name the
+//! initiating device's authentication key over 190 bytes that name the
 //! session state it started, so the responder can reply on that very state.
 //!
 //! Initiator (I1 to I4): [`Session::session_binding`] then
 //! [`PendingBinding::seal`], which holds the session mutably and checks the
 //! signed base key before the record moves. Responder (V1 to V5):
-//! `UnboundFirstMessage::bind` calls `verify_for_responder`. The statement is
-//! `pigeon_proto::session_binding::session_binding_signed_bytes`, rebuilt by
+//! `UnboundFirstMessage::bind` calls `verify_for_responder`. The statement is the
+//! domain and `pigeon_proto::session_binding::session_binding_signed_fields`, rebuilt by
 //! the verifier from authenticated values, never parsed; `XEdDSA` through
 //! `DeviceAuthKey::sign` and [`DeviceAuthPublicKey::verify`], nothing new
 //! drawn (ADR 0013). The signature is a transferable proof of contact
@@ -17,8 +17,8 @@
 use std::fmt;
 
 use pigeon_proto::session_binding::{
-    BASE_KEY_BYTES, SESSION_BINDING_SIGNED_BYTES, SessionBindingFields,
-    session_binding_signed_bytes,
+    BASE_KEY_BYTES, SESSION_BINDING_DOMAIN, SESSION_BINDING_FIELDS_BYTES, SessionBindingFields,
+    session_binding_signed_fields,
 };
 use thiserror::Error;
 
@@ -173,9 +173,9 @@ struct Parties<'a> {
     base_key: &'a [u8; BASE_KEY_BYTES],
 }
 
-/// The 190 bytes for `parties` (S2).
-fn statement(parties: &Parties<'_>) -> Result<[u8; SESSION_BINDING_SIGNED_BYTES], CryptoError> {
-    session_binding_signed_bytes(&SessionBindingFields {
+/// The 165 signed bytes after the domain for `parties` (S2).
+fn statement(parties: &Parties<'_>) -> Result<[u8; SESSION_BINDING_FIELDS_BYTES], CryptoError> {
+    session_binding_signed_fields(&SessionBindingFields {
         initiator_account_id: parties.initiator_account.as_bytes(),
         initiator_device_id: parties.initiator_device.get(),
         initiator_device_key: &parties.initiator_key.serialize(),
@@ -205,7 +205,7 @@ pub(super) fn verify_for_responder(
         return Err(BindingError::Invalid);
     }
     let base_key = base_key.serialize();
-    let bytes = statement(&Parties {
+    let fields = statement(&Parties {
         initiator_account: initiator.account_id(),
         initiator_device: initiator.device_id(),
         initiator_key: initiator.key(),
@@ -214,18 +214,18 @@ pub(super) fn verify_for_responder(
         responder_key,
         base_key: &base_key,
     })?;
-    verify_statement(initiator.key(), &bytes, binding)
+    verify_statement(initiator.key(), &fields, binding)
 }
 
-/// V4: the signature over `bytes` under the initiator's device key.
+/// V4: the signature over the domain and `fields` under the initiator's device key.
 fn verify_statement(
     initiator_key: &DeviceAuthPublicKey,
-    bytes: &[u8; SESSION_BINDING_SIGNED_BYTES],
+    fields: &[u8; SESSION_BINDING_FIELDS_BYTES],
     binding: &SessionBinding,
 ) -> Result<(), BindingError> {
     let signature = DeviceAuthSignature::from_bytes(&binding.0)?;
     initiator_key
-        .verify(bytes, &signature)
+        .verify(SESSION_BINDING_DOMAIN, fields, &signature)
         .map_err(|_| BindingError::Invalid)
 }
 
@@ -290,7 +290,7 @@ impl Session {
         // The record's own base key is canonical when libsignal generated it;
         // the same check as V2 (ADR 0001 section 2.9) guards the signed value.
         let base_key = base_key_of(&record)?;
-        let bytes = statement(&Parties {
+        let fields = statement(&Parties {
             initiator_account: &initiation.own_account,
             initiator_device: initiation.own_device,
             initiator_key: &own_key,
@@ -299,7 +299,7 @@ impl Session {
             responder_key: &initiation.responder.key,
             base_key: &base_key,
         })?;
-        let signature = device_key.sign(&bytes)?;
+        let signature = device_key.sign(SESSION_BINDING_DOMAIN, &fields)?;
         Ok(PendingBinding {
             session: self,
             binding: SessionBinding(*signature.as_bytes()),

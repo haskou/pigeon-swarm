@@ -181,18 +181,22 @@ fn the_device_key_does_not_verify_the_bundle_signature() {
     // The identity key signs the bundle; the device key does not (ADR 0025
     // §2.3: possession of the device key is proven at every `ReadIntro` and
     // `CloseLinking`, not at publish time).
-    use crate::device_auth::DeviceAuthSignature;
+    use crate::dual_signature::classical_signature_holds;
     let temporary = identity();
     let verified = sign_linking_bundle(&temporary, 5).expect("signed");
-    let message = signed_message(&temporary.temporary_id(), &fields_of_bundle(&verified));
-    let signature =
-        DeviceAuthSignature::from_bytes(&verified.as_bytes()[1817..]).expect("64 bytes");
-    assert!(
-        temporary
-            .device_auth_public_key()
-            .verify(&message, &signature)
-            .is_err()
-    );
+    let fields = signed_fields(&temporary.temporary_id(), &fields_of_bundle(&verified));
+    let signature = verified.as_bytes()[1817..].try_into().expect("64 bytes");
+    let device_key = temporary.device_auth_public_key().serialize();
+    let as_identity = IdentityPublicKey::from_serialized(&device_key).expect("canonical");
+    for (key, holds) in [
+        (temporary.identity_public_key(), true),
+        (&as_identity, false),
+    ] {
+        assert_eq!(
+            classical_signature_holds(key, LINKING_BUNDLE_DOMAIN, &fields, signature),
+            holds
+        );
+    }
 }
 
 fn fields_of_bundle(bundle: &VerifiedLinkingBundle) -> Fields {

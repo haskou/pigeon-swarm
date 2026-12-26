@@ -32,6 +32,7 @@ pub mod test_signer;
 use pigeon_proto::identity_records::{
     self as wire_records, IdentityRecordFields, RecordExtras, RecordSignature, Signed,
 };
+use pigeon_proto::signing_domain::{Identity, SigningDomain};
 
 use crate::account::{AccountId, IdentityPqKeyHash};
 use crate::dual_signature::{DualSignature, dual_sign, dual_verify};
@@ -189,11 +190,11 @@ impl AccountKeys {
 /// a caller chooses), then the encoded record with both signatures.
 fn sign_fields<F: RecordCodec>(
     fields: F,
-    sign_message: impl FnOnce(&[u8], &[u8]) -> Result<DualSignature, CryptoError>,
+    sign_message: impl FnOnce(SigningDomain<Identity>, &[u8]) -> Result<DualSignature, CryptoError>,
 ) -> Result<Vec<u8>, RecordError> {
     let message = fields.signed_message()?;
     let signed_fields = message
-        .strip_prefix(F::DOMAIN)
+        .strip_prefix(F::DOMAIN.as_bytes())
         .ok_or(RecordError::Internal)?;
     let signature = sign_message(F::DOMAIN, signed_fields).map_err(signing_failure)?;
     let signature =
@@ -285,7 +286,7 @@ fn verify_decoded_with<F: RecordCodec, R: From<RecordError>>(
     check_newer(signed.fields.version(), known_version)?;
     let message = signed.fields.signed_message().map_err(RecordError::from)?;
     let signed_fields = message
-        .strip_prefix(F::DOMAIN)
+        .strip_prefix(F::DOMAIN.as_bytes())
         .ok_or(RecordError::Internal)?;
     let signature = DualSignature::from_parts(
         signed.signature.classical(),

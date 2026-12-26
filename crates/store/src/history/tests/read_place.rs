@@ -251,7 +251,7 @@ fn a_mark_changes_the_counter_of_its_chat_and_no_other_record() {
             let outbox = OutboxSettings::default();
             enqueue_in(transaction, &outbox, &address, &copy, Admission::Message)?;
             insert_shown_in(transaction, &account, &MessageId::fresh(), 5, 5_000)?;
-            let owed = OwedAck::new(6, 6_000, [1; 32], DeviceId::new(1).unwrap());
+            let owed = OwedAck::new(6, 6_000, [1; 32], DeviceId::new(1).unwrap(), vec![1]);
             insert_owed_in(transaction, &account, &MessageId::fresh(), &owed)
         })
         .unwrap();

@@ -95,6 +95,9 @@ pub enum ChallengeRequest {
     /// Purpose linking close; the subject is the intro queue key of the
     /// temporary account with device 1 (ADR 0025 §2.5).
     LinkingClose(IntroQueueKey),
+    /// Purpose network access; the subject is the account id (ADR 0039 section
+    /// 2.1).
+    NetworkAccess([u8; ACCOUNT_ID_BYTES]),
 }
 
 impl ChallengeRequest {
@@ -105,16 +108,18 @@ impl ChallengeRequest {
             Self::MailboxRead(_) => ChallengePurpose::MailboxRead,
             Self::IntroRead(_) => ChallengePurpose::IntroRead,
             Self::LinkingClose(_) => ChallengePurpose::LinkingClose,
+            Self::NetworkAccess(_) => ChallengePurpose::NetworkAccess,
         }
     }
 
-    /// The 32 bytes the challenge is bound to: the mailbox id or the intro
-    /// queue key.
+    /// The 32 bytes the challenge is bound to: the mailbox id, the intro queue key
+    /// or the account id.
     #[must_use]
     pub const fn subject(&self) -> &[u8; 32] {
         match self {
             Self::MailboxRead(mailbox_id) => mailbox_id.as_bytes(),
             Self::IntroRead(queue_key) | Self::LinkingClose(queue_key) => queue_key.as_bytes(),
+            Self::NetworkAccess(account_id) => account_id,
         }
     }
 }

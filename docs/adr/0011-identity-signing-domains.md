@@ -53,7 +53,7 @@ administrator key is sealed, equivocates or is stolen (2.7).
 Every record the identity key signs has its own domain `pigeon.<purpose>.v<N>`, the signed message is
 `domain || fields`, and the identity key signs nothing else for Pigeon: no bare protobuf, no bare hash, no unprefixed
 bytes. The single registry of strings is the table of ADR 0001 section 2.3.1 with `IDENTITY_KEY_SIGNING_DOMAINS` in
-`crates/proto/src/signing_domains.rs`; this ADR maps records to domains (2.2). Why:
+`crates/proto/src/signing_domains/registry.rs`; this ADR maps records to domains (2.2). Why:
 
 - One domain per record format keeps each format free: the separation does not sit in a field that every format must
   place identically forever (rejected alternative, section 4).
@@ -80,7 +80,7 @@ The account identity key (a libsignal `IdentityKeyPair`, [ADR 0001 section 2.1.1
 
 - Every record the identity key signs has **its own** domain `pigeon.<purpose>.v<N>`, and the signed message is `domain || fields` (ASCII domain, no NUL, no length prefix; [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4), [A5]). All [A4] and [A5] rules apply: prefix-free, distinct from every other `pigeon.` string, defined in `pigeon-proto` next to the function that builds the message, never `.v10`, a retired domain stays registered.
 - **The identity key signs nothing else** for Pigeon: no bare protobuf, no bare hash, no unprefixed bytes. Its only other messages are the libsignal ones of [check (b)](#why-no-domain-collides-the-check-in-full), which libsignal builds itself.
-- The single registry of strings is the table of ADR 0001 section 2.3.1 with `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains.rs`. The table below maps records to domains.
+- The single registry of strings is the table of ADR 0001 section 2.3.1 with `IDENTITY_KEY_SIGNING_DOMAINS` in `crates/proto/src/signing_domains/registry.rs`. The table below maps records to domains.
 - A record with several kinds keeps **one** domain and carries a kind byte right after it, as `HandleEntry` does (the table below; [ADR 0030 section 1](0030-usernames.md#1-what-a-username-is-as-built)). A different record format gets a different domain. Verifier rules for the kind byte:
   1. it is **exactly one byte**, right after the domain;
   2. each domain has its **own closed list** of kind values (for `HandleEntry`: `0x03` entry and `0x04` withdrawal under the full-handle key, `0x05` entry and `0x06` withdrawal under the name key; `0x01` and `0x02` are retired); a value not in that list is rejected before anything after it is decoded;
@@ -114,7 +114,7 @@ The account identity key (a libsignal `IdentityKeyPair`, [ADR 0001 section 2.1.1
 
 `DeviceList` is signed by any device of the account (all share the identity key, [ADR 0001 section 2.1.1](0001-seed-and-identity-derivation.md#211-what-is-frozen-and-the-identity-the-seed-and-the-accountid)); governance operations are signed by the identity keys of the network's administrators (governance design, not published yet). The `AccountSeal` domain is registered as designed (`IDENTITY_KEY_SIGNING_DOMAINS` and `DESIGNED_NOT_YET_IN_CODE`; [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) row "not yet in code"); the seal build defines it in `pigeon-proto` ([ADR 0022 section 2.1](0022-account-seal.md#21-the-record); not built yet, planned for milestone M2.9).
 
-The domains of the **device authentication key** are not in this table. The nine domains of `DEVICE_AUTH_SIGNING_DOMAINS` (the mailbox get and register proofs, the device bundle, the prekey batch, the session binding `pigeon.session-binding.v1` of the [CB1 rules](#the-bound-reply-session-cb1), the intro-queue read and confirm, and the linking close and confirm) are registered in the [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) table, and the registry tests keep them prefix-free against the domains here.
+The domains of the **device authentication key** are not in this table. The eleven domains of `DEVICE_AUTH_SIGNING_DOMAINS` (the mailbox get and register proofs, the device bundle, the prekey batch, the session binding `pigeon.session-binding.v1` of the [CB1 rules](#the-bound-reply-session-cb1), the intro-queue read, confirm and notify, the linking close and confirm, and the account proof of a connection `pigeon.network-access.v1` of [ADR 0039 section 2.1](0039-account-proof-on-a-private-connection.md#21-the-proof)) are registered in the [ADR 0001 section 2.3.1](0001-seed-and-identity-derivation.md#231-the-registry-of-every-pigeon-string-tag-a4) table, and the registry tests keep them prefix-free against the domains here.
 
 **The temporary identity of device linking** ([ADR 0025 section 10](0025-device-linking-bundle.md#10-devices-the-user-steps) step 1, [ADR 0025 section 9.2](0025-device-linking-bundle.md#92-the-bundle-and-what-is-signed)) is a libsignal identity key, though not the account's. It signs its two libsignal prekeys, which check (b) of [section 2.2](#why-no-domain-collides-the-check-in-full) covers unchanged, and one Pigeon record, so its domain belongs to the identity-key list and its first-byte rule. The account identity key never signs `pigeon.linking-bundle.v1`, and the temporary identity signs nothing else (a separate `TemporaryIdentity` type, [ADR 0025 section 9.1](0025-device-linking-bundle.md#91-the-values-of-one-linking)).
 
@@ -169,8 +169,8 @@ whatever follows. The decision rests on three checks, each with a test over both
 
 A new record or a new protocol that the identity key signs gets a new domain by addendum, and its prefix goes into the
 libsignal context list and the table of check (b) of [section 2.2](#why-no-domain-collides-the-check-in-full) before the code ships; a libsignal bump re-reads every
-`calculate_signature` caller (ADR 0001 section 2.8.1). The tests are in `crates/proto/src/signing_domains.rs` and its
-submodules (each with planted-bug controls): prefix-freeness within and across the two key lists, the label form, the
+`calculate_signature` caller (ADR 0001 section 2.8.1). The tests are in the
+submodules of `crates/proto/src/signing_domains.rs` (each with planted-bug controls): prefix-freeness within and across the two key lists, the label form, the
 first-byte rule, the registry scan, the table check of 2.2, the libsignal contexts and the protobuf tests.
 
 ### 2.6 The identity records and the first message
@@ -1855,8 +1855,9 @@ Two sides, both here:
 - **Responder** (rules V1 to V5): `UnboundFirstMessage::bind` in
   `first_message` calls the crate-private `verify_for_responder`.
 
-The statement is `pigeon_proto::session_binding::session_binding_signed_bytes`,
-rebuilt from authenticated values by the verifier and never parsed. The
+The statement is the domain and the fields of
+`pigeon_proto::session_binding::session_binding_signed_fields`, rebuilt from
+authenticated values by the verifier and never parsed. The
 signature is `XEdDSA` through `DeviceAuthKey::sign` and
 `DeviceAuthPublicKey::verify`; nothing new is signed, derived or drawn
 (ADR 0013 does not change). The signature is a transferable proof that the
@@ -2046,16 +2047,18 @@ the shared `mailbox_id::MailboxId`, its length and the
 
 `identity_records` holds the identity records of section 2.6 (`IdentityDoc`,
 `DeviceList`, `Profile`): their signing domains, the canonical bytes the
-identity signs and their protobuf form. It depends on nothing else in the
-crate.
+identity signs and their protobuf form. It depends only on `signing_domain`
+and on `one_body`.
 
 `directory` holds the messages of `/pigeon/directory/0` that a device
 signs with its authentication key (ADR 0014: the static device bundle and
 the one-time prekey batch), their signing domains and caps, and the wire
 layer of the whole protocol: the typed requests and responses, the size cap
 of each kind of message and the canonical-form rule (`pigeon-net` carries
-them over `libp2p`). It depends only on `identity_records` for the shared
-lengths and on `one_body`.
+them over `libp2p`). It depends on `identity_records` and `handle_entry` for the
+shared lengths and types, on `limits` for the length rule of a node peer id,
+on `challenge` for the nonce of a `ProveAccess`, on `signing_domain` and on
+`one_body`. The statement that a `ProveAccess` signs is in `network_access`.
 
 `mailbox_v1` holds the wire types of `/pigeon/mailbox/1` (ADR 0021 §2.12),
 the only mailbox protocol: the registration record, the write proof,
@@ -2068,7 +2071,19 @@ shared modules.
 of `directory` and depends on nothing in the crate.
 
 `session_binding` holds the CB1 session binding statement (ADR 0011 §2.6): the
-signing domain and the 190 bytes the initiating device signs.
+signing domain and the 165 bytes of fields the initiating device signs after it.
+It depends on `identity_records` for the lengths and on `signing_domain`.
+
+`network_access` holds the statement of the account proof of a connection (ADR
+0039 §2.1): the signing domain and the fields the device signs after it. It
+depends on `challenge` for the nonce, on `identity_records` for the lengths and
+the network id, and on `signing_domain`.
+
+`signing_domain` holds `SigningDomain<K>`, a signing domain typed with the kind of
+the key that signs it (`DeviceAuth`, `Identity`, `MailboxKey` or `MailboxWriteKey`).
+`challenge`, `directory`, `handle_entry`, `identity_records`, `mailbox_v1`,
+`network_access` and `session_binding` define their domains with it, and only this
+crate can. It depends on nothing else in the crate.
 
 `payload_envelope` holds the versioned payload envelope (ADR 0012 row
 V21): the version byte, the kind of each entry, the size limit
@@ -2088,9 +2103,10 @@ prefix-related (ADR 0001 §2.3, addendum A4).
 
 **Module notes: `crates/proto/src/session_binding.rs`.**
 
-The CB1 session binding statement (ADR 0011 §2.6, rules S1 and S2): the 190
-bytes that the initiating device signs with its authentication key, and the
-signing domain that starts them.
+The CB1 session binding statement (ADR 0011 §2.6, rules S1 and S2): the 165
+bytes of fields that the initiating device signs with its authentication key, and
+the signing domain that the signer and the verifier put in front of them (190
+bytes in all).
 
 The initiator signs, the responder rebuilds the same bytes from values it
 already holds and verifies; the bytes never travel and are never parsed, so
@@ -2134,8 +2150,9 @@ registered. A new domain cannot bypass them:
 `every_pigeon_literal_in_the_workspace_is_registered` scans every `.rs` file
 under `crates/` and `apps/` for string literals that start with `pigeon.`
 and fails on any that is in no list, and `the_spec_registry_matches_the_code`
-fails when the registry table (ADR 0001 §2.3.1) and the lists differ. This file is left out of
-the scan, so its fixtures cannot register anything.
+fails when the registry table (ADR 0001 §2.3.1) and the lists differ. The three files that
+write strings out to list or to plant them (`REGISTRY_FILES` of `scan`) are left
+out of the scan, so their fixtures cannot register anything.
 
 A string that is designed (in a design record) but not yet written in
 the code is listed in `DESIGNED_NOT_YET_IN_CODE` as well as in its kind's
@@ -2143,16 +2160,27 @@ list. The stale check skips it, and `no_designed_string_is_in_the_code_yet`
 fails as soon as the code defines it, so the change that implements it must
 take it off that list and change the registry row's "Defined in" cell.
 
-Known escapes: a
-literal built with `concat!` or from separate tokens, and a domain written
-as a byte array.
+**Which check holds what.** The type `SigningDomain<K>` (`signing_domain`) holds the
+signing calls: a signer or a verifier of the device auth key, the identity key, the
+mailbox key or the mailbox write key takes only a domain of its own key kind, and
+only this crate makes one. The literal scan holds that every `pigeon.` string of the
+workspace is registered. It is the only holder of the strings that have no type:
+HKDF infos, hash prefixes, hash-to-curve DSTs, hardware inputs, AEAD associated
+data, the node-key domain and the designed strings. The table tests hold the lists
+equal to ADR 0001 §2.3.1.
+
+Known escapes of the scan: a literal built with `concat!` or from separate tokens,
+and a domain written as a byte array.
 
 The module is compiled for tests only: nothing at run time reads the list.
 
-Submodules (ADR 0011): `cross_protocol` proves that no registered domain
-collides with a libsignal signing context or decodes as protobuf, and
-`spec_identity_domains` keeps the record table of ADR 0011 §2.2 equal to the
-identity-key list.
+Submodules: `registry` holds the lists and their rules, each list of a key kind
+typed with it (the node key has no type yet); `scan` walks the workspace for
+`pigeon.` literals and for uses of the retired proof domains; `adr_table` parses the
+registry table of ADR 0001 §2.3.1 and compares it with the lists; `cross_protocol`
+proves that no registered domain collides with a libsignal signing context or
+decodes as protobuf, and `spec_identity_domains` keeps the record table of ADR 0011
+§2.2 equal to the identity-key list.
 
 **Module notes: `crates/sdk/src/profile/sessions/first_message.rs` (accepting a message with the prekeys and the contacts the profile holds).**
 

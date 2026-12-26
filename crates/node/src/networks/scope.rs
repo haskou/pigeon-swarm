@@ -41,6 +41,12 @@ impl ConnectionScopes {
         self.0.entry(connection).or_insert(Scope::Public).clone()
     }
 
+    /// The scope of `connection` for the challenge of an account proof, which may come
+    /// before the request that names the network: it decides nothing.
+    pub(crate) fn seen(&self, connection: ConnectionId) -> Scope {
+        self.0.get(&connection).cloned().unwrap_or(Scope::Public)
+    }
+
     /// Whether `connection` waits only for its refusal to leave.
     pub(crate) fn is_closing(&self, connection: ConnectionId) -> bool {
         self.0.get(&connection) == Some(&Scope::Closing)
@@ -73,7 +79,9 @@ mod tests {
         assert!(!scopes.begin(public, named(b"one")), "after a request");
         assert_eq!(scopes.of(public), Scope::Public);
 
-        assert!(scopes.begin(private, named(b"one")));
+        assert_eq!(scopes.seen(private), Scope::Public);
+        assert!(scopes.begin(private, named(b"one")), "only seen before");
+        assert_eq!(scopes.seen(private), named(b"one"));
         assert_eq!(scopes.of(private), named(b"one"));
         assert!(!scopes.begin(private, named(b"one")), "a second time");
         assert!(!scopes.begin(private, named(b"two")), "another network");

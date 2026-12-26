@@ -1,0 +1,10 @@
+error[E0624]: associated function `new` is private
+ --> tests/ui/fail/signing_domain_constructor_is_private.rs:7:42
+  |
+7 |     let _ = SigningDomain::<DeviceAuth>::new(b"pigeon.session-binding.v1");
+  |                                          ^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/proto/src/signing_domain.rs
+  |
+  |     pub(crate) const fn new(bytes: &'static [u8]) -> Self {
+  |     ----------------------------------------------------- private associated function defined here

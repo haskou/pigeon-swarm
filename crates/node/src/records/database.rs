@@ -77,12 +77,9 @@ impl RecordDatabase {
         create_schema(&transaction)?;
         transaction.commit()?;
         connection_lock::lock_writer(&mut writer)?;
-        let mut reader = connect(path)?;
-        reader.execute_batch("PRAGMA query_only = ON;")?;
-        connection_lock::lock_reader(&mut reader)?;
         Ok(Self {
             writer: Mutex::new(writer),
-            reader: Mutex::new(reader),
+            reader: Mutex::new(open_reader(path)?),
         })
     }
 
@@ -114,6 +111,31 @@ impl std::fmt::Debug for RecordDatabase {
             .debug_struct("RecordDatabase")
             .finish_non_exhaustive()
     }
+}
+
+/// A read-only connection to the database at `path`, which is there with its tables.
+///
+/// # Errors
+/// [`RecordStoreError::Database`] when the file cannot be opened.
+fn open_reader(path: &Path) -> Result<Connection, RecordStoreError> {
+    locked_reader(connect(path)?)
+}
+
+/// As [`open_reader`], and the connection keeps no page in memory between two reads: one
+/// that reads little every second does not add a page cache to the memory of the node.
+///
+/// # Errors
+/// [`RecordStoreError::Database`] when the file cannot be opened.
+pub(super) fn open_reader_without_cache(path: &Path) -> Result<Connection, RecordStoreError> {
+    let reader = connect(path)?;
+    reader.execute_batch("PRAGMA cache_size = 0;")?;
+    locked_reader(reader)
+}
+
+fn locked_reader(mut reader: Connection) -> Result<Connection, RecordStoreError> {
+    reader.execute_batch("PRAGMA query_only = ON;")?;
+    connection_lock::lock_reader(&mut reader)?;
+    Ok(reader)
 }
 
 fn connect(path: &Path) -> Result<Connection, RecordStoreError> {
@@ -149,8 +171,8 @@ pub(crate) fn empty_tables() -> Result<Connection, RecordStoreError> {
 /// Every table and trigger, in the one order of the file: the `IdentityDoc` that
 /// the others are guarded by, the handle records, the count of identities
 /// admitted through this node, the `Profile`, the `DeviceList` with the triggers of both, the
-/// bundle and prekey tables with their own, then the delete flag and the guards of
-/// every table.
+/// bundle and prekey tables with their own, the changes of the members, then the delete
+/// flag and the guards of every table.
 fn create_schema(connection: &Connection) -> Result<(), RecordStoreError> {
     RecordTable::IdentityDoc.create(connection)?;
     super::handle_entry::create_table(connection)?;
@@ -161,6 +183,7 @@ fn create_schema(connection: &Connection) -> Result<(), RecordStoreError> {
         guard_table(connection, table)?;
     }
     super::bundle::create_tables(connection)?;
+    super::member_changes::create_table(connection)?;
     delete_guard::create_flag_table(connection)?;
     delete_guard::install_guards(connection)
 }

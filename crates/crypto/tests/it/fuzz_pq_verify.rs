@@ -18,6 +18,8 @@ use pigeon_crypto::dual_signature::{
 use pigeon_crypto::identity::IdentityPublicKey;
 use pigeon_crypto::identity_pq::{IdentityPqPublicKey, PQ_PUBLIC_KEY_LEN, PQ_SIGNATURE_LEN};
 use pigeon_crypto::seed::Seed;
+use pigeon_proto::identity_records::{DEVICE_LIST_DOMAIN, IDENTITY_DOC_DOMAIN};
+use pigeon_proto::signing_domain::{Identity, SigningDomain};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 
@@ -25,35 +27,25 @@ use proptest::test_runner::FileFailurePersistence;
 struct Fixture {
     public: IdentityPublicKey,
     public_pq: IdentityPqPublicKey,
-    domain: Vec<u8>,
     signature: DualSignature,
 }
 
+const DOMAIN: SigningDomain<Identity> = IDENTITY_DOC_DOMAIN;
 const FIELDS: &[u8] = b"record fields";
 
 fn fixture() -> &'static Fixture {
     static FIXTURE: OnceLock<Fixture> = OnceLock::new();
     FIXTURE.get_or_init(|| {
-        // A record domain, read from the vector file (the registered strings
-        // are defined by the record card, not in this crate).
-        let domain = crate::vector_files::ML_DSA_87_OPENSSL_FROZEN
-            .lines()
-            .find_map(|line| line.strip_prefix("sig."))
-            .and_then(|rest| rest.split(" = ").next())
-            .expect("a domain")
-            .as_bytes()
-            .to_vec();
         let seed = Seed::from_provisioning(
             b"fuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzzfuzz",
         )
         .expect("canonical");
         let identity = seed.identity().unwrap();
         let identity_pq = seed.identity_pq().unwrap();
-        let signature = dual_sign(&identity, &identity_pq, &domain, FIELDS).unwrap();
+        let signature = dual_sign(&identity, &identity_pq, DOMAIN, FIELDS).unwrap();
         Fixture {
             public: identity.public_key().unwrap(),
             public_pq: identity_pq.public_key().unwrap(),
-            domain,
             signature,
         }
     })
@@ -63,14 +55,7 @@ fn fixture() -> &'static Fixture {
 fn the_fixture_signature_verifies() {
     let f = fixture();
     assert_eq!(
-        dual_verify(
-            &f.public,
-            &f.public_pq,
-            None,
-            &f.domain,
-            FIELDS,
-            &f.signature
-        ),
+        dual_verify(&f.public, &f.public_pq, None, DOMAIN, FIELDS, &f.signature),
         Ok(())
     );
 }
@@ -91,7 +76,7 @@ proptest! {
         match IdentityPqPublicKey::from_bytes(&key) {
             Err(_) => prop_assert_ne!(key.len(), PQ_PUBLIC_KEY_LEN),
             Ok(key) => {
-                prop_assert!(dual_verify(&f.public, &key, None, &f.domain, FIELDS, &f.signature).is_err());
+                prop_assert!(dual_verify(&f.public, &key, None, DOMAIN, FIELDS, &f.signature).is_err());
             }
         }
     }
@@ -106,7 +91,7 @@ proptest! {
         match DualSignature::from_parts(&classical, &post_quantum) {
             Err(_) => prop_assert!(classical.len() != CLASSICAL_SIGNATURE_LEN || post_quantum.len() != PQ_SIGNATURE_LEN),
             Ok(signature) => {
-                prop_assert!(dual_verify(&f.public, &f.public_pq, None, &f.domain, FIELDS, &signature).is_err());
+                prop_assert!(dual_verify(&f.public, &f.public_pq, None, DOMAIN, FIELDS, &signature).is_err());
             }
         }
     }
@@ -116,7 +101,7 @@ proptest! {
     fn a_random_full_length_pq_signature_never_verifies(post_quantum in proptest::collection::vec(any::<u8>(), PQ_SIGNATURE_LEN)) {
         let f = fixture();
         let signature = DualSignature::from_parts(f.signature.classical(), &post_quantum).unwrap();
-        prop_assert!(dual_verify(&f.public, &f.public_pq, None, &f.domain, FIELDS, &signature).is_err());
+        prop_assert!(dual_verify(&f.public, &f.public_pq, None, DOMAIN, FIELDS, &signature).is_err());
     }
 
     /// Every single-bit change of either valid signature is refused.
@@ -133,14 +118,16 @@ proptest! {
         let at = position.index(field.len());
         field[at] ^= 1 << bit;
         let signature = DualSignature::from_parts(&classical, &post_quantum).unwrap();
-        prop_assert!(dual_verify(&f.public, &f.public_pq, None, &f.domain, FIELDS, &signature).is_err());
+        prop_assert!(dual_verify(&f.public, &f.public_pq, None, DOMAIN, FIELDS, &signature).is_err());
     }
 
-    /// Any domain bytes: never a panic, and only the signed domain verifies.
+    /// Any field bytes: never a panic, and only the signed fields verify, under
+    /// the signed domain alone.
     #[test]
-    fn a_random_domain_never_panics_and_never_verifies(domain in proptest::collection::vec(any::<u8>(), 0..300)) {
+    fn random_fields_never_panic_and_never_verify(fields in proptest::collection::vec(any::<u8>(), 0..300)) {
         let f = fixture();
-        prop_assume!(domain != f.domain);
-        prop_assert!(dual_verify(&f.public, &f.public_pq, None, &domain, FIELDS, &f.signature).is_err());
+        prop_assume!(fields != FIELDS);
+        prop_assert!(dual_verify(&f.public, &f.public_pq, None, DOMAIN, &fields, &f.signature).is_err());
+        prop_assert!(dual_verify(&f.public, &f.public_pq, None, DEVICE_LIST_DOMAIN, FIELDS, &f.signature).is_err());
     }
 }

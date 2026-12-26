@@ -196,3 +196,42 @@ async fn a_send_that_stored_nothing_leaves_the_unsent_text() {
         }
     }
 }
+
+#[tokio::test]
+async fn an_unsent_text_of_one_network_with_a_receiver_of_another_is_refused_with_no_request() {
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut run = Kept::stored(&alice, &bob, node, clock).await;
+    let row = stored(&run, b"to bob");
+    let private = SdkNetworkId::from_proto(network(b"private"));
+    let own = std::mem::replace(
+        &mut run.inbox,
+        run.messenger
+            .publish_inbox(&private, &roles())
+            .await
+            .unwrap(),
+    );
+    let (rows, requests) = (every_row_of(&alice), run.requests());
+
+    let refused = send_unsent(&mut run, row).await.unwrap_err();
+
+    assert_eq!(refused, SdkError::ReceiverOfAnotherNetwork);
+    assert_eq!(
+        run.send(b"a new text").await.unwrap_err(),
+        SdkError::ReceiverOfAnotherNetwork
+    );
+    assert_eq!(
+        run.resend().await.unwrap_err(),
+        SdkError::ReceiverOfAnotherNetwork
+    );
+    let accepted = run
+        .messenger
+        .accept(&mut run.inbox, &run.card, &run.network)
+        .await;
+    assert_eq!(accepted.unwrap_err(), SdkError::ReceiverOfAnotherNetwork);
+    assert_eq!(run.requests(), requests, "no node was asked");
+    assert!(every_row_of(&alice) == rows, "the text stays as it was");
+    run.inbox = own;
+    send_unsent(&mut run, row).await.unwrap();
+    assert_sent_once(&alice, &bob, row, "to bob");
+}

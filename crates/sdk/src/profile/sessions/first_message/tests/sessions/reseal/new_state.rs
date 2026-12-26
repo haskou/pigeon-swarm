@@ -141,7 +141,10 @@ async fn a_text_to_a_contact_who_was_added_again_and_is_silent_is_in_the_chat_an
 
     chat.resend().await;
 
-    let mut inbox = bob.profile.inbox(Arc::new(clock.wall_clock()));
+    let mut inbox = bob
+        .profile
+        .inbox(Arc::new(clock.wall_clock()))
+        .reading(&network(b"public"));
     for blob in new_blobs(&chat, known) {
         if let Ok((_, replies)) = open_in(&bob, &mut inbox, &blob)
             && let Some(due) = replies.ack
@@ -159,7 +162,7 @@ async fn a_text_to_a_contact_who_was_added_again_and_is_silent_is_in_the_chat_an
 fn queued_blob(owner: &Party, peer: &Party) -> Vec<u8> {
     owner
         .profile
-        .queue_head(&address_of(peer), &OwnMailboxes::unread())
+        .queue_head(&address_of(peer), &OwnMailboxes::unread(b"public"))
         .unwrap()
         .expect("a queued copy")
         .blob()

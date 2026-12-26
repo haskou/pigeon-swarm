@@ -9,8 +9,8 @@ use pigeon_net::notify::{NotifyEvent, NotifyStream};
 
 use super::Node;
 use crate::{
-    networks::{Route, Scope},
-    notify::serve,
+    networks::Scope,
+    notify::{Served, serve},
 };
 
 impl Node {
@@ -31,14 +31,14 @@ impl Node {
     /// Otherwise the stream is dropped here, unread and unanswered.
     fn accept_notify_stream(&mut self, stream: NotifyStream) {
         let connection = stream.connection_id();
-        let route = match (self.scopes.of(connection), &self.networks) {
-            (Scope::Public, _) => self.notify.clone().map(|serving| (serving, None)),
+        let served = match (self.scopes.of(connection), &self.networks) {
+            (Scope::Public, _) => self.notify.clone().map(Served::Public),
             (Scope::Named(network), Some(networks)) if self.notify.is_some() => networks
-                .notify(&network, stream.kind())
-                .map(|Route { service, floor }| (service, Some(floor))),
+                .notify(&network, self.proofs.device(connection), stream.kind())
+                .map(Served::Routed),
             (Scope::Named(_) | Scope::Closing, _) => None,
         };
-        let Some((serving, floor)) = route else {
+        let Some(served) = served else {
             return;
         };
         if !self.classes.allows(connection, stream.kind()) {
@@ -51,6 +51,6 @@ impl Node {
         if !self.request_policy.spend(&stream.peer(), connection, class) {
             return;
         }
-        tokio::spawn(serve(serving, stream, source, floor));
+        tokio::spawn(serve(served, stream, source));
     }
 }

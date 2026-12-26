@@ -1,0 +1,16 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail/dual_verify_device_auth_domain.rs:14:13
+   |
+10 |         let _ = dual_verify(
+   |                 ----------- arguments to this function are incorrect
+...
+14 |             SESSION_BINDING_DOMAIN,
+   |             ^^^^^^^^^^^^^^^^^^^^^^ expected `SigningDomain<Identity>`, found `SigningDomain<DeviceAuth>`
+   |
+   = note: expected struct `SigningDomain<Identity>`
+              found struct `SigningDomain<DeviceAuth>`
+note: function defined here
+  --> src/dual_signature.rs
+   |
+   | pub fn dual_verify(
+   |        ^^^^^^^^^^^

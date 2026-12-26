@@ -14,6 +14,7 @@
 //! (`test-support`). Notes: ADR 0013 section 3.9, `device_auth.rs`.
 
 use pigeon_platform::clock::Clock;
+use pigeon_proto::signing_domain::{DeviceAuth, SigningDomain};
 use zeroize::ZeroizeOnDrop;
 
 use crate::error::keys_error;
@@ -106,30 +107,39 @@ impl DeviceAuthKey {
             .map_err(keys_error)
     }
 
-    /// Signs `message` with `XEdDSA`. Signatures are randomized, so two
-    /// signatures over the same message differ; verify them, never compare.
+    /// Signs `domain || fields` with `XEdDSA`. Signatures are randomized, so two
+    /// signatures over the same fields differ; verify them, never compare. The
+    /// type of `domain` admits only a registered domain of this key kind.
     /// Crate-private: the typed signers of this crate are the only ways to sign
     /// with the device key (ADR 0028 section 2.5.5).
     ///
     /// # Errors
     ///
     /// [`CryptoError::Internal`] if libsignal refuses to sign.
-    pub(crate) fn sign(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
+    pub(crate) fn sign(
+        &self,
+        domain: SigningDomain<DeviceAuth>,
+        fields: &[u8],
+    ) -> Result<DeviceAuthSignature, CryptoError> {
         self.0
-            .sign(message, &mut AbortingRng)
+            .sign(&[domain.as_bytes(), fields].concat(), &mut AbortingRng)
             .map(DeviceAuthSignature)
             .map_err(keys_error)
     }
 
-    /// [`Self::sign`] for the tests of other crates, which sign raw bytes to
-    /// forge or check a record. Test-only.
+    /// [`Self::sign`] for the tests of other crates, which sign fields of their
+    /// own to forge or check a record. Test-only.
     ///
     /// # Errors
     ///
     /// As [`Self::sign`].
     #[cfg(any(test, feature = "test-support"))]
-    pub fn sign_for_tests(&self, message: &[u8]) -> Result<DeviceAuthSignature, CryptoError> {
-        self.sign(message)
+    pub fn sign_for_tests(
+        &self,
+        domain: SigningDomain<DeviceAuth>,
+        fields: &[u8],
+    ) -> Result<DeviceAuthSignature, CryptoError> {
+        self.sign(domain, fields)
     }
 
     /// Opens a key sealed by [`Self::wrap`] with the root key just unlocked,
@@ -267,7 +277,7 @@ impl DeviceAuthPublicKey {
         crate::address::device_key_hash(self)
     }
 
-    /// Checks an `XEdDSA` signature over `message`. A signature whose scalar
+    /// Checks an `XEdDSA` signature over `domain || fields`. A signature whose scalar
     /// is not reduced (`s >= L`) is refused, so a signature has one encoding.
     ///
     /// # Errors
@@ -275,11 +285,13 @@ impl DeviceAuthPublicKey {
     /// [`CryptoError::InvalidSignature`] when the signature does not verify.
     pub fn verify(
         &self,
-        message: &[u8],
+        domain: SigningDomain<DeviceAuth>,
+        fields: &[u8],
         signature: &DeviceAuthSignature,
     ) -> Result<(), CryptoError> {
         // `s < L` first: libsignal alone also accepts `s + L` (`keys::curve`).
-        if self.0.verify_xeddsa(message, &signature.0) {
+        let message = [domain.as_bytes(), fields].concat();
+        if self.0.verify_xeddsa(&message, &signature.0) {
             Ok(())
         } else {
             Err(CryptoError::InvalidSignature)
@@ -312,6 +324,8 @@ impl DeviceAuthSignature {
 
 #[cfg(test)]
 mod tests {
+    use pigeon_proto::session_binding::SESSION_BINDING_DOMAIN;
+
     use super::*;
     use crate::random::HedgeDomain;
     use crate::random::process_context::ProcessContext;
@@ -377,17 +391,26 @@ mod tests {
     fn a_signature_with_the_group_order_added_is_refused() {
         let key = DeviceAuthKey::generate_for_tests().expect("random");
         let public = key.public_key().expect("public");
-        let signature = key.sign(b"challenge").expect("sign");
-        assert_eq!(public.verify(b"challenge", &signature), Ok(()));
+        let signature = key
+            .sign(SESSION_BINDING_DOMAIN, b"challenge")
+            .expect("sign");
+        assert_eq!(
+            public.verify(SESSION_BINDING_DOMAIN, b"challenge", &signature),
+            Ok(())
+        );
         let malleated =
             pigeon_keys::test_support::with_group_order_added(signature.as_bytes()).expect("s < L");
         assert!(pigeon_keys::test_support::libsignal_accepts(
             &public.serialize(),
-            b"challenge",
+            &[SESSION_BINDING_DOMAIN.as_bytes(), b"challenge"].concat(),
             &malleated
         ));
         assert_eq!(
-            public.verify(b"challenge", &DeviceAuthSignature(malleated)),
+            public.verify(
+                SESSION_BINDING_DOMAIN,
+                b"challenge",
+                &DeviceAuthSignature(malleated)
+            ),
             Err(CryptoError::InvalidSignature)
         );
     }

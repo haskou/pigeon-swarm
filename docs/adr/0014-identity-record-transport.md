@@ -229,7 +229,7 @@ the address.
   new object type is a new string (ADR 0012 section 10.1 AG2), as with the handle index keys (ADR 0030 section 1).
 - The prefixes are **hash prefixes** in the registry of ADR 0001 section 2.3.1. They end in `-key` so that none is a prefix of a
   signing domain or of another string (`pigeon.profile-key.v1` against `pigeon.profile.v1`), and none is reused for a
-  signature. Registered in ADR 0001 section 2.3.1 [A14] and in `crates/proto/src/signing_domains.rs` (section 2.12.1).
+  signature. Registered in ADR 0001 section 2.3.1 [A14] and in `crates/proto/src/signing_domains/registry.rs` (section 2.12.1).
 - The key does not include a network id: an `IdentityDoc` lists its networks in the clear, each network is its own
   swarm, and the key would only be different, not private, for anybody who knows the `AccountId`.
 - In full-replication mode a node holds everything it can; in k-copies mode the key is the DHT position.
@@ -1887,7 +1887,7 @@ not yet in code.** The two signing domains of the bundle and of the batch, `pige
 `pigeon.prekey-batch.v1`, are defined as `DEVICE_BUNDLE_DOMAIN` and `PREKEY_BATCH_DOMAIN` in
 `crates/proto/src/directory.rs` (next to the layouts they sign), and are off the designed list. The four hash prefixes
 (`pigeon.identity-doc-key.v1`, `pigeon.device-list-key.v1`, `pigeon.profile-key.v1`, `pigeon.device-bundle-key.v1`)
-are still on `DESIGNED_NOT_YET_IN_CODE` in `crates/proto/src/signing_domains.rs`, and the registry table of ADR 0001 section 2.3.1
+are still on `DESIGNED_NOT_YET_IN_CODE` in `crates/proto/src/signing_domains/registry.rs`, and the registry table of ADR 0001 section 2.3.1
 has their rows with "not yet in code". No code computes a swarm key yet. Their definition in `pigeon-proto` and the SHA-256 builders in `pigeon-crypto` (ADR 0004: only `crypto` names a hash), from a typed `AccountId` and `DeviceId` so that no id outside 1 to 127 is narrowed to a `u8`, with test vectors, belong to the build of the swarm keys (section 2.3.1, not built yet); no code computes a swarm key before it.
 
 The six strings, with their byte lengths and kinds, are rows of the registry of strings in ADR 0001 section 2.3 (ADR 0001 section 2.3.1, [A14]); this block holds no copy of them.

@@ -275,6 +275,12 @@ fn wiring_cases() -> Vec<Case> {
             Some(IdentityAdmissionError::ZeroQuota.to_string()),
         ),
         Case::new(
+            format!("{directory_stores}: limits of the set"),
+            DirectoryOpenError::from(SetLimitsError::from(IntroLimitsError::BudgetBelowFloor)),
+            "invalid limits of the stores",
+            Some(IntroLimitsError::BudgetBelowFloor.to_string()),
+        ),
+        Case::new(
             format!("{directory_stores}: prekey limits"),
             DirectoryOpenError::from(PrekeyLimitsError::BurstAboveRate),
             "invalid one-time prekey limits",

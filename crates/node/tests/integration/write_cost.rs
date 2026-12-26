@@ -53,9 +53,10 @@ use pigeon_node::{
 };
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::mailbox_v1::{
-    ConfirmIntro, ErrorCode, IntroBlobName, IntroBlobNames, Put, Request, Response,
-    intro_confirm_signed_bytes,
+    ConfirmIntro, ErrorCode, INTRO_CONFIRM_DOMAIN, IntroBlobName, IntroBlobNames, Put, Request,
+    Response,
     limits::{MAX_BLOB_BYTES, MAX_GET_BLOBS, MAX_GET_RESPONSE_BLOB_BYTES, MAX_REQUEST_BYTES},
+    node_bound_confirm_fields,
 };
 use rusqlite::Connection;
 
@@ -667,13 +668,13 @@ fn measure_intro_confirm_refusal() -> Duration {
                     .issue_read_challenge(&queue, &crate::common::asker(&reader))
                     .unwrap();
                 let statement =
-                    intro_confirm_signed_bytes(&node.peer.to_bytes(), &queue, &nonce, &names)
+                    node_bound_confirm_fields(&node.peer.to_bytes(), &queue, &nonce, &names)
                         .unwrap();
                 let request = ConfirmIntro {
                     account_id: account.account_id_bytes(),
                     device_id: 1,
                     names: names.clone(),
-                    auth_proof: other_device.sign(&statement),
+                    auth_proof: other_device.sign(INTRO_CONFIRM_DOMAIN, &statement),
                     challenge_nonce: nonce,
                 };
                 let start = Instant::now();

@@ -10,15 +10,6 @@
 //! the response.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::{io, time::Duration};
-
-use libp2p::{
-    Multiaddr, StreamProtocol, SwarmBuilder,
-    futures::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, StreamExt as _},
-    request_response::{self, ProtocolSupport},
-    swarm::SwarmEvent,
-    tcp, tls, yamux,
-};
 use pigeon_libp2p_client::{
     directory_node::Libp2pDirectoryNode,
     libp2p_node::{ClassU, Libp2pNode},
@@ -32,124 +23,10 @@ use pigeon_sdk::{
     port::{NotifyError, OwnMailboxNode as _},
 };
 
-use crate::support::{TestProfile, networks::network};
-
-const PROBE_NAME: &str = "probe";
-/// More than any id or request of this test.
-const READ_CAP: u64 = 256;
-
-fn probe_id(version: u32) -> StreamProtocol {
-    StreamProtocol::try_from_owned(format!("/pigeon-test/probe/{version}")).unwrap()
-}
-
-/// The ids that a client speaks, as an offer above `floor`.
-fn offer(speaks: &[u32], floor: u32) -> ProtocolOffer {
-    let speaks = speaks.iter().map(|version| (*version, probe_id(*version)));
-    ProtocolOffer::new(PROBE_NAME, speaks, floor).unwrap()
-}
-
-/// The codec of the probe: a request is some bytes, and the response is the text of the id that the
-/// node negotiated, so the client learns which version it got.
-#[derive(Clone, Default)]
-struct ProbeCodec;
-
-async fn read_all<T: AsyncRead + Unpin + Send>(io: &mut T) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    io.take(READ_CAP).read_to_end(&mut bytes).await?;
-    Ok(bytes)
-}
-
-async fn write_all<T: AsyncWrite + Unpin + Send>(io: &mut T, bytes: &[u8]) -> io::Result<()> {
-    io.write_all(bytes).await?;
-    io.close().await
-}
-
-impl request_response::Codec for ProbeCodec {
-    type Protocol = StreamProtocol;
-    type Request = Vec<u8>;
-    type Response = Vec<u8>;
-
-    async fn read_request<T: AsyncRead + Unpin + Send>(
-        &mut self,
-        _protocol: &StreamProtocol,
-        io: &mut T,
-    ) -> io::Result<Vec<u8>> {
-        read_all(io).await
-    }
-
-    async fn read_response<T: AsyncRead + Unpin + Send>(
-        &mut self,
-        _protocol: &StreamProtocol,
-        io: &mut T,
-    ) -> io::Result<Vec<u8>> {
-        read_all(io).await
-    }
-
-    async fn write_request<T: AsyncWrite + Unpin + Send>(
-        &mut self,
-        _protocol: &StreamProtocol,
-        io: &mut T,
-        request: Vec<u8>,
-    ) -> io::Result<()> {
-        write_all(io, &request).await
-    }
-
-    async fn write_response<T: AsyncWrite + Unpin + Send>(
-        &mut self,
-        protocol: &StreamProtocol,
-        io: &mut T,
-        _response: Vec<u8>,
-    ) -> io::Result<()> {
-        write_all(io, protocol.as_ref().as_bytes()).await
-    }
-}
-
-/// A node on a loopback TCP port that serves the probe versions `serves`, answering every request;
-/// its address ends in its peer id.
-async fn probe_node(serves: &[u32]) -> String {
-    let protocols: Vec<_> = serves
-        .iter()
-        .map(|version| (probe_id(*version), ProtocolSupport::Inbound))
-        .collect();
-    let mut swarm = SwarmBuilder::with_new_identity()
-        .with_tokio()
-        .with_tcp(
-            tcp::Config::default(),
-            tls::Config::new,
-            yamux::Config::default,
-        )
-        .unwrap()
-        .with_behaviour(|_| {
-            request_response::Behaviour::<ProbeCodec>::new(
-                protocols,
-                request_response::Config::default(),
-            )
-        })
-        .unwrap()
-        .with_swarm_config(|config| config.with_idle_connection_timeout(Duration::from_secs(60)))
-        .build();
-    swarm
-        .listen_on("/ip4/127.0.0.1/tcp/0".parse::<Multiaddr>().unwrap())
-        .unwrap();
-    let local = *swarm.local_peer_id();
-    let listen = loop {
-        if let SwarmEvent::NewListenAddr { address, .. } = swarm.select_next_some().await {
-            break address;
-        }
-    };
-    tokio::spawn(async move {
-        loop {
-            if let SwarmEvent::Behaviour(request_response::Event::Message {
-                message: request_response::Message::Request { channel, .. },
-                ..
-            }) = swarm.select_next_some().await
-            {
-                let _ = swarm.behaviour_mut().send_response(channel, Vec::new());
-            }
-        }
-    });
-    format!("{listen}/p2p/{local}")
-}
+use crate::{
+    probe_node::{PROBE_NAME, ProbeCodec, offer, probe_node},
+    support::{TestProfile, networks::network},
+};
 
 /// The id that the node negotiated for one request of a client with `offer`.
 async fn negotiated(address: &str, offer: ProtocolOffer) -> Result<String, TransportError> {

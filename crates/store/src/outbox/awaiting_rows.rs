@@ -62,30 +62,33 @@ pub fn awaiting_of_address(
     })
 }
 
-/// Whether `address` holds a copy that awaits its acknowledgement and is due at `now` (unix
-/// seconds) by `settings`. It checks no key and deletes nothing.
+/// Whether `address` holds a copy that was sent in `network`, awaits its acknowledgement and is
+/// due at `now` (unix seconds) by `settings`. It checks no key and deletes nothing.
 ///
 /// # Errors
 /// [`StoreError::BackendFault`] and the authentication errors of the store.
 pub fn holds_due_awaiting(
     database: &Database,
     address: &SessionRecordAddress,
+    network: &[u8],
     settings: &OutboxSettings,
     now: u64,
 ) -> Result<bool, StoreError> {
     let range = NameRange::awaiting_address(address);
     let rows = RawRecords::read_name_range(database, &range.first, &range.end)?;
     Ok(rows.iter().any(|(name, value)| {
-        canonical_awaiting(name, value)
-            .is_some_and(|(_, facts)| settings.is_reseal_due(facts.wait(), now))
+        canonical_awaiting(name, value).is_some_and(|(_, facts)| {
+            facts.network() == network && settings.is_reseal_due(facts.wait(), now)
+        })
     }))
 }
 
 /// Makes the copies of exactly `address` that await their acknowledgement in their first round due
-/// at `now` (unix seconds), in the caller's transaction: all of them, or those sealed on the state
-/// `sealed_on`. A copy that is due by then already keeps its due time, and the time a node took a
-/// copy never changes. The caller runs it in the transaction that stores a new session state of
-/// that address, for the two events that let it (ADR 0021 section 2.6.2, "Re-seal").
+/// at `now` (unix seconds), in the caller's transaction: all of them, or only the ones that were
+/// sealed on the state and sent in the network of `of`. A copy that is due by then already keeps
+/// its due time, and the time a node took a copy never changes. The caller runs it in the
+/// transaction that stores a new session state of that address, for the two events that let it
+/// (ADR 0021 section 2.6.2, "Re-seal").
 ///
 /// It checks no key and deletes nothing: a row that is not canonical stays for the reads above.
 ///
@@ -94,7 +97,7 @@ pub fn holds_due_awaiting(
 pub fn make_due_in(
     transaction: &Transaction<'_>,
     address: &SessionRecordAddress,
-    sealed_on: Option<&StateBaseKey>,
+    of: Option<(&StateBaseKey, &[u8])>,
     now: u64,
 ) -> Result<(), StoreError> {
     let range = NameRange::awaiting_address(address);
@@ -102,7 +105,7 @@ pub fn make_due_in(
         if canonical_awaiting(&name, &value).is_none() {
             continue;
         }
-        if let Some(due) = due_at_the_latest(&value, sealed_on, now) {
+        if let Some(due) = due_at_the_latest(&value, of, now) {
             RawRecords::put(transaction, &name, &due)?;
         }
     }

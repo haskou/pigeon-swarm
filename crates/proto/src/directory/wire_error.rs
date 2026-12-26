@@ -24,6 +24,15 @@ pub enum WireField {
     /// `network_id` of an `OpenNetwork`: empty, over 255 bytes, or the public
     /// network.
     NetworkId,
+    /// `network_ids` of the answer to a `ProveAccess`: an id that is empty or over
+    /// 255 bytes, more than 65 of them, or not strictly ascending.
+    NetworkIds,
+    /// `device_auth_public_key` of a `ProveAccess`: not exactly 33 bytes.
+    DeviceAuthPublicKey,
+    /// `nonce` of a `ProveAccess`: not exactly 32 bytes.
+    Nonce,
+    /// `signature` of a `ProveAccess`: not exactly 64 bytes.
+    Signature,
     /// `index_key` or `name_key` of a handle body: not exactly 32 bytes.
     IndexKey,
     /// `after_account_id` of a search, or `next_after_account_id` of a page:

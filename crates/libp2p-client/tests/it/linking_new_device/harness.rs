@@ -218,7 +218,7 @@ pub(super) async fn publish(address: &str, kind: RecordKind, bytes: Vec<u8>) {
     let sender = support::TestSender::new();
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )

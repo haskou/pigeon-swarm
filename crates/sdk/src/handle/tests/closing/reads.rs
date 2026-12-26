@@ -83,7 +83,8 @@ async fn a_profile_fetch_answers_closed_when_the_close_comes_while_its_dial_wait
         script.hold_directory();
         let _open = OpensAtTheEnd(&script.directory_gate);
 
-        let fetch = handle.fetch_contact_profile(&card_of(&bob().account_id()));
+        let fetch = handle
+            .fetch_contact_profile(&crate::NetworkId::public(), &card_of(&bob().account_id()));
         until_a_dial(&script, 0).await;
         closes_in_time(&handle).await;
 
@@ -102,7 +103,7 @@ async fn a_profile_fetch_answers_closed_when_the_close_comes_between_its_dial_an
         close_in_the_next_dial(&handle, &script);
 
         let answer = handle
-            .fetch_contact_profile(&card_of(&bob().account_id()))
+            .fetch_contact_profile(&crate::NetworkId::public(), &card_of(&bob().account_id()))
             .await;
 
         assert!(is_closed(&answer), "{:?}", answer.err());

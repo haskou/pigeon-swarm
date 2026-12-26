@@ -72,7 +72,7 @@ async fn a_close_does_not_wait_for_the_silent_nodes_of_an_add() {
         script.hold_directory();
         let _open = OpensAtTheEnd(&script.directory_gate);
 
-        let add = handle.add_contact(&card_at(&bob(), 3));
+        let add = handle.add_contact(&crate::NetworkId::public(), &card_at(&bob(), 3));
         until(|| Script::count(&script.directory_connects) == 2).await;
         closes_in_time(&handle).await;
 
@@ -93,7 +93,10 @@ async fn a_close_does_not_wait_for_the_silent_node_of_an_add_from_an_entry() {
         scene.script.hold_directory();
         let _open = OpensAtTheEnd(&scene.script.directory_gate);
 
-        let add = scene.handle.add_contact_from_entry(&entry, &roles());
+        let add =
+            scene
+                .handle
+                .add_contact_from_entry(&crate::NetworkId::public(), &entry, &roles());
         until_a_dial(&scene.script, before).await;
         closes_in_time(&scene.handle).await;
 
@@ -112,7 +115,7 @@ async fn a_close_does_not_wait_for_the_silent_node_of_a_confirm_and_dials_no_oth
         script.hold_directory();
         let _open = OpensAtTheEnd(&script.directory_gate);
 
-        let confirm = handle.confirm_senders(&card_at(&bob(), 3));
+        let confirm = handle.confirm_senders(&crate::NetworkId::public(), &card_at(&bob(), 3));
         until_a_dial(&script, 0).await;
         closes_in_time(&handle).await;
 
@@ -288,12 +291,12 @@ async fn an_add_and_a_confirm_that_a_close_ended_stored_nothing_and_a_request_is
                 let _open = OpensAtTheEnd(&script.directory_gate);
                 let card = card_at(peer, 2);
                 if adds {
-                    let add = handle.add_contact(&card);
+                    let add = handle.add_contact(&crate::NetworkId::public(), &card);
                     until_a_dial(&script, 0).await;
                     closes_in_time(&handle).await;
                     assert!(is_a_lost_node(&add.await));
                 } else {
-                    let confirm = handle.confirm_senders(&card);
+                    let confirm = handle.confirm_senders(&crate::NetworkId::public(), &card);
                     until_a_dial(&script, 0).await;
                     closes_in_time(&handle).await;
                     assert!(is_a_lost_node(&confirm.await));
@@ -335,7 +338,9 @@ async fn an_add_whose_last_answer_is_there_when_the_close_comes_is_stored_whole(
         let closing = handle.clone();
         names.before_the_answer(REQUESTS, move || drop(closing.close()));
 
-        let answer = handle.add_contact(&card_at(&bob, 2)).await;
+        let answer = handle
+            .add_contact(&crate::NetworkId::public(), &card_at(&bob, 2))
+            .await;
 
         assert!(answer.is_ok(), "{:?}", answer.err());
         assert_eq!(names.requests(), ["fetch"; REQUESTS], "all it asks");
@@ -360,7 +365,7 @@ async fn an_add_that_one_node_had_answered_is_stored_whole_when_a_close_ends_the
         let handle = handle_over(&home, &mesh, &gate).await;
         let last_ask = (address(3), Ask::List(*account.as_bytes()));
 
-        let add = handle.add_contact(&card_at(&bob, 3));
+        let add = handle.add_contact(&crate::NetworkId::public(), &card_at(&bob, 3));
         until(|| gate.waiting() == 1 && mesh.asks().contains(&last_ask)).await;
         closes_in_time(&handle).await;
 
@@ -394,7 +399,7 @@ async fn a_close_leaves_the_lookup_behind(used: LookupUse) {
     let handle = start(&home, &script).await;
     let ends = EndsTheLookup(Arc::clone(&lookup));
 
-    let add = handle.add_contact(&card_of(&bob().account_id()));
+    let add = handle.add_contact(&crate::NetworkId::public(), &card_of(&bob().account_id()));
     until(|| lookup.has_started()).await;
     let add = match used {
         LookupUse::Awaited => Some(add),

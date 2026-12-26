@@ -2530,9 +2530,8 @@ Every screen of the client meets all of these:
       has a mark of two groups at least. A contact with an equal name that is known is still said and still holds a
       press: one contact that cannot be read takes no warning away. No text says that a name is the only one. The names
       of all contacts are read once at each opening, before the list is drawn, so no row stands there without its mark.
-      With a release build on an x86-64 Linux machine that was busy with other work this read took up to 0.9 s for 250
-      contacts and 2.9 to 4.2 s for 1000 (2026-12). The list is empty until then, and no text says that there is no
-      chat. After that one contact is read for one change; while a contact cannot be read, all are read again at most
+      With a release build on an x86-64 Linux machine this read took 1.24 s for 1000 contacts with a profile
+      (2026-12). The list is empty until then, and no text says that there is no chat. After that one contact is read for one change; while a contact cannot be read, all are read again at most
       once a minute, and only after a change. When the read of all contacts itself fails, it is tried again a minute
       later, with no change needed. Until one such read has succeeded, the text that another contact has the same name
       can be missing, and every row has its mark of two groups. A lock takes everything off the screen at once, and the

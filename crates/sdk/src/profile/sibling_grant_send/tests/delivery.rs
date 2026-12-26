@@ -3,7 +3,7 @@
 
 use super::{
     mesh::Answer,
-    scene::{Household, NODE, OTHER_NODE},
+    scene::{Household, NODE},
 };
 
 /// A blob of the 16 KiB bucket: a session start never goes below it (spec
@@ -88,12 +88,10 @@ async fn the_step_never_puts_into_a_mailbox_and_opens_no_class_u_connection() {
 }
 
 #[tokio::test]
-async fn the_own_list_and_the_bundle_are_asked_of_the_first_class_n_node_only() {
+async fn the_own_list_and_the_bundle_are_asked_of_the_node_of_the_step() {
     let home = Household::new(2);
 
-    home.run_with(&[NODE, OTHER_NODE], &Household::new_grant())
-        .await
-        .unwrap();
+    home.run().await.unwrap();
 
     assert_eq!(home.mesh.stored_intros().len(), 1);
     assert_eq!(home.mesh.directory_addresses(), [NODE]);
@@ -121,31 +119,24 @@ async fn an_own_list_of_thirty_devices_sends_the_blob_in_the_64_kib_intro_bucket
 }
 
 #[tokio::test]
-async fn a_run_makes_one_attempt_per_sibling_when_the_first_node_stores_the_blob() {
+async fn a_run_makes_one_attempt_per_sibling_when_the_node_stores_the_blob() {
     let home = Household::new(2);
 
-    home.run_with(&[NODE, OTHER_NODE], &Household::new_grant())
-        .await
-        .unwrap();
+    home.run().await.unwrap();
 
     assert_eq!(home.mesh.intro_addresses(), [NODE]);
 }
 
 #[tokio::test]
-async fn a_node_that_refuses_the_ticket_makes_the_run_try_the_next_class_n_node() {
+async fn a_node_that_refuses_the_ticket_leaves_the_sibling_pending_and_is_asked_once() {
     let home = Household::new(2);
     home.mesh.answer_intros([Answer::Refused]);
 
-    let report = home
-        .run_with(&[NODE, OTHER_NODE], &Household::new_grant())
-        .await
-        .unwrap();
+    let report = home.run().await.unwrap();
 
-    assert_eq!(home.mesh.intro_addresses(), [NODE, OTHER_NODE]);
-    let stored = home.mesh.stored_intros();
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].address, OTHER_NODE);
-    assert_eq!((report.sent, report.pending), (1, 0));
+    assert_eq!(home.mesh.intro_addresses(), [NODE]);
+    assert_eq!(home.mesh.stored_intros().len(), 0);
+    assert_eq!((report.sent, report.pending), (0, 1));
 }
 
 #[tokio::test]
@@ -193,8 +184,8 @@ async fn each_of_two_siblings_keeps_the_grant_of_its_own_blob() {
 async fn a_second_blob_of_the_same_grant_is_ignored_and_the_sibling_holds_one_record() {
     let home = Household::new(2);
     let grant = Household::grant_at(2);
-    home.run_with(&[NODE], &grant).await.unwrap();
-    home.run_with(&[NODE], &grant).await.unwrap();
+    home.run_with(NODE, &grant).await.unwrap();
+    home.run_with(NODE, &grant).await.unwrap();
     let blobs: Vec<Vec<u8>> = home
         .mesh
         .stored_intros()
@@ -230,10 +221,10 @@ async fn a_blob_of_another_version_keeps_the_grant_by_the_store_rules() {
     ];
     for (case, (first, second), rule) in cases {
         let home = Household::new(2);
-        home.run_with(&[NODE], &Household::grant_at(first))
+        home.run_with(NODE, &Household::grant_at(first))
             .await
             .unwrap();
-        home.run_with(&[NODE], &Household::grant_at(second))
+        home.run_with(NODE, &Household::grant_at(second))
             .await
             .unwrap();
         let blobs: Vec<Vec<u8>> = home

@@ -12,10 +12,14 @@ use std::{
 };
 
 use pigeon_core::outbox::{MessageId as CoreMessageId, state::Trigger};
-use pigeon_crypto::{clock::Clock as _, mothers};
+use pigeon_crypto::{
+    clock::{Clock as _, Timer as _},
+    mothers,
+};
 use pigeon_platform::{
     clock::{ManualClock, SystemClock},
     monotonic::{MonotonicClock as _, SuspendCountingClock},
+    timer::TokioTimer,
 };
 use pigeon_proto::payload_envelope::MAX_TEXT_BYTES;
 
@@ -25,11 +29,11 @@ use super::{
             held_mesh::{Held, Holds},
             text::Conversation,
         },
-        contact_list::{added_as, home_with},
+        contact_list::{added, added_as, home_with},
         fixture::{Home, PASSWORD, card_of, network, roles, start},
         net::Script,
     },
-    READ_BOUND, bob_id,
+    READ_BOUND, bob_id, still_runs,
 };
 use crate::{
     Profile, SourceRead,
@@ -38,8 +42,9 @@ use crate::{
         OutgoingText, PreviewLength, RetentionSetting,
     },
     identifiers::AccountId,
-    messenger::MessageId,
+    messenger::{MIN_RECEIVE_POLL_INTERVAL, MessageId},
     new_device_draft::ProfileEnvironment,
+    profile::HistoryPrune,
 };
 
 /// The most copies of one account that await their acknowledgement.
@@ -264,6 +269,180 @@ async fn a_prune_and_a_delete_of_a_conversation_at_the_cap() {
             }
             handle.close().await.unwrap();
         }
+    }
+}
+
+/// A conversation with Bob at its cap, of texts of `bytes`, on the disk, and how many it holds.
+fn conversation_at_the_cap(bytes: usize) -> (Conversation, u32) {
+    let mut conversation = Conversation::with_devices(1);
+    let texts = fill_the_conversation(&conversation.home.open_here().unwrap(), bytes);
+    conversation.home = conversation.home.moved_to_the_disk();
+    (conversation, texts)
+}
+
+#[ignore = "a measurement of the parts of a run: run it alone, on a quiet machine"]
+#[test]
+fn the_longest_part_of_a_run_of_the_retention_rule() {
+    for bytes in [1, MAX_TEXT_BYTES] {
+        let (conversation, texts) = conversation_at_the_cap(bytes);
+        let profile = conversation.home.open_here().unwrap();
+        let keep = RetentionSetting::new(100).unwrap();
+        assert_eq!(profile.write_history_retention(Some(keep)), Ok(true));
+        time_of_the_parts(&format!("{texts} texts of {bytes} bytes"), &profile);
+    }
+}
+
+/// Prints how many parts a run over `profile` has and how long the longest one takes.
+fn time_of_the_parts(name: &str, profile: &Profile) {
+    let clock = SuspendCountingClock::process();
+    let mut run = HistoryPrune::<()>::none();
+    run.begin(profile);
+    let mut parts = Vec::new();
+    while run.is_open() {
+        let began = clock.now();
+        run.next_part(profile);
+        parts.push(clock.now().saturating_sub(began));
+    }
+    let (count, whole) = (parts.len(), parts.iter().sum::<Duration>());
+    let longest = parts.iter().max().unwrap();
+    println!("{name}: {count} parts, {whole:?} in all, longest {longest:?}");
+    assert!(*longest < READ_BOUND);
+}
+
+/// Contacts with nothing to delete, of which the ones that a run passes in its first part hold the
+/// most copies that a profile keeps: in all 16 384 that await their acknowledgement, and 32 MiB of
+/// queued ones that are past their age limit, whose values a run reads.
+fn home_of_quiet_contacts(contacts: usize) -> Home {
+    let home = home_with(|profile| {
+        let mut accounts: Vec<_> = (0..contacts)
+            .map(|number| {
+                let mut seed = [b'z'; 64];
+                seed[0] = b'a' + u8::try_from(number / 26).unwrap();
+                seed[1] = b'a' + u8::try_from(number % 26).unwrap();
+                added(profile, &seed).account_id()
+            })
+            .collect();
+        accounts.sort_unstable_by_key(|account| *account.as_bytes());
+        let now = SystemClock.now().duration_since(UNIX_EPOCH).unwrap();
+        for account in &accounts[..64] {
+            let contact = profile.contact_crypto(account).unwrap().unwrap();
+            let device = contact.active_holders()[0];
+            profile.plant_copies_past_sending_for_tests(&device, 8, 64_000);
+            for number in 0..=u8::MAX {
+                let mut id = [number; 16];
+                id[..8].copy_from_slice(&account.as_bytes()[..8]);
+                let id = CoreMessageId::from_bytes(id);
+                profile.plant_queued_copy_for_tests(&device, id, now.as_secs());
+                profile
+                    .end_queued_copy(&device, &id, Trigger::NodeAccepted)
+                    .unwrap();
+            }
+        }
+    });
+    home.moved_to_the_disk()
+}
+
+#[ignore = "a measurement of the read bound: run it alone, on a quiet machine"]
+#[tokio::test]
+async fn a_run_over_contacts_with_nothing_to_delete_is_inside_the_bound() {
+    const CONTACTS: usize = 300;
+    let home = home_of_quiet_contacts(CONTACTS);
+    let name = format!("{CONTACTS} contacts with nothing to delete");
+    let keep = |rows| Some(RetentionSetting::new(rows).unwrap());
+    {
+        let profile = home.open_here().unwrap();
+        assert_eq!(profile.write_history_retention(keep(200)), Ok(true));
+        time_of_the_parts(&name, &profile);
+    }
+    let handle = start(&home, &Script::new()).await;
+    let run = handle.set_history_retention(keep(100));
+    let (answer, longest, reads) = longest_wait(&handle, run).await;
+    answer.unwrap();
+    println!("beside a run over {name}: longest of {reads} reads {longest:?}");
+    assert!(longest < READ_BOUND);
+    handle.close().await.unwrap();
+}
+
+#[ignore = "a measurement of the read bound: run it alone, on a quiet machine"]
+#[tokio::test]
+async fn a_read_and_a_send_beside_a_run_of_the_retention_rule_are_inside_the_bound() {
+    let clock = SuspendCountingClock::process();
+    for bytes in [1, MAX_TEXT_BYTES] {
+        let (conversation, texts) = conversation_at_the_cap(bytes);
+        let (public, card) = (network(b"public"), card_of(&conversation.bob));
+        let handle = conversation.handle(&Holds::of(Held::Nothing)).await;
+        let receiver = handle.publish_inbox(&public, &roles()).await.unwrap();
+        let keep = RetentionSetting::new(100).unwrap();
+        let run = handle.set_history_retention(Some(keep));
+
+        let sends = async {
+            let (mut run, mut waits) = (pin!(run), Vec::new());
+            while still_runs(&mut run).await {
+                let text = OutgoingText::new(b"beside the run".to_vec()).unwrap();
+                let asked = clock.now();
+                handle.send(receiver, &card, &public, text).await.unwrap();
+                waits.push(clock.now().saturating_sub(asked));
+            }
+            waits
+        };
+        let (sends, read, reads) = longest_wait(&handle, sends).await;
+
+        let send = *sends.iter().max().unwrap();
+        println!(
+            "beside a run over {texts} texts of {bytes} bytes: longest of {reads} reads {read:?}, \
+             longest of {} sends {send:?}",
+            sends.len()
+        );
+        assert!(read < READ_BOUND && send < READ_BOUND);
+        handle.close().await.unwrap();
+    }
+}
+
+/// How a program reads its inbox while a run is open.
+#[derive(Debug, Clone, Copy)]
+enum Inbox {
+    /// As the desktop client while a command of the person runs: one poll in each window.
+    PollInEachWindow,
+    /// One receive after another, each as long as the window.
+    ReceiveForTheWindow,
+}
+
+#[ignore = "a measurement of one command of the person: it takes over five minutes"]
+#[tokio::test]
+async fn the_answer_of_a_run_beside_a_program_that_reads_its_inbox_in_windows() {
+    const WINDOW: Duration = Duration::from_secs(2);
+    for (bytes, inbox) in [
+        (1, Inbox::PollInEachWindow),
+        (MAX_TEXT_BYTES, Inbox::PollInEachWindow),
+        (MAX_TEXT_BYTES, Inbox::ReceiveForTheWindow),
+        (1, Inbox::ReceiveForTheWindow),
+    ] {
+        let (conversation, texts) = conversation_at_the_cap(bytes);
+        let public = network(b"public");
+        let handle = conversation.handle(&Holds::of(Held::Nothing)).await;
+        let receiver = handle.publish_inbox(&public, &roles()).await.unwrap();
+        let reading = async {
+            loop {
+                match inbox {
+                    Inbox::PollInEachWindow => {
+                        handle.poll(receiver).await.unwrap();
+                        TokioTimer.sleep(WINDOW).await;
+                    }
+                    Inbox::ReceiveForTheWindow => {
+                        let window = handle.receive(receiver, WINDOW, MIN_RECEIVE_POLL_INTERVAL);
+                        assert!(window.await.is_err(), "nothing arrives");
+                    }
+                }
+            }
+        };
+        let keep = RetentionSetting::new(100).unwrap();
+        let name = format!("answer of a run over {texts} texts of {bytes} bytes, {inbox:?}");
+        let run = time_of(&name, handle.set_history_retention(Some(keep)));
+        tokio::select! {
+            answer = run => answer.unwrap(),
+            () = reading => {}
+        }
+        handle.close().await.unwrap();
     }
 }
 

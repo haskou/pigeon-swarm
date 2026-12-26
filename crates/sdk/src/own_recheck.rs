@@ -7,7 +7,8 @@
 //! random interval of 15 to 45 minutes, drawn separately for each network, on its own short-lived
 //! class N connection to a randomly picked node (ADR 0021 section 2.13), never the node of the own
 //! mailbox while another is given: no long-lived connection and no fixed node ties the checks
-//! together. Any other fetch of the own list resets the timer of its network.
+//! together. Any other fetch of the own list resets the timer of its network. The check is also
+//! what sends the kept list to a network that has not shown a revocation (ADR 0025 section 10).
 //!
 //! The first check of a network is due when the re-check starts, once in one open of the profile
 //! (`OpenChecks`). Until a check of the network worked in this open, the next one comes a fixed
@@ -27,11 +28,17 @@ use std::{sync::Arc, time::Duration};
 pub(crate) use self::open_checks::OpenChecks;
 use self::open_checks::Standing;
 use crate::{
-    directory::DirectoryClient, error::SdkError, identifiers::NetworkId, node_roles::check_nodes,
-    port::DirectoryConnector, profile::Profile,
+    directory::DirectoryClient,
+    error::{SdkError, TransportError},
+    identifiers::NetworkId,
+    node_roles::check_nodes,
+    own_list::send_kept_list,
+    port::DirectoryConnector,
+    profile::Profile,
 };
 use pigeon_crypto::{account::AccountId, identity_records::AccountKeys};
-use pigeon_proto::identity_records::MAX_NETWORKS;
+use pigeon_platform::error_chain::chain_text;
+use pigeon_proto::{directory::ErrorCode, identity_records::MAX_NETWORKS};
 
 /// The shortest interval any setting may ask for: a fixed protocol floor
 /// (ADR 0027 section 8, O1), not a setting.
@@ -316,7 +323,7 @@ impl<D: UniformDraw> RecheckSchedule<D> {
 
 /// One check: picks a node of `nodes` at random, never the one that keeps the
 /// own mailbox while another is given ([`check_nodes`]), opens a short-lived
-/// class N connection to it, fetches the account's `DeviceList` on it and
+/// class N connection to it in `network`, fetches the account's `DeviceList` on it and
 /// observes the list (ADR 0027 section 2.2). The connection is dropped when the
 /// check ends.
 ///
@@ -330,6 +337,7 @@ pub(crate) async fn check_own_device_list_crypto<C: DirectoryConnector>(
     profile: &Profile,
     connector: &C,
     draw: &impl UniformDraw,
+    network: &NetworkId,
     nodes: &[String],
     account_id: &AccountId,
     keys: &AccountKeys,
@@ -342,14 +350,58 @@ pub(crate) async fn check_own_device_list_crypto<C: DirectoryConnector>(
     let picked =
         usize::try_from(draw.below(count).min(count - 1)).map_err(|_| SdkError::NoNodeAddress)?;
     let address = nodes.get(picked).ok_or(SdkError::NoNodeAddress)?;
-    let node = connector.connect_directory(address).await?;
-    let mut directory = DirectoryClient::new(node);
-    let served = directory.fetch_device_list(*account_id.as_bytes()).await?;
-    // The recheck raises the notice of a change (ADR 0027 section 2.2) and is a
-    // learning exit: the held own list adopts a newer superset (spec section
-    // 3.10.4 point 4).
-    let _observed = served.observe_to_learn(profile, account_id, keys)?;
-    Ok(())
+    check_at(profile, connector, network, address, account_id, keys).await
+}
+
+/// One check of `network` at the node at `address`. When the network has not shown the newest
+/// revocation of an own device and the node serves a list without it, or none, the kept list goes
+/// out once over the same connection (ADR 0025 section 10): a list that this device signed before,
+/// so nothing is signed here.
+///
+/// # Errors
+/// As [`check_own_device_list_crypto`]. A send that fails is logged: the check did its work, and
+/// the network keeps waiting for the next one.
+pub(crate) async fn check_at<C: DirectoryConnector>(
+    profile: &Profile,
+    connector: &C,
+    network: &NetworkId,
+    address: &str,
+    account_id: &AccountId,
+    keys: &AccountKeys,
+) -> Result<(), SdkError> {
+    let entry = profile.entry_to(network.as_proto())?;
+    let mut directory = DirectoryClient::connect(connector, entry, address).await?;
+    let fetched = directory.fetch_device_list(*account_id.as_bytes()).await;
+    let (lacks_it, checked) = match fetched {
+        // The recheck raises the notice of a change (ADR 0027 section 2.2) and is a
+        // learning exit: the held own list adopts a newer superset (spec section
+        // 3.10.4 point 4).
+        Ok(served) => {
+            let observed = served.observe_to_learn(profile, account_id, keys)?;
+            (
+                profile.serves_less_than_kept(observed.bytes(), keys)?,
+                Ok(()),
+            )
+        }
+        Err(
+            error @ TransportError::DirectoryRefused {
+                code: ErrorCode::NotFound,
+                ..
+            },
+        ) => (true, Err(error.into())),
+        Err(error) => return Err(error.into()),
+    };
+    if !lacks_it || !profile.lacks_the_revocation(network.as_proto())? {
+        return checked;
+    }
+    match send_kept_list(&mut directory, profile).await {
+        Ok(true) => Ok(()),
+        Ok(false) => checked,
+        Err(error) => {
+            tracing::warn!(error = %chain_text(&error), "a network did not take the kept device list");
+            checked
+        }
+    }
 }
 
 /// One check, as [`OwnListRecheck`] makes it: picks a node of `nodes` at
@@ -369,6 +421,7 @@ pub async fn check_own_device_list<C: DirectoryConnector>(
     profile: &Profile,
     connector: &C,
     draw: &impl UniformDraw,
+    network: &NetworkId,
     nodes: &[String],
     account_id: &crate::identifiers::AccountId,
     keys: &crate::identifiers::AccountKeys,
@@ -377,6 +430,7 @@ pub async fn check_own_device_list<C: DirectoryConnector>(
         profile,
         connector,
         draw,
+        network,
         nodes,
         account_id.as_crypto(),
         keys.as_crypto(),

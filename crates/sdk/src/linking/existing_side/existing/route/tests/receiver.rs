@@ -586,6 +586,7 @@ impl NodeConnector for ServedConnector {
 
     fn connect_own(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl Future<Output = Result<ServedBlobs, TransportError>> + Send {
         std::future::ready(Ok(ServedBlobs(self.0.clone())))
@@ -593,6 +594,7 @@ impl NodeConnector for ServedConnector {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<NoOutbound, TransportError>> + Send {
         std::future::ready(Ok(NoOutbound))

@@ -35,7 +35,12 @@ fn provenance(device: &Device, other: &Device) -> Option<u8> {
 async fn sibling_two_bound_by_its_first_message(home: &Household) {
     let sibling = home.device(2);
     let handle = sibling.profile.device_account().unwrap();
-    let mut directory = DirectoryClient::new(home.mesh.connect_directory("b-node").await.unwrap());
+    let mut directory = DirectoryClient::new(
+        home.mesh
+            .connect_directory(crate::port::NetworkEntry::public(), "b-node")
+            .await
+            .unwrap(),
+    );
     let blob = sibling
         .profile
         .seal_grant_for_sibling(
@@ -77,9 +82,7 @@ async fn a_second_run_continues_the_send_ready_record_and_fetches_no_second_bund
     home.run().await.unwrap();
     let prekeys = home.one_time_prekeys_left(2);
 
-    home.run_with(&[NODE], &Household::new_grant())
-        .await
-        .unwrap();
+    home.run_with(NODE, &Household::new_grant()).await.unwrap();
 
     assert_eq!(home.mesh.stored_intros().len(), 2, "a blob in each run");
     assert_eq!(home.bundle_fetches_of(2), 1, "one bundle in all");

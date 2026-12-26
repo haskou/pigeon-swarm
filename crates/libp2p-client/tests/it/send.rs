@@ -42,6 +42,7 @@ mod request_texts;
 mod reseal;
 mod seen_message;
 mod stored_ack;
+mod two_networks;
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -54,10 +55,7 @@ pub(crate) struct Device<'profile, C: NodeConnector + DirectoryConnector> {
     pub(crate) card: ContactCard,
 }
 
-impl<'profile, C: NodeConnector + DirectoryConnector> Device<'profile, C>
-where
-    <C as DirectoryConnector>::Node: 'profile,
-{
+impl<'profile, C: NodeConnector + DirectoryConnector + 'profile> Device<'profile, C> {
     /// Publishes the inbox of `contact` at `roles` and writes its card.
     pub(crate) async fn start(contact: &'profile Contact, connector: C, roles: &NodeRoles) -> Self {
         Self::start_with_clock(contact, connector, roles, Arc::new(SystemClock)).await
@@ -72,7 +70,10 @@ where
     ) -> Self {
         let messenger = Messenger::new(connector, &contact.profile, clock).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
-        let card = messenger.contact_card(roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
             contact,
             messenger,
@@ -151,10 +152,8 @@ pub(crate) async fn bob_has_granted_alice<'a, 'b, A, B>(
     bob: &mut Device<'b, B>,
 ) -> pigeon_sdk::MessageId
 where
-    A: NodeConnector + DirectoryConnector,
-    B: NodeConnector + DirectoryConnector,
-    <A as DirectoryConnector>::Node: 'a,
-    <B as DirectoryConnector>::Node: 'b,
+    A: NodeConnector + DirectoryConnector + 'a,
+    B: NodeConnector + DirectoryConnector + 'b,
 {
     let first = alice.send(&bob.card, b"first").await;
     assert_eq!(first.devices(), &[(bob.contact.device, Delivery::Intro)]);
@@ -363,7 +362,7 @@ async fn a_confirmed_sender_that_was_not_accepted_has_its_text_with_its_request(
 
     let confirmed = bob_device
         .messenger
-        .confirm_senders(&alice_device.card)
+        .confirm_senders(&pigeon_sdk::NetworkId::public(), &alice_device.card)
         .await
         .unwrap();
     let outcome = bob_device.next_outcome().await;
@@ -397,7 +396,7 @@ async fn a_receiver_names_the_sender_it_accepted_once_its_open_fetched_the_sende
     let mut bob_device = Device::start(&bob, crate::support::connector(), &roles).await;
     bob_device
         .messenger
-        .add_contact(&alice_device.card)
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice_device.card)
         .await
         .unwrap();
     alice_device.send(&bob_device.card, b"hello bob").await;

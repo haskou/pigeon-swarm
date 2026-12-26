@@ -162,6 +162,7 @@ impl Scene {
             dial: DialArgs::default(),
             profile: profile_args(&self.bob),
             card: self.alice_card_file(),
+            network: NetworkIdBytes(NETWORK.to_vec()),
         };
         let (mut output, mut notes) = (Vec::new(), Vec::new());
         let profile = self.bob_opens();

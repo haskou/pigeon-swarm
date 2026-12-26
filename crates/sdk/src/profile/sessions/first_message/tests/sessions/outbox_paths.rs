@@ -525,9 +525,10 @@ impl NodeConnector for Watched {
 
     fn connect_own(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        let connecting = self.node.connect_own(address);
+        let connecting = self.node.connect_own(network, address);
         let reads = Arc::clone(&self.reads);
         let post = self.post.clone();
         async move {
@@ -541,9 +542,10 @@ impl NodeConnector for Watched {
 
     fn connect_outbound(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.node.connect_outbound(address)
+        self.node.connect_outbound(entry, address)
     }
 }
 
@@ -563,10 +565,11 @@ impl DirectoryConnector for Watched {
 
     fn connect_directory(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
         hook_slot::run(&BEFORE_DIRECTORY, |hook| hook());
-        let connecting = self.node.connect_directory(address);
+        let connecting = self.node.connect_directory(entry, address);
         let budget = self
             .directory_budget
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {

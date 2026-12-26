@@ -114,6 +114,13 @@ impl ListNode {
         })))
     }
 
+    /// A node that holds no list of the account yet.
+    pub(crate) fn without_a_list() -> Self {
+        let node = Self::serving(Vec::new());
+        node.state().list = None;
+        node
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, ListState> {
         self.0.lock().expect("directory state")
     }

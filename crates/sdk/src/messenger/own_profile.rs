@@ -5,8 +5,9 @@
 //! nothing:
 //! 1. a removed device publishes nothing, nor does one that the first check of the own list finds
 //!    removed: the call waits for it, in every network it started in, before it signs;
-//! 2. the kept profile is read and verified again; an edit equal to an accepted one changes
-//!    nothing;
+//! 2. the kept profile is read and verified again; an edit equal to it signs nothing and sends the
+//!    kept bytes, also when a node accepted them already: the record does not say which network that
+//!    node was asked in, and each network has its own directory;
 //! 3. each thumbnail passes the received-picture check, then the record rules, then the profile is
 //!    signed as version held + 1 with the unknown extras of the held one carried forward;
 //! 4. the signed bytes are kept in the profile **before** the first request leaves: both
@@ -31,7 +32,7 @@ use super::Messenger;
 use crate::{
     directory::{DirectoryClient, FetchKind},
     error::{ProfileRecordCause, SdkError, TransportError},
-    identifiers::RecordKind,
+    identifiers::{NetworkId, RecordKind},
     mailbox_vault::MailboxVault as _,
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
@@ -100,10 +101,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         Ok(self.profile.kept_own_profile(keys)?.as_ref().map(view_of))
     }
 
-    /// Signs `edit` as the next version of the own profile and publishes it at the directory node
-    /// of `roles` (see the module documentation). An edit equal to the profile a node already
-    /// holds signs and sends nothing; an edit equal to a kept profile that was never accepted
-    /// sends the very bytes that were kept.
+    /// Signs `edit` as the next version of the own profile and publishes it in `network`, and in no
+    /// other one, at the directory node of `roles` (see the module documentation). An edit equal to
+    /// the kept profile signs nothing and sends the very bytes that were kept.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device (no node is asked);
@@ -118,6 +118,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// it.
     pub async fn publish_own_profile(
         &self,
+        network: &NetworkId,
         roles: &NodeRoles,
         edit: ProfileEdit,
     ) -> Result<OwnProfile, SdkError> {
@@ -134,10 +135,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             Some(held) if held.verified().content() == &content => held,
             held => self.sign_and_keep(held.as_ref(), content)?,
         };
-        if kept.kept().is_accepted() {
-            return Ok(view_of(&kept));
-        }
-        self.send_kept(roles, &kept).await
+        self.send_kept(network, roles, &kept).await
     }
 
     /// Signs `content` over `held` and keeps the bytes, then reads them back verified.
@@ -161,14 +159,14 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         self.profile.kept_own_profile(keys)?.ok_or_else(vanished)
     }
 
-    /// Sends the kept bytes to the directory node of `roles`.
+    /// Sends the kept bytes to the directory node of `roles` in `network`.
     async fn send_kept(
         &self,
+        network: &NetworkId,
         roles: &NodeRoles,
         kept: &KeptProfile,
     ) -> Result<OwnProfile, SdkError> {
-        let node = self.connector.connect_directory(roles.named()).await?;
-        let mut directory = DirectoryClient::new(node);
+        let mut directory = self.directory_in(network.as_proto(), roles.named()).await?;
         let permit = self.profile.refuse_when_removed()?;
         let record = kept.kept().record();
         match directory

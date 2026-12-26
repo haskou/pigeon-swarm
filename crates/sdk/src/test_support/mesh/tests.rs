@@ -40,7 +40,10 @@ fn not_found() -> DirectoryResponse {
 
 /// What the node at `address` answers to `request`.
 async fn ask(mesh: &Mesh, address: &str, request: DirectoryRequest) -> DirectoryResponse {
-    let mut node = mesh.connect_directory(address).await.unwrap();
+    let mut node = mesh
+        .connect_directory(crate::port::NetworkEntry::public(), address)
+        .await
+        .unwrap();
     node.request(request, &ViaClient::for_test()).await.unwrap()
 }
 
@@ -48,7 +51,10 @@ async fn ask(mesh: &Mesh, address: &str, request: DirectoryRequest) -> Directory
 /// the mesh.
 async fn read_own_intro(mesh: &Mesh, profile: &Profile) -> Vec<Vec<u8>> {
     let own = OwnIntroQueue::of(profile);
-    let mut node = mesh.connect_outbound("node").await.unwrap();
+    let mut node = mesh
+        .connect_outbound(crate::port::NetworkEntry::public(), "node")
+        .await
+        .unwrap();
     node.read_own_intro(&own, profile.intro_signer_for_test().unwrap())
         .await
         .unwrap()
@@ -220,7 +226,10 @@ async fn a_scripted_answer_is_given_once_to_the_fetch_it_names() {
     mesh.serve_records(ACCOUNT, vec![1], vec![2]);
     mesh.answer_fetch(ACCOUNT, Fetch::DeviceList, FetchAnswer::NotFound);
     mesh.answer_fetch(ACCOUNT, Fetch::Bundle(2), FetchAnswer::Silence);
-    let mut node = mesh.connect_directory("a").await.unwrap();
+    let mut node = mesh
+        .connect_directory(crate::port::NetworkEntry::public(), "a")
+        .await
+        .unwrap();
     let via = ViaClient::for_test();
 
     let doc = node.request(fetch(RecordKind::IdentityDoc), &via).await;
@@ -253,7 +262,9 @@ async fn a_hidden_account_is_served_only_where_an_address_names_it() {
 
 /// Whether a directory connection to `address` can be made.
 async fn directory_answers(mesh: &Mesh, address: &str) -> bool {
-    mesh.connect_directory(address).await.is_ok()
+    mesh.connect_directory(crate::port::NetworkEntry::public(), address)
+        .await
+        .is_ok()
 }
 
 #[tokio::test]

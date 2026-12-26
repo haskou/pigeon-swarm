@@ -316,7 +316,12 @@ impl<'a> Run<'a> {
         taken: OwnListOutcome,
     ) -> Result<Option<OwnListOutcome>, OwnListError> {
         match sent {
-            Sent::Accepted => self.after_accepted(directory, published, taken).await,
+            Sent::Accepted => {
+                if let Some(network) = directory.network() {
+                    self.profile.note_list_taken(network, published);
+                }
+                self.after_accepted(directory, published, taken).await
+            }
             Sent::Stale { reported } => {
                 let fresh = self.fetch_after_refusal(directory).await?;
                 proof::stale(&fresh, base.version_floor(), reported)?;

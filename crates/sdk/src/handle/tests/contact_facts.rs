@@ -43,12 +43,18 @@ impl Act {
         let card = card_of(&peer.account_id());
         match self {
             Self::Card => {
-                within(handle.add_contact(&card)).await.unwrap();
-            }
-            Self::Entry => {
-                within(handle.add_contact_from_entry(&entry_of(peer), &roles()))
+                within(handle.add_contact(&crate::NetworkId::public(), &card))
                     .await
                     .unwrap();
+            }
+            Self::Entry => {
+                within(handle.add_contact_from_entry(
+                    &crate::NetworkId::public(),
+                    &entry_of(peer),
+                    &roles(),
+                ))
+                .await
+                .unwrap();
             }
             Self::Accept | Self::FirstSend => {
                 let public = network(b"public");
@@ -230,7 +236,7 @@ async fn a_request_says_nothing_before_acceptance() {
         let bob = requested(profile, mothers::provisioning_b(), FIRST_SEEN);
         let account = bob.account_id();
         assert!(profile.keep_request_text_for_a_test(&account, (1, b"may I?"), true));
-        assert!(profile.accepted_contact(&account).unwrap().is_none());
+        assert!(!profile.is_correspondent_crypto(&account).unwrap());
         assert!(!profile.heard_from_for_a_test(&account));
         asked = Some(bob);
     });
@@ -242,7 +248,7 @@ async fn a_request_says_nothing_before_acceptance() {
 
     let profile = home.reopened().await;
     let account = asked.unwrap().account_id();
-    assert!(profile.accepted_contact(&account).unwrap().is_none());
+    assert!(!profile.is_correspondent_crypto(&account).unwrap());
     assert!(!profile.heard_from_for_a_test(&account));
 }
 

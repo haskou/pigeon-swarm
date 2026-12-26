@@ -28,7 +28,7 @@ use crate::{
     identifiers::AccountId as SdkAccountId,
     linking_code::MAX_CODE_INPUT_BYTES,
     peer::verify_identity_doc,
-    port::DirectoryConnector,
+    port::{DirectoryConnector, NetworkEntry},
     profile::environment::ProfileEnvironment,
 };
 
@@ -125,7 +125,9 @@ impl RecoverySeed {
         connector: &C,
         node_address: &str,
     ) -> Result<Found, RecoveryError> {
-        let node = connector.connect_directory(node_address).await?;
+        let node = connector
+            .connect_directory(NetworkEntry::public(), node_address)
+            .await?;
         let mut directory = DirectoryClient::new(node);
         let account_id = self.own_keys.account_id();
         let account = *account_id.as_bytes();

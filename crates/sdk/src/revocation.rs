@@ -7,7 +7,9 @@
 //! by value, so a call without the confirmation does not compile, and return no signed bytes: the
 //! list is kept and published in one call, so a front end cannot sign two lists at one floor (a
 //! fork every holder reports). The keep takes it only with the witness of the spent authorization,
-//! so this device raises no notice (ADR 0027 sections 2.3, 2.8).
+//! so this device raises no notice (ADR 0027 sections 2.3, 2.8). These calls reach the node of one
+//! connection; [`crate::Profile::revoke_device_in_networks`] and
+//! [`crate::Profile::revoke_own_key_in_networks`] reach every network of the account.
 //!
 //! A message of the removed device sent before a contact learns the list is accepted (ADR 0021
 //! section 2.6, residuals 2 and 3). No front end can sign such a list: crypto `sign` is
@@ -17,7 +19,7 @@
 
 use crate::{
     error::SdkError,
-    profile::{AuthorizationError, ProfileError},
+    profile::{AuthorizationError, ProfileError, UnreachedNetwork},
 };
 
 /// What a revocation published: the version of the list that holds it.
@@ -30,6 +32,19 @@ pub struct Revoked {
     pub version: u64,
     /// Whether the node took a list this call published.
     pub published: bool,
+}
+
+/// What a revocation in every network of the account did. Public data; it carries no signed bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RevocationReach {
+    /// The list that revokes the key.
+    pub revoked: Revoked,
+    /// The networks that did not take it, in ascending order of the network id. Until one node of
+    /// such a network takes the list, the revoked device can still read there what is for the
+    /// members of the network, so a front end names them and never says that the device is removed
+    /// everywhere.
+    pub unreached: Vec<UnreachedNetwork>,
 }
 
 /// Why a revocation was not published.

@@ -488,7 +488,7 @@ fn sibling_not_published(device: u8, kept: bool) -> String {
             "the revocation of device {device} is kept on this device and no node confirmed it: \
              devices shows it revoked here, and nodes and contacts learn it only when a list \
              that revokes it reaches them; run pigeon-cli publish-device-list --profile \
-             <PROFILE> --node <NODE> to publish it."
+             <PROFILE> --node <NODE> --network <NETWORK> to publish it."
         )
     } else {
         format!(

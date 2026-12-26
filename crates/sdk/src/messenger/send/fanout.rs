@@ -315,15 +315,14 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         };
         let grant = mailbox.write_grant(run.grant.node.clone());
         let clock = Arc::clone(&self.clock);
-        let nodes = [named];
-        let step = self
-            .profile
-            .sibling_step(&self.account, &self.connector, &nodes, &grant, clock);
+        let step =
+            self.profile
+                .sibling_step(&self.account, self.connector.as_ref(), named, &grant, clock);
         let mut step = match step.await {
-            Ok(Some(step)) => step,
+            Ok(step) => step,
             Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
             Err(error) if run.note_silence(named, &error) => return Ok(Step::Silent),
-            Ok(None) | Err(_) => return Ok(Step::Pending),
+            Err(_) => return Ok(Step::Pending),
         };
         if self.grant_changed(run)? {
             return Ok(Step::GrantChanged);
@@ -535,15 +534,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         run: &mut Run<'_>,
     ) -> Result<StoredContact, Step> {
         for address in run.progress.answering(nodes) {
-            let seen = match self.connector.connect_directory(&address).await {
-                Ok(node) => {
-                    let mut directory = DirectoryClient::new(node);
-                    match held {
-                        Some(held) => self.profile.fetch_contact_list(&mut directory, held).await,
-                        None => self.first_sight(&mut directory, account).await.map(Some),
-                    }
-                }
-                Err(error) => Err(SdkError::Transport(error)),
+            let seen = match self.directory_in(run.network, &address).await {
+                Ok(mut directory) => match held {
+                    Some(held) => self.profile.fetch_contact_list(&mut directory, held).await,
+                    None => self.first_sight(&mut directory, account).await.map(Some),
+                },
+                Err(error) => Err(error),
             };
             match seen {
                 Ok(Some(contact)) => return Ok(contact),

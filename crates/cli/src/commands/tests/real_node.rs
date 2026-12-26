@@ -396,6 +396,7 @@ mod receive_recheck;
 mod request_texts;
 mod resend_first_publication;
 mod resend_queued;
+mod revoke_networks;
 mod seam;
 mod send_result;
 mod send_to_a_card;
@@ -488,7 +489,7 @@ mod receive_rotation {
         let second = reopen(&fixture.second_profile, PASSWORD.as_bytes());
         block_on(async {
             let node = crate::notice_support::connector()
-                .connect_directory(&fixture.address)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &fixture.address)
                 .await
                 .unwrap();
             let authorization = second.authorize(PASSWORD.as_bytes()).unwrap();

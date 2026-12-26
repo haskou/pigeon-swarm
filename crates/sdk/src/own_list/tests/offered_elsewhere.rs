@@ -69,7 +69,11 @@ impl Bench {
         &mut self,
         key: DeviceAuthPublicKey,
     ) -> Result<OwnListOutcome, PublishFailure> {
-        let operation = OwnListOperation::DeviceRevocation(self.spent(), key);
+        let operation = OwnListOperation::DeviceRevocation {
+            spent: self.spent(),
+            key,
+            served: &[],
+        };
         let subject = self.fixture.subject();
         publish_noting_the_keep(
             &mut self.directory,

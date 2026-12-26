@@ -164,11 +164,22 @@ async fn write_to<'from, A, B>(
     B: NodeConnector + DirectoryConnector,
 {
     let (to, profile, to_inbox) = reader;
-    let card = to.contact_card(roles).await.unwrap();
-    from.add_contact(&card).await.unwrap();
-    to.add_contact(&from.contact_card(roles).await.unwrap())
+    let card = to
+        .contact_card(&pigeon_sdk::NetworkId::public(), roles)
         .await
         .unwrap();
+    from.add_contact(&pigeon_sdk::NetworkId::public(), &card)
+        .await
+        .unwrap();
+    to.add_contact(
+        &pigeon_sdk::NetworkId::public(),
+        &from
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     from.send(inbox, &card, &network(), FIRST_TEXT)
         .await
         .unwrap();
@@ -493,11 +504,21 @@ async fn a_contact_at_another_node_that_never_wrote_back_is_told_and_its_next_te
     let mut own_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
     let mut other_inbox = other.publish_inbox(&network(), &other_roles).await.unwrap();
     let [own_card, card] = [
-        own.contact_card(&roles).await.unwrap(),
-        other.contact_card(&other_roles).await.unwrap(),
+        own.contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+            .await
+            .unwrap(),
+        other
+            .contact_card(&pigeon_sdk::NetworkId::public(), &other_roles)
+            .await
+            .unwrap(),
     ];
-    own.add_contact(&card).await.unwrap();
-    other.add_contact(&own_card).await.unwrap();
+    own.add_contact(&pigeon_sdk::NetworkId::public(), &card)
+        .await
+        .unwrap();
+    other
+        .add_contact(&pigeon_sdk::NetworkId::public(), &own_card)
+        .await
+        .unwrap();
     own.send(&mut own_inbox, &card, &network(), FIRST_TEXT)
         .await
         .unwrap();
@@ -555,10 +576,21 @@ async fn a_contact_at_another_node_that_lost_its_grant_gets_it_back_by_writing_t
     let other = Messenger::new(crate::support::connector(), &correspondent.profile, clock).unwrap();
     let mut own_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
     let mut other_inbox = other.publish_inbox(&network(), &other_roles).await.unwrap();
-    let own_card = own.contact_card(&roles).await.unwrap();
-    let card = other.contact_card(&other_roles).await.unwrap();
-    own.add_contact(&card).await.unwrap();
-    other.add_contact(&own_card).await.unwrap();
+    let own_card = own
+        .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+        .await
+        .unwrap();
+    let card = other
+        .contact_card(&pigeon_sdk::NetworkId::public(), &other_roles)
+        .await
+        .unwrap();
+    own.add_contact(&pigeon_sdk::NetworkId::public(), &card)
+        .await
+        .unwrap();
+    other
+        .add_contact(&pigeon_sdk::NetworkId::public(), &own_card)
+        .await
+        .unwrap();
     own.send(&mut own_inbox, &card, &network(), FIRST_TEXT)
         .await
         .unwrap();
@@ -615,10 +647,21 @@ async fn a_contact_that_was_only_added_is_told_nothing_of_a_rotation() {
     let other = Messenger::new(crate::support::connector(), &correspondent.profile, clock).unwrap();
     let _own_inbox = own.publish_inbox(&network(), &roles).await.unwrap();
     let mut other_inbox = other.publish_inbox(&network(), &roles).await.unwrap();
-    let card = other.contact_card(&roles).await.unwrap();
-    own.add_contact(&card).await.unwrap();
-    let own_card = own.contact_card(&roles).await.unwrap();
-    other.add_contact(&own_card).await.unwrap();
+    let card = other
+        .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+        .await
+        .unwrap();
+    own.add_contact(&pigeon_sdk::NetworkId::public(), &card)
+        .await
+        .unwrap();
+    let own_card = own
+        .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+        .await
+        .unwrap();
+    other
+        .add_contact(&pigeon_sdk::NetworkId::public(), &own_card)
+        .await
+        .unwrap();
     rotating.revoke_a_listed_device(&address, 2).await;
     rotating.clock.advance(PAST_EVERY_DEADLINE);
 

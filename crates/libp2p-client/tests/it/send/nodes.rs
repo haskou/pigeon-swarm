@@ -41,7 +41,7 @@ pub(super) async fn publish_records_at(profile: &Profile, account_id: &AccountId
     let (identity_doc, device_list) = records.records_to_hand_out().unwrap();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     );
@@ -394,7 +394,10 @@ async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
     // The intro node holds the bundle and the prekeys: the card lists the
     // mailbox node first and the intro node after it.
     let split = NodeRoles::choose(&[mailbox_address.clone(), intro_address.clone()]).unwrap();
-    let card = messenger.contact_card(&split).await.unwrap();
+    let card = messenger
+        .contact_card(&pigeon_sdk::NetworkId::public(), &split)
+        .await
+        .unwrap();
     assert_eq!(
         card.node_addresses().collect::<Vec<_>>(),
         [mailbox_address.as_str(), intro_address.as_str()]
@@ -403,13 +406,16 @@ async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
     // A node with no bundle of this device is no intro node: no card.
     let swapped = NodeRoles::choose(&[intro_address.clone(), mailbox_address.clone()]).unwrap();
     assert_eq!(
-        messenger.contact_card(&swapped).await.unwrap_err(),
+        messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &swapped)
+            .await
+            .unwrap_err(),
         SdkError::IntroNodeLacksKeys
     );
     let only_the_empty_node = roles_of(&mailbox_address);
     assert_eq!(
         messenger
-            .contact_card(&only_the_empty_node)
+            .contact_card(&pigeon_sdk::NetworkId::public(), &only_the_empty_node)
             .await
             .unwrap_err(),
         SdkError::IntroNodeLacksKeys
@@ -418,8 +424,18 @@ async fn receive_lists_only_nodes_that_hold_its_bundle_and_prekeys() {
     // The probe takes nothing: the card of the intro node can be written again
     // and again.
     let single = roles_of(&intro_address);
-    assert!(messenger.contact_card(&single).await.is_ok());
-    assert!(messenger.contact_card(&single).await.is_ok());
+    assert!(
+        messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &single)
+            .await
+            .is_ok()
+    );
+    assert!(
+        messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &single)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -438,7 +454,10 @@ async fn a_contact_card_spends_no_one_time_prekey() {
     // More cards than the pool holds: were each one to take a prekey, the pool
     // would be empty.
     for _ in 0..=published {
-        messenger.contact_card(&roles).await.unwrap();
+        messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+            .await
+            .unwrap();
     }
 
     // The pool is counted by taking from it, as a sender would.

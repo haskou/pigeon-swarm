@@ -224,8 +224,8 @@ fn names_another_state(alice: &Party, index: u64) {
     let mut changed = 0;
     for name in database.names_with_prefix("outbox.s.v1.").unwrap() {
         let mut row = database.get(&name).unwrap().unwrap().to_vec();
-        if row[35..43] == index.to_be_bytes() {
-            row[43..76].copy_from_slice(other.as_bytes());
+        if row[34..42] == index.to_be_bytes() {
+            row[42..75].copy_from_slice(other.as_bytes());
             alice.plant_row_at(&name, &row);
             changed += 1;
         }
@@ -251,24 +251,16 @@ async fn due_early<'a>(
 }
 
 #[tokio::test]
-async fn a_text_that_is_due_early_waits_for_the_mailbox_of_every_network() {
+async fn a_text_that_is_due_early_needs_no_read_of_the_mailbox_of_another_network() {
     let clock = start();
     let (mut alice, bob, node) = parties(&clock).await;
     let mut run = due_early(&mut alice, &bob, node, &clock).await;
     let second = SdkNetworkId::from_proto(network(b"second"));
-    let mut second_inbox = run
-        .messenger
-        .publish_inbox(&second, &roles())
-        .await
-        .unwrap();
+    let _unread = run.messenger.publish_inbox(&second, &roles()).await;
 
-    let unread = run.resend().await;
+    let report = run.resend().await;
 
-    assert_eq!((unread.sent(), unread.waiting_for_inbox()), (0, 1));
-    assert_eq!(run.core(), AWAITING_FIRST);
-    assert!(second_inbox.poll().await.unwrap().is_none());
-    let read = run.resend().await;
-    assert_eq!((read.sent(), read.waiting_for_inbox()), (1, 0));
+    assert_eq!((report.sent(), report.waiting_for_inbox()), (1, 0));
     assert_eq!(run.core(), AWAITING_RESEALED);
 }
 
@@ -278,18 +270,11 @@ async fn an_early_new_seal_that_a_node_refused_goes_out_at_the_next_try_with_two
     let (mut alice, bob, node) = parties(&clock).await;
     let mut run = due_early(&mut alice, &bob, node, &clock).await;
     let second = SdkNetworkId::from_proto(network(b"second"));
-    let mut second_inbox = run
-        .messenger
-        .publish_inbox(&second, &roles())
-        .await
-        .unwrap();
-    assert!(second_inbox.poll().await.unwrap().is_none());
+    let _unread = run.messenger.publish_inbox(&second, &roles()).await;
     run.mesh.answer_intros([refusal(), refusal()]);
     assert_eq!(counts(&run.resend().await), (0, 1, 0, 0));
     assert_eq!(run.core(), QUEUED_AGAIN);
     run.pass(LONGEST_WAIT + SECOND);
-    assert_eq!(run.resend().await.waiting_for_inbox(), 1, "an old read");
-    assert!(second_inbox.poll().await.unwrap().is_none());
 
     let report = run.resend().await;
 

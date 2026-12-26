@@ -291,7 +291,8 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// stream. Nothing returns before the floor of the last round has passed.
     ///
     /// The work after an open goes on beside it when `take` is [`Take::Everything`], and the end of
-    /// a list that a message may wait for starts a round too.
+    /// a list that a message may wait for starts a round too. Work with no turn left starts a round
+    /// too.
     pub(super) async fn wait_for_round(
         &mut self,
         take: Take,

@@ -5,9 +5,12 @@
 //! `Messenger::send` calls; what a real send or receive does with it is checked at the profile
 //! and messenger level.
 
+use std::time::Duration;
+
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::outbox::MessageId;
-use pigeon_crypto::{account::AccountId as CryptoAccountId, mothers};
+use pigeon_crypto::{account::AccountId as CryptoAccountId, clock::timeout, mothers};
+use pigeon_platform::timer::TokioTimer;
 
 use super::{
     fixture::{Home, start, within},
@@ -347,9 +350,10 @@ async fn retention_is_off_by_default_and_the_setting_is_kept_across_a_reopen() {
         let handle = running(&home).await;
         assert_eq!(handle.history_retention().await.unwrap(), None);
 
-        handle
-            .set_history_retention(Some(RetentionSetting::new(250).unwrap()))
+        let set = handle.set_history_retention(Some(RetentionSetting::new(250).unwrap()));
+        timeout(&TokioTimer, Duration::from_secs(10), set)
             .await
+            .expect("the run ends")
             .unwrap();
         assert_eq!(
             handle.history_retention().await.unwrap(),

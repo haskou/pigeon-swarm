@@ -6,6 +6,7 @@ use multiaddr::{Multiaddr, Protocol};
 
 use super::LinkingError;
 use crate::{
+    identifiers::NetworkId,
     node_address::check_addressed_peer,
     port::{LinkingConnector, LinkingNode},
 };
@@ -32,7 +33,10 @@ pub async fn connect_to_node<C: LinkingConnector>(
     let Some(Protocol::P2p(expected)) = address.iter().last() else {
         return Err(crate::error::TransportError::InvalidAddress.into());
     };
-    let node = connector.connect_linking(&address.to_string()).await?;
+    // The device of a code may be in no list, so a linking runs in the public network.
+    let node = connector
+        .connect_linking(&NetworkId::public(), &address.to_string())
+        .await?;
     check_addressed_peer(&node.node_peer_id(), &expected.to_bytes())
         .map_err(|_| LinkingError::PeerIdMismatch)?;
     Ok(node)

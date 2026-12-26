@@ -148,7 +148,10 @@ async fn contact_card_asks_only_the_named_node_for_the_intro_queue_when_the_role
             .unwrap();
         let before = script.dialled_at("outbound").len();
 
-        handle.contact_card(&roles).await.unwrap();
+        handle
+            .contact_card(&crate::NetworkId::public(), &roles)
+            .await
+            .unwrap();
 
         let after = script.dialled_at("outbound");
         assert_eq!(after[before..], [roles.named().to_owned()]);

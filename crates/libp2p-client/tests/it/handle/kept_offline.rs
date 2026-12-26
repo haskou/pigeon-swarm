@@ -31,8 +31,15 @@ async fn a_text_kept_while_the_own_node_was_down_since_the_start_is_read_once_an
     let roles = roles_of(&address);
     let (alice, bob) = two_devices(&address).await;
     let to = &bob.account.identity;
-    alice.handle.add_contact(&bob.card).await.unwrap();
-    bob.handle.add_contact(&alice.card).await.unwrap();
+    alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
     alice.handle.close().await.unwrap();
     node.stop();
 

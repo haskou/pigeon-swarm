@@ -49,7 +49,9 @@ use crate::{
     },
     mailbox_vault::{MailboxVault, ProvenNode, RegisteredAt as _, SendPermit, SharedVault},
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
+    port::NodeConnector,
     registration::retry::RetrySchedule,
+    test_support::mesh::{Dialled, Mesh},
 };
 
 use crate::test_support::seed::NEW_DEVICE_PASSWORD as PASSWORD;
@@ -93,9 +95,23 @@ impl Registering {
     }
 
     fn over(draft: Box<dyn DeviceDraft>) -> Self {
+        Self::of_account(draft, Existing::new)
+    }
+
+    /// A new device of an account whose document lists `networks`.
+    fn in_networks(networks: &[Vec<u8>]) -> Self {
+        Self::of_account(draft(), |clock| {
+            Existing::listing_networks(&[b'a'; 64], networks, clock)
+        })
+    }
+
+    fn of_account(
+        draft: Box<dyn DeviceDraft>,
+        account: impl FnOnce(&dyn Clock) -> Existing,
+    ) -> Self {
         let clock = manual_clock();
         let monotonic = Arc::new(ManualMonotonic::stopped());
-        let doc = Existing::new(clock.as_ref()).doc;
+        let doc = account(clock.as_ref()).doc;
         let context = ReplyContext {
             clock: clock as Arc<dyn Clock>,
             monotonic: Arc::clone(&monotonic) as Arc<dyn MonotonicClock>,
@@ -113,7 +129,7 @@ impl Registering {
     /// Registers the mailbox at `nodes`, bounded by [`WAIT_LIMIT`].
     async fn register(
         &self,
-        nodes: &ScriptedOwnNodes,
+        nodes: &impl NodeConnector,
         schedule: RetrySchedule,
     ) -> Result<RegisterOutcome<RegisteredGrants>, LinkingError> {
         let reply = SdkReply::new(nodes);
@@ -212,6 +228,29 @@ async fn a_resend_after_a_lost_answer_rotates_no_key() {
     assert!(received.iter().all(|record| record.version == 1));
     assert_eq!(scene.stored().registration_version(), 1, "no rotation");
     assert_eq!(scene.recorded_version(), Some(1), "the accepted version");
+}
+
+/// A connection of class U names one network and no account, so the node cannot put the mailboxes
+/// of two networks together by their connection.
+#[tokio::test]
+async fn each_mailbox_is_registered_on_a_connection_of_its_own_network() {
+    let (first, second) = (b"n1".to_vec(), b"public".to_vec());
+    let scene = Registering::in_networks(&[first.clone(), second.clone()]);
+    let nodes: Mesh = Mesh::default();
+    nodes.answer_registrations([Err(TransportError::TimedOut)]);
+
+    let grants = registered_grants(scene.register(&nodes, FAST).await);
+
+    assert_eq!(grants, 2);
+    let joins = nodes.joins();
+    let named: Vec<_> = joins.iter().map(|join| join.network.clone()).collect();
+    let in_network = |name: &Vec<u8>| SdkNetworkId::new(name.clone()).unwrap();
+    assert_eq!(
+        named,
+        [in_network(&first), in_network(&first), in_network(&second)],
+        "the lost answer is asked for again in the network of its mailbox"
+    );
+    assert!(joins.iter().all(|join| join.dialled == Dialled::Own));
 }
 
 #[tokio::test]

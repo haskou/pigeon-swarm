@@ -119,6 +119,7 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "publish-device-list" => Ok(Command::PublishDeviceList(PublishDeviceListArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
             dial: dial(&mut matches)?,
         })),
         "link-device" => Ok(Command::LinkDevice(LinkDeviceArgs {
@@ -190,6 +191,7 @@ fn add_contact(matches: &mut ArgMatches) -> Result<AddContactArgs, ExtractError>
     Ok(AddContactArgs {
         profile: profile(matches)?,
         card: required::<PathBuf>(matches, id::CARD)?,
+        network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
         dial: dial(matches)?,
     })
 }

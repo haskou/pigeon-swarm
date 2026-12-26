@@ -212,10 +212,12 @@ Commands: `pigeon-cli devices`, then `pigeon-cli revoke-device`
    ([3.3](#33-device-keys)).
 2. You run `revoke-device` with its id. The command shows the device and asks you to type `yes`,
    then your password.
-3. The device signs a `DeviceList` v+1 that marks the key revoked, keeps it and publishes it. A
-   revoked key never becomes active again ([4.3](#43-how-a-client-and-a-node-verify-a-record)).
-4. If no node can be reached, the list stays on this device and `pigeon-cli publish-device-list`
-   publishes it later.
+3. The device signs a `DeviceList` v+1 that marks the key revoked, keeps it and publishes it to
+   one node of every network of the account. A revoked key never becomes active again
+   ([4.3](#43-how-a-client-and-a-node-verify-a-record)).
+4. When no network answers, nothing is signed. A network that did not take the list is named, also
+   after a restart: `pigeon-cli receive` in that network sends the list again, and
+   `pigeon-cli publish-device-list` finishes it when a new signature is needed.
 5. When another device of the account sees the new list, it raises a notice, and each remaining
    device registers its mailbox again with a new write key, at a random time some hours later.
 6. The revoked device finds out when it verifies its own list: it prints a notice and signs and
@@ -1549,7 +1551,9 @@ hold against the bounds. The CLI has `delete-history --to <card>` and `history-r
 
 The user may also turn on a retention rule (`set_history_retention`; off by default): each
 conversation then keeps its newest rows, 100 to 100 000 as chosen, and the older ones are deleted, a
-hundred rows at a time. The setting is stored in the profile, so it holds across opens. The rule
+hundred rows at a time. The other calls of the handle get their turn after each hundred, so a person
+can read and write while many old messages are deleted; the call that set the rule answers when the
+deletion is done. The setting is stored in the profile, so it holds across opens. The rule
 runs after the first receive round of each open, every 24 hours, and at once when it is turned on
 or lowered. A conversation with a text that may still go out to a node is not touched; for a text
 not yet acknowledged that may still be sealed again, that row and every newer one stay, and only the
@@ -1995,10 +1999,11 @@ Source: `pigeon-crypto` `identity_records::device_list::observation`; `pigeon-st
 ### 7.4 Revoking a device
 
 `pigeon-cli devices` lists the devices of the account and `pigeon-cli revoke-device` revokes one
-by id. `pigeon-sdk` does the work: `publish_device_revocation` (another device's key) and
-`publish_own_key_revocation` (its own key) each sign a `DeviceList` that marks the key revoked,
-keep it and publish it in one call. Both take a `UserAuthorization`, made from a password
-confirmation and spent by the call, so a call without it does not compile; a standby or removed
+by id. `pigeon-sdk` does the work: `revoke_device_in_networks` (another device's key) and
+`revoke_own_key_in_networks` (its own key) each sign a `DeviceList` that marks the key revoked,
+keep it and publish it in every network of the account in one call. Both take a
+`UserAuthorization`, made from a password confirmation and spent by the call, so a call without it
+does not compile; a standby or removed
 device revokes no other device. When the node cannot be reached after the signature,
 `publish-device-list` publishes the list kept on the device. `recover --give-up` also revokes a
 key (section 7.2).
@@ -2062,8 +2067,9 @@ Each item is one line; the guides list the details of what the binaries cannot d
   its own for it ([ADR 0003](../adr/0003-private-network-transport.md) section 4,
   [ADR 0038](../adr/0038-client-access-to-the-networks-of-a-node.md)). The owner of the node enters
   accounts by command, and the node takes the proof of an account on a connection
-  ([ADR 0039](../adr/0039-account-proof-on-a-private-connection.md)). Not built: a client that
-  opens a private network and makes that proof, and the certificate half of the membership gate.
+  ([ADR 0039](../adr/0039-account-proof-on-a-private-connection.md)); the client library and the
+  command line open a private network and prove the account, the desktop client names only the
+  public network, and the certificate half of the membership gate is not built.
 - Governance and administration.
 - OpenMLS and communities: OpenMLS is not a dependency yet.
 - The web client and the Node.js binding (section 1).

@@ -1489,8 +1489,9 @@ exit: 2
 error: the following required arguments were not provided:
   --profile <PROFILE>
   --node <NODE>
+  --network <NETWORK>
 
-Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 For more information, try '--help'.
 
@@ -1500,13 +1501,14 @@ exit: 0
 --- stdout ---
 Publish the device list kept on this device, when no node serves it yet
 
-Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 Options:
       --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
+      --network <NETWORK>              The network to publish in, as the hexadecimal of its id (1 to 255 bytes): the list goes to no other one
   -h, --help                           Print help
 
 --- stderr ---
@@ -1517,13 +1519,14 @@ exit: 0
 --- stdout ---
 Publish the device list kept on this device, when no node serves it yet
 
-Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 Options:
       --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
+      --network <NETWORK>              The network to publish in, as the hexadecimal of its id (1 to 255 bytes): the list goes to no other one
   -h, --help                           Print help
 
 --- stderr ---
@@ -1534,13 +1537,14 @@ exit: 0
 --- stdout ---
 Publish the device list kept on this device, when no node serves it yet
 
-Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 Options:
       --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
       --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
       --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
       --node <NODE>                    A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. The kept device list is published there
+      --network <NETWORK>              The network to publish in, as the hexadecimal of its id (1 to 255 bytes): the list goes to no other one
   -h, --help                           Print help
 
 --- stderr ---
@@ -1553,7 +1557,7 @@ exit: 2
 --- stderr ---
 error: unexpected argument '--unknown-flag' found
 
-Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 For more information, try '--help'.
 
@@ -2653,7 +2657,20 @@ Usage: pigeon-cli revoke-device --profile <PROFILE> --node <NODE> --device <DEVI
 For more information, try '--help'.
 
 --- end ---
-=== pigeon-cli publish-device-list --profile p
+=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --network <NETWORK>
+
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli publish-device-list --profile p --network 70
 exit: 2
 --- stdout ---
 
@@ -2661,12 +2678,12 @@ exit: 2
 error: the following required arguments were not provided:
   --node <NODE>
 
-Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 For more information, try '--help'.
 
 --- end ---
-=== pigeon-cli publish-device-list --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+=== pigeon-cli publish-device-list --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70
 exit: 2
 --- stdout ---
 
@@ -2674,36 +2691,36 @@ exit: 2
 error: the following required arguments were not provided:
   --profile <PROFILE>
 
-Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 For more information, try '--help'.
 
 --- end ---
-=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --device 1
+=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70 --device 1
 exit: 2
 --- stdout ---
 
 --- stderr ---
 error: unexpected argument '--device' found
 
-Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 For more information, try '--help'.
 
 --- end ---
-=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --fingerprint AAAA-AAAA-AAAA-AAAA
+=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70 --fingerprint AAAA-AAAA-AAAA-AAAA
 exit: 2
 --- stdout ---
 
 --- stderr ---
 error: unexpected argument '--fingerprint' found
 
-Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE>
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK>
 
 For more information, try '--help'.
 
 --- end ---
-=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --password x
+=== pigeon-cli publish-device-list --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70 --password x
 exit: 2
 --- stdout ---
 
@@ -2712,7 +2729,7 @@ error: unexpected argument '--password' found
 
   tip: a similar argument exists: '--password-file'
 
-Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --password-file <PASSWORD_FILE>
+Usage: pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK> --password-file <PASSWORD_FILE>
 
 For more information, try '--help'.
 

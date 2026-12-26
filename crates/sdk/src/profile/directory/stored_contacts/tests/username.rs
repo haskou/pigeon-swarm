@@ -21,6 +21,15 @@ use crate::{
 };
 
 impl Profile {
+    /// Test only: the username of the contact `account`, as the contact list reads it.
+    pub(crate) fn contact_username(
+        &self,
+        account: &AccountId,
+    ) -> Result<Option<HandleName>, SdkError> {
+        let row = contacts::contact_row(&self.database, account)?;
+        Ok(row.and_then(|row| row.username().cloned()))
+    }
+
     /// Test only: replaces the stored username of the contact `account` by `username`, bytes that
     /// the store may never write, and leaves the rest of its record as it is.
     pub(crate) fn plant_contact_username_for_tests(&self, account: &AccountId, username: &[u8]) {

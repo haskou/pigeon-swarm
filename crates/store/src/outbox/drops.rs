@@ -287,9 +287,10 @@ pub fn expire_account_in(
             RawRecords::delete(transaction, &name)?;
             continue;
         };
-        let (kind, place, since) = (copy.attempt().kind(), copy.ack_place(), copy.enqueued_at());
-        let drained = mailboxes.drains(place.network);
-        match queued_age(settings, kind, place, since, now, mailboxes) {
+        let (kind, since) = (copy.attempt().kind(), copy.enqueued_at());
+        let network = copy.route().network();
+        let drained = mailboxes.drains(network);
+        match queued_age(settings, kind, network, since, now, mailboxes) {
             QueuedAge::Within => {
                 expired.sendable += usize::from(drained);
                 continue;

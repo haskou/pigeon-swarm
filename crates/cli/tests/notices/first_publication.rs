@@ -78,7 +78,16 @@ fn commands_that_talk_to_a_node() -> Vec<(Vec<&'static str>, &'static str)> {
             vec!["revoke-device", "--node", DEAD_NODE, "--device", "2"],
             "",
         ),
-        (vec!["publish-device-list", "--node", DEAD_NODE], ""),
+        (
+            vec![
+                "publish-device-list",
+                "--node",
+                DEAD_NODE,
+                "--network",
+                NETWORK_HEX,
+            ],
+            "",
+        ),
     ]
 }
 

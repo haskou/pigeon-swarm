@@ -3,20 +3,27 @@
 //! and has no node behind it: what they do before any row, notice or network
 //! exists. The profile holds no own list and no notice, so the rows are empty
 //! and a change id names nothing. The runs that need rows, notices and a node are
-//! `tests/notices/device_commands` and `real_node/handoff`.
+//! `tests/notices/device_commands` and `real_node/handoff`. The tests of a node that gives no answer
+//! run on the published profile of the SDK scene, over a connector that only fails.
 
-use pigeon_sdk::{AnswerError, ChangeId, NoticeAnswer};
+use pigeon_libp2p_client::Libp2pConnector;
+use pigeon_sdk::{
+    AnswerError, ChangeId, NoticeAnswer, Profile,
+    error::TransportError,
+    port::{DirectoryConnector, NetworkEntry},
+    test_support::OwnDeviceScene,
+};
 
-use super::id;
+use super::{id, keys, listed, rows_of};
 use crate::args::DialArgs;
 use crate::{
     args::{AnswerChangeArgs, Cli, Command, DevicesArgs, ProfileArgs, RevokeDeviceArgs},
     commands::{
         CommandError,
         identity::{answer_change, answer_change_to},
-        revoke_device::hand_off_lines,
+        revoke_device::{hand_off_lines, publish, resolve::resolve},
     },
-    notice_support::{PASSWORD, account_with_one_device, reopen, unpublished_profile},
+    notice_support::{PASSWORD, account_with_one_device, reopen, runtime, unpublished_profile},
     scripted::Scripted,
 };
 
@@ -105,6 +112,85 @@ fn revoke_device_of_an_id_no_row_holds_is_refused_before_any_input_is_read() {
         "{outcome:?}"
     );
     assert_eq!(stdin.rest(), b"yes\npassword\n", "no line was read");
+}
+
+/// The password of the profile that [`OwnDeviceScene::create`] makes.
+const SCENE_PASSWORD: &[u8] = b"own device scene test password";
+
+/// A connector whose every connection ends in the failure it holds.
+struct FailsWith(fn() -> TransportError);
+
+impl DirectoryConnector for FailsWith {
+    type Node = <Libp2pConnector as DirectoryConnector>::Node;
+
+    fn connect_directory(
+        &self,
+        _entry: NetworkEntry<'_>,
+        _address: &str,
+    ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send {
+        std::future::ready(Err((self.0)()))
+    }
+}
+
+fn no_route() -> TransportError {
+    TransportError::connect(std::io::Error::other("no route to the node"))
+}
+
+fn refusal() -> TransportError {
+    TransportError::DirectoryRefused {
+        code: 1.try_into().unwrap(),
+        current: None,
+    }
+}
+
+/// What `revoke-device` tells the person when `failure` meets the revocation of this device
+/// (`own`) or of another one.
+fn told(own: bool, failure: fn() -> TransportError) -> String {
+    let folder = tempfile::tempdir().unwrap();
+    let _scene = OwnDeviceScene::create(folder.path());
+    let path = folder.path().join("profile.db");
+    let profile: Profile = reopen(&path, SCENE_PASSWORD);
+    let this = *profile.own_device_rows().unwrap()[0].key();
+    let [other] = keys();
+    let rows = rows_of(&listed(&[(1, this), (2, other)]), &this);
+    let target = resolve(&rows, id(if own { 1 } else { 2 })).unwrap();
+    let authorization = profile.authorize(SCENE_PASSWORD).unwrap();
+
+    let connector = FailsWith(failure);
+    let sent = publish(&profile, authorization, &connector, "node", &target);
+
+    runtime().block_on(sent).unwrap_err().to_string()
+}
+
+/// The person can tell a node that gave no answer from one that answered with a refusal: only the
+/// first text says that the node was not reached. Nothing was signed in either case.
+#[test]
+fn a_revocation_tells_a_node_that_gave_no_answer_from_one_that_refused() {
+    for own in [true, false] {
+        let device = if own { 1 } else { 2 };
+        let not_published = if own {
+            CommandError::OwnRevocationNotPublished {
+                device,
+                kept: false,
+            }
+        } else {
+            CommandError::RevocationNotPublished {
+                device,
+                kept: false,
+            }
+        };
+
+        assert_eq!(
+            told(own, no_route),
+            "cannot reach the node; nothing was signed",
+            "own key: {own}"
+        );
+        assert_eq!(
+            told(own, refusal),
+            not_published.to_string(),
+            "own key: {own}"
+        );
+    }
 }
 
 /// The two entries of the process fail on a profile that does not exist, with

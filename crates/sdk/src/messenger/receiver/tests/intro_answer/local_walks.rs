@@ -18,9 +18,8 @@ async fn a_poll_of_a_closing_handle_sweeps_and_prunes_nothing_and_a_later_one_do
     let profile = &fixture.scene.profile;
     let peer = held_peer(&fixture, mothers::provisioning_b(), &[b"public"]);
     let account = *peer.account_id();
-    profile
-        .set_history_retention(Some(RetentionSetting::new(KEPT).unwrap()))
-        .unwrap();
+    let kept = RetentionSetting::new(KEPT).unwrap();
+    assert_eq!(profile.write_history_retention(Some(kept)), Ok(true));
     for number in 0..TEXTS {
         let refused = profile.record_sent_text(&account, format!("m{number}").as_bytes());
         assert_eq!(refused, None);

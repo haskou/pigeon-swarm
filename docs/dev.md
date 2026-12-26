@@ -1711,7 +1711,7 @@ and answers for a mode (the justfile holds no thread number). The table has two 
 
 16 is the thread count of the host. The thread probe ran five crates at 8 and at 16 and the sets of caught, missed, timeout and unviable mutants
 were identical, so the value changes no verdict for a scope that runs alone. A test with a time bound that fails only under load would print a `FAIL` line on a live mutant and count as a kill,
-so the load stays the probed one: scopes that run beside each other ("Scopes beside each other" in "Group-run mutants") each get the value divided by the number of scopes that may run at once, never below 1 (16 for one scope, 8 for two,
+so the load stays the probed one: scopes, and parts of one scope, that run beside each other ("Scopes beside each other" and "Parts of a long scope" in "Group-run mutants") each get the value divided by the number of scopes that may run at once, never below 1 (16 for one scope, 8 for two,
 5 for three); a serial pass keeps the table value. The `test-threads = 8` of `.config/nextest.toml` is the default of a bare `cargo nextest run` only: a gate stage always passes the value of this table, and
 the memory-heavy tests stay capped by the test groups of that file. One value for every crate, so no scope waits on the
 lowest value of its crates and a change of the value is one line.
@@ -1824,7 +1824,7 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    selected, and after a red gate too. A red scope check is a red gate: it blocks every mutant stage (`mutants: skipped (red): a gate is red`, every `diff-`,
    `mutants-` and `tar-` stage `SKIPPED`), and a green one changes nothing. The cost that this order accepts: a scope that selects no test is found after the gates, not before them, and does not halt them; no mutant runs on it, and the sweep before each scope stays. The list still holds the compile-fail tests, which the mutant stage leaves out: a package with no other test passes this check and ends red in its baseline.
 5. The mutants, only when every gate is green and the free disk of `/target` holds `DEV_MIN_FREE_GB` plus 2 GB per scope (each generated
-   scope counts); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of the diff (the scopes with no daemon pass run beside each other in their own
+   scope counts, and a split scope counts once per part); otherwise each mutant stage is `SKIP` (red) and the reason is printed. Generated scopes of the diff (the scopes with no daemon pass run beside each other in their own
    build directories, "Scopes beside each other" in "Group-run mutants"),
    each with a sweep before it (`sweep-<package>`, `sweep-<package>-daemon`) and a proof that the
    environment of the stage holds no `RUSTC_WRAPPER` and the container only `lo`. Each pass of a package is the stage `pass-<package>` (`pass-<package>-daemon`): green when
@@ -1832,7 +1832,7 @@ includes a change to `tools/dev/Dockerfile`, which runs it and `just ci-selftest
    `mutants listed:` count, the sha256 of the diff, the logs without a `Compiling` line, the caught logs with no `FAIL` line, the caught logs whose
    `TIMEOUT` line makes the kill rule refuse them and the logs with a disk-full mark (a review cites them). When every pass of the package finished, the stage
    `mutants-<package>` is the verdict: `ms_join` over the `mutants.out` of each pass, red when a mutant has no kill in any pass (a MISSED row, a TIMEOUT row, a caught row that the
-   kill rule refuses, in every pass; a mutant that every pass found unviable is no row; the first pass with fewer outcomes than `<package>.list` has lines, a later pass that lists other mutants than the first, or an unreadable folder is status 2, red), and `/target/mut/<package>/survivors.txt` lists the red rows; with a pass
+   kill rule refuses, in every pass; a mutant that every pass found unviable is no row; the first pass, all its parts together, with other mutants than `<package>.list`, a later pass that lists other mutants than the first, or an unreadable folder is status 2, red), and `/target/mut/<package>/survivors.txt` lists the red rows; with a pass
    that did not finish there is no verdict and `mutants-<package>` is red (a SKIPPED row: the pass stopped the later stages). Then the stage `tar-<package>` tars `<package>` (both passes and `survivors.txt`), `<package>.list` and
    `<package>.diff` of `/target/mut` into `<run>/<package>.tar`; it is red when its exit code is not 0. Red means red: nothing in the recipe marks a row as killed by
    inspection, covered by a row of the same pass, or equivalent; the only join is a kill of the same mutant by the other pass, so a survivor is a missing test. The
@@ -2066,6 +2066,20 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 \
   35 from other jobs): the mutant phase took 886 s (core 251 s, store 598 s, sdk 878 s), against about 1850 s for the same scopes one after another with `CARGO_INCREMENTAL=0` and 8 threads (135, 589 and 1114 s plus the sweeps); caught and
   unviable counts were identical (23 and 1, 63 and 23, 22 and 15). The container peaked at 4.3 GB of memory (`memory.peak`, page cache included) and the volume lost 4.3 GB at most; the three seeds took 1 s each once the volume was warm.
   The pass of the longest scope is slower beside the others (878 s against 754 s alone), so a long scope sets the wall time of the phase.
+- Parts of a long scope. A scope with no daemon pass that lists more than 200 mutants runs as one part per 200 mutants, at most 3 (`ms_parts`: 201 give 2 parts, 401 and more give 3), so that one long package no longer sets the length of
+  the phase. The parts are planned from the count of the `fast-list-<package>` stage, before the disk floor. Four packages are never split, because their tests share a fixed name outside a private temp directory, and a test of one part could
+  then fail on a live mutant of another, which is a false kill: `pigeon-cli`, `pigeon-crypto` and `pigeon-crypto-primitives` (the lock files `pigeon-cli-argon2-slot-<n>.lock` and `pigeon-crypto-argon2-heavy.lock`; two parts would also wait for each other, and a long wait is a TIMEOUT) and `pigeon-node` (a test
+  that listens on the ports 31000 to 31009). A test of any other package uses no fixed file, port, socket or lock name outside a private temp directory: a test that needs one puts its package on the list of `ms_parts`.
+  A part is a unit of "Scopes beside each other", with the same share of the threads and build jobs, and one split scope alone in the diff is enough to run units beside each other. When they cannot run beside each other
+  (a red gate, no reflink copy) no scope is split. What is shared: the gate run removes the old outputs of the package and writes the diff (`diff-<package>`) and the full list (`list-<package>`, without `--shard`)
+  once, before the first part starts, and no part writes or removes them. What a part owns: the tag `<package>-<k>of<n>` (k from 0) in the name of every stage, log, evidence file and `:process` row, the build directory `/target/mut-<package>-<k>of<n>` with its own seed,
+  sweep, node decision and incremental cache, one baseline, and the pass folder `/target/mut/<package>/default.<k>of<n>` with its `stamp` (`<MUTANTS_RUN_ID> <sha256 of the diff> <k>/<n>`).
+  The recipe takes the part from `MUTANTS_SHARD=<k>/<n>` and passes it as `--shard <k>/<n>` to the run call only, never to the list call (cargo-mutants gives each part a consecutive range of the list and does not check that all parts ran). It refuses (exit 2, nothing started, `/tmp-tests` untouched)
+  any value but `0 <= k < n <= 3`, the daemon mode, a third argument, a missing `MUTANTS_RUN_ID` or `MUTANTS_TMP_SHARED`, and a missing full list; so an owner's check never splits a scope.
+  The verdict comes after the last unit ended, one stage `mutants-<package>` per split scope, each in a process of its own (one that dies is a red `<package>:process` row). It gives no verdict (exit 2, red, no `tar-<package>` stage) when a part has no finished pass, when a ledger row of a part is red or `SKIPPED`,
+  when a stamp names another run, another diff or another part, or when the mutants of all parts together are not exactly the names of the full list, each as often as there: a lost, a doubled or a foreign mutant, the first 5 printed.
+  An unsplit scope is held to the same names. A red row of a part carries the label `default`, so the rows of a split and of an unsplit scope read the same, and `summary.txt` has the full count and the count of each part
+  (`scope: <package>: <n> mutants listed; in its <n> parts: <n> <n> <n>`). A part alone is no evidence.
 - OOM kills. The container is one cgroup. The recipe reads the `oom_kill` line of `/sys/fs/cgroup/memory.events` (`ms_oom_kills`: anchored, exactly one such line) before a pass (not for `list`, which stops earlier and reads no counter) and again after cargo-mutants, the node check and the test-file check above. A counter that cannot be read is exit 28, before the pass (no cargo-mutants call is made) as after it (fail closed, never skipped). Any change of the counter over the pass is exit 28 `OOM-KILL` whatever the cargo-mutants status: a test process that the OOM killer ended fails like a killer and no mutant caused it, so the pass has no verdict; run again. Without a cgroup namespace of its own (or without cgroup v2) the file cannot be read, so every pass is exit 28 by design.
 - Order of the tests of a mutant pass. Under `--fail-fast` a mutant costs the time until its first killer fails, so the likely killers start first. nextest (0.9.149) starts a higher priority first, the default is 0, and
   for each setting the first override that matches a test decides. `ms_node_priority <set file> <package> [<modules> [<tests>]]` writes the overrides of the default profile, in this order:
@@ -2156,7 +2170,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 \
   `<package>:disk-full`) and 1 or any other non-zero value when it cannot read a file (a red `<package>:evidence` row, never a
   silent pass). Its self-test, `tools/dev/mutants-evidence-selftest.sh`, runs in `just ci-selftest` with a planted bug for each
   check and each exit status; a later caller imports the module.
-- The output folder is one per package and pass (`/target/mut/<package>/<mode>`): `mutants` for a second run of the same package and pass renames `mutants.out` to `mutants.out.old`
+- The output folder is one per package and pass (`/target/mut/<package>/<mode>`, for a part `default.<k>of<n>`): `mutants` for a second run of the same package and pass renames `mutants.out` to `mutants.out.old`
   and a third deletes it. Copy `mutants.out` out after each run, before the next call for the same package and pass. `mutants` prints the
   sha256 of the diff it reads, which ties its log to the line of `mutants-diff` (a second call of `mutants` without `mutants-diff` reads
   the old diff).

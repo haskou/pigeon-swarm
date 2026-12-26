@@ -157,31 +157,6 @@ fn the_accessors_give_back_what_the_copy_was_made_with_and_what_was_read() {
     assert_eq!(mailbox_copy().route().network(), [0xAB, 0xCD]);
 }
 
-/// The place where `copy`, stored in the place of a copy acknowledged within `earlier`, may be
-/// acknowledged, and its route byte.
-fn stored_after(copy: &QueuedCopy, earlier: AckReach) -> (AckReach, u8) {
-    let value = copy.encode_after(earlier, 0);
-    let read = QueuedCopy::decode(&value).expect("reads");
-    assert_eq!(read.ack_place().network, copy.route().network());
-    (read.ack_place().reach, value[ROUTE_AT])
-}
-
-#[test]
-fn a_message_that_had_a_copy_by_intro_may_be_acknowledged_in_every_network_by_any_later_route() {
-    use AckReach::{EveryNetwork, OwnNetwork};
-    let (put, intro) = (mailbox_copy(), intro_copy());
-    assert_eq!(put.ack_place().reach, OwnNetwork);
-    assert_eq!(intro.ack_place().reach, EveryNetwork);
-    for (copy, earlier, stored) in [
-        (&put, OwnNetwork, (OwnNetwork, 0x01)),
-        (&put, EveryNetwork, (EveryNetwork, 0x03)),
-        (&intro, OwnNetwork, (EveryNetwork, 0x02)),
-        (&intro, EveryNetwork, (EveryNetwork, 0x02)),
-    ] {
-        assert_eq!(stored_after(copy, earlier), stored);
-    }
-}
-
 #[test]
 fn the_largest_copy_is_stored_and_read_at_the_value_limit() {
     let copy = QueuedCopy::new(
@@ -292,7 +267,7 @@ fn every_malformed_form_reads_as_no_copy() {
     trailing.push(0);
     forms.push(("a trailing byte", trailing));
     forms.push(("a cut value", good[..good.len() - 1].to_vec()));
-    for route in [0x00_u8, 0x04, 0xFF] {
+    for route in [0x00_u8, 0x03, 0x04, 0xFF] {
         let mut bad_route = good.clone();
         bad_route[ROUTE_AT] = route;
         forms.push(("an unknown route", bad_route));

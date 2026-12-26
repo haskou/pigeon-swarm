@@ -312,19 +312,31 @@ impl NodeConnector for Recording {
     type Own = RecordingOwn;
     type Outbound = RecordingOutbound;
 
-    async fn connect_own(&self, address: &str) -> Result<RecordingOwn, TransportError> {
-        self.shell.connect_own(address).await
+    async fn connect_own(
+        &self,
+        network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<RecordingOwn, TransportError> {
+        self.shell.connect_own(network, address).await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<RecordingOutbound, TransportError> {
-        self.shell.connect_outbound(address).await
+    async fn connect_outbound(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<RecordingOutbound, TransportError> {
+        self.shell.connect_outbound(entry, address).await
     }
 }
 
 impl DirectoryConnector for Recording {
     type Node = RecordingDirectory;
 
-    async fn connect_directory(&self, address: &str) -> Result<RecordingDirectory, TransportError> {
-        self.shell.connect_directory(address).await
+    async fn connect_directory(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<RecordingDirectory, TransportError> {
+        self.shell.connect_directory(entry, address).await
     }
 }

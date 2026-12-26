@@ -37,7 +37,7 @@ pub(super) async fn directory_of(
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
@@ -171,6 +171,7 @@ impl Scene {
             &profile,
             &crate::support::connector(),
             &OnlyNode,
+            &pigeon_sdk::NetworkId::public(),
             std::slice::from_ref(&address),
             &account_id,
             doc.keys(),

@@ -82,7 +82,7 @@ async fn a_held_confirm_at_a_node_with_other_keys_shows_the_same_state_beside_it
         holds.hold();
         let _open = OpensAtTheEnd(&holds.gate);
 
-        let mut confirm = pin!(handle.confirm_senders(&card));
+        let mut confirm = pin!(handle.confirm_senders(&crate::NetworkId::public(), &card));
         until(|| holds.waiting() == 1).await;
         assert_eq!(shown_of_bob(&handle).await, before, "beside the confirm");
         assert!(still_runs(&mut confirm).await);

@@ -324,7 +324,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 
     /// One `Put` of `blob` into the mailbox `grant` names, on a new class N
-    /// connection to the node the grant names and to no other, signed with the write
+    /// connection to the node the grant names and to no other, in the network of the grant, signed with the write
     /// key of the grant (ADR 0021 section 2.16.1). The node of the grant is checked
     /// here, on every `Put`, with the one check of `grant_node`.
     ///
@@ -336,7 +336,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // nodes, a `Put` may go to any node that holds the mailbox, and the one node a grant
         // names becomes a hint for the first try, or goes.
         let address = address_of_node(grant.node()).ok_or(SdkError::GrantNodeInvalid)?;
-        let mut node = self.connector.connect_outbound(&address).await?;
+        let mut node = self.outbound_in(grant.network(), &address).await?;
         let permit = self.profile.refuse_when_removed()?;
         node.put(
             grant.mailbox_id(),
@@ -464,7 +464,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 if let (Some(trail), Some(queue)) = (trail.as_deref_mut(), &queue) {
                     trail.enqueued(queue.id);
                 }
-                self.send_intro_blob(address, device, blob, trail).await
+                self.send_intro_blob(target.network, address, device, blob, trail)
+                    .await
             }
             IntroSeal::Ended(sent) => Ok(sent),
         }
@@ -479,11 +480,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         target: &Target<'_>,
         queue: Option<&QueueCopy>,
     ) -> Result<IntroSeal, SdkError> {
-        let connection = match self.connector.connect_directory(address).await {
-            Ok(connection) => connection,
-            Err(error) => return Ok(IntroSeal::Ended(IntroSent::Unreached(error))),
+        let mut directory = match self.directory_in(target.network, address).await {
+            Ok(directory) => directory,
+            Err(SdkError::Transport(error)) => {
+                return Ok(IntroSeal::Ended(IntroSent::Unreached(error)));
+            }
+            Err(other) => return Err(other),
         };
-        let mut directory = DirectoryClient::new(connection);
         match self
             .seal(&mut directory, target, SizeClass::IntroQueue, queue)
             .await
@@ -494,18 +497,20 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
     }
 
-    /// `blob` sent to the intro queue of `device` at the node `address`. A copy of the `trail` ends
+    /// `blob` sent to the intro queue of `device` at the node `address` in `network`. A copy of the `trail` ends
     /// as `Sent` when the node took it and stays queued otherwise.
     pub(super) async fn send_intro_blob(
         &self,
+        network: &NetworkId,
         address: &str,
         device: &RemoteDevice,
         blob: Vec<u8>,
         trail: Option<&mut CopyTrail>,
     ) -> Result<IntroSent, SdkError> {
-        let mut node = match self.connector.connect_outbound(address).await {
+        let mut node = match self.outbound_in(network, address).await {
             Ok(node) => node,
-            Err(error) => return Ok(IntroSent::Unreached(error)),
+            Err(SdkError::Transport(error)) => return Ok(IntroSent::Unreached(error)),
+            Err(other) => return Err(other),
         };
         let permit = self.profile.refuse_when_removed()?;
         Ok(

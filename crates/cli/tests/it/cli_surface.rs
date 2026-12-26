@@ -35,7 +35,7 @@ const NODE_ADDRESS: &str =
 /// The commands whose surface the snapshot holds in full: the first six, the
 /// two that read a safety number, which no argument may carry, the three of
 /// flow F07 (`revoke-device` takes no password, key or fingerprint argument, and
-/// `publish-device-list` takes only the profile, the node and the password file),
+/// `publish-device-list` takes only the profile, the node, the network and the password file),
 /// `forget-key-store-attempts`, which takes only the profile path, and the two that bound the
 /// history (`delete-history` takes a card by `--to`, `history-retention` a count or `--off`), and
 /// `node-id`, which takes one `name:port` and no flag, `accept-invitation`, whose invitation is
@@ -418,41 +418,32 @@ fn revoke_device_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
-/// The refusals of `publish-device-list`: a missing flag, and the
-/// arguments it must not take (a device, a key, a fingerprint, a password),
-/// which the parser refuses before any profile or node is touched.
+/// The refusals of `publish-device-list`: a missing flag, the network among them (no network is
+/// taken by default), and the arguments it must not take (a device, a key, a fingerprint, a
+/// password), which the parser refuses before any profile or node is touched.
 fn publish_device_list_refusals() -> Vec<Vec<&'static str>> {
-    vec![
-        vec!["publish-device-list", "--profile", "p"],
-        vec!["publish-device-list", "--node", NODE_ADDRESS],
-        vec![
-            "publish-device-list",
-            "--profile",
-            "p",
-            "--node",
-            NODE_ADDRESS,
-            "--device",
-            "1",
-        ],
-        vec![
-            "publish-device-list",
-            "--profile",
-            "p",
-            "--node",
-            NODE_ADDRESS,
-            "--fingerprint",
-            "AAAA-AAAA-AAAA-AAAA",
-        ],
-        vec![
-            "publish-device-list",
-            "--profile",
-            "p",
-            "--node",
-            NODE_ADDRESS,
-            "--password",
-            "x",
-        ],
-    ]
+    let whole = [
+        "publish-device-list",
+        "--profile",
+        "p",
+        "--node",
+        NODE_ADDRESS,
+        "--network",
+        "70",
+    ];
+    let mut refused = vec![
+        whole[..5].to_vec(),
+        [&whole[..3], &whole[5..]].concat(),
+        [&whole[..1], &whole[3..]].concat(),
+    ];
+    for extra in [
+        ["--device", "1"],
+        ["--fingerprint", "AAAA-AAAA-AAAA-AAAA"],
+        ["--password", "x"],
+    ] {
+        refused.push([&whole[..], &extra[..]].concat());
+    }
+    refused
 }
 
 /// The refusals of `forget-key-store-attempts`: no flag gives the confirmation, a

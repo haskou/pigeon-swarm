@@ -112,6 +112,7 @@ impl DirectoryConnector for OneNode {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<ScriptedNode, TransportError>> + Send {
         self.connections.fetch_add(1, Ordering::SeqCst);
@@ -243,6 +244,7 @@ impl DirectoryConnector for ServesRecordNodes {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<ServesRecord, TransportError>> + Send {
         std::future::ready(Ok(ServesRecord(self.0.clone())))
@@ -371,6 +373,7 @@ impl DirectoryConnector for ScriptedDirectories {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<ProvingDirectory, TransportError>> + Send {
         if let Some(observer) = &self.observer {
@@ -420,6 +423,7 @@ macro_rules! impl_no_directory {
 
             fn connect_directory(
                 &self,
+                _entry: crate::port::NetworkEntry<'_>,
                 _address: &str,
             ) -> impl std::future::Future<
                 Output = Result<$crate::scripted::NoDirectoryNode, $crate::error::TransportError>,

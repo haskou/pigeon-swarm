@@ -101,11 +101,22 @@ ms_config_check() {
     [[ $problems -eq 0 ]]
 }
 
+# ms_parts <package> <number of mutants>: prints in how many parts a scope with no daemon pass runs: one per 200 mutants, at most 3 (docs/dev.md, "Parts of a long scope"). Never split: the
+# packages whose tests share a fixed name outside a private temp directory, because a test of one part could then fail on a live mutant of another: the Argon2 lock files of pigeon-cli, pigeon-crypto
+# and pigeon-crypto-primitives, the ports 31000 to 31009 of pigeon-node. Status 1 when the count is no number.
+ms_parts() {
+    [[ $2 =~ ^[0-9]+$ ]] || { echo "mutants-scope: '$2' is no number of mutants" >&2; return 1; }
+    local parts=$((($2 + 199) / 200))
+    case $1 in pigeon-cli | pigeon-crypto | pigeon-crypto-primitives | pigeon-node) parts=1 ;; esac
+    echo "$((parts > 3 ? 3 : parts < 1 ? 1 : parts))"
+}
+
 # ms_join <list file> <mutants.out folder>...: the verdict of one package over its passes. A daemon card runs the default and the daemon pass on the same diff
 # (docs/dev.md, "Group-run mutants"); a mutant is red only when no pass killed it by the kill rule of tools/dev/mutants-evidence.py (imported, never copied). A mutant
-# that every pass found unviable is no row. Prints one line per red mutant, `<name>: <pass>=<what it did>; ...`, the pass being the folder name above `mutants.out`.
-# Status 0 no red row, 1 at least one, 2 when nothing can be trusted: an unreadable folder, no mutant at all, a first pass whose number of outcomes differs from the lines of the list
-# file (`/target/mut/<package>.list`: a pass that lost rows would read as one that killed them) or a later pass that lists other mutants than the first (the daemon pass tests the survivors of the
+# that every pass found unviable is no row. Prints one line per red mutant, `<name>: <pass>=<what it did>; ...`, the pass being the folder name above `mutants.out`; the folders `default.<k>of<n>`
+# (the parts of a split scope) are one pass, `default`.
+# Status 0 no red row, 1 at least one, 2 when nothing can be trusted: an unreadable folder, no mutant at all, a first pass whose mutants are not exactly the names of the list
+# file (`/target/mut/<package>.list`), each as often as there: a lost, a doubled or a foreign mutant, up to 5 printed (a pass that lost rows would read as one that killed them) or a later pass that lists other mutants than the first (the daemon pass tests the survivors of the
 # first, so it holds fewer rows). Python is the only way to read `outcomes.json` (no jq in the image).
 # With `MS_SURVIVORS=1` and one folder it prints the survivors instead, one mutant name per line: the red rows over that pass alone and every caught row whose log has no `Compiling` line (the kill rule
 # of tools/dev/mutants-evidence.py); the daemon pass of a gate run tests exactly these (`just mutants <package> daemon survivors`).
@@ -114,8 +125,10 @@ ms_join() {
     [[ $# -ge 2 ]] || { echo "mutants-scope: ms_join needs a list file and at least one mutants.out folder" >&2; return 2; }
     here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
     python3 -I -B - "$here/mutants-evidence.py" "$@" <<'PY'
+import collections
 import importlib.util
 import os
+import re
 import sys
 
 spec = importlib.util.spec_from_file_location("mutants_evidence", sys.argv[1])
@@ -126,32 +139,37 @@ spec.loader.exec_module(evidence)
 NAMES_ONLY = os.environ.get("MS_SURVIVORS") == "1"
 
 
-def pass_rows(out):
-    """{(mutant name, n-th time the name occurs): (killed, unviable, what it did)} of one mutants.out folder."""
-    outcomes, texts = evidence.outcome_logs(out)
+def pass_rows(outs):
+    """{(mutant name, n-th time the name occurs): (killed, unviable, what it did)} of one pass: one mutants.out folder, or one per part."""
     rows, seen = {}, {}
-    for item in outcomes:
-        scenario = item.get("scenario")
-        if not isinstance(scenario, dict) or "Mutant" not in scenario:
-            continue
-        name = scenario["Mutant"]["name"]
-        seen[name] = seen.get(name, 0) + 1
-        summary = item["summary"]
-        text = texts.get(item.get("log_path"), "")
-        reason = evidence.not_a_kill(summary, text)
-        killed = reason is None and (evidence.COMPILING_MARK in text or not NAMES_ONLY)
-        rows[(name, seen[name])] = (killed, summary == "Unviable", reason)
+    for outcomes, texts in map(evidence.outcome_logs, outs):
+        for item in outcomes:
+            scenario = item.get("scenario")
+            if not isinstance(scenario, dict) or "Mutant" not in scenario:
+                continue
+            name = scenario["Mutant"]["name"]
+            seen[name] = seen.get(name, 0) + 1
+            summary = item["summary"]
+            text = texts.get(item.get("log_path"), "")
+            reason = evidence.not_a_kill(summary, text)
+            killed = reason is None and (evidence.COMPILING_MARK in text or not NAMES_ONLY)
+            rows[(name, seen[name])] = (killed, summary == "Unviable", reason)
     return rows
 
 
 try:
-    expected = sum(1 for line in open(sys.argv[2], encoding="utf-8") if line.strip())
-    folders = sys.argv[3:]
-    passes = [(os.path.basename(os.path.dirname(os.path.abspath(out))), pass_rows(out)) for out in folders]
+    expected = collections.Counter(line.rstrip("\n") for line in open(sys.argv[2], encoding="utf-8") if line.strip())
+    folders = {}
+    for out in sys.argv[3:]:
+        label = os.path.basename(os.path.dirname(os.path.abspath(out)))
+        folders.setdefault(re.sub(r"^default\.\d+of\d+$", "default", label), []).append(out)
+    passes = [(label, pass_rows(outs)) for label, outs in folders.items()]
     if not passes[0][1]:
-        raise ValueError("no mutant outcome in " + folders[0])
-    if len(passes[0][1]) != expected:
-        raise ValueError("the %s pass holds %d mutant outcomes, the list file %d" % (passes[0][0], len(passes[0][1]), expected))
+        raise ValueError("no mutant outcome in " + sys.argv[3])
+    names = collections.Counter(name for name, _n in passes[0][1])
+    if names != expected:
+        wrong = ["lost: " + name for name in expected - names] + ["doubled or foreign: " + name for name in names - expected]
+        raise ValueError("%d names of the %s pass are not those of the list file: %s" % (len(wrong), passes[0][0], "; ".join(wrong[:5])))
     first = set(passes[0][1])
     for label, rows in passes[1:]:
         if not set(rows) <= first:

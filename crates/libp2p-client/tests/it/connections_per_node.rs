@@ -199,21 +199,32 @@ impl Scene {
         let (alice, bob, roles) = (&self.alice, &self.bob, roles_of(&self.address));
         let counter = &mut self.counter;
         let edit = ProfileEdit::new("Bob", "");
-        let published = bob.handle.publish_own_profile(&roles, edit).await;
+        let published = bob
+            .handle
+            .publish_own_profile(&pigeon_sdk::NetworkId::public(), &roles, edit)
+            .await;
         published.unwrap();
 
         let added = counter
-            .during("contact added", || alice.handle.add_contact(&bob.card))
+            .during("contact added", || {
+                alice
+                    .handle
+                    .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+            })
             .await;
         let edit = ProfileEdit::new("Alice", "");
         let published = counter
             .during("own profile published", || {
-                alice.handle.publish_own_profile(&roles, edit)
+                alice
+                    .handle
+                    .publish_own_profile(&pigeon_sdk::NetworkId::public(), &roles, edit)
             })
             .await;
         let fetched = counter
             .during("contact profile fetched", || {
-                alice.handle.fetch_contact_profile(&bob.card)
+                alice
+                    .handle
+                    .fetch_contact_profile(&pigeon_sdk::NetworkId::public(), &bob.card)
             })
             .await;
 

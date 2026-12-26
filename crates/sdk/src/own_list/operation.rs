@@ -128,9 +128,22 @@ pub(crate) enum OwnListOperation<'a> {
         grant: ListingGrant<PasswordAct>,
     },
     /// Revokes the key of another device the user chose.
-    DeviceRevocation(SpentAuthorization, DeviceAuthPublicKey),
+    DeviceRevocation {
+        /// The authorization the caller spent for this account and device.
+        spent: SpentAuthorization,
+        /// The key to revoke.
+        key: DeviceAuthPublicKey,
+        /// The lists just fetched, the one of the node that takes the new list
+        /// first; empty when the publication fetches it itself.
+        served: &'a [VerifiedOwnList],
+    },
     /// Revokes this device's own key (the user removes this device).
-    OwnKeyRevocation(SpentAuthorization),
+    OwnKeyRevocation {
+        /// The authorization the caller spent for this account and device.
+        spent: SpentAuthorization,
+        /// As in [`OwnListOperation::DeviceRevocation`].
+        served: &'a [VerifiedOwnList],
+    },
     /// A recovery from the seed lists its device. `first` is the list the
     /// candidate fetched.
     RecoveryListing {
@@ -223,21 +236,21 @@ impl<'a> OwnListOperation<'a> {
                 seen: vec![fetched.clone(), held.clone()],
                 grant: RunGrant::Password(grant),
             }),
-            Self::DeviceRevocation(spent, key) => {
+            Self::DeviceRevocation { spent, key, served } => {
                 let (witness, grant) =
                     RevocationWitness::spend(spent, subject, Revokes::Sibling(key))?;
                 Ok(Spent {
                     work: Work::Revoke(witness),
-                    seen: Vec::new(),
+                    seen: served.to_vec(),
                     grant: RunGrant::Password(grant),
                 })
             }
-            Self::OwnKeyRevocation(spent) => {
+            Self::OwnKeyRevocation { spent, served } => {
                 let (witness, grant) =
                     RevocationWitness::spend(spent, subject, Revokes::ThisDevice)?;
                 Ok(Spent {
                     work: Work::Revoke(witness),
-                    seen: Vec::new(),
+                    seen: served.to_vec(),
                     grant: RunGrant::Password(grant),
                 })
             }

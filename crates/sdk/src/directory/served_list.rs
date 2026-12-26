@@ -15,10 +15,12 @@
 //! [`ServedDeviceList::for_recovery`], before any profile exists, only for the account the seed
 //! derives; X5 [`ServedDeviceList::is`], a comparison with no bytes out. Every exit that names an
 //! account checks it against the one the fetch asked for, so the list of one account never leaves
-//! as another's.
+//! as another's. The two exits of the own list also tell the profile what the network of the
+//! connection knows of its revocations (`Profile::note_list_served`).
 
 use pigeon_core::account::seed_account_keys;
 use pigeon_crypto::{account::AccountId, identity_records::AccountKeys, seed::Seed};
+use pigeon_proto::identity_records::NetworkId;
 
 use super::OwnAccount;
 use crate::{error::SdkError, linking::AcceptedProvisioning, profile::Profile};
@@ -31,6 +33,8 @@ pub struct ServedDeviceList {
     account_id: [u8; 32],
     /// The record as the node served it, unverified.
     bytes: Vec<u8>,
+    /// The network of the connection, when the client knows it.
+    network: Option<NetworkId>,
 }
 
 /// An own `DeviceList` that left by an exit of its profile (X1 or X1b): the one
@@ -60,8 +64,16 @@ impl ObservedOwnList {
 
 impl ServedDeviceList {
     /// Wraps what the node served for `account_id`.
-    pub(super) const fn served(account_id: [u8; 32], bytes: Vec<u8>) -> Self {
-        Self { account_id, bytes }
+    pub(super) const fn served(
+        account_id: [u8; 32],
+        bytes: Vec<u8>,
+        network: Option<NetworkId>,
+    ) -> Self {
+        Self {
+            account_id,
+            bytes,
+            network,
+        }
     }
 
     /// X1: the own list of `profile`, observed before anything verifies it
@@ -88,8 +100,7 @@ impl ServedDeviceList {
     ) -> Result<ObservedOwnList, SdkError> {
         check_own(profile, account_id, keys)?;
         profile.observe_received_own_list(account_id, keys, &self.bytes)?;
-        self.refuse_unless_of(account_id)?;
-        Ok(ObservedOwnList { bytes: self.bytes })
+        self.leave_as_own(profile, account_id, keys)
     }
 
     /// X1: the own list of `profile`, observed before anything verifies it (ADR
@@ -132,7 +143,21 @@ impl ServedDeviceList {
         } else {
             profile.observe_received_own_list(account_id, keys, &self.bytes)?;
         }
+        self.leave_as_own(profile, account_id, keys)
+    }
+
+    /// The common end of X1 and X1b, after the observation: a list of another account is refused,
+    /// and the network of the connection stops waiting for a revocation that the list shows.
+    fn leave_as_own(
+        self,
+        profile: &Profile,
+        account_id: &AccountId,
+        keys: &AccountKeys,
+    ) -> Result<ObservedOwnList, SdkError> {
         self.refuse_unless_of(account_id)?;
+        if let Some(network) = &self.network {
+            profile.note_list_served(network, &self.bytes, keys);
+        }
         Ok(ObservedOwnList { bytes: self.bytes })
     }
 

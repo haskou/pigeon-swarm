@@ -1471,6 +1471,7 @@ impl crate::port::NodeConnector for Unreachable {
 
     fn connect_own(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl Future<Output = Result<OwnConnection, TransportError>> + Send {
         ready(Err(TransportError::TimedOut))
@@ -1478,6 +1479,7 @@ impl crate::port::NodeConnector for Unreachable {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<Outbound, TransportError>> + Send {
         ready(Err(TransportError::TimedOut))

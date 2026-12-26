@@ -110,11 +110,15 @@ impl Handle {
     /// [`Handle::contact_list`] lists, with the same rows and the same count of what cannot be
     /// read, and no page.
     ///
-    /// **Bounds.** It asks no node and costs what one page of the list costs, whatever its size:
-    /// about 1.5 ms a contact with a held profile (ADR 0028 section 2.9, "Values"). A row holds
-    /// two names of at most 128 bytes and a username of at most 24, and only the user adds
-    /// contacts: a stranger with a message request is none. A front end reads it once and then
-    /// follows [`Handle::contact_name_changes`].
+    /// **Bounds.** It asks no node and costs what one page of the list costs, whatever its size.
+    /// Measured with 1000 contacts with a held profile (release build, x86-64 Linux, AMD Ryzen 7
+    /// 7800X3D, 2026-12): 1.2 ms a contact for the first read of an open account, which
+    /// checks every signature, and 0.39 ms for a read of the list or of the names after it
+    /// (ADR 0028 section 2.9, "Values").
+    ///
+    /// A row holds two names of at most 128 bytes and a username of at most 24, and only the user
+    /// adds contacts: a stranger with a message request is none. A front end reads it once and
+    /// then follows [`Handle::contact_name_changes`].
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] when the database fails, never a shorter list. A

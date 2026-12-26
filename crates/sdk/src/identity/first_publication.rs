@@ -27,7 +27,7 @@ use crate::{
     error::{SdkError, TransportError},
     linking_code::check_node_address,
     node_address::check_addressed_peer,
-    port::{DirectoryConnector, DirectoryNode},
+    port::{DirectoryConnector, DirectoryNode, NetworkEntry},
     profile::{
         Profile,
         pending_publication::{FirstKeep, PendingPublication},
@@ -271,7 +271,10 @@ pub(super) async fn connect_to_peer<C: DirectoryConnector>(
     address: &str,
     peer_id: &[u8],
 ) -> Result<DirectoryClient<C::Node>, SdkError> {
-    let connection = connector.connect_directory(address).await?;
+    // No list names this device yet, so it proves no account and names the public network.
+    let connection = connector
+        .connect_directory(NetworkEntry::public(), address)
+        .await?;
     check_addressed_peer(&connection.node_peer_id(), peer_id).map_err(TransportError::connect)?;
     Ok(DirectoryClient::new(connection))
 }

@@ -200,6 +200,23 @@ async fn a_profile_with_no_publication_in_progress_is_not_stuck_and_no_connectio
     assert!(path.exists(), "the profile is kept");
 }
 
+/// The resend itself refuses it too: no round takes it for a publication that a node accepted.
+#[tokio::test]
+async fn the_resend_of_a_recovery_with_no_publication_in_progress_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile =
+        Profile::open_or_create(&directory.path().join("p.db"), PASSWORD, SEED.as_bytes()).unwrap();
+    let connector = OneNode::answering(vec![]);
+
+    let resent = candidate()
+        .await
+        .resend_of_a_recovery(&connector, &profile, &TestClock)
+        .await;
+
+    assert!(matches!(resent, Err(RecoveryError::PublicationNotStuck)));
+    assert_eq!(connector.connections(), 0);
+}
+
 #[tokio::test]
 async fn a_preview_older_than_the_data_is_refused_and_signs_nothing() {
     let directory = tempfile::tempdir().unwrap();

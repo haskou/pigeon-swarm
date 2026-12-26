@@ -15,8 +15,11 @@ use super::{
     removed::refuse_published,
 };
 use crate::{
-    directory::DirectoryClient, error::SdkError, identity::DeviceIdentity,
-    port::DirectoryConnector, profile::Profile,
+    directory::DirectoryClient,
+    error::SdkError,
+    identity::DeviceIdentity,
+    port::{DirectoryConnector, NetworkEntry},
+    profile::Profile,
 };
 
 impl RecoveryCandidate {
@@ -118,7 +121,9 @@ impl RecoveryCandidate {
             profile.crypto_device_id(),
             profile.signer().registration_id(),
         );
-        let node = connector.connect_directory(&self.node_address).await?;
+        let node = connector
+            .connect_directory(NetworkEntry::public(), &self.node_address)
+            .await?;
         let mut directory = DirectoryClient::new(node);
         let published = publish_device_keys(
             &mut directory,

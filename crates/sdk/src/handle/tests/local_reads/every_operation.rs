@@ -134,7 +134,7 @@ fn carol() -> Peer {
 
 async fn add_contact() -> Ready {
     with_bob(|handle, _| {
-        let add = handle.add_contact(&card_of(&carol().account_id()));
+        let add = handle.add_contact(&crate::NetworkId::public(), &card_of(&carol().account_id()));
         Box::pin(async move { outcome(add.await, |added| format!("{added:?}")) })
     })
     .await
@@ -142,7 +142,7 @@ async fn add_contact() -> Ready {
 
 async fn fetch_contact_profile() -> Ready {
     with_bob(|handle, _| {
-        let fetch = handle.fetch_contact_profile(&bob_card());
+        let fetch = handle.fetch_contact_profile(&crate::NetworkId::public(), &bob_card());
         Box::pin(async move { outcome(fetch.await, |fetched| format!("{fetched:?}")) })
     })
     .await

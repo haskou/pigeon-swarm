@@ -98,7 +98,10 @@ pub async fn make_removed(dir: &Path, password: &str, choice: LowerTierChoice, n
     let Ok(authorization) = identity.authorize(password.as_bytes()) else {
         panic!("the password does not authorize the removal");
     };
-    let Ok(connection) = directories.connect_directory(node).await else {
+    let Ok(connection) = directories
+        .connect_directory(pigeon_sdk::port::NetworkEntry::public(), node)
+        .await
+    else {
         panic!("no connection to the directory");
     };
     let mut directory = DirectoryClient::new(connection);
@@ -164,7 +167,10 @@ impl FirstDevice {
             let Ok(authorization) = self.identity.authorize(password.as_bytes()) else {
                 panic!("the password does not authorize the removal");
             };
-            let Ok(connection) = directories.connect_directory(node).await else {
+            let Ok(connection) = directories
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), node)
+                .await
+            else {
                 panic!("no connection to the directory");
             };
             let mut directory = DirectoryClient::new(connection);

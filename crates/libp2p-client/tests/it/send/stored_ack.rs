@@ -34,7 +34,10 @@ async fn read_confirmed(
     to: &mut Device<'_>,
     from: &Device<'_>,
 ) -> (Vec<u8>, Option<HistoryWriteError>) {
-    to.messenger.confirm_senders(&from.card).await.unwrap();
+    to.messenger
+        .confirm_senders(&pigeon_sdk::NetworkId::public(), &from.card)
+        .await
+        .unwrap();
     loop {
         match to
             .inbox

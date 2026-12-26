@@ -2,10 +2,11 @@
 //! Publishing the revocation of another device of the account (spec section
 //! 3.2, "Revoking a device"), from a [`DeviceIdentity`] or
 //! from an opened [`Profile`]: both entries call [`publish_revocation`], the one
-//! body of the checks and of the publication.
+//! body of the checks and of the publication over one connection. `revoke_in_networks` runs the
+//! same checks and the same publication for every network of the account.
 
-use pigeon_core::account::Account;
-use pigeon_crypto::device_auth::DeviceAuthPublicKey;
+use pigeon_core::{account::Account, own_list::VerifiedOwnList};
+use pigeon_crypto::{account::AccountId, device_auth::DeviceAuthPublicKey};
 
 use super::DeviceIdentity;
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
         publish_noting_the_keep,
     },
     port::DirectoryNode,
-    profile::{Profile, UserAuthorization},
+    profile::{Profile, SpentAuthorization, UserAuthorization, own_records::PublishedRecords},
     revocation::{RevocationError, Revoked},
 };
 
@@ -115,11 +116,8 @@ impl Profile {
     }
 }
 
-/// The shared body of the revocation entries: `target` is the key of another
-/// device, or `None` for the own key of the profile. The checks run in this
-/// order: the authorization is spent for `account`; for another device's key,
-/// the profile's listing must be confirmed; the standing of this device allows
-/// the revocation; only then is anything read from the network or signed.
+/// The shared body of the revocation entries over one open connection: `target` is the key of
+/// another device, or `None` for the own key of the profile.
 pub(crate) async fn publish_revocation<N: DirectoryNode>(
     account: &Account,
     profile: &Profile,
@@ -127,49 +125,102 @@ pub(crate) async fn publish_revocation<N: DirectoryNode>(
     directory: &mut DirectoryClient<N>,
     target: Option<DeviceAuthPublicKey>,
 ) -> Result<Revoked, RevocationError> {
-    let spent = authorization.spend_for(account)?;
-    if target.is_some() {
-        // An unconfirmed listing is no usable identity (ADR 0025 2.8.4); the
-        // constructor of `DeviceIdentity` holds the same rule for its own
-        // paths, and this entry covers the `Profile` receiver.
-        profile.refuse_unconfirmed_listing()?;
+    let (checked, spent) = CheckedRevocation::check(account, profile, authorization, target)?;
+    checked.publish(spent, directory, &[]).await
+}
+
+/// A revocation whose checks passed, before anything was read from the network or signed.
+pub(super) struct CheckedRevocation<'a> {
+    account: &'a Account,
+    profile: &'a Profile,
+    account_id: AccountId,
+    kept: PublishedRecords,
+    target: Option<DeviceAuthPublicKey>,
+}
+
+impl<'a> CheckedRevocation<'a> {
+    /// The checks of every revocation, in this order: the authorization is spent for `account`;
+    /// for another device's key, the profile's listing must be confirmed; the standing of this
+    /// device allows the revocation.
+    pub(super) fn check(
+        account: &'a Account,
+        profile: &'a Profile,
+        authorization: UserAuthorization,
+        target: Option<DeviceAuthPublicKey>,
+    ) -> Result<(Self, SpentAuthorization), RevocationError> {
+        let spent = authorization.spend_for(account)?;
+        if target.is_some() {
+            // An unconfirmed listing is no usable identity (ADR 0025 2.8.4); the
+            // constructor of `DeviceIdentity` holds the same rule for its own
+            // paths, and this entry covers the `Profile` receiver.
+            profile.refuse_unconfirmed_listing()?;
+        }
+        let account_id = account.account_id().map_err(SdkError::from)?;
+        let kept =
+            profile
+                .published_records_crypto(&account_id)?
+                .ok_or(SdkError::OwnRecordInvalid(RecordCause(
+                    pigeon_crypto::error::RecordError::InvalidJoinState,
+                )))?;
+        let own_key = profile.signer().public_key().map_err(SdkError::from)?;
+        // A standby device revokes only its own key.
+        profile.refuse_revoking_unless_allowed(&account_id, &[], &target.unwrap_or(own_key))?;
+        let checked = Self {
+            account,
+            profile,
+            account_id,
+            kept,
+            target,
+        };
+        Ok((checked, spent))
     }
-    let account_id = account.account_id().map_err(SdkError::from)?;
-    let kept = profile
-        .published_records_crypto(&account_id)?
-        .ok_or(SdkError::OwnRecordInvalid(RecordCause(
-            pigeon_crypto::error::RecordError::InvalidJoinState,
-        )))?;
-    let own_key = profile.signer().public_key().map_err(SdkError::from)?;
-    // The standing of this device is checked before anything is read from the
-    // network or signed: a standby device revokes only its own key.
-    profile.refuse_revoking_unless_allowed(&account_id, &[], &target.unwrap_or(own_key))?;
-    let subject = OwnListSubject {
-        account,
-        account_id: &account_id,
-        keys: kept.identity_doc_crypto().keys(),
-        identity_doc_bytes: kept.identity_doc_bytes(),
-    };
-    let operation = match target {
-        Some(key) => OwnListOperation::DeviceRevocation(spent, key),
-        None => OwnListOperation::OwnKeyRevocation(spent),
-    };
-    match publish_noting_the_keep(directory, profile, &subject, operation)
-        .await
-        .map_err(RevocationError::from)?
-    {
-        OwnListOutcome::Published { version, .. } => Ok(Revoked {
-            version,
-            published: true,
-        }),
-        OwnListOutcome::Settled { version }
-        | OwnListOutcome::Confirmed {
-            list_version: version,
-        } => Ok(Revoked {
-            version,
-            published: false,
-        }),
-        OwnListOutcome::KeyRevoked => Err(SdkError::OwnDeviceRemoved.into()),
+
+    /// The account, its keys and its identity document, as a publication names them.
+    pub(super) fn subject(&self) -> OwnListSubject<'_> {
+        OwnListSubject {
+            account: self.account,
+            account_id: &self.account_id,
+            keys: self.kept.identity_doc_crypto().keys(),
+            identity_doc_bytes: self.kept.identity_doc_bytes(),
+        }
+    }
+
+    /// Signs, keeps and publishes the list over `directory`. `served` holds the lists the caller
+    /// just fetched, the one of `directory` first; empty, and the publication fetches it.
+    pub(super) async fn publish<N: DirectoryNode>(
+        &self,
+        spent: SpentAuthorization,
+        directory: &mut DirectoryClient<N>,
+        served: &[VerifiedOwnList],
+    ) -> Result<Revoked, RevocationError> {
+        let operation = match self.target {
+            Some(key) => OwnListOperation::DeviceRevocation { spent, key, served },
+            None => OwnListOperation::OwnKeyRevocation { spent, served },
+        };
+        let published =
+            publish_noting_the_keep(directory, self.profile, &self.subject(), operation).await;
+        match published.map_err(RevocationError::from)? {
+            OwnListOutcome::Published { version, .. } => Ok(Revoked {
+                version,
+                published: true,
+            }),
+            OwnListOutcome::Settled { version }
+            | OwnListOutcome::Confirmed {
+                list_version: version,
+            } => Ok(Revoked {
+                version,
+                published: false,
+            }),
+            OwnListOutcome::KeyRevoked => Err(SdkError::OwnDeviceRemoved.into()),
+        }
+    }
+
+    /// The version of the list the profile keeps now.
+    pub(super) fn kept_version(&self) -> Result<u64, SdkError> {
+        self.profile
+            .published_records_crypto(&self.account_id)?
+            .map(|kept| kept.core_list().version())
+            .ok_or(SdkError::OwnRecordsNotPublished)
     }
 }
 

@@ -319,6 +319,13 @@ pub(crate) fn retired_ids(profile: &Profile) -> Vec<u32> {
     )
 }
 
+/// Whether the batch of `profile` that has no answer of the node `peer_id` yet is marked as sent
+/// before; `None` without such a batch.
+pub(crate) fn is_marked_resent(profile: &Profile, peer_id: &[u8]) -> Option<bool> {
+    let ledger = ledger_of(profile);
+    ledger.unconfirmed(peer_id).map(|batch| batch.resent)
+}
+
 fn held_ids(profile: &Profile) -> Vec<u32> {
     sorted(profile.held_one_time_prekey_ids().unwrap())
 }

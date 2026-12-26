@@ -111,6 +111,7 @@ impl NodeConnector for Net {
 
     fn connect_own(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl Future<Output = Result<Self, TransportError>> + Send {
         self.dial("connect_own")
@@ -118,6 +119,7 @@ impl NodeConnector for Net {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<Self, TransportError>> + Send {
         self.dial("connect_outbound")
@@ -129,6 +131,7 @@ impl DirectoryConnector for Net {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<Self, TransportError>> + Send {
         self.dial("connect_directory")
@@ -140,6 +143,7 @@ impl LinkingConnector for Net {
 
     fn connect_linking(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl Future<Output = Result<Self, TransportError>> + Send {
         self.dial("connect_linking")
@@ -490,10 +494,26 @@ fn requests() -> Vec<&'static str> {
 async fn dial(net: &Net, name: &str) -> End {
     let connector = net.connector();
     match name {
-        "connect_own" => end_of(&connector.connect_own(ADDRESS_ONE).await),
-        "connect_outbound" => end_of(&connector.connect_outbound(ADDRESS_ONE).await),
-        "connect_directory" => end_of(&connector.connect_directory(ADDRESS_ONE).await),
-        "connect_linking" => end_of(&connector.connect_linking(ADDRESS_ONE).await),
+        "connect_own" => end_of(
+            &connector
+                .connect_own(&crate::NetworkId::public(), ADDRESS_ONE)
+                .await,
+        ),
+        "connect_outbound" => end_of(
+            &connector
+                .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS_ONE)
+                .await,
+        ),
+        "connect_directory" => end_of(
+            &connector
+                .connect_directory(crate::port::NetworkEntry::public(), ADDRESS_ONE)
+                .await,
+        ),
+        "connect_linking" => end_of(
+            &connector
+                .connect_linking(&crate::NetworkId::public(), ADDRESS_ONE)
+                .await,
+        ),
         other => panic!("no dial {other}"),
     }
 }
@@ -569,16 +589,28 @@ async fn ask_linking(node: &mut impl LinkingNode, with: &Arguments, name: &str) 
 async fn ask(net: &Net, with: &Arguments, name: &str) -> End {
     let connector = net.connector();
     if OWN.contains(&name) {
-        let mut node = connector.connect_own(ADDRESS_ONE).await.unwrap();
+        let mut node = connector
+            .connect_own(&crate::NetworkId::public(), ADDRESS_ONE)
+            .await
+            .unwrap();
         ask_own(&mut node, with, name).await
     } else if OUTBOUND.contains(&name) {
-        let mut node = connector.connect_outbound(ADDRESS_ONE).await.unwrap();
+        let mut node = connector
+            .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS_ONE)
+            .await
+            .unwrap();
         ask_outbound(&mut node, with, name).await
     } else if LINKING.contains(&name) {
-        let mut node = connector.connect_linking(ADDRESS_ONE).await.unwrap();
+        let mut node = connector
+            .connect_linking(&crate::NetworkId::public(), ADDRESS_ONE)
+            .await
+            .unwrap();
         ask_linking(&mut node, with, name).await
     } else {
-        let mut node = connector.connect_directory(ADDRESS_ONE).await.unwrap();
+        let mut node = connector
+            .connect_directory(crate::port::NetworkEntry::public(), ADDRESS_ONE)
+            .await
+            .unwrap();
         let request = DirectoryRequest::FetchRecord {
             kind: RecordKind::IdentityDoc,
             account_id: [1; 32],
@@ -634,9 +666,21 @@ async fn an_answer_that_is_there_when_the_close_comes_is_used() {
 async fn no_request_reaches_its_node_once_a_close_was_requested() {
     let with = Arguments::new();
     let net = Net::new(Node::Answers, false);
-    let mut own = net.connector().connect_own(ADDRESS_ONE).await.unwrap();
-    let mut outbound = net.connector().connect_outbound(ADDRESS_ONE).await.unwrap();
-    let mut linking = net.connector().connect_linking(ADDRESS_ONE).await.unwrap();
+    let mut own = net
+        .connector()
+        .connect_own(&crate::NetworkId::public(), ADDRESS_ONE)
+        .await
+        .unwrap();
+    let mut outbound = net
+        .connector()
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS_ONE)
+        .await
+        .unwrap();
+    let mut linking = net
+        .connector()
+        .connect_linking(&crate::NetworkId::public(), ADDRESS_ONE)
+        .await
+        .unwrap();
 
     net.close.send_replace(true);
 
@@ -659,10 +703,22 @@ async fn no_request_reaches_its_node_once_a_close_was_requested() {
 async fn a_connection_names_its_node_and_hands_over_the_notices_of_its_node() {
     let net = Net::new(Node::Silent, false);
     let connector = net.connector();
-    let mut own = connector.connect_own(ADDRESS_ONE).await.unwrap();
-    let mut outbound = connector.connect_outbound(ADDRESS_ONE).await.unwrap();
-    let directory = connector.connect_directory(ADDRESS_ONE).await.unwrap();
-    let linking = connector.connect_linking(ADDRESS_ONE).await.unwrap();
+    let mut own = connector
+        .connect_own(&crate::NetworkId::public(), ADDRESS_ONE)
+        .await
+        .unwrap();
+    let mut outbound = connector
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS_ONE)
+        .await
+        .unwrap();
+    let directory = connector
+        .connect_directory(crate::port::NetworkEntry::public(), ADDRESS_ONE)
+        .await
+        .unwrap();
+    let linking = connector
+        .connect_linking(&crate::NetworkId::public(), ADDRESS_ONE)
+        .await
+        .unwrap();
 
     assert_eq!(OwnMailboxNode::node_peer_id(&own), Some(b"node".to_vec()));
     assert_eq!(DirectoryNode::node_peer_id(&directory), b"node");
@@ -677,7 +733,10 @@ async fn a_connection_names_its_node_and_hands_over_the_notices_of_its_node() {
 async fn a_connection_hands_on_that_a_request_left_out_is_forgotten() {
     let net = Net::new(Node::Silent, false);
     let connector = net.connector();
-    let mut directory = connector.connect_directory(ADDRESS_ONE).await.unwrap();
+    let mut directory = connector
+        .connect_directory(crate::port::NetworkEntry::public(), ADDRESS_ONE)
+        .await
+        .unwrap();
 
     directory.forget_request();
 

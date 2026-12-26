@@ -82,13 +82,17 @@ pub(crate) const REMOVED_NOTE: &str = "This device sends nothing for the account
 
 /// The sentence the question of `revoke-device` and the notice of a removed
 /// device share about what a revocation cannot promise (ADR 0021 section
-/// 2.6, residuals 2 and 3): what a contact still accepts, and that only the
-/// node of the command gets the new list.
+/// 2.6, residuals 2 and 3): what a contact still accepts, and what the revoked
+/// device keeps in a network until a node of it takes the new list.
 pub(crate) const REVOKE_LATENCY_NOTE: &str = "Revoking does not stop that device at once: a contact \
      that has not seen the new device list yet still accepts its messages, and messages \
-     accepted before stay. The new device list goes only to the node of this command. Another \
-     node that served this account before can still show the device until nodes copy lists \
-     between each other; to update it now, run publish-device-list with the address of that node.";
+     accepted before stay. The new device list goes to the node of this command in every \
+     network of the account, and the command names each network that did not take it: until \
+     a node there does, that device can still read there who is in the network, and contacts \
+     there can still send it messages. Another node \
+     that served this account before can still show the device until nodes copy lists between \
+     each other. To update a node now, run pigeon-cli publish-device-list --profile \
+     <PROFILE> --node <NODE> --network <NETWORK>, once for each node and network.";
 
 /// What `answer-change --answer not-mine` adds for a notice that names a key no
 /// row of the device list holds, and for a notice that names no key

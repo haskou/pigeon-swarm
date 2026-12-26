@@ -4,9 +4,8 @@
 //! Format 4, exact, no trailing byte: the format byte, the message id (16), the
 //! sequence (`u64` big-endian: the place of the copy in the queue of its
 //! address, assigned only by `enqueue_in`), the enqueue time (`u64` big-endian,
-//! unix seconds), the route byte (`0x01` mailbox put, `0x02` intro, `0x03`
-//! mailbox put of a message that had a copy by intro), the network id and, for
-//! an intro only, the custodian node peer id, each behind a one-byte length (1
+//! unix seconds), the route byte (`0x01` mailbox put, `0x02` intro), the network
+//! id and, for an intro only, the custodian node peer id, each behind a one-byte length (1
 //! to 255), the attempt byte (`0x00` control, `0x01` first, `0x02` re-seal), the
 //! history index (`u64` big-endian, 0 for a control copy), for a text copy only
 //! the canonical base key of the session state the blob was sealed on (33), then
@@ -15,10 +14,7 @@
 //! `Display`, `Clone` or serialization. Layout: ADR 0021 section 2.6.2.
 
 use pigeon_core::outbox::{
-    MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId,
-    attempt::Attempt,
-    inbox_read::{AckPlace, AckReach},
-    state::CopyKind,
+    MAX_QUEUED_VALUE_BYTES, MESSAGE_ID_LEN, MessageId, attempt::Attempt, state::CopyKind,
 };
 use pigeon_core::record::{RecordReader, RecordWriter, require_canonical};
 use pigeon_crypto::session::seen_base_key::BASE_KEY_BYTES;
@@ -37,9 +33,6 @@ const ROUTE_MAILBOX: u8 = 0x01;
 
 /// The route byte of an intro blob, offered first to the custodian it names.
 const ROUTE_INTRO: u8 = 0x02;
-
-/// The route byte of a mailbox put of a message that had a copy by intro.
-const ROUTE_MAILBOX_AFTER_INTRO: u8 = 0x03;
 
 /// Where a queued copy goes, always inside the one network of its send.
 #[derive(PartialEq, Eq)]
@@ -67,14 +60,6 @@ impl Route {
             Self::Mailbox { network } | Self::Intro { network, .. } => network,
         }
     }
-
-    /// Where the acknowledgement of a copy that goes by this route may arrive.
-    const fn ack_reach(&self) -> AckReach {
-        match self {
-            Self::Mailbox { .. } => AckReach::OwnNetwork,
-            Self::Intro { .. } => AckReach::EveryNetwork,
-        }
-    }
 }
 
 /// One sealed copy, ready to be sent: its identity, the time it was queued,
@@ -85,7 +70,6 @@ pub struct QueuedCopy {
     sequence: u64,
     enqueued_at: u64,
     route: Route,
-    ack_reach: AckReach,
     attempt: Attempt,
     /// The base key of the state the blob was sealed on: a text copy has one, a control copy none.
     state: Option<StateBaseKey>,
@@ -145,7 +129,6 @@ impl QueuedCopy {
             id,
             sequence: 0,
             enqueued_at,
-            ack_reach: route.ack_reach(),
             route,
             attempt,
             state,
@@ -181,16 +164,6 @@ impl QueuedCopy {
         &self.route
     }
 
-    /// Where the acknowledgement of the message may arrive: of this copy, or of an earlier copy
-    /// that this one replaces.
-    #[must_use]
-    pub fn ack_place(&self) -> AckPlace<'_> {
-        AckPlace {
-            network: self.route.network(),
-            reach: self.ack_reach,
-        }
-    }
-
     /// Which attempt of its message the copy is, with the history row of a
     /// text copy.
     #[must_use]
@@ -213,21 +186,13 @@ impl QueuedCopy {
     /// The stored value of the copy at `sequence`. A copy built by
     /// [`QueuedCopy::new`] always fits the layout, so this does not fail.
     pub(super) fn encode_at(&self, sequence: u64) -> Vec<u8> {
-        self.encode_after(AckReach::OwnNetwork, sequence)
-    }
-
-    /// As [`QueuedCopy::encode_at`], for a copy that replaces one acknowledged within `earlier`: a
-    /// message that had a copy by intro may be acknowledged in any network, whatever its next
-    /// route.
-    pub(super) fn encode_after(&self, earlier: AckReach, sequence: u64) -> Vec<u8> {
         let mut out = RecordWriter::new(FORMAT);
         out.put(self.id.as_bytes());
         out.put_u64(sequence);
         out.put_u64(self.enqueued_at);
-        out.put_u8(match (&self.route, self.ack_reach.with(earlier)) {
-            (Route::Intro { .. }, _) => ROUTE_INTRO,
-            (Route::Mailbox { .. }, AckReach::OwnNetwork) => ROUTE_MAILBOX,
-            (Route::Mailbox { .. }, AckReach::EveryNetwork) => ROUTE_MAILBOX_AFTER_INTRO,
+        out.put_u8(match &self.route {
+            Route::Mailbox { .. } => ROUTE_MAILBOX,
+            Route::Intro { .. } => ROUTE_INTRO,
         });
         put_short(&mut out, self.route.network());
         if let Route::Intro { custodian, .. } = &self.route {
@@ -255,13 +220,12 @@ impl QueuedCopy {
         let enqueued_at = reader.u64().ok()?;
         let route_byte = reader.u8().ok()?;
         let network = reader.prefixed_u8().ok()?.to_vec();
-        let (route, ack_reach) = match route_byte {
-            ROUTE_MAILBOX => (Route::Mailbox { network }, AckReach::OwnNetwork),
-            ROUTE_MAILBOX_AFTER_INTRO => (Route::Mailbox { network }, AckReach::EveryNetwork),
-            ROUTE_INTRO => {
-                let custodian = reader.prefixed_u8().ok()?.to_vec();
-                (Route::Intro { network, custodian }, AckReach::EveryNetwork)
-            }
+        let route = match route_byte {
+            ROUTE_MAILBOX => Route::Mailbox { network },
+            ROUTE_INTRO => Route::Intro {
+                network,
+                custodian: reader.prefixed_u8().ok()?.to_vec(),
+            },
             _ => return None,
         };
         let attempt_byte = reader.u8().ok()?;
@@ -276,7 +240,6 @@ impl QueuedCopy {
         reader.finish().ok()?;
         let copy = Self {
             sequence,
-            ack_reach,
             ..Self::of_parts(id, enqueued_at, route, attempt, state, blob)?
         };
         require_canonical(value, &copy.encode_at(sequence)).ok()?;

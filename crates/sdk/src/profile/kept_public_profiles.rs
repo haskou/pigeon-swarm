@@ -6,8 +6,8 @@
 //! This module verifies the own profile by the rules receivers apply whenever it reads it, and
 //! takes the version from the verified bytes; a failure is [`SdkError::OwnRecordInvalid`], local
 //! corruption and not a peer's fault. The held profile of a contact is read as a floor
-//! ([`Profile::held_contact_profile`], no signature) for the fetch and verified again by
-//! [`Messenger::contact_profile`](crate::Messenger::contact_profile) before it is shown.
+//! ([`Profile::held_contact_profile`], no signature) for the fetch and verified with the pinned
+//! keys by the messenger before it is shown.
 
 use pigeon_crypto::{
     account::AccountId,
@@ -87,6 +87,8 @@ impl Profile {
         &self,
         account_id: &AccountId,
     ) -> Result<Option<SignedRecord>, SdkError> {
+        #[cfg(test)]
+        super::directory::contact_rows::read_probe::count_held_profile();
         Ok(public_profiles::load_contact(&self.database, account_id)?)
     }
 

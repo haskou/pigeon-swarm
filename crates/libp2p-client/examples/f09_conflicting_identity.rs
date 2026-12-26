@@ -168,7 +168,7 @@ async fn directory_at(
     address: &str,
 ) -> Result<DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>, ToolError> {
     Libp2pConnector::new(TypedNodes::new([address]), ThirdPartyAddresses::PublicOnly)
-        .connect_directory(address)
+        .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
         .await
         .map(DirectoryClient::new)
         .map_err(|_| ToolError::Step("cannot reach the node".into()))

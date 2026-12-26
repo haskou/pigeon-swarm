@@ -230,7 +230,9 @@ impl Bob {
     /// As [`Bob::receiver`], with `directory` as its directory connection.
     fn receiver_at(&self, directory: &IntroDirectory) -> BobReceiver<'_> {
         self.receiver_opening(Box::new(self.inbox()))
-            .with_directory(Box::new(DirectoryClient::of_receiver(directory.clone())))
+            .with_directory(Box::new(
+                DirectoryClient::new(directory.clone()).for_receiver(),
+            ))
     }
 
     /// As [`Bob::receiver`], with no directory connection.

@@ -102,10 +102,7 @@ pub struct Device<'profile, C: NodeConnector + DirectoryConnector> {
     roles: NodeRoles,
 }
 
-impl<'profile, C: NodeConnector + DirectoryConnector> Device<'profile, C>
-where
-    <C as DirectoryConnector>::Node: 'profile,
-{
+impl<'profile, C: NodeConnector + DirectoryConnector + 'profile> Device<'profile, C> {
     /// Publishes the inbox of `contact` at `roles` and writes its card.
     pub async fn start(contact: &'profile Contact, connector: C, roles: &NodeRoles) -> Self {
         Self::start_with_clock(contact, connector, roles, Arc::new(SystemClock)).await
@@ -120,7 +117,10 @@ where
     ) -> Self {
         let messenger = Messenger::new(connector, &contact.profile, clock).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
-        let card = messenger.contact_card(roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
             contact,
             messenger,
@@ -213,10 +213,8 @@ where
 /// neither is a replay after a restart.
 pub async fn bob_has_granted_alice<'a, 'b, A, B>(alice: &mut Device<'a, A>, bob: &mut Device<'b, B>)
 where
-    A: NodeConnector + DirectoryConnector,
-    B: NodeConnector + DirectoryConnector,
-    <A as DirectoryConnector>::Node: 'a,
-    <B as DirectoryConnector>::Node: 'b,
+    A: NodeConnector + DirectoryConnector + 'a,
+    B: NodeConnector + DirectoryConnector + 'b,
 {
     let first = alice.send(&bob.card, b"first").await;
     assert_eq!(first.devices(), &[(bob.contact.device, Delivery::Intro)]);

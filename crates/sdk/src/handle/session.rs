@@ -7,13 +7,16 @@
 //! declaration order, which is the order the claims need: receivers, re-check, the messenger of the
 //! caller.
 
-use std::{future::Future, pin::Pin};
+use std::{
+    future::{Future, ready},
+    pin::Pin,
+};
 
 use pigeon_platform::error_chain::chain_text;
 use tokio::sync::mpsc;
 
 use super::{
-    command::Command,
+    command::{Command, Reply},
     contact_list::Revisions,
     deletion::AllowedDeletion,
     delivery::Returned,
@@ -25,7 +28,7 @@ use super::{
 use crate::{
     messenger::Messenger,
     port::{DirectoryConnector, LinkingConnector, NodeConnector},
-    profile::{Profile, username::UsernameConfig},
+    profile::{HistoryPrune, Profile, username::UsernameConfig},
 };
 
 mod contact_device_ops;
@@ -64,6 +67,12 @@ where
     owner: u64,
     /// Whether contacts may be left whose rows of revoked keys this open did not sweep yet.
     contacts_to_sweep: bool,
+    /// The run of the retention rule that is open, and the callers that turned the rule on or
+    /// lowered its count and wait for the end of the run.
+    prune: HistoryPrune<Reply<()>>,
+    /// Whether a command ran since the last part of that run: the next part is then due before the
+    /// next command, so commands that follow one another do not hold up the run.
+    part_is_owed: bool,
 }
 
 impl<'messenger, 'profile, C> Session<'messenger, 'profile, C>
@@ -87,6 +96,7 @@ where
         // in the id that a read gave.
         let mut reader = Reader::new(messenger, profile, usernames, owner);
         let reads = LocalReads::new(reads, move |read| reader.serve(read));
+        profile.notes_due_prunes();
         Self {
             receivers: Receivers::new(ids),
             interrupts: interrupts.answering(reads),
@@ -98,6 +108,8 @@ where
             to_send: Revisions::new(owner),
             owner,
             contacts_to_sweep: true,
+            prune: HistoryPrune::none(),
+            part_is_owed: false,
         }
     }
 
@@ -107,6 +119,9 @@ where
     /// caller of a read that waits. After each command one waiting read is answered. A request on an
     /// unsent text that is in its channel at a shutdown is served before this returns; after an
     /// allowed deletion it is dropped as a command is, for the profile goes.
+    ///
+    /// The end cuts a run of the retention rule between two of its parts. Its callers get their
+    /// answer all the same: the setting is stored, and the next open does the rest.
     pub(super) async fn run(
         mut self,
         mut commands: mpsc::Receiver<Command>,
@@ -114,9 +129,14 @@ where
     ) -> Option<AllowedDeletion> {
         while let Some(command) = self.next_command(&mut commands, &mut returned).await {
             self.execute(command).await;
+            self.prune.begin_noted(self.profile);
+            self.part_is_owed = true;
             self.interrupts.serve_a_waiting_read().await;
         }
         drop(commands);
+        for caller in self.prune.end() {
+            caller.send(Ok(()));
+        }
         let allowed = self.interrupts.deletions.take_allowed();
         if allowed.is_none() {
             self.interrupts.unsent.serve_the_last().await;
@@ -129,8 +149,11 @@ where
     /// delete the profile comes before the queue, so a queued command never starts once a shutdown
     /// or such a request was seen. What callers left unread comes before the next command, so a
     /// call that read its answer has said so before its next command runs. A waiting command goes
-    /// before a waiting read. With nothing to do, the rows that revoked keys of contacts left are
-    /// swept, one contact at a time.
+    /// before a waiting read.
+    ///
+    /// An open run of the retention rule does one part after each command, before the next one, and
+    /// the others while no command waits, each after one waiting read. With nothing else to do, the
+    /// rows that revoked keys of contacts left are swept, one contact at a time.
     async fn next_command(
         &mut self,
         commands: &mut mpsc::Receiver<Command>,
@@ -146,12 +169,34 @@ where
                 }
                 request = self.interrupts.deletions.asked() => self.interrupts.decide(request),
                 Some(told) = returned.recv() => self.take_back(told),
+                () = ready(()), if self.prune.is_open() && self.part_is_owed => {
+                    self.prune_one_part();
+                    tokio::task::yield_now().await;
+                }
                 command = commands.recv() => return command,
+                () = ready(()), if self.prune.is_open() => {
+                    self.interrupts.serve_a_waiting_read().await;
+                    self.prune_one_part();
+                    tokio::task::yield_now().await;
+                }
                 () = tokio::task::yield_now(), if self.contacts_to_sweep => self.sweep_one_contact(),
                 Some(read) = self.interrupts.reads.asked() => self.interrupts.serve(read).await,
             }
         }
         None
+    }
+
+    /// Does one part of the open run of the retention rule, unless the handle closes, and answers its
+    /// callers after the last one. The loop yields once to the runtime after it, so a long run does
+    /// not hold up the connections.
+    fn prune_one_part(&mut self) {
+        if self.interrupts.shutdown.is_requested() {
+            return;
+        }
+        self.part_is_owed = false;
+        for caller in self.prune.next_part(self.profile) {
+            caller.send(Ok(()));
+        }
     }
 
     /// Sweeps one contact more. A failure ends the idle sweep of this thread and nothing else: each
@@ -171,17 +216,21 @@ where
     async fn execute(&mut self, command: Command) {
         let mode = command.care();
         match command {
-            Command::ContactCard { roles, reply } => {
-                apart(|| self.contact_card(mode, roles, reply)).await;
-            }
+            Command::ContactCard {
+                network,
+                roles,
+                reply,
+            } => apart(|| self.contact_card(mode, network, roles, reply)).await,
             Command::PublishInbox {
                 network,
                 roles,
                 reply,
             } => apart(|| self.publish_inbox(mode, network, roles, reply)).await,
-            Command::AddContact { card, reply } => {
-                apart(|| self.add_contact(mode, card, reply)).await;
-            }
+            Command::AddContact {
+                network,
+                card,
+                reply,
+            } => apart(|| self.add_contact(mode, network, card, reply)).await,
             Command::KeepNode { node, reply } => self.keep_node(node, reply),
             Command::AnswerOwnDeviceChange {
                 change,
@@ -191,12 +240,17 @@ where
             Command::AcknowledgeContactDeviceChange { change, reply } => {
                 self.acknowledge_contact_device_change(change, reply);
             }
-            Command::PublishOwnProfile { roles, edit, reply } => {
-                apart(|| self.publish_own_profile(mode, roles, edit, reply)).await;
-            }
-            Command::FetchContactProfile { target, reply } => {
-                apart(|| self.fetch_contact_profile(mode, target, reply)).await;
-            }
+            Command::PublishOwnProfile {
+                network,
+                roles,
+                edit,
+                reply,
+            } => apart(|| self.publish_own_profile(mode, network, roles, edit, reply)).await,
+            Command::FetchContactProfile {
+                network,
+                target,
+                reply,
+            } => apart(|| self.fetch_contact_profile(mode, network, target, reply)).await,
             Command::Username(command) => apart(|| self.username(mode, command)).await,
             Command::DeleteMessageRequest { account, reply } => {
                 self.delete_message_request(account, reply);
@@ -240,9 +294,11 @@ where
                 network,
                 reply,
             } => apart(|| self.accept(mode, receiver, target, network, reply)).await,
-            Command::ConfirmSenders { target, reply } => {
-                apart(|| self.confirm_senders(mode, target, reply)).await;
-            }
+            Command::ConfirmSenders {
+                network,
+                target,
+                reply,
+            } => apart(|| self.confirm_senders(mode, network, target, reply)).await,
             Command::RunDueRotations {
                 network,
                 roles,

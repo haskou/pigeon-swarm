@@ -27,18 +27,36 @@ async fn the_node_with_the_account_holds_it_the_other_does_not_and_a_wrong_id_is
     let id = *account.account_id.as_bytes();
 
     assert_eq!(
-        account_at_node(&connector(), &holder, id).await,
+        account_at_node(
+            &connector(),
+            pigeon_sdk::port::NetworkEntry::public(),
+            &holder,
+            id
+        )
+        .await,
         Ok(AccountAtNode::Held)
     );
     assert_eq!(
-        account_at_node(&connector(), &stranger, id).await,
+        account_at_node(
+            &connector(),
+            pigeon_sdk::port::NetworkEntry::public(),
+            &stranger,
+            id
+        )
+        .await,
         Ok(AccountAtNode::NotHeld)
     );
 
     // The node at this address has the account, and it is not the node the address names.
     let wrong_id = with_the_id_of(&holder, &stranger);
     type_node(&wrong_id);
-    let refused = account_at_node(&connector(), &wrong_id, id).await;
+    let refused = account_at_node(
+        &connector(),
+        pigeon_sdk::port::NetworkEntry::public(),
+        &wrong_id,
+        id,
+    )
+    .await;
     let Err(SdkError::Transport(error)) = &refused else {
         panic!("a node that proves another id gave an answer: {refused:?}");
     };

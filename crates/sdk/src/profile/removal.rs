@@ -108,6 +108,7 @@ impl Profile {
             reading_nodes: _,
             empty_reads: _,
             bundle_on_its_way: _,
+            refused_lists: _,
             history_retention_schedule: _,
             contact_device_notices,
             name_changes,

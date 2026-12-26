@@ -4,7 +4,7 @@
 use clap::{Arg, Command, value_parser};
 use pigeon_sdk::DeviceId;
 
-use super::{GOT_IT_ADDED, GOT_IT_REMOVED, id, single_node, with_profile};
+use super::{GOT_IT_ADDED, GOT_IT_REMOVED, id, single_network_id, single_node, with_profile};
 use crate::{
     args::AccountIdBytes,
     hex::{self, HexError},
@@ -58,6 +58,17 @@ pub(super) fn publish_device_list() -> Command {
             "A node that holds the account's records: a multiaddr ending in `/p2p/<peer-id>`. \
              The kept device list is published there",
         ))
+        .arg(
+            Arg::new(id::NETWORK)
+                .long("network")
+                .value_name("NETWORK")
+                .help(
+                    "The network to publish in, as the hexadecimal of its id (1 to 255 bytes): \
+                     the list goes to no other one",
+                )
+                .required(true)
+                .value_parser(single_network_id),
+        )
 }
 
 pub(super) fn resend_first_publication() -> Command {

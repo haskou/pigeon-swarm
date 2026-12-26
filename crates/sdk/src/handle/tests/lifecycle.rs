@@ -242,7 +242,7 @@ async fn a_queued_command_gets_closed_at_shutdown_and_never_runs() {
         let first = handle.publish_inbox(&network(b"public"), &roles());
         until(|| Script::count(&script.own_connects) == 1).await;
         let (card, second, status) = (
-            handle.contact_card(&roles()),
+            handle.contact_card(&crate::NetworkId::public(), &roles()),
             handle.publish_inbox(&network(b"private"), &roles()),
             handle.rotation_status(),
         );

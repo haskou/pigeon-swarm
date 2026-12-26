@@ -207,7 +207,12 @@ async fn a_removal_the_own_list_fetch_of_the_step_learns_sends_nothing() {
 async fn seal_to_sibling(removed: bool) -> (Option<SdkError>, usize) {
     let home = Household::new(2);
     let rotating = home.rotating();
-    let mut directory = DirectoryClient::new(home.mesh.connect_directory(NODE).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        home.mesh
+            .connect_directory(crate::port::NetworkEntry::public(), NODE)
+            .await
+            .unwrap(),
+    );
     let list = rotating
         .profile
         .served_own_list(&rotating.account, &mut directory)

@@ -53,10 +53,9 @@ use crate::port::SendPermit;
 
 /// The way to a node's handle store.
 ///
-/// The connection names the network, not the request (ADR 0038 section 2.1), and no client opens
-/// a private network yet: every call reaches the public store. For another `network` a read returns
-/// the records of the public network under that key, none of them signed for `network`: the caller
-/// must check each one ([`verify_served`]). A publish is refused.
+/// The connection names the network, not the request (ADR 0038 section 2.1): a call for another
+/// `network` than the one of the connection is refused and sends nothing. The caller checks the
+/// network that each served record is signed for ([`verify_served`]).
 pub trait UsernameNode: Send {
     /// Publishes the signed `record` under `index_key` of `kind` in `network`;
     /// returns what the node did with it. `permit` is the witness that this

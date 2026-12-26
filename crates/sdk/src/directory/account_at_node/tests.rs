@@ -11,6 +11,7 @@ use super::*;
 use crate::{
     error::{RecordCause, TransportError},
     faulty::{Connection, FaultPlan, Faulty, Op, Rule},
+    port::NetworkEntry,
     test_broken_records::{BOTH_PARTS, identity_doc_with_broken},
     test_support::{
         account::TestAccount,
@@ -47,7 +48,7 @@ async fn served(document: Vec<u8>, asked: &AccountId) -> Result<AccountAtNode, S
 async fn answered(rule: Rule, asked: &AccountId) -> Result<AccountAtNode, SdkError> {
     let mesh: Mesh = Mesh::default();
     let network = Faulty::new(mesh, FaultPlan::new([rule]));
-    account_at_node(&network, NODE, *asked.as_bytes()).await
+    account_at_node(&network, NetworkEntry::public(), NODE, *asked.as_bytes()).await
 }
 
 fn refused_record(error: RecordError) -> Result<AccountAtNode, SdkError> {
@@ -175,8 +176,8 @@ async fn the_question_is_one_fetch_of_the_document_on_one_connection_of_its_own(
     mesh.serve_record(id, RecordKind::DeviceList, account.list(1, &devices));
     let network = Faulty::new(mesh.clone(), FaultPlan::new([]));
 
-    let held = account_at_node(&network, NODE, id).await;
-    let not_held = account_at_node(&network, OTHER_NODE, id).await;
+    let held = account_at_node(&network, NetworkEntry::public(), NODE, id).await;
+    let not_held = account_at_node(&network, NetworkEntry::public(), OTHER_NODE, id).await;
 
     assert_eq!(held, Ok(AccountAtNode::Held));
     assert_eq!(not_held, Ok(AccountAtNode::NotHeld));

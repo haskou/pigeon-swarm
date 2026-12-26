@@ -77,6 +77,7 @@ impl World {
             &member.profile,
             &self.wire.tap(member.actor),
             &OnlyNode,
+            &pigeon_sdk::NetworkId::public(),
             &[self.node(ACCOUNT_NODE).to_owned()],
             &member.account_id,
             records.identity_doc().keys(),

@@ -61,7 +61,10 @@ impl World {
         )
         .unwrap();
         messenger
-            .contact_card(&account_roles(&self.addresses))
+            .contact_card(
+                &pigeon_sdk::NetworkId::public(),
+                &account_roles(&self.addresses),
+            )
             .await
             .unwrap()
     }
@@ -112,7 +115,10 @@ impl World {
             Arc::new(SystemClock),
         )
         .unwrap();
-        messenger.confirm_senders(&card).await.unwrap();
+        messenger
+            .confirm_senders(&pigeon_sdk::NetworkId::public(), &card)
+            .await
+            .unwrap();
     }
 
     /// B opens late message `index` of the second device: the sealed blob goes to

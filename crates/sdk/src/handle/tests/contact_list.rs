@@ -149,7 +149,7 @@ pub(super) async fn add(handle: &Handle, script: &Script, seed: &[u8; 64]) -> Pe
     serve(script, &peer, RecordKind::IdentityDoc, served.identity_doc);
     serve(script, &peer, RecordKind::DeviceList, served.device_list);
     handle
-        .add_contact(&card_of(&peer.account_id()))
+        .add_contact(&crate::NetworkId::public(), &card_of(&peer.account_id()))
         .await
         .unwrap();
     peer

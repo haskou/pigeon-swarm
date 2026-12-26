@@ -71,7 +71,9 @@ async fn a_close_does_not_wait_for_a_silent_node_that_an_add_dials() {
     let (alice, bob) = two_devices(&address).await;
     let card = silent.card_of(&bob.account.identity);
 
-    let add = alice.handle.add_contact(&card);
+    let add = alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &card);
     let _open = silent.dialled().await;
     closes_in_time(&alice.handle, "add_contact").await;
 

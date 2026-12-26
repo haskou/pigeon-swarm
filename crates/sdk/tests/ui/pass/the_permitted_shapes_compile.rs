@@ -180,7 +180,7 @@ async fn messages<C: NodeConnector + DirectoryConnector>(
         return;
     };
     if let Ok(mut inbox) = messenger.publish_inbox(network, &roles).await {
-        let _ = messenger.contact_card(&roles).await;
+        let _ = messenger.contact_card(network, &roles).await;
         let _ = messenger.send(&mut inbox, card, network, b"hello").await;
         let _ = messenger.accept(&mut inbox, card, network).await;
     }

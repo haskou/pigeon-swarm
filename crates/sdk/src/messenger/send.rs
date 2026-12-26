@@ -381,6 +381,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`Messenger::confirm_senders`], which holds the rules and the errors.
     pub(crate) async fn confirm_senders_crypto(
         &self,
+        network: &NetworkId,
         target: &MessagingTarget,
     ) -> Result<AccountId, SdkError> {
         let _ = self.profile.refuse_when_removed()?;
@@ -391,12 +392,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .held_contact_account_crypto(target.card())?
             .is_some();
         let (_directory, peer, _contact) = self
-            .fetch_contact(target.card(), &nodes, held_at_start)
+            .fetch_contact(network, target.card(), &nodes, held_at_start)
             .await?;
         Ok(peer)
     }
 
-    /// Fetches the `DeviceList` of the account `target` names the way step 1 of a
+    /// Fetches the `DeviceList` of the account `target` names in `network`, the way step 1 of a
     /// send does (see the module documentation), and seals and sends nothing:
     /// the list is stored as the contact, and its active devices count as
     /// fetched in this open of the profile. A message that one of them sends
@@ -420,9 +421,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// recorded as fetched then.
     pub async fn confirm_senders<T: AsMessagingTarget + ?Sized>(
         &self,
+        network: &SdkNetworkId,
         target: &T,
     ) -> Result<SdkAccountId, SdkError> {
-        self.confirm_senders_crypto(&target.messaging_target())
+        self.confirm_senders_crypto(network.as_proto(), &target.messaging_target())
             .await
             .map(SdkAccountId::from_crypto)
     }
@@ -471,7 +473,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let nodes = target.nodes(&addresses)?;
         // A text whose account or list no node served is kept, when the failure is the wire's.
         let (mut directory, peer, document) =
-            match self.resolve_at_answering_node(card, &nodes).await {
+            match self.resolve_at_answering_node(network, card, &nodes).await {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     return self
@@ -620,6 +622,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// `Profile::fetch_and_accept_contact` takes it.
     async fn fetch_contact(
         &self,
+        network: &NetworkId,
         card: &ContactCard,
         nodes: &CardNodes<'_>,
         held_at_start: bool,
@@ -631,7 +634,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         ),
         SdkError,
     > {
-        let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
+        let (mut directory, peer, document) =
+            self.resolve_at_answering_node(network, card, nodes).await?;
         let stored = self
             .store_fetched(&mut directory, &peer, &document, held_at_start)
             .await?;
@@ -653,12 +657,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .await
     }
 
-    /// The directory connection of the first intro node that **answers** the
+    /// The directory connection in `network` of the first intro node that **answers** the
     /// fetch of the claimed account's `IdentityDoc`, with the proven account and
     /// the document. A node that connects and then fails, or does not hold the
     /// document, is passed over; a document that does not verify ends the send.
     async fn resolve_at_answering_node(
         &self,
+        network: &NetworkId,
         card: &ContactCard,
         nodes: &CardNodes<'_>,
     ) -> Result<
@@ -671,14 +676,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     > {
         let mut last = SdkError::NoNodeAddress;
         for address in nodes.intro {
-            let node = match self.connector.connect_directory(address).await {
-                Ok(node) => node,
-                Err(error) => {
-                    last = error.into();
+            let mut directory = match self.directory_in(network, address).await {
+                Ok(directory) => directory,
+                Err(error @ SdkError::Transport(_)) => {
+                    last = error;
                     continue;
                 }
+                Err(other) => return Err(other),
             };
-            let mut directory = DirectoryClient::new(node);
             match resolve_claimed_account(&mut directory, *card.account_bytes()).await {
                 Ok((peer, document)) => return Ok((directory, peer, document)),
                 Err(error @ SdkError::Transport(_)) => last = error,

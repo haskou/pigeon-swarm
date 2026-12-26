@@ -128,12 +128,17 @@ fn sdk_id(value: u8) -> pigeon_sdk::DeviceId {
     sdk_device(id(value))
 }
 
+/// The own contact card of the profile of `messenger`, which names `roles`.
+async fn card_at(messenger: &Messenger<'_, Libp2pConnector>, roles: &NodeRoles) -> ContactCard {
+    messenger.contact_card(&network(), roles).await.unwrap()
+}
+
 async fn directory_of(
     address: &str,
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
@@ -645,19 +650,13 @@ impl Flow {
             .publish_inbox(&network(), &new_roles)
             .await
             .unwrap();
-        let contact_card = contact_messenger
-            .contact_card(&contact_roles)
-            .await
-            .unwrap();
-        let account_card = existing_messenger
-            .contact_card(&existing_roles)
-            .await
-            .unwrap();
+        let contact_card = card_at(&contact_messenger, &contact_roles).await;
+        let account_card = card_at(&existing_messenger, &existing_roles).await;
         assert_eq!(account_card.account_bytes(), existing.account_id.as_bytes());
         // The new device registered its mailbox at its own node, which is not the
         // first node of the account's card above: a card of one node, the new
         // device's, is where a `Put` for it goes.
-        let new_card = new_messenger.contact_card(&new_roles).await.unwrap();
+        let new_card = card_at(&new_messenger, &new_roles).await;
         assert_eq!(new_card.account_bytes(), existing.account_id.as_bytes());
 
         // 1. The first message, by the intro queue, to both devices.

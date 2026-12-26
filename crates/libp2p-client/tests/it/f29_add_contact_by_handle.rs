@@ -120,7 +120,11 @@ async fn a_handle_found_by_its_full_suffix_is_added_with_the_same_safety_number_
     let listed = search(&bob, &address, NAME).await;
     let added = bob
         .handle
-        .add_contact_from_entry(&entry, &roles_of(&address))
+        .add_contact_from_entry(
+            &pigeon_sdk::NetworkId::public(),
+            &entry,
+            &roles_of(&address),
+        )
         .await
         .unwrap();
 
@@ -128,14 +132,22 @@ async fn a_handle_found_by_its_full_suffix_is_added_with_the_same_safety_number_
     assert_eq!(listed.len(), 0, "state 2 is not findable by name");
     assert_eq!(added.account_id(), alice.id);
     assert!(!added.trust().verified() && !added.trust().changed());
-    let of_bob = alice.handle.add_contact(&bob.card).await.unwrap();
+    let of_bob = alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
     assert_eq!(
         added.safety_number().digits(),
         of_bob.safety_number().digits()
     );
     assert_eq!(listed_username(&bob, &alice).await.as_deref(), Some(NAME));
     assert_eq!(listed_username(&alice, &bob).await, None);
-    let with_mallory = bob.handle.add_contact(&mallory.card).await.unwrap();
+    let with_mallory = bob
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &mallory.card)
+        .await
+        .unwrap();
     assert_ne!(
         with_mallory.safety_number().digits(),
         added.safety_number().digits()
@@ -168,7 +180,11 @@ async fn a_handle_that_is_not_published_mistyped_or_withdrawn_is_not_offered() {
     let entry = entry_of(&bob, &address, NAME, &alice).await;
     let added = bob
         .handle
-        .add_contact_from_entry(&entry, &roles_of(&address))
+        .add_contact_from_entry(
+            &pigeon_sdk::NetworkId::public(),
+            &entry,
+            &roles_of(&address),
+        )
         .await
         .unwrap();
     bob.handle
@@ -228,7 +244,11 @@ async fn a_full_handle_typed_as_text_finds_the_entry_the_name_and_suffix_find_an
     }
     let added = bob
         .handle
-        .add_contact_from_entry(&entries[0], &roles_of(&address))
+        .add_contact_from_entry(
+            &pigeon_sdk::NetworkId::public(),
+            &entries[0],
+            &roles_of(&address),
+        )
         .await
         .unwrap();
 
@@ -269,7 +289,11 @@ async fn a_wrong_typed_number_does_not_verify_and_no_log_shows_a_digit() {
     let entry = entry_of(&bob, &address, NAME, &alice).await;
     let added = bob
         .handle
-        .add_contact_from_entry(&entry, &roles_of(&address))
+        .add_contact_from_entry(
+            &pigeon_sdk::NetworkId::public(),
+            &entry,
+            &roles_of(&address),
+        )
         .await
         .unwrap();
     let digits = added.safety_number().digits().to_owned();

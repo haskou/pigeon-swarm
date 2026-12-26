@@ -382,8 +382,14 @@ async fn a_wrapped_connector_shares_one_plan_across_its_connections() {
     let connector = Faulty::new(mesh, FaultPlan::new([rule]));
     let via = ViaClient::for_test();
 
-    let mut first = connector.connect_directory("a").await.unwrap();
-    let mut second = connector.connect_directory("b").await.unwrap();
+    let mut first = connector
+        .connect_directory(crate::port::NetworkEntry::public(), "a")
+        .await
+        .unwrap();
+    let mut second = connector
+        .connect_directory(crate::port::NetworkEntry::public(), "b")
+        .await
+        .unwrap();
     let on_first = first.request(fetch_list(ACCOUNT), &via).await;
     let on_second = second.request(fetch_list(ACCOUNT), &via).await;
     let again_on_first = first.request(fetch_list(ACCOUNT), &via).await;

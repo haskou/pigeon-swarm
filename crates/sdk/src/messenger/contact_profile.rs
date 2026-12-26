@@ -28,9 +28,9 @@ use pigeon_store::{
 
 use super::Messenger;
 use crate::{
-    directory::{DirectoryClient, FetchKind},
+    directory::FetchKind,
     error::{ProfileRecordCause, RecordCause, SdkError, TransportError},
-    identifiers::AccountId as SdkAccountId,
+    identifiers::{AccountId as SdkAccountId, NetworkId},
     mailbox_vault::MailboxVault as _,
     messaging_target::AsMessagingTarget,
     port::{DirectoryConnector, NodeConnector},
@@ -58,7 +58,7 @@ enum NodeSaid {
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
-    /// Asks the directory nodes of `target`, in card order, for the profile of the contact it
+    /// Asks the directory nodes of `target` in `network`, in card order, for the profile of the contact it
     /// names, and holds the first newer one that verifies (see the module documentation). The held
     /// profile is shown by [`Messenger::contact_profile`]. `target` is a
     /// [`ContactCard`](crate::ContactCard) or a [`MessagingTarget`](crate::MessagingTarget).
@@ -76,6 +76,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// another task.
     pub async fn fetch_contact_profile<T: AsMessagingTarget + ?Sized>(
         &self,
+        network: &NetworkId,
         target: &T,
     ) -> Result<ContactProfileFetch, SdkError> {
         let target = target.messaging_target();
@@ -96,7 +97,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         let mut first_transport: Option<SdkError> = None;
         let mut not_published = false;
         for address in nodes.intro {
-            match self.ask_node(address, &account_id, keys).await {
+            match self.ask_node(network, address, &account_id, keys).await {
                 Ok(NodeSaid::Verdict(verdict)) => return Ok(verdict),
                 Ok(NodeSaid::NotPublished) => not_published = true,
                 Err(failed @ SdkError::Transport(_)) => {
@@ -118,12 +119,12 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// What the node at `address` serves for `account_id`, judged against the held profile.
     async fn ask_node(
         &self,
+        network: &NetworkId,
         address: &str,
         account_id: &AccountId,
         keys: &AccountKeys,
     ) -> Result<NodeSaid, SdkError> {
-        let node = self.connector.connect_directory(address).await?;
-        let mut directory = DirectoryClient::new(node);
+        let mut directory = self.directory_in(network.as_proto(), address).await?;
         let served = match directory
             .fetch_record(FetchKind::Profile, *account_id.as_bytes())
             .await

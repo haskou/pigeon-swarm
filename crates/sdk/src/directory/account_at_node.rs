@@ -4,7 +4,11 @@
 //! a node that did not answer.
 
 use super::{DirectoryClient, FetchKind, claim::account_of_claim, if_held::fetch_if_held};
-use crate::{error::SdkError, peer::verify_identity_doc, port::DirectoryConnector};
+use crate::{
+    error::SdkError,
+    peer::verify_identity_doc,
+    port::{DirectoryConnector, NetworkEntry},
+};
 
 /// What a node said about an account ([`account_at_node`]).
 #[must_use]
@@ -25,7 +29,7 @@ pub enum AccountAtNode {
 }
 
 /// Asks the node at `node_address` for the `IdentityDoc` of the account
-/// `account_id` and verifies what it serves.
+/// `account_id` in the network of `entry`, and verifies what it serves.
 ///
 /// It makes one fetch on one connection of its own, which it opens with
 /// `connector` and drops at the end. It asks for no device list, publishes
@@ -47,10 +51,11 @@ pub enum AccountAtNode {
 /// verify or are the document of another account.
 pub async fn account_at_node<C: DirectoryConnector>(
     connector: &C,
+    entry: NetworkEntry<'_>,
     node_address: &str,
     account_id: [u8; 32],
 ) -> Result<AccountAtNode, SdkError> {
-    let node = connector.connect_directory(node_address).await?;
+    let node = connector.connect_directory(entry, node_address).await?;
     let mut directory = DirectoryClient::new(node);
     let Some(document) = fetch_if_held(&mut directory, FetchKind::IdentityDoc, account_id).await?
     else {

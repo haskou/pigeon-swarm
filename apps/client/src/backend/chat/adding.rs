@@ -36,7 +36,8 @@ use std::rc::Rc;
 use pigeon_sdk::messenger::AddedContact;
 use pigeon_sdk::profile::username::{AccountHandle, HandleLookup, LookedUp};
 use pigeon_sdk::{
-    AccountId, ContactCard, Handle, HandleError, LocalContactName, NodeRoles, lowercase_hex,
+    AccountId, ContactCard, Handle, HandleError, LocalContactName, NetworkId, NodeRoles,
+    lowercase_hex,
 };
 
 use super::super::connector;
@@ -66,7 +67,7 @@ pub(super) async fn own_card(shared: &SharedState) -> Result<CardText, CardFault
     let (handle, node) = base(shared).ok_or(CardFault::NotOpen)?;
     let roles = roles_of(&node).ok_or(CardFault::Unclassified)?;
     let card = handle
-        .contact_card(&roles)
+        .contact_card(&NetworkId::public(), &roles)
         .await
         .map_err(|error| card_fault(&error))?;
     Ok(CardText::new(card.to_text()))
@@ -399,7 +400,10 @@ impl OneAdd {
     async fn add(&self) -> Result<StoredContact, AddFailed> {
         let (added, nodes_changed) = match &self.source {
             Source::Found(entry, roles) => {
-                let added = self.handle.add_contact_from_entry(entry, roles).await;
+                let added = self
+                    .handle
+                    .add_contact_from_entry(&NetworkId::public(), entry, roles)
+                    .await;
                 let added = added.map_err(|error| AddFailed::of(&error, add_fault(&error)))?;
                 // This add stores no node: it can only remove the ones of a card,
                 // and only a contact the person had has some.
@@ -410,7 +414,7 @@ impl OneAdd {
                 // Asked before the add, which makes it a contact. When the account
                 // cannot be read, a change of the nodes is told.
                 let had = is_contact(&self.shared, &self.handle, self.key).await;
-                let added = self.handle.add_contact(card).await;
+                let added = self.handle.add_contact(&NetworkId::public(), card).await;
                 let added = added.map_err(|error| AddFailed::of(&error, add_card_fault(&error)))?;
                 let nodes_changed = nodes_changed(added.kept_nodes(), had);
                 (added, nodes_changed)

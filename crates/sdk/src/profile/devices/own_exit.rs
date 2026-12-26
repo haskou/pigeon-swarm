@@ -81,6 +81,15 @@ impl From<AuthorizationError> for OwnExitError {
 }
 
 impl OwnExitError {
+    /// The error of an exit, from the error of the revocation of the own key: a refusal before the
+    /// keep is [`Self::Refused`].
+    pub(crate) fn of_revocation(error: RevocationError) -> Self {
+        match error {
+            RevocationError::Sdk(refused) => Self::Refused(refused),
+            other => Self::Revocation(other),
+        }
+    }
+
     /// What a deletion of a profile left, as the result of an exit: `Ok` only for a removal that
     /// left nothing. The one place that maps [`ProfileRemoved`] to this error, arm by arm with no
     /// catch-all, so a new outcome does not compile until it is handled.
@@ -151,10 +160,7 @@ impl Profile {
         let account = self.stored_account()?;
         publish_revocation(&account, self, authorization, directory, None)
             .await
-            .map_err(|error| match error {
-                RevocationError::Sdk(refused) => OwnExitError::Refused(refused),
-                other => OwnExitError::Revocation(other),
-            })
+            .map_err(OwnExitError::of_revocation)
     }
 
     /// Removes the profile of this device from the disk: database, key file,

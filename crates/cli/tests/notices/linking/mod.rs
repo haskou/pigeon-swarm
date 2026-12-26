@@ -375,6 +375,11 @@ impl Scene {
 
     /// `approve-link`, its opening password line written.
     fn approve_link(&self, log: &str) -> Live {
+        self.approve_link_in(NETWORK_HEX, log)
+    }
+
+    /// As [`Self::approve_link`], with `network` as the network of the command.
+    fn approve_link_in(&self, network: &str, log: &str) -> Live {
         let mut live = Live::spawn(
             "approve-link",
             &[
@@ -384,7 +389,7 @@ impl Scene {
                 "--node",
                 self.address(),
                 "--network",
-                NETWORK_HEX,
+                network,
             ],
             log,
         );
@@ -407,7 +412,7 @@ impl Scene {
         runtime().block_on(async {
             let mut directory = DirectoryClient::new(
                 crate::notice_support::connector()
-                    .connect_directory(self.address())
+                    .connect_directory(pigeon_sdk::port::NetworkEntry::public(), self.address())
                     .await
                     .unwrap(),
             );

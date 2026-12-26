@@ -58,6 +58,35 @@ fn sent_nothing(run: &Run) {
     assert!(!run.stderr.contains(SENT_LINE), "{}", run.stderr);
 }
 
+/// The new device replies in the public network only, so a seed sent for a linking in another one
+/// would be sent for nothing. The command ends while its standard input is still open and holds no
+/// code: it read none, and the new device is still waiting. Kills: a check after the code line,
+/// which hangs here until the step deadline.
+#[test]
+fn approve_link_in_a_private_network_ends_before_it_reads_the_code() {
+    if login_keychain::is_the_key_store_of(std::env::consts::OS) {
+        eprintln!("{}", login_keychain::NOT_RUN);
+        return;
+    }
+    let scene = Scene::new();
+    let before = scene.served_version();
+    let _slot = memory_slot();
+    let mut existing = scene.approve_link_in("6e31", "warn");
+
+    existing.wait_err("linking runs through the public network only for now");
+    let run = existing.finish();
+
+    run.expect_code(1)
+        .expect_no_password()
+        .expect_last_line(&failure(
+            "approve-link: linking runs through the public network only for now; give --network \
+             7075626c6963. Nothing was sent.",
+        ));
+    assert!(!run.stderr.contains("Never paste a code"), "{}", run.stderr);
+    sent_nothing(&run);
+    assert_eq!(scene.served_version(), before);
+}
+
 /// The gate of `approve-link` through the real binary: a wrong password, and a
 /// gate with no password line (the opening password and `--password-file` are
 /// never the gate) each send nothing. The three runs of the existing device go

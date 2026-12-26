@@ -132,7 +132,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let mut offered = Offered::Refused;
         for address in pass.nodes.starting_at(Some(custodian)) {
             let blob = copy.blob().to_vec();
-            match self.send_intro_blob(address, device, blob, None).await? {
+            let sent = self.send_intro_blob(pass.network, address, device, blob, None);
+            match sent.await? {
                 IntroSent::Taken => return Ok(Offered::Taken),
                 IntroSent::NotNow => offered = Offered::NotNow,
                 IntroSent::Refused => {}

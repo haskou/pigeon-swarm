@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use pigeon_sdk::directory::{AccountAtNode, account_at_node};
 use pigeon_sdk::error::SdkError;
+use pigeon_sdk::port::NetworkEntry;
 
 use super::connector::Connector;
 use crate::port::chat::AccountKey;
@@ -37,7 +38,7 @@ pub(super) enum NodeSays {
 pub(super) async fn ask(node: &str, own: AccountKey) -> NodeSays {
     let connector = Connector::new();
     connector.type_node(node);
-    let answer = account_at_node(&connector, node, *own.bytes());
+    let answer = account_at_node(&connector, NetworkEntry::public(), node, *own.bytes());
     tokio::time::timeout(ANSWER_LIMIT, answer)
         .await
         .map_or(NodeSays::NoAnswer, |answer| says(&answer))

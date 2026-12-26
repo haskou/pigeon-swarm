@@ -283,11 +283,6 @@ fn a_copy_of_another_network_is_never_one_to_send_and_ends_at_its_own_limit() {
         recorded: BTreeMap::from([(vec![1], of_first), (vec![2], None)]),
         ..OwnMailboxes::unread(&[2])
     };
-    // The copy sealed again went by intro first, so the mailbox of the drained network counts too.
-    let both = OwnMailboxes {
-        recorded: BTreeMap::from([(vec![1], Some(limit)), (vec![2], Some(limit))]),
-        ..in_second(None)
-    };
     let counted = |ended, waiting_elsewhere| ExpiredCopies {
         ended,
         waiting_elsewhere,
@@ -297,8 +292,8 @@ fn a_copy_of_another_network_is_never_one_to_send_and_ends_at_its_own_limit() {
     for (now, mailboxes, expected) in [
         (limit - 1, &in_second(None), counted(0, 0)),
         (limit, &in_second(None), counted(1, 1)),
-        (limit, &in_second(Some(limit)), counted(0, 1)),
-        (limit, &both, counted(1, 0)),
+        (limit, &in_second(Some(limit - 1)), counted(0, 1)),
+        (limit, &in_second(Some(limit)), counted(1, 0)),
     ] {
         let done = profile
             .database

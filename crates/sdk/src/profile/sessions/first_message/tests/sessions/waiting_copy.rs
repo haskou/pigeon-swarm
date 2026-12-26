@@ -397,7 +397,10 @@ async fn a_withheld_text_whose_new_seal_is_not_taken_still_goes_before_the_later
     let own_mailbox_node = 5;
     let split = NodeRoles::choose(&[node_address(own_mailbox_node), node_address(2)]).unwrap();
     let mut chat = Chat::open(&alice, &bob, node, card_at(&bob, 2), &split, &clock).await;
-    chat.messenger.confirm_senders(&chat.card).await.unwrap();
+    chat.messenger
+        .confirm_senders(&crate::NetworkId::public(), &chat.card)
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     chat.mesh
         .answer_puts([Err(TransportError::TimedOut), Err(TransportError::TimedOut)]);

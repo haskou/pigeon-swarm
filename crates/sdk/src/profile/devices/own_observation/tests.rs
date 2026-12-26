@@ -93,6 +93,15 @@ pub(crate) fn key_larger_than(key: &DeviceAuthPublicKey) -> DeviceAuthPublicKey 
 impl Scene {
     /// A new profile, with no baseline yet.
     pub(crate) fn new() -> Self {
+        Self::of_account(TestAccount::provisioning_a())
+    }
+
+    /// As [`Scene::new`], for an account whose identity document lists `networks`.
+    pub(crate) fn in_networks(networks: &[&[u8]]) -> Self {
+        Self::of_account(TestAccount::in_networks(SEED, networks))
+    }
+
+    fn of_account(account: TestAccount) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let clock = ManualClock::at_unix_secs(NOW_SECONDS);
@@ -103,7 +112,37 @@ impl Scene {
             path,
             profile,
             clock,
-            account: TestAccount::provisioning_a(),
+            account,
+        }
+    }
+
+    /// Every file of the profile folder as it is now, as a backup copies them.
+    pub(crate) fn backup(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let entries = std::fs::read_dir(self.directory.path()).unwrap();
+        let read = |path: PathBuf| (path.clone(), std::fs::read(path).unwrap());
+        entries.map(|entry| read(entry.unwrap().path())).collect()
+    }
+
+    /// The profile is closed, and `backup` is put back over its files and opened.
+    pub(crate) fn restored(self, backup: &[(PathBuf, Vec<u8>)]) -> Self {
+        let Self {
+            directory,
+            path,
+            profile,
+            clock,
+            account,
+        } = self;
+        drop(profile);
+        for (path, bytes) in backup {
+            pigeon_test_support::files::write(path, bytes).unwrap();
+        }
+        let profile = Self::open_at(&path, &clock);
+        Self {
+            directory,
+            path,
+            profile,
+            clock,
+            account,
         }
     }
 

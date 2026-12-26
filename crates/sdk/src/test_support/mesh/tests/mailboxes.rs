@@ -32,7 +32,9 @@ async fn put(
 ) -> Result<(), TransportError> {
     let write_key = MailboxWriteKey::generate_for_tests().unwrap();
     let permit = PutPermit::from(SendPermit::for_test());
-    let mut node = mesh.connect_outbound(address).await?;
+    let mut node = mesh
+        .connect_outbound(crate::port::NetworkEntry::public(), address)
+        .await?;
     node.put(
         &MailboxId::new(mailbox),
         blob.to_vec(),
@@ -110,7 +112,10 @@ async fn every_intro_send_is_remembered_and_only_a_stored_one_has_a_recipient() 
         ("a", &first, vec![4]),
         ("a", &second, vec![5]),
     ] {
-        let mut node = mesh.connect_outbound(address).await.unwrap();
+        let mut node = mesh
+            .connect_outbound(crate::port::NetworkEntry::public(), address)
+            .await
+            .unwrap();
         answers.push(node.send_intro(device, blob, SendPermit::for_test()).await);
     }
 
@@ -153,7 +158,10 @@ async fn every_registration_is_remembered_and_only_an_accepted_one_is_registered
 
     let mut answers = Vec::new();
     for (address, record) in ["a", "b", "c"].into_iter().zip(&sent) {
-        let mut node = mesh.connect_own(address).await.unwrap();
+        let mut node = mesh
+            .connect_own(&crate::NetworkId::public(), address)
+            .await
+            .unwrap();
         answers.push(node.register(record, SendPermit::for_test()).await);
     }
 
@@ -188,13 +196,17 @@ async fn a_connection_is_counted_in_its_class_also_when_the_node_does_not_answer
     let mesh: Mesh = Mesh::default();
     mesh.silence("b");
     for address in ["a", "b"] {
-        let _ = mesh.connect_own(address).await;
+        let _ = mesh.connect_own(&crate::NetworkId::public(), address).await;
     }
     for address in ["b", "c"] {
-        let _ = mesh.connect_outbound(address).await;
+        let _ = mesh
+            .connect_outbound(crate::port::NetworkEntry::public(), address)
+            .await;
     }
     for address in ["a", "b", "d"] {
-        let _ = mesh.connect_directory(address).await;
+        let _ = mesh
+            .connect_directory(crate::port::NetworkEntry::public(), address)
+            .await;
     }
 
     assert_eq!(mesh.own_connections(), ["a", "b"]);
@@ -210,16 +222,33 @@ async fn a_silent_address_takes_no_class_n_and_no_directory_connection() {
     mesh.silence("a");
 
     assert_eq!(
-        mesh.connect_outbound("a").await.err(),
+        mesh.connect_outbound(crate::port::NetworkEntry::public(), "a")
+            .await
+            .err(),
         Some(TransportError::TimedOut)
     );
     assert_eq!(
-        mesh.connect_directory("a").await.err(),
+        mesh.connect_directory(crate::port::NetworkEntry::public(), "a")
+            .await
+            .err(),
         Some(TransportError::TimedOut)
     );
-    assert!(mesh.connect_own("a").await.is_ok(), "class U is not named");
-    assert!(mesh.connect_outbound("b").await.is_ok());
-    assert!(mesh.connect_directory("b").await.is_ok());
+    assert!(
+        mesh.connect_own(&crate::NetworkId::public(), "a")
+            .await
+            .is_ok(),
+        "class U is not named"
+    );
+    assert!(
+        mesh.connect_outbound(crate::port::NetworkEntry::public(), "b")
+            .await
+            .is_ok()
+    );
+    assert!(
+        mesh.connect_directory(crate::port::NetworkEntry::public(), "b")
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -228,20 +257,37 @@ async fn class_u_that_is_down_takes_no_connection_until_it_is_up_again() {
 
     mesh.take_class_u_down();
     assert_eq!(
-        mesh.connect_own("a").await.err(),
+        mesh.connect_own(&crate::NetworkId::public(), "a")
+            .await
+            .err(),
         Some(TransportError::TimedOut)
     );
-    assert!(mesh.connect_outbound("a").await.is_ok(), "class N works");
+    assert!(
+        mesh.connect_outbound(crate::port::NetworkEntry::public(), "a")
+            .await
+            .is_ok(),
+        "class N works"
+    );
 
     mesh.bring_class_u_up();
-    assert!(mesh.connect_own("a").await.is_ok());
+    assert!(
+        mesh.connect_own(&crate::NetworkId::public(), "a")
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]
 async fn a_node_has_one_peer_id_on_every_connection_and_refuses_the_linking_requests() {
     let mesh: Mesh = Mesh::default();
-    let directory = mesh.connect_directory("a").await.unwrap();
-    let mut outbound = mesh.connect_outbound("a").await.unwrap();
+    let directory = mesh
+        .connect_directory(crate::port::NetworkEntry::public(), "a")
+        .await
+        .unwrap();
+    let mut outbound = mesh
+        .connect_outbound(crate::port::NetworkEntry::public(), "a")
+        .await
+        .unwrap();
 
     assert_eq!(DirectoryNode::node_peer_id(&directory), b"mesh node");
     assert_eq!(LinkingNode::node_peer_id(&outbound), b"mesh node");
@@ -249,5 +295,10 @@ async fn a_node_has_one_peer_id_on_every_connection_and_refuses_the_linking_requ
         outbound.fetch_linking_bundle(&[1; 32]).await.err(),
         Some(DENIED)
     );
-    assert_eq!(mesh.connect_linking("a").await.err(), Some(DENIED));
+    assert_eq!(
+        mesh.connect_linking(&crate::NetworkId::public(), "a")
+            .await
+            .err(),
+        Some(DENIED)
+    );
 }

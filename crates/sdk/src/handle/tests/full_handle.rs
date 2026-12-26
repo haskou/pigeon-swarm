@@ -94,9 +94,13 @@ async fn the_entry_a_typed_handle_finds_is_added_as_an_unverified_contact() {
         let [LookedUp::Found(entry)] = accounts.as_slice() else {
             panic!("one account holds the handle: {accounts:?}");
         };
-        let added = within(scene.handle.add_contact_from_entry(entry, &roles()))
-            .await
-            .unwrap();
+        let added = within(scene.handle.add_contact_from_entry(
+            &crate::NetworkId::public(),
+            entry,
+            &roles(),
+        ))
+        .await
+        .unwrap();
 
         assert_eq!(added.account_id(), AccountId::from_crypto(bob.account_id()));
         assert!(!added.trust().verified() && !added.trust().changed());

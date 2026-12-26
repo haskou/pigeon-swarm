@@ -210,7 +210,10 @@ impl Person {
     pub async fn over(account: Account, handle: Handle, address: &str) -> Self {
         let roles = roles_of(address);
         let receiver = handle.publish_inbox(&network(), &roles).await.unwrap();
-        let card = handle.contact_card(&roles).await.unwrap();
+        let card = handle
+            .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+            .await
+            .unwrap();
         Self {
             id: account.id,
             _account: account,

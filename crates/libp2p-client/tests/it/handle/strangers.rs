@@ -65,10 +65,11 @@ impl LinkingConnector for Recording {
 
     fn connect_linking(
         &self,
+        network: &pigeon_sdk::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
         let (connector, address) = (support::connector(), address.to_owned());
-        async move { connector.connect_linking(&address).await }
+        async move { connector.connect_linking(network, &address).await }
     }
 }
 
@@ -241,7 +242,10 @@ async fn the_sender_sees_the_same_state_for_a_refused_a_deleted_and_an_unread_me
 async fn an_account_the_user_added_gets_through_while_strangers_are_refused() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
-    bob.handle.add_contact(&alice.card).await.unwrap();
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
     bob.handle.set_refuse_strangers(true).await.unwrap();
 
     alice.send(&bob.card, b"it is me").await;

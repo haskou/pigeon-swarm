@@ -239,11 +239,19 @@ impl NodeConnector for FakeNetwork {
     type Own = Link;
     type Outbound = Link;
 
-    async fn connect_own(&self, address: &str) -> Result<Link, TransportError> {
+    async fn connect_own(
+        &self,
+        _network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<Link, TransportError> {
         Ok(self.open(address, Class::Own))
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<Link, TransportError> {
+    async fn connect_outbound(
+        &self,
+        _entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Link, TransportError> {
         Ok(self.open(address, Class::Outbound))
     }
 }
@@ -440,7 +448,11 @@ impl DirectoryNode for NoDirectory {
 impl DirectoryConnector for FakeNetwork {
     type Node = NoDirectory;
 
-    async fn connect_directory(&self, _address: &str) -> Result<NoDirectory, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: pigeon_sdk::port::NetworkEntry<'_>,
+        _address: &str,
+    ) -> Result<NoDirectory, TransportError> {
         Ok(NoDirectory)
     }
 }

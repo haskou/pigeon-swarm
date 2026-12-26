@@ -198,7 +198,7 @@ impl Person {
         let rules = hostile_rules(*self.account_id.as_bytes(), identity_doc, device_list);
         DirectoryClient::new(Faulty::new(
             crate::support::connector()
-                .connect_directory(address)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
                 .await
                 .unwrap(),
             FaultPlan::new(rules),
@@ -278,7 +278,10 @@ impl<'profile> Device<'profile> {
         )
         .unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
-        let card = messenger.contact_card(roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
             profile: &person.profile,
             messenger,
@@ -350,7 +353,7 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
     for at in [&address, &other_address] {
         let mut directory = DirectoryClient::new(
             crate::support::connector()
-                .connect_directory(at)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), at)
                 .await
                 .unwrap(),
         );
@@ -374,7 +377,7 @@ async fn a_real_node_refuses_to_publish_a_conflict_doc() {
     }
     let mut other = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(&other_address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &other_address)
             .await
             .unwrap(),
     );
@@ -410,7 +413,7 @@ async fn a_conflict_served_by_a_hostile_node_marks_and_blocks_after_reopen() {
         let mut alice_device = Device::start(&alice, &roles).await;
         alice_device
             .messenger
-            .add_contact(&bob_device.card)
+            .add_contact(&pigeon_sdk::NetworkId::public(), &bob_device.card)
             .await
             .unwrap();
         alice.verifies(&bob);
@@ -509,7 +512,7 @@ async fn an_unverified_changed_contact_is_sent_to_with_the_warning() {
     let mut bob_device = Device::start(&bob, &roles).await;
     alice_device
         .messenger
-        .add_contact(&bob_device.card)
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob_device.card)
         .await
         .unwrap();
     let mut hostile = bob.changed_at(&address).await;
@@ -562,7 +565,10 @@ async fn a_request_of_a_changed_account_is_accepted_only_after_its_number_was_re
         .accept(&mut alice_device.inbox, &bob_device.card, &network())
         .await;
     let sent = alice_device.send(&bob_device.card, b"never sent").await;
-    let added = alice_device.messenger.add_contact(&bob_device.card).await;
+    let added = alice_device
+        .messenger
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob_device.card)
+        .await;
 
     let refusal = Some(SdkError::ChangedIdentityNotAccepted);
     assert_eq!(accept.err(), refusal);

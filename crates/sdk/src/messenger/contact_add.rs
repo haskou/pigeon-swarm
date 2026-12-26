@@ -33,9 +33,9 @@ use super::{Messenger, send::resolve_claimed_account};
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::{
     contact_card::{CardNodes, ContactCard},
-    directory::{DirectoryClient, OwnAccount},
+    directory::OwnAccount,
     error::SdkError,
-    identifiers::SafetyNumber,
+    identifiers::{NetworkId, SafetyNumber},
     mailbox_vault::MailboxVault as _,
     messaging_target::KeptNodesChange,
     node_roles::NodeRoles,
@@ -109,7 +109,8 @@ struct Answer {
 }
 
 impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
-    /// Adds the account `card` names as a contact (see the module documentation):
+    /// Adds the account `card` names as a contact, asked in `network` and in no other one (see
+    /// the module documentation):
     /// the contact is stored **unverified** (a held one keeps its trust state),
     /// becomes an accepted correspondent, and the returned
     /// [`AddedContact`] carries the safety number to compare out of band and the
@@ -142,13 +143,17 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// record of the contact cannot be read; [`SdkError::Crypto`] when the number cannot be
     /// derived. The number and the trust state are read after the account was accepted, so either
     /// of those two can leave it an accepted correspondent.
-    pub async fn add_contact(&self, card: &ContactCard) -> Result<AddedContact, SdkError> {
+    pub async fn add_contact(
+        &self,
+        network: &NetworkId,
+        card: &ContactCard,
+    ) -> Result<AddedContact, SdkError> {
         let addresses: Vec<&str> = card.node_addresses().collect();
-        self.add_claimed(card.account_bytes(), &addresses, None)
+        self.add_claimed(network, card.account_bytes(), &addresses, None)
             .await
     }
 
-    /// Adds the account `entry` names as a contact, as [`add_contact`](Self::add_contact) adds
+    /// Adds the account `entry` names in `network` as a contact, as [`add_contact`](Self::add_contact) adds
     /// the account of a card: an entry of a username lookup is a claim too, so the `IdentityDoc`
     /// of the account is fetched at the directory node of `roles` (class N, ADR 0021 section
     /// 2.13) and its two keys must hash to the account of the entry before anything else of it is
@@ -161,11 +166,17 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// account of the entry is [`SdkError::PeerRecord`] with `WrongAccount`.
     pub async fn add_contact_from_entry(
         &self,
+        network: &NetworkId,
         entry: &AccountHandle,
         roles: &NodeRoles,
     ) -> Result<AddedContact, SdkError> {
-        self.add_claimed(&entry.account_id, &[roles.named()], Some(&entry.name))
-            .await
+        self.add_claimed(
+            network,
+            &entry.account_id,
+            &[roles.named()],
+            Some(&entry.name),
+        )
+        .await
     }
 
     /// The add of the account `claimed`, asked of the nodes at `addresses` in card order: the one
@@ -173,6 +184,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// as a label; a card has none.
     async fn add_claimed(
         &self,
+        network: &NetworkId,
         claimed: &[u8; 32],
         addresses: &[&str],
         username: Option<&HandleName>,
@@ -181,7 +193,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         self.profile.refuse_stored_change(claimed)?;
         self.profile.check_history_room(claimed, None)?;
         let nodes = CardNodes::of(addresses)?;
-        let (account_id, answers) = self.answers_of_intro_nodes(claimed, &nodes).await?;
+        let (account_id, answers) = self
+            .answers_of_intro_nodes(network, claimed, &nodes)
+            .await?;
         let served: Vec<(&[u8], &[u8])> = answers
             .iter()
             .map(|answer| {
@@ -243,13 +257,14 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     /// first refusal of a served record in card order, or else the first transport error.
     async fn answers_of_intro_nodes(
         &self,
+        network: &NetworkId,
         claimed: &[u8; 32],
         nodes: &CardNodes<'_>,
     ) -> Result<(AccountId, Vec<Answer>), SdkError> {
         let asked = nodes
             .intro
             .iter()
-            .map(|address| self.answer_of(address, claimed))
+            .map(|address| self.answer_of(network, address, claimed))
             .collect();
         let mut answers = Vec::with_capacity(nodes.intro.len());
         let mut first_refusal: Option<SdkError> = None;
@@ -276,9 +291,13 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
 
     /// What the node at `address` serves for the claimed account: the
     /// `IdentityDoc`, whose two keys name the claim, and then the `DeviceList`.
-    async fn answer_of(&self, address: &str, claimed: &[u8; 32]) -> Result<Answer, SdkError> {
-        let node = self.connector.connect_directory(address).await?;
-        let mut directory = DirectoryClient::new(node);
+    async fn answer_of(
+        &self,
+        network: &NetworkId,
+        address: &str,
+        claimed: &[u8; 32],
+    ) -> Result<Answer, SdkError> {
+        let mut directory = self.directory_in(network.as_proto(), address).await?;
         let (account_id, identity_doc) = resolve_claimed_account(&mut directory, *claimed).await?;
         let device_list = directory
             .fetch_device_list(*account_id.as_bytes())

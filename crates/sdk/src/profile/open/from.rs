@@ -32,7 +32,7 @@ use crate::profile::{
     capability::{DeviceSigner, Vault},
     devices::{
         device_id, own_observation::EventHub, own_records, own_revoked_rows,
-        rotation_schedule::CoreRotationDelay,
+        revocation_reach::RefusedLists, rotation_schedule::CoreRotationDelay,
     },
     directory::{
         contact_device_notices::ContactDeviceNotices, contact_sweep::ContactSweep,
@@ -161,6 +161,7 @@ impl Profile {
             reading_nodes: ReadingNodes::default(),
             empty_reads: EmptyReads::default(),
             bundle_on_its_way: BundleOnItsWay::default(),
+            refused_lists: RefusedLists::default(),
             history_retention_schedule: RetentionSchedule::default(),
             contact_device_notices: ContactDeviceNotices::of_a_new_open(),
             name_changes: NameChanges::new(),

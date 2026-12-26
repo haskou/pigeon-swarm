@@ -170,6 +170,13 @@ pub(crate) trait ReceiverDirectory: crate::own_recheck::OwnListLearner {
         None
     }
 
+    /// Whether the connection is over for good, as [`DirectoryNode::is_spent`].
+    ///
+    /// [`DirectoryNode::is_spent`]: crate::port::DirectoryNode::is_spent
+    fn is_spent(&self) -> bool {
+        false
+    }
+
     /// Forgets the request that a dropped call left out: the next one asks anew.
     fn forget_request(&mut self) {}
 }

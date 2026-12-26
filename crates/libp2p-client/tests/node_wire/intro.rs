@@ -237,7 +237,7 @@ async fn an_intro_read_by_a_revoked_key_is_denied() {
     let signer = receiver.profile.intro_signer_for_test().unwrap();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(&address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &address)
             .await
             .unwrap(),
     );

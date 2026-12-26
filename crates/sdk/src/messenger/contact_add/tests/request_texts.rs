@@ -31,7 +31,10 @@ async fn deleted_and_moved(texts: &[bool]) -> (usize, usize) {
     let node = address(1);
     let messenger = messenger(serving(&node, &account, &served), &scene);
 
-    let added = messenger.add_contact(&bob.card(&[&node])).await.unwrap();
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await
+        .unwrap();
 
     assert!(scene.profile.is_correspondent_crypto(&account).unwrap());
     let page = scene.profile.history_page(&account, None, 100).unwrap();

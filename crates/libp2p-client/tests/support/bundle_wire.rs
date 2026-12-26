@@ -20,7 +20,7 @@ use pigeon_sdk::{
     RecordKind,
     directory::DirectoryClient,
     error::TransportError,
-    port::{DirectoryConnector, DirectoryNode, SendPermit, ViaClient},
+    port::{DirectoryConnector, DirectoryNode, NetworkEntry, SendPermit, ViaClient},
 };
 
 type Inner = <Libp2pConnector as DirectoryConnector>::Node;
@@ -83,10 +83,18 @@ pub struct BundleDirectory {
 }
 
 impl BundleDirectory {
-    /// Connects to the node at `address`.
+    /// Connects to the node at `address`, in the public network.
     pub async fn at(address: &str) -> Self {
+        Self::in_network(NetworkEntry::public(), address).await
+    }
+
+    /// Connects to the node at `address`, in the network of `entry`.
+    pub async fn in_network(entry: NetworkEntry<'_>, address: &str) -> Self {
         let slot = Arc::new(Mutex::new(Slot::default()));
-        let inner = super::connector().connect_directory(address).await.unwrap();
+        let inner = super::connector()
+            .connect_directory(entry, address)
+            .await
+            .unwrap();
         Self {
             client: DirectoryClient::new(Carrier {
                 inner,

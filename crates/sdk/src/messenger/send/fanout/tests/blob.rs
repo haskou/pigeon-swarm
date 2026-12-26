@@ -122,8 +122,12 @@ impl NodeConnector for Wiring {
     type Own = ServesBlobs;
     type Outbound = MeshOutbound;
 
-    async fn connect_own(&self, address: &str) -> Result<ServesBlobs, TransportError> {
-        let _ = self.mesh.connect_own(address).await?;
+    async fn connect_own(
+        &self,
+        network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<ServesBlobs, TransportError> {
+        let _ = self.mesh.connect_own(network, address).await?;
         Ok(ServesBlobs {
             blobs: self.mailbox.clone(),
             address: address.to_owned(),
@@ -131,15 +135,23 @@ impl NodeConnector for Wiring {
         })
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {
-        self.mesh.connect_outbound(address).await
+    async fn connect_outbound(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<MeshOutbound, TransportError> {
+        self.mesh.connect_outbound(entry, address).await
     }
 }
 
 impl DirectoryConnector for Wiring {
     type Node = MeshDirectory;
 
-    async fn connect_directory(&self, address: &str) -> Result<MeshDirectory, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<MeshDirectory, TransportError> {
         self.directory_dials
             .lock()
             .unwrap()
@@ -147,7 +159,7 @@ impl DirectoryConnector for Wiring {
         if self.directory_down {
             return Err(TransportError::TimedOut);
         }
-        self.mesh.connect_directory(address).await
+        self.mesh.connect_directory(entry, address).await
     }
 }
 

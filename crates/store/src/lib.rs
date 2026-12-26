@@ -69,6 +69,7 @@ pub mod private_prekeys;
 pub mod public_profiles;
 pub mod received_grants;
 mod record_hex;
+pub mod revocation_unreached;
 pub mod revoked_keys;
 pub mod rotation_mark;
 pub mod seen_base_keys;

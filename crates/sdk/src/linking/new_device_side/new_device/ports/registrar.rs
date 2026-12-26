@@ -20,6 +20,7 @@ use super::provisioning::RegisteredGrants;
 use crate::{
     error::{SdkError, TransportError},
     grant_node::node_of_address,
+    identifiers::NetworkId as SdkNetworkId,
     mailbox_vault::{self, OwnMailboxGrant as _, SharedVault, mailbox_node},
     port::NodeConnector,
     registration::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetrySchedule},
@@ -44,8 +45,8 @@ pub(in crate::linking::new_device_side::new_device) struct SdkRegistrar<'a, K> {
 }
 
 impl<'a, K: NodeConnector> SdkRegistrar<'a, K> {
-    /// The registrar of the mailboxes in `vault`, over a class U connection to
-    /// `own_node` that `connector` opens.
+    /// The registrar of the mailboxes in `vault`, over class U connections to
+    /// `own_node` that `connector` opens, one for each network.
     pub(in crate::linking::new_device_side::new_device) fn new(
         connector: &'a K,
         vault: &SharedVault,
@@ -71,9 +72,10 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
         // The grants name the node the mailboxes are registered at: one that cannot be
         // named stops the registration before any mailbox is made.
         node_of_address(&self.own_node).map_err(|_| PortError::NewDeviceKeys)?;
-        let mut node = self.connector.connect_own(&self.own_node).await?;
         let mut grants = Vec::with_capacity(networks.len());
         for network in networks {
+            let named = SdkNetworkId::from_proto(network.clone());
+            let mut node = self.connector.connect_own(&named, &self.own_node).await?;
             let existing = mailbox_vault::load_for(&self.vault, network)
                 .map_err(|_| PortError::NewDeviceKeys)?;
             let mailbox = match existing {
@@ -83,6 +85,7 @@ impl<K: NodeConnector> MailboxRegistrar for SdkRegistrar<'_, K> {
             };
             let mut resend = Redial {
                 connector: self.connector,
+                network: &named,
                 own_node: &self.own_node,
                 retry: new_retry(),
             };
@@ -130,6 +133,7 @@ fn registration_error(error: SdkError) -> PortError {
 /// stream that failed may be dead.
 struct Redial<'a, K, R> {
     connector: &'a K,
+    network: &'a SdkNetworkId,
     own_node: &'a str,
     retry: R,
 }
@@ -161,7 +165,10 @@ impl<K: NodeConnector, R: RegisterRetry> Resend<K::Own> for Redial<'_, K, R> {
         }
         // Dial the class U node again, and only that node. A failed dial ends
         // the registration at once.
-        *node = self.connector.connect_own(self.own_node).await?;
+        *node = self
+            .connector
+            .connect_own(self.network, self.own_node)
+            .await?;
         Ok(None)
     }
 }

@@ -9,12 +9,13 @@
 //! This crate and `pigeon-net` are the only client crates that name `libp2p`.
 //!
 //! The crate holds no rule and mints no permit: the witnesses the port methods take are made inside
-//! `pigeon-sdk` alone, and the intro proofs are signed by the `IntroSigner` a caller hands over.
+//! `pigeon-sdk` alone, and the proofs of the device key are signed by the `IntroSigner` and the
+//! `AccessSigner` a caller hands over.
 
 #![deny(missing_docs, clippy::exhaustive_enums, clippy::exhaustive_structs)]
 
+pub mod connector;
 pub mod directory_node;
-pub mod floored_connector;
 mod learn;
 pub mod libp2p_node;
 mod notify;
@@ -22,5 +23,5 @@ pub mod offer;
 pub mod resolve;
 pub mod transport;
 
-pub use floored_connector::{FlooredConnector, Libp2pConnector};
+pub use connector::Libp2pConnector;
 pub use learn::Libp2pNodeProbe;

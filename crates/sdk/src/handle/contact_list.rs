@@ -504,16 +504,13 @@ impl Handle {
     /// no row: read from the first page again. A cursor of another handle is refused the same
     /// way. The pages of one walk that no call refused hold every contact once.
     ///
-    /// **Cost.** It asks no node. Each call checks the signatures of the stored records and of
-    /// the held profile of every contact that has a profile, of the whole list and not only of
-    /// the page, on the owner thread; a contact with no held profile costs none. The name the
-    /// user gave a contact is one more row read for each contact, and so is the contact record
-    /// that holds its username (one read and decode of the record, with a held profile or not). How
-    /// a contact was added and whether a text of it was stored are two more reads of a small row.
-    /// None of them has a signature check. The cost of a call does not depend on the page size,
-    /// so a walk of the whole list pays it once a page: a larger page is fewer reads (ADR 0028
-    /// section 2.9, "Values", has the cost: measured before the read of the username, which adds
-    /// at most 0.3 ms a contact, computed; the two small rows were measured apart).
+    /// **Cost.** It asks no node. Each call reads the records of every contact, of the whole list
+    /// and not only of the page, each record once, on the owner thread. The first read of an open
+    /// account also checks the signatures of the stored records and of the held profile of every
+    /// contact that has a profile; a later read, of a page or of [`Handle::contact_names`], checks
+    /// again only a contact whose stored bytes changed. The cost of a call does not depend on the
+    /// page size, so a walk of the whole list pays the reads once a page: a larger page is fewer
+    /// reads (ADR 0028 section 2.9, "Values", has the measured cost).
     ///
     /// # Errors
     /// The future gives [`HandleError::ContactListChanged`] for a cursor that was made at another
@@ -544,8 +541,8 @@ impl Handle {
     ///
     /// **Cost.** It asks no node and reads the records of `account` alone, with the signature
     /// checks that the row of this contact costs in the list: those of its stored records and of
-    /// its held profile, and none for a contact with no held profile. The cost does not grow with
-    /// the number of contacts.
+    /// its held profile, and none for a contact with no held profile or for bytes that a read of
+    /// the list checked in this open account. The cost does not grow with the number of contacts.
     ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] with the store error for a contact that the list

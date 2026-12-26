@@ -78,7 +78,10 @@ async fn a_synthesized_target_puts_at_the_node_the_held_grant_names() {
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
     assert_eq!(target.provenance(), TargetProvenance::Synthesized);
@@ -123,7 +126,10 @@ async fn accept_through_a_synthesized_target_puts_at_the_node_the_held_grant_nam
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
 
@@ -151,7 +157,10 @@ async fn without_a_held_grant_a_synthesized_target_takes_the_intro_queue_and_put
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
 
     let sent = messenger
@@ -169,10 +178,16 @@ async fn the_target_of_an_unsplit_contact_names_the_nodes_of_its_own_card() {
     let (alice, mut bob, node) = scene(false).await;
     let messenger = Messenger::new(node, &alice.profile, clock()).unwrap();
     let roles = NodeRoles::choose(&[node_address(2)]).unwrap();
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     let bob_node = node_of(&mut bob);
     let bob_messenger = Messenger::new(bob_node, &bob.profile, clock()).unwrap();
-    let own_card = bob_messenger.contact_card(&roles).await.unwrap();
+    let own_card = bob_messenger
+        .contact_card(&crate::NetworkId::public(), &roles)
+        .await
+        .unwrap();
 
     let target = messenger
         .target_of_contact(&SdkAccountId::from_crypto(bob.account_id()), &roles)
@@ -201,7 +216,10 @@ async fn the_target_of_an_account_that_is_no_contact_is_refused_with_no_dial() {
     assert_eq!(mesh.intro_attempts(), 0);
 
     // Control: once Bob is held, the target names his stored account.
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     let held = messenger.target_of_contact(&bob_id, &roles).unwrap();
     assert_eq!(held.account_bytes(), bob.account_id().as_bytes());
     assert_eq!(held.provenance(), TargetProvenance::Synthesized);
@@ -223,7 +241,10 @@ async fn a_synthesized_target_whose_node_serves_another_account_seals_nothing() 
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
     // The node now serves Carol's records whatever account it is asked about.
@@ -277,7 +298,10 @@ async fn a_send_behind_a_queued_put_copy_through_a_synthesized_target_puts_after
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let ahead = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
@@ -313,7 +337,10 @@ async fn a_resend_through_a_synthesized_target_puts_the_copy_at_the_node_of_the_
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
@@ -352,7 +379,10 @@ async fn an_acknowledgement_is_put_at_the_node_of_the_grant_through_a_synthesize
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
     let first = messenger
@@ -392,7 +422,10 @@ async fn a_queued_acknowledgement_moves_with_the_node_of_a_newer_grant() {
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let ack = plant_mailbox_copy(&alice, &bob);
     keep_grant_at(&alice, &bob, 2, 2);
@@ -421,7 +454,10 @@ async fn a_send_behind_a_text_and_an_acknowledgement_through_a_synthesized_targe
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let first = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
     let ack = plant_mailbox_copy(&alice, &bob);
@@ -464,7 +500,10 @@ async fn a_grant_that_names_the_own_class_u_node_takes_the_intro_route_and_puts_
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 1);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
 
@@ -494,7 +533,10 @@ async fn with_unsplit_roles_a_grant_that_names_the_own_node_is_put_there() {
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
     messenger
-        .confirm_senders(&card_at(&bob, ALICE_MAILBOX_NODE))
+        .confirm_senders(
+            &crate::NetworkId::public(),
+            &card_at(&bob, ALICE_MAILBOX_NODE),
+        )
         .await
         .unwrap();
     keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 1);
@@ -521,7 +563,10 @@ async fn a_queued_text_put_copy_whose_grant_names_the_own_class_u_node_goes_by_t
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let waiting = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
     keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
@@ -564,7 +609,10 @@ async fn an_acknowledgement_owed_under_a_withheld_grant_is_not_queued_and_holds_
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 1);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
     let first = messenger
@@ -609,7 +657,10 @@ async fn an_acknowledgement_owed_under_a_usable_grant_is_queued_and_put() {
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let target = messenger.target_of_contact(&bob_id, &roles).unwrap();
     messenger
@@ -650,7 +701,10 @@ async fn a_queued_acknowledgement_whose_grant_names_the_own_class_u_node_ends_an
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let ack = plant_mailbox_copy(&alice, &bob);
     keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
@@ -682,7 +736,10 @@ async fn a_send_behind_a_text_put_copy_whose_grant_names_the_own_class_u_node_is
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let ahead = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
     keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
@@ -722,7 +779,10 @@ async fn a_put_to_an_old_node_that_still_holds_the_version_is_taken_and_nothing_
     let network = SdkNetworkId::from_proto(public());
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
 
     let sent = messenger
@@ -780,6 +840,7 @@ impl LinkingConnector for history::OneNode {
 
     fn connect_linking(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl std::future::Future<Output = Result<ScriptedNode, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
@@ -814,7 +875,10 @@ async fn through_the_handle_a_synthesized_target_puts_at_the_node_of_the_grant()
     let roles = split_roles();
     let receiver = handle.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    handle.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    handle
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let target = handle.target_of_contact(&bob_id, &roles).await.unwrap();
     let text = |bytes: &[u8]| OutgoingText::new(bytes.to_vec()).unwrap();
@@ -862,7 +926,10 @@ async fn a_withheld_text_put_copy_that_the_intro_queue_does_not_take_stays_queue
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let waiting = a_text_waiting_for_a_put(&messenger, &mut inbox, &bob, &network, &mesh).await;
     keep_grant_at(&alice, &bob, ALICE_MAILBOX_NODE, 2);
@@ -903,7 +970,10 @@ async fn withheld_control_copies_that_fill_the_queue_do_not_refuse_the_next_send
     let roles = split_roles();
     let mut inbox = messenger.publish_inbox(&network, &roles).await.unwrap();
     let bob_id = SdkAccountId::from_crypto(bob.account_id());
-    messenger.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    messenger
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     alice.profile.set_outbox_settings(smallest_device_cap());
     keep_grant_of(&alice, &bob);
     let acks: Vec<_> = (0..16).map(|_| plant_mailbox_copy(&alice, &bob)).collect();

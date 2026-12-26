@@ -55,6 +55,7 @@ mod open;
 mod prekeys;
 mod reads;
 mod refusal;
+mod renewal;
 mod round;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,7 @@ mod tests;
 pub(crate) use self::handler::{Opens, ProfileOpens};
 pub(crate) use self::handout::Handout;
 pub use self::reads::{InboxReads, SourceRead};
+pub(super) use self::renewal::Renewal;
 
 /// The shortest wait between two reads of the own mailbox that
 /// [`Receiver::receive`] accepts: 500 ms.
@@ -96,7 +98,7 @@ pub(crate) fn check_poll_interval(interval: Duration) -> Result<(), SdkError> {
 
 /// Reads the mailbox that [`Messenger::publish_inbox`](super::Messenger::publish_inbox)
 /// opened and the intro queue of the same device.
-pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
+pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
     /// The class U connection: the own mailbox.
     mailbox_node: N,
     /// The class N connection: the own intro queue, and the delivery of the
@@ -115,6 +117,10 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode> {
     /// (`Messenger::dial_missing_directory`): a grant that must be confirmed first is dropped, and
     /// so is the answer to an intro.
     directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+    /// The way to another connection of the intro queue, for one that is spent. Boxed, as `reads`.
+    intro_renewal: Box<Renewal<'profile, I>>,
+    /// The same for the directory connection.
+    directory_renewal: Box<Renewal<'profile, Box<dyn ReceiverDirectory + 'profile>>>,
     /// The address of the intro node, the only one a missing directory connection is dialled at.
     named_node: String,
     /// When the directory connection was dialled last (unix seconds on the wall clock of the
@@ -179,6 +185,8 @@ pub(super) struct ReceiverParts<'profile, N, I> {
     pub(super) intro_node: I,
     pub(super) mailbox: OwnMailbox,
     pub(super) directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
+    pub(super) intro_renewal: Renewal<'profile, I>,
+    pub(super) directory_renewal: Renewal<'profile, Box<dyn ReceiverDirectory + 'profile>>,
     /// The address of the intro node.
     pub(super) named_node: String,
     pub(super) pacing: Arc<OutboxPacing>,
@@ -296,6 +304,8 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             intro_node,
             mailbox,
             directory: None,
+            intro_renewal: Renewal::none(),
+            directory_renewal: Renewal::none(),
             named_node: String::new(),
             pacing: Arc::new(OutboxPacing::new()),
             class_u_node: None,
@@ -323,6 +333,8 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             intro_node: nodes.1,
             mailbox,
             directory,
+            intro_renewal: Renewal::none(),
+            directory_renewal: Renewal::none(),
             named_node: String::new(),
             pacing: Arc::new(OutboxPacing::new()),
             class_u_node: None,
@@ -345,6 +357,8 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             intro_node,
             mailbox,
             directory,
+            intro_renewal,
+            directory_renewal,
             named_node,
             pacing,
             class_u_node,
@@ -359,6 +373,8 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             profile,
             opens,
             directory,
+            intro_renewal: Box::new(intro_renewal),
+            directory_renewal: Box::new(directory_renewal),
             named_node,
             // The dial of the opening was the first.
             directory_dialled_at: seconds_on(profile),
@@ -380,17 +396,17 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         }
     }
 
-    /// The address at which the missing directory connection is dialled now: a full day after the
+    /// The network and the address at which the missing directory connection is dialled now: a full day after the
     /// last dial, which counts from here, so one that is cut is not made again by the next read.
     /// `None` too for a receiver that has its connection.
-    pub(super) fn directory_dial_starts(&mut self) -> Option<String> {
+    pub(super) fn directory_dial_starts(&mut self) -> Option<(NetworkId, String)> {
         let now = seconds_on(self.profile);
         if self.directory.is_some() || !period_elapsed(Some(self.directory_dialled_at), now, DAILY)
         {
             return None;
         }
         self.directory_dialled_at = now;
-        Some(self.named_node.clone())
+        Some((self.mailbox.network().clone(), self.named_node.clone()))
     }
 
     /// Takes the `directory` connection that a later dial opened, with the handler that goes with

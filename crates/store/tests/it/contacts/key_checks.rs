@@ -14,8 +14,9 @@ use pigeon_store::contact_device_notices::{
     plant_row_for_a_test,
 };
 use pigeon_store::contacts::{
-    ContactIdentity, MAX_REVOKED_KEYS, RevokedKey, delete_in, held_account_of_claim,
-    identity_of_claim_in, load, replace, revoked_keys_held_in, stored_account_ids, username_of,
+    ContactIdentity, ContactRowNames, MAX_REVOKED_KEYS, RevokedKey, contact_row, delete_in,
+    held_account_of_claim, identity_of_claim_in, load, replace, revoked_keys_held_in,
+    stored_account_ids,
 };
 use pigeon_store::database::Database;
 use pigeon_store::error::{ContactError, StoreError};
@@ -99,11 +100,12 @@ fn an_account_lookup_of_a_full_contact_checks_the_identity_key_only() {
 }
 
 #[test]
-fn the_username_and_the_identity_of_a_full_contact_check_no_device_key() {
+fn the_row_and_the_identity_of_a_full_contact_check_no_device_key() {
     let [full, small] = on_a_full_and_a_small_contact(|database, alice| {
-        username_of(database, alice).unwrap().is_none()
+        let row = contact_row(database, alice).unwrap().unwrap();
+        row.username().is_none()
     });
-    assert_eq!((full, small), ((true, 0), (true, 0)));
+    assert_eq!((full, small), ((true, 1), (true, 1)), "the identity key");
 
     let [full, small] =
         on_a_full_and_a_small_contact(|database, alice| identity_of(database, alice).is_some());
@@ -281,11 +283,14 @@ fn a_key_of_another_type_is_refused_by_every_lookup() {
         held_account_of_claim(&profile.database, alice.as_bytes()),
         Err(MALFORMED)
     );
-    assert_eq!(username_of(&profile.database, &alice), Err(MALFORMED));
+    assert_eq!(
+        contact_row(&profile.database, &alice).err(),
+        Some(MALFORMED)
+    );
 }
 
 #[test]
-fn the_identity_and_the_username_of_a_contact_beside_a_tombstone_are_refused() {
+fn the_identity_and_the_row_of_a_contact_beside_a_tombstone_are_refused() {
     let profile = Profile::new();
     let alice = hold(&profile.database, &revoked(1));
     let name = record_name(&alice);
@@ -296,13 +301,17 @@ fn the_identity_and_the_username_of_a_contact_beside_a_tombstone_are_refused() {
         .unwrap();
     let identity = || identity_account(&profile.database, &alice);
     assert_eq!(identity(), Ok(None), "a deleted contact is none");
-    assert_eq!(username_of(&profile.database, &alice), Ok(None));
+    assert!(contact_row(&profile.database, &alice).unwrap().is_none());
 
     plant_contact_row(&profile.database, &name, &row);
 
     let beside = StoreError::Contact(ContactError::ContactTombstoneMalformed);
     assert_eq!(identity(), Err(beside));
-    assert_eq!(username_of(&profile.database, &alice), Err(beside));
+    let names = ContactRowNames::stored(&profile.database).unwrap();
+    assert_eq!(
+        names.refuse_beside_tombstone(&profile.database, &alice),
+        Err(beside)
+    );
     assert_eq!(load(&profile.database, &alice).err(), Some(beside));
 }
 

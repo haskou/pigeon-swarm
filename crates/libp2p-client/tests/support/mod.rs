@@ -14,6 +14,7 @@ pub mod existing;
 #[path = "../../../sdk/src/faulty.rs"]
 pub mod faulty;
 pub mod ids;
+pub mod invitation;
 pub mod log_capture;
 pub mod mailboxes;
 #[path = "../../../sdk/tests/support/networks.rs"]
@@ -54,7 +55,9 @@ use pigeon_sdk::{
     linking::LinkingGuard,
     messenger::MIN_RECEIVE_POLL_INTERVAL,
     node_address::{ThirdPartyAddresses, TypedNodes},
-    port::{DirectoryConnector, IntroNode, NodeConnector, OwnMailboxNode, SendPermit},
+    port::{
+        DirectoryConnector, IntroNode, NetworkEntry, NodeConnector, OwnMailboxNode, SendPermit,
+    },
 };
 use pigeon_store::own_mailboxes::OwnMailbox;
 
@@ -85,19 +88,25 @@ pub fn connector() -> Libp2pConnector {
     )
 }
 
-/// A class U connection to the node at `address`, which the test started.
+/// A class U connection in the public network to the node at `address`, which the test started.
 pub async fn connect_own(address: &str) -> Result<Libp2pNode<ClassU>, TransportError> {
-    connector().connect_own(address).await
+    connector()
+        .connect_own(&pigeon_sdk::NetworkId::public(), address)
+        .await
 }
 
-/// A class N connection to the node at `address`, which the test started.
+/// A class N connection in the public network to the node at `address`, which the test started.
 pub async fn connect_outbound(address: &str) -> Result<Libp2pNode<ClassN>, TransportError> {
-    connector().connect_outbound(address).await
+    connector()
+        .connect_outbound(NetworkEntry::public(), address)
+        .await
 }
 
-/// A directory connection to the node at `address`, which the test started.
+/// A directory connection in the public network to the node at `address`, which the test started.
 pub async fn connect_directory(address: &str) -> Result<Libp2pDirectoryNode, TransportError> {
-    connector().connect_directory(address).await
+    connector()
+        .connect_directory(NetworkEntry::public(), address)
+        .await
 }
 
 /// The account of a [`TestProfile`]: an account other than the one under test,
@@ -249,7 +258,12 @@ pub async fn publish_and_observe(
     devices: &DeviceSet,
 ) {
     let sender = TestSender::new();
-    let mut directory = DirectoryClient::new(connector().connect_directory(address).await.unwrap());
+    let mut directory = DirectoryClient::new(
+        connector()
+            .connect_directory(NetworkEntry::public(), address)
+            .await
+            .unwrap(),
+    );
     let list = signed_device_list(account, version, devices);
     directory
         .publish_record(RecordKind::DeviceList, list, sender.permit())
@@ -341,8 +355,18 @@ pub fn kept_versions(
 /// copies them to another one by itself.
 pub async fn relay_records(from: &str, to: &str, account_id: [u8; 32]) {
     let [mut source, mut target] = [
-        DirectoryClient::new(connector().connect_directory(from).await.unwrap()),
-        DirectoryClient::new(connector().connect_directory(to).await.unwrap()),
+        DirectoryClient::new(
+            connector()
+                .connect_directory(NetworkEntry::public(), from)
+                .await
+                .unwrap(),
+        ),
+        DirectoryClient::new(
+            connector()
+                .connect_directory(NetworkEntry::public(), to)
+                .await
+                .unwrap(),
+        ),
     ];
     let identity_doc = source
         .fetch_record(FetchKind::IdentityDoc, account_id)
@@ -367,7 +391,10 @@ pub async fn through(
     plan: &FaultPlan,
 ) -> DirectoryClient<Faulty<<Libp2pConnector as DirectoryConnector>::Node>> {
     DirectoryClient::new(Faulty::new(
-        connector().connect_directory(address).await.unwrap(),
+        connector()
+            .connect_directory(NetworkEntry::public(), address)
+            .await
+            .unwrap(),
         plan.clone(),
     ))
 }

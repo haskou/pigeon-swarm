@@ -16,7 +16,8 @@
 //! per mailbox (`pigeon_core::rotation::rounds::join`), so a replayed list draws
 //! nothing. One draw per mailbox through [`DelayDraw`] (its failure fails the
 //! step), one clock read (a notice time before 1970 reads 0, the schedule
-//! refuses it), one compare-and-swap write.
+//! refuses it), one compare-and-swap write. In the same transaction every network of the account is
+//! noted as one that does not know the revocation yet (`revocation_reach`).
 
 use pigeon_core::{
     outbox::settings::OutboxSettings,
@@ -40,8 +41,9 @@ use crate::{
     error::SdkError,
     profile::{
         Profile,
-        devices::rotation_schedule::{
-            CoreRotationDelay, DelayDraw, HedgedDelayDraw, round_refusal,
+        devices::{
+            revocation_reach,
+            rotation_schedule::{CoreRotationDelay, DelayDraw, HedgedDelayDraw, round_refusal},
         },
         directory::{queue_drop::QueueDrop, revoked_rows},
         read_setting,
@@ -116,6 +118,7 @@ fn join_in(
     delete_revoked_rows(transaction, transition, &queue)?;
     let own_key = transition.anchor().own_key();
     if transition.observed().is_revoked(own_key) {
+        revocation_reach::no_network_waits(transaction)?;
         return drop_every_copy(transaction, schedule).map_err(own_store_error);
     }
     let revoked: Vec<DeviceAuthPublicKey> = transition
@@ -127,6 +130,11 @@ fn join_in(
     if revoked.is_empty() {
         return Ok(());
     }
+    revocation_reach::every_network_lacks_it(
+        transaction,
+        schedule.database,
+        transition.observed().account_id(),
+    )?;
     let now = unix_seconds(schedule.clock)?;
     let mailboxes = own_mailboxes::networks(schedule.database).map_err(own_store_error)?;
     let read = rotation_mark::read_in(transaction).map_err(own_store_error)?;

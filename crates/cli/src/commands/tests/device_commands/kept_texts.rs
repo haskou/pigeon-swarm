@@ -42,7 +42,7 @@ fn a_kept_revocation_of_a_sibling_names_publish_device_list() {
         "pigeon-cli: the revocation of device 2 is kept on this device and no node confirmed it: \
          devices shows it revoked here, and nodes and contacts learn it only when a list that \
          revokes it reaches them; run pigeon-cli publish-device-list --profile <PROFILE> \
-         --node <NODE> to publish it."
+         --node <NODE> --network <NETWORK> to publish it."
     );
     assert_no_banned_word(&text);
 }

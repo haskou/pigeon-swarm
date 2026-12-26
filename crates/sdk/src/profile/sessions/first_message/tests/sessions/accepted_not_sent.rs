@@ -26,7 +26,7 @@ use crate::{
     DeliveryState,
     contact_card::ContactCard,
     error::{IntroSendError, TransportError},
-    messenger::{AcceptReport, Delivery, ReplyNotMade},
+    messenger::{AcceptReport, CheckedNames, Delivery, ReplyNotMade},
     profile::{CopyRoute, QueueCopy},
 };
 
@@ -45,7 +45,8 @@ fn assert_accepted(run: &Kept<'_>, bob: &Party) {
             .is_correspondent_crypto(&bob.account_id())
             .unwrap()
     );
-    let listed = run.messenger.listed_contacts().unwrap();
+    let mut checked = CheckedNames::default();
+    let listed = run.messenger.listed_contacts(&mut checked).unwrap();
     assert_eq!(listed.contacts.len(), 1, "the contact list holds him");
     assert!(!holds_request_of(run.alice, bob), "the request is over");
 }

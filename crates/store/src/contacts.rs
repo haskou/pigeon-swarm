@@ -17,6 +17,7 @@ mod codec;
 mod listing;
 mod reload_pairs;
 mod revoked;
+mod row;
 mod tombstone;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
@@ -33,11 +34,13 @@ pub use self::checkpoint::KeyAddedAt;
 pub use self::codec::PlantedRow;
 pub use self::listing::{
     ContactIdentity, held_account_of_claim, identity_of_claim_in, revoked_keys_held_in,
-    shows_a_removed_device_in, stored_account_ids, username_of,
+    shows_a_removed_device_in, stored_account_ids,
 };
 pub(crate) use self::listing::{account_of_contact_named, stored_account_hexes};
 pub use self::reload_pairs::{MAX_ALLOWED_PAIRS, MAX_PINNED_PAIRS, ReloadPair};
 pub use self::revoked::{MAX_REVOKED_KEYS, RevokedKey};
+pub(crate) use self::row::row_of_contact_named;
+pub use self::row::{ContactBytes, ContactRow, ContactRowNames, contact_row};
 pub(crate) use self::tombstone::NAME_PREFIX as TOMBSTONE_PREFIX;
 pub(crate) use self::tombstone::check_deletable_in;
 pub use self::tombstone::{MAX_TOMBSTONE_BYTES, Tombstone, delete_in, load_tombstone};

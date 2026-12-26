@@ -165,7 +165,10 @@ impl<'a> Kept<'a> {
         let inbox = messenger.publish_inbox(&network, &roles()).await.unwrap();
         let card = card_at(bob, 1);
         if known {
-            messenger.confirm_senders(&card).await.unwrap();
+            messenger
+                .confirm_senders(&crate::NetworkId::public(), &card)
+                .await
+                .unwrap();
         }
         Self {
             alice,

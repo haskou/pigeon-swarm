@@ -229,9 +229,15 @@ async fn a_newer_profile_is_told_and_an_equal_one_is_not() {
         let mut changes = started(&handle).await;
         let card = card_of(&bob.account_id());
 
-        handle.fetch_contact_profile(&card).await.unwrap();
+        handle
+            .fetch_contact_profile(&crate::NetworkId::public(), &card)
+            .await
+            .unwrap();
         let newer = next_or_quiet(&mut changes).await;
-        handle.fetch_contact_profile(&card).await.unwrap();
+        handle
+            .fetch_contact_profile(&crate::NetworkId::public(), &card)
+            .await
+            .unwrap();
         let equal = next_or_quiet(&mut changes).await;
 
         assert_eq!(newer, Some(ContactNameChange::Of(of(&bob))));

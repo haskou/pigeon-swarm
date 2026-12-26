@@ -47,7 +47,7 @@ use crate::{
     notify::mailbox_subscribe,
     offer::{NotifyFloors, mailbox_offer},
     resolve::Admission,
-    transport::Connection,
+    transport::{Access, Connection},
 };
 
 use self::held::{Exchange, Slot};
@@ -108,20 +108,22 @@ impl<Class> Libp2pNode<Class> {
     /// or above it makes the first request fail with a cause that names the protocol and the
     /// floor. `notify` holds the lowest versions of the two notify protocols: a stream of a
     /// protocol whose floor is above this release is not opened. `admission` says who wrote
-    /// `address` and judges every address a name in it resolves to.
+    /// `address` and judges every address a name in it resolves to. `access` is the network that
+    /// the connection enters.
     ///
     /// # Errors
     /// [`TransportError`] for a floor above the version of this release, a malformed address, a
-    /// failed or timed-out dial.
+    /// failed or timed-out dial, a network that the node did not open.
     pub async fn connect_with_floors(
         address: &str,
         floor: u32,
         notify: NotifyFloors,
         admission: Admission,
+        access: Access<'_>,
     ) -> Result<Self, TransportError> {
         let offer = mailbox_offer(floor).map_err(TransportError::connect)?;
         Ok(Self {
-            connection: Connection::open(address, offer, admission)
+            connection: Connection::open(address, offer, admission, access)
                 .await?
                 .with_notify_floors(notify),
             read: Slot::empty(),

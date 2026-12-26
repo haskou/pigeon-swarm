@@ -61,7 +61,8 @@ const HELD: [Held; 5] = [
         waiting: |script| Script::count(&script.directory_connects),
         open: |script| script.directory_gate.open(),
         call: |handle, _| {
-            let confirm = handle.confirm_senders(&card_of(bob_id().as_crypto()));
+            let confirm =
+                handle.confirm_senders(&crate::NetworkId::public(), &card_of(bob_id().as_crypto()));
             Box::pin(async move { outcome(confirm.await, |account| format!("{account:?}")) })
         },
     },

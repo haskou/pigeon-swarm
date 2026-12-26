@@ -20,7 +20,7 @@ use crate::{
     error::SdkError,
     identifiers::DeviceId,
     identity::{DeviceIdentity, Published},
-    port::DirectoryConnector,
+    port::{DirectoryConnector, NetworkEntry},
     profile::Profile,
 };
 
@@ -169,7 +169,9 @@ impl RecoveryCandidate {
             profile.crypto_device_id(),
             profile.signer().registration_id(),
         );
-        let node = connector.connect_directory(&self.node_address).await?;
+        let node = connector
+            .connect_directory(NetworkEntry::public(), &self.node_address)
+            .await?;
         let mut directory = DirectoryClient::new(node);
         let device_key = profile.signer().public_key().map_err(SdkError::from)?;
 

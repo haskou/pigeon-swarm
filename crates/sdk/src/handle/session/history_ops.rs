@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The commands that mark, retain or delete the local chat history: each is one call of the profile
-//! in the owner thread, with no await, so it is never cut short half way.
+//! in the owner thread, with no await, so it is never cut short half way. The deletion of old rows
+//! that a retention setting sets off is the one work that goes on after its command.
 
 use pigeon_core::history::retention::RetentionSetting;
 
@@ -32,17 +33,26 @@ where
     }
 
     /// Stores the retention setting (`None`: off); a setting that turns retention on or lowers
-    /// the count prunes at once, until the handle closes.
+    /// the count opens a run of the prune, which the session does part by part. While a run is open
+    /// the answer waits for its end, whatever the setting is, so its end is what the answer tells.
+    /// With no run open, a count that is not lower answers at once: rows that a run cut by a close
+    /// left wait for the next run.
     pub(super) fn set_history_retention(
         &mut self,
         retention: Slot<Option<RetentionSetting>>,
         reply: Reply<()>,
     ) {
-        reply.send(
-            self.profile
-                .write_history_retention(retention.into_inner(), &self.interrupts.shutdown)
-                .map_err(read_error),
-        );
+        match self.profile.write_history_retention(retention.into_inner()) {
+            Ok(runs_now) => {
+                if runs_now {
+                    self.prune.begin(self.profile);
+                }
+                if let Some(reply) = self.prune.wait(reply) {
+                    reply.send(Ok(()));
+                }
+            }
+            Err(error) => reply.send(Err(read_error(error))),
+        }
     }
 
     /// Deletes the conversation with `account`.

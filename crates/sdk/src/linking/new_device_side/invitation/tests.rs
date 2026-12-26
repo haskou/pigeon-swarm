@@ -95,7 +95,10 @@ async fn after_a_corrected_time_the_check_code_is_the_one_of_the_accepted_bundle
     let (address, peer) = node_address();
     let connector = ScriptedConnector::serving(&peer, &placeholder.bundle);
     connector.refuse_publishes_with(vec![TransportError::TimestampRefused { node_time_ms }]);
-    let mut node = connector.connect_linking(&address).await.expect("node");
+    let mut node = connector
+        .connect_linking(&crate::NetworkId::public(), &address)
+        .await
+        .expect("node");
 
     let invitation = Invitation::publish(connector, &[address], clock as _)
         .await

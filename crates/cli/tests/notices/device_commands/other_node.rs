@@ -95,7 +95,7 @@ impl TwoNodes {
         runtime().block_on(async {
             Messenger::new(connector(), &profile, Arc::new(SystemClock))
                 .unwrap()
-                .add_contact(&self.card)
+                .add_contact(&pigeon_sdk::NetworkId::public(), &self.card)
                 .await
                 .unwrap();
         });
@@ -215,6 +215,8 @@ fn a_removal_published_to_a_node_that_served_the_account_reaches_the_contact_tha
             &nodes.account.first_profile.to_string_lossy(),
             "--node",
             &nodes.contact.address,
+            "--network",
+            NETWORK_HEX,
         ],
         &format!("{PASSWORD}\n{PASSWORD}\n"),
         Input::Closed,

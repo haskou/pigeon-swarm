@@ -39,6 +39,7 @@ mod kept_first_records;
 mod opened_account;
 mod reconcile;
 mod revoke;
+mod revoke_in_networks;
 
 pub(crate) use revoke::publish_revocation;
 

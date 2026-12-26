@@ -54,7 +54,7 @@ fn mesh_of(bob: &Known, indexes: &[u8], silent: &[u8]) -> Mesh {
 /// Adds Bob by a card of the nodes `indexes`, every one of which serves him.
 async fn add_by_card(scene: &Scene, bob: &Known, indexes: &[u8]) -> AddedContact {
     messenger(mesh_of(bob, indexes, &[]), scene)
-        .add_contact(&card(bob, indexes))
+        .add_contact(&crate::NetworkId::public(), &card(bob, indexes))
         .await
         .unwrap()
 }
@@ -62,7 +62,11 @@ async fn add_by_card(scene: &Scene, bob: &Known, indexes: &[u8]) -> AddedContact
 /// Adds Bob by his username, asked at the own directory node.
 async fn add_by_username(scene: &Scene, bob: &Known) -> AddedContact {
     messenger(mesh_of(bob, &[NAMED], &[]), scene)
-        .add_contact_from_entry(&found(&bob.account_id()), &roles_at(&address(NAMED)))
+        .add_contact_from_entry(
+            &crate::NetworkId::public(),
+            &found(&bob.account_id()),
+            &roles_at(&address(NAMED)),
+        )
         .await
         .unwrap()
 }
@@ -111,7 +115,7 @@ async fn a_card_add_keeps_the_intro_nodes_that_answered_and_no_silent_or_mailbox
     let mesh = mesh_of(&bob, &[1, 2, 4], &[3]);
 
     let added = messenger(mesh, &scene)
-        .add_contact(&card(&bob, &[1, 4, 3, 2]))
+        .add_contact(&crate::NetworkId::public(), &card(&bob, &[1, 4, 3, 2]))
         .await
         .unwrap();
     let scene = scene.restart();
@@ -148,7 +152,7 @@ async fn add_served_by(scene: &Scene, bob: &Known, intros: &[(u8, &Served)]) -> 
         indexes.push(*index);
     }
     messenger(mesh, scene)
-        .add_contact(&card(bob, &indexes))
+        .add_contact(&crate::NetworkId::public(), &card(bob, &indexes))
         .await
         .unwrap()
 }
@@ -251,7 +255,7 @@ async fn the_same_card_again_is_unchanged_and_keeps_only_the_nodes_that_answer_n
 
     let again = add_by_card(&scene, &bob, &[1, 2, 3]).await;
     let one_silent = messenger(mesh_of(&bob, &[2], &[3]), &scene)
-        .add_contact(&card(&bob, &[1, 2, 3]))
+        .add_contact(&crate::NetworkId::public(), &card(&bob, &[1, 2, 3]))
         .await
         .unwrap();
     let scene = scene.restart();
@@ -312,7 +316,9 @@ async fn a_refused_add_and_a_card_with_no_answer_leave_the_kept_nodes() {
     let damaging = serving(&address(2), &bob.account_id(), &damaged);
 
     let refusal_of = async |mesh: Mesh| {
-        let refused = messenger(mesh, &scene).add_contact(&card(&bob, &[2])).await;
+        let refused = messenger(mesh, &scene)
+            .add_contact(&crate::NetworkId::public(), &card(&bob, &[2]))
+            .await;
         refused.unwrap_err()
     };
     assert_eq!(

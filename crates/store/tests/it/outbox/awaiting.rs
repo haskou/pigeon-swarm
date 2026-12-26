@@ -6,7 +6,6 @@
 //! copy.
 
 use pigeon_core::outbox::attempt::Attempt;
-use pigeon_core::outbox::inbox_read::{AckPlace, AckReach};
 use pigeon_core::outbox::settings::{CapKind, OutboxSettings};
 use pigeon_core::outbox::state::{Admission, CopyKind, DeliveryState, Round, Trigger};
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
@@ -109,7 +108,7 @@ fn a_taken_message_copy_awaits_in_its_record_and_a_taken_control_copy_is_sent() 
         Some(DeliveryState::Sent)
     );
     let name = profile.database.names_with_prefix("outbox.s.v1.").unwrap();
-    assert_eq!(profile.database.get(&name[0]).unwrap().unwrap().len(), 78);
+    assert_eq!(profile.database.get(&name[0]).unwrap().unwrap().len(), 77);
     let record = awaiting_record(&profile.database, &device, &id(1, 0))
         .unwrap()
         .unwrap();
@@ -118,11 +117,7 @@ fn a_taken_message_copy_awaits_in_its_record_and_a_taken_control_copy_is_sent() 
     assert_eq!(record.wait().sent_at, NOW + 5);
     assert_eq!(record.wait().due_at, NOW + 5 + all.reseal_wait().as_secs());
     assert_eq!(record.state(), SealedBlob::for_tests(&[]).state);
-    let place = AckPlace {
-        network: &[1],
-        reach: AckReach::OwnNetwork,
-    };
-    assert_eq!(record.ack_place(), place);
+    assert_eq!(record.network(), [1]);
 }
 
 #[test]

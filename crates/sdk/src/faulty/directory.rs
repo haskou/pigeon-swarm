@@ -9,8 +9,9 @@ use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse};
 
 use super::{Action, Connection, Fault, Faulty, Op, settle};
 use pigeon_sdk::{
+    NetworkId,
     error::TransportError,
-    port::{DirectoryConnector, DirectoryNode, LinkingConnector, ViaClient},
+    port::{DirectoryConnector, DirectoryNode, LinkingConnector, NetworkEntry, ViaClient},
 };
 
 /// The account a directory request names, if it names one.
@@ -62,6 +63,10 @@ impl<N: DirectoryNode> Faulty<N> {
 impl<N: DirectoryNode> DirectoryNode for Faulty<N> {
     fn node_peer_id(&self) -> Vec<u8> {
         self.inner.node_peer_id()
+    }
+
+    fn is_spent(&self) -> bool {
+        self.inner.is_spent()
     }
 
     fn request(
@@ -134,9 +139,13 @@ impl<N: DirectoryNode> Faulty<N> {
 impl<C: DirectoryConnector> DirectoryConnector for Faulty<C> {
     type Node = Faulty<C::Node>;
 
-    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self::Node, TransportError> {
         let verdict = self.dial(Connection::Directory, address);
-        let node = settle(&verdict, || self.inner.connect_directory(address)).await?;
+        let node = settle(&verdict, || self.inner.connect_directory(entry, address)).await?;
         Ok(self.connection(node, Connection::Directory, address))
     }
 }
@@ -148,8 +157,9 @@ impl<C: LinkingConnector> LinkingConnector for Faulty<C> {
 
     fn connect_linking(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
-        self.inner.connect_linking(address)
+        self.inner.connect_linking(network, address)
     }
 }

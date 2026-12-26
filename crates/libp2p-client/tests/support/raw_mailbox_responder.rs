@@ -44,7 +44,7 @@ pub const FIXED_NONCE: [u8; 32] = [7; 32];
 /// A responder that reads a request as raw bytes and writes a response as raw
 /// bytes.
 #[derive(Clone, Default)]
-struct RawCodec;
+pub struct RawCodec;
 
 impl request_response::Codec for RawCodec {
     type Protocol = StreamProtocol;

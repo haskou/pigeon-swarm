@@ -54,7 +54,7 @@ use pigeon_core::registration::resign::SignedFloor;
 pub(crate) use record::PendingPublication;
 pub(crate) use refill::Refill;
 #[cfg(test)]
-pub(crate) use refill::{ledgered_ids, plant_published_node, retired_ids};
+pub(crate) use refill::{is_marked_resent, ledgered_ids, plant_published_node, retired_ids};
 pub(crate) use send::send_publication;
 use signed_floor::StoredFloor;
 

@@ -7,7 +7,9 @@ use std::future::Future;
 use super::{Handle, HandleError, command::Command, local_read::LocalRead, wire::Slot};
 use crate::{
     AsMessagingTarget, ContactProfileFetch, NodeRoles, OwnDeviceRow, OwnProfile, ProfileEdit,
-    PublicProfile, StoredNode, identifiers::AccountId, node_address::KnownNode,
+    PublicProfile, StoredNode,
+    identifiers::{AccountId, NetworkId},
+    node_address::KnownNode,
 };
 
 impl Handle {
@@ -58,31 +60,35 @@ impl Handle {
     }
 
     /// Signs `edit` as the next version of the own profile and publishes it at the directory node
-    /// of `roles`: [`Messenger::publish_own_profile`].
+    /// of `roles` in `network`: [`Messenger::publish_own_profile`].
     ///
     /// [`Messenger::publish_own_profile`]: crate::Messenger::publish_own_profile
     pub fn publish_own_profile(
         &self,
+        network: &NetworkId,
         roles: &NodeRoles,
         edit: ProfileEdit,
     ) -> impl Future<Output = Result<OwnProfile, HandleError>> + Send + use<> {
         self.call(|reply| Command::PublishOwnProfile {
+            network: Slot::new(network.clone()),
             roles: Slot::new(roles.clone()),
             edit: Slot::new(edit),
             reply,
         })
     }
 
-    /// Fetches the profile of the contact `target` names and holds it when it verifies:
+    /// Fetches the profile of the contact `target` names in `network` and holds it when it verifies:
     /// [`Messenger::fetch_contact_profile`]. `target` is a [`ContactCard`](crate::ContactCard) or
     /// a [`MessagingTarget`](crate::MessagingTarget).
     ///
     /// [`Messenger::fetch_contact_profile`]: crate::Messenger::fetch_contact_profile
     pub fn fetch_contact_profile<T: AsMessagingTarget + ?Sized>(
         &self,
+        network: &NetworkId,
         target: &T,
     ) -> impl Future<Output = Result<ContactProfileFetch, HandleError>> + Send + use<T> {
         self.call(|reply| Command::FetchContactProfile {
+            network: Slot::new(network.clone()),
             target: Slot::new(target.messaging_target()),
             reply,
         })

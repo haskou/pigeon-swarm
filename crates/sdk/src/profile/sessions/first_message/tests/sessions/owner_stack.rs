@@ -25,7 +25,10 @@ async fn a_send_behind_a_queued_acknowledgement_fits_the_small_stack_of_these_te
     let network = SdkNetworkId::from_proto(public());
     let roles = NodeRoles::choose(&[node_address(5), node_address(2)]).unwrap();
     let receiver = handle.publish_inbox(&network, &roles).await.unwrap();
-    handle.confirm_senders(&card_at(&bob, 2)).await.unwrap();
+    handle
+        .confirm_senders(&crate::NetworkId::public(), &card_at(&bob, 2))
+        .await
+        .unwrap();
     keep_grant_of(&alice, &bob);
     let account = SdkAccountId::from_crypto(bob.account_id());
     let target = handle.target_of_contact(&account, &roles).await.unwrap();

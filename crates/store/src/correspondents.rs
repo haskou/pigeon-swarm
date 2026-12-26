@@ -26,7 +26,8 @@ pub mod trust;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
 
-use crate::database::{Database, RawRecords, Transaction};
+use crate::contacts::ContactRow;
+use crate::database::{Database, RawRecords, Transaction, range_of_prefix};
 use crate::error::{ContactError, MessageRequestError, StoreError};
 use crate::{contacts, message_requests};
 
@@ -238,12 +239,8 @@ pub struct AcceptedAccounts {
     pub skipped: usize,
 }
 
-/// The one listing of the accepted correspondents that hold a stored contact: one range of the
-/// correspondent records, then one contact row for each of them. A contact that no correspondent
-/// record names (every stranger whose first message was read) is never read, so the cost is the
-/// number of accepted correspondents. A correspondent without a stored contact is not listed; a
-/// damaged correspondent record or contact row is skipped and counted, never an error: it must
-/// not hold a rotation of the mailbox, the linking of a device or a settle of acknowledgements.
+/// The accepted correspondents that hold a stored contact, by their accounts alone: the walk of
+/// [`visit_accepted_contacts`].
 ///
 /// # Errors
 ///
@@ -267,27 +264,55 @@ pub fn accepted_account_ids_in(
 /// The body of [`accepted_account_ids`].
 fn accepted_in_rows(rows: &impl RawRecords) -> Result<AcceptedAccounts, StoreError> {
     let mut accounts = Vec::new();
+    let skipped = walk(rows, |_, contact| {
+        accounts.push(*contact.account_id());
+        Ok::<_, StoreError>(())
+    })?;
+    Ok(AcceptedAccounts { accounts, skipped })
+}
+
+/// Gives `visit` each accepted correspondent that holds a stored contact, with how it was accepted
+/// and the contact as this one read of its record gives it, ascending by the bytes of the account.
+/// Returns how many could not be read. One contact at a time is in memory.
+///
+/// # Errors
+///
+/// As [`accepted_account_ids`], and the first error of `visit`, which ends the walk.
+pub fn visit_accepted_contacts<E: From<StoreError>>(
+    database: &Database,
+    visit: impl FnMut(AcceptedBy, ContactRow) -> Result<(), E>,
+) -> Result<usize, E> {
+    walk(database, visit)
+}
+
+/// The one listing of the accepted correspondents that hold a stored contact: one range of the
+/// correspondent records, then one contact row for each of them. A contact that no correspondent
+/// record names (every stranger whose first message was read) is never read, so the cost is the
+/// number of accepted correspondents. A correspondent without a stored contact is not listed; a
+/// damaged correspondent record or contact row is skipped and counted, never an error: it must
+/// not hold a rotation of the mailbox, the linking of a device or a settle of acknowledgements.
+fn walk<E: From<StoreError>>(
+    rows: &impl RawRecords,
+    mut visit: impl FnMut(AcceptedBy, ContactRow) -> Result<(), E>,
+) -> Result<usize, E> {
     let mut skipped = 0;
-    for name in rows.names_with_prefix(NAME_PREFIX)? {
+    let (first, end) = range_of_prefix(NAME_PREFIX);
+    for (name, stored) in rows.read_name_range(&first, &end)? {
         let Some(digits) = name.strip_prefix(NAME_PREFIX) else {
             continue;
         };
-        match rows.get(&name)? {
-            Some(stored) if AcceptedBy::decode(&stored).is_ok() => {}
-            Some(_) => {
-                skipped += 1;
-                continue;
-            }
-            None => continue,
-        }
-        match contacts::account_of_contact_named(rows, digits) {
-            Ok(Some(account)) => accounts.push(account),
+        let Ok(by) = AcceptedBy::decode(&stored) else {
+            skipped += 1;
+            continue;
+        };
+        match contacts::row_of_contact_named(rows, digits) {
+            Ok(Some(contact)) => visit(by, contact)?,
             Ok(None) => {}
             Err(StoreError::Contact(ContactError::ContactMalformed)) => skipped += 1,
-            Err(other) => return Err(other),
+            Err(other) => return Err(other.into()),
         }
     }
-    Ok(AcceptedAccounts { accounts, skipped })
+    Ok(skipped)
 }
 
 /// Removes `account_id` from the accepted correspondents, inside `transaction`: a deleted contact

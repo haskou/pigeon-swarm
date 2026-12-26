@@ -26,6 +26,7 @@ use super::{
     recheck::while_unlocked,
     request_texts::note_deleted_texts,
     sinks::{OutputKind, Sinks},
+    unreached::write_what_is_left,
     write_card,
 };
 use crate::{
@@ -132,7 +133,7 @@ async fn send_to_card(
     tracing::info!("inbox registered");
     resend_before_a_send(messenger, &mut receiver, profile, card, &network).await;
     if let Some(path) = &args.card_out {
-        write_card(path, &messenger.contact_card(&roles).await?)?;
+        write_card(path, &messenger.contact_card(&network, &roles).await?)?;
     }
     Ok(messenger
         .send(&mut receiver, card, &network, input.message())
@@ -457,7 +458,9 @@ impl ShownRequest {
 /// and the rotation of the own mailbox after an own-device revocation (spec
 /// section 4.5.7) for its whole run, on the nodes of `--node` and the clock of
 /// the profile, for the network of `--network` only: a change published in
-/// another network is noticed at the next command on that network.
+/// another network is noticed at the next command on that network. The re-check
+/// also tells that network a revocation it does not know, and at its end the
+/// command names on standard error the networks that still do not know it.
 ///
 /// # Errors
 /// [`CommandError`] for a node that cannot be used, a timeout, (with
@@ -484,7 +487,7 @@ pub(super) async fn receive_with_fallback_poll(
     fallback_poll: Duration,
 ) -> Result<(), CommandError> {
     let messenger = messenger(profile, connector(&args.node, args.dial.third_party))?;
-    while_unlocked(
+    let received = while_unlocked(
         &messenger,
         args,
         Box::pin(receive_one(
@@ -495,7 +498,10 @@ pub(super) async fn receive_with_fallback_poll(
             fallback_poll,
         )),
     )
-    .await
+    .await;
+    // Also after a wait that ended without a message: the re-check ran beside it.
+    let named = write_what_is_left(profile, &mut std::io::stderr());
+    received.and(named)
 }
 
 /// The wait of [`receive`]: the inbox, the card, one message.
@@ -508,13 +514,13 @@ async fn receive_one(
 ) -> Result<(), CommandError> {
     let expected_card = args.expect_sender.as_deref().map(read_card).transpose()?;
     let roles = NodeRoles::choose(&args.node)?;
-    let mut receiver = messenger
-        .publish_inbox(&network(&args.network.0)?, &roles)
-        .await?;
-    write_card(&args.card_out, &messenger.contact_card(&roles).await?)?;
+    let network = network(&args.network.0)?;
+    let mut receiver = messenger.publish_inbox(&network, &roles).await?;
+    let card = messenger.contact_card(&network, &roles).await?;
+    write_card(&args.card_out, &card)?;
     let expected_sender = match &expected_card {
         Some(card) => Some(pigeon_sdk::lowercase_hex(
-            messenger.confirm_senders(card).await?.as_bytes(),
+            messenger.confirm_senders(&network, card).await?.as_bytes(),
         )),
         None => None,
     };

@@ -102,7 +102,7 @@ fn stuck_profile(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
         let authorization = restored.authorize(NEW_PASSWORD).unwrap();
         let mut node = DirectoryClient::new(
             crate::notice_support::connector()
-                .connect_directory(&account.address)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &account.address)
                 .await
                 .unwrap(),
         );
@@ -309,9 +309,13 @@ struct AnotherNode(String);
 impl DirectoryConnector for AnotherNode {
     type Node = <pigeon_libp2p_client::Libp2pConnector as DirectoryConnector>::Node;
 
-    async fn connect_directory(&self, _address: &str) -> Result<Self::Node, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        _address: &str,
+    ) -> Result<Self::Node, TransportError> {
         crate::notice_support::connector()
-            .connect_directory(&self.0)
+            .connect_directory(entry, &self.0)
             .await
     }
 }
@@ -388,7 +392,7 @@ fn remove_from_the_first_device(account: &OneDevice, profile: &Path) {
     let authorization = first.authorize(PASSWORD.as_bytes()).unwrap();
     let revoked = block_on(async {
         let node = crate::notice_support::connector()
-            .connect_directory(&account.address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &account.address)
             .await
             .unwrap();
         first

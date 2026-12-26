@@ -34,9 +34,15 @@ async fn an_account_marked_changed_is_refused_by_both_adds_before_any_node_is_as
     let mesh = serving(&node, &bob.account_id(), &served);
     let messenger = messenger(mesh.clone(), &scene);
 
-    let by_card = messenger.add_contact(&bob.card(&[&node])).await;
+    let by_card = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await;
     let by_entry = messenger
-        .add_contact_from_entry(&found(&bob.account_id()), &roles_at(&node))
+        .add_contact_from_entry(
+            &crate::NetworkId::public(),
+            &found(&bob.account_id()),
+            &roles_at(&node),
+        )
         .await;
 
     for refused in [by_card, by_entry] {
@@ -67,7 +73,10 @@ async fn the_number_of_a_refused_account_is_read_and_reconfirmed_and_then_the_ad
         .reconfirm_contact(&own, &account, number.digits())
         .unwrap();
 
-    let added = messenger.add_contact(&bob.card(&[&node])).await.unwrap();
+    let added = messenger
+        .add_contact(&crate::NetworkId::public(), &bob.card(&[&node]))
+        .await
+        .unwrap();
 
     assert!(added.trust().verified() && !added.trust().changed());
     assert_eq!(added.safety_number().digits(), number.digits());

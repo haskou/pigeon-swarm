@@ -37,7 +37,11 @@ struct OneSilentNode {
 impl DirectoryConnector for OneSilentNode {
     type Node = ListNode;
 
-    async fn connect_directory(&self, address: &str) -> Result<ListNode, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<ListNode, TransportError> {
         self.asked.lock().unwrap().push(address.to_owned());
         if address == self.silent {
             std::future::pending::<()>().await;

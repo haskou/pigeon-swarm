@@ -141,6 +141,7 @@ impl DirectoryConnector for ServesList {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<MemoryDirectory, TransportError>> + Send {
         let list = self.0.clone();
@@ -182,6 +183,7 @@ async fn a_newer_served_superset_is_adopted_and_a_sibling_linked_after_the_last_
         &trio.one.profile,
         &ServesList(v3.clone()),
         &First,
+        &crate::NetworkId::public(),
         &["node".to_owned()],
         &id,
         keys,
@@ -375,6 +377,7 @@ async fn the_public_check_adopts_a_served_list_and_refuses_an_empty_node_list() 
         &trio.one.profile,
         &ServesList(Vec::new()),
         &First,
+        &crate::NetworkId::public(),
         &[],
         &id,
         &keys,
@@ -387,6 +390,7 @@ async fn the_public_check_adopts_a_served_list_and_refuses_an_empty_node_list() 
         &trio.one.profile,
         &ServesList(v3.clone()),
         &First,
+        &crate::NetworkId::public(),
         &["node".to_owned()],
         &id,
         &keys,

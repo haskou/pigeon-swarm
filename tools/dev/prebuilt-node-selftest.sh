@@ -5,20 +5,12 @@
 # a sourced file with a planted-bug control). Why not a standard tool: plain bash with planted-bug copies of the script under test; bats is the candidate framework but is not in the ./dev image.
 #
 # Each case runs on the real file and must pass. Then every case that holds a rule runs once more against a copy of the file with
-# that one rule broken (a planted bug: one expression replaced); the case must then fail, which proves the case is held by that
-# rule and by nothing else. The planted bugs, by the rule each one breaks:
-#   P1 substring match       P2 testpkgs instead of the package (the wiring below)
-#   P4 suffix not stripped   P5 empty closure, no node line or tree exit 1 accepted
-#   P7 a diff file in the dep-info keeps   P8 a changed byte, a symlink, a missing file or a second link passes the compare
-#   P9 exit 67 lost
-# The last part reads the live text of the justfile (the wiring: a comment never counts) and plants a copy without each line.
-# The fixtures are built here, not stored.
+# that one rule broken (`plant_every_bug`); the case must then fail, which proves the case is held by that rule and by nothing else.
+# The fixtures are built here, not stored. The wiring in the justfile is checked by mutants-scope-selftest.sh.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-root=$(cd "$here/../.." && pwd -P)
 source_file=${PRN_FILE_UNDER_TEST:-$here/prebuilt-node.sh}
-JUSTFILE_UNDER_TEST=${JUSTFILE_UNDER_TEST:-$root/justfile}
 # shellcheck source=tools/dev/prebuilt-node.sh
 source "$source_file"
 
@@ -267,48 +259,6 @@ plant_every_bug() {
     plant P9-exit-67-is-lost c13_a_changed_byte_is_exit_67 'return 67' 'return 0'
 }
 plant_every_bug
-
-# --- the wiring: the live text of the recipes (a comment line never counts) ---------------------------------------------------
-# shellcheck disable=SC2016 # the needles are the literal text of the recipes: nothing in them may expand here
-wiring_needles=(
-    'source tools/dev/prebuilt-node.sh'
-    "cargo tree --locked --offline -p pigeon-node -e normal,build --all-features --target all --prefix none --format '{p}'"
-    'pn_decide "$package" "$tree_status" "$tree_file"'
-    '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "the node step" || exit $?'
-    '[[ $node_kept -eq 0 ]] || pn_check_unchanged "$node_sha" "$prebuilt_dir" "cargo-mutants" || exit $?'
-    'exit "$mutants_status"'
-)
-# wiring_problems <justfile>: the needles that no live line holds, and the ci-selftest line.
-wiring_problems() {
-    local live needle recipe_lines
-    live=$(grep -vE '^[[:space:]]*(#|$)' "$1" || true)
-    for needle in "${wiring_needles[@]}"; do
-        grep -qF -- "$needle" <<<"$live" || echo "no live line holds: $needle"
-    done
-    recipe_lines=$(awk '$0 ~ "^ci-selftest:" { inside = 1; next } inside && /^[^ \t#]/ { inside = 0 } inside { print }' "$1")
-    grep -qxF '    bash tools/dev/prebuilt-node-selftest.sh' <<<"$recipe_lines" \
-        || echo "the ci-selftest recipe does not run prebuilt-node-selftest.sh"
-}
-problems=$(wiring_problems "$JUSTFILE_UNDER_TEST")
-[[ -z $problems ]] || fail "wiring: $problems"
-# Each needle is proved by a planted copy that drops it (the line becomes a comment): the wiring check must name it.
-for needle in "${wiring_needles[@]}"; do
-    python3 -I - "$JUSTFILE_UNDER_TEST" "$work/wiring.justfile" "$needle" <<'PY'
-import sys
-
-text = open(sys.argv[1], encoding="utf-8").read()
-needle = sys.argv[3]
-lines = [("    # " + line.strip() if needle in line and not line.strip().startswith("#") else line) for line in text.split("\n")]
-open(sys.argv[2], "w", encoding="utf-8").write("\n".join(lines))
-PY
-    [[ -n $(wiring_problems "$work/wiring.justfile") ]] || fail "a planted justfile without the line '$needle' passes the wiring check"
-done
-# P2: the decision reads testpkgs instead of the package.
-# shellcheck disable=SC2016 # sed program, nothing expands
-sed 's/pn_decide "\$package"/pn_decide "$testpkgs"/' "$JUSTFILE_UNDER_TEST" >"$work/wiring.justfile"
-[[ -n $(wiring_problems "$work/wiring.justfile") ]] || fail "P2: a recipe that decides on testpkgs passes the wiring check"
-sed 's/^    bash tools\/dev\/prebuilt-node-selftest.sh$//' "$JUSTFILE_UNDER_TEST" >"$work/wiring.justfile"
-[[ -n $(wiring_problems "$work/wiring.justfile") ]] || fail "a planted justfile without the ci-selftest line passes the wiring check"
 
 if [[ $failures -ne 0 ]]; then
     echo "selftest: $failures failure(s)" >&2

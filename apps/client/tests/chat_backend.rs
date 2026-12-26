@@ -1391,7 +1391,10 @@ async fn removed_by_a_restored_device(node: &str, seed: &SecretText, database: &
     let Ok(authorization) = identity.authorize(PASSWORD.as_bytes()) else {
         panic!("the password does not authorize the removal");
     };
-    let Ok(connection) = connector.connect_directory(node).await else {
+    let Ok(connection) = connector
+        .connect_directory(pigeon_sdk::port::NetworkEntry::public(), node)
+        .await
+    else {
         panic!("the node was not reached");
     };
     let removed = identity

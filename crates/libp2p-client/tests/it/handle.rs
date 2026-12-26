@@ -158,7 +158,10 @@ impl Device {
 
     async fn over(account: Account, handle: Handle, roles: &NodeRoles) -> Self {
         let receiver = handle.publish_inbox(&network(), roles).await.unwrap();
-        let card = handle.contact_card(roles).await.unwrap();
+        let card = handle
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
             account,
             handle,
@@ -230,8 +233,16 @@ async fn add_contact_gives_both_sides_the_same_safety_number() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
 
-    let of_bob = alice.handle.add_contact(&bob.card).await.unwrap();
-    let of_alice = bob.handle.add_contact(&alice.card).await.unwrap();
+    let of_bob = alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
+    let of_alice = bob
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
 
     assert_eq!(of_bob.account_id(), bob.account.identity);
     assert_eq!(of_alice.account_id(), alice.account.identity);
@@ -285,10 +296,17 @@ async fn confirm_senders_names_the_account_the_node_proved_and_the_next_read_nam
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
     // Bob added Alice, so her message is one of a contact and no message request.
-    bob.handle.add_contact(&alice.card).await.unwrap();
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
     alice.send(&bob.card, b"hello bob").await;
 
-    let confirmed = bob.handle.confirm_senders(&alice.card).await.unwrap();
+    let confirmed = bob
+        .handle
+        .confirm_senders(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
     let outcome = bob.next_outcome().await;
 
     assert_eq!(confirmed, alice.account.identity);

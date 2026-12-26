@@ -163,14 +163,19 @@ impl NodeConnector for HeldMesh {
 
     fn connect_own(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<MeshOwn, TransportError>> + Send {
-        self.mesh.connect_own(address)
+        self.mesh.connect_own(network, address)
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<HeldOutbound, TransportError> {
+    async fn connect_outbound(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<HeldOutbound, TransportError> {
         Ok(HeldOutbound {
-            inner: self.mesh.connect_outbound(address).await?,
+            inner: self.mesh.connect_outbound(entry, address).await?,
             holds: Arc::clone(&self.holds),
         })
     }
@@ -209,14 +214,18 @@ impl DirectoryNode for HeldDirectory {
 impl DirectoryConnector for HeldMesh {
     type Node = HeldDirectory;
 
-    async fn connect_directory(&self, address: &str) -> Result<HeldDirectory, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<HeldDirectory, TransportError> {
         let dial = match self.holds.what {
             to @ Held::DirectoryDialsTo(held) if held == address => to,
             _ => Held::DirectoryDials,
         };
         self.holds.pass(dial).await;
         Ok(HeldDirectory {
-            inner: self.mesh.connect_directory(address).await?,
+            inner: self.mesh.connect_directory(entry, address).await?,
             holds: Arc::clone(&self.holds),
         })
     }
@@ -227,8 +236,9 @@ impl LinkingConnector for HeldMesh {
 
     fn connect_linking(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<MeshOutbound, TransportError>> + Send {
-        self.mesh.connect_linking(address)
+        self.mesh.connect_linking(network, address)
     }
 }

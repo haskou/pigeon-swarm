@@ -82,6 +82,12 @@ impl OwnListLearner for OwnListOnly {
 
 impl ReceiverDirectory for OwnListOnly {}
 
+/// One that says nothing of its state goes on: the receiver opens another in place of a spent one.
+#[test]
+fn a_connection_that_tells_no_end_is_not_spent() {
+    assert!(!OwnListOnly.is_spent());
+}
+
 /// The account of the mother payload `provisioning`.
 fn account_of(provisioning: &[u8; 64]) -> AccountId {
     *mothers::Account::of(provisioning).keys().account_id()

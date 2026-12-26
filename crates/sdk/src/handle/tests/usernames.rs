@@ -354,9 +354,13 @@ async fn a_found_entry_becomes_a_contact_with_the_safety_number_of_its_account()
         let bob = bob();
         let entry = found_bob(&scene, &bob).await;
 
-        let added = within(scene.handle.add_contact_from_entry(&entry, &roles()))
-            .await
-            .unwrap();
+        let added = within(scene.handle.add_contact_from_entry(
+            &crate::NetworkId::public(),
+            &entry,
+            &roles(),
+        ))
+        .await
+        .unwrap();
 
         let id = AccountId::from_crypto(bob.account_id());
         assert_eq!(added.account_id(), id);

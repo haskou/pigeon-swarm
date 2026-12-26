@@ -165,7 +165,8 @@ pub use profile::{
     AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome,
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, PasswordChanged, Profile, ProfileError,
     ProfileRemoved, RestoreStanding, RetentionError, RetentionSetting, RotationDelay,
-    RotationDelayError, StoredNode, StoredProfile, UserAuthorization,
+    RotationDelayError, StoredNode, StoredProfile, UnreachedNetwork, UnreachedReason,
+    UserAuthorization,
     contact_device_notices::{
         ContactDeviceChange, ContactDeviceChangeError, ContactDeviceChangeKind,
     },
@@ -185,7 +186,7 @@ pub use recovery::{
     FindRefused, Recovered, RecoveryCandidate, RecoveryError, RecoverySeed, begin_recovery,
 };
 pub use registration::{PendingRotation, RotationRetryCause};
-pub use revocation::{RevocationError, Revoked};
+pub use revocation::{RevocationError, RevocationReach, Revoked};
 pub use size_class::SizeClass;
 pub use text_display::{escape_for_terminal, lowercase_hex};
 pub use verified_own_list::VerifiedOwnList;

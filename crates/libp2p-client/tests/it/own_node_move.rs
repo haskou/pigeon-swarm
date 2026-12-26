@@ -100,12 +100,24 @@ impl People {
             .publish_inbox(&network(), &contact_roles)
             .await
             .unwrap();
-        let card = contact.contact_card(&contact_roles).await.unwrap();
-        owner.add_contact(&card).await.unwrap();
+        let card = contact
+            .contact_card(&pigeon_sdk::NetworkId::public(), &contact_roles)
+            .await
+            .unwrap();
+        owner
+            .add_contact(&pigeon_sdk::NetworkId::public(), &card)
+            .await
+            .unwrap();
         // The card names the address that lives on, so only the grant names `opened_at`: the
         // records of the owner are asked at the node of the card.
-        let card = owner.contact_card(&contact_roles).await.unwrap();
-        contact.add_contact(&card).await.unwrap();
+        let card = owner
+            .contact_card(&pigeon_sdk::NetworkId::public(), &contact_roles)
+            .await
+            .unwrap();
+        contact
+            .add_contact(&pigeon_sdk::NetworkId::public(), &card)
+            .await
+            .unwrap();
         write_to(&owner, &mut own_inbox, &self.contact, opened_at, b"hello").await;
         assert_eq!(
             text_of(&self.contact.profile, &mut contact_inbox).await,

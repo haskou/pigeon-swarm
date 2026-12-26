@@ -28,7 +28,7 @@ use pigeon_sdk::{
 
 use self::raw_mailbox_responder::RawMailboxResponder;
 use super::{ClassN, ClassU, Libp2pNode, test_scene::Scene};
-use crate::{offer::NotifyFloors, resolve::Admission};
+use crate::{offer::NotifyFloors, resolve::Admission, transport::Access};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
@@ -47,6 +47,7 @@ async fn a_mailbox_confirm_the_node_denies_comes_back_as_the_rejection() {
         WireProtocol::Mailbox.newest(),
         NotifyFloors::newest(),
         Admission::Typed,
+        Access::public(),
     )
     .await
     .unwrap();
@@ -70,6 +71,7 @@ async fn an_intro_confirm_the_node_denies_comes_back_as_the_rejection() {
         WireProtocol::Mailbox.newest(),
         NotifyFloors::newest(),
         Admission::Typed,
+        Access::public(),
     )
     .await
     .unwrap();

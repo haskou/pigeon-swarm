@@ -21,6 +21,7 @@
 //! | out | [`WORK_LIMIT`], or no answer in the time of a request | over, as below |
 //! | out, and nobody looked for [`READ_LIMIT`] | the next call | its answer is thrown away, asked anew; the time of a list begins again |
 //! | the same, a prekey step | the next call | goes on: an answer to a publication has no age |
+//! | out, on a connection that is spent | the next call | asked anew on another connection; a batch of one-time prekeys goes out marked as sent before |
 //! | over, with a request that is out | another work begins | that request is dropped |
 //! | any | [`MOST_TURNS`] in one round | stays as it is; the next round goes on |
 //! | any | the receiver is dropped | gone, as below |
@@ -43,15 +44,17 @@ use std::{
 
 use pigeon_core::send::list_hold::FETCH_LIMIT;
 use pigeon_crypto::{account::AccountId, clock::Clock, local_protection::MonotonicClock};
+use pigeon_platform::error_chain::chain_text;
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::own_mailboxes::OwnMailbox;
 use tokio::select;
 
-use super::{Receiver, notice::Notices};
+use super::{Receiver, Renewal, notice::Notices};
 use crate::{
     closing::Closing,
     device_account::DeviceAccount,
     error::TransportError,
+    mailbox_vault::MailboxVault as _,
     messenger::pacing::OutboxPacing,
     port::{IntroNode, OwnMailboxNode, READ_LIMIT},
     profile::{
@@ -70,7 +73,8 @@ const WORK_WAIT: Duration = Duration::from_secs(2);
 
 /// The longest that one work asks: 120 s from its first request, the time of four requests. The
 /// prekey step has four at most (the bundle, the batch that was kept, a new one, and one more after a
-/// `STALE`), and one or two more after a lost connection; what does not fit is left to the next step.
+/// `STALE`), and one or two more after a lost connection (in a private network again for each
+/// connection that is lost between two calls); what does not fit is left to the next step.
 /// A received write key waits in memory for no longer.
 const WORK_LIMIT: Duration = FETCH_LIMIT;
 
@@ -82,6 +86,7 @@ const MOST_ENTRIES: usize = 64;
 /// has the connection of the queue), both lists and the prekey step. So work that is ready again
 /// each time ends here and does not keep the thread of the program. A turn is counted, not a work
 /// that ended, because one that waits for that connection never ends.
+/// A round that goes on over several calls gives them anew in each call.
 const MOST_TURNS: usize = 5 * MOST_ENTRIES + 3;
 
 /// A grant that waits to be kept.
@@ -274,6 +279,8 @@ pub(super) struct Desk<'a, 'profile, I> {
     pub(super) monotonic: Arc<dyn MonotonicClock>,
     pub(super) network: &'a NetworkId,
     pub(super) directory: &'a mut Option<Box<dyn ReceiverDirectory + 'profile>>,
+    /// The way to another directory connection, for one that is spent.
+    pub(super) directory_renewal: &'a mut Renewal<'profile, Box<dyn ReceiverDirectory + 'profile>>,
     /// The connection of the intro queue; `None` when it is waited on for something else.
     pub(super) queue_node: Option<&'a mut I>,
     pub(super) work: &'a mut AfterOpen<'profile>,
@@ -287,6 +294,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
     /// Does the work that is left, one after the other. A call that is dropped loses nothing.
     pub(super) async fn run(&mut self) -> Stop {
         while let Some(work) = self.takes_up() {
+            self.renews_the_directory().await;
             let stop = match work {
                 Work::ContactList => {
                     self.fetch_contact_list().await;
@@ -314,6 +322,31 @@ impl<I: IntroNode> Desk<'_, '_, I> {
             }
         }
         Stop::Idle
+    }
+
+    /// Opens another directory connection in the place of a spent one, for the work that begins or
+    /// goes on: without work a lost connection stays lost. With no new one the spent one stays, and
+    /// the requests of the work fail as on any lost connection. A prekey step is told: what it had
+    /// out on the lost connection goes out on the new one as sent before.
+    async fn renews_the_directory(&mut self) {
+        if !self.directory.as_ref().is_some_and(|held| held.is_spent()) {
+            return;
+        }
+        if self.profile.refuse_when_removed().is_err() {
+            self.directory_renewal.forget();
+            return;
+        }
+        match self.directory_renewal.connection().await {
+            Ok(directory) => {
+                *self.directory = Some(directory);
+                if let Some(step) = &mut self.work.prekeys {
+                    step.connection_was_lost();
+                }
+            }
+            Err(error) => {
+                tracing::debug!(error = %chain_text(&error), "a lost directory connection was not opened again");
+            }
+        }
     }
 
     /// One look at the work, without a wait: takes an answer that is there and asks what is next.
@@ -525,6 +558,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
                 monotonic: self.linking.monotonic_clock(),
                 network: self.mailbox.network(),
                 directory: &mut self.directory,
+                directory_renewal: &mut self.directory_renewal,
                 queue_node: for_the_work,
                 work: &mut self.after_open,
                 pacing: &self.pacing,

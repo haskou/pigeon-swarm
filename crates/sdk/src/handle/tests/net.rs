@@ -482,7 +482,11 @@ impl NodeConnector for Net {
     type Own = Own;
     type Outbound = Quiet;
 
-    async fn connect_own(&self, address: &str) -> Result<Own, TransportError> {
+    async fn connect_own(
+        &self,
+        _network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<Own, TransportError> {
         self.0.note_dial("own", address);
         self.0.note_thread();
         self.0.own_connects.fetch_add(1, Ordering::SeqCst);
@@ -503,6 +507,7 @@ impl NodeConnector for Net {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Quiet, TransportError>> + Send {
         self.0.note_dial("outbound", address);
@@ -514,7 +519,11 @@ impl NodeConnector for Net {
 impl DirectoryConnector for Net {
     type Node = Directory;
 
-    async fn connect_directory(&self, address: &str) -> Result<Directory, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Directory, TransportError> {
         self.0.note_dial("directory", address);
         self.0.directory_connects.fetch_add(1, Ordering::SeqCst);
         if self.0.holds_directory.load(Ordering::SeqCst) {
@@ -543,6 +552,7 @@ impl LinkingConnector for Net {
 
     fn connect_linking(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<HeldLinking, TransportError>> + Send {
         self.0.linking_connects.fetch_add(1, Ordering::SeqCst);
@@ -557,7 +567,7 @@ impl LinkingConnector for Net {
         async move {
             match node {
                 Some(node) => {
-                    let node = node.connect_linking(&address).await?;
+                    let node = node.connect_linking(network, &address).await?;
                     Ok(HeldLinking { node, script })
                 }
                 None => Err(TransportError::Rejected(ErrorCode::Denied)),

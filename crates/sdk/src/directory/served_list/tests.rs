@@ -24,7 +24,7 @@ fn token_of(seed: &[u8; 64]) -> OwnAccount {
 }
 
 fn served_for(account_id: &AccountId) -> ServedDeviceList {
-    ServedDeviceList::served(*account_id.as_bytes(), vec![1, 2, 3])
+    ServedDeviceList::served(*account_id.as_bytes(), vec![1, 2, 3], None)
 }
 
 #[test]

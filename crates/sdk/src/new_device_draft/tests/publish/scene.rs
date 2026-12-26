@@ -309,6 +309,7 @@ impl crate::port::DirectoryConnector for Connector {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl std::future::Future<Output = Result<Node, crate::error::TransportError>> + Send {
         std::future::ready(Ok(self.0.clone()))

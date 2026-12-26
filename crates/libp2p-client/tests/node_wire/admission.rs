@@ -6,10 +6,6 @@
 //! node that issued it. The tokens are issued by the real node
 //! (`pigeon-node admission-token issue`).
 //!
-//! An invitation entry may not name a loopback address, so the invitations
-//! here carry a documentation address (`192.0.2.0/24`) with the node's real
-//! peer id; the client reaches the node at the address of its roles and binds
-//! the token to the peer id its handshake proved, never to the entry address.
 //! That a node which is not the issuer got no token byte cannot be seen on
 //! this wire (it answers `REGISTRATION_CLOSED` to a missing and to an unknown
 //! token alike): the SDK tests prove it with a node double.
@@ -26,47 +22,16 @@ use std::sync::Arc;
 use pigeon_crypto::admission_token::AdmissionToken;
 use pigeon_crypto::log_forms::{self, Watched};
 use pigeon_platform::clock::SystemClock;
-use pigeon_proto::invitation::{Invitation, InvitationEntry};
 use pigeon_sdk::{Messenger, Profile, error::SdkError};
 
 use super::{BOB_SEED, profile_of, public, roles};
-use crate::support::{log_capture::Capture, node_process::NodeProcess, now_ms};
+use crate::support::{
+    invitation::{entry, invitation, peer_id_at},
+    log_capture::Capture,
+    node_process::NodeProcess,
+};
 
 const CAROL_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_c();
-/// `/p2p` (421 as a varint) and the multihash length 38.
-const P2P_PREFIX: [u8; 3] = [0xa5, 0x03, 0x26];
-/// One hour, well inside the token lifetime the node gives.
-const HOUR_MS: u64 = 3_600_000;
-
-/// The peer id of the node at `address`, as a handshake proves it.
-async fn peer_id_at(address: &str) -> Vec<u8> {
-    crate::support::connect_own(address)
-        .await
-        .unwrap()
-        .node_peer_id()
-}
-
-/// `/ip4/192.0.2.<last>/tcp/4001/p2p/<peer>`: a documentation address with a
-/// real peer id.
-fn entry(last: u8, peer: &[u8]) -> InvitationEntry {
-    let mut bytes = vec![0x04, 192, 0, 2, last, 0x06];
-    bytes.extend(4001_u16.to_be_bytes());
-    bytes.extend(P2P_PREFIX);
-    bytes.extend(peer);
-    InvitationEntry::from_bytes(&bytes).unwrap()
-}
-
-/// The text of an invitation of `entries` (ascending) whose token `printed`
-/// was issued by the entry at `issuer`.
-fn invitation(printed: &str, issuer: usize, entries: Vec<InvitationEntry>) -> Vec<u8> {
-    let token = AdmissionToken::from_printed(printed).unwrap().to_wire();
-    Invitation::new(now_ms() + HOUR_MS, Some((token, issuer)), entries)
-        .unwrap()
-        .to_text()
-        .as_bytes()
-        .to_vec()
-}
-
 fn keep(profile: &Profile, text: &[u8]) {
     profile
         .keep_admission_token(&public(), text, &SystemClock)

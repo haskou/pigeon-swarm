@@ -88,11 +88,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// The inbox comes first: when the wait of a copy that a node took is over, or a copy that was
     /// sealed again is still queued, the own mailbox of `inbox` is fetched once, and nothing in it
     /// is opened, handed out or confirmed. Until the mailbox of its network was read to empty the
-    /// copy keeps its state, is not sent, and [`ResendReport::waiting_for_inbox`] counts it; a
-    /// message that had a copy by intro needs the mailbox of every network. Read the inbox of every
-    /// network of the profile until it gives nothing, then resend again at once. If that resend
-    /// still counts copies, or the inbox cannot be read, wait as after a failed send before the
-    /// next try.
+    /// copy keeps its state, is not sent, and [`ResendReport::waiting_for_inbox`] counts it. Read
+    /// the inbox of every network of the profile until it gives nothing, then resend again at once.
+    /// If that resend still counts copies, or the inbox cannot be read, wait as after a failed send
+    /// before the next try.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
@@ -233,7 +232,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let nodes = target.nodes(&addresses)?;
         // A resend is a send (rule R4): the list is fetched first. A failure of the fetch keeps
         // every copy and makes every address wait, the way a failed send does.
-        let fetched = self.refetch_contact(card, &nodes).await;
+        let fetched = self.refetch_contact(network, card, &nodes).await;
         let (mut directory, contact) = match fetched {
             Ok(fetched) => fetched,
             Err(error) => {
@@ -282,6 +281,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// before this wait, so one that is gone after it was deleted.
     async fn refetch_contact(
         &self,
+        network: &NetworkId,
         card: &ContactCard,
         nodes: &CardNodes<'_>,
     ) -> Result<
@@ -291,7 +291,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         ),
         SdkError,
     > {
-        let (mut directory, peer, document) = self.resolve_at_answering_node(card, nodes).await?;
+        let (mut directory, peer, document) =
+            self.resolve_at_answering_node(network, card, nodes).await?;
         let stored = self
             .store_fetched(&mut directory, &peer, &document, true)
             .await;

@@ -84,16 +84,18 @@ impl NodeConnector for StaleNode {
 
     fn connect_own(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        self.mesh.connect_own(address)
+        self.mesh.connect_own(network, address)
     }
 
     fn connect_outbound(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.mesh.connect_outbound(address)
+        self.mesh.connect_outbound(entry, address)
     }
 }
 
@@ -102,6 +104,7 @@ impl DirectoryConnector for StaleNode {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
         std::future::ready(Ok(SharedDirectory(Arc::clone(&self.directory))))

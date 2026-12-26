@@ -110,7 +110,10 @@ impl Contact {
                 .serve(*self.peer.account_id().as_bytes(), kind, bytes);
         }
         handle
-            .add_contact(&card_of(&self.peer.account_id()))
+            .add_contact(
+                &crate::NetworkId::public(),
+                &card_of(&self.peer.account_id()),
+            )
             .await
             .unwrap();
     }

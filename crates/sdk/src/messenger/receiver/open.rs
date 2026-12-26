@@ -204,10 +204,15 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// The answer of the own intro queue, for a round. `None` when news of the mailbox came first, a
     /// frame of its stream or, without one, the time after which it is read again: the mailbox is
     /// due, inside the floor of the reads, and the read of the queue stays out with the time it was
-    /// first asked at (`round`).
+    /// first asked at (`round`). A connection that is spent has another one in its place first
+    /// (`renewal`): that dial is a part of the read.
     async fn read_queue(&mut self) -> Result<Option<Answer>, SdkError> {
         let now = self.profile.read_begins_at();
-        let signer = self.profile.permitted_signer()?.intro_signer();
+        let profile = self.profile;
+        if let Err(removed) = profile.permitted_signer() {
+            self.intro_renewal.forget();
+            return Err(removed);
+        }
         let queue = OwnIntroQueue::of(self.profile);
         let goes_on = self
             .reads
@@ -217,13 +222,20 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         let has_stream = self.notices.mailbox_is_up();
         let mut without_a_stream = (news_counts && !has_stream)
             .then(|| self.profile.timer().sleep(self.mailbox_is_due_in()));
-        let node = &mut self.intro_node;
+        let (node, renewal) = (&mut self.intro_node, &mut self.intro_renewal);
         let read = async {
-            if goes_on {
+            // The request of an earlier call was lost with its connection.
+            let goes_on = goes_on && !node.is_spent();
+            if node.is_spent() {
+                *node = renewal.connection().await?;
+            }
+            let signer = profile.permitted_signer()?.intro_signer();
+            let read = if goes_on {
                 node.read_own_intro_on(&queue, signer).await
             } else {
                 node.read_own_intro(&queue, signer).await
-            }
+            };
+            read.map_err(SdkError::Transport)
         };
         let blobs = select! {
             // An answer that is there counts, however much news the mailbox has.
@@ -240,6 +252,11 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             self.rounds.mailbox_has_news();
             self.notices.next_read(self.profile.timer()).await;
             return Ok(None);
+        };
+        let blobs = match blobs {
+            Ok(blobs) => Ok(blobs),
+            Err(SdkError::Transport(error)) => Err(error),
+            Err(other) => return Err(other),
         };
         self.answered(BlobSource::IntroQueue, blobs).map(Some)
     }

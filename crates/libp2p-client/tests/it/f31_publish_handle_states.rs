@@ -20,7 +20,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::support::{
-    TestSender, connect_directory,
+    TestSender, connector,
     networks::network,
     node_process::NodeProcess,
     username::{
@@ -40,7 +40,8 @@ use pigeon_proto::{
 };
 use pigeon_sdk::{
     HandleError,
-    directory::DirectoryClient,
+    directory::NetworkDirectory,
+    port::NetworkEntry,
     profile::username::{HandleLookup, UsernameError, UsernameNode as _, UsernameOutcome},
 };
 
@@ -176,8 +177,10 @@ async fn published_count(reader: &Person, address: &str, publisher: &Person) -> 
 }
 
 /// A client with no profile and no account, on a connection of its own to the node at `address`.
-async fn stranger_at(address: &str) -> DirectoryClient<Libp2pDirectoryNode> {
-    DirectoryClient::new(connect_directory(address).await.unwrap())
+async fn stranger_at(address: &str) -> NetworkDirectory<Libp2pDirectoryNode> {
+    NetworkDirectory::open(&connector(), NetworkEntry::public(), address)
+        .await
+        .unwrap()
 }
 
 /// The network of the flow as a raw request names it.
@@ -197,7 +200,7 @@ fn keys_of(person: &Person) -> (HandleIndexKey, HandleIndexKey) {
 /// What the node answers when `stranger` sends the bytes `record` under `key`. The permit is the one
 /// of a profile of another account, because a stranger has none.
 async fn send_copy(
-    stranger: &mut DirectoryClient<Libp2pDirectoryNode>,
+    stranger: &mut NetworkDirectory<Libp2pDirectoryNode>,
     key: &HandleIndexKey,
     record: &[u8],
 ) -> HandlePublishOutcome {

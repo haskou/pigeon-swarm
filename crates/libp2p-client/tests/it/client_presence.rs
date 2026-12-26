@@ -54,9 +54,14 @@ const ASKED: [&str; 8] = [
 
 async fn connect(node: &ProbeNode) -> Connection<ProbeCodec> {
     // The node is one that the test started: the low-level dial takes the typed admission.
-    Connection::open(&node.address, offer(&[0], 0), Admission::Typed)
-        .await
-        .unwrap()
+    Connection::open(
+        &node.address,
+        offer(&[0], 0),
+        Admission::Typed,
+        pigeon_libp2p_client::transport::Access::public(),
+    )
+    .await
+    .unwrap()
 }
 
 async fn next_seen(node: &mut ProbeNode) -> Seen {

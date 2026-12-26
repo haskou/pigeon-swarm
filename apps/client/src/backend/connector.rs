@@ -11,7 +11,7 @@ use pigeon_sdk::{
     MAX_ONE_TIME_PREKEYS_PER_PUBLISH, NetworkId, PublishRequest,
     error::TransportError,
     node_address::{ThirdPartyAddresses, TypedNodes},
-    port::{DirectoryConnector, LinkingConnector, NodeConnector},
+    port::{DirectoryConnector, LinkingConnector, NetworkEntry, NodeConnector},
 };
 
 /// The connector the client dials every node with.
@@ -63,28 +63,44 @@ impl NodeConnector for Connector {
     type Own = <Libp2pConnector as NodeConnector>::Own;
     type Outbound = <Libp2pConnector as NodeConnector>::Outbound;
 
-    async fn connect_own(&self, address: &str) -> Result<Self::Own, TransportError> {
-        self.current().connect_own(address).await
+    async fn connect_own(
+        &self,
+        network: &NetworkId,
+        address: &str,
+    ) -> Result<Self::Own, TransportError> {
+        self.current().connect_own(network, address).await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<Self::Outbound, TransportError> {
-        self.current().connect_outbound(address).await
+    async fn connect_outbound(
+        &self,
+        entry: NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self::Outbound, TransportError> {
+        self.current().connect_outbound(entry, address).await
     }
 }
 
 impl LinkingConnector for Connector {
     type Node = <Libp2pConnector as LinkingConnector>::Node;
 
-    async fn connect_linking(&self, address: &str) -> Result<Self::Node, TransportError> {
-        self.current().connect_linking(address).await
+    async fn connect_linking(
+        &self,
+        network: &NetworkId,
+        address: &str,
+    ) -> Result<Self::Node, TransportError> {
+        self.current().connect_linking(network, address).await
     }
 }
 
 impl DirectoryConnector for Connector {
     type Node = <Libp2pConnector as DirectoryConnector>::Node;
 
-    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
-        self.current().connect_directory(address).await
+    async fn connect_directory(
+        &self,
+        entry: NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self::Node, TransportError> {
+        self.current().connect_directory(entry, address).await
     }
 }
 

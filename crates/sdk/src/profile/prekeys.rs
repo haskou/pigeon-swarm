@@ -41,7 +41,8 @@ pub use status::PublicationStatus;
 
 /// How far the prekey step of one day came. It lives over calls: a call that is dropped leaves its
 /// request out, and the next one goes on from here, so a cut makes no request of the step twice; only
-/// a lost connection does, one time (`was_repeated`).
+/// a lost connection does: one time by itself (`was_repeated`), and once for each connection that the
+/// receiver put in its place (`connection_was_lost`).
 #[derive(Default)]
 pub(crate) struct PrekeyStep {
     stage: Stage,
@@ -72,6 +73,17 @@ impl PrekeyStep {
 
     pub(crate) const fn is_unanswered(&self) -> bool {
         self.unanswered
+    }
+
+    /// Another connection took the place of the one that the step used, whose answer never came.
+    ///
+    /// The node may have stored a batch that was out there. The refill begins again from its start,
+    /// which marks the kept batch as sent before and only then sends it, so a refusal retires its
+    /// keys. Sent on as a first request, a refusal would offer them to other senders once more.
+    pub(crate) fn connection_was_lost(&mut self) {
+        if matches!(self.stage, Stage::Refill(_)) {
+            self.stage = Stage::Refill(Refill::default());
+        }
     }
 
     /// A step that ended so.

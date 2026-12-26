@@ -387,14 +387,16 @@ impl Handle {
         }
     }
 
-    /// The card that lets others reach this device at `roles`: [`Messenger::contact_card`].
+    /// The card that lets others reach this device at `roles` in `network`: [`Messenger::contact_card`].
     ///
     /// [`Messenger::contact_card`]: crate::Messenger::contact_card
     pub fn contact_card(
         &self,
+        network: &NetworkId,
         roles: &NodeRoles,
     ) -> impl Future<Output = Result<ContactCard, HandleError>> + Send + use<> {
         self.call(|reply| Command::ContactCard {
+            network: Slot::new(network.clone()),
             roles: Slot::new(roles.clone()),
             reply,
         })
@@ -420,14 +422,16 @@ impl Handle {
         )
     }
 
-    /// Adds the contact of `card`: [`Messenger::add_contact`].
+    /// Adds the contact of `card`, asked in `network`: [`Messenger::add_contact`].
     ///
     /// [`Messenger::add_contact`]: crate::Messenger::add_contact
     pub fn add_contact(
         &self,
+        network: &NetworkId,
         card: &ContactCard,
     ) -> impl Future<Output = Result<AddedContact, HandleError>> + Send + use<> {
         self.call(|reply| Command::AddContact {
+            network: Slot::new(network.clone()),
             card: Slot::new(card.clone()),
             reply,
         })
@@ -510,15 +514,17 @@ impl Handle {
         })
     }
 
-    /// Fetches the device list of the account of `target` and sends nothing:
+    /// Fetches the device list of the account of `target` in `network` and sends nothing:
     /// [`Messenger::confirm_senders`].
     ///
     /// [`Messenger::confirm_senders`]: crate::Messenger::confirm_senders
     pub fn confirm_senders<T: AsMessagingTarget + ?Sized>(
         &self,
+        network: &NetworkId,
         target: &T,
     ) -> impl Future<Output = Result<AccountId, HandleError>> + Send + use<T> {
         self.call(|reply| Command::ConfirmSenders {
+            network: Slot::new(network.clone()),
             target: Slot::new(target.messaging_target()),
             reply,
         })

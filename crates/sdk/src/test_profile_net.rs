@@ -33,7 +33,8 @@ use pigeon_proto::{
 use crate::{
     contact_card::ContactCard,
     error::TransportError,
-    port::{DirectoryConnector, DirectoryNode, NodeConnector, ViaClient},
+    identifiers::NetworkId,
+    port::{DirectoryConnector, DirectoryNode, NetworkEntry, NodeConnector, ViaClient},
     profile::own_observation::tests::device,
     test_support::mesh::{Mesh, MeshDirectory, MeshOutbound, MeshOwn},
 };
@@ -170,11 +171,13 @@ impl DirectoryConnector for ProfileNet {
 
     fn connect_directory(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<ProfileDirectory, TransportError>> + Send {
+        let dialled = self.mesh.connect_directory(entry, address);
         let address = address.to_owned();
         async move {
-            let inner = self.mesh.connect_directory(&address).await?;
+            let inner = dialled.await?;
             Ok(ProfileDirectory {
                 inner,
                 net: self.clone(),
@@ -190,16 +193,18 @@ impl NodeConnector for ProfileNet {
 
     fn connect_own(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<MeshOwn, TransportError>> + Send {
-        self.mesh.connect_own(address)
+        self.mesh.connect_own(network, address)
     }
 
     fn connect_outbound(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<MeshOutbound, TransportError>> + Send {
-        self.mesh.connect_outbound(address)
+        self.mesh.connect_outbound(entry, address)
     }
 }
 

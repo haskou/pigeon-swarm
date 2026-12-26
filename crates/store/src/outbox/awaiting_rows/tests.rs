@@ -118,7 +118,7 @@ fn a_row_that_is_not_the_record_its_name_says_is_deleted_by_the_read_of_its_addr
 }
 
 /// Where the key stands in the value of a row.
-const KEY: usize = 43;
+const KEY: usize = 42;
 
 /// The copy `byte` of `address`, whose stored key becomes a second encoding of the same point:
 /// only a writer that holds the database key makes such a row.
@@ -300,7 +300,7 @@ fn outbox_rows(database: &Database) -> Vec<(String, Vec<u8>)> {
 fn only_the_first_round_copies_of_the_address_on_the_named_state_and_network_become_due() {
     /// Where the attempt byte and the due time stand in the value of a row.
     const ATTEMPT: usize = 17;
-    const DUE_TIME: std::ops::Range<usize> = 27..35;
+    const DUE_TIME: std::ops::Range<usize> = 26..34;
     let moment = NOW + 3600;
     let other_state = mothers::device_auth_public_key().serialize();
     for (named, expected) in [

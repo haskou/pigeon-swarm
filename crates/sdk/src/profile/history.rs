@@ -38,7 +38,7 @@ use pigeon_store::{
     message_requests,
 };
 
-pub(crate) use self::retention::RetentionSchedule;
+pub(crate) use self::retention::{HistoryPrune, RetentionSchedule};
 pub use self::usage::HistoryUsage;
 
 use super::{

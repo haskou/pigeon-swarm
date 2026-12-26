@@ -280,6 +280,7 @@ impl NodeConnector for NoConnections {
 
     fn connect_own(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl Future<Output = Result<NoOwn, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))
@@ -287,6 +288,7 @@ impl NodeConnector for NoConnections {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<NoOutbound, TransportError>> + Send {
         std::future::ready(Err(TransportError::TimedOut))

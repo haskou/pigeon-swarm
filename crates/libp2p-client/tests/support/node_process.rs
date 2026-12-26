@@ -49,6 +49,24 @@ pub const MAILBOX_FLAGS: [&str; 4] = ["--mailbox-admission", "open", "--max-mail
 /// the network `public`.
 pub const IDENTITY_FLAGS: [&str; 3] = ["--allow-new-identities", "--max-identities", "10"];
 
+/// The private network that a test node can serve (`--private-network`), its id `n1` in
+/// hexadecimal.
+pub const PRIVATE_NETWORK: &str = "6e31";
+
+/// The key file of [`PRIVATE_NETWORK`]: `pnet.<SHA-256 of the id>.v1`.
+const PRIVATE_NETWORK_KEY_FILE: &str =
+    "pnet.676b8bb84ce7267dd520deca4811c8f10a53e636352f06987f42fe425acedd80.v1";
+
+/// The content of [`PRIVATE_NETWORK_KEY_FILE`], sealed under the test operator key of
+/// [`operator_key_file`]: public test data, never for a real network. No command of the node makes
+/// this file, and no test of a client crate may hold the charter that sealing it takes. The node
+/// opens it at its start and refuses to start when it does not open. To make a new one, call
+/// `pigeon_crypto::node_keys::seal_network_key_for_tests` with that operator key and the id `n1`.
+const PRIVATE_NETWORK_KEY: &[u8; 65] =
+    b"\x01\x03\x02\x6e\x31\x9a\x1c\x6f\xa1\x63\xfb\xfa\xa9\xdf\x74\xce\x39\xd6\xc1\x9f\x27\xc5\
+      \x2a\x24\x73\x89\x99\x23\x03\x6b\x5c\x55\xed\x31\x17\x64\xbc\xab\xf7\x20\x00\xaa\x20\xb0\
+      \xc7\xab\xdf\x1d\x89\x89\x2f\xba\xb8\xde\x83\x7f\xd8\x07\x35\xd8\xeb\xc6\xdc\xaa\xd7";
+
 /// The request rate and burst of the busy presets.
 const BUSY_REQUESTS_PER_SECOND: usize = 200;
 
@@ -71,8 +89,7 @@ pub fn node_binary() -> &'static Path {
 pub fn operator_key_file() -> (tempfile::TempDir, PathBuf) {
     let directory = pigeon_platform::data_dir::private_tempdir().unwrap();
     let file = directory.path().join("operator-key");
-    pigeon_test_support::files::write(&file, [0x5a_u8; 32]).unwrap();
-    assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
+    write_private(&file, &[0x5a_u8; 32]);
     (directory, file)
 }
 
@@ -97,10 +114,14 @@ fn provision_identity_number(data: &Path, number: usize) {
         ("identity.public.v1", identity.identity()),
         ("node-proof.public.v1", identity.floor_proof().to_vec()),
     ] {
-        let file = data.join(name);
-        pigeon_test_support::files::write(&file, bytes).unwrap();
-        assert!(pigeon_platform::data_dir::set_permission_bits(&file, 0o600).unwrap());
+        write_private(&data.join(name), &bytes);
     }
+}
+
+/// Writes a file that only its owner reads, as the node asks of its key files.
+fn write_private(file: &Path, bytes: &[u8]) {
+    pigeon_test_support::files::write(file, bytes).unwrap();
+    assert!(pigeon_platform::data_dir::set_permission_bits(file, 0o600).unwrap());
 }
 
 /// A `pigeon-node` child process with its own data directory. Killed when
@@ -246,6 +267,12 @@ impl NodeProcess {
         // `tempdir()` makes `0777 & !umask`.
         let data = pigeon_platform::data_dir::private_tempdir().unwrap();
         provision_identity_number(data.path(), identity);
+        if extra.contains(&PRIVATE_NETWORK) {
+            write_private(
+                &data.path().join(PRIVATE_NETWORK_KEY_FILE),
+                PRIVATE_NETWORK_KEY,
+            );
+        }
         let (operator_key, operator_key_file) = operator_key_file();
         let flags: Vec<String> = extra.iter().map(|flag| (*flag).to_owned()).collect();
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -306,7 +333,28 @@ impl NodeProcess {
         // until it is stopped.
         node.address();
         node.stop();
-        let printed = (0..tokens).map(|_| node.issue_token(&limit)).collect();
+        let printed = (0..tokens)
+            .map(|_| node.issue_token(&["--mailbox-admission", "token", "--max-mailboxes", &limit]))
+            .collect();
+        node.restart();
+        let address = node.address();
+        (node, address, printed)
+    }
+
+    /// [`NodeProcess::busy_identities_and_mailboxes`] that serves [`PRIVATE_NETWORK`] too, its
+    /// address, and `tokens` printed tokens for the mailboxes of that network, issued as in
+    /// [`NodeProcess::token_node`]. No account is a member yet ([`NodeProcess::add_member`]).
+    pub fn with_private_mailboxes(tokens: usize) -> (Self, String, Vec<String>) {
+        let limit = format!("{PRIVATE_NETWORK}={}", tokens.max(1));
+        let network = [
+            "--private-network",
+            PRIVATE_NETWORK,
+            "--private-max-mailboxes",
+            &limit,
+        ];
+        let (mut node, _address) = Self::busy_identities_and_mailboxes_with(&network);
+        node.stop();
+        let printed = (0..tokens).map(|_| node.issue_token(&network)).collect();
         node.restart();
         let address = node.address();
         (node, address, printed)
@@ -341,16 +389,19 @@ impl NodeProcess {
         self.restart();
     }
 
-    /// Runs `admission-token issue` of the stopped node and returns the token
-    /// it printed.
-    fn issue_token(&self, limit: &str) -> String {
+    /// Runs `admission-token issue` of the stopped node with the flags `network`, for the private
+    /// network that they name or else the public one, and returns the token it printed.
+    fn issue_token(&self, network: &[&str]) -> String {
+        let of_private = ["--network", PRIVATE_NETWORK];
+        let named = network.contains(&PRIVATE_NETWORK).then_some(of_private);
         let output = Command::new(node_binary())
-            .args(["--mailbox-admission", "token", "--max-mailboxes", limit])
+            .args(network)
             .arg("--data-dir")
             .arg(self.data.path())
             .arg("--operator-key-file")
             .arg(&self.operator_key_file)
             .args(["admission-token", "issue"])
+            .args(named.iter().flatten())
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "warn")
             .env_remove("SSLKEYLOGFILE")
@@ -364,6 +415,26 @@ impl NodeProcess {
             .find_map(|line| line.strip_prefix("token "))
             .expect("the issue output has a token line")
             .to_owned()
+    }
+
+    /// Runs `network-member add` as the owner does beside the running node: the account of the
+    /// records in `file` enters [`PRIVATE_NETWORK`]. The node takes the change at its next look.
+    pub fn add_member(&self, file: &Path) {
+        let status = Command::new(node_binary())
+            .args(["--private-network", PRIVATE_NETWORK, "--data-dir"])
+            .arg(self.data.path())
+            .arg("--operator-key-file")
+            .arg(&self.operator_key_file)
+            .args(["network-member", "add", "--network", PRIVATE_NETWORK])
+            .arg(file)
+            .env("NO_COLOR", "1")
+            .env("RUST_LOG", "warn")
+            .env_remove("SSLKEYLOGFILE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status()
+            .expect("cannot run pigeon-node network-member add");
+        assert!(status.success(), "network-member add failed");
     }
 
     /// A node that takes new mailboxes, and its address.

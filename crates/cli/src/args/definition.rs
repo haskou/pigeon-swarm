@@ -146,6 +146,9 @@ fn allow_internal_addresses() -> Arg {
         .action(ArgAction::SetTrue)
 }
 
+/// The id of the public network as the hexadecimal that `--network` takes.
+const PUBLIC_NETWORK_HEX: &str = "7075626c6963";
+
 /// `add-contact`: the contact a card names, stored unverified, and its safety
 /// number (spec section 3.2, "Verification"). It reaches the nodes the card names
 /// and takes no `--node`.
@@ -169,6 +172,17 @@ fn add_contact() -> Command {
             path_arg(id::CARD, "card", "CARD")
                 .help("Contact card of the contact (written by their `--card-out`)")
                 .required(true),
+        )
+        .arg(
+            Arg::new(id::NETWORK)
+                .long("network")
+                .value_name("NETWORK")
+                .help(
+                    "The network to ask the card's nodes in, and no other one, as the hexadecimal \
+                     of its id (1 to 255 bytes); the public network by default",
+                )
+                .default_value(PUBLIC_NETWORK_HEX)
+                .value_parser(single_network_id),
         )
 }
 

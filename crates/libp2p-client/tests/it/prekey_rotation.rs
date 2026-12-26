@@ -66,7 +66,7 @@ async fn deliver_held(net: &Recording, address: &str) {
     assert!(!blobs.is_empty(), "a blob was held");
     let sender = support::TestSender::new();
     let mut outbound = crate::support::connector()
-        .connect_outbound(address)
+        .connect_outbound(pigeon_sdk::port::NetworkEntry::public(), address)
         .await
         .unwrap();
     for (device, blob) in blobs {
@@ -156,7 +156,10 @@ impl<'profile> Device<'profile> {
         let roles = roles_of(address);
         let messenger = Messenger::new(net.clone(), &party.profile, Arc::new(SystemClock)).unwrap();
         drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
-        let card = messenger.contact_card(&roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+            .await
+            .unwrap();
         Self {
             profile: &party.profile,
             net,

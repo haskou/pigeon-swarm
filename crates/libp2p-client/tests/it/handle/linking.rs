@@ -265,7 +265,7 @@ async fn through_the_direct_api(address: &str) -> Facts {
     let (identity_doc, _) = records.records_to_hand_out().unwrap();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     );
@@ -425,7 +425,7 @@ async fn removed_device(address: &str, folder: &Path) -> std::path::PathBuf {
     let list = signed_device_list(&account, 2, &devices);
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     );

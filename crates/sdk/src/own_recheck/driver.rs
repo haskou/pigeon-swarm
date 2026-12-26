@@ -78,6 +78,11 @@ impl NetworkNodes {
     pub const fn network(&self) -> &NetworkId {
         &self.network
     }
+
+    /// The addresses of its nodes, in the order they were given.
+    pub(crate) fn addresses(&self) -> &[String] {
+        &self.addresses
+    }
 }
 
 /// The two draws of a re-check: the interval between checks and the node a
@@ -278,6 +283,7 @@ impl<'borrow, C: DirectoryConnector, D: UniformDraw> OwnListRecheck<'borrow, C, 
             self.profile,
             self.connector,
             &self.node_draw,
+            network,
             self.nodes_of(network),
             account_id,
             records.identity_doc_crypto().keys(),

@@ -16,7 +16,7 @@ use pigeon_sdk::{
 use crate::{
     offer::directory_offer,
     resolve::Admission,
-    transport::{Connection, Sent},
+    transport::{Access, Connection, Sent},
 };
 
 /// One authenticated connection to a node, speaking `/pigeon/directory/0`.
@@ -39,19 +39,20 @@ impl Libp2pDirectoryNode {
     /// Dials `address` (a multiaddr ending in `/p2p/<peer-id>`) and waits for the handshake.
     /// `floor` is the lowest version of the directory protocol that the connection accepts (ADR
     /// 0012 section 10.2, row V10). `admission` says who wrote `address` and judges every address
-    /// a name in it resolves to.
+    /// a name in it resolves to. `access` is the network that the connection enters.
     ///
     /// # Errors
     /// [`TransportError`] for a floor above the version of this release, a malformed address, a
-    /// failed or timed-out dial.
+    /// failed or timed-out dial, a network that the node did not open.
     pub async fn connect_with_floor(
         address: &str,
         floor: u32,
         admission: Admission,
+        access: Access<'_>,
     ) -> Result<Self, TransportError> {
         let offer = directory_offer(floor).map_err(TransportError::connect)?;
         Ok(Self {
-            connection: Connection::open(address, offer, admission).await?,
+            connection: Connection::open(address, offer, admission, access).await?,
             left_out: None,
         })
     }
@@ -98,6 +99,10 @@ impl DirectoryNode for Libp2pDirectoryNode {
                 ended => return ended.map(|answered| answered.response),
             }
         }
+    }
+
+    fn is_spent(&self) -> bool {
+        self.connection.is_spent()
     }
 
     fn forget_request(&mut self) {
@@ -227,6 +232,14 @@ mod tests {
     async fn cut(node: &mut Libp2pDirectoryNode, account: [u8; 32]) {
         let call = fetch(node, account);
         assert!(timeout(&TokioTimer, WINDOW, call).await.is_err());
+    }
+
+    /// A receiver would open a new connection in place of a spent one at each call.
+    #[tokio::test]
+    async fn a_connection_that_is_up_is_not_spent() {
+        let (node, _driver) = Driver::connected();
+
+        assert!(!node.is_spent());
     }
 
     #[tokio::test(start_paused = true)]

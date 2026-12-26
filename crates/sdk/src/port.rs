@@ -35,13 +35,16 @@ use pigeon_proto::{
     mailbox_v1::{IntroBlobNames, IntroTicket, LinkingBundleBytes, MailboxBlobDigests},
 };
 
-use crate::error::{IntroSendError, TransportError};
+use crate::{
+    error::{IntroSendError, TransportError},
+    identifiers::NetworkId,
+};
 
 mod node_probe;
 mod notify_wait;
 mod own_intro_queue;
 
-pub use crate::profile::capability::IntroSigner;
+pub use crate::profile::capability::{AccessSigner, IntroSigner, NetworkEntry};
 pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
 pub use node_probe::{NodeProbe, ProbedNode};
 pub use notify_wait::{NoticeEvent, NotifyError};
@@ -217,23 +220,32 @@ pub trait OutboundNode: Send {
 /// Opens connections to nodes by address, one class at a time. Every call opens
 /// a connection of its own with a fresh peer id (ADR 0018 option A): a class U
 /// connection and a class N connection never share one.
+///
+/// Every connection names its network, and there is no way from a private network to the public one:
+/// a connection whose network the node did not open is an error, and nothing else is sent on it
+/// (ADR 0038 section 2.1). A connection of class N to a private network proves the account before its
+/// first request, once the handshake proved the node of the address (ADR 0039 section 2.1). One of
+/// class U never proves it: nothing on it names an account.
 pub trait NodeConnector: Send + Sync {
     /// The class U connection type this connector opens.
     type Own: OwnMailboxNode;
     /// The class N connection type this connector opens.
     type Outbound: OutboundNode + IntroNode;
 
-    /// Connects to the node at `address` for the device's own mailboxes (the
+    /// Connects to the node at `address` for the device's own mailbox in `network` (the
     /// form of the address is the connector's own; for the libp2p adapter it is
     /// a multiaddr ending in `/p2p/<peer-id>`).
     fn connect_own(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + MaybeSend;
 
-    /// Connects to the node at `address` to write into another party's mailbox.
+    /// Connects to the node at `address` in the network of `entry` to write into another party's
+    /// mailbox or intro queue, or to read the own intro queue.
     fn connect_outbound(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + MaybeSend;
 }
@@ -335,6 +347,13 @@ pub trait LinkingNode: Send {
 /// 30 seconds (ADR 0021 section 2.7), so the reservation and the put run back to back on one
 /// connection. Every refusal of a reservation costs the node the same work (ADR 0021 section 2.14).
 pub trait IntroNode: Send {
+    /// Whether this connection is over for good: it proved the account and was lost. Every later
+    /// request on it fails, and the holder opens another one, with a proof of its own. The provided
+    /// answer is that of a connection that dials again by itself.
+    fn is_spent(&self) -> bool {
+        false
+    }
+
     /// Leaves `blob` in the intro queue of `device`: takes a ticket and spends it on one put, both
     /// on this connection. The ticket is not in the signature on purpose: it belongs to one blob
     /// and lives only inside this call, so no caller can keep one, spend it twice or put on another
@@ -456,11 +475,13 @@ pub trait LinkingConnector: Send + Sync {
     type Node: LinkingNode;
 
     /// Connects to the node at `address`, a multiaddr ending in
-    /// `/p2p/<peer-id>`. The connection must be authenticated as that peer;
+    /// `/p2p/<peer-id>`, in `network`, and proves no account: a new device has none, and a node
+    /// serves the linking requests in the public network only (ADR 0038 section 2.2). The connection must be authenticated as that peer;
     /// a node that proves another peer id is an error (ADR 0025 section 2.7,
     /// E2).
     fn connect_linking(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
 }
@@ -502,6 +523,11 @@ pub trait DirectoryNode: Send {
         self.request(request, via)
     }
 
+    /// Whether this connection is over for good, as [`IntroNode::is_spent`].
+    fn is_spent(&self) -> bool {
+        false
+    }
+
     /// Forgets the request that a dropped [`DirectoryNode::request_on`] left out: the next call
     /// asks anew. Nothing for a connection that leaves none out.
     fn forget_request(&mut self) {}
@@ -513,9 +539,11 @@ pub trait DirectoryConnector: Send + Sync {
     type Node: DirectoryNode;
 
     /// Connects to the directory of the node at `address` (for the libp2p
-    /// client a multiaddr ending in `/p2p/<peer-id>`).
+    /// client a multiaddr ending in `/p2p/<peer-id>`) in the network of `entry`, a connection of
+    /// class N as [`NodeConnector::connect_outbound`].
     fn connect_directory(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
 }

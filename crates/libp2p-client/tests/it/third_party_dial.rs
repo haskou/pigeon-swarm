@@ -112,8 +112,12 @@ async fn a_contact_card_that_names_the_typed_node_as_a_name_or_a_lan_address_rea
         let card = card_naming(written);
         let address = card.node_addresses().next().unwrap();
 
-        let by_outbound = connector.connect_outbound(address).await;
-        let by_directory = connector.connect_directory(address).await;
+        let by_outbound = connector
+            .connect_outbound(pigeon_sdk::port::NetworkEntry::public(), address)
+            .await;
+        let by_directory = connector
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
+            .await;
 
         assert!(by_outbound.is_ok(), "{written}: {:?}", by_outbound.err());
         assert!(by_directory.is_ok(), "{written}: {:?}", by_directory.err());
@@ -129,7 +133,11 @@ async fn another_node_id_at_a_refused_address_stays_refused() {
         let card = card_naming(&with_another_id(written));
         let address = card.node_addresses().next().unwrap();
 
-        let refused = refusal_of(connector.connect_outbound(address).await);
+        let refused = refusal_of(
+            connector
+                .connect_outbound(pigeon_sdk::port::NetworkEntry::public(), address)
+                .await,
+        );
 
         assert_eq!(refused, ConnectFailure::DestinationRefused, "{written}");
     }
@@ -146,7 +154,11 @@ async fn with_two_typed_nodes_the_refusal_stays() {
             let card = card_naming(written);
             let address = card.node_addresses().next().unwrap();
 
-            let refused = refusal_of(connector.connect_outbound(address).await);
+            let refused = refusal_of(
+                connector
+                    .connect_outbound(pigeon_sdk::port::NetworkEntry::public(), address)
+                    .await,
+            );
 
             assert_eq!(refused, ConnectFailure::DestinationRefused, "{written}");
         }
@@ -164,7 +176,10 @@ async fn a_refused_address_of_a_stopped_typed_node_fails_as_the_dial_of_the_type
 
     let failure = refusal_of(
         connector
-            .connect_outbound(card.node_addresses().next().unwrap())
+            .connect_outbound(
+                pigeon_sdk::port::NetworkEntry::public(),
+                card.node_addresses().next().unwrap(),
+            )
             .await,
     );
 
@@ -181,7 +196,10 @@ async fn a_linking_code_that_names_the_typed_node_as_a_name_or_a_lan_address_is_
 
         let refused = refusal_of(
             connector
-                .connect_linking(&code.node_address().to_string())
+                .connect_linking(
+                    &pigeon_sdk::NetworkId::public(),
+                    &code.node_address().to_string(),
+                )
                 .await,
         );
 
@@ -197,10 +215,16 @@ async fn the_node_the_person_typed_is_reached_from_a_card_and_from_a_code_that_w
     let code = code_naming(&node.typed);
 
     let by_card = connector
-        .connect_outbound(card.node_addresses().next().unwrap())
+        .connect_outbound(
+            pigeon_sdk::port::NetworkEntry::public(),
+            card.node_addresses().next().unwrap(),
+        )
         .await;
     let by_code = connector
-        .connect_linking(&code.node_address().to_string())
+        .connect_linking(
+            &pigeon_sdk::NetworkId::public(),
+            &code.node_address().to_string(),
+        )
         .await;
 
     assert!(by_card.is_ok(), "the typed node is dialled");
@@ -212,7 +236,9 @@ async fn a_person_who_typed_the_name_reaches_the_node_at_loopback() {
     let node = live_node().await;
     let connector = connector_typing(&[&node.as_name]);
 
-    let reached = connector.connect_outbound(&node.as_name).await;
+    let reached = connector
+        .connect_outbound(pigeon_sdk::port::NetworkEntry::public(), &node.as_name)
+        .await;
 
     assert!(reached.is_ok(), "a typed name keeps loopback");
 }
@@ -256,7 +282,8 @@ async fn the_second_node_of_a_card_is_dialled_before_the_dial_at_the_first_ends(
             .unwrap();
         drop((first_dial, second_dial));
     };
-    let (added, ()) = tokio::join!(messenger.add_contact(&card), both_dialled);
+    let network = pigeon_sdk::NetworkId::public();
+    let (added, ()) = tokio::join!(messenger.add_contact(&network, &card), both_dialled);
 
     assert!(
         matches!(added, Err(SdkError::Transport(_))),

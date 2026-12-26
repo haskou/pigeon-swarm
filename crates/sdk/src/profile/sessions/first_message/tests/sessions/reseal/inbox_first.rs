@@ -253,13 +253,8 @@ async fn copies_that_wait_for_the_inbox_cost_one_read_of_each_row_whatever_the_d
     run.pass(Duration::from_hours(1));
     run.resend().await.unwrap();
     run.send(b"second").await.unwrap();
-    // Nobody reads the mailbox of a second network, so no copy ends in this drain.
-    let second = SdkNetworkId::from_proto(network(b"second"));
-    let _unread = run
-        .messenger
-        .publish_inbox(&second, &roles())
-        .await
-        .unwrap();
+    // The own mailbox does not answer, so no copy ends in this drain.
+    run.post.set_mode(PostMode::Refuses);
     run.pass(WAIT);
     let rows = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = Arc::clone(&rows);
@@ -327,32 +322,6 @@ async fn a_queued_first_copy_past_its_age_ends_without_a_look() {
         Some(DeliveryState::Failed(FailedReason::Expired))
     );
     assert_eq!(run.reads(), reads);
-}
-
-#[tokio::test]
-async fn the_mailbox_of_a_second_network_must_be_read_too() {
-    let time = start();
-    let (alice, bob, node) = parties(&time).await;
-    let mut run = Scene::taken(&alice, &bob, node, time.clone()).await;
-    let second = SdkNetworkId::from_proto(network(b"second"));
-    let mut second_inbox = run
-        .messenger
-        .publish_inbox(&second, &roles())
-        .await
-        .unwrap();
-    // Read before the copy is due: no proof later.
-    assert!(second_inbox.poll().await.unwrap().is_none());
-    run.pass(WAIT);
-
-    run.resend_that_waits().await;
-
-    assert!(second_inbox.poll().await.unwrap().is_none());
-    run.pass(alice.profile.outbox_settings().max_delay() + Duration::from_secs(1));
-    run.resend_that_waits().await;
-
-    assert!(second_inbox.poll().await.unwrap().is_none());
-    let report = run.resend().await;
-    assert_eq!((report.sent(), report.waiting_for_inbox()), (1, 0));
 }
 
 #[tokio::test]

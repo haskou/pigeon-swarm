@@ -31,7 +31,13 @@ use crate::{
 /// The id that the node negotiated for one request of a client with `offer`.
 async fn negotiated(address: &str, offer: ProtocolOffer) -> Result<String, TransportError> {
     // The probe node is one that the test started: the typed admission.
-    let mut connection = Connection::<ProbeCodec>::open(address, offer, Admission::Typed).await?;
+    let mut connection = Connection::<ProbeCodec>::open(
+        address,
+        offer,
+        Admission::Typed,
+        pigeon_libp2p_client::transport::Access::public(),
+    )
+    .await?;
     let answer = connection.request(b"probe".to_vec()).await?;
     Ok(String::from_utf8(answer).unwrap())
 }
@@ -95,12 +101,18 @@ async fn a_floor_above_the_version_of_the_release_is_refused_before_any_dial() {
         2,
         NotifyFloors::newest(),
         Admission::Typed,
+        pigeon_libp2p_client::transport::Access::public(),
     )
     .await
     .err();
-    let directory = Libp2pDirectoryNode::connect_with_floor(address, 1, Admission::Typed)
-        .await
-        .err();
+    let directory = Libp2pDirectoryNode::connect_with_floor(
+        address,
+        1,
+        Admission::Typed,
+        pigeon_libp2p_client::transport::Access::public(),
+    )
+    .await
+    .err();
 
     for (error, protocol, floor) in [(mailbox, "mailbox", 2), (directory, "directory", 1)] {
         let Some(TransportError::Connect(cause)) = error else {
@@ -127,6 +139,7 @@ async fn a_notify_stream_is_dialled_at_the_floor_and_refused_above_the_release()
         1,
         NotifyFloors::new(1, 1),
         Admission::Typed,
+        pigeon_libp2p_client::transport::Access::public(),
     )
     .await
     .unwrap();
@@ -135,6 +148,7 @@ async fn a_notify_stream_is_dialled_at_the_floor_and_refused_above_the_release()
         1,
         NotifyFloors::new(2, 1),
         Admission::Typed,
+        pigeon_libp2p_client::transport::Access::public(),
     )
     .await
     .unwrap();

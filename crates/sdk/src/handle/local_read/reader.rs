@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The server of the reads: each is one run of store reads and signature checks over the messenger
 //! and its profile, with no await, no node and no write. What it changes is the memory of the order
-//! of three lists, which refuses the cursor of an older order.
+//! of three lists, which refuses the cursor of an older order, and the memory of the contact names
+//! whose signatures were checked. Both go with the owner thread, so with the lock of the account.
 
 use pigeon_crypto::seed::paper_check::check_paper_seed;
 
@@ -26,7 +27,7 @@ use crate::{
     },
     identifiers::AccountId,
     mailbox_vault::MailboxVault as _,
-    messenger::{DeliveryState, HistoryRowId, MessageId, Messenger, RowDelivery},
+    messenger::{CheckedNames, DeliveryState, HistoryRowId, MessageId, Messenger, RowDelivery},
     port::{DirectoryConnector, NodeConnector},
     profile::{Profile, username::UsernameConfig},
 };
@@ -45,6 +46,9 @@ where
     /// The order of the contact list this thread read last: what tells a cursor that still holds
     /// from one whose position would skip a contact.
     contact_list: Revisions,
+    /// The names of the contacts whose signatures the reads of this thread checked, by the exact
+    /// bytes they were checked for.
+    checked_names: CheckedNames,
     /// The same for the list of message requests.
     message_requests: Revisions<Order>,
     /// The same for the list of conversations, whose order is the account bytes of the counters.
@@ -76,6 +80,7 @@ where
             usernames,
             owner,
             contact_list: Revisions::new(owner),
+            checked_names: CheckedNames::new(),
             message_requests: Revisions::new(owner),
             conversations: Revisions::new(owner),
         }
@@ -239,28 +244,34 @@ where
     }
 
     /// The row of the contact `account`, or `None` for an account that is no contact.
-    fn contact_row(&self, account: &AccountId) -> Result<Option<ContactRow>, HandleError> {
+    pub(in crate::handle) fn contact_row(
+        &self,
+        account: &AccountId,
+    ) -> Result<Option<ContactRow>, HandleError> {
         self.messenger
-            .listed_contact(account.as_crypto())
+            .listed_contact(account.as_crypto(), &self.checked_names)
             .map(|listed| listed.map(ContactRow::of))
             .map_err(HandleError::Sdk)
     }
 
     /// The page that `cursor` and `size` name of the contacts the user accepted, or the refusal of
     /// a cursor that was made at another order of the list.
-    fn contact_list(
+    pub(in crate::handle) fn contact_list(
         &mut self,
         cursor: Option<ContactListCursor>,
         size: ContactListPageSize,
     ) -> Result<ContactListPage, HandleError> {
-        let listing = self.messenger.listed_contacts().map_err(HandleError::Sdk)?;
+        let listing = self
+            .messenger
+            .listed_contacts(&mut self.checked_names)
+            .map_err(HandleError::Sdk)?;
         ContactListPage::of(listing, cursor, size, &mut self.contact_list)
     }
 
     /// Every contact the user accepted, with its names.
-    fn contact_names(&self) -> Result<ContactNames, HandleError> {
+    pub(in crate::handle) fn contact_names(&mut self) -> Result<ContactNames, HandleError> {
         self.messenger
-            .listed_contacts()
+            .listed_contacts(&mut self.checked_names)
             .map(ContactNames::of)
             .map_err(HandleError::Sdk)
     }

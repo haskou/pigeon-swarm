@@ -34,7 +34,7 @@ async fn add(handle: &Handle, script: &Script, seed: &[u8; 64]) -> Peer {
     serve(script, &peer, RecordKind::IdentityDoc, served.identity_doc);
     serve(script, &peer, RecordKind::DeviceList, served.device_list);
     handle
-        .add_contact(&card_of(&peer.account_id()))
+        .add_contact(&crate::NetworkId::public(), &card_of(&peer.account_id()))
         .await
         .unwrap();
     peer
@@ -100,8 +100,14 @@ async fn confirm_and_profile_fetch_of_a_synthesized_target_read_only_at_the_name
         let (own, directory, outbound) = dials(&script);
         let earlier = script.dialled_at("directory").len();
 
-        let confirmed = handle.confirm_senders(&target).await.unwrap();
-        let fetched = handle.fetch_contact_profile(&target).await.unwrap();
+        let confirmed = handle
+            .confirm_senders(&crate::NetworkId::public(), &target)
+            .await
+            .unwrap();
+        let fetched = handle
+            .fetch_contact_profile(&crate::NetworkId::public(), &target)
+            .await
+            .unwrap();
 
         assert_eq!(confirmed, account);
         assert!(

@@ -11,12 +11,14 @@
 //! revoked key (rows D19 and G11), called by the contact transaction and by the
 //! own-account paths of `devices`; `contact_sweep` when the left-over rows of a
 //! contact are swept; `name_changes` tells the owned handle which contact may
-//! have another name to show; `holder` the one rule of who holds a device
+//! have another name to show; `contact_rows` reads the rows the contact list is
+//! made of; `holder` the one rule of who holds a device
 //! id of a contact; `address` the sender address a received grant is stored
 //! under.
 
 pub(crate) mod address;
 pub mod contact_device_notices;
+pub(crate) mod contact_rows;
 pub(in crate::profile) mod contact_sweep;
 pub(super) mod correspondents;
 pub(super) mod grantees;

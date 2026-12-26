@@ -71,9 +71,13 @@ impl NodeConnector for Gated {
 
     fn connect_own(
         &self,
+        network: &pigeon_sdk::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<GatedOwn, TransportError>> + MaybeSend {
-        let (connecting, hold) = (self.connector.connect_own(address), Arc::clone(&self.hold));
+        let (connecting, hold) = (
+            self.connector.connect_own(network, address),
+            Arc::clone(&self.hold),
+        );
         async move {
             Ok(GatedOwn {
                 inner: connecting.await?,
@@ -84,9 +88,10 @@ impl NodeConnector for Gated {
 
     fn connect_outbound(
         &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + MaybeSend {
-        self.connector.connect_outbound(address)
+        self.connector.connect_outbound(entry, address)
     }
 }
 
@@ -95,9 +100,10 @@ impl DirectoryConnector for Gated {
 
     fn connect_directory(
         &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
-        self.connector.connect_directory(address)
+        self.connector.connect_directory(entry, address)
     }
 }
 
@@ -106,9 +112,10 @@ impl LinkingConnector for Gated {
 
     fn connect_linking(
         &self,
+        network: &pigeon_sdk::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
-        self.connector.connect_linking(address)
+        self.connector.connect_linking(network, address)
     }
 }
 

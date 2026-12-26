@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use pigeon_sdk::error::SdkError;
 use pigeon_sdk::linking_code::CheckCode;
-use pigeon_sdk::{AccountId, Handle, HandleError, NodeRoles, PublicProfile};
+use pigeon_sdk::{AccountId, Handle, HandleError, NetworkId, NodeRoles, PublicProfile};
 use tokio::time::Instant;
 
 use super::account::Account;
@@ -191,7 +191,7 @@ pub(super) async fn confirm_senders(handle: &Handle, contact: Contact) -> Confir
         Err(HandleError::Sdk(SdkError::ProfileNotAContact)) => return Confirm::NoTarget,
         Err(_) => return Confirm::Failed,
     };
-    match handle.confirm_senders(&target).await {
+    match handle.confirm_senders(&NetworkId::public(), &target).await {
         Ok(proved) if key_of(&proved) == key_of(&contact.account) => Confirm::Done,
         Ok(_) => Confirm::OtherAccount,
         Err(_) => Confirm::Failed,
@@ -229,7 +229,9 @@ pub(super) async fn fetch_profile(handle: &Handle, contact: Contact) {
         return;
     };
     if let Ok(target) = target_for(handle, &contact.account, &roles).await {
-        let _ = handle.fetch_contact_profile(&target).await;
+        let _ = handle
+            .fetch_contact_profile(&NetworkId::public(), &target)
+            .await;
     }
 }
 

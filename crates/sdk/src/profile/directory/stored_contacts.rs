@@ -112,6 +112,8 @@ impl Profile {
         &self,
         account_id: &AccountId,
     ) -> Result<Option<ReadContact>, SdkError> {
+        #[cfg(test)]
+        super::contact_rows::read_probe::count_contact_record();
         let Some(record) = contacts::load(&self.database, account_id)? else {
             return Ok(None);
         };
@@ -380,20 +382,6 @@ impl Profile {
             .map_err(|refused| self.refusal_of_records(account_id, refused))?;
         self.record_fetched_devices(basis.contact());
         self.accept_on(basis, from, also)
-    }
-
-    /// The username of the contact `account_id`, read from the contact record with no signature
-    /// check and no check of a device key, or `None` for a contact that has none and for an
-    /// account with no contact.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`] for a record the store cannot read (`ContactMalformed` for a stored
-    /// name that is not canonical).
-    pub(crate) fn contact_username(
-        &self,
-        account_id: &AccountId,
-    ) -> Result<Option<HandleName>, SdkError> {
-        Ok(contacts::username_of(&self.database, account_id)?)
     }
 
     /// [`Profile::accept_answers_after_wait`] for a caller to which an account with no contact is

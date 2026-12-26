@@ -41,9 +41,12 @@ pub use self::authorization::{AuthorizationError, AuthorizationMethod, UserAutho
 pub(crate) use self::devices::grants::send::ContentKind;
 pub use self::devices::recovery_mark::RestoreStanding;
 pub use self::devices::removal_preview::RemovalPreview;
+#[cfg(test)]
+pub(crate) use self::devices::revocation_reach;
 pub(crate) use self::devices::rotation_schedule::ROTATION_DELAY_USE;
 pub use self::devices::{
     own_exit, own_observation, own_records,
+    revocation_reach::{UnreachedNetwork, UnreachedReason},
     rotation_schedule::{RotationDelay, RotationDelayError},
 };
 pub use self::directory::contact_device_notices;
@@ -52,7 +55,7 @@ pub use self::directory::trust::ContactTrust;
 pub use self::error::{
     NodeFaultCause, PasswordRefusal, PasswordRefusalKind, ProfileError, StoredRecord,
 };
-pub(crate) use self::history::RetentionSchedule;
+pub(crate) use self::history::{HistoryPrune, RetentionSchedule};
 pub use self::history::{HistoryUsage, HistoryWriteError};
 pub use self::key_protection::{
     ClaimedProtection, FirstRunChoice, ForgetError, ForgetOutcome, ForgetReport, KeyStoreClass,
@@ -87,7 +90,10 @@ pub(crate) use self::wall_clock::{duration_ms, unix_millis};
 use self::{
     capability::{DeviceSigner, Vault},
     claims::PrekeyIdClaims,
-    devices::{own_observation::EventHub, rotation_schedule::CoreRotationDelay},
+    devices::{
+        own_observation::EventHub, revocation_reach::RefusedLists,
+        rotation_schedule::CoreRotationDelay,
+    },
     directory::{
         contact_device_notices::ContactDeviceNotices, contact_sweep::ContactSweep,
         name_changes::NameChanges,
@@ -195,6 +201,9 @@ pub struct Profile {
     /// The kept bundle of a rotation that no node answered for yet
     /// (`prekeys/rotation/on_its_way.rs`): in memory, one for every receiver of this open.
     bundle_on_its_way: BundleOnItsWay,
+    /// The kept own list that a node of a network refused as old (`devices/revocation_reach.rs`):
+    /// in memory, a reason that a front end shows beside the stored networks.
+    refused_lists: RefusedLists,
     /// When the history retention prune last ran (`history/retention.rs`): in memory, so every
     /// open runs it once after its first receive round.
     history_retention_schedule: RetentionSchedule,

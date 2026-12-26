@@ -25,7 +25,7 @@ use crate::{
     error::{RecordCause, SdkError},
     new_device_draft::resume_new_device_keys,
     own_list::served_shows_revoked as served_list_shows_revoked,
-    port::{DirectoryConnector, DirectoryNode},
+    port::{DirectoryConnector, DirectoryNode, NetworkEntry},
     profile::{
         NodeFaultCause, Profile, ProfileError, RemovalPreview,
         pending_publication::PublicationState,
@@ -230,7 +230,10 @@ impl RecoveryCandidate {
             return Err(RecoveryError::PublicationNotStuck);
         };
         let node_address = pending.node_address().to_owned();
-        let mut directory = DirectoryClient::new(connector.connect_directory(&node_address).await?);
+        let node = connector
+            .connect_directory(NetworkEntry::public(), &node_address)
+            .await?;
+        let mut directory = DirectoryClient::new(node);
         publish_device_keys(
             &mut directory,
             profile,

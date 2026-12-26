@@ -322,16 +322,18 @@ impl NodeConnector for OneNode {
 
     fn connect_own(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        self.mesh.connect_own(address)
+        self.mesh.connect_own(network, address)
     }
 
     fn connect_outbound(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.mesh.connect_outbound(address)
+        self.mesh.connect_outbound(entry, address)
     }
 }
 
@@ -340,10 +342,11 @@ impl DirectoryConnector for OneNode {
 
     fn connect_directory(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<SharedDirectory, TransportError>> + Send {
         // The mesh says whether the node at `address` answers.
-        let reached = pollster_ready(self.mesh.connect_directory(address));
+        let reached = pollster_ready(self.mesh.connect_directory(entry, address));
         std::future::ready(reached.map(|_| SharedDirectory(Arc::clone(&self.directory))))
     }
 }

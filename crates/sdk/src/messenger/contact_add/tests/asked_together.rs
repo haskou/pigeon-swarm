@@ -39,7 +39,11 @@ impl Late {
 impl DirectoryConnector for Late {
     type Node = <Mesh as DirectoryConnector>::Node;
 
-    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self::Node, TransportError> {
         if address == self.after {
             self.dialled.notify_one();
         }
@@ -47,7 +51,7 @@ impl DirectoryConnector for Late {
             self.dialled.notified().await;
             yield_now().await;
         }
-        self.mesh.connect_directory(address).await
+        self.mesh.connect_directory(entry, address).await
     }
 }
 
@@ -55,21 +59,33 @@ impl NodeConnector for Late {
     type Own = <Mesh as NodeConnector>::Own;
     type Outbound = <Mesh as NodeConnector>::Outbound;
 
-    async fn connect_own(&self, address: &str) -> Result<Self::Own, TransportError> {
-        self.mesh.connect_own(address).await
+    async fn connect_own(
+        &self,
+        network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<Self::Own, TransportError> {
+        self.mesh.connect_own(network, address).await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<Self::Outbound, TransportError> {
-        self.mesh.connect_outbound(address).await
+    async fn connect_outbound(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self::Outbound, TransportError> {
+        self.mesh.connect_outbound(entry, address).await
     }
 }
 
 /// The add of `card` over `late`, which must end.
 async fn added(scene: &Scene, late: Late, card: &ContactCard) -> Result<AddedContact, SdkError> {
     let messenger = Messenger::new(late, &scene.profile, Arc::new(SystemClock)).unwrap();
-    timeout(&TokioTimer, NEVER, messenger.add_contact(card))
-        .await
-        .expect("the add ends: no node waits for the answer of another")
+    timeout(
+        &TokioTimer,
+        NEVER,
+        messenger.add_contact(&crate::NetworkId::public(), card),
+    )
+    .await
+    .expect("the add ends: no node waits for the answer of another")
 }
 
 /// The addresses of the nodes `indexes`.

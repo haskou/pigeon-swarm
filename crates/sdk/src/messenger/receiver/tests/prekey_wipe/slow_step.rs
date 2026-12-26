@@ -32,7 +32,7 @@ impl Bob {
     ) -> BobReceiver<'_> {
         let slow = SlowDirectory::new(directory.clone(), line.clone());
         self.receiver_opening(Box::new(self.inbox()))
-            .with_directory(Box::new(DirectoryClient::of_receiver(slow)))
+            .with_directory(Box::new(DirectoryClient::new(slow).for_receiver()))
     }
 }
 
@@ -278,7 +278,7 @@ async fn after_an_hour_with_no_end_of_a_round_the_next_call_makes_the_step_and_t
     let slow = SlowDirectory::new(directory.clone(), line.clone());
     let mut receiver = bob
         .receiver_opening(Box::new(ScriptedOpens::default()))
-        .with_directory(Box::new(DirectoryClient::of_receiver(slow)));
+        .with_directory(Box::new(DirectoryClient::new(slow).for_receiver()));
     let pruned = || bob.peer.profile.history_prune_time_for_a_test();
 
     a_message_in_each_of(0..12, pause, &due, &mut receiver).await;

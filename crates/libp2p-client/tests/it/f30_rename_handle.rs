@@ -78,8 +78,16 @@ async fn a_rename_keeps_the_verified_state_and_withdraws_the_old_name() {
     );
     let first_version = entry_of(&bob, &address, OLD_NAME, &alice).await.version;
     // Bob verifies Alice; Carol stays a contact nobody verified.
-    let of_alice = bob.handle.add_contact(&alice.card).await.unwrap();
-    let of_bob = alice.handle.add_contact(&bob.card).await.unwrap();
+    let of_alice = bob
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
+    let of_bob = alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
     assert_eq!(
         of_alice.safety_number().digits(),
         of_bob.safety_number().digits()
@@ -89,7 +97,10 @@ async fn a_rename_keeps_the_verified_state_and_withdraws_the_old_name() {
         .verify_contact(&alice.id, TypedSafetyNumber::new(&digits).unwrap())
         .await
         .unwrap();
-    bob.handle.add_contact(&carol.card).await.unwrap();
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &carol.card)
+        .await
+        .unwrap();
     assert!(
         bob.handle
             .contact_trust(&alice.id)

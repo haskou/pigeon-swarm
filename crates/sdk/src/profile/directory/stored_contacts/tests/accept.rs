@@ -564,8 +564,7 @@ fn an_acceptance_that_ends_a_request_with_a_damaged_head_counts_its_deleted_text
 
 /// How `person` was accepted, as the profile file says it.
 fn accepted_by(profile: &Profile, person: &Person) -> Option<AcceptedBy> {
-    let accepted = profile.accepted_contact(&person.account_id()).unwrap();
-    accepted.map(|accepted| accepted.by)
+    correspondents::accepted_by(&profile.database, &person.account_id()).unwrap()
 }
 
 #[test]

@@ -290,17 +290,19 @@ impl NodeConnector for DuringTheFirst {
 
     fn connect_own(
         &self,
+        network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + Send {
-        self.mesh.connect_own(address)
+        self.mesh.connect_own(network, address)
     }
 
     fn connect_outbound(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
         self.reach(Moment::Send);
-        self.mesh.connect_outbound(address)
+        self.mesh.connect_outbound(entry, address)
     }
 }
 
@@ -309,10 +311,11 @@ impl DirectoryConnector for DuringTheFirst {
 
     fn connect_directory(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send {
         self.reach(Moment::Lookup);
-        self.mesh.connect_directory(address)
+        self.mesh.connect_directory(entry, address)
     }
 }
 

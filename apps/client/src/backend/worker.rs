@@ -53,8 +53,8 @@ use std::sync::mpsc::Receiver;
 
 use pigeon_platform::clock::Clock;
 use pigeon_sdk::{
-    ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NodeRoles, Profile, ProfileEdit,
-    RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget,
+    ConfirmedIdentity, ConfirmedProfile, DeviceIdentity, Handle, NetworkId, NodeRoles, Profile,
+    ProfileEdit, RecoveryCandidate, RecoverySeed, UnfinishedProfile, UnlockBudget,
     linking_code::CheckCode,
     new_device_draft::ProfileEnvironment,
     port::DirectoryConnector,
@@ -941,7 +941,8 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         let (Some(handle), Some(roles)) = (self.custody.session.as_ref(), self.roles()) else {
             return Some(Err(NamesFault::Unclassified));
         };
-        let published = handle.publish_own_profile(&roles, ProfileEdit::new(name, ""));
+        let published =
+            handle.publish_own_profile(&NetworkId::public(), &roles, ProfileEdit::new(name, ""));
         let answer = self.runtime.block_on(self.reach.gone.or(published))?;
         Some(
             answer

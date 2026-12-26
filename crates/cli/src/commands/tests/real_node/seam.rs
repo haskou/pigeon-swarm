@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The seam between the SDK and the texts of the CLI. `revoke_device::publish` and the
-//! handler of `publish-device-list` take the connected directory, and map the
+//! The seam between the SDK and the texts of the CLI. `revoke_device::publish` takes the
+//! connector and the handler of `publish-device-list` the connected directory, and both map the
 //! kept fact of the SDK error into the `CommandError` that picks the text
 //! (spec section 3.2, "A revocation that no node confirmed"). The state here is
 //! made with a real node, a real profile and the authorization of another
@@ -63,7 +63,7 @@ async fn directory_at(
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::notice_support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
@@ -80,8 +80,16 @@ fn revoke_behind_another_profile(
     let target = resolve(&rows, pick(&scene, &rows)).unwrap();
     let number = device_number(&target);
     let result = block_on(async {
-        let mut directory = directory_at(&scene.fixture.address).await;
-        publish(&scene.profile, scene.authorization, &mut directory, &target).await
+        let connector = crate::notice_support::connector();
+        let node = &scene.fixture.address;
+        publish(
+            &scene.profile,
+            scene.authorization,
+            &connector,
+            node,
+            &target,
+        )
+        .await
     });
     (result.map(|_revoked| ()), number)
 }

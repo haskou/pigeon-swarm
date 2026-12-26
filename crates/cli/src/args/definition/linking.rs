@@ -96,7 +96,7 @@ pub(super) fn approve_link() -> Command {
                 .value_name("NETWORK")
                 .help(
                     "The network of this device's own mailbox, as the hexadecimal of its id (1 to \
-                     255 bytes)",
+                     255 bytes); linking runs through the public network only for now, 7075626c6963",
                 )
                 .required(true)
                 .value_parser(single_network_id),

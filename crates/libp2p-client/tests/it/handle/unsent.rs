@@ -50,8 +50,14 @@ async fn a_text_stored_while_a_node_says_nothing_is_there_after_the_close() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
     let to = &bob.account.identity;
-    alice.handle.add_contact(&bob.card).await.unwrap();
-    let add = alice.handle.add_contact(&silent.card_of(to));
+    alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
+    let add = alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &silent.card_of(to));
     let _open = silent.dialled().await;
 
     let first = alice
@@ -92,7 +98,7 @@ async fn the_process_that_is_killed() {
     let handle = handle_at(path.into()).await;
     let contacts = handle.contact_list(None, ContactListPageSize::default());
     let to = contacts.await.unwrap().rows()[0].account_id();
-    let _confirm = handle.confirm_senders(&silent.card_of(&to));
+    let _confirm = handle.confirm_senders(&pigeon_sdk::NetworkId::public(), &silent.card_of(&to));
     let _open = silent.dialled().await;
     let stored = handle.store_unsent(&to, &network(), text("typed before the kill"), None);
     let _ = stored.await.unwrap();
@@ -111,7 +117,10 @@ async fn a_text_stored_before_a_kill_is_sent_once_by_hand() {
     let bob = Device::start(&address, &roles).await;
     let account = Account::published_at(&address).await;
     let handle = account.handle().await;
-    handle.add_contact(&bob.card).await.unwrap();
+    handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
     handle.close().await.unwrap();
 
     let mut child = child_test_command(CHILD_TEST)
@@ -167,7 +176,11 @@ async fn a_store_of_the_largest_text_is_inside_the_lock_bound() {
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
     let to = &bob.account.identity;
-    alice.handle.add_contact(&bob.card).await.unwrap();
+    alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
     let largest = "x".repeat(MAX_TEXT_BYTES);
     let clock = SuspendCountingClock::process();
 

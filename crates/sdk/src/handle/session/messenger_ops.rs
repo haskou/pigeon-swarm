@@ -24,13 +24,15 @@ where
     pub(super) async fn contact_card(
         &mut self,
         mode: Care,
+        network: Slot<NetworkId>,
         roles: Slot<NodeRoles>,
         mut reply: Reply<ContactCard>,
     ) {
-        let (messenger, roles) = (self.messenger, roles.into_inner());
+        let (messenger, network, roles) =
+            (self.messenger, network.into_inner(), roles.into_inner());
         let driven = self
             .interrupts
-            .drive(mode, &mut reply, messenger.contact_card(&roles))
+            .drive(mode, &mut reply, messenger.contact_card(&network, &roles))
             .await;
         reply.conclude(driven);
     }
@@ -70,13 +72,14 @@ where
     pub(super) async fn add_contact(
         &mut self,
         mode: Care,
+        network: Slot<NetworkId>,
         card: Slot<ContactCard>,
         mut reply: Reply<AddedContact>,
     ) {
-        let (messenger, card) = (self.messenger, card.into_inner());
+        let (messenger, network, card) = (self.messenger, network.into_inner(), card.into_inner());
         let driven = self
             .interrupts
-            .drive(mode, &mut reply, messenger.add_contact(&card))
+            .drive(mode, &mut reply, messenger.add_contact(&network, &card))
             .await;
         reply.finish(driven.map(|result| result.map_err(acceptance_error)));
     }
@@ -84,13 +87,19 @@ where
     pub(super) async fn confirm_senders(
         &mut self,
         mode: Care,
+        network: Slot<NetworkId>,
         target: Slot<MessagingTarget>,
         mut reply: Reply<AccountId>,
     ) {
-        let (messenger, target) = (self.messenger, target.into_inner());
+        let (messenger, network, target) =
+            (self.messenger, network.into_inner(), target.into_inner());
         let driven = self
             .interrupts
-            .drive(mode, &mut reply, messenger.confirm_senders(&target))
+            .drive(
+                mode,
+                &mut reply,
+                messenger.confirm_senders(&network, &target),
+            )
             .await;
         reply.conclude(driven);
     }
@@ -124,17 +133,19 @@ where
     pub(super) async fn publish_own_profile(
         &mut self,
         mode: Care,
+        network: Slot<NetworkId>,
         roles: Slot<NodeRoles>,
         edit: Slot<ProfileEdit>,
         mut reply: Reply<OwnProfile>,
     ) {
-        let (messenger, roles, edit) = (self.messenger, roles.into_inner(), edit.into_inner());
+        let (messenger, network) = (self.messenger, network.into_inner());
+        let (roles, edit) = (roles.into_inner(), edit.into_inner());
         let driven = self
             .interrupts
             .drive(
                 mode,
                 &mut reply,
-                messenger.publish_own_profile(&roles, edit),
+                messenger.publish_own_profile(&network, &roles, edit),
             )
             .await;
         reply.conclude(driven);
@@ -143,13 +154,19 @@ where
     pub(super) async fn fetch_contact_profile(
         &mut self,
         mode: Care,
+        network: Slot<NetworkId>,
         target: Slot<MessagingTarget>,
         mut reply: Reply<ContactProfileFetch>,
     ) {
-        let (messenger, target) = (self.messenger, target.into_inner());
+        let (messenger, network, target) =
+            (self.messenger, network.into_inner(), target.into_inner());
         let driven = self
             .interrupts
-            .drive(mode, &mut reply, messenger.fetch_contact_profile(&target))
+            .drive(
+                mode,
+                &mut reply,
+                messenger.fetch_contact_profile(&network, &target),
+            )
             .await;
         reply.conclude(driven);
     }

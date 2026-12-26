@@ -8,7 +8,7 @@
 //! has one id and one live copy per address over the queued, awaiting and finished families. A
 //! continuation takes the queued caps only, because the message already holds its awaiting room
 //! or its queue place; a full queue refuses it and the caller's transaction rolls back. It stays
-//! in the network of the copy it replaces, and it keeps where that copy may be acknowledged.
+//! in the network of the copy it replaces.
 
 use pigeon_core::outbox::{
     MessageId,
@@ -54,8 +54,8 @@ pub fn reseal_in(
     let Attempt::Reseal { history_index } = copy.attempt() else {
         return Err(OutboxError::CopyInvalid.into());
     };
-    let first = record.ack_place();
-    if record.attempt().history_index() != history_index || first.network != copy.route().network()
+    if record.attempt().history_index() != history_index
+        || record.network() != copy.route().network()
     {
         return Err(OutboxError::CopyInvalid.into());
     }
@@ -66,7 +66,6 @@ pub fn reseal_in(
         address,
         rows.next_sequence()?,
         copy,
-        first.reach,
         Admission::Continuation,
     )
 }
@@ -108,7 +107,6 @@ pub fn reroute_in(
         address,
         old.sequence(),
         &replacement,
-        old.ack_place().reach,
         Admission::Continuation,
     )
 }

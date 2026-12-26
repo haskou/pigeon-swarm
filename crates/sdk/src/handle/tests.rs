@@ -8,6 +8,7 @@
 mod care;
 mod changed_lookup;
 mod changed_request;
+mod checked_names;
 mod classes;
 mod closing;
 mod confirmed_start;
@@ -53,6 +54,7 @@ mod read_place;
 mod receivers;
 mod recheck;
 mod request_texts;
+mod retention;
 mod target;
 mod thread_end;
 mod try_anyway;

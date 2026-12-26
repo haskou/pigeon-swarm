@@ -169,11 +169,15 @@ impl Existing {
 
     /// The `DeviceList` the node at `address` serves for the account, as bytes.
     pub async fn served_list_at(&self, address: &str) -> Vec<u8> {
-        let served =
-            DirectoryClient::new(super::connector().connect_directory(address).await.unwrap())
-                .fetch_device_list(*self.account_id().as_bytes())
+        let served = DirectoryClient::new(
+            super::connector()
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
                 .await
-                .unwrap();
+                .unwrap(),
+        )
+        .fetch_device_list(*self.account_id().as_bytes())
+        .await
+        .unwrap();
         list_bytes(served)
     }
 

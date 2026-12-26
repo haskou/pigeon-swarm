@@ -153,7 +153,10 @@ async fn a_contact_deleted_while_its_senders_are_confirmed_is_not_written_back()
     let run = Kept::stored(&alice, &bob, node, clock).await;
     let hook = set_before_answer(delete_before(Awaited::List, &alice, &bob));
 
-    let confirmed = run.messenger.confirm_senders(&run.card).await;
+    let confirmed = run
+        .messenger
+        .confirm_senders(&crate::NetworkId::public(), &run.card)
+        .await;
     drop(hook);
 
     assert_eq!(confirmed.err(), Some(SdkError::ProfileNotAContact));
@@ -174,7 +177,10 @@ async fn an_account_that_was_never_held_is_added_by_a_send_and_by_a_confirmation
     };
     assert!(!holds_bob());
 
-    run.messenger.confirm_senders(&run.card).await.unwrap();
+    run.messenger
+        .confirm_senders(&crate::NetworkId::public(), &run.card)
+        .await
+        .unwrap();
     assert!(holds_bob(), "added by the confirmation");
     alice.profile.delete_contact(&bob.account_id()).unwrap();
     assert!(!holds_bob());

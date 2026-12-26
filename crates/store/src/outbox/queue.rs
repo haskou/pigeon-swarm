@@ -19,7 +19,6 @@ use std::collections::BTreeSet;
 use pigeon_core::history::row_id::RowId;
 use pigeon_core::outbox::{
     attempt::Attempt,
-    inbox_read::AckReach,
     settings::OutboxSettings,
     state::{Admission, DeliveryState, TransitionRefused, Trigger, transition},
 };
@@ -193,36 +192,25 @@ pub fn enqueue_in(
         }
     }
     let sequence = rows.next_sequence()?;
-    let earlier = AckReach::OwnNetwork;
-    put_queued(
-        transaction,
-        settings,
-        address,
-        sequence,
-        copy,
-        earlier,
-        admission,
-    )
+    put_queued(transaction, settings, address, sequence, copy, admission)
 }
 
 /// The one write of a queued row: the caps of `admission` and the byte cap are checked against
 /// the rows of this transaction, and the copy is stored under its name at `sequence` of
 /// `address`: the next one for a copy that goes last (read before the caller's own deletes, so it
 /// is above every row the copy replaces), the one of the row it replaces for a copy that keeps the
-/// turn of that row. `earlier` is where an earlier copy of the message may be acknowledged; the
-/// network of a new message when it has none.
+/// turn of that row.
 pub(super) fn put_queued(
     transaction: &Transaction<'_>,
     settings: &OutboxSettings,
     address: &SessionRecordAddress,
     sequence: u64,
     copy: &QueuedCopy,
-    earlier: AckReach,
     admission: Admission,
 ) -> Result<(), StoreError> {
     let names = counted_names(transaction)?;
     check_admission(transaction, &names, settings, address, admission, None)?;
-    let value = copy.encode_after(earlier, sequence);
+    let value = copy.encode_at(sequence);
     check_bytes(counted_bytes(transaction)?, value.len(), settings)?;
     RawRecords::put(
         transaction,

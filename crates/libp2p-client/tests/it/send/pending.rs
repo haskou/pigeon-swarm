@@ -31,7 +31,7 @@ async fn a_first_text_kept_while_no_node_of_the_card_answers_is_sealed_and_read_
     // Alice added Bob as a contact: his list was fetched once, nothing was sent.
     alice_device
         .messenger
-        .add_contact(&bob_device.card)
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob_device.card)
         .await
         .unwrap();
     let dead = card_with_no_live_node(&bob);

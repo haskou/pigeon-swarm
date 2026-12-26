@@ -73,7 +73,7 @@ async fn bob_revokes_his_key(
 async fn publish_list(bob: &Contact, address: &str, version: u64, devices: &DeviceSet) {
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )

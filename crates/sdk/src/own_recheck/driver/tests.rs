@@ -104,6 +104,7 @@ impl DirectoryConnector for Directory {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<ListNode, TransportError>> + Send {
         self.asked.lock().unwrap().push(address.to_owned());
@@ -193,6 +194,16 @@ fn unlock<C: DirectoryConnector>(
     for network in &networks {
         recheck.schedule().note_fetch(now, network);
     }
+}
+
+/// A revocation dials these addresses, so they are the ones the caller gave, in their order.
+#[test]
+fn a_network_keeps_the_addresses_of_its_nodes_in_the_order_given() {
+    let addresses = vec!["second.example".to_owned(), "first.example".to_owned()];
+
+    let nodes = NetworkNodes::new(network(b"public"), addresses.clone());
+
+    assert_eq!(nodes.addresses(), addresses);
 }
 
 #[tokio::test]

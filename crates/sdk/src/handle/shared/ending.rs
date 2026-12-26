@@ -193,6 +193,10 @@ impl<N: OutboundNode> OutboundNode for EndingNode<N> {
 }
 
 impl<N: IntroNode> IntroNode for EndingNode<N> {
+    fn is_spent(&self) -> bool {
+        self.node.is_spent()
+    }
+
     async fn send_intro(
         &mut self,
         device: &RemoteDevice,
@@ -283,6 +287,10 @@ impl<N: DirectoryNode> DirectoryNode for EndingNode<N> {
         })
     }
 
+    fn is_spent(&self) -> bool {
+        self.node.is_spent()
+    }
+
     fn forget_request(&mut self) {
         self.node.forget_request();
     }
@@ -360,5 +368,41 @@ impl<N: LinkingNode> LinkingNode for EndingNode<N> {
         request(&self.closing, async {
             self.node.confirm_linking_intro(identity, names).await
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        identifiers::NetworkId,
+        port::{DirectoryConnector as _, NetworkEntry, NodeConnector as _},
+        profile::own_observation::tests::Scene,
+        test_support::mesh::Mesh,
+    };
+
+    /// A provided method that is not forwarded would say that no connection is ever spent, and
+    /// nobody would open another one.
+    #[tokio::test]
+    async fn a_connection_of_the_owner_thread_is_spent_with_the_one_that_it_holds() {
+        let (scene, mesh): (_, Mesh) = (Scene::new(), Mesh::default());
+        let private = NetworkId::new(b"n1".to_vec()).unwrap();
+        let entry = |network| scene.profile.network_entry(network).unwrap();
+        let closing = Closing::never();
+        let public = NetworkEntry::public();
+        let outbound = dial(&closing, mesh.connect_outbound(entry(&private), "node"));
+        let directory = dial(&closing, mesh.connect_directory(entry(&private), "node"));
+        let kept = dial(&closing, mesh.connect_outbound(public, "node"));
+        let (outbound, directory, kept) = (
+            outbound.await.unwrap(),
+            directory.await.unwrap(),
+            kept.await.unwrap(),
+        );
+        assert!(!outbound.is_spent() && !directory.is_spent());
+
+        mesh.lose_proven_connections();
+
+        assert!(outbound.is_spent() && directory.is_spent());
+        assert!(!kept.is_spent(), "one that proved nothing dials again");
     }
 }

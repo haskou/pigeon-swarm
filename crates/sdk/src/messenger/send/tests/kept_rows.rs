@@ -179,8 +179,12 @@ impl Rows {
     pub(in crate::messenger::send) async fn inbox(&self) -> MeshInbox<'_> {
         let mesh: Mesh = Mesh::default();
         let nodes = (
-            mesh.connect_own(ADDRESS_ONE).await.unwrap(),
-            mesh.connect_outbound(ADDRESS_TWO).await.unwrap(),
+            mesh.connect_own(&crate::NetworkId::public(), ADDRESS_ONE)
+                .await
+                .unwrap(),
+            mesh.connect_outbound(crate::port::NetworkEntry::public(), ADDRESS_TWO)
+                .await
+                .unwrap(),
         );
         let mailbox = self
             .profile

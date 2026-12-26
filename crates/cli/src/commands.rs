@@ -47,6 +47,7 @@ mod messaging;
 mod node_id;
 mod recheck;
 mod request_texts;
+mod unreached;
 pub use identity::{answer_change, publish_identity, recover};
 pub use messaging::{receive, resend, send};
 pub use node_id::node_id;
@@ -606,10 +607,19 @@ mod tests {
             .clone()
     }
 
-    /// Runs `add-contact` for the profile of `adder` with `card`: the result, what
-    /// reached standard output, and the profile closed again.
+    /// [`add_in`] the public network, for the profile of `adder`.
     fn add(
         adder: &crate::notice_support::OneDevice,
+        card: &ContactCard,
+    ) -> (Result<(), CommandError>, String) {
+        add_in(b"public", &adder.first_profile, card)
+    }
+
+    /// Runs `add-contact` in `network` for the profile at `adder` with `card`: the result, what
+    /// reached standard output, and the profile closed again.
+    fn add_in(
+        network: &[u8],
+        adder: &std::path::Path,
         card: &ContactCard,
     ) -> (Result<(), CommandError>, String) {
         let directory = tempfile::tempdir().unwrap();
@@ -618,15 +628,14 @@ mod tests {
         let args = crate::args::AddContactArgs {
             dial: DialArgs::default(),
             profile: ProfileArgs {
-                profile: adder.first_profile.clone(),
+                profile: adder.to_path_buf(),
                 password_file: None,
             },
             card: card_file,
+            network: crate::args::NetworkIdBytes(network.to_vec()),
         };
-        let profile = crate::notice_support::reopen(
-            &adder.first_profile,
-            crate::notice_support::PASSWORD.as_bytes(),
-        );
+        let profile =
+            crate::notice_support::reopen(adder, crate::notice_support::PASSWORD.as_bytes());
         let mut output = Vec::new();
         let outcome = block_on(contacts::add_contact_through(
             crate::notice_support::connector(),
@@ -1176,6 +1185,7 @@ mod tests {
     }
 
     mod accept_invitation;
+    mod add_contact_network;
     mod device_commands;
     mod error_causes;
     mod linking;

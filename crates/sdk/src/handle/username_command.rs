@@ -37,7 +37,7 @@ commands! {
             roles: NodeRoles,
             name: HandleName,
         } -> Vec<AccountHandle>,
-        AddFound { entry: AccountHandle, roles: NodeRoles } -> AddedContact,
+        AddFound { network: NetworkId, entry: AccountHandle, roles: NodeRoles } -> AddedContact,
     }
 }
 

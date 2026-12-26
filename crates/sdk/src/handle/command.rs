@@ -106,9 +106,9 @@ impl<T: Wire> Reply<T> {
 commands! {
     /// One request to the owner thread. No `Debug`: a command may hold message plaintext.
     pub(super) enum Command {
-        ContactCard { roles: NodeRoles } -> ContactCard,
+        ContactCard { network: NetworkId, roles: NodeRoles } -> ContactCard,
         PublishInbox { network: NetworkId, roles: NodeRoles } -> ReceiverId,
-        AddContact { card: ContactCard } -> AddedContact,
+        AddContact { network: NetworkId, card: ContactCard } -> AddedContact,
         Send {
             receiver: ReceiverId,
             target: MessagingTarget,
@@ -122,12 +122,16 @@ commands! {
         } -> SendReport,
         KeepText { account: AccountId, row: HistoryRowId } -> KeptText,
         Accept { receiver: ReceiverId, target: MessagingTarget, network: NetworkId } -> AcceptReport,
-        ConfirmSenders { target: MessagingTarget } -> AccountId,
+        ConfirmSenders { network: NetworkId, target: MessagingTarget } -> AccountId,
         KeepNode { node: KnownNode } -> (),
         AnswerOwnDeviceChange { change: OwnDeviceChangeId, answer: NoticeAnswer } -> (),
         AcknowledgeContactDeviceChange { change: ContactDeviceChange } -> (),
-        PublishOwnProfile { roles: NodeRoles, edit: ProfileEdit } -> OwnProfile,
-        FetchContactProfile { target: MessagingTarget } -> ContactProfileFetch,
+        PublishOwnProfile {
+            network: NetworkId,
+            roles: NodeRoles,
+            edit: ProfileEdit,
+        } -> OwnProfile,
+        FetchContactProfile { network: NetworkId, target: MessagingTarget } -> ContactProfileFetch,
         DeleteContact { account: AccountId } -> (),
         SetContactLocalName { account: AccountId, name: Option<LocalContactName> } -> (),
         DeleteMessageRequest { account: AccountId } -> (),

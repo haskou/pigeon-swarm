@@ -156,7 +156,11 @@ impl SilentDirectories {
 impl DirectoryConnector for SilentDirectories {
     type Node = SilentDirectory;
 
-    async fn connect_directory(&self, address: &str) -> Result<SilentDirectory, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<SilentDirectory, TransportError> {
         let silent = *self.silent.lock().unwrap_or_else(PoisonError::into_inner);
         match silent {
             Silent::AtTheDial => {
@@ -172,7 +176,7 @@ impl DirectoryConnector for SilentDirectories {
                 let _ = self.look_up().await;
             }
         }
-        let node = self.directories.connect_directory(address).await?;
+        let node = self.directories.connect_directory(entry, address).await?;
         Ok(SilentDirectory {
             node,
             silent,

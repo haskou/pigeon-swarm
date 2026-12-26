@@ -161,6 +161,16 @@ impl Profile {
         .unwrap();
     }
 
+    /// Test only: deletes the contact `peer`, which leaves its tombstone, and puts its contact
+    /// record and its correspondent record back beside it, which the store never writes.
+    pub(crate) fn hold_beside_a_tombstone_for_tests(&self, peer: &AccountId) {
+        let name = record_name("contact.v1.", peer);
+        let stored = self.database.get(&name).unwrap().unwrap();
+        self.delete_contact(peer).unwrap();
+        pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &stored).unwrap();
+        pigeon_store::correspondents::add_for_a_test(&self.database, peer).unwrap();
+    }
+
     /// Test only: replaces the profile held for the contact `peer` by bytes the
     /// store never writes.
     pub(crate) fn damage_contact_profile_record_for_tests(&self, peer: &AccountId) {

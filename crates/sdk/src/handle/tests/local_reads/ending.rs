@@ -37,7 +37,7 @@ async fn a_read_given_after_the_close_is_closed_while_a_whole_command_waits_for_
         let handle = start(&home, &script).await;
         script.hold_directory();
         let _open = OpensAtTheEnd(&script.directory_gate);
-        let _confirm = handle.confirm_senders(&card_of_four_nodes());
+        let _confirm = handle.confirm_senders(&crate::NetworkId::public(), &card_of_four_nodes());
         until(|| Script::count(&script.directory_connects) == 1).await;
 
         let closing = handle.close();

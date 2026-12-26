@@ -83,8 +83,14 @@ impl World {
             .publish_inbox(&network(), &contact_nodes)
             .await
             .unwrap();
-        let account_card = first_m.contact_card(&first_roles).await.unwrap();
-        let contact_card = contact_m.contact_card(&contact_nodes).await.unwrap();
+        let account_card = first_m
+            .contact_card(&pigeon_sdk::NetworkId::public(), &first_roles)
+            .await
+            .unwrap();
+        let contact_card = contact_m
+            .contact_card(&pigeon_sdk::NetworkId::public(), &contact_nodes)
+            .await
+            .unwrap();
 
         // 1. The first message, by the intro queues, to every device.
         let sent = contact_m

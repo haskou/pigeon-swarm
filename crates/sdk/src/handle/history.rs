@@ -271,6 +271,13 @@ impl Handle {
     /// after the first receive round of each open and every 24 hours. A conversation with a copy
     /// that may still go out is not pruned, and no seen message id is removed.
     ///
+    /// The setting is stored first, and the future answers when the old rows are deleted. The other
+    /// calls get their turn meanwhile: after each command at most 100 rows are deleted, and the rest
+    /// while no command waits, so a receive with a long wait holds the deletion up. The deletion goes
+    /// on when the future is dropped. A second call takes effect at once, and both answer at the end.
+    /// When the handle closes first the future answers too, and the next open that reads its mailbox
+    /// deletes the rest.
+    ///
     /// # Errors
     /// The future gives [`HandleError::Sdk`] for a store failure; nothing changes then.
     pub fn set_history_retention(

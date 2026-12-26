@@ -44,7 +44,10 @@ async fn befriended(scene: &Scene, net: &ProfileNet, bob: &Peer) -> ContactCard 
     net.mesh
         .serve_record_at(&address(1), account, RecordKind::DeviceList, list);
     let card = bob.card(&[&address(1)]);
-    messenger(net, scene).add_contact(&card).await.unwrap();
+    messenger(net, scene)
+        .add_contact(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
     card
 }
 
@@ -111,7 +114,10 @@ async fn a_verified_profile_is_held_and_shown() {
     );
     let messenger = messenger(&net, &scene);
 
-    let fetched = messenger.fetch_contact_profile(&card).await.unwrap();
+    let fetched = messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
 
     let ContactProfileFetch::Updated(profile) = fetched else {
         panic!("expected an updated profile");
@@ -143,7 +149,10 @@ async fn nothing_is_shown_before_a_profile_was_fetched_and_a_node_without_one_sa
         None
     );
     assert_eq!(
-        messenger.fetch_contact_profile(&card).await.unwrap(),
+        messenger
+            .fetch_contact_profile(&crate::NetworkId::public(), &card)
+            .await
+            .unwrap(),
         ContactProfileFetch::NotPublished
     );
     assert_eq!(held_bytes(&scene, &bob), None);
@@ -157,7 +166,9 @@ async fn an_account_that_is_no_contact_is_refused_before_any_node_is_asked() {
     let messenger = messenger(&net, &scene);
 
     assert_eq!(
-        messenger.fetch_contact_profile(&card).await,
+        messenger
+            .fetch_contact_profile(&crate::NetworkId::public(), &card)
+            .await,
         Err(SdkError::ProfileNotAContact)
     );
     assert_eq!(
@@ -176,7 +187,7 @@ async fn a_removed_device_asks_no_node() {
     let messenger = messenger(&net, &scene);
 
     let fetched = messenger
-        .fetch_contact_profile(&bob.card(&[&address(1)]))
+        .fetch_contact_profile(&crate::NetworkId::public(), &bob.card(&[&address(1)]))
         .await;
 
     assert_eq!(fetched, Err(SdkError::OwnDeviceRemoved));
@@ -191,12 +202,17 @@ async fn a_record_of_another_account_is_refused_with_no_signature_run_and_the_he
     let messenger = messenger(&net, &scene);
     let held = bob.profile(1, "Bob", "held");
     serve(&net, &bob, held.clone());
-    messenger.fetch_contact_profile(&card).await.unwrap();
+    messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
     // A node serves the profile of Carol, valid in itself, as the profile of Bob.
     serve(&net, &bob, carol.profile(2, "Carol", "not Bob"));
     let contact = start_counting(&scene, &bob);
 
-    let refused = messenger.fetch_contact_profile(&card).await;
+    let refused = messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await;
 
     assert_eq!(
         refused,
@@ -217,7 +233,9 @@ async fn bobs_account_signed_by_the_keys_of_another_account_is_an_invalid_signat
     let card = befriended(&scene, &net, &bob).await;
     serve(&net, &bob, carol.profile_signed_for(&bob.account_id(), 1));
 
-    let refused = messenger(&net, &scene).fetch_contact_profile(&card).await;
+    let refused = messenger(&net, &scene)
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await;
 
     assert!(
         matches!(
@@ -256,7 +274,7 @@ async fn the_keys_are_the_pinned_ones_and_no_document_is_asked_for_a_profile() {
     let asked = net.mesh.asks().len();
 
     let fetched = messenger(&net, &scene)
-        .fetch_contact_profile(&card)
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
         .await
         .unwrap();
 
@@ -282,7 +300,9 @@ async fn a_good_classical_signature_with_a_bad_post_quantum_one_is_refused() {
     );
     let contact = start_counting(&scene, &bob);
 
-    let refused = messenger(&net, &scene).fetch_contact_profile(&card).await;
+    let refused = messenger(&net, &scene)
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await;
 
     assert!(
         matches!(refused, Err(SdkError::PeerRecord(_))),
@@ -307,7 +327,9 @@ async fn a_bad_classical_signature_is_refused_before_the_post_quantum_one_runs()
     );
     let contact = start_counting(&scene, &bob);
 
-    let refused = messenger(&net, &scene).fetch_contact_profile(&card).await;
+    let refused = messenger(&net, &scene)
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await;
 
     assert!(
         matches!(refused, Err(SdkError::PeerRecord(_))),
@@ -327,7 +349,10 @@ async fn a_version_at_or_below_the_held_one_is_refused_and_the_held_stays() {
     let messenger = messenger(&net, &scene);
     let held = bob.profile(3, "Bob", "v3");
     serve(&net, &bob, held.clone());
-    messenger.fetch_contact_profile(&card).await.unwrap();
+    messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
     for (what, served) in [
         ("lower version", bob.profile(2, "Bob", "v2")),
         (
@@ -338,7 +363,9 @@ async fn a_version_at_or_below_the_held_one_is_refused_and_the_held_stays() {
         serve(&net, &bob, served);
         let contact = start_counting(&scene, &bob);
 
-        let refused = messenger.fetch_contact_profile(&card).await;
+        let refused = messenger
+            .fetch_contact_profile(&crate::NetworkId::public(), &card)
+            .await;
 
         assert!(
             matches!(
@@ -364,10 +391,16 @@ async fn the_held_bytes_served_again_change_nothing_and_run_no_signature() {
     let card = befriended(&scene, &net, &bob).await;
     let messenger = messenger(&net, &scene);
     serve(&net, &bob, bob.profile(2, "Bob", "held"));
-    messenger.fetch_contact_profile(&card).await.unwrap();
+    messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
     let contact = start_counting(&scene, &bob);
 
-    let again = messenger.fetch_contact_profile(&card).await.unwrap();
+    let again = messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
 
     assert_eq!(again, ContactProfileFetch::Unchanged);
     assert_eq!(checks_of_the_profile(contact), (0, 0));
@@ -379,11 +412,17 @@ async fn a_newer_verified_profile_replaces_the_held_one() {
     let card = befriended(&scene, &net, &bob).await;
     let messenger = messenger(&net, &scene);
     serve(&net, &bob, bob.profile(1, "Bob", "old"));
-    messenger.fetch_contact_profile(&card).await.unwrap();
+    messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
     let newer = bob.profile(2, "Bobby", "new");
     serve(&net, &bob, newer.clone());
 
-    let fetched = messenger.fetch_contact_profile(&card).await.unwrap();
+    let fetched = messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
 
     assert!(matches!(fetched, ContactProfileFetch::Updated(ref profile) if profile.version() == 2));
     assert_eq!(held_bytes(&scene, &bob), Some(newer));
@@ -395,7 +434,7 @@ async fn the_held_profile_survives_a_restart_and_is_verified_again_when_shown() 
     let card = befriended(&scene, &net, &bob).await;
     serve(&net, &bob, bob.profile(1, "Bob", "kept"));
     messenger(&net, &scene)
-        .fetch_contact_profile(&card)
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
         .await
         .unwrap();
 
@@ -421,7 +460,10 @@ async fn a_held_profile_whose_bytes_were_damaged_is_an_error_and_never_shown() {
     let messenger = messenger(&net, &scene);
     let held = bob.profile(1, "Bob", "intact");
     serve(&net, &bob, held.clone());
-    messenger.fetch_contact_profile(&card).await.unwrap();
+    messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
     let account = bob.account_id();
     let stored = scene
         .profile
@@ -453,7 +495,10 @@ async fn a_thumbnail_with_an_exif_chunk_is_dropped_and_the_profile_is_shown() {
     serve(&net, &bob, bob.profile_of(1, served));
     let messenger = messenger(&net, &scene);
 
-    let fetched = messenger.fetch_contact_profile(&card).await.unwrap();
+    let fetched = messenger
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
 
     let ContactProfileFetch::Updated(profile) = fetched else {
         panic!("the record is kept and shown");
@@ -491,7 +536,10 @@ async fn the_first_node_that_gives_a_verdict_decides_and_a_failing_node_is_skipp
             .serve_record_at(address, account, RecordKind::DeviceList, list.clone());
     }
     let card = bob.card(&[&address(9), &first, &second]);
-    messenger(&net, &scene).add_contact(&card).await.unwrap();
+    messenger(&net, &scene)
+        .add_contact(&crate::NetworkId::public(), &card)
+        .await
+        .unwrap();
     // The first node serves a record that names another account: refused, and the next is asked.
     let carol = Peer::new(CAROL_SEED);
     net.serve(&first, account, carol.profile(1, "Carol", "not Bob"));
@@ -502,7 +550,7 @@ async fn the_first_node_that_gives_a_verdict_decides_and_a_failing_node_is_skipp
     );
 
     let fetched = messenger(&net, &scene)
-        .fetch_contact_profile(&card)
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
         .await
         .unwrap();
 
@@ -520,7 +568,7 @@ async fn nodes_that_cannot_be_reached_are_a_transport_error_and_not_a_missing_pr
     net.mesh.silence(&address(1));
 
     let error = messenger(&net, &scene)
-        .fetch_contact_profile(&card)
+        .fetch_contact_profile(&crate::NetworkId::public(), &card)
         .await
         .unwrap_err();
 

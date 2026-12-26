@@ -240,7 +240,7 @@ fn observe_without_adopting(fixture: &Fixture) {
     super::runtime().block_on(async {
         let mut directory: DirectoryClient<_> = DirectoryClient::new(
             crate::notice_support::connector()
-                .connect_directory(&fixture.address)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &fixture.address)
                 .await
                 .unwrap(),
         );

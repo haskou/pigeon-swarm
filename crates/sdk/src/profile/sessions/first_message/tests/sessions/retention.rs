@@ -3,7 +3,8 @@
 //! send queues, keeps or hands to a node, and a clock the test moves. A conversation with a queued
 //! or pending copy keeps every row, an awaiting copy keeps its row and the ones after it, setting
 //! retention on or lower prunes at once, and the schedule runs the prune again after a day. The
-//! chunk and the verdict are tested in `pigeon-store` and `pigeon-core`.
+//! chunk and the verdict are tested in `pigeon-store` and `pigeon-core`; what may happen between two
+//! parts of a run is in `parts`.
 
 use std::time::Duration;
 
@@ -18,6 +19,8 @@ use super::{
     *,
 };
 use crate::{DeliveryState, messenger::Delivery};
+
+mod parts;
 
 const DAY: Duration = Duration::from_hours(24);
 

@@ -230,7 +230,7 @@ fn remove_at_the_node(fixture: &Fixture, profile: &Path) {
     runtime().block_on(async {
         let mut directory = DirectoryClient::new(
             crate::notice_support::connector()
-                .connect_directory(&fixture.address)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &fixture.address)
                 .await
                 .unwrap(),
         );

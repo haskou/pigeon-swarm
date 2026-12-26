@@ -160,7 +160,7 @@ async fn directory_of(
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
@@ -176,7 +176,7 @@ async fn new_device_publishing(address: &str) -> NewDevice {
     let identity = TemporaryIdentity::generate(&SystemClock).unwrap();
     let bundle = sign_linking_bundle(&identity, support::now_ms()).unwrap();
     let mut node = crate::support::connector()
-        .connect_linking(address)
+        .connect_linking(&pigeon_sdk::NetworkId::public(), address)
         .await
         .unwrap();
     node.publish_linking_bundle(&bundle).await.unwrap();
@@ -246,7 +246,7 @@ async fn provisioned(
 ) -> BoundProvisioning {
     send_provisioning(existing, linking, new).await.unwrap();
     let mut node = crate::support::connector()
-        .connect_linking(address)
+        .connect_linking(&pigeon_sdk::NetworkId::public(), address)
         .await
         .unwrap();
     let blobs = node.read_linking_intro(&new.identity).await.unwrap();
@@ -505,7 +505,7 @@ async fn linking_whose_list_the_node_took_and_whose_answer_was_lost(
         .confirm_account_number();
     let mut lossy = DirectoryClient::new(Faulty::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
         FaultPlan::new(loses_the_answer_then_the_network()),

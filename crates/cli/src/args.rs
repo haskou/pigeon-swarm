@@ -296,6 +296,9 @@ pub struct AddContactArgs {
     pub profile: ProfileArgs,
     /// Contact card of the contact (written by their `--card-out`).
     pub card: PathBuf,
+    /// The network the nodes of the card are asked in, and no other one, as the hexadecimal of its
+    /// id (1 to 255 bytes); the public one when the flag is not given.
+    pub network: NetworkIdBytes,
     /// No node is typed for `add-contact`: every address it dials is one the card wrote, judged
     /// as [`DialArgs`] says.
     pub dial: DialArgs,
@@ -510,7 +513,7 @@ pub struct ResendFirstPublicationArgs {
     pub dial: DialArgs,
 }
 
-/// Arguments of `publish-device-list`: the profile and the node. No device, key
+/// Arguments of `publish-device-list`: the profile, the node and the network. No device, key
 /// or fingerprint: the command decides no new revocation.
 #[derive(Debug)]
 pub struct PublishDeviceListArgs {
@@ -519,6 +522,9 @@ pub struct PublishDeviceListArgs {
     /// The node that takes the device list: a multiaddr ending in
     /// `/p2p/<peer-id>`.
     pub node: String,
+    /// The network in which the list is published, and no other one, as the hexadecimal of its id
+    /// (1 to 255 bytes).
+    pub network: NetworkIdBytes,
     /// How the addresses someone else wrote are judged; see [`DialArgs`].
     pub dial: DialArgs,
 }
@@ -556,7 +562,7 @@ pub struct ApproveLinkArgs {
     pub node: String,
     /// The network of this device's own mailbox, as the hexadecimal of its id
     /// (1 to 255 bytes): its write grant goes to the new device, which replies
-    /// into it.
+    /// into it. The command refuses every network but the public one.
     pub network: NetworkIdBytes,
     /// How the addresses someone else wrote are judged; see [`DialArgs`].
     pub dial: DialArgs,

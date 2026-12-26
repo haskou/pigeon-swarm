@@ -319,12 +319,17 @@ What stays open:
   gets a host of its own.
 - **One endpoint for all networks.** The members of a private network see the same address and `PeerId` as the clients of
   the public one. The threat model says what that tells them (section 2.1, "Private networks on one node, client side").
-- **A device that is not listed yet** cannot prove an account: a new device in linking and a recovery. ADR 0026 section
-  1.2 says what is open there.
+- **A device that is not listed yet** cannot prove an account: a new device in linking and a recovery. The client names the
+  public network for all of their connections of class N. ADR 0026 section 1.2 says what is open there.
 - **A deleted folder comes back empty** and forgets its floors, as a deleted public file does. Only who can write the data
   directory can do it (ADR 0031, residual R3).
 
 ## 4. Proof
+
+The client names the network at each connection it asks for, with no default. The tests of the client library list, for each
+call that asks a node, the connections it opened with their network: in a private network all of them name it, also when its
+nodes refuse. Against a node that a test scripts, `OpenNetwork` is the first request of a connection, and one that gets no
+answer closes the connection with nothing more sent.
 
 The node tests hold the routing table and the three equal answers for every request kind and both notify streams, the same
 answers while another program locks the three files of the network and a member waits for them, each row of the table of

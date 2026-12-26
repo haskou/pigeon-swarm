@@ -41,19 +41,19 @@ use crate::{
     test_support::{correspondent::serve_device, signing},
 };
 
-pub(super) use crate::test_support::correspondent::{
+pub(in crate::messenger) use crate::test_support::correspondent::{
     Correspondent, NAMED_NODE, OWN_NODE, one_node_roles, two_node_roles,
 };
 
 const PASSWORD: &str = "rotation test password";
 
 /// The time every scene starts at, in Unix seconds: a day in 2027.
-pub(super) const NOW_SECONDS: u64 = 1_800_000_000;
+pub(in crate::messenger) const NOW_SECONDS: u64 = 1_800_000_000;
 
 impl Correspondent {
     /// The signed list at `version` that lists exactly the devices `ids`
     /// (numbers of the devices of the first list), all active.
-    pub(super) fn list_of(&self, version: u64, ids: &[u8]) -> Vec<u8> {
+    pub(in crate::messenger) fn list_of(&self, version: u64, ids: &[u8]) -> Vec<u8> {
         let mut devices = DeviceSet::new();
         for (id, key) in self
             .devices
@@ -72,7 +72,7 @@ impl Correspondent {
 
     /// The signed list at `version` that revokes device `device_id` of the
     /// first list and keeps the others.
-    pub(super) fn list_revoking(&self, version: u64, device_id: u8) -> Vec<u8> {
+    pub(in crate::messenger) fn list_revoking(&self, version: u64, device_id: u8) -> Vec<u8> {
         let mut devices = DeviceSet::new();
         for (id, key) in &self.devices {
             devices.add(*id, *key).unwrap();
@@ -89,16 +89,16 @@ impl Correspondent {
 
 /// A sibling of the own device that can be reached: a real device of the own
 /// account with its own profile.
-pub(super) struct Sibling {
+pub(in crate::messenger) struct Sibling {
     _directory: tempfile::TempDir,
     profile: Profile,
     account: Account,
-    pub(super) id: u8,
+    pub(in crate::messenger) id: u8,
 }
 
 impl Sibling {
     /// The hash of its device key, as a record names it.
-    pub(super) fn key_hash(&self) -> [u8; 32] {
+    pub(in crate::messenger) fn key_hash(&self) -> [u8; 32] {
         self.profile
             .signer()
             .public_key()
@@ -108,7 +108,7 @@ impl Sibling {
 
     /// What the sibling reads in the intro blob `blob`, as the first message of
     /// a session on its own (spent) prekeys.
-    pub(super) fn opens(&self, clock: &ManualClock, blob: &[u8]) -> OpenOutcome {
+    pub(in crate::messenger) fn opens(&self, clock: &ManualClock, blob: &[u8]) -> OpenOutcome {
         let clock: Arc<dyn Clock> = Arc::new(clock.clone());
         self.profile
             .open_first_message_on_a_copy(&self.account, blob, &clock)
@@ -116,16 +116,16 @@ impl Sibling {
 }
 
 /// The own device, its network, its own list and its correspondents.
-pub(super) struct Scene {
+pub(in crate::messenger) struct Scene {
     _directory: tempfile::TempDir,
     path: PathBuf,
-    pub(super) network: NetworkId,
-    pub(super) mesh: Mesh,
-    pub(super) clock: ManualClock,
-    pub(super) profile: Profile,
-    pub(super) seed: &'static [u8; 64],
-    pub(super) account: Account,
-    pub(super) correspondents: Vec<Correspondent>,
+    pub(in crate::messenger) network: NetworkId,
+    pub(in crate::messenger) mesh: Mesh,
+    pub(in crate::messenger) clock: ManualClock,
+    pub(in crate::messenger) profile: Profile,
+    pub(in crate::messenger) seed: &'static [u8; 64],
+    pub(in crate::messenger) account: Account,
+    pub(in crate::messenger) correspondents: Vec<Correspondent>,
     own_devices: DeviceSet,
     own_version: u64,
     next_device_id: u8,
@@ -142,7 +142,10 @@ impl Scene {
     /// correspondent per `(seed, device count)`: a contact held with its first
     /// list, a grant held of its device 1, and a node that serves its records and
     /// bundles.
-    pub(super) fn new(name: &[u8], correspondents: &[(&'static [u8; 64], u8)]) -> Self {
+    pub(in crate::messenger) fn new(
+        name: &[u8],
+        correspondents: &[(&'static [u8; 64], u8)],
+    ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
         let seed = mothers::provisioning_a();
@@ -201,7 +204,7 @@ impl Scene {
     /// An account of `seed` with `device_count` devices, each with a bundle and
     /// three one-time prekeys at the node, listing `networks`; the profile is
     /// on device 1, which is the only one that can open a blob.
-    pub(super) fn correspondent(
+    pub(in crate::messenger) fn correspondent(
         &self,
         seed: &'static [u8; 64],
         device_count: u8,
@@ -214,7 +217,7 @@ impl Scene {
     /// contact holds its first list, as an earlier open left it: no list counts as
     /// fetched in this open. It was only added: nothing shows that it may hold a grant of the own
     /// device.
-    pub(super) fn befriend(&self, correspondent: &Correspondent) {
+    pub(in crate::messenger) fn befriend(&self, correspondent: &Correspondent) {
         self.acquaint(correspondent);
         self.profile
             .add_correspondent_crypto(&correspondent.id())
@@ -223,7 +226,7 @@ impl Scene {
 
     /// The own device holds a grant of device 1 of `correspondent`, as if that device had sent it:
     /// the two wrote to each other.
-    pub(super) fn hold_a_grant_of(&self, correspondent: &Correspondent) {
+    pub(in crate::messenger) fn hold_a_grant_of(&self, correspondent: &Correspondent) {
         let key = correspondent.key(1);
         let sender = GrantSender::of_device(
             &correspondent.id(),
@@ -237,7 +240,7 @@ impl Scene {
 
     /// `correspondent` is a contact of the own device that never became an
     /// accepted correspondent (a stranger whose first message was not answered).
-    pub(super) fn acquaint(&self, correspondent: &Correspondent) {
+    pub(in crate::messenger) fn acquaint(&self, correspondent: &Correspondent) {
         self.profile
             .accept_contact_crypto(
                 &correspondent.id(),
@@ -271,7 +274,7 @@ impl Scene {
 
     /// The observation step takes `list` as a list received from a node. It
     /// borrows the scene shared, so a test calls it while a messenger is open.
-    pub(super) fn observe_own_list(&self, list: &[u8]) {
+    pub(in crate::messenger) fn observe_own_list(&self, list: &[u8]) {
         self.profile
             .observe_received_own_list(
                 &self.account.account_id().unwrap(),
@@ -284,7 +287,7 @@ impl Scene {
     /// A sibling is listed and then revoked, both seen by the own device: the
     /// observation draws the pending mark with its deadline, between 1 h and
     /// 48 h after `NOW_SECONDS`. Returns the revoked key.
-    pub(super) fn revoke_a_sibling(&mut self) -> DeviceAuthPublicKey {
+    pub(in crate::messenger) fn revoke_a_sibling(&mut self) -> DeviceAuthPublicKey {
         let (sibling, lists) = self.sign_a_revocation();
         for list in &lists {
             self.observe_own_list(list);
@@ -294,7 +297,9 @@ impl Scene {
 
     /// The two lists of [`Self::revoke_a_sibling`] and the key they revoke, for a test that
     /// observes them later, while a messenger is open.
-    pub(super) fn sign_a_revocation(&mut self) -> (DeviceAuthPublicKey, [Vec<u8>; 2]) {
+    pub(in crate::messenger) fn sign_a_revocation(
+        &mut self,
+    ) -> (DeviceAuthPublicKey, [Vec<u8>; 2]) {
         let sibling = pigeon_crypto::mothers::device_auth_public_key();
         let device_id = self.take_device_id();
         let lists = [
@@ -316,7 +321,7 @@ impl Scene {
     /// A sibling is listed and stays active, as seen by the own device, and the
     /// node serves the own records (the list of the sibling step). No node
     /// serves a bundle of it: the sibling cannot be reached.
-    pub(super) fn list_an_active_sibling(&mut self) {
+    pub(in crate::messenger) fn list_an_active_sibling(&mut self) {
         let sibling = pigeon_crypto::mothers::device_auth_public_key();
         let device_id = self.take_device_id();
         self.list_sibling(device_id, sibling);
@@ -325,7 +330,7 @@ impl Scene {
     /// A sibling that can be reached: a real device of the own account with its
     /// own profile, keys, bundle and one-time prekeys, listed as active, with
     /// the bundle served by the node.
-    pub(super) fn list_a_reachable_sibling(&mut self) -> Sibling {
+    pub(in crate::messenger) fn list_a_reachable_sibling(&mut self) -> Sibling {
         let device_id = self.take_device_id();
         let directory = tempfile::tempdir().unwrap();
         let profile = Profile::open_or_create_as_device_in(
@@ -378,7 +383,7 @@ impl Scene {
     }
 
     /// The node serves the own records as this device published them.
-    pub(super) fn serve_own_records(&self) {
+    pub(in crate::messenger) fn serve_own_records(&self) {
         let own = self.account.account_id().unwrap();
         let published = self
             .profile
@@ -397,21 +402,21 @@ impl Scene {
 
     /// The account removed this device: a list lists the own key as revoked
     /// (spec section 3.2.1 D15 and D16; ADR 0027 section 2.4).
-    pub(super) fn remove_this_device(&mut self) {
+    pub(in crate::messenger) fn remove_this_device(&mut self) {
         let list = self.sign_the_removal_of_this_device();
         self.observe_own_list(&list);
     }
 
     /// The list of [`Self::remove_this_device`], for a test that observes it
     /// later, while a messenger is open.
-    pub(super) fn sign_the_removal_of_this_device(&mut self) -> Vec<u8> {
+    pub(in crate::messenger) fn sign_the_removal_of_this_device(&mut self) -> Vec<u8> {
         let own_key = self.profile.signer().public_key().unwrap();
         self.sign_next_own_list(|devices| devices.revoke(&own_key).unwrap())
     }
 
     /// The own list grows to `count` active devices, so the records a first
     /// message carries no longer fit the 16 KiB frame.
-    pub(super) fn grow_own_list(&mut self, count: u8) {
+    pub(in crate::messenger) fn grow_own_list(&mut self, count: u8) {
         for number in 2..=count {
             let key = pigeon_crypto::mothers::device_auth_public_key();
             self.own_devices
@@ -437,49 +442,49 @@ impl Scene {
     }
 
     /// Moves the wall clock of the profile forward.
-    pub(super) fn advance(&self, by: Duration) {
+    pub(in crate::messenger) fn advance(&self, by: Duration) {
         self.clock.advance(by);
     }
 
     /// Opens the profile file again, the way the next app open does: nothing
     /// but the database file survives.
-    pub(super) fn restart(&mut self) {
+    pub(in crate::messenger) fn restart(&mut self) {
         let path = self.path.clone();
         let (seed, clock) = (self.seed, self.clock.clone());
         self.profile = Profile::sharing_the_file(|| open(&path, seed, &clock));
     }
 
     /// Another handle of the same profile file, beside the one of the scene.
-    pub(super) fn second_handle(&self) -> Profile {
+    pub(in crate::messenger) fn second_handle(&self) -> Profile {
         Profile::sharing_the_file(|| open(&self.path, self.seed, &self.clock))
     }
 
     /// A messenger of the own device over the mesh, on the clock of the scene.
-    pub(super) fn messenger(&self) -> Messenger<'_, Mesh> {
+    pub(in crate::messenger) fn messenger(&self) -> Messenger<'_, Mesh> {
         let clock: Arc<dyn Clock> = Arc::new(self.clock.clone());
         Messenger::new(self.mesh.clone(), &self.profile, clock).unwrap()
     }
 
     /// One run of a new messenger over `roles`.
-    pub(super) async fn run_with(&self, roles: &NodeRoles) -> Run {
+    pub(in crate::messenger) async fn run_with(&self, roles: &NodeRoles) -> Run {
         let network = SdkNetworkId::from_proto(self.network.clone());
         self.messenger().run_due_rotations(&network, roles).await
     }
 
     /// One run of a new messenger over two nodes.
-    pub(super) async fn run(&self) -> Run {
+    pub(in crate::messenger) async fn run(&self) -> Run {
         self.run_with(&two_node_roles()).await
     }
 
     /// The devices a node took a message for so far, in ascending order.
-    pub(super) fn told(&self) -> Vec<([u8; 32], u8)> {
+    pub(in crate::messenger) fn told(&self) -> Vec<([u8; 32], u8)> {
         let mut told = self.mesh.intro_recipients();
         told.sort_unstable();
         told
     }
 
     /// The accounts that are still to be told, in the order the records are kept in.
-    pub(super) fn armed(&self) -> Vec<[u8; 32]> {
+    pub(in crate::messenger) fn armed(&self) -> Vec<[u8; 32]> {
         let pending = self.profile.pending_fanouts().unwrap();
         let records = pending.records.iter();
         records.map(|record| *record.account()).collect()
@@ -487,7 +492,7 @@ impl Scene {
 
     /// The contacts of [`Self::armed`]. The own account keeps its record in a scene whose nodes do
     /// not serve the own list.
-    pub(super) fn armed_contacts(&self) -> Vec<[u8; 32]> {
+    pub(in crate::messenger) fn armed_contacts(&self) -> Vec<[u8; 32]> {
         let own = *self.account.account_id().unwrap().as_bytes();
         let mut armed = self.armed();
         armed.retain(|account| *account != own);
@@ -496,7 +501,7 @@ impl Scene {
 
     /// The grant-only message the intro queue of the mesh holds for device 1 of
     /// correspondent `index`.
-    pub(super) fn delivered_to(&self, index: usize) -> Vec<u8> {
+    pub(in crate::messenger) fn delivered_to(&self, index: usize) -> Vec<u8> {
         let peer = *self.correspondents[index].id().as_bytes();
         self.mesh
             .intro_blob_for(peer, 1)
@@ -504,7 +509,7 @@ impl Scene {
     }
 
     /// The own mailbox in the network, as stored.
-    pub(super) fn mailbox(&self) -> OwnMailbox {
+    pub(in crate::messenger) fn mailbox(&self) -> OwnMailbox {
         self.profile
             .load(&SdkNetworkId::from_proto(self.network.clone()))
             .unwrap()
@@ -512,13 +517,13 @@ impl Scene {
     }
 
     /// The registration the node at `address` last accepted for the own mailbox.
-    pub(super) fn accepted_registration(&self) -> MailboxRegistration {
+    pub(in crate::messenger) fn accepted_registration(&self) -> MailboxRegistration {
         self.mesh.registrations().last().expect("a registration").1
     }
 
     /// The rotated versions the due rounds name, by network (the link of a round
     /// to the version its run registered, `None` before the run registered one).
-    pub(super) fn rotated_versions(&self) -> Vec<Option<u64>> {
+    pub(in crate::messenger) fn rotated_versions(&self) -> Vec<Option<u64>> {
         self.profile
             .due_rotation_rounds()
             .unwrap()
@@ -528,7 +533,7 @@ impl Scene {
     }
 
     /// The rounds that are due now, by network.
-    pub(super) fn due_rounds(&self) -> Vec<NetworkId> {
+    pub(in crate::messenger) fn due_rounds(&self) -> Vec<NetworkId> {
         self.profile
             .due_rotation_rounds()
             .unwrap()

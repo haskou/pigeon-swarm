@@ -267,6 +267,7 @@ impl NodeConnector for Net {
 
     fn connect_own(
         &self,
+        _network: &crate::NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<OwnConnection, TransportError>> + Send {
         self.directory.dial("own", address);
@@ -275,6 +276,7 @@ impl NodeConnector for Net {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<NamedConnection, TransportError>> + Send {
         self.directory.dial("outbound", address);
@@ -287,6 +289,7 @@ impl DirectoryConnector for Net {
 
     fn connect_directory(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<IntroDirectory, TransportError>> + Send {
         ready(if self.directory.dial("directory", address) {

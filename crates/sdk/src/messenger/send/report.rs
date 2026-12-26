@@ -269,14 +269,14 @@ impl ResendReport {
 
     /// The copies a node took whose wait is over and that this run neither ended nor sealed again,
     /// and the copies sealed again that are still queued and that it neither sent nor ended,
-    /// because their acknowledgement may still wait in the own mailbox of their network, or of any
-    /// network for a message that had a copy by an intro node: it was not read to empty (new blobs,
-    /// a full answer, a node that did not answer, or a mailbox of another network that was not
-    /// read lately). They keep their state, and none is sent. Above zero, read the inbox of
-    /// every network of the profile until it gives nothing, then resend again at once. If
-    /// that resend still counts copies, or the inbox cannot be read, wait as after a failed send
-    /// before the next try: [`ResendReport::next_attempt`] is not after now for such a copy, and a
-    /// node can keep a mailbox from ever running empty.
+    /// because their acknowledgement may still wait in the own mailbox of their network: it was not
+    /// read to empty (new blobs, a full answer, a node that did not answer, or a mailbox of another
+    /// network that was not read lately). They keep their state, and none is sent. A copy of
+    /// another network counts here too. Above zero, read the inbox of every network of the profile
+    /// until it gives nothing, then resend again at once. If that resend still counts copies, or
+    /// the inbox cannot be read, wait as after a failed send before the next try:
+    /// [`ResendReport::next_attempt`] is not after now for such a copy, and a node can keep a
+    /// mailbox from ever running empty.
     #[must_use]
     pub const fn waiting_for_inbox(&self) -> usize {
         self.waiting_for_inbox

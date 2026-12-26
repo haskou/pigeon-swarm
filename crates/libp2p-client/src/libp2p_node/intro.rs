@@ -281,6 +281,10 @@ impl Libp2pNode<ClassN> {
 }
 
 impl IntroNode for Libp2pNode<ClassN> {
+    fn is_spent(&self) -> bool {
+        self.connection.is_spent()
+    }
+
     async fn send_intro(
         &mut self,
         device: &RemoteDevice,

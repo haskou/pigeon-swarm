@@ -48,7 +48,8 @@ async fn a_read_after_the_answer_of_a_write_shows_it_also_while_an_operation_wai
         assert_eq!(shown(&handle).await, all);
 
         script.hold_directory();
-        let mut confirm = pin!(handle.confirm_senders(&card_of_four_nodes()));
+        let mut confirm =
+            pin!(handle.confirm_senders(&crate::NetworkId::public(), &card_of_four_nodes()));
         until(|| Script::count(&script.directory_connects) == 1).await;
         assert_eq!(shown(&handle).await, all, "beside the confirm");
         assert!(still_runs(&mut confirm).await);
@@ -65,7 +66,8 @@ async fn two_writes_behind_a_held_operation_run_in_order_and_a_read_before_them_
         let set = |text| handle.set_contact_local_name(&bob_id(), name(text));
         set("before").await.unwrap();
         script.hold_directory();
-        let mut confirm = pin!(handle.confirm_senders(&card_of_four_nodes()));
+        let mut confirm =
+            pin!(handle.confirm_senders(&crate::NetworkId::public(), &card_of_four_nodes()));
         until(|| Script::count(&script.directory_connects) == 1).await;
 
         let mut first = pin!(set("first"));

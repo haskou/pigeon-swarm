@@ -42,19 +42,24 @@ impl NodeConnector for ClosesAtTheDial {
     type Own = <Mesh as NodeConnector>::Own;
     type Outbound = <Mesh as NodeConnector>::Outbound;
 
-    async fn connect_own(&self, address: &str) -> Result<Self::Own, TransportError> {
+    async fn connect_own(
+        &self,
+        network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<Self::Own, TransportError> {
         self.close.send_replace(true);
         match self.dial {
             Dial::Waits => pending().await,
-            Dial::Answers => self.mesh.connect_own(address).await,
+            Dial::Answers => self.mesh.connect_own(network, address).await,
         }
     }
 
     fn connect_outbound(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
-        self.mesh.connect_outbound(address)
+        self.mesh.connect_outbound(entry, address)
     }
 }
 
@@ -63,9 +68,10 @@ impl DirectoryConnector for ClosesAtTheDial {
 
     fn connect_directory(
         &self,
+        entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + Send {
-        self.mesh.connect_directory(address)
+        self.mesh.connect_directory(entry, address)
     }
 }
 

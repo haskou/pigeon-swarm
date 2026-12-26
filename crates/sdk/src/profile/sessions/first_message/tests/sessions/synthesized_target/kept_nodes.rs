@@ -25,7 +25,7 @@ async fn add_by_card(alice: &Party, bob: &Party, index: u8) {
     mesh.serve_records(account, bob.identity_doc.clone(), bob.device_list.clone());
     Messenger::new(mesh, &alice.profile, clock())
         .unwrap()
-        .add_contact(&card_at(bob, index))
+        .add_contact(&crate::NetworkId::public(), &card_at(bob, index))
         .await
         .unwrap();
 }
@@ -133,8 +133,8 @@ async fn a_fan_out_add_writes_and_deletes_no_kept_nodes() {
 
 /// How `owner` accepted `peer`, as its profile file says it.
 fn accepted_by(owner: &Party, peer: &Party) -> AcceptedBy {
-    let accepted = owner.profile.accepted_contact(&peer.account_id());
-    accepted.unwrap().expect("an accepted contact").by
+    let accepted = correspondents::accepted_by(&owner.profile.database, &peer.account_id());
+    accepted.unwrap().expect("an accepted contact")
 }
 
 #[tokio::test]

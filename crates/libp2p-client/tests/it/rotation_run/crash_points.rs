@@ -63,7 +63,7 @@ pub(super) enum Answer {
 pub(super) async fn put_with(address: &str, mailbox: &MailboxId, key: &MailboxWriteKey) -> Answer {
     let sender = support::TestSender::new();
     let mut node = crate::support::connector()
-        .connect_outbound(address)
+        .connect_outbound(pigeon_sdk::port::NetworkEntry::public(), address)
         .await
         .unwrap();
     let mut blob = vec![0_u8; BLOB_BYTES];

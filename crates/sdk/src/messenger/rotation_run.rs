@@ -233,7 +233,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             retry.failed_with_no_send(network, RotationRetryCause::LocalFailure, clock);
             return Err(error);
         }
-        let Ok(mut node) = self.connector.connect_own(address).await else {
+        let named = NetworkId::from_proto(network.clone());
+        let Ok(mut node) = self.connector.connect_own(&named, address).await else {
             retry.failed_with_no_send(network, RotationRetryCause::NoAnswer, clock);
             return Ok(None);
         };
@@ -255,4 +256,4 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

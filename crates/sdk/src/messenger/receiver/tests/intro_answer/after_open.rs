@@ -169,7 +169,7 @@ impl Unlocked {
             Arc::new(self.bob.profile.device_account().unwrap()),
             nodes,
             mailbox,
-            Some(Box::new(DirectoryClient::of_receiver(slow))),
+            Some(Box::new(DirectoryClient::new(slow).for_receiver())),
         )
         .with_clock(Arc::new(self.time.wall.clone()))
     }

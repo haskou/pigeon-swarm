@@ -335,7 +335,11 @@ async fn a_first_message_of_a_contact_is_answered(slowness: Slowness) {
     let line = Line::new();
     let mut bob = line.bob().await;
     let alice = line.contact().await;
-    let added = bob.device.handle.add_contact(&alice.card).await;
+    let added = bob
+        .device
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await;
     drop(added.unwrap());
     bob.lock().await.unwrap();
     bob.unlock(&line).await;

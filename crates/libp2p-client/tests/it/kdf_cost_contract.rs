@@ -286,7 +286,7 @@ fn node_with_account_a(runtime: &tokio::runtime::Runtime) -> (NodeProcess, Strin
         let sender = support::TestSender::new();
         let mut directory = DirectoryClient::new(
             crate::support::connector()
-                .connect_directory(&address)
+                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &address)
                 .await
                 .unwrap(),
         );

@@ -19,7 +19,8 @@ use pigeon_crypto::{
 use super::{seed, signing};
 use crate::{identity, profile::Profile};
 
-/// The network the identity document of a [`TestAccount`] lists.
+/// The network the identity document of a [`TestAccount`] lists, unless the test names others
+/// ([`TestAccount::in_networks`]).
 pub(crate) const NETWORK: &[u8] = b"public";
 
 /// The keys of a test account of the shared mothers of `pigeon-crypto`, and its signed identity
@@ -40,6 +41,11 @@ impl TestAccount {
 
     /// The account of the seed `provisioning`, with its identity document at version 1.
     pub(crate) fn of(provisioning: &[u8; 64]) -> Self {
+        Self::in_networks(provisioning, &[NETWORK])
+    }
+
+    /// As [`TestAccount::of`], with an identity document that lists `networks`.
+    pub(crate) fn in_networks(provisioning: &[u8; 64], networks: &[&[u8]]) -> Self {
         let seed = seed::from_provisioning(provisioning).expect("the seed is canonical");
         let (identity, identity_pq) = (
             seed.identity().expect("the identity key"),
@@ -49,7 +55,8 @@ impl TestAccount {
             .expect("the signer")
             .identity_doc(
                 1,
-                network_ids(&[NETWORK.to_vec()]).expect("the network"),
+                network_ids(&networks.iter().map(|id| id.to_vec()).collect::<Vec<_>>())
+                    .expect("the networks"),
                 None,
             )
             .expect("the identity document is signed");

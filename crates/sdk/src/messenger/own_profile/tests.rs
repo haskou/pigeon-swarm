@@ -75,7 +75,7 @@ async fn the_first_publication_signs_version_one_keeps_it_and_sends_those_bytes(
     let bio = "Line one\nLine two \u{3a9}";
 
     let own = messenger(&net, &scene)
-        .publish_own_profile(&roles(), edit("Alice", bio))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", bio))
         .await
         .unwrap();
 
@@ -98,7 +98,11 @@ async fn the_published_profile_reads_back_the_same_after_a_restart() {
     let (scene, net) = (scene(), ProfileNet::default());
     net.answer_publishes([Reply::Stored(1)]);
     let published = messenger(&net, &scene)
-        .publish_own_profile(&roles(), edit("Alice", "Hello \u{3a9}\nsecond line"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "Hello \u{3a9}\nsecond line"),
+        )
         .await
         .unwrap();
 
@@ -117,6 +121,7 @@ async fn both_pictures_are_signed_and_shown_back_as_they_were_given() {
 
     let own = messenger(&net, &scene)
         .publish_own_profile(
+            &crate::NetworkId::public(),
             &roles(),
             ProfileEdit {
                 avatar: Some(ProfilePicture::from_webp(avatar.clone())),
@@ -164,7 +169,9 @@ async fn a_refused_edit_signs_keeps_and_sends_nothing() {
         let (scene, net) = (scene(), ProfileNet::default());
         let messenger = messenger(&net, &scene);
 
-        let published = messenger.publish_own_profile(&roles(), edit).await;
+        let published = messenger
+            .publish_own_profile(&crate::NetworkId::public(), &roles(), edit)
+            .await;
 
         assert!(
             matches!(published, Err(SdkError::ProfileRefused(_))),
@@ -194,7 +201,7 @@ async fn the_next_version_is_the_held_one_plus_one_and_carries_the_extras_byte_e
     net.answer_publishes([Reply::Stored(5)]);
 
     let own = messenger(&net, &scene)
-        .publish_own_profile(&roles(), edit("Alice", "new"))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", "new"))
         .await
         .unwrap();
 
@@ -205,23 +212,32 @@ async fn the_next_version_is_the_held_one_plus_one_and_carries_the_extras_byte_e
 }
 
 #[tokio::test]
-async fn an_edit_equal_to_the_accepted_profile_signs_and_sends_nothing() {
+async fn an_edit_equal_to_the_accepted_profile_signs_nothing_and_sends_its_bytes_to_each_network() {
     let (scene, net) = (scene(), ProfileNet::default());
-    net.answer_publishes([Reply::Stored(1)]);
+    net.answer_publishes([Reply::Stored(1), Reply::Stored(1)]);
     let messenger = messenger(&net, &scene);
+    let private = crate::NetworkId::new(b"n1".to_vec()).unwrap();
     let first = messenger
-        .publish_own_profile(&roles(), edit("Alice", "same"))
+        .publish_own_profile(&private, &roles(), edit("Alice", "same"))
         .await
         .unwrap();
 
     let again = messenger
-        .publish_own_profile(&roles(), edit("Alice", "same"))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", "same"))
         .await
         .unwrap();
 
     assert_eq!(again, first);
-    assert_eq!(net.published().len(), 1);
-    assert_eq!(net.mesh.directory_connections().len(), 1);
+    let sent = net.published();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1], "the bytes signed once");
+    let networks: Vec<_> = net
+        .mesh
+        .joins()
+        .into_iter()
+        .map(|join| join.network)
+        .collect();
+    assert_eq!(networks, [private, crate::NetworkId::public()]);
 }
 
 #[tokio::test]
@@ -230,12 +246,12 @@ async fn a_changed_edit_after_an_accepted_profile_is_the_next_version() {
     net.answer_publishes([Reply::Stored(1), Reply::Stored(2)]);
     let messenger = messenger(&net, &scene);
     messenger
-        .publish_own_profile(&roles(), edit("Alice", "one"))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", "one"))
         .await
         .unwrap();
 
     let second = messenger
-        .publish_own_profile(&roles(), edit("Alice", "two"))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", "two"))
         .await
         .unwrap();
 
@@ -251,7 +267,11 @@ async fn a_send_that_never_finished_is_resent_with_the_very_bytes_after_a_restar
     let (scene, net) = (scene(), ProfileNet::default());
     net.answer_publishes([Reply::Silence]);
     let first = messenger(&net, &scene)
-        .publish_own_profile(&roles(), edit("Alice", "kept before the send"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "kept before the send"),
+        )
         .await;
     assert!(matches!(first, Err(SdkError::Transport(_))), "{first:?}");
     let kept = messenger(&net, &scene).own_profile().unwrap().unwrap();
@@ -260,7 +280,11 @@ async fn a_send_that_never_finished_is_resent_with_the_very_bytes_after_a_restar
     let scene = scene.restart();
     net.answer_publishes([Reply::Stored(1)]);
     let own = messenger(&net, &scene)
-        .publish_own_profile(&roles(), edit("Alice", "kept before the send"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "kept before the send"),
+        )
         .await
         .unwrap();
 
@@ -277,11 +301,19 @@ async fn a_changed_edit_after_an_unsent_one_signs_the_next_version_not_a_second_
     net.answer_publishes([Reply::Silence, Reply::Stored(2)]);
     let messenger = messenger(&net, &scene);
     let _lost = messenger
-        .publish_own_profile(&roles(), edit("Alice", "first try"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "first try"),
+        )
         .await;
 
     let own = messenger
-        .publish_own_profile(&roles(), edit("Alice", "second try"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "second try"),
+        )
         .await
         .unwrap();
 
@@ -307,7 +339,11 @@ async fn an_answer_that_was_lost_is_found_out_by_the_stale_of_the_resend() {
     net.answer_publishes([Reply::Silence]);
     let messenger = messenger(&net, &scene);
     let _lost = messenger
-        .publish_own_profile(&roles(), edit("Alice", "landed"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "landed"),
+        )
         .await;
     // The node did store the first send: it serves it, and answers the resend with `STALE`.
     let landed = net.published()[0].clone();
@@ -315,7 +351,11 @@ async fn an_answer_that_was_lost_is_found_out_by_the_stale_of_the_resend() {
     net.answer_publishes([Reply::Stale(1)]);
 
     let own = messenger
-        .publish_own_profile(&roles(), edit("Alice", "landed"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "landed"),
+        )
         .await
         .unwrap();
 
@@ -332,7 +372,7 @@ async fn a_newer_profile_of_another_device_is_adopted_and_never_overwritten() {
     let messenger = messenger(&net, &scene);
     net.answer_publishes([Reply::Stored(1)]);
     messenger
-        .publish_own_profile(&roles(), edit("Alice", "one"))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", "one"))
         .await
         .unwrap();
     // Another device published version 2 first.
@@ -341,7 +381,11 @@ async fn a_newer_profile_of_another_device_is_adopted_and_never_overwritten() {
     net.answer_publishes([Reply::Stale(2)]);
 
     let refused = messenger
-        .publish_own_profile(&roles(), edit("Alice", "my edit"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "my edit"),
+        )
         .await;
 
     assert_eq!(refused, Err(SdkError::ProfileStale));
@@ -362,7 +406,11 @@ async fn a_newer_profile_of_another_device_is_adopted_and_never_overwritten() {
     // The edit applied again goes on top of the adopted profile.
     net.answer_publishes([Reply::Stored(3)]);
     let again = messenger
-        .publish_own_profile(&roles(), edit("Alice", "my edit"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "my edit"),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -378,7 +426,7 @@ async fn a_stale_answer_with_a_served_profile_that_does_not_verify_adopts_nothin
     let messenger = messenger(&net, &scene);
     net.answer_publishes([Reply::Stored(1), Reply::Stale(2)]);
     messenger
-        .publish_own_profile(&roles(), edit("Alice", "one"))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", "one"))
         .await
         .unwrap();
     let held_before = messenger.own_profile().unwrap();
@@ -389,7 +437,7 @@ async fn a_stale_answer_with_a_served_profile_that_does_not_verify_adopts_nothin
     );
 
     let refused = messenger
-        .publish_own_profile(&roles(), edit("Alice", "two"))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", "two"))
         .await;
 
     assert!(
@@ -413,7 +461,7 @@ async fn an_unknown_account_is_one_typed_error_and_one_request() {
     let messenger = messenger(&net, &scene);
 
     let refused = messenger
-        .publish_own_profile(&roles(), edit("Alice", ""))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", ""))
         .await;
 
     assert_eq!(refused, Err(SdkError::ProfileAccountUnknown));
@@ -428,7 +476,7 @@ async fn a_node_that_stores_another_version_than_the_one_sent_is_not_believed() 
     let messenger = messenger(&net, &scene);
 
     let published = messenger
-        .publish_own_profile(&roles(), edit("Alice", ""))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", ""))
         .await;
 
     assert_eq!(published, Err(SdkError::NotServedBack));
@@ -442,7 +490,7 @@ async fn a_removed_device_signs_nothing_and_connects_to_no_node() {
     let messenger = messenger(&net, &scene);
 
     let published = messenger
-        .publish_own_profile(&roles(), edit("Alice", ""))
+        .publish_own_profile(&crate::NetworkId::public(), &roles(), edit("Alice", ""))
         .await;
 
     assert_eq!(published, Err(SdkError::OwnDeviceRemoved));
@@ -456,7 +504,11 @@ async fn a_kept_profile_whose_signature_was_damaged_is_an_error_and_never_a_prof
     net.answer_publishes([Reply::Stored(1)]);
     let messenger = messenger(&net, &scene);
     messenger
-        .publish_own_profile(&roles(), edit("Alice", "intact"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "intact"),
+        )
         .await
         .unwrap();
     let kept = scene
@@ -502,7 +554,11 @@ async fn a_local_name_of_a_contact_is_in_no_profile_the_user_publishes() {
         .unwrap();
 
     let own = messenger(&net, &scene)
-        .publish_own_profile(&roles(), edit("Alice", "a bio"))
+        .publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "a bio"),
+        )
         .await
         .unwrap();
 

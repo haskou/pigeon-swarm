@@ -115,7 +115,7 @@ async fn a_revocation_signed_by_the_classical_key_alone_is_refused_by_a_contact_
     let sender = support::TestSender::new();
     let mut directory = DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(&address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &address)
             .await
             .unwrap(),
     );

@@ -25,8 +25,12 @@ async fn a_grant_for_a_sibling_is_refused_before_any_request_while_the_own_list_
     home.keep_an_unsettled_list();
     let rotating = home.rotating();
     let handle = rotating.profile.device_account().unwrap();
-    let mut directory =
-        DirectoryClient::new(home.mesh.connect_directory("class-n-node").await.unwrap());
+    let mut directory = DirectoryClient::new(
+        home.mesh
+            .connect_directory(crate::port::NetworkEntry::public(), "class-n-node")
+            .await
+            .unwrap(),
+    );
 
     let refused = rotating
         .profile

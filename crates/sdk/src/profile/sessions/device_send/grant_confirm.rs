@@ -60,6 +60,10 @@ impl<N: DirectoryNode> ReceiverDirectory for DirectoryClient<N> {
         Some(self)
     }
 
+    fn is_spent(&self) -> bool {
+        self.connection_is_spent()
+    }
+
     fn forget_request(&mut self) {
         self.forget_left_out();
     }

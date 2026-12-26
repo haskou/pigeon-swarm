@@ -5,13 +5,11 @@
 //! the same id.
 
 use pigeon_core::outbox::attempt::Attempt;
-use pigeon_core::outbox::inbox_read::AckReach;
 use pigeon_core::outbox::settings::CapKind;
 use pigeon_core::outbox::state::{
     Admission, CopyKind, DeliveryState, FailureReason, Round, TransitionRefused, Trigger,
     Unconfirmed,
 };
-use pigeon_crypto::session::record::SessionRecordAddress;
 use pigeon_store::error::{OutboxError, StoreError};
 use pigeon_store::outbox::{
     QueuedCopy, Route, SealedBlob, StateBaseKey, acknowledge_in, awaiting_record, delivery_state,
@@ -490,60 +488,6 @@ fn a_copy_of_the_next_route_in_another_network_is_refused_and_the_queued_one_sta
     assert_eq!(result, Err(OutboxError::CopyInvalid.into()));
     let head = head_of_line(&profile.database, &device, |_| false).unwrap();
     assert_eq!(head.copy.unwrap().route().network(), [1]);
-}
-
-/// Where the message copy `id(1, 0)` of `device` may be acknowledged, once a node took it.
-fn awaited_in(profile: &Profile, device: &SessionRecordAddress) -> AckReach {
-    take(
-        &profile.database,
-        &settings(|_| {}),
-        device,
-        &id(1, 0),
-        NOW + 9,
-    );
-    let record = awaiting_record(&profile.database, device, &id(1, 0));
-    let record = record.unwrap().unwrap();
-    assert_eq!(record.ack_place().network, [1]);
-    record.ack_place().reach
-}
-
-#[test]
-fn a_message_that_had_a_copy_by_intro_awaits_in_every_network_whatever_carried_it_last() {
-    let all = settings(|_| {});
-    let device = address(SEED_A, 1, key());
-    let put = || Route::Mailbox { network: vec![1] };
-    let reseal = |profile: &Profile| {
-        profile.database.transaction(|transaction| {
-            reseal_in(transaction, &all, &device, &reseal_by_put(vec![1]))
-        })
-    };
-    let reroute = |profile: &Profile, route| {
-        profile.database.transaction(|transaction| {
-            let sealed = SealedBlob::for_tests(&[7, 7]);
-            reroute_in(transaction, &all, &device, &id(1, 0), route, sealed)
-        })
-    };
-    let first = message_copy(id(1, 0), NOW, 7);
-
-    let put_alone = Profile::new();
-    enqueue(&put_alone.database, &all, &device, &first).unwrap();
-    assert_eq!(awaited_in(&put_alone, &device), AckReach::OwnNetwork);
-    reseal(&put_alone).unwrap();
-    assert_eq!(awaited_in(&put_alone, &device), AckReach::OwnNetwork);
-
-    let by_intro_between = Profile::new();
-    enqueue(&by_intro_between.database, &all, &device, &first).unwrap();
-    reroute(&by_intro_between, route(3)).unwrap();
-    reroute(&by_intro_between, put()).unwrap();
-    assert_eq!(
-        awaited_in(&by_intro_between, &device),
-        AckReach::EveryNetwork
-    );
-    reseal(&by_intro_between).unwrap();
-    assert_eq!(
-        awaited_in(&by_intro_between, &device),
-        AckReach::EveryNetwork
-    );
 }
 
 #[test]

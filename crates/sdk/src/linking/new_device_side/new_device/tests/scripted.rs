@@ -57,12 +57,20 @@ impl NodeConnector for NoNodes {
     type Own = NoOwn;
     type Outbound = NoOutbound;
 
-    async fn connect_own(&self, _address: &str) -> Result<NoOwn, TransportError> {
+    async fn connect_own(
+        &self,
+        _network: &crate::NetworkId,
+        _address: &str,
+    ) -> Result<NoOwn, TransportError> {
         self.own_connections.fetch_add(1, Ordering::SeqCst);
         Err(self.refuse())
     }
 
-    async fn connect_outbound(&self, _address: &str) -> Result<NoOutbound, TransportError> {
+    async fn connect_outbound(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        _address: &str,
+    ) -> Result<NoOutbound, TransportError> {
         Err(self.refuse())
     }
 }
@@ -70,7 +78,11 @@ impl NodeConnector for NoNodes {
 impl DirectoryConnector for NoNodes {
     type Node = NoDirectoryNode;
 
-    async fn connect_directory(&self, _address: &str) -> Result<NoDirectoryNode, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        _address: &str,
+    ) -> Result<NoDirectoryNode, TransportError> {
         Err(self.refuse())
     }
 }
@@ -259,7 +271,11 @@ impl NodeConnector for ScriptedOwnNodes {
     type Own = ScriptedOwn;
     type Outbound = MeshOutbound;
 
-    async fn connect_own(&self, address: &str) -> Result<ScriptedOwn, TransportError> {
+    async fn connect_own(
+        &self,
+        _network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<ScriptedOwn, TransportError> {
         let number = self.script.own_dials.fetch_add(1, Ordering::SeqCst) + 1;
         let first_failing = *self.script.first_failing_dial.lock().expect("lock");
         if first_failing.is_some_and(|first| number >= first) {
@@ -273,10 +289,14 @@ impl NodeConnector for ScriptedOwnNodes {
         })
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {
+    async fn connect_outbound(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<MeshOutbound, TransportError> {
         self.script.outbound_dials.fetch_add(1, Ordering::SeqCst);
         if self.script.accepts_puts.load(Ordering::SeqCst) {
-            return self.outbound.connect_outbound(address).await;
+            return self.outbound.connect_outbound(entry, address).await;
         }
         Err(TransportError::connect(std::io::Error::other(
             "the scripted node set has no class N node",
@@ -287,7 +307,11 @@ impl NodeConnector for ScriptedOwnNodes {
 impl DirectoryConnector for ScriptedOwnNodes {
     type Node = ServesRecord;
 
-    async fn connect_directory(&self, _address: &str) -> Result<ServesRecord, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        _address: &str,
+    ) -> Result<ServesRecord, TransportError> {
         Ok(ServesRecord(self.device_list.clone()))
     }
 }

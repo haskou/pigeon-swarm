@@ -7,14 +7,7 @@
 # implementation of both rules (`code-style.md`, "One implementation per rule"); the recipe only runs the commands.
 # Docker-free self-test with a planted-bug control per rule: tools/dev/prebuilt-node-selftest.sh.
 #
-# Why a scope may keep the node. A killer that starts the node runs the node binary built from the unmutated tree. That
-# is sound only when no mutant can reach that binary, so the node is kept only when
-#   K1a the mutated package is no package of the dependency closure of `pigeon-node` (normal and build edges, all features,
-#       all targets): the node does not link the mutated code;
-#   K1b no file of the scope's diff is in the dependency information cargo wrote for the node just built: a `#[path]` or
-#       `include!` in a closure crate can pull a file of a crate outside the closure into the node, and the package list
-#       does not show it.
-# Otherwise the recipe removes the node, and a killer that drives it fails the baseline, a red stage and never a false kill.
+# When a scope keeps the node, and why: docs/dev.md, "Group-run mutants".
 # The kept node is built here from the swept tree, never inherited from the volume, and its sha256 is compared after the
 # node step and after cargo-mutants (exit 67): proof that nothing replaced it.
 # bash only. Exit statuses: 0 keep, 1 remove (`pn_decide`), 66 the decision cannot be made (never 0, 2, 3 or 4: the gate run
@@ -80,7 +73,7 @@ pn_depinfo_hits() {
 # Prints the log lines `mutants: node closure`, `mutants: scope`, `prebuilt node: KEEP | REMOVE (<reason>)`. Returns 0 keep,
 # 1 remove, 66 refuse. `<tree file>` is the output of `cargo tree -p pigeon-node` read before the node is built and
 # `<tree status>` its exit status. The `<build function>` builds and installs the node from the swept tree; it runs only when the
-# closure allows the node to stay, because the dep-info (K1b) exists only after that build.
+# closure allows the node to stay, because the dep-info exists only after that build.
 pn_decide() {
     local package=$1 tree_status=$2 tree_file=$3 diff=$4 depinfo=$5 root=$6 build=$7
     local name names=() listing count hits

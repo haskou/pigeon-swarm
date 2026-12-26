@@ -374,7 +374,7 @@ impl Profile {
         queued_age(
             &self.outbox_settings(),
             copy.attempt().kind(),
-            copy.ack_place(),
+            copy.route().network(),
             copy.enqueued_at(),
             now,
             mailboxes,

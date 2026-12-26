@@ -39,6 +39,7 @@ use pigeon_crypto::intro_read_proof::IntroReadProof;
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
 use pigeon_crypto::mailbox_proof::MailboxProofError;
+use pigeon_crypto::network_access_proof::{AccessConnection, NetworkAccessProofError};
 use pigeon_crypto::prekeys::PublicBundle;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_crypto::seed::Seed;
@@ -46,7 +47,7 @@ use pigeon_crypto::session::linking::error::ProvisioningError;
 use pigeon_crypto::session::linking::initiator::{PendingProvisioning, ProvisioningSession};
 use pigeon_platform::clock::SystemClock;
 use pigeon_proto::challenge::ChallengeNonce;
-use pigeon_proto::directory::DeviceBundle;
+use pigeon_proto::directory::{DeviceBundle, ProveAccess};
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_proto::mailbox_v1::IntroBlobNames;
 
@@ -310,6 +311,21 @@ impl DeviceState {
         nonce: &ChallengeNonce,
     ) -> Result<IntroReadProof, MailboxProofError> {
         IntroReadProof::sign(self.auth_key(), node_peer_id, account_id, device_id, nonce)
+    }
+
+    /// The proof of `account_id` and `device_id` on `connection`, over the nonce of the
+    /// node (ADR 0039 section 2.1).
+    ///
+    /// # Errors
+    /// The errors of `AccessConnection::sign`.
+    pub fn network_access_proof(
+        &self,
+        connection: &AccessConnection<'_>,
+        account_id: &AccountId,
+        device_id: DeviceId,
+        nonce: &ChallengeNonce,
+    ) -> Result<ProveAccess, NetworkAccessProofError> {
+        connection.sign(self.auth_key(), account_id, device_id, nonce)
     }
 
     /// The subscribe of the notify stream of the own intro queue of

@@ -2,9 +2,10 @@
 //! The reads of the stored contacts that return no device key, or only the
 //! revoked keys that hold a session: the listing of every account, the lookup
 //! of one by the account bytes a contact card claims
-//! ([`held_account_of_claim`]), the identity and the username of a contact, and
+//! ([`held_account_of_claim`]), the identity of a contact and
 //! [`revoked_keys_held_in`]. They read the layout of a row (`codec.rs`) and take
-//! its account from one body, [`account_of_rows`].
+//! its account from one body, [`account_of_rows`]. The row of a contact as the
+//! contact list reads it is in `row.rs`.
 //!
 //! An [`AccountId`] commits to both identity keys of an account (spec section
 //! 3.13.7), so the account of a row is never parsed back from its name and
@@ -19,12 +20,12 @@ use std::collections::BTreeSet;
 
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::device_auth::{DEVICE_ADDRESS_HASH_LEN, DeviceAuthPublicKey};
-use pigeon_crypto::handle::name::HandleName;
 use pigeon_crypto::identity_pq::IdentityPqPublicKey;
 use pigeon_crypto::identity_records::identity_doc::account_of_doc;
 use pigeon_proto::identity_records::{IdentityDoc, Signed};
 
 use super::codec::Rows;
+use super::row::hexes_after;
 use super::tombstone::refuse_beside_tombstone;
 use super::{RESERVED_PREFIX, SignedRecord, malformed, name_of_account_bytes, record_name};
 use crate::database::{Database, RawRecords, Transaction};
@@ -92,12 +93,7 @@ pub fn stored_account_ids(
 ///
 /// [`StoreError::BackendFault`].
 pub(crate) fn stored_account_hexes(database: &Database) -> Result<BTreeSet<String>, StoreError> {
-    let names = database.names_with_prefix(RESERVED_PREFIX)?;
-    Ok(names
-        .iter()
-        .filter_map(|name| name.strip_prefix(RESERVED_PREFIX))
-        .map(str::to_owned)
-        .collect())
+    hexes_after(database, RESERVED_PREFIX)
 }
 
 /// The account of the stored contact whose record name ends in `account_hex`
@@ -182,28 +178,6 @@ pub fn identity_of_claim_in(
     }))
 }
 
-/// The username the contact `account_id` was added by, or `None` for a contact that has none and
-/// for an account with no contact.
-///
-/// # Errors
-///
-/// [`ContactError::ContactMalformed`] for a record whose layout does not read back (a username
-/// that is not canonical is one); [`ContactError::ContactTombstoneMalformed`] for a contact held
-/// beside a tombstone; [`StoreError::BackendFault`].
-pub fn username_of(
-    database: &Database,
-    account_id: &AccountId,
-) -> Result<Option<HandleName>, StoreError> {
-    database.transaction(|transaction| {
-        let Some(record) = transaction.get(&record_name(account_id))? else {
-            return Ok(None);
-        };
-        let rows = Rows::read(&record)?;
-        refuse_beside_tombstone(transaction, account_id)?;
-        Ok(rows.into_username())
-    })
-}
-
 /// Whether the stored device list of the contact `account_id` shows that a device of it was
 /// removed: it names a revoked key, or it has a floor above 0 (a list at its entry cap drops old
 /// revoked keys and keeps only a higher floor, ADR 0011 section 2.6.4, point 7). `false` for an
@@ -284,7 +258,7 @@ fn account_of_record(name: &str, record: &[u8]) -> Result<AccountId, StoreError>
 /// [`ContactError::ContactMalformed`] for a document that does not decode
 /// canonically, an identity key that is not canonical, a document key that is
 /// not the pin, or a name that is not the account's.
-fn account_of_rows(name: &str, rows: &Rows) -> Result<AccountId, StoreError> {
+pub(super) fn account_of_rows(name: &str, rows: &Rows) -> Result<AccountId, StoreError> {
     let document_bytes = rows.identity_doc().bytes();
     let document = Signed::<IdentityDoc>::decode(document_bytes).map_err(|_| malformed())?;
     if *document.fields.identity_pq_public_key != *rows.identity_pq().as_bytes() {

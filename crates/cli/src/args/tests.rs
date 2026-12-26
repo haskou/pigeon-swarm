@@ -514,6 +514,25 @@ fn add_contact_reads_the_profile_the_password_file_and_the_card() {
     assert_eq!(args.profile.profile, path("p"));
     assert_eq!(args.profile.password_file, Some(path("pass")));
     assert_eq!(args.card, path("bob.card"));
+    assert_eq!(args.network.0, b"public");
+}
+
+#[test]
+fn add_contact_takes_one_network_and_refuses_text_that_is_not_hexadecimal() {
+    let command = |network| {
+        [
+            "add-contact",
+            "--profile",
+            "p",
+            "--card",
+            "c",
+            "--network",
+            network,
+        ]
+    };
+
+    assert_eq!(add_contact(&command("6e31")).network.0, b"n1");
+    assert_eq!(refusal(&command("n1")).kind(), ErrorKind::ValueValidation);
 }
 
 #[test]
@@ -531,11 +550,17 @@ fn add_contact_requires_a_profile_and_a_card() {
 }
 
 #[test]
-fn add_contact_takes_no_node_and_no_network() {
-    for flag in ["--node", "--network"] {
-        let error = refusal(&["add-contact", "--profile", "p", "--card", "c", flag, "x"]);
-        assert_eq!(error.kind(), ErrorKind::UnknownArgument, "{flag}");
-    }
+fn add_contact_takes_no_node() {
+    let error = refusal(&[
+        "add-contact",
+        "--profile",
+        "p",
+        "--card",
+        "c",
+        "--node",
+        "x",
+    ]);
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
 }
 
 // ---- accept-invitation ------------------------------------------------------
@@ -1856,7 +1881,15 @@ const DIALING_COMMANDS: [&[&str]; 11] = [
         "--device",
         "42",
     ],
-    &["publish-device-list", "--profile", "p.db", "--node", NODE],
+    &[
+        "publish-device-list",
+        "--profile",
+        "p.db",
+        "--node",
+        NODE,
+        "--network",
+        "70",
+    ],
     &["resend-first-publication", "--profile", "p.db"],
     &["link-device", "--profile", "p.db", "--node", NODE],
     &[

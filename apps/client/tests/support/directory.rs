@@ -118,6 +118,7 @@ impl DirectoryConnector for MemoryDirectories {
 
     fn connect_directory(
         &self,
+        _entry: pigeon_sdk::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<MemoryDirectory, TransportError>> + Send {
         self.dials.fetch_add(1, Ordering::SeqCst);

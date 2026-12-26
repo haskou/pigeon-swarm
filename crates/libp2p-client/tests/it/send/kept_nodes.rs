@@ -96,7 +96,11 @@ async fn a_first_message_reaches_a_contact_added_by_card_after_a_reopen() {
     let (_bobs_node, bobs_address) = NodeProcess::busy_identities_and_mailboxes();
     let alice = Reader::start(&alices_address).await;
     let bob = Person::start(&bobs_address).await;
-    alice.handle.add_contact(&bob.card).await.unwrap();
+    alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
 
     let alice = alice.reopen().await;
     let sent = alice.send_to_contact(&bob, b"after a restart").await;
@@ -112,7 +116,11 @@ async fn a_message_reaches_a_contact_added_by_card_after_its_grant_and_a_reopen(
     let (_bobs_node, bobs_address) = NodeProcess::busy_identities_and_mailboxes();
     let alice = Reader::start(&alices_address).await;
     let bob = Person::start(&bobs_address).await;
-    alice.handle.add_contact(&bob.card).await.unwrap();
+    alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
     let first = OutgoingText::new(b"first".to_vec()).unwrap();
     alice
         .handle
@@ -122,7 +130,7 @@ async fn a_message_reaches_a_contact_added_by_card_after_its_grant_and_a_reopen(
     assert_eq!(bob.next_message().await, b"first");
     let alices_card = alice
         .handle
-        .contact_card(&roles_of(&alices_address))
+        .contact_card(&pigeon_sdk::NetworkId::public(), &roles_of(&alices_address))
         .await
         .unwrap();
     bob.handle
@@ -163,7 +171,7 @@ async fn a_text_to_a_contact_added_by_username_stays_queued_at_a_node_that_does_
     let (found, _) = found_and_withdrawn(&lookup);
     alice
         .handle
-        .add_contact_from_entry(found[0], &at_bobs_node)
+        .add_contact_from_entry(&pigeon_sdk::NetworkId::public(), found[0], &at_bobs_node)
         .await
         .unwrap();
 

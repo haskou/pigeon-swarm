@@ -284,8 +284,12 @@ impl Bench {
                 spent,
                 received: &received,
             },
-            Op::RevokeDevice => OwnListOperation::DeviceRevocation(spent, second),
-            Op::RevokeOwn => OwnListOperation::OwnKeyRevocation(spent),
+            Op::RevokeDevice => OwnListOperation::DeviceRevocation {
+                spent,
+                key: second,
+                served: &[],
+            },
+            Op::RevokeOwn => OwnListOperation::OwnKeyRevocation { spent, served: &[] },
             Op::Linking => unreachable!("handled above"),
         };
         let subject = self.fixture.subject();

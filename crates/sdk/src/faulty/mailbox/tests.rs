@@ -47,12 +47,18 @@ async fn a_held_put_is_answered_as_stored_and_the_node_never_sees_it() {
     let (plain, plain_mesh) = connector([]);
 
     let held = put(
-        &mut holding.connect_outbound(ADDRESS).await.unwrap(),
+        &mut holding
+            .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+            .await
+            .unwrap(),
         vec![7, 1],
     )
     .await;
     let sent = put(
-        &mut plain.connect_outbound(ADDRESS).await.unwrap(),
+        &mut plain
+            .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+            .await
+            .unwrap(),
         vec![7, 1],
     )
     .await;
@@ -78,8 +84,14 @@ async fn a_held_intro_is_kept_for_the_test_and_handed_over_once() {
     let (holding, held_mesh) = connector([Rule::on(Op::SendIntro).holds()]);
     let (plain, plain_mesh) = connector([]);
     let (first, _) = TestAccount::provisioning_a().two_devices();
-    let mut held_node = holding.connect_outbound(ADDRESS).await.unwrap();
-    let mut plain_node = plain.connect_outbound(ADDRESS).await.unwrap();
+    let mut held_node = holding
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+        .await
+        .unwrap();
+    let mut plain_node = plain
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+        .await
+        .unwrap();
 
     let held = held_node
         .send_intro(&first, vec![9, 2], SendPermit::for_test())
@@ -110,7 +122,10 @@ async fn a_ticket_refusal_for_one_device_leaves_the_other_device_through() {
         .to(first.device_id())
         .refuses_ticket();
     let (faulty, mesh) = connector([rule]);
-    let mut node = faulty.connect_outbound(ADDRESS).await.unwrap();
+    let mut node = faulty
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+        .await
+        .unwrap();
 
     let refused = node
         .send_intro(&first, vec![1], SendPermit::for_test())
@@ -137,9 +152,19 @@ async fn a_rule_with_a_tag_fires_for_the_connector_with_that_tag_only() {
     let second = first.clone().tagged(2);
     let first = first.tagged(1);
 
-    let untagged = put(&mut first.connect_outbound(ADDRESS).await.unwrap(), vec![1]).await;
+    let untagged = put(
+        &mut first
+            .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+            .await
+            .unwrap(),
+        vec![1],
+    )
+    .await;
     let tagged = put(
-        &mut second.connect_outbound(ADDRESS).await.unwrap(),
+        &mut second
+            .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+            .await
+            .unwrap(),
         vec![1],
     )
     .await;
@@ -156,9 +181,15 @@ async fn the_log_names_address_operation_tag_mailbox_first_byte_and_the_put_outc
     ];
     let (faulty, _) = connector(rules);
     let faulty = faulty.tagged(5);
-    let mut own = faulty.connect_own(ADDRESS).await.unwrap();
+    let mut own = faulty
+        .connect_own(&crate::NetworkId::public(), ADDRESS)
+        .await
+        .unwrap();
     let fetched = own.fetch(&MailboxKey::generate_for_tests().unwrap()).await;
-    let mut node = faulty.connect_outbound("other").await.unwrap();
+    let mut node = faulty
+        .connect_outbound(crate::port::NetworkEntry::public(), "other")
+        .await
+        .unwrap();
 
     let first = put(&mut node, vec![4]).await;
     let second = put(&mut node, vec![5]).await;
@@ -205,7 +236,10 @@ async fn a_rule_on_a_class_u_call_fires_on_that_call_and_the_next_one_is_forward
             .fails(TransportError::InvalidAddress),
     ];
     let (faulty, _) = connector(rules);
-    let mut own = faulty.connect_own(ADDRESS).await.unwrap();
+    let mut own = faulty
+        .connect_own(&crate::NetworkId::public(), ADDRESS)
+        .await
+        .unwrap();
     let key = MailboxKey::generate_for_tests().unwrap();
     let digests =
         MailboxBlobDigests::new(vec![MailboxBlobDigest::new([1; MAILBOX_BLOB_DIGEST_BYTES])])
@@ -237,9 +271,15 @@ async fn a_failed_dial_opens_no_connection_and_a_hook_runs_once_per_dial() {
     ];
     let (faulty, mesh) = connector(rules);
 
-    let own = faulty.connect_own(ADDRESS).await;
-    let first = faulty.connect_outbound(ADDRESS).await;
-    let second = faulty.connect_outbound(ADDRESS).await;
+    let own = faulty
+        .connect_own(&crate::NetworkId::public(), ADDRESS)
+        .await;
+    let first = faulty
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+        .await;
+    let second = faulty
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+        .await;
 
     assert_eq!(own.err(), Some(TransportError::InvalidAddress));
     assert!(first.is_ok() && second.is_ok());
@@ -275,12 +315,23 @@ fn an_action_that_cannot_happen_to_its_operation_is_refused_when_the_rule_is_bui
 async fn a_connection_is_held_from_its_dial_until_it_is_dropped_and_the_most_is_of_one_moment() {
     let (faulty, _) = connector([]);
     let plan = faulty.plan();
-    let own = faulty.connect_own(ADDRESS).await.unwrap();
+    let own = faulty
+        .connect_own(&crate::NetworkId::public(), ADDRESS)
+        .await
+        .unwrap();
     let mark = plan.mark();
     for _ in 0..2 {
-        drop(faulty.connect_outbound(ADDRESS).await.unwrap());
+        drop(
+            faulty
+                .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+                .await
+                .unwrap(),
+        );
     }
-    let elsewhere = faulty.connect_outbound("other").await.unwrap();
+    let elsewhere = faulty
+        .connect_outbound(crate::port::NetworkEntry::public(), "other")
+        .await
+        .unwrap();
 
     let held = plan.held(ADDRESS);
 
@@ -311,6 +362,7 @@ impl NodeConnector for Cloneable {
 
     fn connect_own(
         &self,
+        _network: &crate::NetworkId,
         _address: &str,
     ) -> impl Future<Output = Result<NoOwn, TransportError>> + Send {
         ready(Ok(NoOwn))
@@ -318,6 +370,7 @@ impl NodeConnector for Cloneable {
 
     fn connect_outbound(
         &self,
+        _entry: crate::port::NetworkEntry<'_>,
         _address: &str,
     ) -> impl Future<Output = Result<NoOutbound, TransportError>> + Send {
         ready(Ok(NoOutbound))
@@ -327,7 +380,10 @@ impl NodeConnector for Cloneable {
 #[tokio::test]
 async fn a_clone_of_a_connection_is_no_second_one_and_ends_with_the_last_clone() {
     let faulty = Faulty::new(Cloneable, FaultPlan::default());
-    let node = faulty.connect_outbound(ADDRESS).await.unwrap();
+    let node = faulty
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+        .await
+        .unwrap();
     let clone = node.clone();
     let while_both = faulty.plan().held(ADDRESS).len();
 
@@ -346,9 +402,14 @@ async fn a_dial_that_fails_holds_nothing_and_a_new_phase_forgets_no_connection()
         .fails(TransportError::TimedOut);
     let (faulty, _) = connector([rule]);
 
-    let failed = faulty.connect_outbound(ADDRESS).await;
+    let failed = faulty
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+        .await;
     let after_failure = faulty.plan().held(ADDRESS).len();
-    let mut node = faulty.connect_outbound(ADDRESS).await.unwrap();
+    let mut node = faulty
+        .connect_outbound(crate::port::NetworkEntry::public(), ADDRESS)
+        .await
+        .unwrap();
     faulty.plan().begin([]);
     let sent = put(&mut node, vec![1]).await;
 

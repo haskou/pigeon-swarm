@@ -57,7 +57,7 @@ fn refusal_with(name: &str) -> ProfileError {
 
 /// One name of every kind of record that is not a creation's and that leaves the state at "never
 /// signed", so only the list of names refuses it.
-const OTHER_RECORDS: [&str; 44] = [
+const OTHER_RECORDS: [&str; 45] = [
     "admission.token.v1.00",
     "batch.sequence.v1.00ab7f",
     "contact.device_notices.v1.00",
@@ -88,6 +88,7 @@ const OTHER_RECORDS: [&str; 44] = [
     "own.observed_set.v1",
     "own.offered_keys.v1",
     "own.profile.v1",
+    "own.revocation_unreached.v1",
     "own.rotation_mark.v1",
     "prekeys.clock-ahead.v1",
     "prekeys.custody.v1",

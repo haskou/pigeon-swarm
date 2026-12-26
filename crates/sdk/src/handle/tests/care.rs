@@ -52,6 +52,7 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
         (
             "ContactCard",
             Command::ContactCard {
+                network: Slot::new(crate::NetworkId::public()),
                 roles: Slot::new(roles.clone()),
                 reply: Reply::channel().0,
             },
@@ -69,6 +70,7 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
         (
             "AddContact",
             Command::AddContact {
+                network: Slot::new(crate::NetworkId::public()),
                 card: Slot::new(card()),
                 reply: Reply::channel().0,
             },
@@ -108,6 +110,7 @@ fn messenger_rows(card: &ContactCard) -> Vec<Row> {
         (
             "ConfirmSenders",
             Command::ConfirmSenders {
+                network: Slot::new(crate::NetworkId::public()),
                 target: Slot::new(target()),
                 reply: Reply::channel().0,
             },
@@ -140,6 +143,7 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
         (
             "PublishOwnProfile",
             Command::PublishOwnProfile {
+                network: Slot::new(crate::NetworkId::public()),
                 roles: Slot::new(roles()),
                 edit: Slot::new(crate::ProfileEdit::default()),
                 reply: Reply::channel().0,
@@ -149,6 +153,7 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
         (
             "FetchContactProfile",
             Command::FetchContactProfile {
+                network: Slot::new(crate::NetworkId::public()),
                 target: Slot::new(MessagingTarget::from(card())),
                 reply: Reply::channel().0,
             },
@@ -181,6 +186,7 @@ fn username_rows() -> Vec<Row> {
         (
             "AddContactFromEntry",
             Command::Username(UsernameCommand::AddFound {
+                network: Slot::new(crate::NetworkId::public()),
                 entry: Slot::new(entry),
                 roles: Slot::new(roles.clone()),
                 reply: Reply::channel().0,

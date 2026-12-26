@@ -217,10 +217,10 @@ waits for the same disk as the writes of a private one. A network whose place mu
 hidden gets a host of its own.
 
 - **What the node serves today.** A client that names the network can register, read and
-  write a mailbox there. The command line and the desktop client name none yet, so all
-  they send is in the public network. The records and the intro queues of a private
-  network answer to a connection that proved a device of a member, and no client of this
-  release makes that proof yet.
+  write a mailbox there. The command line names it with `--network`; the desktop client
+  names only the public one. The records and the intro queues of a private network
+  answer to a connection that proved a device of a member, and the command line makes
+  that proof.
 - **The members.** You decide who is in the network, with the commands of
   [The members of a private network](#the-members-of-a-private-network).
 - **The mailboxes.** `--private-max-mailboxes <network id>=<n>` lets a private network

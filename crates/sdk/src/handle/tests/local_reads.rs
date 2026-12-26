@@ -72,7 +72,8 @@ async fn no_read_waits_for_a_confirm_whose_first_node_says_nothing() {
         let (home, script) = (home_with_bob(), Script::new());
         let handle = start(&home, &script).await;
         script.hold_directory();
-        let mut confirm = pin!(handle.confirm_senders(&card_of_four_nodes()));
+        let mut confirm =
+            pin!(handle.confirm_senders(&crate::NetworkId::public(), &card_of_four_nodes()));
         until(|| Script::count(&script.directory_connects) == 1).await;
 
         let contacts = in_time(handle.contact_list(None, ContactListPageSize::default())).await;

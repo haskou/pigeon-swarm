@@ -146,11 +146,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 };
                 let id = *record.id();
                 let verdict = verdict(&settings, &facts);
-                let place = record.ack_place();
-                if verdict == ResealVerdict::Reseal && !mailboxes.drains(place.network) {
+                let network = record.network();
+                if verdict == ResealVerdict::Reseal && !mailboxes.drains(network) {
                     continue;
                 }
-                if waits_for_inbox(&settings, verdict, place, record.wait(), now, mailboxes) {
+                if waits_for_inbox(&settings, verdict, network, record.wait(), now, mailboxes) {
                     report.waiting_for_inbox += 1;
                     continue;
                 }

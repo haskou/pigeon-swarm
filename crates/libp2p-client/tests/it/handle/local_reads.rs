@@ -47,11 +47,17 @@ async fn time_of_a_list_beside_a_confirm() -> Duration {
     let (mut taken, silent) = silent_nodes().await;
     let (_node, address) = NodeProcess::identities_and_mailboxes();
     let (alice, bob) = two_devices(&address).await;
-    alice.handle.add_contact(&bob.card).await.unwrap();
+    alice
+        .handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
     let card = ContactCard::new(&bob.account.identity, &silent).unwrap();
     let clock = SuspendCountingClock::process();
 
-    let _confirm = alice.handle.confirm_senders(&card);
+    let _confirm = alice
+        .handle
+        .confirm_senders(&pigeon_sdk::NetworkId::public(), &card);
     let _open = timeout(&TokioTimer, WAIT, taken.recv())
         .await
         .expect("the confirm dials a node of the card");

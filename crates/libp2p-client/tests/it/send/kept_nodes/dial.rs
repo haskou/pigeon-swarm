@@ -46,21 +46,37 @@ impl NodeConnector for LeadingTo {
     type Own = <Libp2pConnector as NodeConnector>::Own;
     type Outbound = <Libp2pConnector as NodeConnector>::Outbound;
 
-    async fn connect_own(&self, address: &str) -> Result<Self::Own, TransportError> {
-        self.connector.connect_own(self.address(address)).await
+    async fn connect_own(
+        &self,
+        network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<Self::Own, TransportError> {
+        self.connector
+            .connect_own(network, self.address(address))
+            .await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<Self::Outbound, TransportError> {
-        self.connector.connect_outbound(self.address(address)).await
+    async fn connect_outbound(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self::Outbound, TransportError> {
+        self.connector
+            .connect_outbound(entry, self.address(address))
+            .await
     }
 }
 
 impl DirectoryConnector for LeadingTo {
     type Node = <Libp2pConnector as DirectoryConnector>::Node;
 
-    async fn connect_directory(&self, address: &str) -> Result<Self::Node, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self::Node, TransportError> {
         self.connector
-            .connect_directory(self.address(address))
+            .connect_directory(entry, self.address(address))
             .await
     }
 }
@@ -82,7 +98,7 @@ async fn alice_keeping(own_node: &str, written: &str, node: &str, bob: &Contact)
     let card = ContactCard::new(&bob.account_id, &[written.to_owned()]).unwrap();
     Messenger::new(connector, &alice.profile, Arc::new(SystemClock))
         .unwrap()
-        .add_contact(&card)
+        .add_contact(&pigeon_sdk::NetworkId::public(), &card)
         .await
         .unwrap();
     alice.reopen()
@@ -122,7 +138,9 @@ async fn a_kept_name_at_loopback_or_a_kept_lan_address_is_refused_after_a_reopen
         .unwrap();
         let target = kept_target(&messenger, &bob, &own_node);
 
-        let refused = messenger.confirm_senders(&target).await;
+        let refused = messenger
+            .confirm_senders(&pigeon_sdk::NetworkId::public(), &target)
+            .await;
 
         let Err(SdkError::Transport(error)) = refused else {
             panic!("{written}: a dial the filter refuses fails: {refused:?}");
@@ -148,7 +166,10 @@ async fn a_kept_name_at_loopback_that_the_person_typed_is_reached_after_a_reopen
         Messenger::new(typing_only(&written), &alice.profile, Arc::new(SystemClock)).unwrap();
     let target = kept_target(&messenger, &bob, &address);
 
-    let confirmed = messenger.confirm_senders(&target).await.unwrap();
+    let confirmed = messenger
+        .confirm_senders(&pigeon_sdk::NetworkId::public(), &target)
+        .await
+        .unwrap();
 
     assert_eq!(confirmed, bob.account_id);
 }
@@ -165,12 +186,18 @@ async fn a_kept_node_is_the_address_of_the_card_also_when_the_typed_address_answ
     let messenger =
         Messenger::new(recording.clone(), &alice.profile, Arc::new(SystemClock)).unwrap();
     let card = ContactCard::new(&bob.account_id, std::slice::from_ref(&written)).unwrap();
-    let added = messenger.add_contact(&card).await.unwrap();
+    let added = messenger
+        .add_contact(&pigeon_sdk::NetworkId::public(), &card)
+        .await
+        .unwrap();
     assert_eq!(added.kept_nodes(), KeptNodesChange::Stored);
     recording.clear();
 
     let target = kept_target(&messenger, &bob, &address);
-    let confirmed = messenger.confirm_senders(&target).await.unwrap();
+    let confirmed = messenger
+        .confirm_senders(&pigeon_sdk::NetworkId::public(), &target)
+        .await
+        .unwrap();
 
     assert_eq!(confirmed, bob.account_id);
     assert_eq!(recording.directory_dials(), [written]);
@@ -190,8 +217,15 @@ async fn two_people_who_typed_two_spellings_of_one_node_add_each_other_and_write
     let mut alice = Device::start(&alice, typing_only(&by_ip), &roles_of(&by_ip)).await;
     let mut bob = Device::start(&bob, typing_only(&by_name), &roles_of(&by_name)).await;
 
-    alice.messenger.add_contact(&bob.card).await.unwrap();
-    bob.messenger.add_contact(&alice.card).await.unwrap();
+    alice
+        .messenger
+        .add_contact(&pigeon_sdk::NetworkId::public(), &bob.card)
+        .await
+        .unwrap();
+    bob.messenger
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
     let first = alice.send(&bob.card, b"first").await;
     assert_eq!(first.devices(), &[(bob.contact.device, Delivery::Intro)]);
     assert_eq!(bob.next_message().await, b"first");

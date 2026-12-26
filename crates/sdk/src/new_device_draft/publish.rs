@@ -35,7 +35,7 @@ use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     linking::Linked,
-    port::{DirectoryConnector, DirectoryNode},
+    port::{DirectoryConnector, DirectoryNode, NetworkEntry},
     profile::{
         Profile, ProfileError,
         pending_publication::{
@@ -204,7 +204,7 @@ pub async fn publish_new_device_keys<C: DirectoryConnector>(
     let facts = KeyFacts::of(linked)?;
     check_profile(&facts, profile)?;
     let node = connector
-        .connect_directory(node_address)
+        .connect_directory(NetworkEntry::public(), node_address)
         .await
         .map_err(SdkError::from)?;
     publish_through(

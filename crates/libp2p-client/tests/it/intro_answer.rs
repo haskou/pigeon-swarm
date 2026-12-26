@@ -122,13 +122,21 @@ impl NodeConnector for Net {
     type Own = RecordingOwn;
     type Outbound = ScriptedOutbound;
 
-    async fn connect_own(&self, address: &str) -> Result<RecordingOwn, TransportError> {
-        self.log.connect_own(address).await
+    async fn connect_own(
+        &self,
+        network: &pigeon_sdk::NetworkId,
+        address: &str,
+    ) -> Result<RecordingOwn, TransportError> {
+        self.log.connect_own(network, address).await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<ScriptedOutbound, TransportError> {
+    async fn connect_outbound(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<ScriptedOutbound, TransportError> {
         Ok(ScriptedOutbound {
-            inner: self.log.connect_outbound(address).await?,
+            inner: self.log.connect_outbound(entry, address).await?,
             script: Arc::clone(&self.script),
         })
     }
@@ -137,11 +145,15 @@ impl NodeConnector for Net {
 impl DirectoryConnector for Net {
     type Node = RecordingDirectory;
 
-    async fn connect_directory(&self, address: &str) -> Result<RecordingDirectory, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<RecordingDirectory, TransportError> {
         if self.script().no_directory {
             return Err(TransportError::TimedOut);
         }
-        self.log.connect_directory(address).await
+        self.log.connect_directory(entry, address).await
     }
 }
 
@@ -326,7 +338,10 @@ impl<'profile> Device<'profile> {
     ) -> Self {
         let messenger = Messenger::new(net.clone(), party.profile(), clock).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
-        let card = messenger.contact_card(roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
             party,
             net: net.clone(),

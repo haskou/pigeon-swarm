@@ -81,7 +81,11 @@ impl<'a> Directories<'a> {
 impl DirectoryConnector for Directories<'_> {
     type Node = ServesRecord;
 
-    async fn connect_directory(&self, address: &str) -> Result<ServesRecord, TransportError> {
+    async fn connect_directory(
+        &self,
+        _entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<ServesRecord, TransportError> {
         self.asked.lock().expect("lock").push(address.to_owned());
         self.served
             .iter()
@@ -95,12 +99,20 @@ impl NodeConnector for Directories<'_> {
     type Own = ScriptedOwn;
     type Outbound = MeshOutbound;
 
-    async fn connect_own(&self, address: &str) -> Result<ScriptedOwn, TransportError> {
-        self.nodes.connect_own(address).await
+    async fn connect_own(
+        &self,
+        network: &crate::NetworkId,
+        address: &str,
+    ) -> Result<ScriptedOwn, TransportError> {
+        self.nodes.connect_own(network, address).await
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<MeshOutbound, TransportError> {
-        self.nodes.connect_outbound(address).await
+    async fn connect_outbound(
+        &self,
+        entry: crate::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<MeshOutbound, TransportError> {
+        self.nodes.connect_outbound(entry, address).await
     }
 }
 

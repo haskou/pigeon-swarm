@@ -2,8 +2,8 @@
 # ADR 0039 — The account proof on a connection to a private network: who asks is proven once, whether he is a member is read at every request
 
 - Status: **Accepted** (2026-12-24). Built on the node: the proof, the membership check, the members in memory and
-  their bound, and the commands that bring an account in and take it out. Not built: the client side of the proof, and
-  the replication of the records of a private network.
+  their bound, and the commands that bring an account in and take it out. Built in the client library: the proof, on
+  each connection of class N to a private network. Not built: the replication of the records of a private network.
 - Custom construction: **yes, three, for external review.** The proof `pigeon.network-access.v1` (a signature of the
   device authentication key over a message of our own), the membership check, and the table of the members in memory
   with its new read after each commit. No library does any of them. No cryptography is added.
@@ -45,6 +45,9 @@ takes neither the network nor a peer id from the message:
 
 `network_id` is the network of the connection, `public` when none was opened.
 
+- **The client proves only to the node of the address.** It asks for the challenge after the handshake proved the `PeerId` that
+  the address names and after `OpenNetwork` was answered. Another node at that address gets neither the network nor a proof.
+- **The client reads no list.** The networks in the answer to the proof change nothing: the node judges each request.
 - **The device key and not the identity key.** Every device holds the identity key, a revoked one too, so a proof with it
   could never be taken back.
 - **The challenge** is 32 random bytes of the node, valid for `--challenge-ttl-secs` (30 s), used once and bound to the
@@ -231,7 +234,8 @@ Refused ways:
 - A member reaches the directory and the intro queues of his network. Everybody else gets the bytes of a network that is not
   there, also under the account id of a real member.
 - The node learns the account, the device and the network of the connection. That connection is of class N (ADR 0021 section
-  2.13.1), which names the account in its requests anyway. A connection of class U sends no proof.
+  2.13.1). That node learns the account and the device that ask, with each record, username and contact they look up, also
+  when only a contact card names the node. A connection of class U sends no proof.
 - To an observer of the encrypted line, the count of the connections and the length of the list hint at how many networks
   the account shares with the node.
 - A device that no list names yet cannot prove an account: a new device in linking and a recovery (ADR 0026 section 1.2).
@@ -244,3 +248,5 @@ lengths, the caps and the one encoding, and the fuzz target of the directory pro
 tests hold the table of states, each row of the tables of 2.2 and 2.3, a publish that is stopped after its commit while a
 removal runs to its end, the same work and the same bytes for every refused proof, the answers to a stranger while another
 program locks the files, the bytes and the counts of 2.4, and the moment of each answer under a paused clock.
+The client tests hold what a connection of each class sends to a node that a test scripts, the proof verified against the two
+peer ids of its handshake, and that a refused proof, a lost connection and another node at the address get nothing more.

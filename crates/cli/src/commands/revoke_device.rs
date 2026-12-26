@@ -4,9 +4,10 @@
 //! The order is fixed, cheap refusals first: the key is resolved from the rows of the SDK
 //! (`resolve`); the question is shown on standard error; the answer must be exactly `yes`
 //! (`answer`); only then is the password read, fresh and without echo, and checked by
-//! [`Profile::authorize`], the gate; only then is the node contacted and the list signed, kept and
-//! published by the SDK. The password of the unlock never reaches the gate, and the resolved key
-//! (never the id) is what goes to the SDK.
+//! [`Profile::authorize`], the gate; only then is the node contacted, once in each network of the
+//! account, and the one list signed, kept and published by the SDK. The networks it did not reach
+//! are named after the result line (`unreached`), each with the command that goes on. The password
+//! of the unlock never reaches the gate, and the resolved key (never the id) goes to the SDK.
 //!
 //! A failure before the authorization says "nothing was signed"; after it the text follows the kept
 //! fact of the SDK error (spec section 3.2, "A revocation that no node confirmed"): a kept
@@ -22,15 +23,18 @@ use pigeon_platform::{
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
-    Profile, Revoked, UserAuthorization,
+    NetworkNodes, OwnExitError, Profile, RevocationError, RevocationReach, UserAuthorization,
     directory::DirectoryClient,
+    error::{SdkError, TransportError},
     node_address::ThirdPartyAddresses,
-    port::{DirectoryConnector, DirectoryNode},
+    port::{DirectoryConnector, NetworkEntry},
 };
 use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
-use super::{CommandError, connector, publish_device_list::Publication};
+use super::{
+    CommandError, connector, publish_device_list::Publication, unreached::write_after_a_revocation,
+};
 use crate::{args::RevokeDeviceArgs, input::read_password_line};
 
 pub(in crate::commands) mod answer;
@@ -52,8 +56,9 @@ const REMOVED_LINE: &str =
     "pigeon-cli: this device is now removed: it signs and sends nothing for the account.";
 
 /// `revoke-device`: revokes the device `args.device` of the account behind the
-/// question and the password. Standard output gets the result line, standard
-/// error the question.
+/// question and the password, in every network of the account at the node of
+/// `args.node`. Standard output gets the result line, standard error the question
+/// and the networks that the revocation did not reach.
 ///
 /// # Errors
 /// [`CommandError::Sdk`] with the typed standing error of the SDK for a
@@ -72,32 +77,42 @@ pub fn revoke_device<S: Read + SecretLines>(
     stdin: &mut S,
     runtime: &Handle,
 ) -> Result<(), CommandError> {
+    let (mut out, mut notes) = (std::io::stdout(), std::io::stderr());
+    revoke_device_to(args, profile, stdin, runtime, &mut out, &mut notes)
+}
+
+/// [`revoke_device`] with `out` as the standard output and `notes` as the standard error.
+pub(super) fn revoke_device_to<S: Read + SecretLines>(
+    args: &RevokeDeviceArgs,
+    profile: &Profile,
+    stdin: &mut S,
+    runtime: &Handle,
+    out: &mut impl Write,
+    notes: &mut impl Write,
+) -> Result<(), CommandError> {
     let rows = profile.own_device_rows()?;
     let target = resolve(&rows, args.device)?;
-    let mut notes = std::io::stderr();
     notes
         .write_all(question::question(&target).as_bytes())
         .and_then(|()| notes.flush())?;
     answer::confirmed(stdin)?;
-    let authorization = confirm_with_password(profile, stdin, &mut notes, PASSWORD_PROMPT)?;
-    let revoked = runtime.block_on(async {
-        // Before the authorization is spent: a node that cannot be reached
-        // signs nothing.
-        let mut directory = connect(&args.node, args.dial.third_party).await?;
-        publish(profile, authorization, &mut directory, &target).await
-    })?;
-    let publication = if revoked.published {
+    let authorization = confirm_with_password(profile, stdin, notes, PASSWORD_PROMPT)?;
+    let connector = connector(&[&args.node], args.dial.third_party);
+    let reach = runtime.block_on(publish(
+        profile,
+        authorization,
+        &connector,
+        &args.node,
+        &target,
+    ))?;
+    let publication = if reach.revoked.published {
         Publication::Published
     } else {
         Publication::AlreadyInPlace
     };
-    report(
-        &target,
-        revoked.version,
-        publication,
-        &mut std::io::stdout().lock(),
-        &mut notes,
-    )
+    report(&target, reach.revoked.version, publication, out, notes)?;
+    write_after_a_revocation(notes, &reach.unreached, target.row.is_this_device())
+        .map_err(CommandError::Output)
 }
 
 /// Reads the password of a gated operation (`prompt` names it on a terminal),
@@ -158,50 +173,70 @@ pub(in crate::commands) fn wrong_password(error: pigeon_sdk::ProfileError) -> Co
     }
 }
 
-/// Connects to the node of `--node`.
+/// Connects to the node of `--node` in the network of `entry`.
 ///
 /// # Errors
 /// [`CommandError::NodeUnreachable`]: nothing was signed.
 pub(in crate::commands) async fn connect(
+    entry: NetworkEntry<'_>,
     node: &str,
     third_party: ThirdPartyAddresses,
 ) -> Result<DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node>, CommandError> {
-    let connected = connector(&[node], third_party)
-        .connect_directory(node)
+    DirectoryClient::connect(&connector(&[node], third_party), entry, node)
         .await
-        .map_err(|error| CommandError::NodeUnreachable(error.into()))?;
-    Ok(DirectoryClient::new(connected))
+        .map_err(|error| CommandError::NodeUnreachable(error.into()))
 }
 
-/// Has the SDK sign, keep and publish through `directory` the revocation of the
-/// key of `target`: this device's own key goes to
-/// [`Profile::publish_own_key_revocation`], any other key to
-/// [`Profile::publish_device_revocation`]. The caller keeps the connect (the
-/// seam of the tests that put a fault in front of the node).
+/// Has the SDK sign, keep and publish the revocation of the key of `target` in
+/// every network of the account, at the node at `node` in each: this device's own
+/// key goes to [`Profile::revoke_own_key_in_networks`], any other key to
+/// [`Profile::revoke_device_in_networks`].
 ///
 /// # Errors
-/// [`CommandError::RevocationNotPublished`] and
+/// [`CommandError::NodeUnreachable`] when no network was reached, before
+/// anything was signed; [`CommandError::RevocationNotPublished`] and
 /// [`CommandError::OwnRevocationNotPublished`], with the kept fact of the SDK
 /// error.
-pub(in crate::commands) async fn publish<N: DirectoryNode>(
+pub(in crate::commands) async fn publish<C: DirectoryConnector>(
     profile: &Profile,
     authorization: UserAuthorization,
-    directory: &mut DirectoryClient<N>,
+    connector: &C,
+    node: &str,
     target: &Target<'_>,
-) -> Result<Revoked, CommandError> {
+) -> Result<RevocationReach, CommandError> {
+    let nodes: Vec<NetworkNodes> = profile
+        .account_networks()?
+        .into_iter()
+        .map(|network| NetworkNodes::new(network, vec![node.to_owned()]))
+        .collect();
     let device = target.row.device_id().get();
-    let own = target.row.is_this_device();
-    if own {
+    if target.row.is_this_device() {
         profile
-            .publish_own_key_revocation(authorization, directory)
+            .revoke_own_key_in_networks(authorization, connector, &nodes)
             .await
-            .map_err(|error| not_confirmed(true, device, &error, error.kept()))
+            .map_err(|error| match error {
+                OwnExitError::Refused(refused) if is_no_answer(&refused) => {
+                    CommandError::NodeUnreachable(refused)
+                }
+                error => not_confirmed(true, device, &error, error.kept()),
+            })
     } else {
         profile
-            .publish_device_revocation(authorization, directory, target.row.key())
+            .revoke_device_in_networks(authorization, connector, &nodes, target.row.key())
             .await
-            .map_err(|error| not_confirmed(false, device, &error, error.kept()))
+            .map_err(|error| match error {
+                RevocationError::Sdk(refused) if is_no_answer(&refused) => {
+                    CommandError::NodeUnreachable(refused)
+                }
+                error => not_confirmed(false, device, &error, error.kept()),
+            })
     }
+}
+
+/// Whether `error`, from before anything was signed, says that the node gave no answer; an answer
+/// that refuses is told as a revocation that was not published.
+const fn is_no_answer(error: &SdkError) -> bool {
+    matches!(error, SdkError::Transport(cause) if !matches!(cause, TransportError::DirectoryRefused { .. }))
 }
 
 /// The error of a revocation that no node confirmed, by the kept fact of the

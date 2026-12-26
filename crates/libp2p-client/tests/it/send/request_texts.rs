@@ -57,7 +57,10 @@ impl Scene {
         let roles = roles_of(&self.address);
         Bob {
             receiver: handle.publish_inbox(&network(), &roles).await.unwrap(),
-            card: handle.contact_card(&roles).await.unwrap(),
+            card: handle
+                .contact_card(&pigeon_sdk::NetworkId::public(), &roles)
+                .await
+                .unwrap(),
             handle,
         }
     }

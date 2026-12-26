@@ -200,13 +200,12 @@ async fn a_copy_that_was_sealed_again_goes_out_only_in_the_drain_of_its_network(
     let report = run.resend_in_changes_nothing(&mut second).await;
 
     assert_eq!((report.waiting_for_inbox(), report.to_send()), (0, 1));
-    assert!(second.inbox.poll().await.unwrap().is_none());
     assert_eq!(counts(&run.resend().await), (1, 0, 0, 0));
     assert_eq!(run.core(), AWAITING_RESEALED);
 }
 
 #[tokio::test]
-async fn a_copy_that_was_sealed_again_waits_at_its_age_limit_for_the_mailboxes_and_is_counted() {
+async fn a_copy_that_was_sealed_again_waits_at_its_age_limit_for_its_mailbox_and_is_counted() {
     let clock = start();
     let (alice, bob, node) = parties(&clock).await;
     let mut run = Scene::taken(&alice, &bob, node, clock.clone()).await;
@@ -220,7 +219,6 @@ async fn a_copy_that_was_sealed_again_waits_at_its_age_limit_for_the_mailboxes_a
 
     assert_eq!((report.waiting_for_inbox(), report.to_send()), (1, 1));
     assert!(run.inbox.poll().await.unwrap().is_none());
-    assert!(second.inbox.poll().await.unwrap().is_none());
     let requests = run.requests();
     let last = run.resend_in(&mut second).await;
     assert_eq!((last.failed(), last.waiting_for_inbox()), (1, 0));
@@ -270,7 +268,6 @@ async fn what_is_left_of_a_network_keeps_its_state_until_its_mailbox_is_read() {
     assert_eq!(run.requests(), requests, "no node is asked");
     // The receiver of the first network still reads its mailbox, and nobody drains it.
     assert!(run.inbox.poll().await.unwrap().is_none());
-    assert!(second.inbox.poll().await.unwrap().is_none());
     let requests = run.requests();
     let last = run.resend_in(&mut second).await;
     assert_eq!((last.failed(), last.waiting_for_inbox()), (1, 0));

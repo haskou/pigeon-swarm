@@ -53,7 +53,9 @@ impl Action {
                     .await
                     .map(drop)
             }
-            Self::Add => within(handle.add_contact(&card)).await.map(drop),
+            Self::Add => within(handle.add_contact(&crate::NetworkId::public(), &card))
+                .await
+                .map(drop),
         }
     }
 }

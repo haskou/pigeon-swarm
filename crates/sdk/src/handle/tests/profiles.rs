@@ -136,8 +136,12 @@ async fn a_refused_edit_comes_back_typed_and_opens_no_connection() {
         let (home, script) = (Home::new(), Script::new());
         let handle = start(&home, &script).await;
 
-        let published =
-            within(handle.publish_own_profile(&roles(), edit("Alice", &"x".repeat(191)))).await;
+        let published = within(handle.publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", &"x".repeat(191)),
+        ))
+        .await;
 
         assert!(
             matches!(
@@ -159,7 +163,12 @@ async fn an_edit_is_signed_and_kept_on_the_owner_thread_before_the_node_answers(
         let (home, script) = (Home::new(), Script::new());
         let handle = start(&home, &script).await;
 
-        let published = within(handle.publish_own_profile(&roles(), edit("Alice", "kept"))).await;
+        let published = within(handle.publish_own_profile(
+            &crate::NetworkId::public(),
+            &roles(),
+            edit("Alice", "kept"),
+        ))
+        .await;
 
         assert!(
             matches!(
@@ -194,7 +203,9 @@ async fn the_profile_of_an_account_that_is_no_contact_is_refused_without_a_node(
             .unwrap()
             .account_id();
 
-        let fetched = within(handle.fetch_contact_profile(&card_of(&stranger))).await;
+        let fetched =
+            within(handle.fetch_contact_profile(&crate::NetworkId::public(), &card_of(&stranger)))
+                .await;
         let held = within(handle.contact_profile(&AccountId::from_crypto(stranger))).await;
 
         assert!(

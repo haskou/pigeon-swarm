@@ -579,7 +579,8 @@ async fn an_own_profile_waits_for_the_first_own_check() {
 
         held.waits_and_is_refused(
             "the own profile",
-            held.handle.publish_own_profile(&roles(), edit),
+            held.handle
+                .publish_own_profile(&crate::NetworkId::public(), &roles(), edit),
         )
         .await;
 

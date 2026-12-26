@@ -47,7 +47,7 @@ use outcome::{Origin, Transmitted, transmit};
 use sequence::Start;
 use state::{Raise, State};
 #[cfg(test)]
-pub(crate) use tests::{ledgered_ids, plant_published_node, retired_ids};
+pub(crate) use tests::{is_marked_resent, ledgered_ids, plant_published_node, retired_ids};
 
 /// What a new batch carries besides the keys the list of the node holds.
 #[derive(Clone, Copy, Default)]

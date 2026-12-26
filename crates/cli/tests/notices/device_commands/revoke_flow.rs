@@ -217,9 +217,13 @@ fn the_question_is_the_agreed_text_and_promises_nothing_a_revocation_cannot_keep
          make a new account).\n\
          Revoking does not stop that device at once: a contact that has not seen the new device \
          list yet still accepts its messages, and messages accepted before stay. \
-         The new device list goes only to the node of this command. Another node that served this \
-         account before can still show the device until nodes copy lists between each other; to \
-         update it now, run publish-device-list with the address of that node.\n\
+         The new device list goes to the node of this command in every network of the account, \
+         and the command names each network that did not take it: until a node there does, that \
+         device can still read there who is in the network, and contacts there can still send it \
+         messages. Another node that served this \
+         account before can still show the device until nodes copy lists between each other. To \
+         update a node now, run pigeon-cli publish-device-list --profile <PROFILE> --node \
+         <NODE> --network <NETWORK>, once for each node and network.\n\
          {QUESTION_START} {b_id}:"
     );
 

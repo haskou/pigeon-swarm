@@ -169,8 +169,12 @@ pub fn account_with_one_device_in(environment: &ProfileEnvironment) -> OneDevice
     let (node, address) = identity_node();
     let directory = tempfile::tempdir().unwrap();
     let first_profile = directory.path().join("first.db");
-    let SeedTexts { canonical, checked } =
-        runtime().block_on(create_first_device(&address, &first_profile, environment));
+    let SeedTexts { canonical, checked } = runtime().block_on(create_first_device(
+        &address,
+        &first_profile,
+        environment,
+        &[NETWORK],
+    ));
     OneDevice {
         node,
         address,
@@ -190,7 +194,7 @@ pub fn account_with_a_second_device() -> Fixture {
     let second_profile = directory.path().join("second.db");
     let seed = runtime().block_on(async {
         let environment = super::notice_fixture_environment();
-        let seed = create_first_device(&address, &first_profile, &environment)
+        let seed = create_first_device(&address, &first_profile, &environment, &[NETWORK])
             .await
             .canonical;
         let candidate = recovery_of(&address, &seed).await;
@@ -266,10 +270,11 @@ impl SeedTexts {
 
 /// Creates and publishes the first device the way `create-identity` does, its
 /// profile in `environment`, and returns the seed texts. The profile is closed when this returns.
-async fn create_first_device(
+pub async fn create_first_device(
     address: &str,
     profile: &Path,
     environment: &ProfileEnvironment,
+    networks: &[&[u8]],
 ) -> SeedTexts {
     let (mut identity, seed) = new_identity_in(profile, environment);
     identity
@@ -277,7 +282,7 @@ async fn create_first_device(
             &connector(),
             &PublishRequest {
                 node_address: address.to_owned(),
-                networks: vec![NETWORK.to_vec()],
+                networks: networks.iter().map(|network| network.to_vec()).collect(),
                 one_time_prekeys: PREKEYS,
             },
             &SystemClock,
@@ -448,6 +453,7 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
             profile,
             &connector(),
             &FirstNode,
+            &pigeon_sdk::NetworkId::public(),
             &[address.to_owned()],
             &account_id,
             records.identity_doc().keys(),

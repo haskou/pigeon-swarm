@@ -15,6 +15,10 @@
 //! ([`Mesh::serve_record_at`]); the own intro queue is one list of blobs
 //! ([`Mesh::serve_own_intro`]); a request that is no fetch is counted
 //! ([`Mesh::other_requests`]).
+//!
+//! Every connection that was asked for is remembered with the network it names and whether it
+//! proves the account there ([`Mesh::joins`]). A test loses the connections that proved it with
+//! [`Mesh::lose_proven_connections`]: they are spent, as those of the real adapter.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -46,10 +50,11 @@ use pigeon_proto::{
 
 use crate::{
     error::{IntroSendError, TransportError},
+    identifiers::NetworkId,
     port::{
         DirectoryConnector, DirectoryNode, IntroNode, IntroSigner, LinkingConnector, LinkingNode,
-        NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
-        ViaClient,
+        NetworkEntry, NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode, PutPermit,
+        SendPermit, ViaClient,
     },
 };
 
@@ -61,7 +66,7 @@ pub(crate) fn peer_id_at(address: &str) -> Option<Vec<u8>> {
 }
 
 /// The peer id that every node of the mesh proves.
-const NODE_PEER_ID: &[u8] = b"mesh node";
+pub(crate) const NODE_PEER_ID: &[u8] = b"mesh node";
 
 /// The key under which a table of records holds a record of `kind`.
 pub(crate) const fn kind_key(kind: RecordKind) -> u8 {
@@ -110,6 +115,40 @@ pub(crate) enum FetchAnswer {
     Silence,
     /// The node refuses with `NOT_FOUND`.
     NotFound,
+}
+
+/// The kind of a connection that a test asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dialled {
+    /// Class U, to the node of the own mailbox.
+    Own,
+    /// Class N, to the mailboxes and the intro queues of a node.
+    Outbound,
+    /// Class N, to the directory of a node.
+    Directory,
+    /// The connection of a linking.
+    Linking,
+}
+
+/// One connection that was asked for, opened or not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Join {
+    /// What it was opened for.
+    pub(crate) dialled: Dialled,
+    /// The network it names.
+    pub(crate) network: NetworkId,
+    /// Whether it proves the account there.
+    pub(crate) proves: bool,
+    /// The address of the node.
+    pub(crate) address: String,
+}
+
+/// Whether a connection of class N is still there.
+#[derive(Clone, Copy)]
+struct Line {
+    proved: bool,
+    /// How often the test had lost the proven connections when this one was opened.
+    losses: usize,
 }
 
 /// One `Put` that reached a node, whether or not it was stored.
@@ -167,6 +206,8 @@ struct State {
     directory_down: bool,
     directory_connections_left: Option<usize>,
     silent_addresses: Vec<String>,
+    joins: Vec<Join>,
+    losses: usize,
 }
 
 /// The network of a test, shared by its connections and the test. `E` is the
@@ -592,6 +633,53 @@ impl<E: From<MeshEvent> + Clone> Mesh<E> {
         self.node_connection_addresses().len()
     }
 
+    /// Every connection that was asked for, in order.
+    pub(crate) fn joins(&self) -> Vec<Join> {
+        self.state().joins.clone()
+    }
+
+    /// Forgets the connections that were asked for.
+    pub(crate) fn forget_joins(&self) {
+        self.state().joins.clear();
+    }
+
+    /// Every open connection that proved the account is lost: a request on it fails, and it does
+    /// not dial again.
+    pub(crate) fn lose_proven_connections(&self) {
+        self.state().losses += 1;
+    }
+
+    /// Notes a connection that names no account.
+    fn joined(&self, dialled: Dialled, network: &NetworkId, address: &str) {
+        self.state().joins.push(Join {
+            dialled,
+            network: network.clone(),
+            proves: false,
+            address: address.to_owned(),
+        });
+    }
+
+    /// Notes a connection that names the account, in the network of `entry`.
+    fn entered(&self, dialled: Dialled, entry: NetworkEntry<'_>, address: &str) -> Line {
+        let network = entry.network();
+        let proved = entry.into_signer().is_some();
+        let mut state = self.state();
+        state.joins.push(Join {
+            dialled,
+            network,
+            proves: proved,
+            address: address.to_owned(),
+        });
+        Line {
+            proved,
+            losses: state.losses,
+        }
+    }
+
+    fn is_lost(&self, line: Line) -> bool {
+        line.proved && line.losses < self.state().losses
+    }
+
     /// How many connections of any class, the directory's included, were asked
     /// for.
     pub(crate) fn connections(&self) -> usize {
@@ -603,9 +691,14 @@ impl<E: From<MeshEvent> + Clone> Mesh<E> {
 pub(crate) struct MeshDirectory<E = MeshEvent> {
     mesh: Mesh<E>,
     address: String,
+    line: Line,
 }
 
 impl<E: From<MeshEvent> + Clone + Send> DirectoryNode for MeshDirectory<E> {
+    fn is_spent(&self) -> bool {
+        self.mesh.is_lost(self.line)
+    }
+
     fn node_peer_id(&self) -> Vec<u8> {
         NODE_PEER_ID.to_vec()
     }
@@ -615,6 +708,9 @@ impl<E: From<MeshEvent> + Clone + Send> DirectoryNode for MeshDirectory<E> {
         request: DirectoryRequest,
         _via: &ViaClient,
     ) -> impl Future<Output = Result<DirectoryResponse, TransportError>> + Send {
+        if self.is_spent() {
+            return ready(Err(TransportError::TimedOut));
+        }
         let mut state = self.mesh.state();
         let (ask, fetch) = match &request {
             DirectoryRequest::FetchRecord { kind, account_id } => (
@@ -732,6 +828,7 @@ impl<E: From<MeshEvent> + Clone + Send> OwnMailboxNode for MeshOwn<E> {
 pub(crate) struct MeshOutbound<E = MeshEvent> {
     mesh: Mesh<E>,
     address: String,
+    line: Line,
 }
 
 impl<E: From<MeshEvent> + Clone + Send> OutboundNode for MeshOutbound<E> {
@@ -761,12 +858,19 @@ impl<E: From<MeshEvent> + Clone + Send> OutboundNode for MeshOutbound<E> {
 }
 
 impl<E: From<MeshEvent> + Clone + Send> IntroNode for MeshOutbound<E> {
+    fn is_spent(&self) -> bool {
+        self.mesh.is_lost(self.line)
+    }
+
     fn send_intro(
         &mut self,
         device: &RemoteDevice,
         blob: Vec<u8>,
         _permit: SendPermit<'_>,
     ) -> impl Future<Output = Result<(), IntroSendError>> + Send {
+        if self.is_spent() {
+            return ready(Err(IntroSendError::Transport(TransportError::TimedOut)));
+        }
         let (account, device_id) = (*device.account_id().as_bytes(), device.device_id().get());
         let mut state = self.mesh.state();
         let answer = state.intro_answers.pop_front().unwrap_or(Ok(()));
@@ -788,6 +892,9 @@ impl<E: From<MeshEvent> + Clone + Send> IntroNode for MeshOutbound<E> {
         _own: &OwnIntroQueue,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        if self.is_spent() {
+            return ready(Err(TransportError::TimedOut));
+        }
         ready(Ok(self.mesh.state().own_intro.clone()))
     }
 
@@ -797,7 +904,11 @@ impl<E: From<MeshEvent> + Clone + Send> IntroNode for MeshOutbound<E> {
         _names: &IntroBlobNames,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<(), TransportError>> + Send {
-        ready(Ok(()))
+        ready(if self.is_spent() {
+            Err(TransportError::TimedOut)
+        } else {
+            Ok(())
+        })
     }
 }
 
@@ -806,8 +917,10 @@ impl<E: From<MeshEvent> + Clone + Send> DirectoryConnector for Mesh<E> {
 
     fn connect_directory(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<MeshDirectory<E>, TransportError>> + Send {
+        let line = self.entered(Dialled::Directory, entry, address);
         let mut state = self.state();
         state.directory_connections.push(address.to_owned());
         let silent = state.silent_addresses.iter().any(|held| held == address);
@@ -828,6 +941,7 @@ impl<E: From<MeshEvent> + Clone + Send> DirectoryConnector for Mesh<E> {
             Ok(MeshDirectory {
                 mesh: self.clone(),
                 address: address.to_owned(),
+                line,
             })
         })
     }
@@ -839,8 +953,10 @@ impl<E: From<MeshEvent> + Clone + Send> NodeConnector for Mesh<E> {
 
     fn connect_own(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<MeshOwn<E>, TransportError>> + Send {
+        self.joined(Dialled::Own, network, address);
         let mut state = self.state();
         state.own_connections.push(address.to_owned());
         let refused = state.class_u_down;
@@ -857,8 +973,10 @@ impl<E: From<MeshEvent> + Clone + Send> NodeConnector for Mesh<E> {
 
     fn connect_outbound(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<MeshOutbound<E>, TransportError>> + Send {
+        let line = self.entered(Dialled::Outbound, entry, address);
         let mut state = self.state();
         state.outbound_connections.push(address.to_owned());
         let silent = state.silent_addresses.iter().any(|held| held == address);
@@ -869,6 +987,7 @@ impl<E: From<MeshEvent> + Clone + Send> NodeConnector for Mesh<E> {
             Ok(MeshOutbound {
                 mesh: self.clone(),
                 address: address.to_owned(),
+                line,
             })
         })
     }
@@ -948,8 +1067,10 @@ impl<E: From<MeshEvent> + Clone + Send> LinkingConnector for Mesh<E> {
 
     fn connect_linking(
         &self,
-        _address: &str,
+        network: &NetworkId,
+        address: &str,
     ) -> impl Future<Output = Result<MeshOutbound<E>, TransportError>> + MaybeSend {
+        self.joined(Dialled::Linking, network, address);
         refused()
     }
 }

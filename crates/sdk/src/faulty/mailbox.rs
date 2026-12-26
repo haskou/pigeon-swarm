@@ -14,10 +14,11 @@ use pigeon_proto::{
 
 use super::{Connection, Faulty, HeldIntro, HeldPut, Op, Verdict, settle};
 use pigeon_sdk::{
+    NetworkId,
     error::{IntroSendError, TransportError},
     port::{
-        IntroNode, IntroSigner, NodeConnector, NoticeEvent, NotifyError, OutboundNode,
-        OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
+        IntroNode, IntroSigner, NetworkEntry, NodeConnector, NoticeEvent, NotifyError,
+        OutboundNode, OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
     },
 };
 
@@ -25,15 +26,23 @@ impl<C: NodeConnector> NodeConnector for Faulty<C> {
     type Own = Faulty<C::Own>;
     type Outbound = Faulty<C::Outbound>;
 
-    async fn connect_own(&self, address: &str) -> Result<Self::Own, TransportError> {
+    async fn connect_own(
+        &self,
+        network: &NetworkId,
+        address: &str,
+    ) -> Result<Self::Own, TransportError> {
         let verdict = self.dial(Connection::Own, address);
-        let node = settle(&verdict, || self.inner.connect_own(address)).await?;
+        let node = settle(&verdict, || self.inner.connect_own(network, address)).await?;
         Ok(self.connection(node, Connection::Own, address))
     }
 
-    async fn connect_outbound(&self, address: &str) -> Result<Self::Outbound, TransportError> {
+    async fn connect_outbound(
+        &self,
+        entry: NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<Self::Outbound, TransportError> {
         let verdict = self.dial(Connection::Outbound, address);
-        let node = settle(&verdict, || self.inner.connect_outbound(address)).await?;
+        let node = settle(&verdict, || self.inner.connect_outbound(entry, address)).await?;
         Ok(self.connection(node, Connection::Outbound, address))
     }
 }
@@ -159,6 +168,10 @@ impl<N: IntroNode> Faulty<N> {
 }
 
 impl<N: IntroNode> IntroNode for Faulty<N> {
+    fn is_spent(&self) -> bool {
+        self.inner.is_spent()
+    }
+
     async fn send_intro(
         &mut self,
         device: &RemoteDevice,

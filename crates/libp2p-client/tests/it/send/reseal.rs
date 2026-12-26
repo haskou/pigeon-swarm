@@ -137,7 +137,10 @@ impl<'a> Device<'a> {
     ) -> Self {
         let messenger = Messenger::new(connector, &party.profile, clock).unwrap();
         let inbox = messenger.publish_inbox(&network(), roles).await.unwrap();
-        let card = messenger.contact_card(roles).await.unwrap();
+        let card = messenger
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
             profile: &party.profile,
             messenger,
@@ -503,7 +506,10 @@ impl Served {
         .await
         .unwrap();
         let receiver = handle.publish_inbox(&network(), roles).await.unwrap();
-        let card = handle.contact_card(roles).await.unwrap();
+        let card = handle
+            .contact_card(&pigeon_sdk::NetworkId::public(), roles)
+            .await
+            .unwrap();
         Self {
             handle,
             receiver,
@@ -587,7 +593,10 @@ async fn comes_in_a_new_request(
 /// Bob adds Alice again and each writes once: then both hold the grant of the other, and a new
 /// text of Alice is acknowledged.
 async fn both_write_to_the_mailbox_of_the_other(alice: &mut Device<'_>, bob: &Served) {
-    bob.handle.add_contact(&alice.card).await.unwrap();
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice.card)
+        .await
+        .unwrap();
     assert_eq!(bob.requests().await, 0, "the request became a chat");
     bob.send(&alice.card, b"from bob").await;
     assert_eq!(alice.next_message().await, b"from bob");
@@ -697,7 +706,10 @@ async fn texts_a_person_lost_come_at_once_when_that_person_adds_the_sender_again
         lost.push(sent.copies()[0].id);
     }
     bob.reads_no_text().await;
-    bob.handle.add_contact(&alice_device.card).await.unwrap();
+    bob.handle
+        .add_contact(&pigeon_sdk::NetworkId::public(), &alice_device.card)
+        .await
+        .unwrap();
     bob.send(&alice_device.card, b"back").await;
     assert_eq!(alice_device.next_message().await, b"back");
 

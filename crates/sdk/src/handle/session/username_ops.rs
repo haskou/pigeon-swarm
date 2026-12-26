@@ -16,7 +16,7 @@ use pigeon_crypto::handle::{index_key::HandleSuffix, name::HandleName};
 use super::Session;
 use crate::{
     NetworkId, NodeRoles,
-    directory::DirectoryClient,
+    directory::NetworkDirectory,
     error::SdkError,
     handle::{
         command::Reply,
@@ -100,16 +100,14 @@ impl<C: NodeConnector + DirectoryConnector> UsernameCall<'_, C> {
         Ok(())
     }
 
-    /// The directory of the node the roles name for class N.
+    /// The usernames of `network` at the node the roles name for class N.
     async fn directory(
         &self,
-    ) -> Result<DirectoryClient<<C as DirectoryConnector>::Node>, HandleError> {
-        let node = self
-            .connector
-            .connect_directory(self.roles.named())
-            .await
-            .map_err(SdkError::from)?;
-        Ok(DirectoryClient::new(node))
+        network: &NetworkId,
+    ) -> Result<NetworkDirectory<<C as DirectoryConnector>::Node>, HandleError> {
+        let entry = self.profile.entry_to(network.as_proto())?;
+        let opened = NetworkDirectory::open(self.connector, entry, self.roles.named()).await;
+        Ok(opened.map_err(SdkError::from)?)
     }
 }
 
@@ -172,10 +170,14 @@ where
                     .await;
             }
             UsernameCommand::AddFound {
+                network,
                 entry,
                 roles,
                 reply,
-            } => self.add_contact_from_entry(mode, entry, roles, reply).await,
+            } => {
+                self.add_contact_from_entry(mode, network, entry, roles, reply)
+                    .await;
+            }
         }
     }
 
@@ -238,7 +240,7 @@ where
                 &wanted,
                 call.usernames,
             )?;
-            let mut directory = call.directory().await?;
+            let mut directory = call.directory(&network).await?;
             let published = call
                 .profile
                 .publish_username(
@@ -282,7 +284,7 @@ where
                 .profile
                 .device_account()
                 .map_err(|_| SdkError::SeedUnreadable)?;
-            let mut directory = call.directory().await?;
+            let mut directory = call.directory(&network).await?;
             let renewed = call
                 .profile
                 .renew_username_if_due(
@@ -312,7 +314,7 @@ where
         let (network, roles) = (network.into_inner(), roles.into_inner());
         let (name, suffix) = (name.into_inner(), suffix.into_inner());
         self.drive_username(mode, roles, reply, async move |call| {
-            let mut directory = call.directory().await?;
+            let mut directory = call.directory(&network).await?;
             let found = call
                 .profile
                 .lookup_handle(
@@ -342,7 +344,7 @@ where
         let (network, roles) = (network.into_inner(), roles.into_inner());
         let name = name.into_inner();
         self.drive_username(mode, roles, reply, async move |call| {
-            let mut directory = call.directory().await?;
+            let mut directory = call.directory(&network).await?;
             let found = call
                 .profile
                 .search_handles(network.as_proto(), &name, call.usernames, &mut directory)
@@ -358,17 +360,19 @@ where
     pub(super) async fn add_contact_from_entry(
         &mut self,
         mode: Care,
+        network: Slot<NetworkId>,
         entry: Slot<AccountHandle>,
         roles: Slot<NodeRoles>,
         mut reply: Reply<AddedContact>,
     ) {
-        let (messenger, entry, roles) = (self.messenger, entry.into_inner(), roles.into_inner());
+        let (messenger, network) = (self.messenger, network.into_inner());
+        let (entry, roles) = (entry.into_inner(), roles.into_inner());
         let driven = self
             .interrupts
             .drive(
                 mode,
                 &mut reply,
-                messenger.add_contact_from_entry(&entry, &roles),
+                messenger.add_contact_from_entry(&network, &entry, &roles),
             )
             .await;
         reply.finish(driven.map(|result| result.map_err(acceptance_error)));

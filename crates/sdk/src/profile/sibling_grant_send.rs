@@ -12,8 +12,8 @@
 //! bundle is fetched; the siblings are the active holders by the one holder rule
 //! (`Profile::own_holder_in`) minus the own key; each gets one blob, the
 //! one-entry own grant batch in the intro-queue size class; the blob goes into
-//! its intro queue (`ReserveIntro`, `PutIntro`), at the next class N node after a
-//! refusal, and never by a `Put` into its mailbox.
+//! its intro queue (`ReserveIntro`, `PutIntro`) at the same class N node, and
+//! never by a `Put` into its mailbox.
 
 use std::sync::Arc;
 
@@ -40,7 +40,7 @@ use crate::{
 pub(crate) struct SiblingStep<'a, C: DirectoryConnector> {
     account: &'a DeviceAccount,
     connector: &'a C,
-    nodes: &'a [&'a str],
+    node: &'a str,
     grant: &'a WriteGrant,
     clock: Arc<dyn Clock>,
     own_records: PublishedRecords,
@@ -59,20 +59,19 @@ impl<C: DirectoryConnector> SiblingStep<'_, C> {
 /// What became of the blob for one sibling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SiblingAnswer {
-    /// A node stored it.
+    /// The node stored it.
     Stored,
-    /// Every node refused it, or refused what sealing it needs.
+    /// The node refused it, or refused what sealing it needs.
     Refused,
     /// It could not be sealed.
     NotSealed,
-    /// No node stored it, and one gave no answer.
+    /// The node gave no answer.
     Silent,
 }
 
 impl Profile {
     /// The step that sends `grant`, the grant of this device's new mailbox write key, up to the
-    /// own list that the first of the class N nodes `nodes` serves; `None` with no node: nothing is
-    /// asked then.
+    /// own list that the class N node `node` serves.
     ///
     /// # Errors
     /// `OwnDeviceRemoved` (also when the fetched list shows it; no bundle
@@ -84,29 +83,27 @@ impl Profile {
         &self,
         account: &'a DeviceAccount,
         connector: &'a C,
-        nodes: &'a [&'a str],
+        node: &'a str,
         grant: &'a WriteGrant,
         clock: Arc<dyn Clock>,
-    ) -> Result<Option<SiblingStep<'a, C>>, SdkError> {
+    ) -> Result<SiblingStep<'a, C>, SdkError> {
         let _ = self.refuse_sending_when_removed()?;
         let own_records = self.sibling_records()?;
-        let Some(first) = nodes.first() else {
-            return Ok(None);
-        };
-        let mut directory = DirectoryClient::new(connector.connect_directory(first).await?);
+        let entry = self.entry_to(grant.network_id())?;
+        let mut directory = DirectoryClient::connect(connector, entry, node).await?;
         let list = self
             .served_own_list(account.account(), &mut directory)
             .await?;
-        Ok(Some(SiblingStep {
+        Ok(SiblingStep {
             account,
             connector,
-            nodes,
+            node,
             grant,
             clock,
             own_records,
             directory,
             list,
-        }))
+        })
     }
 
     /// The sibling that holds `device_id` in the list of `step`, by the one holder rule; `None`
@@ -145,10 +142,7 @@ impl Profile {
             )
             .await;
         match sealed {
-            Ok(blob) => {
-                self.leave_in_intro_queue(step.connector, step.nodes, sibling, blob)
-                    .await
-            }
+            Ok(blob) => self.leave_in_intro_queue(step, sibling, blob).await,
             Err(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
             Err(SdkError::Transport(error)) if is_silence(&error) => Ok(SiblingAnswer::Silent),
             Err(SdkError::Transport(_)) => Ok(SiblingAnswer::Refused),
@@ -159,34 +153,28 @@ impl Profile {
     }
 
     /// The last step of the module documentation: leaves `blob` in the intro queue of
-    /// `sibling` at the first node of `nodes` that stores it.
+    /// `sibling` at the node of `step`, in the network of its grant.
     /// Errors: [`SdkError::OwnDeviceRemoved`] for a removed device (each send
     /// takes its own permit).
-    async fn leave_in_intro_queue<C: NodeConnector>(
+    async fn leave_in_intro_queue<C: NodeConnector + DirectoryConnector>(
         &self,
-        connector: &C,
-        nodes: &[&str],
+        step: &SiblingStep<'_, C>,
         sibling: &RemoteDevice,
         blob: Vec<u8>,
     ) -> Result<SiblingAnswer, SdkError> {
-        let mut answer = SiblingAnswer::Refused;
-        for address in nodes {
-            let sent = match connector.connect_outbound(address).await {
-                Ok(mut node) => {
-                    let permit = self.refuse_sending_when_removed()?;
-                    node.send_intro(sibling, blob.clone(), permit).await
-                }
-                Err(error) => Err(IntroSendError::Transport(error)),
-            };
-            match sent {
-                Ok(()) => return Ok(SiblingAnswer::Stored),
-                Err(IntroSendError::Transport(error)) if is_silence(&error) => {
-                    answer = SiblingAnswer::Silent;
-                }
-                Err(_) => {}
+        let entry = self.entry_to(step.grant.network_id())?;
+        let sent = match step.connector.connect_outbound(entry, step.node).await {
+            Ok(mut node) => {
+                let permit = self.refuse_sending_when_removed()?;
+                node.send_intro(sibling, blob, permit).await
             }
-        }
-        Ok(answer)
+            Err(error) => Err(IntroSendError::Transport(error)),
+        };
+        Ok(match sent {
+            Ok(()) => SiblingAnswer::Stored,
+            Err(IntroSendError::Transport(error)) if is_silence(&error) => SiblingAnswer::Silent,
+            Err(_) => SiblingAnswer::Refused,
+        })
     }
 }
 

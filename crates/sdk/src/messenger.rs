@@ -36,15 +36,15 @@ use pigeon_proto::{identity_records::NetworkId as ProtoNetworkId, mailbox_v1::Er
 use pigeon_store::own_mailboxes::OwnMailbox;
 
 pub use self::contact_add::AddedContact;
-pub(crate) use self::contact_list::{ContactListing, ListedContact};
+pub(crate) use self::contact_list::{CheckedNames, ContactListing, ListedContact};
 pub(crate) use self::message_requests::{ListedMessageRequest, MessageRequestListing};
 use self::pacing::{OutboxPacing, RotationPacing};
 pub(crate) use self::receiver::Handout;
-use self::receiver::ReceiverParts;
 pub(crate) use self::receiver::check_poll_interval;
 pub use self::receiver::{InboxReads, MIN_RECEIVE_POLL_INTERVAL, Receiver, SourceRead};
 #[cfg(test)]
 pub(crate) use self::receiver::{Opens, ProfileOpens};
+use self::receiver::{ReceiverParts, Renewal};
 pub use self::request_texts::{MessageRequestText, MessageRequestTexts};
 pub use self::rotation_run::{
     PendingStep, ROTATION_TICK, RotationRunReport, RoundOutcome, RoundReport,
@@ -66,13 +66,14 @@ use crate::{
     node_address::KnownNode,
     node_roles::NodeRoles,
     own_recheck::{NetworkNodes, OpenChecks, OwnListRecheck, RecheckSettings},
-    port::{DirectoryConnector, IntroNode as _, NodeConnector, OwnIntroQueue},
+    port::{DirectoryConnector, DirectoryNode, IntroNode as _, NodeConnector, OwnIntroQueue},
     profile::{Profile, ReceiverDirectory, StoredNode, unix_millis},
 };
 
 /// A device with its profile, a way to reach nodes and a clock.
 pub struct Messenger<'profile, C: NodeConnector + DirectoryConnector> {
-    connector: C,
+    /// Shared with the receivers, which open another connection in the place of a spent one.
+    connector: Arc<C>,
     profile: &'profile Profile,
     account: Arc<DeviceAccount>,
     clock: Arc<dyn Clock>,
@@ -112,7 +113,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         profile.discard_expired_admission(clock.as_ref())?;
         profile.check_late_wipe();
         Ok(Self {
-            connector,
+            connector: Arc::new(connector),
             profile,
             account: Arc::new(
                 profile
@@ -194,7 +195,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let monotonic = self.profile.linking().lock().await.monotonic_clock();
         OwnListRecheck::of_profile(
             self.profile,
-            &self.connector,
+            self.connector.as_ref(),
             &self.clock,
             monotonic,
             networks,
@@ -213,7 +214,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .await;
     }
 
-    /// The card that lets others reach this device at `roles` (ADR 0021 section
+    /// The card that lets others reach this device at `roles` in `network` (ADR 0021 section
     /// 2.7). The first node of the card is the node of
     /// the own mailbox (`roles.own()`), the only one a sender `Put`s to. The
     /// nodes after it are the intro nodes (`roles.named()`): where this device
@@ -234,8 +235,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`SdkError::Transport`] when it cannot be reached; [`SdkError::Contact`]
     /// for an address a card cannot carry; [`SdkError::Crypto`] when the account
     /// cannot be read.
-    pub async fn contact_card(&self, roles: &NodeRoles) -> Result<ContactCard, SdkError> {
-        self.require_intro_node_keys(roles.named()).await?;
+    pub async fn contact_card(
+        &self,
+        network: &NetworkId,
+        roles: &NodeRoles,
+    ) -> Result<ContactCard, SdkError> {
+        self.require_intro_node_keys(network, roles.named()).await?;
         let mut addresses = vec![roles.own().to_owned()];
         if roles.is_split() {
             addresses.push(roles.named().to_owned());
@@ -246,12 +251,16 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         )?)
     }
 
-    /// Reads the own intro queue of this device at `address` once and drops what
+    /// Reads the own intro queue of this device in `network` at `address` once and drops what
     /// comes back. `DENIED` is the one answer of a node that does not serve the
     /// queue (ADR 0021 section 2.7).
-    async fn require_intro_node_keys(&self, address: &str) -> Result<(), SdkError> {
+    async fn require_intro_node_keys(
+        &self,
+        network: &NetworkId,
+        address: &str,
+    ) -> Result<(), SdkError> {
         let signer = self.profile.permitted_signer()?.intro_signer();
-        let mut node = self.connector.connect_outbound(address).await?;
+        let mut node = self.outbound_in(network.as_proto(), address).await?;
         let queue = OwnIntroQueue::of(self.profile);
         match node.read_own_intro(&queue, signer).await {
             Ok(_unread) => Ok(()),
@@ -301,7 +310,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         roles: &NodeRoles,
     ) -> Result<Receiver<'profile, C::Own, C::Outbound>, SdkError>
     where
-        <C as DirectoryConnector>::Node: 'profile,
+        C: 'profile,
     {
         // Before anything that a node, or the removal of this device, can refuse.
         self.profile.check_late_wipe();
@@ -310,7 +319,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // the registration takes its own permit right before it is sent.
         let _ = self.profile.refuse_when_removed()?;
         let mailbox = self.stored_or_new_mailbox(network)?;
-        let mut node = self.connector.connect_own(roles.own()).await?;
+        let mut node = self.connector.connect_own(network, roles.own()).await?;
         // The record a pending rotation of this open keeps for the version, so
         // that the inbox never sends other bytes of it (module `rotation_run`).
         let mailbox = self
@@ -329,8 +338,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // section 2.16.1, item 2).
         self.profile
             .note_reading_node(network.as_proto(), roles.own());
-        let intro = self.connector.connect_outbound(roles.named()).await?;
-        let directory = self.receiver_directory(roles.named()).await;
+        let intro = self.outbound_in(network.as_proto(), roles.named()).await?;
+        let directory = self
+            .receiver_directory(network.as_proto(), roles.named())
+            .await;
         let receiver = Receiver::over(ReceiverParts {
             profile: self.profile,
             account: Arc::clone(&self.account),
@@ -339,6 +350,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             intro_node: intro,
             mailbox,
             directory,
+            intro_renewal: self.intro_renewal(network.as_proto(), roles.named()),
+            directory_renewal: self.directory_renewal(network.as_proto(), roles.named()),
             named_node: roles.named().to_owned(),
             pacing: Arc::clone(&self.outbox),
             class_u_node: roles.is_split().then(|| roles.own().to_owned()),
@@ -357,20 +370,65 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         Ok(receiver)
     }
 
-    /// A new directory connection for a receiver, `None` when the node at `address` cannot be
-    /// dialled. Class N, on the node the intro queue is read on (ADR 0021 section 2.13), never on
+    /// How a receiver opens another connection to its intro queue in `network`.
+    fn intro_renewal(
+        &self,
+        network: &ProtoNetworkId,
+        address: &str,
+    ) -> Renewal<'profile, C::Outbound>
+    where
+        C: 'profile,
+    {
+        let (connector, profile) = (Arc::clone(&self.connector), self.profile);
+        let (network, address) = (network.clone(), address.to_owned());
+        Renewal::of(move || {
+            let connector = Arc::clone(&connector);
+            let (network, address) = (network.clone(), address.clone());
+            async move { outbound_in(connector.as_ref(), profile, &network, &address).await }
+        })
+    }
+
+    /// How a receiver opens another directory connection in `network`.
+    fn directory_renewal(
+        &self,
+        network: &ProtoNetworkId,
+        address: &str,
+    ) -> Renewal<'profile, Box<dyn ReceiverDirectory + 'profile>>
+    where
+        C: 'profile,
+    {
+        let (connector, profile) = (Arc::clone(&self.connector), self.profile);
+        let (network, address) = (network.clone(), address.to_owned());
+        Renewal::of(move || {
+            let connector = Arc::clone(&connector);
+            let (network, address) = (network.clone(), address.clone());
+            async move {
+                let directory =
+                    named_directory(connector.as_ref(), profile, &network, &address).await?;
+                Ok(receivers_own(directory))
+            }
+        })
+    }
+
+    /// A new directory connection for a receiver in `network`, `None` when the node at `address`
+    /// cannot be dialled. Class N, on the node the intro queue is read on (ADR 0021 section 2.13), never on
     /// the class U node of the own mailbox.
     async fn receiver_directory(
         &self,
+        network: &ProtoNetworkId,
         address: &str,
     ) -> Option<Box<dyn ReceiverDirectory + 'profile>>
     where
-        <C as DirectoryConnector>::Node: 'profile,
+        C: 'profile,
     {
         // Boxed: a dial is a large future, and a read of the owner thread holds this one.
-        let dial = Box::pin(self.connector.connect_directory(address));
-        let node = dial.await.ok()?;
-        Some(Box::new(DirectoryClient::of_receiver(node)))
+        let dial = Box::pin(named_directory(
+            self.connector.as_ref(),
+            self.profile,
+            network,
+            address,
+        ));
+        Some(receivers_own(dial.await.ok()?))
     }
 
     /// Dials the intro node of `receiver` again when its directory connection is missing, at most
@@ -381,17 +439,43 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         &self,
         receiver: &mut Receiver<'profile, C::Own, C::Outbound>,
     ) where
-        <C as DirectoryConnector>::Node: 'profile,
+        C: 'profile,
     {
         if self.profile.refuse_when_removed().is_err() {
             return;
         }
-        let Some(address) = receiver.directory_dial_starts() else {
+        let Some((network, address)) = receiver.directory_dial_starts() else {
             return;
         };
-        if let Some(directory) = self.receiver_directory(&address).await {
+        if let Some(directory) = self.receiver_directory(&network, &address).await {
             receiver.take_directory(directory);
         }
+    }
+
+    /// A new class N connection to the directory of the node at `address`, in `network`.
+    ///
+    /// # Errors
+    /// [`SdkError::Transport`] when it cannot be opened there, and no other network is tried; for
+    /// a private network the errors of the entry, [`SdkError::OwnDeviceRemoved`] first of all.
+    async fn directory_in(
+        &self,
+        network: &ProtoNetworkId,
+        address: &str,
+    ) -> Result<DirectoryClient<<C as DirectoryConnector>::Node>, SdkError> {
+        named_directory(self.connector.as_ref(), self.profile, network, address).await
+    }
+
+    /// A new class N connection to the mailboxes and the intro queues of the node at `address`, in
+    /// `network`.
+    ///
+    /// # Errors
+    /// As [`Messenger::directory_in`].
+    async fn outbound_in(
+        &self,
+        network: &ProtoNetworkId,
+        address: &str,
+    ) -> Result<C::Outbound, SdkError> {
+        outbound_in(self.connector.as_ref(), self.profile, network, address).await
     }
 
     /// The mailbox of `network` from the store, or a new one.
@@ -401,6 +485,35 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             None => Ok(self.profile.create(network, self.clock.as_ref())?),
         }
     }
+}
+
+/// The one dial of a messenger to the directory of a node, in `network`.
+async fn named_directory<C: DirectoryConnector>(
+    connector: &C,
+    profile: &Profile,
+    network: &ProtoNetworkId,
+    address: &str,
+) -> Result<DirectoryClient<C::Node>, SdkError> {
+    let entry = profile.entry_to(network)?;
+    Ok(DirectoryClient::connect(connector, entry, address).await?)
+}
+
+/// The one dial of a messenger to the mailboxes and the intro queues of a node, in `network`.
+async fn outbound_in<C: NodeConnector>(
+    connector: &C,
+    profile: &Profile,
+    network: &ProtoNetworkId,
+    address: &str,
+) -> Result<C::Outbound, SdkError> {
+    let entry = profile.entry_to(network)?;
+    Ok(connector.connect_outbound(entry, address).await?)
+}
+
+/// `directory` as the directory connection of a receiver.
+fn receivers_own<'node, N: DirectoryNode + 'node>(
+    directory: DirectoryClient<N>,
+) -> Box<dyn ReceiverDirectory + 'node> {
+    Box::new(directory.for_receiver())
 }
 
 /// The clock's time in milliseconds since the Unix epoch, for a write proof.

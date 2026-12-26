@@ -10,10 +10,7 @@
 //! accepted contact besides its names is read here too ([`AcceptedContact`]).
 
 use pigeon_crypto::account::AccountId;
-use pigeon_store::{
-    correspondents::{self, AcceptedBy},
-    heard_from,
-};
+use pigeon_store::correspondents::{self, AcceptedBy};
 
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::{error::SdkError, profile::Profile};
@@ -70,22 +67,6 @@ impl Profile {
     /// record is never read as "not a correspondent".
     pub fn is_correspondent(&self, peer: &SdkAccountId) -> Result<bool, SdkError> {
         self.is_correspondent_crypto(peer.as_crypto())
-    }
-
-    /// How `account` was accepted and whether a text of it was stored here, or `None` for an
-    /// account that is no accepted correspondent. Two reads by name, no signature check.
-    ///
-    /// # Errors
-    /// [`SdkError::Store`]: `CorrespondentMalformed`, `HeardFromMalformed`, `Sqlite`.
-    pub(crate) fn accepted_contact(
-        &self,
-        account: &AccountId,
-    ) -> Result<Option<AcceptedContact>, SdkError> {
-        let Some(by) = correspondents::accepted_by(&self.database, account)? else {
-            return Ok(None);
-        };
-        let heard_from = heard_from::contains(&self.database, account)?;
-        Ok(Some(AcceptedContact { by, heard_from }))
     }
 }
 

@@ -289,11 +289,16 @@ async fn add_contact_confirm_senders_and_accept_answer_with_the_error_of_the_mes
     within(async {
         let script = Script::new();
         let (_home, handle, receiver) = with_receiver(&script).await;
-        let card = handle.contact_card(&split_roles()).await.unwrap();
+        let card = handle
+            .contact_card(&crate::NetworkId::public(), &split_roles())
+            .await
+            .unwrap();
         script.refuse_directory();
 
-        let added = handle.add_contact(&card).await;
-        let confirmed = handle.confirm_senders(&card).await;
+        let added = handle.add_contact(&crate::NetworkId::public(), &card).await;
+        let confirmed = handle
+            .confirm_senders(&crate::NetworkId::public(), &card)
+            .await;
         let accepted = handle.accept(receiver, &card, &network(b"public")).await;
 
         assert!(

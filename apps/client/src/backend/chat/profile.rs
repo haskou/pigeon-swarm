@@ -12,7 +12,7 @@
 
 use pigeon_sdk::error::SdkError;
 use pigeon_sdk::{
-    AccountId, Handle, HandleError, NodeRoles, PictureView, ProfileEdit, PublicProfile,
+    AccountId, Handle, HandleError, NetworkId, NodeRoles, PictureView, ProfileEdit, PublicProfile,
 };
 
 use super::super::mapping::{Reach, reach};
@@ -136,7 +136,7 @@ pub(super) async fn publish_profile(
         });
     let edit = next_edit(entry, avatar, banner);
     let published = handle
-        .publish_own_profile(&roles, edit)
+        .publish_own_profile(&NetworkId::public(), &roles, edit)
         .await
         .map_err(|error| profile_fault(&error))?;
     Ok(view_of(published.profile(), published.is_published()))

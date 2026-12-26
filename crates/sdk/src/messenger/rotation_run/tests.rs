@@ -16,7 +16,7 @@ mod receipt;
 mod registration;
 mod removed;
 mod rounds;
-mod scene;
+pub(in crate::messenger) mod scene;
 mod scope;
 mod sealing;
 mod siblings;

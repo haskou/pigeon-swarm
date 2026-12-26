@@ -69,7 +69,7 @@ async fn directory_of(
 ) -> DirectoryClient<<Libp2pConnector as DirectoryConnector>::Node> {
     DirectoryClient::new(
         crate::support::connector()
-            .connect_directory(address)
+            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), address)
             .await
             .unwrap(),
     )
@@ -285,7 +285,11 @@ impl FaultConnector {
 impl DirectoryConnector for FaultConnector {
     type Node = FaultNode;
 
-    async fn connect_directory(&self, address: &str) -> Result<FaultNode, TransportError> {
+    async fn connect_directory(
+        &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
+        address: &str,
+    ) -> Result<FaultNode, TransportError> {
         if matches!(self.fault, Fault::RefuseConnection) {
             return Err(TransportError::connect(std::io::Error::other(
                 "refused by the test",
@@ -299,7 +303,7 @@ impl DirectoryConnector for FaultConnector {
         };
         Ok(FaultNode {
             inner: crate::support::connector()
-                .connect_directory(address)
+                .connect_directory(entry, address)
                 .await?,
             fault: self.fault.clone(),
             stale_answers: Arc::clone(&self.stale_answers),

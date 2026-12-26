@@ -21,7 +21,8 @@ use self::ending::{EndingNode, dial};
 use crate::{
     closing::Closing,
     error::TransportError,
-    port::{DirectoryConnector, LinkingConnector, NodeConnector},
+    identifiers::NetworkId,
+    port::{DirectoryConnector, LinkingConnector, NetworkEntry, NodeConnector},
 };
 
 /// The connector of the owner thread, shared by the messenger and the session.
@@ -55,19 +56,21 @@ impl<C: NodeConnector> NodeConnector for SharedConnector<C> {
 
     fn connect_own(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Own, TransportError>> + MaybeSend {
         dial(&self.closing, async {
-            self.connector.connect_own(address).await
+            self.connector.connect_own(network, address).await
         })
     }
 
     fn connect_outbound(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + MaybeSend {
-        dial(&self.closing, async {
-            self.connector.connect_outbound(address).await
+        dial(&self.closing, async move {
+            self.connector.connect_outbound(entry, address).await
         })
     }
 }
@@ -77,10 +80,11 @@ impl<C: DirectoryConnector> DirectoryConnector for SharedConnector<C> {
 
     fn connect_directory(
         &self,
+        entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
-        dial(&self.closing, async {
-            self.connector.connect_directory(address).await
+        dial(&self.closing, async move {
+            self.connector.connect_directory(entry, address).await
         })
     }
 }
@@ -90,10 +94,11 @@ impl<C: LinkingConnector> LinkingConnector for SharedConnector<C> {
 
     fn connect_linking(
         &self,
+        network: &NetworkId,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
         dial(&self.closing, async {
-            self.connector.connect_linking(address).await
+            self.connector.connect_linking(network, address).await
         })
     }
 }

@@ -50,9 +50,8 @@ use crate::{
 
 const PASSWORD: &str = "sibling step test password";
 
-/// The class N node of a test, and a second one.
+/// The class N node of a test.
 pub(super) const NODE: &str = "class-n-node";
-pub(super) const OTHER_NODE: &str = "other-class-n-node";
 
 struct TestClock;
 
@@ -332,20 +331,18 @@ impl Household {
         )
     }
 
-    /// One message for each other device the step finds, over `nodes`, for `grant`: what a
+    /// One message for each other device the step finds, over `node`, for `grant`: what a
     /// fan-out that told none of them yet asks of the step.
     pub(super) async fn run_with(
         &self,
-        nodes: &[&str],
+        node: &str,
         grant: &WriteGrant,
     ) -> Result<SiblingReport, SdkError> {
         let profile = &self.rotating().profile;
         let handle = profile.device_account().unwrap();
         let mut report = SiblingReport::default();
-        let step = profile.sibling_step(&handle, &self.mesh, nodes, grant, clock());
-        let Some(mut step) = step.await? else {
-            return Ok(report);
-        };
+        let step = profile.sibling_step(&handle, &self.mesh, node, grant, clock());
+        let mut step = step.await?;
         for device_id in step.device_ids() {
             let Some(sibling) = profile.sibling_in(&step, device_id)? else {
                 continue;
@@ -362,7 +359,7 @@ impl Household {
 
     /// One run over the one class N node with a fresh grant.
     pub(super) async fn run(&self) -> Result<SiblingReport, SdkError> {
-        self.run_with(&[NODE], &Self::new_grant()).await
+        self.run_with(NODE, &Self::new_grant()).await
     }
 
     /// Whether the sibling `id` opens `blob` as the message of an own device

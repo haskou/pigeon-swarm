@@ -30,19 +30,19 @@ async fn sends<'p, C: NodeConnector + DirectoryConnector>(
     let _ = messenger.send(inbox, card, network, b"text").await;
     let _ = messenger.send(inbox, target, network, b"text").await;
     let _ = messenger.accept(inbox, target, network).await;
-    let _ = messenger.confirm_senders(target).await;
-    let _ = messenger.fetch_contact_profile(target).await;
+    let _ = messenger.confirm_senders(network, target).await;
+    let _ = messenger.fetch_contact_profile(network, target).await;
 }
 
 fn handle_sends(handle: &Handle, receiver: ReceiverId, card: ContactCard, network: &NetworkId) {
     let target = MessagingTarget::from(&card);
-    let by_card = handle.confirm_senders(&card);
-    let by_target = handle.confirm_senders(&target);
+    let by_card = handle.confirm_senders(network, &card);
+    let by_target = handle.confirm_senders(network, &target);
     drop(card);
     drop(target);
     needs_static(by_card);
     needs_static(by_target);
-    let _ = (receiver, network);
+    let _ = receiver;
 }
 
 fn main() {

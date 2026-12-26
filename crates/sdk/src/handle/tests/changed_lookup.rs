@@ -48,8 +48,20 @@ pub(super) fn entry_of(peer: &Peer) -> AccountHandle {
 impl Claim {
     async fn add(self, handle: &Handle, peer: &Peer) -> Result<AddedContact, HandleError> {
         match self {
-            Self::Card => within(handle.add_contact(&card_of(&peer.account_id()))).await,
-            Self::Entry => within(handle.add_contact_from_entry(&entry_of(peer), &roles())).await,
+            Self::Card => {
+                within(
+                    handle.add_contact(&crate::NetworkId::public(), &card_of(&peer.account_id())),
+                )
+                .await
+            }
+            Self::Entry => {
+                within(handle.add_contact_from_entry(
+                    &crate::NetworkId::public(),
+                    &entry_of(peer),
+                    &roles(),
+                ))
+                .await
+            }
         }
     }
 

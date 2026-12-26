@@ -169,10 +169,13 @@ impl pigeon_sdk::port::DirectoryConnector for OnlyNode {
 
     async fn connect_directory(
         &self,
+        entry: pigeon_sdk::port::NetworkEntry<'_>,
         address: &str,
     ) -> Result<Self::Node, pigeon_sdk::error::TransportError> {
         if address == self.reachable {
-            crate::support::connector().connect_directory(address).await
+            crate::support::connector()
+                .connect_directory(entry, address)
+                .await
         } else {
             Err(pigeon_sdk::error::TransportError::TimedOut)
         }

@@ -52,7 +52,11 @@ use crate::{
     identity::AccountCreation,
     linking::InboxOutcome,
     mailbox_vault::MailboxVault as _,
-    messenger::{Opens, ProfileOpens, Receiver, pacing::OutboxPacing, receiver::ReceiverParts},
+    messenger::{
+        Opens, ProfileOpens, Receiver,
+        pacing::OutboxPacing,
+        receiver::{ReceiverParts, Renewal},
+    },
     port::{IntroNode, IntroSigner, OutboundNode, OwnIntroQueue, PutPermit, SendPermit},
     profile::{
         Profile, ReceiveError, Received, ReceiverDirectory, Replies,
@@ -404,6 +408,8 @@ fn receiver_of<'p>(
         },
         mailbox,
         directory: Some(directory),
+        intro_renewal: Renewal::none(),
+        directory_renewal: Renewal::none(),
         named_node: String::new(),
         pacing: Arc::new(OutboxPacing::new()),
         class_u_node: None,

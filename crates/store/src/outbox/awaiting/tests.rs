@@ -13,7 +13,7 @@ const WAIT: AckWait = AckWait {
 };
 
 /// Where the base key of the state is.
-const STATE_AT: usize = 1 + 16 + 1 + 1 + 8 + 8 + 8;
+const STATE_AT: usize = 1 + 16 + 1 + 8 + 8 + 8;
 
 fn state() -> StateBaseKey {
     SealedBlob::for_tests(&[]).state
@@ -22,26 +22,20 @@ fn state() -> StateBaseKey {
 /// Where the length byte of the network id is.
 const NETWORK_AT: usize = STATE_AT + BASE_KEY_BYTES;
 
-/// The place of a copy that went by a mailbox put in the network `[0xAB, 0xCD]`.
-const PUT: AckPlace<'static> = AckPlace {
-    network: &[0xAB, 0xCD],
-    reach: AckReach::OwnNetwork,
-};
+/// The network of a copy that went by a mailbox put.
+const PUT: &[u8] = &[0xAB, 0xCD];
 
-/// The place of a copy that went by intro in the network `[0xEF]`.
-const INTRO: AckPlace<'static> = AckPlace {
-    network: &[0xEF],
-    reach: AckReach::EveryNetwork,
-};
+/// The network of a copy that went by intro.
+const INTRO: &[u8] = &[0xEF];
 
 /// The record of a copy of [`ID`] sealed on [`state`].
 fn record_of(
     id: MessageId,
     attempt: Attempt,
-    place: AckPlace<'_>,
+    network: &[u8],
     wait: AckWait,
 ) -> Option<AwaitingRecord> {
-    let facts = AwaitingFacts::new(id, attempt, place, wait)?;
+    let facts = AwaitingFacts::new(id, attempt, network, wait)?;
     Some(AwaitingRecord {
         facts,
         state: state(),
@@ -61,16 +55,16 @@ fn first_by_put() -> AwaitingRecord {
 }
 
 #[test]
-fn a_record_is_its_76_fixed_bytes_and_its_network_id_in_format_three() {
-    let mut expected = vec![3];
+fn a_record_is_its_75_fixed_bytes_and_its_network_id_in_format_four() {
+    let mut expected = vec![4];
     expected.extend_from_slice(&ID);
-    expected.extend_from_slice(&[0x01, 0x01]);
+    expected.push(0x01);
     expected.extend_from_slice(&[0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]);
     expected.extend_from_slice(&[0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28]);
     expected.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
     expected.extend_from_slice(&[0x05, 0x09]);
     expected.extend_from_slice(&[0; 31]);
-    assert_eq!(expected.len(), 76);
+    assert_eq!(expected.len(), 75);
     expected.extend_from_slice(&[2, 0xAB, 0xCD]);
     assert_eq!(first_by_put().encode(), expected);
 }
@@ -87,9 +81,8 @@ fn a_stored_record_reads_back_to_the_same_record() {
         },
     )
     .unwrap();
-    assert_eq!(reseal_by_intro.ack_place(), INTRO);
-    assert_eq!(reseal_by_intro.encode()[18], 0x02);
-    assert_eq!(first_by_put().ack_place(), PUT);
+    assert_eq!(reseal_by_intro.network(), INTRO);
+    assert_eq!(first_by_put().network(), PUT);
     for record in [first_by_put(), reseal_by_intro] {
         assert_eq!(AwaitingRecord::decode(&record.encode()), Some(record));
     }
@@ -112,28 +105,17 @@ fn a_control_copy_never_waits_for_an_acknowledgement() {
     );
 }
 
-/// The place of a copy that went by a mailbox put in `network`.
-const fn in_network(network: &[u8]) -> AckPlace<'_> {
-    AckPlace {
-        network,
-        reach: AckReach::OwnNetwork,
-    }
-}
-
 #[test]
 fn the_network_id_of_a_record_is_one_to_two_hundred_fifty_five_bytes() {
     let first = Attempt::First { history_index: 0 };
     for length in [1, 255] {
         let network = vec![7; length];
-        let record = record_of(MessageId::from_bytes(ID), first, in_network(&network), WAIT);
+        let record = record_of(MessageId::from_bytes(ID), first, &network, WAIT);
         let value = record.as_ref().unwrap().encode();
-        assert_eq!(value.len(), 77 + length);
+        assert_eq!(value.len(), 76 + length);
         assert_eq!(AwaitingRecord::decode(&value), record);
     }
-    assert_eq!(
-        record_of(MessageId::from_bytes(ID), first, in_network(&[]), WAIT),
-        None
-    );
+    assert_eq!(record_of(MessageId::from_bytes(ID), first, &[], WAIT), None);
 }
 
 /// A text copy of `attempt` whose text was written at `written_at`, over an intro route.
@@ -152,7 +134,7 @@ fn queued(attempt: Attempt, written_at: u64) -> QueuedCopy {
 }
 
 #[test]
-fn a_taken_copy_keeps_its_id_attempt_place_and_state_and_its_due_time_is_fixed_by_its_round() {
+fn a_taken_copy_keeps_its_id_attempt_network_and_state_and_its_due_time_is_fixed_by_its_round() {
     const WRITTEN: u64 = 1_800_000_000;
     const RESEAL_WAIT: u64 = 72 * 3600;
     let settings = OutboxSettings::default();
@@ -186,7 +168,7 @@ fn a_taken_copy_keeps_its_id_attempt_place_and_state_and_its_due_time_is_fixed_b
         );
         assert_eq!(record.id(), &MessageId::from_bytes(ID));
         assert_eq!(record.attempt(), attempt);
-        assert_eq!(record.ack_place(), INTRO);
+        assert_eq!(record.network(), INTRO);
         assert_eq!(record.state(), state());
     }
     assert_eq!(
@@ -209,20 +191,20 @@ fn a_new_state_moves_the_copies_of_its_network_alone() {
     let first = first_by_put().encode();
     let moved = |of: Option<(&StateBaseKey, &[u8])>| due_at_the_latest(&first, of, 5);
 
-    let due = moved(Some((&state(), PUT.network))).unwrap();
+    let due = moved(Some((&state(), PUT))).unwrap();
 
     let read = AwaitingRecord::decode(&due).unwrap();
     assert_eq!((read.wait().sent_at, read.wait().due_at), (WAIT.sent_at, 5));
-    assert_eq!(read.ack_place(), PUT);
+    assert_eq!(read.network(), PUT);
     assert_eq!(moved(None), Some(due), "every network");
-    assert_eq!(moved(Some((&state(), INTRO.network))), None);
+    assert_eq!(moved(Some((&state(), INTRO))), None);
 }
 
 #[test]
 fn every_malformed_form_reads_as_no_record() {
     let good = first_by_put().encode();
     let mut forms: Vec<(&str, Vec<u8>)> = vec![("empty", Vec::new())];
-    for format in [0_u8, 1, 2, 4, 0xFF] {
+    for format in [0_u8, 1, 2, 3, 5, 0xFF] {
         let mut bad = good.clone();
         bad[0] = format;
         forms.push(("another format byte", bad));
@@ -236,10 +218,11 @@ fn every_malformed_form_reads_as_no_record() {
         bad[17] = attempt;
         forms.push(("an attempt that does not wait", bad));
     }
-    for reach in [0x00_u8, 0x03] {
-        let mut bad = good.clone();
-        bad[18] = reach;
-        forms.push(("an unknown reach", bad));
+    // The layout before had one byte after the attempt byte.
+    for byte in [0x01_u8, 0x02] {
+        let mut old_length = good.clone();
+        old_length.insert(18, byte);
+        forms.push(("a record with the old length", old_length));
     }
     let mut no_network = good[..NETWORK_AT].to_vec();
     forms.push(("no network", no_network.clone()));

@@ -229,7 +229,7 @@ impl Handle {
         })
     }
 
-    /// Adds the account of a found `entry` as a contact: [`Messenger::add_contact_from_entry`].
+    /// Adds the account of an `entry` found in `network` as a contact: [`Messenger::add_contact_from_entry`].
     /// The identity record of the account is fetched at the directory node of `roles` and its
     /// keys must hash to the account of the entry, as for a card; the contact is stored
     /// unverified.
@@ -249,11 +249,13 @@ impl Handle {
     /// [`Messenger::add_contact_from_entry`]: crate::Messenger::add_contact_from_entry
     pub fn add_contact_from_entry(
         &self,
+        network: &NetworkId,
         entry: &AccountHandle,
         roles: &NodeRoles,
     ) -> impl Future<Output = Result<AddedContact, HandleError>> + Send + use<> {
         self.call(|reply| {
             Command::Username(UsernameCommand::AddFound {
+                network: Slot::new(network.clone()),
                 entry: Slot::new(entry.clone()),
                 roles: Slot::new(roles.clone()),
                 reply,

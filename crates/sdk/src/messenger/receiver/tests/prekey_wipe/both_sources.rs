@@ -484,7 +484,7 @@ impl Cell {
         let slow = SlowDirectory::new(directory.clone(), line);
         let mut receiver = run
             .receiver(bob)
-            .with_directory(Box::new(DirectoryClient::of_receiver(slow)));
+            .with_directory(Box::new(DirectoryClient::new(slow).for_receiver()));
         if news_is_up {
             // The stream came up before the nodes got so: the first round that ends brings it up.
             receiver.notices.mailbox_framed(NoticeEvent::Notice);

@@ -100,7 +100,11 @@ normal-dependency cycle but accepts one closed by a dev-dependency, so the guard
      module without it.
    - the one read of the system pasteboard (`pasted_secret`, Linux and macOS, under the same feature; on another target the function does
      nothing): `clear_if_still_held` reads the pasteboard once (on Linux also the PRIMARY selection), compares it with a text the caller
-     already holds, white space ignored, and clears it when they are equal. Nothing that was read leaves the module: the function gives back
+     already holds, white space ignored, and clears it when they are equal. On macOS each call first asks the system for the setting
+     `accessBehavior` of the general pasteboard (section 15 item 11), and the read runs only when the answer is "always allow"; with every
+     other answer, or without such a setting, the function opens no `arboard` handle, reads nothing and clears nothing, so no read
+     brings a question of macOS that the person did not start, unless the setting changes between the answer and the read. The
+     answer is never kept. Linux has no such setting and always reads. Nothing that was read leaves the module: the function gives back
      no text, no match and no error, so it is no general read of the pasteboard, and any other read needs its own decision. It takes a
      handle of its own and never the lock of `clipboard`; on X11 the library shares one connection in the process, but it reads a selection
      of another program through a separate one, so an owner that does not answer does not hold up a copy. The call blocks without a bound (on X11 the owner of the selection decides
@@ -747,7 +751,7 @@ crates/
   core       account, device, network and sync logic as pure rules over values: no I/O and no ports (ADR 0028 section 2.4)
   platform   per-platform adapters: keystore, key files, data directory, clocks and timer, locked memory. With its leaves `win32`, `macos`, `fsio` and `secret-bus`, the ONLY place with platform cfg
   win32      the one crate with Win32 `unsafe` calls, behind safe typed functions; a leaf, `platform` is its only dependent (section 11)
-  macos      the one crate with macOS `unsafe` calls (the Keychain of the T1 adapter, the check of the program's own signature, the extended ACLs, the preferred languages), behind safe typed functions; a leaf, `platform` is its only dependent (section 15)
+  macos      the one crate with macOS `unsafe` calls (the Keychain of the T1 adapter, the check of the program's own signature, the extended ACLs, the preferred languages, the access setting of the pasteboard), behind safe typed functions; a leaf, `platform` is its only dependent (section 15)
   fsio       the raw file and clock calls of `platform` behind purpose-typed functions; a leaf, `platform` is its only dependent (section 13.3)
   secret-bus the checked D-Bus connection of the Secret Service adapter of `platform`, Linux only; a leaf, `platform` is its only dependent (section 13.3)
   image      pure-Rust image codec; built: the received simple-lossy-WebP check and decode, not built yet: PNG and JPEG decode and the encoders (ADR 0017 sections 2.2 and 2.3); depends on no internal crate
@@ -1157,9 +1161,22 @@ sets `unsafe_code = "forbid"`. The decision is a second unsafe leaf, on the patt
     left out on purpose: such a build gets T2, not a lock-out. It takes no argument, reads no file, variable or setting, reaches no keychain and
     returns the status as it came. `pigeon-platform` has the table: only a success lets the T1 adapter set up a
     Keychain key (ADR 0008 section 2.3 rule 3). It is no authorization of another program and nothing else reads it.
+11. **The access setting of the pasteboard** (`src/sys/pasteboard.rs`, module `pasteboard`). One safe call,
+    `access_behavior`, says what macOS does when this program reads the general pasteboard without a paste of the person.
+    A third foreign block, `extern "C-unwind"`, of the Objective-C runtime (`libobjc`), declares exactly four functions:
+    `objc_getClass`, `sel_registerName`, `class_respondsToSelector` and `objc_msgSend`. `objc_msgSend` is used through
+    exactly two fixed types: `generalPasteboard` of the class `NSPasteboard`, which gives an object or null, and
+    `accessBehavior` of that object, which gives an integer. No class and no selector comes from a caller; no call reads,
+    writes or counts the content. A message that an object does not know ends the program, so the class is first asked
+    if its instances know `accessBehavior` (macOS 15.4 and later); `generalPasteboard` is part of the class since macOS
+    10.0. An Objective-C exception is not caught: it ends the program, as in the calls of `arboard`. The leaf does not link `AppKit`: in a program without it the class is not there. The answer is a closed type:
+    `Default`, `Ask`, `AlwaysAllow`, `AlwaysDeny`, `Unknown` for any other number, and `Missing` when the class, the call
+    or the pasteboard is not there. `pigeon-platform` has the rule (section 2 item 1). The binding `objc2-app-kit` is not
+    used: to ask if the class knows the call needs `objc2` as a direct dependency, and the leaf takes no new one.
 
 **Consequences.** A Linux run proves the portable half; the macOS row of the `clippy` recipe type-checks and lints the
 macOS half, tests included, without running it. The real-keychain tests run on a Mac.
 
 **Source.** The macOS SDK headers `SecKeychain.h`, `SecKeychainItem.h`, `SecItem.h`, `SecAccess.h`, `SecACL.h`,
-`SecCode.h`, `SecRequirement.h`, `CSCommon.h`, `SecBase.h`, `CFLocale.h`, `CFArray.h`, `CFString.h` and `sys/acl.h`; the declarations of `core-foundation` 0.9.4, `core-foundation-sys` 0.8.7 and `libc` 0.2.191.
+`SecCode.h`, `SecRequirement.h`, `CSCommon.h`, `SecBase.h`, `CFLocale.h`, `CFArray.h`, `CFString.h`, `sys/acl.h`, `objc/runtime.h`, `objc/message.h` and `NSPasteboard.h` (the last
+three through the declarations of `objc2` 0.6.5 and `objc2-app-kit` 0.3.2 and Apple's web documentation); the declarations of `core-foundation` 0.9.4, `core-foundation-sys` 0.8.7 and `libc` 0.2.191.

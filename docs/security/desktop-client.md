@@ -228,7 +228,7 @@ Tiers T0, T1 and T2 are the key-protection tiers of
    | The navigation callback | page to process | Rule 3 |
    | The download callbacks of `wry` | page to system | Rule 3 |
    | The pasteboard write of the Copy button: `pigeon_platform::clipboard::write_public_text` | process to system | Public values only: the port takes `PublicCopy`, which holds a node ID and nothing else (rule 28) |
-   | The read, comparison and clear of the pasteboard for a seed that was just accepted: `pigeon_platform::pasted_secret::clear_if_still_held`, and nothing else | system to process, process to system | Rule 28. Nothing that was read leaves that function. Called on Linux only, by the restore of an account and by the check of the paper copy after a match; on every other system the client reads and clears nothing |
+   | The read, comparison and clear of the pasteboard for a seed that was just accepted: `pigeon_platform::pasted_secret::clear_if_still_held`, and nothing else | system to process, process to system | Rule 28. Nothing that was read leaves that function. Called on Linux and macOS, by the restore of an account and by the check of the paper copy after a match. On macOS it reads only when the system answers "always allow"; on every other system the client reads and clears nothing |
    | The drag-and-drop callback, the file panel and the media-capture answer of `wry` | system to process, page to system | Rule 8 |
    | A custom event handler (`Config::with_custom_event_handler`, `DesktopService::create_wry_event_handler`, `use_wry_event_handler`): every event of `tao`, with the addresses the system asks the app to open | system to process | The client installs none (rule 37) |
 
@@ -1423,14 +1423,20 @@ and in `apps/client/tests/sdk_backend.rs`
     is not accepted stays where it is: it may not be a seed, and clearing it would delete data of the user. The function
     reports nothing, so no text of the client says that the pasteboard was cleared. Section 5 lists what this cannot
     reach.
-    The client makes this call on Linux only. On every other system it reads no pasteboard and clears none, so a pasted
-    seed stays there until something else is copied. On macOS the system can ask the person before a program reads the
-    pasteboard, and the client must not cause a question that the person did not start. Not built yet: the call on macOS,
-    which needs `pigeon-platform` to ask the system first and to read only when the system always allows it. One value of
-    `pigeon-platform` says whether the call is made, and the line under the seed field comes from the same value
-    (`PastedCopy::of`). So where the call is made the page says that the app tries, and only after it accepts the seed;
-    where it is not, that the app does not clear the clipboard on this system. The line stands there before a submit and
-    beside every refusal, and asks the person to copy something else.
+    On macOS the client asks the system for its pasteboard setting (`accessBehavior`) at each call. It reads and clears
+    the pasteboard only when the answer is "always allow". With any other answer, or on a macOS without this setting, it
+    reads nothing and clears nothing, and the pasted seed stays on the pasteboard until something else is copied. The
+    reason: macOS can ask the person before a program reads the pasteboard, and the client must not cause a question that
+    the person did not start. Measured on one Mac with macOS 27.3: the answer was "always allow", also for a new program.
+    Apple documents "default" for an app that never caused a question, so another Mac or a later macOS may clear nothing.
+    The answer is never remembered. If the person changes the setting between the answer and the read, one question can
+    still appear. That asking for the setting shows no question was measured only with the answer "always allow".
+    The client makes the call on Linux and macOS. On every other system it reads no pasteboard and clears none. One value
+    of `pigeon-platform` says whether the call is made, and the line under the seed field comes from the same value
+    (`PastedCopy::of`). So where the call is made the page says that the app tries, only after it accepts the seed and only
+    if the system allows it; where it is not, that the app does not clear the clipboard on this system. The line does not
+    say which answer macOS gives.
+    It stands there before a submit and beside every refusal, and asks the person to copy something else.
     The call is made once for each accepted submit, also for a seed that was typed by hand: the client hears no paste.
     The check of the paper copy makes the same call when the typed seed is the one of the open account, and shows the
     same line under its field and beside every answer. A seed of another account and a text that is no seed stay where
@@ -1449,8 +1455,13 @@ and in `apps/client/tests/sdk_backend.rs`
 
     **Held by:** a render test (no copy control on a secret; the seed text carries the mark that makes it not
     selectable); for the Copy button, `the_copy_control_is_drawn_only_beside_a_node_id`,
-    `the_port_takes_a_node_id_and_no_text` and `the_last_press_is_the_last_write`; for the clear of an accepted seed,
-    `another_text_is_never_cleared` (`pigeon-platform`), `the_call_returns_while_the_clipboard_hangs`,
+    `the_port_takes_a_node_id_and_no_text` and `the_last_press_is_the_last_write`; for the answer of macOS, with doubles
+    that count each handle, read and clear (`pigeon-platform`), `always_allow_reads_and_clears_once`,
+    `default_opens_reads_and_clears_nothing`, `ask_opens_reads_and_clears_nothing`,
+    `always_deny_opens_reads_and_clears_nothing`, `an_unknown_answer_opens_reads_and_clears_nothing`,
+    `a_missing_setting_opens_reads_and_clears_nothing` and `each_call_asks_again_and_no_answer_is_remembered`; for the
+    clear of an accepted seed, `another_text_is_never_cleared` (`pigeon-platform`),
+    `the_call_returns_while_the_clipboard_hangs`,
     `a_second_call_is_dropped_while_one_runs`, `the_seed_is_wiped_before_another_can_be_taken`,
     `an_accepted_seed_goes_to_the_clipboard_port_after_the_parse_and_before_the_lookup`,
     `a_refused_seed_never_reaches_the_clipboard_port` and `another_try_at_a_node_makes_no_second_clipboard_call`; for the
@@ -1469,11 +1480,14 @@ and in `apps/client/tests/sdk_backend.rs`
     which the pasteboard and the drop target hold no planted text. On the seed view: Select All and Copy, after
     which the pasteboard holds no seed character. WKWebView: run by the harness, except the drag (manual step).
 
-    **Run by hand:** the read and the clear of the real pasteboard. The gate has no X server and builds no macOS code, so
-    `the_real_clipboard_loses_the_planted_text` and `the_real_clipboard_keeps_another_text` of `pigeon-platform` are
-    ignored there. Whoever changes `crates/platform/src/pasted_secret.rs` or a file of its folder runs both, for each
-    change, on X11 (another program owns both selections) and on a Mac. The two runs are a step of the release check: a
-    release that carries such a change waits for them.
+    **Run by hand:** the read and the clear of the real pasteboard. The gate has no X server, and it type-checks the macOS
+    code but does not build it, so `the_real_clipboard_loses_the_planted_text` and
+    `the_real_clipboard_keeps_another_text` of `pigeon-platform` are ignored there. Whoever changes
+    `crates/platform/src/pasted_secret.rs`, a file of its folder or a `pasteboard.rs` of `crates/macos` runs both, for
+    each change, on X11 (another program owns both selections) and on a Mac. They are also the first of the
+    [steps by hand before a release](../dev.md#before-a-release-steps-by-hand): every release waits for them, and an
+    answer of macOS other than "always allow" is written on this page and on the page of the
+    [checks](desktop-client-webview-checks.md) first.
 
 ### 2.8 The Edit menu on macOS
 
@@ -2798,20 +2812,24 @@ What these rules do not protect against:
 - **Window restoration data and app-switcher snapshots on macOS.** Window not restorable: built and measured. The pin
   against reading stored AppKit state: built, and measured only by launches after a crash (rule 26). App-switcher
   snapshots: not measured.
-- **The pasteboard.** On macOS nothing clears a pasted seed, and the page says so (rule 28). On Linux the clear after an
-  accepted seed is best effort. It does not reach: a copy in a pasteboard history (a history manager is a program of
-  the user, threat model section 2.3; some may put the last entry back after a clear, not measured); a copy that
-  Universal Clipboard already sent to another device; what another program read before; the file or note the seed was
-  copied from; a seed that was pasted but not submitted, was refused, or was edited after the paste; a Wayland
-  session, where without XWayland nothing happens and with it the compositor decides (not measured); Windows, where
-  the function does nothing. While an X11 owner holds its answer back, the call does not return, and the accepted seed
-  stays in the memory of this process until it returns or the process ends. Measured on X11 with an owner that never
-  answers: about 24 seconds for each selection. An owner that keeps sending has no bound (not measured). What the user
-  copies between the start of the read and the clear can be lost, and on X11 a slow owner of the selection makes that
-  time seconds long. This includes
-  a node ID of the Copy button: the page says "Copied" and there is nothing to paste. No secret is exposed. Copy and
-  Cut of a revealed secret field put nothing on the pasteboard (rule 28, measured); a drag is refused and a drop
-  consumed (rule 28, built), not measured with real input.
+- **The pasteboard.** The clear after an accepted seed is best effort (rule 28). On macOS the client asks the system
+  for its pasteboard setting (`accessBehavior`) at each call, and it reads and clears the pasteboard only when the
+  answer is "always allow". With any other answer, or on a macOS without this setting, the pasted seed stays on the
+  pasteboard until something else is copied, and every program of the user that macOS lets read the pasteboard can
+  read it until then. Measured on one Mac with macOS 27.3: the answer was "always allow". Another Mac or a later macOS
+  may clear nothing. The [steps by hand before a release](../dev.md#before-a-release-steps-by-hand) print the answer
+  again. The clear does not reach: a copy in a pasteboard history (a history manager is a program of the user, threat
+  model section 2.3; some may put the last entry back after a clear, not measured); a copy that Universal Clipboard
+  already sent to another device; what another program read before; the file or note the seed was copied from; a seed
+  that was pasted but not submitted, was refused, or was edited after the paste; a Wayland session, where without
+  XWayland nothing happens and with it the compositor decides (not measured); Windows, where the function does
+  nothing. While an X11 owner holds its answer back, the call does not return, and the accepted seed stays in the
+  memory of this process until it returns or the process ends. Measured on X11 with an owner that never answers: about
+  24 seconds for each selection. An owner that keeps sending has no bound (not measured). What the user copies between
+  the start of the read and the clear can be lost, and on X11 a slow owner of the selection makes that time seconds
+  long. This includes a node ID of the Copy button: the page says "Copied" and there is nothing to paste. No secret is
+  exposed. Copy and Cut of a revealed secret field put nothing on the pasteboard (rule 28, measured); a drag is
+  refused and a drop consumed (rule 28, built), not measured with real input.
 - **Name lookups and connections outside the policy.** DNS prefetch, preconnect and WebRTC were measured and are
   closed on WKWebView by the copy (rule 2). The request filter is not built. On WebKitGTK the paths of open decision
   15 are closed.
@@ -2891,8 +2909,8 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
     section 2.7, "T1 on macOS, pinned".
 11. **The pasteboard after a seed paste, and the Edit menu at run time.** Decided: after the seed is accepted, the
     pasteboard is cleared only if it still holds that seed (rule 28), so another text of the user is not removed, except
-    one that is copied while the clear runs (section 5). Built on Linux; on macOS the call waits until the platform crate
-    asks the system first (rule 28). The Edit menu part is measured and built (rule 29).
+    one that is copied while the clear runs (section 5). Built on Linux and on macOS, where the client reads only when the
+    system answers "always allow" (rule 28). The Edit menu part is measured and built (rule 29).
 12. **Closing the last window.** Decided and built: it quits the app on every system, so a closed app holds no key in
     memory (rule 31).
 13. **Idle auto-lock.** The client has none. A person can lock by hand or quit (section 4). Needs a product decision:

@@ -2762,3 +2762,46 @@ before you use the node. The lines hold addresses of the local network: keep the
 
 Only written results go back from the Mac to the Linux machine. A profile folder, a recovery seed, a password and a
 picture of the screen stay on the Mac and are deleted there.
+
+## Before a release: steps by hand
+
+No recipe runs these steps, because they need a real desktop session. A person runs all of them on the commit of the release, and
+the release waits until each one is done.
+
+### The clear of a pasted seed, on X11 and on a Mac
+
+The two ignored tests `the_real_clipboard_loses_the_planted_text` and `the_real_clipboard_keeps_another_text` of `pigeon-platform`
+read the real clipboard, and the first one clears it ([rule 28](security/desktop-client.md#27-text-fields) of the desktop client). They
+replace what is on the clipboard, so copy nothing you need before them. The text comes from another program; never use a real seed.
+
+On a Mac, from the root of the checkout:
+
+```sh
+printf %s 'PLANTEDX7Q' | pbcopy
+cargo test --locked -p pigeon-platform --lib -- --ignored --exact --nocapture pasted_secret::tests::the_real_clipboard_loses_the_planted_text
+[ -z "$(pbpaste)" ] && echo EMPTY || echo OTHER
+printf %s 'PLANTEDX7Q of the user' | pbcopy
+cargo test --locked -p pigeon-platform --lib -- --ignored --exact --nocapture pasted_secret::tests::the_real_clipboard_keeps_another_text
+[ "$(pbpaste)" = 'PLANTEDX7Q of the user' ] && echo KEPT || echo OTHER
+```
+
+Both tests pass and print `pasteboard access before the call: AlwaysAllow` and the same words for `after the call`. The first look
+prints `EMPTY`, the second one prints `KEPT`, and macOS shows no question. The two looks never print the clipboard itself.
+
+If a test stops and names another answer, the app clears no pasted seed on that macOS. Then the planted text is still on the clipboard. Write
+the answer and the macOS version in rule 28 and in [section 5](security/desktop-client.md#51-residuals) of the desktop client rules and on the
+page of the [webview checks](security/desktop-client-webview-checks.md) before the release. Change no setting of macOS to make the
+test pass.
+
+On Linux the steps are the same in an X11 session, with `xclip` in the place of `pbcopy` and `pbpaste`. Put the text in both selections before
+each test, and look at both after it:
+
+```sh
+printf %s 'PLANTEDX7Q' | xclip -selection clipboard
+printf %s 'PLANTEDX7Q' | xclip -selection primary
+xclip -selection clipboard -o
+xclip -selection primary -o
+```
+
+After the first test both reads end with an error, because no program owns the selection. After the second one both print the text of
+the user. Linux has no such setting, so the printed answer is always `AlwaysAllow`.

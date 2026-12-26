@@ -5,6 +5,8 @@
 use arboard::{ClearExtLinux as _, GetExtLinux as _, LinuxClipboardKind};
 use zeroize::Zeroizing;
 
+use super::access::{self, PasteboardAccess};
+
 /// The selections that can hold a pasted text: selecting a text and copying it
 /// leaves it in both.
 #[cfg(target_os = "linux")]
@@ -29,11 +31,12 @@ pub(super) enum Outcome {
     NotCleared,
 }
 
-/// Runs [`clear_where_held`] on the pasteboard of the system, through a handle
-/// of its own that ends with the call. The error is that of the connection, for
-/// the tests only like [`Outcome`].
+/// Runs [`clear_where_allowed`] on the pasteboard of the system, through a
+/// handle of its own that ends with the call. The error is that of the
+/// connection, for the tests only like [`Outcome`].
 pub(super) fn clear_on_the_system(pasted: &str) -> Result<Vec<Outcome>, arboard::Error> {
-    clear_where_held(
+    clear_where_allowed(
+        access::of_the_system,
         pasted,
         &SELECTIONS,
         arboard::Clipboard::new,
@@ -69,6 +72,28 @@ fn clear(
 #[cfg(target_os = "macos")]
 fn clear(clipboard: &mut arboard::Clipboard, _general: ()) -> Result<(), arboard::Error> {
     clipboard.clear()
+}
+
+/// Runs [`clear_where_held`] only when `ask` answers that a read is always
+/// allowed. With every other answer it opens no connection, reads nothing and
+/// clears nothing, and gives no outcome: no read causes a question that the
+/// person did not start. It asks once in each call, before all else.
+pub(super) fn clear_where_allowed<C, S: Copy>(
+    ask: impl FnOnce() -> PasteboardAccess,
+    pasted: &str,
+    selections: &[S],
+    connect: impl FnOnce() -> Result<C, arboard::Error>,
+    read: impl Fn(&mut C, S) -> Result<String, arboard::Error>,
+    clear: impl Fn(&mut C, S) -> Result<(), arboard::Error>,
+) -> Result<Vec<Outcome>, arboard::Error> {
+    match ask() {
+        PasteboardAccess::AlwaysAllow => clear_where_held(pasted, selections, connect, read, clear),
+        PasteboardAccess::Default
+        | PasteboardAccess::Ask
+        | PasteboardAccess::AlwaysDeny
+        | PasteboardAccess::Unknown
+        | PasteboardAccess::Missing => Ok(Vec::new()),
+    }
 }
 
 /// Reads each of `selections` once and clears those that hold `pasted`. The

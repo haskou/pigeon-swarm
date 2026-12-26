@@ -21,6 +21,7 @@ pub mod acl;
 pub mod boot_session;
 pub mod keychain;
 pub mod language;
+pub mod pasteboard;
 pub mod signature;
 pub mod user;
 

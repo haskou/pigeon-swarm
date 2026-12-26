@@ -6,7 +6,10 @@
 //! the text more than once (no `xclip -loops`); the proof is what it reads after
 //! the test. A failure prints nothing that the pasteboard held.
 
-use super::selections::{Outcome, SELECTIONS, clear_where_held, read_text};
+use std::cell::Cell;
+
+use super::access::{self, PasteboardAccess};
+use super::selections::{Outcome, SELECTIONS, clear_where_allowed, clear_where_held, read_text};
 use super::*;
 
 /// A planted text, never a real secret.
@@ -210,6 +213,148 @@ fn the_function_takes_a_wiping_text_and_gives_nothing_back() {
     let _: fn(&Zeroizing<String>) = clear_if_still_held;
 }
 
+/// How often one or more calls asked, opened a handle, read and cleared.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Calls {
+    asked: u32,
+    opened: u32,
+    read: u32,
+    cleared: u32,
+}
+
+/// Clears a pasteboard that holds the pasted text, once for each of `answers`,
+/// and gives back the counts and the outcomes of each call.
+fn clear_with(answers: &[PasteboardAccess]) -> (Calls, Vec<Vec<Outcome>>) {
+    let count = |counter: &Cell<u32>| counter.set(counter.get() + 1);
+    let [asked, opened, read, cleared] = [const { Cell::new(0) }; 4];
+    let outcomes = answers
+        .iter()
+        .map(|&answer| {
+            clear_where_allowed(
+                || {
+                    assert_eq!(opened.get(), read.get(), "asked before the handle");
+                    count(&asked);
+                    answer
+                },
+                PLANTED,
+                &[()],
+                || {
+                    count(&opened);
+                    Ok(())
+                },
+                |(), ()| {
+                    count(&read);
+                    Ok(PLANTED.to_owned())
+                },
+                |(), ()| {
+                    count(&cleared);
+                    Ok(())
+                },
+            )
+            .expect("a handle in memory always opens")
+        })
+        .collect();
+    let calls = Calls {
+        asked: asked.get(),
+        opened: opened.get(),
+        read: read.get(),
+        cleared: cleared.get(),
+    };
+    (calls, outcomes)
+}
+
+/// Checks that `answer` leads to one question and to nothing else.
+fn assert_leaves_the_pasteboard_alone(answer: PasteboardAccess) {
+    let only_asked = Calls {
+        asked: 1,
+        ..Calls::default()
+    };
+    assert_eq!(clear_with(&[answer]), (only_asked, vec![Vec::new()]));
+}
+
+#[test]
+fn always_allow_reads_and_clears_once() {
+    let each_once = Calls {
+        asked: 1,
+        opened: 1,
+        read: 1,
+        cleared: 1,
+    };
+    assert_eq!(
+        clear_with(&[PasteboardAccess::AlwaysAllow]),
+        (each_once, vec![vec![Outcome::Cleared]])
+    );
+}
+
+#[test]
+fn default_opens_reads_and_clears_nothing() {
+    assert_leaves_the_pasteboard_alone(PasteboardAccess::Default);
+}
+
+#[test]
+fn ask_opens_reads_and_clears_nothing() {
+    assert_leaves_the_pasteboard_alone(PasteboardAccess::Ask);
+}
+
+#[test]
+fn always_deny_opens_reads_and_clears_nothing() {
+    assert_leaves_the_pasteboard_alone(PasteboardAccess::AlwaysDeny);
+}
+
+#[test]
+fn an_unknown_answer_opens_reads_and_clears_nothing() {
+    assert_leaves_the_pasteboard_alone(PasteboardAccess::Unknown);
+}
+
+#[test]
+fn a_missing_setting_opens_reads_and_clears_nothing() {
+    assert_leaves_the_pasteboard_alone(PasteboardAccess::Missing);
+}
+
+#[test]
+fn each_call_asks_again_and_no_answer_is_remembered() {
+    let (calls, outcomes) = clear_with(&[
+        PasteboardAccess::AlwaysAllow,
+        PasteboardAccess::Ask,
+        PasteboardAccess::AlwaysAllow,
+    ]);
+
+    assert_eq!(
+        calls,
+        Calls {
+            asked: 3,
+            opened: 2,
+            read: 2,
+            cleared: 2,
+        }
+    );
+    assert_eq!(
+        outcomes,
+        [vec![Outcome::Cleared], vec![], vec![Outcome::Cleared]]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_has_no_question_and_always_allows_the_read() {
+    assert_eq!(access::of_the_system(), PasteboardAccess::AlwaysAllow);
+}
+
+/// Asks the system, prints the answer and stops the test unless a read is always
+/// allowed, so the test itself never causes a question. Before it stops, it makes
+/// the call, which must leave the planted text where it is.
+fn require_always_allowed() {
+    let answer = access::of_the_system();
+    println!("pasteboard access before the call: {answer:?}");
+    if answer != PasteboardAccess::AlwaysAllow {
+        clear_if_still_held(&Zeroizing::new(PLANTED.to_owned()));
+        panic!(
+            "the answer is {answer:?}: nothing is cleared on this system, the planted text must \
+             still be there, and the answer goes on the page of the checks"
+        );
+    }
+}
+
 /// Whether each selection of the real pasteboard passes `check`, which gets its
 /// text, or `None` for no text. It opens and drops a handle of its own.
 fn each_selection(check: impl Fn(Option<&str>) -> bool) -> bool {
@@ -224,6 +369,7 @@ fn each_selection(check: impl Fn(Option<&str>) -> bool) -> bool {
 #[test]
 #[ignore = "needs PLANTEDX7Q on the real pasteboard, put there by another program"]
 fn the_real_clipboard_loses_the_planted_text() {
+    require_always_allowed();
     assert!(
         each_selection(|held| held == Some(PLANTED)),
         "the text is not planted"
@@ -235,12 +381,17 @@ fn the_real_clipboard_loses_the_planted_text() {
         each_selection(|held| held.is_none()),
         "the pasteboard still holds a text"
     );
+    println!(
+        "pasteboard access after the call: {:?}",
+        access::of_the_system()
+    );
 }
 
 #[test]
 #[ignore = "needs 'PLANTEDX7Q of the user' on the real pasteboard, put there by another program"]
 fn the_real_clipboard_keeps_another_text() {
     let other = "PLANTEDX7Q of the user";
+    require_always_allowed();
     assert!(
         each_selection(|held| held == Some(other)),
         "the text is not planted"
@@ -252,11 +403,15 @@ fn the_real_clipboard_keeps_another_text() {
         each_selection(|held| held == Some(other)),
         "the text of the user is gone"
     );
+    println!(
+        "pasteboard access after the call: {:?}",
+        access::of_the_system()
+    );
 }
 
 #[test]
-fn the_clear_is_tried_on_linux_only() {
-    let expected = if cfg!(target_os = "linux") {
+fn the_clear_is_tried_on_linux_and_macos_only() {
+    let expected = if cfg!(any(target_os = "linux", target_os = "macos")) {
         PastedClear::Tried
     } else {
         PastedClear::NotTried

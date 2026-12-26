@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The one read of the system pasteboard: it asks if the pasteboard still
 //! holds a secret that the caller took from a paste, such as the recovery
-//! seed, and clears it when it does ([`clear_if_still_held`]). Behind the
+//! seed, and clears it when it does ([`clear_if_still_held`]). On macOS it
+//! reads only when the system would not ask the person about it. Behind the
 //! feature `pasteboard` (ADR 0004 section 2 item 1): only the desktop client
 //! enables it. The write of public values is the module `clipboard`.
 //!
@@ -12,6 +13,8 @@
 use zeroize::Zeroizing;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+mod access;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod selections;
 #[cfg(test)]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -21,16 +24,16 @@ mod tests;
 /// on this system, and so whether it calls [`clear_if_still_held`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PastedClear {
-    /// The program makes the call.
+    /// The program makes the call. On macOS the call does nothing unless the
+    /// system always allows the read.
     Tried,
-    /// The program makes no call: on macOS the read could show the user a
-    /// question of the system, and elsewhere there is nothing to call.
+    /// The program makes no call: there is nothing to call.
     NotTried,
 }
 
 impl PastedClear {
     /// The value of the system the program runs on.
-    pub const CURRENT: Self = if cfg!(target_os = "linux") {
+    pub const CURRENT: Self = if cfg!(any(target_os = "linux", target_os = "macos")) {
         Self::Tried
     } else {
         Self::NotTried
@@ -44,10 +47,13 @@ impl PastedClear {
 /// Best effort, with no report. An unreadable pasteboard, another text and a
 /// blank `pasted` change nothing. A copy that the user makes between the start
 /// of the read and the clear is lost. Out of reach: a pasteboard history, a copy
-/// already sent to another device, a Wayland session without `XWayland`, a macOS
-/// that denies the program the read. A macOS that asks can show its question
-/// because of this call, which then waits for the answer. On a target other than
-/// Linux and macOS it does nothing.
+/// already sent to another device, a Wayland session without `XWayland`.
+///
+/// On macOS each call asks for the setting `accessBehavior` first, and only
+/// "always allow" leads to a read. With another answer, or on a macOS without the
+/// setting, the text stays on the pasteboard. A question can still appear when
+/// the user changes the setting between the answer and the read. On a target
+/// other than Linux and macOS the call does nothing.
 ///
 /// The call blocks without a bound: on `X11` the owner of a selection can hold
 /// its answer back or never end it. So it belongs on a thread of its own that

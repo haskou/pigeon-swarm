@@ -76,17 +76,15 @@ use pigeon_client::secret::{ChangeEntry, SecretText};
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::{ManualClock, SystemClock};
 use pigeon_platform::key_files::{read_settings_file, update_settings_file};
-use pigeon_sdk::directory::DirectoryClient;
 use pigeon_sdk::handle::{FullHandle, HandleSuffix};
 use pigeon_sdk::linking_code::CheckCode;
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
 use pigeon_sdk::node_address::{ThirdPartyAddresses, TypedNodes};
-use pigeon_sdk::port::DirectoryConnector as _;
 use pigeon_sdk::recovery::begin_recovery;
 use pigeon_sdk::test_support::JoinedHandle;
 use pigeon_sdk::{
-    ContactListPageSize, Handle, HandleLimits, InboxOutcome, NetworkId, NodeRoles, OpenedAccount,
-    OutgoingText, ProfileError, ReceiverId, SourceRead,
+    ContactListPageSize, Handle, HandleLimits, InboxOutcome, NetworkId, NetworkNodes, NodeRoles,
+    OpenedAccount, OutgoingText, ProfileError, ReceiverId, SourceRead,
 };
 use pigeon_test_support::files;
 
@@ -1388,19 +1386,21 @@ async fn removed_by_a_restored_device(node: &str, seed: &SecretText, database: &
     let [(_, first), _] = active.as_slice() else {
         panic!("the account has {} devices", active.len());
     };
-    let Ok(authorization) = identity.authorize(PASSWORD.as_bytes()) else {
+    let profile = identity.into_profile_for_test();
+    let Ok(authorization) = profile.authorize(PASSWORD.as_bytes()) else {
         panic!("the password does not authorize the removal");
     };
-    let Ok(connection) = connector
-        .connect_directory(pigeon_sdk::port::NetworkEntry::public(), node)
-        .await
-    else {
-        panic!("the node was not reached");
-    };
-    let removed = identity
-        .publish_device_revocation(authorization, &mut DirectoryClient::new(connection), first)
+    let nodes = [NetworkNodes::new(
+        NetworkId::public(),
+        vec![node.to_owned()],
+    )];
+    let removed = profile
+        .revoke_device_in_networks(authorization, &connector, &nodes, first)
         .await;
-    assert!(removed.is_ok(), "{:?}", removed.err());
+    match removed {
+        Ok(reach) => assert_eq!(reach.unreached, []),
+        Err(error) => panic!("the device was not removed: {error}"),
+    }
 }
 
 /// Opens the account in `dir` on `node`, as a device that does not know yet

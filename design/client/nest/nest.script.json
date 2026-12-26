@@ -397284,8 +397284,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -662050,7 +662050,7 @@
 ],
 "properties": {
 "Kind": "warn",
-"Text": "Keep this folder. The seed does not bring back the messages and contacts that are only here. Until you remove this device from your account, it still belongs to it.",
+"Text": "Keep this folder. The seed does not bring back the messages and contacts that are only here. Restoring in a new folder does not remove this device from your account.",
 "Show title": false,
 "Glyph": {
 "$step": 1070,
@@ -662716,7 +662716,7 @@
 ],
 "properties": {
 "Kind": "warn",
-"Text": "Keep this folder. The seed does not bring back the messages and contacts that are only here. Until you remove this device from your account, it still belongs to it.",
+"Text": "Keep this folder. The seed does not bring back the messages and contacts that are only here. Restoring in a new folder does not remove this device from your account.",
 "Show title": false,
 "Glyph": {
 "$step": 1070,
@@ -739000,8 +739000,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -741009,8 +741009,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -743061,8 +743061,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -745478,8 +745478,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -780460,8 +780460,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -782048,8 +782048,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -784628,8 +784628,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -786787,8 +786787,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -788972,8 +788972,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -791239,8 +791239,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -792767,8 +792767,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"
@@ -794376,8 +794376,8 @@
 "command": "node.create",
 "params": {
 "type": "text",
-"name": "Added 12 Oct 2026. To remove",
-"text": "Added 12 Oct 2026. To remove this device, use another linked device.",
+"name": "Added 12 Oct 2026. This app ",
+"text": "Added 12 Oct 2026. This app cannot remove this device yet.",
 "props": {
 "fill": {
 "$var": "text/2"

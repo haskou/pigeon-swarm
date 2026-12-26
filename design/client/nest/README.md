@@ -432,7 +432,7 @@ or not, or cannot be read.
 | `first-run-restore-folder-double-click-macos` | A double click does not open it. It opens the default folder of the app, or brings the window that is already open to the front. |
 | `first-run-restore-folder-double-click-linux` | A start without that line does not open it. It opens the default folder of the app. |
 | `first-run-restore-folder-nothing` | If nothing opens, check that the path is a full one. |
-| `first-run-restore-folder-keep` | Keep this folder. The seed does not bring back the messages and contacts that are only here. Until you remove this device from your account, it still belongs to it. |
+| `first-run-restore-folder-keep` | Keep this folder. The seed does not bring back the messages and contacts that are only here. Restoring in a new folder does not remove this device from your account. |
 
 ### The own username
 

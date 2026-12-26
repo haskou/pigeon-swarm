@@ -7,12 +7,11 @@ gone (see "Build script"), the page script sends no key event but Escape (see "K
 gives the focus to an element that newly has `autofocus` (see "Focus").
 The root manifest points `[patch.crates-io]` at this folder.
 
-The folder was read for security at commit `7aa18ac5abffc917978c5d83aa8226e860875870` (as text;
-nothing was run in that reading), when its content had the git tree hash
-`edb3d3e50083883dd5cc2e49dfeaa1bd321a6ba7` (`git rev-parse
-<commit>:vendor/dioxus-interpreter-js` prints it). Changed after that reading: the page script
-gives the focus ("Focus"). `tools/guards/metadata_check.py` holds the reviewed sha256 of each
-file as it is now; a changed file fails `just guards-scan`.
+The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791`: every
+line that differs from the release, as text; nothing was run in that reading. Its content then had the git
+tree hash `f0c2cde814ab1232f7d2c0bb84da87a5881a3803` (`git rev-parse <commit>:vendor/dioxus-interpreter-js`
+prints it). Changed after that reading: this file, and nothing else. `tools/guards/metadata_check.py`
+holds the reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
 
 ## Pristine source
 
@@ -135,7 +134,7 @@ get the focus, and Escape was not heard. The page script gives the focus itself:
 
 ## Upstream status and removal condition
 
-- No issue or pull request was sent; one needs the user's OK.
+- No issue or pull request was sent.
 - Remove this folder and its `[patch.crates-io]` entry when an upstream release wipes the
   buffers of the channel on reset and gives the focus to each element that newly has `autofocus`, and
   the client needs no key listener, or when the desktop copy no longer uses this crate.

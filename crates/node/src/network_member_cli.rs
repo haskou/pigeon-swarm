@@ -8,9 +8,10 @@
 
 use std::{io, path::PathBuf};
 
+use pigeon_crypto::hex;
 use pigeon_platform::data_dir::{self, DataDirError};
 use pigeon_proto::{
-    identity_records::{ACCOUNT_ID_BYTES, NetworkId},
+    identity_records::{ACCOUNT_ID_BYTES, DeviceList, NetworkId, Signed},
     member_file::MemberRecords,
 };
 
@@ -18,7 +19,7 @@ use crate::{
     config::{Config, PrivateNetworksError},
     directory::{DirectoryOpenError, open_member_register},
     networks::{FolderError, existing_records},
-    records::MemberError,
+    records::{MemberError, MemberRegister},
 };
 
 mod member_file;
@@ -72,6 +73,9 @@ pub enum MemberCliError {
     /// The account is refused, or the records failed.
     #[error("{}", refusal_of(.0))]
     Member(#[from] MemberError),
+    /// The members could not be read for the answer. The account was added.
+    #[error("the account was added, but its active devices cannot be shown")]
+    AddedNotRead(#[source] MemberError),
     /// The answer could not be written. A change was made.
     #[error("cannot write the answer")]
     Output(#[source] io::Error),
@@ -102,12 +106,25 @@ pub fn run(
         MemberAction::Add { file } => {
             let file = member_file::read(file)?;
             let records = MemberRecords::from_file(&file).map_err(MemberFileError::from)?;
+            // Read before the change: the numbers let the owner tell an older list, whose
+            // signature is as good as that of the newest.
+            let version = Signed::<DeviceList>::decode(records.device_list)
+                .map_err(|error| MemberError::DeviceList(error.into()))?
+                .fields
+                .version;
             let account_id = members.add(records.identity_doc, records.device_list)?;
-            writeln!(out, "added {}", hex(&account_id)).map_err(MemberCliError::Output)
+            let active =
+                active_devices(&members, &account_id).map_err(MemberCliError::AddedNotRead)?;
+            writeln!(
+                out,
+                "added {}\ndevice-list-version {version}\nactive-devices {active}",
+                hex::encode(&account_id)
+            )
+            .map_err(MemberCliError::Output)
         }
         MemberAction::Remove { account_id } => {
             members.remove(account_id)?;
-            writeln!(out, "removed {}", hex(account_id)).map_err(MemberCliError::Output)
+            writeln!(out, "removed {}", hex::encode(account_id)).map_err(MemberCliError::Output)
         }
         MemberAction::List => {
             for member in members.list()? {
@@ -115,7 +132,7 @@ pub fn run(
                 writeln!(
                     out,
                     "{} lists_network {listed} active_devices {}",
-                    hex(&member.account_id),
+                    hex::encode(&member.account_id),
                     member.active_devices
                 )
                 .map_err(MemberCliError::Output)?;
@@ -125,14 +142,18 @@ pub fn run(
     }
 }
 
-/// The text form of an account id: two lowercase hexadecimal digits for each byte.
-fn hex(account_id: &[u8; ACCOUNT_ID_BYTES]) -> String {
-    use std::fmt::Write as _;
-    account_id.iter().fold(String::new(), |mut text, byte| {
-        // Writing to a `String` does not fail.
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
+/// How many devices of the member `account_id` are active in the network. The register checked the
+/// signatures when it took the list, so none is checked here.
+fn active_devices(
+    members: &MemberRegister,
+    account_id: &[u8; ACCOUNT_ID_BYTES],
+) -> Result<usize, MemberError> {
+    members
+        .list()?
+        .into_iter()
+        .find(|member| member.account_id == *account_id)
+        .map(|member| member.active_devices)
+        .ok_or(MemberError::UnknownAccount)
 }
 
 #[cfg(test)]

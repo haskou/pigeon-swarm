@@ -2030,8 +2030,8 @@ of the seed shows up before the next unlock. `receive` drives this schedule for 
 `--network`, and the desktop client for its network while an account is open; the other commands of
 the command line do not.
 
-Source: `pigeon-sdk` `revocation`, `identity::revoke`, `profile::devices::own_exit`,
-`own_recheck`, `messenger::rotation_run`, `Messenger::fan_out_grants`,
+Source: `pigeon-sdk` `revocation`, `identity::revoke_in_networks`, `identity::revoke`,
+`profile::devices::own_exit`, `own_recheck`, `messenger::rotation_run`, `Messenger::fan_out_grants`,
 `profile::sibling_grant_send`; `pigeon-cli`
 `commands::revoke_device`, `commands::recheck`;
 [ADR 0021](../adr/0021-mailbox-write-permission.md) sections 2.6.1 and 2.15;

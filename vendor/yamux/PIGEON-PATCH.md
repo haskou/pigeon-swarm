@@ -5,6 +5,12 @@
 points `[patch.crates-io]` at this folder, so `libp2p-yamux` and every transport of the node
 and the client use this copy and no other.
 
+The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791`: every
+line that differs from the release, as text; nothing was run in that reading. Its content then had the git
+tree hash `6c4bd83b1d936918a0571725e14050ee1a5c5f0b` (`git rev-parse <commit>:vendor/yamux`
+prints it). Changed after that reading: this file, and nothing else. `tools/guards/metadata_check.py`
+holds the reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
+
 ## Pristine source
 
 - Pristine file: `yamux-0.14.1.crate` from crates.io, unpacked byte for byte before any change.

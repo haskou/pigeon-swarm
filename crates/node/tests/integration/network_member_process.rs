@@ -76,7 +76,10 @@ fn an_account_is_added_listed_and_removed_beside_a_serving_node() {
     let list = ["network-member", "list", "--network", "0a"];
 
     let added = printed(&command(&place, &add));
-    let id = added.trim().strip_prefix("added ").unwrap();
+    let id = added
+        .strip_prefix("added ")
+        .and_then(|rest| rest.strip_suffix("\ndevice-list-version 1\nactive-devices 1\n"))
+        .unwrap();
     assert_eq!(
         printed(&command(&place, &list)),
         format!("{id} lists_network yes active_devices 1\n")

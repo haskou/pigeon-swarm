@@ -5,8 +5,8 @@
 //! The page is read-only. A row is the fingerprint, a chip that marks this
 //! device and shows how it is protected, a chip for a device that is not
 //! active, and what the row offers about removing it (`RemoveOffer`): a marker
-//! where nothing happens, the line that points to another device on the row of
-//! this device, or nothing for a device that is out of the account. The
+//! where nothing happens, the line that this app cannot remove it yet on the row
+//! of this device, or nothing for a device that is out of the account. The
 //! library gives a device no name, no date and no time of use, so a row has
 //! none. The fingerprint is read for a screen reader character by character,
 //! only when the row has the focus; it is no live region.

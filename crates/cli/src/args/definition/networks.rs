@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The builders of the commands about the networks of the account.
 
-use clap::{Arg, Command};
+use clap::Command;
 
-use super::{device_profile, id, path_arg, single_network_id, single_node};
+use super::{device_profile, id, network, path_arg, single_node};
 
 pub(super) fn list_networks() -> Command {
     device_profile(Command::new("list-networks"))
@@ -44,14 +44,9 @@ pub(super) fn join_network() -> Command {
             "A node of the network to join: a multiaddr ending in `/p2p/<peer-id>`. This device \
              keeps its address as a way to reach the network",
         ))
-        .arg(
-            Arg::new(id::NETWORK)
-                .long("network")
-                .value_name("NETWORK")
-                .help("The network to join, as the hexadecimal of its id (1 to 255 bytes)")
-                .required(true)
-                .value_parser(single_network_id),
-        )
+        .arg(network(
+            "The network to join, as the hexadecimal of its id (1 to 255 bytes)",
+        ))
         .arg(
             path_arg(id::MEMBER_FILE, "member-file", "MEMBER_FILE")
                 .help(

@@ -256,9 +256,12 @@ pigeon-node --data-dir /data --private-network 0a1b network-member remove --netw
   account. Both are public. The file holds, for each of the two in that order, its length
   in 4 bytes (big-endian) and its bytes, 65 520 at most, and nothing else. The person makes
   it with [`pigeon-cli join-network`](cli.md#join-network). The node checks both records as it checks a publish,
-  and the document must list the network. It prints `added <account id>`. The file says
-  nothing about who made it: compare that id with the one that the person gives you over
-  another way. With later records of a member it stores them, and he keeps his place.
+  and the document must list the network. It prints three lines: `added <account id>`,
+  `device-list-version <number>` and `active-devices <number>`. The file does not say who
+  made it, nor whether its device list is the newest: compare the three with those that the person
+  gives you over another way. A lower version, or more active devices, means an older list,
+  in which a device that the person revoked can still be active: ask for a new file and
+  add that one too. With later records of a member it stores them, and he keeps his place.
   When it refuses the device list of a member as older or because a revoked device is in
   it, it still stores what the list revokes. When only the identity document is older, it
   still stores the list. The refusal says what was stored.
@@ -271,8 +274,9 @@ pigeon-node --data-dir /data --private-network 0a1b network-member remove --netw
   access ends at its next request, also on a connection that is open; a notice stream
   that is open ends within seconds.
 - After `remove` the node has forgotten which devices of the account were revoked. Add it
-  again only with a file made now: an old one brings a revoked device back until the node
-  gets a later list.
+  again only with a file made now: an old one brings a revoked device back until another
+  device of the account, one that uses the network, checks its list at your node. That
+  device sends the newer list by itself, normally within 45 minutes while it is open.
 - `remove` leaves the mailboxes, because a mailbox names no account and the node cannot
   tell whose it is. Who holds the key of a mailbox goes on using it, and it stays in the
   count of `--private-max-mailboxes`; no command removes it. Take back a token that was
@@ -1272,6 +1276,6 @@ when `SSLKEYLOGFILE` is set.
   no mDNS, no public DHT and no peer exchange yet.
 - No replication: the node forwards nothing to its peers, and nothing sends it
   a replica yet. There is no discovery beyond the two sources above and no swarm storage.
-- In a private network, no client that proves its account and no replication (see
+- In a private network, no replication; the desktop client names only the public network (see
   [The stores of a private network](#the-stores-of-a-private-network)). No governance or administration
   commands.

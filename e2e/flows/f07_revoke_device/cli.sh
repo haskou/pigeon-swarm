@@ -26,23 +26,25 @@
 #   1. The account of F06: device 1 (`account.db`) and device 2 (`phone.db`),
 #      linked by `link-device` and `approve-link` (the success path of F06 with all
 #      its checks), and a contact `carol` with her own account.
-#   2. Device 1 and carol write a card, carol adds the account's card, and device 2
-#      adds carol's card. Pass (control): two messages of device 2 reach carol and
-#      her `receive` accepts each from the account.
+#   2. Device 1 and carol write a card, carol adds the account's card, and both
+#      devices add carol's card. Pass (control): two messages of device 2 reach carol
+#      and her `receive` accepts each from the account.
 #   3. Device 2 sends a third message, then device 1 revokes device 2 with
 #      `revoke-device`. A wrong password at the gate signs nothing; the right one
 #      prints `device 2 revoked: list version 3`, one above the list the linking
 #      made (the node serves it: the command reads it back). `devices` shows
 #      device 2 `revoked` and the rotation that the revocation started.
-#   4. The contact stops accepting device 2: her `receive`, which fetches the
-#      account's list, takes nothing from device 2's third message although it
-#      was sent before the revocation and is still in her mailbox (the two
-#      messages of the control, sent the same way, were accepted).
+#   4. The contact stops accepting device 2 and goes on accepting device 1: device 1
+#      sends her a message after the revocation, and one `receive` of hers, which
+#      fetches the account's list, refuses device 2's third message, sent before the
+#      revocation and still waiting at the node, and accepts the later one of device 1
+#      within 30 s. A `receive` that is slow or cannot reach the node accepts nothing,
+#      so it fails the check and does not pass for a refusal.
 #   5. The revoked device, which does not know yet, tries `revoke-device` on
 #      device 1: the node's list shows it its own revocation, it signs nothing and
 #      raises its own-device notice (this device was removed); its `send` is then
 #      refused and nothing is sent, and its `devices` lists it `removed`.
-#   6. The canary scan of F06 plus the payloads of the four messages and the
+#   6. The canary scan of F06 plus the payloads of the five messages and the
 #      password of the contact: the seed of each account, the passwords, the keys
 #      the seeds derive (e2e/harness/derive_oracle.py) and the payloads are in
 #      none of the CLI's output, the saved `docker inspect`, the node's logs and
@@ -70,12 +72,10 @@ F06_FLOW=F07
 # shellcheck source=../f06_link_device/scan.sh
 . e2e/flows/f06_link_device/scan.sh
 
-# The password of the contact, the payload carol is asked to expect, the payload of
-# the message that device 2 sent before the revocation and carol reads after it,
-# and the two cards (on the share volume).
+# The password of the contact, the payload carol is asked to expect and the two
+# cards (on the share volume).
 F07_PW_C=""
 F07_MESSAGE=""
-F07_MSG_BEFORE=""
 F07_CARD_ALICE=/share/alice.card
 F07_CARD_CAROL=/share/carol.card
 
@@ -114,8 +114,8 @@ f07_message() {
 }
 
 # f07_cards: the account's card (written by device 1) and the contact's card, both
-# on the share volume, and the contacts: carol adds the account, device 2 adds
-# carol.
+# on the share volume, and the contacts: carol adds the account, each device of the
+# account adds carol.
 f07_cards() {
   f07_cli run-card-alice alice1 "" receive --card-out "$F07_CARD_ALICE" --timeout-secs 3
   f06_check "device 1 wrote the card of the account" f06_has "$F01_DIR/run-card-alice/stderr" 'contact card written'
@@ -125,6 +125,8 @@ f07_cards() {
   f06_check "carol added the account (exit $F01_RC)" test "$F01_RC" -eq 0
   f07_cli run-add-carol alice2 "" add-contact --card "$F07_CARD_CAROL"
   f06_check "device 2 added carol (exit $F01_RC)" test "$F01_RC" -eq 0
+  f07_cli run-add-carol-1 alice1 "" add-contact --card "$F07_CARD_CAROL"
+  f06_check "device 1 added carol (exit $F01_RC)" test "$F01_RC" -eq 0
 }
 
 # f07_receive_from_account <run> <timeout seconds>: carol's `receive`, which must
@@ -159,7 +161,6 @@ f07_revoke() {
   f07_message
   f07_cli run-send-before alice2 "$F07_MESSAGE" send --to "$F07_CARD_CAROL"
   f06_check "device 2 sent carol a third message before the revocation (exit $F01_RC)" test "$F01_RC" -eq 0
-  F07_MSG_BEFORE=$F07_MESSAGE
   f07_cli run-revoke-wrong alice1 "yes
 $F06_PW_W" revoke-device --device "$F06_NEW_ID"
   f06_check "a wrong password at the gate ends revoke-device with exit 1 (exit $F01_RC)" test "$F01_RC" -eq 1
@@ -185,17 +186,24 @@ f07_after_revoke() {
   f07_revoked_device
 }
 
-# f07_contact_refuses: carol, whose `receive` fetches the account's list, no longer
-# accepts the third message of device 2, although device 2 sent it before the
-# revocation and it is still in her mailbox. The same path took the two messages of
-# the control (f07_baseline), so the refusal is the revocation's.
+# f07_contact_refuses: carol no longer accepts device 2 and still accepts device 1.
+# Device 1 sends her a message after the revocation. The third message of device 2,
+# sent before the revocation, still waits in the same queue of the node and is older,
+# so the one `receive` below comes to it first. `receive` ends at the first message it
+# opens: if it opened the one of device 2, the payload would not match and the run
+# would fail. It must skip that one, the only other message that waits (one log line),
+# and accept the one of device 1 from the account in time. The same path took the two
+# messages of the control (f07_baseline), so the refusal is the revocation's.
 f07_contact_refuses() {
-  F07_MESSAGE=$F07_MSG_BEFORE
-  f07_receive_from_account run-receive-revoked 20
-  f06_check "carol does not accept the message of the revoked device (exit $F01_RC)" test "$F01_RC" -eq 1
-  f06_check "carol's receive says no message arrived" f06_has "$F01_DIR/run-receive-revoked/stderr" 'pigeon-cli: no message arrived in time'
-  f06_check "carol's receive did not decrypt a message" f06_lacks "$F01_DIR/run-receive-revoked/stderr" 'message received and decrypted'
-  f06_check "carol's receive does not say the payload matches" f06_lacks "$F01_DIR/run-receive-revoked/stdout" 'payload matches'
+  f07_message
+  f07_cli run-send-after alice1 "$F07_MESSAGE" send --to "$F07_CARD_CAROL"
+  f06_check "device 1 sent carol a message after the revocation (exit $F01_RC)" test "$F01_RC" -eq 0
+  f06_check "send says the message of device 1 was sent" f06_has "$F01_DIR/run-send-after/stderr" 'message sent'
+  f07_receive_from_account run-receive-after 30
+  f06_check "carol accepted the message of device 1 from the account (exit $F01_RC)" test "$F01_RC" -eq 0
+  f06_check "carol's receive says the payload matches the message of device 1" f06_has "$F01_DIR/run-receive-after/stdout" 'payload matches'
+  f06_check "carol's receive names device 1 as the sender" grep -q -E '^sender: account [0-9a-f]{64} device 1$' "$F01_DIR/run-receive-after/stderr"
+  f06_check "carol's receive refused the kept message of the revoked device" test "$(grep -c -F 'skipped a blob that does not open' "$F01_DIR/run-receive-after/stderr")" -eq 1
 }
 
 # f07_revoked_device: device 2 does not know yet that it was revoked. It tries to

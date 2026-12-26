@@ -43,6 +43,8 @@ impl PrivateBehaviour {
                     public_key,
                 )
                 .with_agent_version(crate::node::agent_version())
+                // The listen addresses name the other networks of the host.
+                .with_hide_listen_addrs(true)
                 // With its cache, `identify` adds the addresses that a peer
                 // announced to the dials of that peer.
                 .with_cache_size(0),

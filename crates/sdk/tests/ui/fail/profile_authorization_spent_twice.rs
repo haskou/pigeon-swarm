@@ -4,19 +4,20 @@
 //! with the same `UserAuthorization` uses a moved value and
 //! does not compile (spec section 3.2, "Revoking a device").
 use pigeon_sdk::DeviceAuthPublicKey;
-use pigeon_sdk::{Profile, UserAuthorization, directory::DirectoryClient, port::DirectoryNode};
+use pigeon_sdk::{Profile, UserAuthorization, own_recheck::NetworkNodes, port::DirectoryConnector};
 
-async fn probe<N: DirectoryNode>(
+async fn probe<C: DirectoryConnector>(
     profile: &Profile,
-    directory: &mut DirectoryClient<N>,
+    connector: &C,
+    nodes: &[NetworkNodes],
     authorization: UserAuthorization,
     key: &DeviceAuthPublicKey,
 ) {
     let _ = profile
-        .publish_device_revocation(authorization, directory, key)
+        .revoke_device_in_networks(authorization, connector, nodes, key)
         .await;
     let _ = profile
-        .publish_device_revocation(authorization, directory, key)
+        .revoke_device_in_networks(authorization, connector, nodes, key)
         .await;
 }
 

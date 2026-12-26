@@ -82,7 +82,10 @@ fn the_owner_of_a_node_lets_an_account_in_with_the_file_of_its_join() {
 
     let printed = join(&account, &profile, b"n1", file.clone()).unwrap();
 
-    let account_id = printed.strip_prefix("account-id ").unwrap();
+    let after_the_name = printed.strip_prefix("account-id ").unwrap();
+    let (account_id, of_the_list) = after_the_name.split_once('\n').unwrap();
+    assert_eq!(account_id.len(), 64);
+    assert_eq!(of_the_list, "device-list-version 1\nactive-devices 1\n");
     assert_eq!(
         list(&account, &profile, &account.address),
         [
@@ -93,7 +96,8 @@ fn the_owner_of_a_node_lets_an_account_in_with_the_file_of_its_join() {
     );
     assert_eq!(
         account.node.add_member(&file),
-        format!("added {account_id}")
+        format!("added {after_the_name}"),
+        "the owner reads the numbers that the person reads"
     );
     let added = Instant::now();
     let both = [

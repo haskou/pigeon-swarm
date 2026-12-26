@@ -15,7 +15,7 @@ use std::{path::PathBuf, sync::LazyLock};
 use clap::{Arg, ArgAction, ArgGroup, Command, ValueHint, value_parser};
 use pigeon_sdk::MAX_ONE_TIME_PREKEYS_PER_PUBLISH;
 
-use super::NetworkIdBytes;
+use super::{NetworkIdBytes, PUBLIC_NETWORK_HEX};
 use crate::hex::{self, HexError};
 
 mod credentials;
@@ -157,9 +157,6 @@ fn allow_internal_addresses() -> Arg {
         .action(ArgAction::SetTrue)
 }
 
-/// The id of the public network as the hexadecimal that `--network` takes.
-const PUBLIC_NETWORK_HEX: &str = "7075626c6963";
-
 /// `add-contact`: the contact a card names, stored unverified, and its safety
 /// number (spec section 3.2, "Verification"). It reaches the nodes the card names
 /// and takes no `--node`.
@@ -185,15 +182,12 @@ fn add_contact() -> Command {
                 .required(true),
         )
         .arg(
-            Arg::new(id::NETWORK)
-                .long("network")
-                .value_name("NETWORK")
-                .help(
-                    "The network to ask the card's nodes in, and no other one, as the hexadecimal \
-                     of its id (1 to 255 bytes); the public network by default",
-                )
-                .default_value(PUBLIC_NETWORK_HEX)
-                .value_parser(single_network_id),
+            network(
+                "The network to ask the card's nodes in, and no other one, as the hexadecimal \
+                 of its id (1 to 255 bytes); the public network by default",
+            )
+            .required(false)
+            .default_value(PUBLIC_NETWORK_HEX),
         )
 }
 
@@ -331,6 +325,16 @@ fn one_time_prekeys() -> Arg {
         .help("How many one-time prekeys to publish (one batch holds at most 100)")
         .value_parser(value_parser!(usize))
         .default_value(DEFAULT_ONE_TIME_PREKEYS.as_str())
+}
+
+/// `--network` of a command that works in one network, required, with its `help`.
+fn network(help: impl Into<String>) -> Arg {
+    Arg::new(id::NETWORK)
+        .long("network")
+        .value_name("NETWORK")
+        .help(help.into())
+        .required(true)
+        .value_parser(single_network_id)
 }
 
 /// Reads a network id given as hexadecimal.

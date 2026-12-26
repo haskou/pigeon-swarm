@@ -6,13 +6,21 @@ edit transport replaced (see "Edit transport") and checks added (see "Own-page c
 security policy", "Closed surface" and "Event route"). The root manifest points
 `[patch.crates-io]` at this folder, so `pigeon-client` uses this copy and no other.
 
-The folder was read for security at commit `7aa18ac5abffc917978c5d83aa8226e860875870` (as text;
+The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791` (as text;
 nothing was run in that reading), when its content had the git tree hash
-`349c3223a6767453f11c91b151c85f26cf3bde97` (`git rev-parse <commit>:vendor/dioxus-desktop`
-prints it). Changed after that reading: `muda` without `libxdo`, no default menu bar on Linux,
+`0462accb28493787c2b612ab914a2bd1d6ffddd2` (`git rev-parse <commit>:vendor/dioxus-desktop`
+prints it). That reading took every line that changed since commit
+`7aa18ac5abffc917978c5d83aa8226e860875870`, and the list of the files that differ from the release.
+The older changes to the release were read at that earlier commit, also as text, when the tree hash was
+`349c3223a6767453f11c91b151c85f26cf3bde97`; the later reading did not read them again.
+Changed between the two: `muda` without `libxdo`, no default menu bar on Linux,
 the start of the webview library on Linux (`src/webkit_env.rs`), the check of its sandbox, the
 message without a webview and the refused GTK inspector (`src/webkit_sandbox.rs`, with the `gtk`
-dependency), the refused press on a link, and `tao` without its feature `x11`.
+dependency), the refused press on a link, the script against a held Enter key, `tao` without its
+feature `x11`, the removed option `with_disable_dma_buf_on_wayland`, the words on the stored state of
+AppKit (`src/input_defaults.rs`, comments and one test name), tests that build the webview attributes
+without a context, and the removal of `.cargo-ok` and `.vscode/settings.json`.
+Changed after the later reading: this file, and nothing else.
 `tools/guards/metadata_check.py` holds the reviewed sha256 of each file as it is now; a changed
 file fails `just guards-scan`.
 
@@ -22,7 +30,8 @@ file fails `just guards-scan`.
 - Its sha256 is `236deb81f1a04de704fb80cf7838c65607441c76914de2e036709540c540a39d`.
 - Licence: `MIT OR Apache-2.0` (Jonathan Kelley and the Dioxus authors); the patched files keep
   the crate's own licence.
-- Removed from the unpacked crate: `.cargo-ok` (a mark of cargo) and `.vscode/settings.json` (editor).
+- Removed from the unpacked crate: `.cargo-ok` (a mark of cargo), `.vscode/settings.json` (editor) and
+  `Cargo.lock` (the root build uses the lock file of the repository).
 - To read only the changed lines, unpack the `.crate` beside this folder and run
   `diff -ru dioxus-desktop-0.7.10/src vendor/dioxus-desktop/src` and
   `diff -u dioxus-desktop-0.7.10/Cargo.toml vendor/dioxus-desktop/Cargo.toml`.
@@ -31,10 +40,6 @@ file fails `just guards-scan`.
   `src/own_page.rs`, `src/source_rules.rs` (tests only), `src/input_defaults.rs`,
   `src/webkit_features.rs` (macOS only), `src/wiping_alloc.rs`, `src/malloc_scribble.rs`,
   `src/webkit_env.rs`, `src/webkit_sandbox.rs`.
-- Size: 2 459 lines removed and 2 514 added in `src` (`-` and `+` lines of `diff -ruN` over the
-  two `src` folders without the 24 file header lines, 2026-12-06), plus three binary assets
-  deleted. Most of the added lines are
-  tests and doc comments.
 
 ## Why
 
@@ -48,9 +53,9 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
 - Removed dependencies: `image`, `infer`, `rfd`, `tray-icon`, `global-hotkey`, `webbrowser`,
   `dioxus-devtools`.
 - Removed with the edit transport: `tungstenite` (both target tables), `rand`, `subtle`. They
-  leave the closure of `pigeon-client` together with `httparse`, `sha1`, `data-encoding`,
+  left the closure of `pigeon-client` together with `httparse`, `sha1`, `data-encoding`,
   `rand_core` 0.9, `rand_chacha` 0.9, `getrandom` 0.3 and three crates of other targets
-  (`r-efi`, `wasip2`, `wit-bindgen`): 425 to 413 packages over all targets.
+  (`r-efi`, `wasip2`, `wit-bindgen`).
 - Removed with the window-state code: `signal-hook` (`cfg(unix)`).
 - Added: `zeroize` 1.9.1 (already in the workspace and the lock): the event body, the form data
   and the edit batches are wiped.
@@ -107,6 +112,10 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
   `pub use protocol::DEFAULT_CONTENT_SECURITY_POLICY` (the client's test compares against it),
   `pub use wiping_alloc::WipeOnFree` and `pub use malloc_scribble::scribble_freed_memory` (see
   "Freed memory").
+- Added `mod webkit_env` with the re-export `prepare_webkit_environment`, and `mod webkit_sandbox` with
+  the re-exports `check_webkit_sandbox`, `show_plain_message` and `SandboxUnavailable`: the start of the
+  webview library on Linux, the check of its sandbox, and the message without a webview (see "Web
+  process on Linux").
 
 ### `src/ipc.rs`
 
@@ -274,25 +283,12 @@ What replaced what:
   webview can reach the custom protocol.
 - Page side: the inline script of `module_loader` replaces two methods of `window.interpreter`,
   `waitForRequest` (one `fetch`, then `rafEdits`) and `markEditsFinished` (add one to the count,
-  ask again). `dioxus-interpreter-js` is not changed or rebuilt. No edit goes through
-  `evaluate_script`.
+  ask again). This needs no change of `dioxus-interpreter-js`; the copy of that crate has changes for
+  other reasons (`vendor/dioxus-interpreter-js/PIGEON-PATCH.md`). No edit goes through `evaluate_script`.
 
 Why: a listener on loopback takes connections from every local process and from any page in the
 user's browser, so the handshake parser read input from strangers, and everything the window
 shows crossed loopback in clear.
-
-Size, by `diff -ruN` against the state before this change:
-
-| File | Added | Removed | Note |
-| --- | --- | --- | --- |
-| `src/edits.rs` | 181 | 444 | 238 lines now (501 upstream): 188 of code and comments, a test module of 50 |
-| `src/protocol.rs` | 40 | 19 | 23 of the added lines are the page script |
-| `src/webview.rs` | 1 | 20 | |
-| `src/app.rs` | 0 | 3 | |
-| `Cargo.toml` | 0 | 18 | `tungstenite` twice, `rand`, `subtle` |
-
-Total in `src`: 222 added, 486 removed. (`diff -u` of `edits.rs` alone aligns five lines
-differently and reports 186 and 449; the file sizes are the same.)
 
 Invariants:
 
@@ -365,7 +361,7 @@ the check is about a frame of another origin.
    creates no folder under `~/Library/WebKit`, `~/Library/Caches` or `~/Library/HTTPStorages`
    (`localStorage` still takes a write, in memory). Re-measured 2026-12-06 with a fresh bundle id
    launched through LaunchServices: no such folder after the run. (A folder that an earlier
-   persistent spike run left under another id was touched; deleting those needs the user's OK.)
+   run with a persistent store left under another id was touched.)
 3. Downloads. `wry` allows every download by default; the webview is built with a handler that
    refuses. Measured: a click on an `a download` writes nothing to `~/Downloads`.
 4. Runtime queries (`src/query.rs`). Upstream built the script of a query with the
@@ -463,7 +459,7 @@ through `serde_json::Value` (copies of every string, an error text built from th
   (`with_disable_drag_drop_handler(false)`, banned in the client) still replaces it.
 - Held by `the_drag_script_runs_second_in_every_configuration` and
   `every_webview_starts_without_inspector_store_download_or_drop_callback`. Not measured with real
-  input (needs the user's grant of the input tool).
+  input.
 
 ## Held Enter key
 
@@ -549,9 +545,8 @@ inspector before, and opens nothing now.
   WebKitGTK 2.54.4.
 - The measurement harness (an example of the client with the `dioxus` feature `document`) is
   not part of the patch.
-- `muda` 0.17.2 depends on `png` on macOS without a feature gate (`platform_impl/macos/icon.rs`,
-  encoder only, reached only when a menu item has an icon). This crate passes no icon; `png` is
-  still linked.
+- The copy of `muda` in `vendor/muda` does not depend on `png`, so no PNG encoder is linked through it;
+  its `PIGEON-PATCH.md` says what was removed. This crate passes no icon to a menu item.
 - `anyhow` is no longer used by `src`; `async-trait`, `dunce`, `percent-encoding` and
   `core-foundation` were already unused upstream; `base64` is used only by a test of
   `src/webview.rs` since the header route is gone. All six are still runtime dependencies in
@@ -560,8 +555,6 @@ inspector before, and opens nothing now.
   which the published manifest does not declare, and the root build never compiles it.
 - Only macOS arm64 and Linux x86-64 with `tokio_runtime` were built. Other targets and the build
   without `tokio_runtime` are untested.
-- Four tests of `src/webview.rs` fail on Linux, before the patch of the web process and after it: they
-  build a webview context, and nothing in them starts GTK.
 - Edit transport, not verified: Windows, Android and iOS (their webviews may send other
   headers, and upstream left long-polling "due to bugs in wry on android"); a frame of an
   `http:` or `https:` origin (the navigation handler denies every frame, so only a sandboxed
@@ -582,7 +575,7 @@ inspector before, and opens nothing now.
 
 - Upstream (`github.com/DioxusLabs/dioxus`) has no feature that switches these parts off, and
   no edit transport without a socket.
-  No issue or pull request was sent; one needs the user's OK.
+  No issue or pull request was sent.
 - Remove this folder and its `[patch.crates-io]` entry when an upstream release puts the tray
   icon, hotkeys, file dialogs, the icon decode, `webbrowser` and the hot-reload client behind
   features that default builds can leave off, and sends edits without a listener.

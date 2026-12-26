@@ -6,6 +6,12 @@
 `fuzz/Cargo.toml` point `[patch.crates-io]` at this folder, so `libp2p` (TCP) and `libp2p-quic`
 (QUIC) build their TLS configuration from this copy and no other.
 
+The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791`: every
+line that differs from the release, as text; nothing was run in that reading. Its content then had the git
+tree hash `13707a19720b61275998f2061dd800512284f9d4` (`git rev-parse <commit>:vendor/libp2p-tls`
+prints it). Changed after that reading: this file, and nothing else. `tools/guards/metadata_check.py`
+holds the reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
+
 ## Pristine source
 
 - Pristine file: `libp2p-tls-0.7.0.crate` from crates.io, unpacked byte for byte before any change.

@@ -4,7 +4,7 @@
 
 use clap::{Arg, ArgAction, Command};
 
-use super::{id, single_network_id, with_profile};
+use super::{id, network, with_profile};
 
 pub(super) fn end_network() -> Command {
     with_profile(Command::new("end-network"))
@@ -18,7 +18,9 @@ pub(super) fn end_network() -> Command {
              The command is refused while a device removed from the account may still have access \
              to the network, because no node there has taken the device list yet.",
         )
-        .arg(network("The network whose use ends"))
+        .arg(network(
+            "The network whose use ends, as the hexadecimal of its id (1 to 255 bytes)",
+        ))
         .arg(
             Arg::new(id::EVEN_IF_REVOCATION_WAITS)
                 .long("even-if-revocation-waits")
@@ -39,17 +41,7 @@ pub(super) fn use_network() -> Command {
              or ended comes back. No node is asked: run `receive` in that network afterwards, which \
              opens the mailbox, reads what contacts wrote meanwhile and tells them.",
         )
-        .arg(network("The network to use again"))
-}
-
-/// `--network`, whose help begins with `what`.
-fn network(what: &str) -> Arg {
-    Arg::new(id::NETWORK)
-        .long("network")
-        .value_name("NETWORK")
-        .help(format!(
-            "{what}, as the hexadecimal of its id (1 to 255 bytes)"
+        .arg(network(
+            "The network to use again, as the hexadecimal of its id (1 to 255 bytes)",
         ))
-        .required(true)
-        .value_parser(single_network_id)
 }

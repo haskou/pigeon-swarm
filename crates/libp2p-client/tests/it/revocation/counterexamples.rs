@@ -23,7 +23,6 @@ use pigeon_sdk::{
 
 use super::scene::{LIST_FETCH, LIST_PUBLISH, Scene};
 use super::{error_of, reconciled_as, revoked_as};
-use crate::support::through;
 
 /// The version the lying node names in its `STALE`: the one the device just
 /// sent, which the node does not serve.
@@ -187,11 +186,7 @@ async fn a_second_revocation_of_a_kept_key_that_no_node_serves_publishes_it() {
 async fn a_removed_device_revokes_no_other_device_so_its_kept_tombstone_never_leaves() {
     let scene = Scene::start().await;
     let plan = FaultPlan::new(drop_publish_then_blind());
-    let mut directory = through(&scene.address, &plan).await;
-    let own = scene
-        .profile
-        .publish_own_key_revocation(scene.authorization(), &mut directory)
-        .await;
+    let own = scene.revoke_own_key(&plan).await;
     let own = error_of(own, "the self-revocation never reached the node");
     assert!(
         own.kept(),

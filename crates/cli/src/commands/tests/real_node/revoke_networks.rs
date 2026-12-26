@@ -10,7 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pigeon_sdk::{NetworkId, NetworkStanding, Profile};
+use pigeon_sdk::{
+    AccountId, NetworkId, NetworkStanding, Profile,
+    directory::{DirectoryClient, ServedDeviceList},
+    error::TransportError,
+    port::DirectoryConnector,
+};
 
 use crate::{
     args::{
@@ -23,7 +28,7 @@ use crate::{
         use_network,
     },
     notice_support::{
-        Fixture, PASSWORD, connector, create_first_device, identity_node_with,
+        Fixture, PASSWORD, check_own_list_in, connector, create_first_device, identity_node_with,
         node_process::{NodeProcess, PRIVATE_NETWORK},
         observe_own_list, recovery_of, reopen, runtime,
     },
@@ -324,6 +329,125 @@ fn is_served_to_the_second_device(fixture: &Fixture) -> bool {
     let networks = block_on(networks).unwrap();
     let served = networks.iter().find(|entry| entry.network == network);
     served.is_some_and(|entry| entry.standing == NetworkStanding::Available)
+}
+
+/// The file of a join with `list`, a device list of the account, in the place of the one it holds:
+/// the length of each record in 4 bytes, big-endian, and its bytes (ADR 0038 section 2.2).
+fn with_the_list(member_file: &[u8], list: &[u8]) -> Vec<u8> {
+    let (length, _) = member_file.split_first_chunk::<4>().unwrap();
+    let document = 4 + usize::try_from(u32::from_be_bytes(*length)).unwrap();
+    let length = u32::try_from(list.len()).unwrap().to_be_bytes();
+    [&member_file[..document], &length, list].concat()
+}
+
+/// A connection of the device of `profile` in [`PRIVATE_NAME`]. The node answers a stranger as a
+/// member until the first request, so only what it serves there says who may enter.
+async fn enter(
+    profile: &Profile,
+    address: &str,
+) -> DirectoryClient<<pigeon_libp2p_client::Libp2pConnector as DirectoryConnector>::Node> {
+    let network = NetworkId::new(PRIVATE_NAME.to_vec()).unwrap();
+    let entry = profile.network_entry(&network).unwrap();
+    DirectoryClient::connect(&connector(), entry, address)
+        .await
+        .unwrap()
+}
+
+/// The device list that the node serves on a new connection of the device of `profile` in
+/// [`PRIVATE_NAME`].
+async fn served_there(
+    profile: &Profile,
+    address: &str,
+    account_id: &AccountId,
+) -> Result<ServedDeviceList, TransportError> {
+    let mut directory = enter(profile, address).await;
+    directory.fetch_device_list(*account_id.as_bytes()).await
+}
+
+/// Somebody gives the owner of a node a member file with the device list from before a revocation
+/// that every network took. The next check of the device that stayed closes the network to the
+/// revoked one, also on a connection that it has open.
+#[test]
+fn an_older_member_file_lets_a_revoked_device_in_until_the_next_check_only() {
+    let node = identity_node_with(&[
+        "--private-network",
+        PRIVATE_NETWORK,
+        "--request-burst",
+        "200",
+    ]);
+    let (fixture, profile) = account_at(node, &[b"public"]);
+    let address = &fixture.address;
+    let network = NetworkId::new(PRIVATE_NAME.to_vec()).unwrap();
+    let kept = |account_id: &AccountId| {
+        let records = profile.published_records(account_id).unwrap().unwrap();
+        records.records_to_hand_out().unwrap().1.to_vec()
+    };
+    let joined = |profile: &Profile| {
+        let connector = connector();
+        block_on(profile.join_network(&connector, &network, address)).unwrap()
+    };
+    let account_id = pigeon_sdk::DeviceAccount::from_seed_bytes(
+        fixture.seed.as_bytes(),
+        pigeon_sdk::RegistrationId::generate(),
+    )
+    .unwrap()
+    .account_id()
+    .unwrap();
+    let before = kept(&account_id);
+    revoke(&fixture, &profile, false);
+    let member_file = with_the_list(&joined(&profile).member_file, &before);
+    assert!(!devices(&profile).contains("revocation"), "none waits");
+    let file = fixture.directory.path().join("older-member");
+    pigeon_test_support::files::write(&file, member_file).unwrap();
+
+    let added = fixture.node.add_member(&file);
+
+    assert!(
+        added.ends_with("\ndevice-list-version 2\nactive-devices 2\n"),
+        "the owner sees the older list: {added}"
+    );
+    let revoked = reopen(&fixture.second_profile, PASSWORD.as_bytes());
+    // One runtime for every connection: the open one lives on it.
+    let runtime = runtime();
+    let since = Instant::now();
+    while runtime
+        .block_on(served_there(&revoked, address, &account_id))
+        .is_err()
+    {
+        assert!(since.elapsed() < TAKEN_WITHIN, "the member is not served");
+        thread::sleep(Duration::from_millis(250));
+    }
+    let mut open = runtime.block_on(enter(&revoked, address));
+    let let_in = runtime.block_on(open.fetch_device_list(*account_id.as_bytes()));
+    assert!(let_in.unwrap().is(&before), "the revoked device is let in");
+
+    check_own_list_in(&profile, &account_id, &network, address);
+
+    let served = runtime.block_on(served_there(&profile, address, &account_id));
+    assert!(
+        served.unwrap().is(&kept(&account_id)),
+        "the node serves the list with the revocation"
+    );
+    assert!(
+        !devices(&profile).contains("revocation"),
+        "it took the list"
+    );
+    // `ERROR_CODE_NOT_FOUND` of `directory.proto`.
+    let not_found = 6.try_into().unwrap();
+    let refused = |answer: Result<ServedDeviceList, TransportError>, connection| {
+        assert!(
+            matches!(&answer, Err(TransportError::DirectoryRefused { code, .. }) if *code == not_found),
+            "the revoked device is served on {connection}"
+        );
+    };
+    refused(
+        runtime.block_on(open.fetch_device_list(*account_id.as_bytes())),
+        "its open connection",
+    );
+    refused(
+        runtime.block_on(served_there(&revoked, address, &account_id)),
+        "a new connection",
+    );
 }
 
 #[test]

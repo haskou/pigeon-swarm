@@ -460,15 +460,27 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
     let account =
         DeviceAccount::from_seed_bytes(seed_text.as_bytes(), RegistrationId::generate()).unwrap();
     let account_id = account.account_id().unwrap();
-    let records = profile.published_records(&account_id).unwrap().unwrap();
+    let public = pigeon_sdk::NetworkId::public();
+    check_own_list_in(profile, &account_id, &public, address);
+}
+
+/// The check of the own `DeviceList` in `network` at the node at `address`, by the device of
+/// `profile`, which belongs to `account_id`.
+pub fn check_own_list_in(
+    profile: &Profile,
+    account_id: &pigeon_sdk::AccountId,
+    network: &pigeon_sdk::NetworkId,
+    address: &str,
+) {
+    let records = profile.published_records(account_id).unwrap().unwrap();
     runtime()
         .block_on(check_own_device_list(
             profile,
             &connector(),
             &FirstNode,
-            &pigeon_sdk::NetworkId::public(),
+            network,
             &[address.to_owned()],
-            &account_id,
+            account_id,
             records.identity_doc().keys(),
         ))
         .unwrap();

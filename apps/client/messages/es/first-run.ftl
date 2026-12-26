@@ -427,7 +427,7 @@ first-run-restore-finish = Terminar la restauración
 first-run-restore-done-title = Tu cuenta está restaurada
 first-run-restore-done-text = Tu cuenta ya está en este dispositivo.
 first-run-restore-done-history = Los mensajes de antes no están en este dispositivo.
-first-run-restore-done-devices = Tus otros dispositivos siguen en tu cuenta, también uno que hayas perdido, hasta que los quites.
+first-run-restore-done-devices = Tus otros dispositivos siguen en tu cuenta, también uno que hayas perdido o que te hayan robado. Siguen recibiendo tus mensajes, y esta aplicación todavía no puede quitarlos.
 first-run-restore-removed-title = La restauración sin terminar se quitó
 first-run-restore-removed-text = No había enviado nada a ningún nodo. Escribe tu semilla para empezar la restauración de nuevo.
 first-run-restore-revoked-title = Este dispositivo se quitó de tu cuenta
@@ -441,7 +441,7 @@ first-run-restore-devices-changed-text = Ocurrió mientras se añadía este disp
 first-run-restore-list-not-taken-title = El nodo no añadió este dispositivo
 first-run-restore-list-not-taken-text = No aceptó la lista nueva de tus dispositivos. Inténtalo de nuevo en un momento.
 first-run-restore-not-listed-title = Este nodo no muestra este dispositivo en tu cuenta
-first-run-restore-not-listed-text = Comprueba que es el nodo con el que empezó la restauración e inténtalo de nuevo. Si quitaste este dispositivo desde otro, esta restauración no se puede terminar. Tu semilla sigue sirviendo: puedes restaurar tu cuenta en otra carpeta de perfil.
+first-run-restore-not-listed-text = Comprueba que es el nodo con el que empezó la restauración e inténtalo de nuevo. Si este dispositivo se quitó de tu cuenta, esta restauración no se puede terminar. Tu semilla sigue sirviendo: puedes restaurar tu cuenta en otra carpeta de perfil.
 first-run-restore-folder-taken-text = Mientras tanto se creó una cuenta en esta carpeta, y no se ha tocado. Para restaurar, elige otra carpeta de perfil.
 first-run-restore-other-account-title = Esa semilla es de otra cuenta
 first-run-restore-other-account-text = No es la de la cuenta que este ordenador empezó a restaurar. Comprueba la semilla con tus notas.
@@ -495,7 +495,7 @@ first-run-restore-folder-then = Allí elige «Ya tengo una cuenta». A partir de
 first-run-restore-folder-double-click-macos = Un doble clic no la abre: abre la carpeta predeterminada de la aplicación o trae al frente la ventana que ya está abierta.
 first-run-restore-folder-double-click-linux = Si abres la aplicación sin esa línea, no se abre esa cuenta: se abre la carpeta predeterminada de la aplicación.
 first-run-restore-folder-nothing = Si no se abre nada, comprueba que la ruta esté completa.
-first-run-restore-folder-keep = Conserva esta carpeta. La semilla no recupera los mensajes ni los contactos que solo están aquí. Hasta que quites este dispositivo de tu cuenta, seguirá formando parte de ella.
+first-run-restore-folder-keep = Conserva esta carpeta. La semilla no recupera los mensajes ni los contactos que solo están aquí. Restaurar en una carpeta nueva no quita este dispositivo de tu cuenta.
 
 ## A new profile folder for any account
 

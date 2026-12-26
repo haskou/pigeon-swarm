@@ -28,10 +28,10 @@ use super::{
     Device,
     world::{
         ACCOUNT_NODE, BUNDLE_NODE, Member, PASSWORD_FIRST, World, account_roles, contact_roles,
-        copy_profile, directory_of, environment_of, network, replicate_records, unix_secs,
+        copy_profile, environment_of, network, replicate_records, unix_secs,
     },
 };
-use crate::support::only_node::OnlyNode;
+use crate::support::{self, only_node::OnlyNode};
 
 /// The longest a deadline can be (spec section 4.5.7: 48 h), with a margin for
 /// the probe to tell a missing round from a late one.
@@ -51,12 +51,18 @@ impl World {
             .authorize(PASSWORD_FIRST.as_bytes())
             .unwrap();
         let key = self.second.profile.device_public_key().unwrap();
-        let mut directory = directory_of(self.node(BUNDLE_NODE)).await;
-        self.first
+        let reach = self
+            .first
             .profile
-            .publish_device_revocation(authorization, &mut directory, &key)
+            .revoke_device_in_networks(
+                authorization,
+                &support::connector(),
+                &support::public_node(self.node(BUNDLE_NODE)),
+                &key,
+            )
             .await
             .expect("the revocation is published");
+        assert_eq!(reach.unreached, [], "the one network of the account");
         replicate_records(&self.first, self.node(BUNDLE_NODE), &self.addresses[1..]).await;
         if let Some(third) = &self.third {
             self.observe(third).await;

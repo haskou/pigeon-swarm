@@ -48,7 +48,8 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{
-    DeviceFingerprint, Profile, directory::DirectoryClient, port::DirectoryConnector,
+    DeviceFingerprint, NetworkId, NetworkNodes, Profile, directory::DirectoryClient,
+    port::DirectoryConnector,
 };
 
 use super::{
@@ -380,11 +381,12 @@ fn remove_at_the_node(fixture: &Fixture, profile: &Path) {
     let _slot = exclusive_memory_lock();
     let device = reopen(profile, PASSWORD.as_bytes());
     let authorization = device.authorize(PASSWORD.as_bytes()).unwrap();
-    runtime().block_on(async {
-        let mut directory = directory_of(&fixture.address).await;
-        device
-            .publish_own_key_revocation(authorization, &mut directory)
-            .await
-            .unwrap();
-    });
+    let connector = crate::notice_support::connector();
+    let nodes = [NetworkNodes::new(
+        NetworkId::public(),
+        vec![fixture.address.clone()],
+    )];
+    runtime()
+        .block_on(device.revoke_own_key_in_networks(authorization, &connector, &nodes))
+        .unwrap();
 }

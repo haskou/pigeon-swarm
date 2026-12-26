@@ -6,6 +6,7 @@
 //! are no proof is told in `recovery/tests/removed_device.rs` of `pigeon-sdk`.
 
 use pigeon_sdk::{
+    DeviceIdentity,
     profile::ProfileRemoved,
     recovery::{Finish, GateResult, RecoveryCandidate},
 };
@@ -13,6 +14,7 @@ use pigeon_sdk::{
 use super::{
     resume::{recovery_whose_list_answer_was_lost, resume_via},
     resume_publication::{relay_account, resume_over, stopped_by},
+    scene::FIRST_PROFILE_FILE,
     *,
 };
 
@@ -25,23 +27,32 @@ async fn second_key(address: &str, first: &FirstDevice) -> DeviceAuthPublicKey {
         .unwrap()
 }
 
-/// The first device of the account removes `key`, as the user does it there.
+/// The first device of the account removes `key`, as the user does it there: its profile in
+/// `folder` is opened again after `identity`, which made it, is closed.
 async fn remove_from_the_first_device(
     address: &str,
-    first: &FirstDevice,
+    identity: DeviceIdentity,
+    folder: &tempfile::TempDir,
     key: &DeviceAuthPublicKey,
 ) {
-    let authorization = first.identity.authorize(PASSWORD.as_bytes()).unwrap();
-    let revoked = first
-        .identity
-        .publish_device_revocation(
+    drop(identity);
+    let first = Profile::open_existing_in(
+        &folder.path().join(FIRST_PROFILE_FILE),
+        PASSWORD.as_bytes(),
+        &support::test_cost_environment(),
+    )
+    .unwrap();
+    let authorization = first.authorize(PASSWORD.as_bytes()).unwrap();
+    let reach = first
+        .revoke_device_in_networks(
             authorization,
-            &mut directory_of(address).await,
+            &support::connector(),
+            &support::public_node(address),
             &sdk_key(key),
         )
         .await
         .unwrap();
-    assert!(revoked.published);
+    assert!(reach.revoked.published);
 }
 
 /// The listing of the recovery is confirmed and its keys were never signed: the answer to its list
@@ -114,7 +125,13 @@ async fn a_restore_whose_device_was_removed_before_its_keys_went_out_is_deleted(
     let scene = RecoveryScene::start().await;
     listed_with_no_keys_sent(&scene).await;
     let key = second_key(&scene.address, &scene.first).await;
-    remove_from_the_first_device(&scene.address, &scene.first, &key).await;
+    remove_from_the_first_device(
+        &scene.address,
+        scene.first.identity,
+        &scene.first.directory,
+        &key,
+    )
+    .await;
     let connector = FaultConnector::new(Fault::Forward);
 
     let resumed = resume_via(
@@ -139,7 +156,13 @@ async fn finishing_and_giving_up_do_not_apply_to_a_removed_device_whose_listing_
     let scene = RecoveryScene::start().await;
     listed_with_no_keys_sent(&scene).await;
     let key = second_key(&scene.address, &scene.first).await;
-    remove_from_the_first_device(&scene.address, &scene.first, &key).await;
+    remove_from_the_first_device(
+        &scene.address,
+        scene.first.identity,
+        &scene.first.directory,
+        &key,
+    )
+    .await;
     let path = recovered_path(&scene.directory);
 
     let finished = found_at(&scene.address, &scene.first.seed)
@@ -184,7 +207,7 @@ async fn a_restore_with_a_kept_publication_is_deleted_at_any_node_that_shows_the
         let directory = tempfile::tempdir().unwrap();
         stopped_by(Fault::LoseBatchAnswer, &address, &first, &directory).await;
         let key = second_key(&address, &first).await;
-        remove_from_the_first_device(&address, &first, &key).await;
+        remove_from_the_first_device(&address, first.identity, &first.directory, &key).await;
         relay_account(&address, &other_address, &first.seed).await;
         let asked = if the_first_node_is_down {
             drop(node);
@@ -213,7 +236,13 @@ async fn after_the_deletion_a_recovery_on_the_same_path_lists_a_new_device_with_
     let scene = RecoveryScene::start().await;
     listed_with_no_keys_sent(&scene).await;
     let removed_key = second_key(&scene.address, &scene.first).await;
-    remove_from_the_first_device(&scene.address, &scene.first, &removed_key).await;
+    remove_from_the_first_device(
+        &scene.address,
+        scene.first.identity,
+        &scene.first.directory,
+        &removed_key,
+    )
+    .await;
     delete_at(&scene.address, &scene.first.seed, &scene.directory).await;
 
     let recovered = activate(

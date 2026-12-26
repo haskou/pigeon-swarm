@@ -142,6 +142,35 @@ async fn two_nodes_with_one_key_connect_and_serve_nothing_but_identify() {
     assert!(listener.connected.contains(&dialer.local_peer_id()));
 }
 
+/// The addresses that a peer told `identify`.
+fn told_addresses(event: &SwarmEvent<PrivateBehaviourEvent>) -> Option<Vec<Multiaddr>> {
+    match event {
+        SwarmEvent::Behaviour(PrivateBehaviourEvent::Identify(identify::Event::Received {
+            info,
+            ..
+        })) => Some(info.listen_addrs.clone()),
+        _ => None,
+    }
+}
+
+/// Both listen, and a listen address of the host is one of its networks.
+#[tokio::test]
+async fn a_peer_with_the_key_of_the_network_hears_no_listen_address_of_the_host() {
+    let (mut there, mut here) = (Place::new(), Place::new());
+    let mut listener = member(&mut there, 7, &[]);
+    let peer = peer_flag(&listening(&mut listener).await);
+    let mut dialer = member(&mut here, 7, &["--private-peer", &peer]);
+    listening(&mut dialer).await;
+    dialer.dial_missing_peers();
+
+    let heard = tokio::join!(
+        until(&mut listener, told_addresses),
+        until(&mut dialer, told_addresses)
+    );
+
+    assert_eq!(heard, (Vec::new(), Vec::new()));
+}
+
 #[tokio::test]
 async fn a_listed_peer_whose_connection_closed_is_dialled_again() {
     let (mut there, mut here) = (Place::new(), Place::new());

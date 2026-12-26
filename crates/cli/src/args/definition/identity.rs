@@ -4,7 +4,8 @@
 use clap::{Arg, ArgAction, Command, value_parser};
 
 use super::{
-    ANSWER_MINE, ANSWER_NOT_MINE, id, network_id, one_time_prekeys, single_node, with_profile,
+    ANSWER_MINE, ANSWER_NOT_MINE, id, network, network_id, one_time_prekeys, single_node,
+    with_profile,
 };
 
 pub(super) fn create_identity() -> Command {
@@ -27,17 +28,15 @@ pub(super) fn create_identity() -> Command {
             "Node that takes the identity: a multiaddr ending in `/p2p/<peer-id>`",
         ))
         .arg(
-            Arg::new(id::NETWORKS)
-                .long("network")
-                .value_name("NETWORKS")
-                .help(
-                    "A network the identity enters, as the hexadecimal of its id (1 to 255 \
-                     bytes). Repeat the flag for several. The node takes a new identity only if \
-                     it lists a network that the node serves",
-                )
-                .required(true)
-                .action(ArgAction::Append)
-                .value_parser(network_id),
+            network(
+                "A network the identity enters, as the hexadecimal of its id (1 to 255 \
+                 bytes). Repeat the flag for several. The node takes a new identity only if \
+                 it lists a network that the node serves",
+            )
+            .id(id::NETWORKS)
+            .value_name("NETWORKS")
+            .action(ArgAction::Append)
+            .value_parser(network_id),
         )
         .arg(one_time_prekeys())
         .arg(

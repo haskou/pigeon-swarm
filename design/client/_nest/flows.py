@@ -412,7 +412,7 @@ def device(name, tags, detail, remove=True, glyph="device"):
 
 
 def device_list(new=False):
-    rows = [device("Laptop", [chip("This device", "info"), chip("Hardware-protected", "ok", "shield")], "Added 12 Oct 2026. To remove this device, use another linked device.", False),
+    rows = [device("Laptop", [chip("This device", "info"), chip("Hardware-protected", "ok", "shield")], "Added 12 Oct 2026. This app cannot remove this device yet.", False),
             device("Phone", [chip("System login", "line")], "Last active today. Added 3 Oct 2026.", glyph="phone"),
             device("Browser on a shared PC", [chip("Browser (less secure)", "warn", "alert")], "Last active 2 days ago. Added 8 Oct 2026.", glyph="globe")]
     if new:

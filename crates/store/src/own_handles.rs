@@ -362,7 +362,7 @@ impl OwnHandle {
     /// | Field | Bytes |
     /// | --- | --- |
     /// | format | 1: `0x03` |
-    /// | current name | flag; if 1: row (0 to 7, the choice and the held keys: 0 not published, none; 1 full handle only, full; 2 findable by name, both; 3 findable by name, name; 4 not published, full; 5 not published, name; 6 not published, both; 7 full handle only, both), name length `u8` (1 to 24), canonical name |
+    /// | current name | flag; if 1: row (0 to 7, the choice and the held keys: 0 not published, none; 1 full handle only, full; 2 findable by name, both; 3 findable by name, name; 4 not published, full; 5 not published, name; 6 not published, both; 7 full handle only, both), name length `u8` (3 to 24), canonical name |
     /// | `name_published_at` | flag; if 1: `u64` |
     /// | `last_version` | `u64` |
     /// | `last_published_at` | `u64` |

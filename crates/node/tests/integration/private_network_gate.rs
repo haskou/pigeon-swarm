@@ -317,6 +317,8 @@ async fn the_private_behaviour_denies_on_quic_a_peer_that_it_admits_on_tcp() {
 async fn the_private_behaviour_adds_no_address_that_a_peer_announced() {
     let mut server = swarm_with(private);
     let address = listen(&mut server, TCP_LISTEN).await;
+    // `identify` tells no listen address, so the peer announces it as an external one.
+    server.add_external_address(address.clone());
     let peer = *server.local_peer_id();
     let mut dialer = swarm_with(private);
     dialer

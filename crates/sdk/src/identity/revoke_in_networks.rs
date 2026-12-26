@@ -41,19 +41,32 @@ use crate::{
 
 impl Profile {
     /// Revokes `key`, the key of another device of the account, in every network of the account,
-    /// behind the password confirmation `authorization`: the checks and the one signed list of
-    /// [`Profile::publish_device_revocation`], sent once in each network of `nodes`. A network with
-    /// no entry in `nodes` counts as not reached, so the caller takes the networks from
-    /// [`Profile::newest_account_networks`]. A document of the account that joins the networks of
-    /// two devices is signed first when it is needed. The networks not reached stay named in the
+    /// behind the password confirmation `authorization` (spec section 3.2). One list is signed over
+    /// the kept list and those the nodes serve, every tombstone included, so no revoked key comes
+    /// back; it is kept before it leaves, and the rotation of the mailbox write keys starts in the
+    /// same keep (ADR 0027 section 2.8, trigger b). It is sent once in each network of `nodes`. A
+    /// network with no entry in `nodes` counts as not reached, so the caller takes the networks
+    /// from [`Profile::newest_account_networks`]. A document of the account that joins the networks
+    /// of two devices is signed first when it is needed. The networks not reached stay named in the
     /// profile ([`Profile::networks_without_revocation`]) and the check of the own list sends the
     /// list there later, also after a restart.
     ///
+    /// A key that the served lists show revoked already publishes nothing only when nothing is left
+    /// to sign: no offered key is recorded, the served list holds the devices of the join, and the
+    /// kept list is the served one or older. Otherwise the join is signed (ADR 0025 section 9.9).
+    ///
     /// # Errors
-    /// As [`Profile::publish_device_revocation`]. With `RevocationError::Sdk` no list was signed:
+    /// Before anything is read from the network: [`RevocationError::Authorization`] when the
+    /// authorization was made for another account or device; [`RevocationError::Profile`] when the
+    /// seed of the profile cannot be opened or its listing is unconfirmed
+    /// ([`ProfileError::ListingUnconfirmed`](crate::profile::ProfileError::ListingUnconfirmed));
+    /// [`RevocationError::Sdk`] with `OwnKeyStandby` or `OwnDeviceRemoved` for the standing of this
+    /// device, which then revokes no other device.
+    ///
+    /// With `RevocationError::Sdk` no list was signed: `OwnRecordInvalid` when `key` is in no list,
     /// `NoNodeAddress` when `nodes` names no node of a network of the account, and the first
-    /// failure when no network answered. An error after the keep is returned only when no network
-    /// took the list.
+    /// failure when no network answered. An error after the keep ([`RevocationError::kept`]) is
+    /// returned only when no network took the list.
     pub async fn revoke_device_in_networks<C: DirectoryConnector>(
         &self,
         authorization: UserAuthorization,
@@ -67,13 +80,16 @@ impl Profile {
     }
 
     /// Revokes the key of this device in every network of the account, as
-    /// [`Profile::revoke_device_in_networks`]. This device sends nothing after the call: the
+    /// [`Profile::revoke_device_in_networks`]. An active and a standby device may do it, a removed
+    /// one signs nothing (ADR 0027 section 2.4). This device sends nothing after the call: the
     /// networks the result names learn the revocation from another device of the account, once that
     /// device is opened.
     ///
     /// # Errors
-    /// As [`Profile::publish_own_key_revocation`], and the errors before the signature of
-    /// [`Profile::revoke_device_in_networks`].
+    /// [`OwnExitError::Refused`] for the standing of this device and for every failure before the
+    /// signature; [`OwnExitError::Profile`] when the seed of the profile cannot be opened;
+    /// [`OwnExitError::Revocation`] for an authorization made for another account or device, and
+    /// for a list that is kept and that no network took.
     pub async fn revoke_own_key_in_networks<C: DirectoryConnector>(
         &self,
         authorization: UserAuthorization,

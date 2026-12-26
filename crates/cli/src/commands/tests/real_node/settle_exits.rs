@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceFingerprint, DeviceId, PublishRequest, directory::DirectoryClient, error::TransportError,
+    DeviceFingerprint, DeviceId, NetworkId, NetworkNodes, PublishRequest, error::TransportError,
     port::DirectoryConnector,
 };
 
@@ -84,6 +84,14 @@ fn unconfirmed_leftover(account: &OneDevice, profile: &Path) {
     assert!(profile.exists(), "the refused recovery keeps its profile");
 }
 
+/// The node of `account`, in the one network of the account.
+fn node_of(account: &OneDevice) -> [NetworkNodes; 1] {
+    [NetworkNodes::new(
+        NetworkId::public(),
+        vec![account.address.clone()],
+    )]
+}
+
 /// A profile whose publication is stuck: its listing is confirmed and its bundle
 /// is kept, and the node refuses the bundle because a restored copy of the key
 /// revoked it. Returns the folder of the profile and its path.
@@ -100,14 +108,12 @@ fn stuck_profile(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
         let candidate = crate::notice_support::recovery_of(&account.address, &account.seed).await;
         let restored = crate::notice_support::reopen(&copy, NEW_PASSWORD);
         let authorization = restored.authorize(NEW_PASSWORD).unwrap();
-        let mut node = DirectoryClient::new(
-            crate::notice_support::connector()
-                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &account.address)
-                .await
-                .unwrap(),
-        );
         restored
-            .publish_own_key_revocation(authorization, &mut node)
+            .revoke_own_key_in_networks(
+                authorization,
+                &crate::notice_support::connector(),
+                &node_of(account),
+            )
             .await
             .unwrap();
         drop(restored);
@@ -390,17 +396,14 @@ fn remove_from_the_first_device(account: &OneDevice, profile: &Path) {
         .unwrap();
     let first = crate::notice_support::reopen(&account.first_profile, PASSWORD.as_bytes());
     let authorization = first.authorize(PASSWORD.as_bytes()).unwrap();
-    let revoked = block_on(async {
-        let node = crate::notice_support::connector()
-            .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &account.address)
-            .await
-            .unwrap();
-        first
-            .publish_device_revocation(authorization, &mut DirectoryClient::new(node), &key)
-            .await
-            .unwrap()
-    });
-    assert!(revoked.published);
+    let reach = block_on(first.revoke_device_in_networks(
+        authorization,
+        &crate::notice_support::connector(),
+        &node_of(account),
+        &key,
+    ))
+    .unwrap();
+    assert!(reach.revoked.published);
 }
 
 /// As `account_with_one_device`, on a node that answers every request of a test whose commands

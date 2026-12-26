@@ -66,7 +66,7 @@ async fn a_check_sends_the_list_to_a_node_that_holds_none() {
     assert_eq!(account.waiting(), []);
 }
 
-/// Only a network that waits for a revocation gets the list from a check.
+/// A node that holds no list gets it from a check only while its network waits.
 #[tokio::test]
 async fn a_check_of_a_network_that_does_not_wait_sends_nothing() {
     let account = TwoNetworks::new();

@@ -8,7 +8,7 @@
 //! class N connection to a randomly picked node (ADR 0021 section 2.13), never the node of the own
 //! mailbox while another is given: no long-lived connection and no fixed node ties the checks
 //! together. Any other fetch of the own list resets the timer of its network. The check is also
-//! what sends the kept list to a network that has not shown a revocation (ADR 0025 section 10),
+//! what sends the kept list to a network that lacks a revocation (ADR 0025 section 10),
 //! and, in the public network, what learns the networks that another device joined
 //! (`crate::own_doc`).
 //!
@@ -355,10 +355,10 @@ pub(crate) async fn check_own_device_list_crypto<C: DirectoryConnector>(
     check_at(profile, connector, network, address, account_id, keys).await
 }
 
-/// One check of `network` at the node at `address`. When the network has not shown the newest
-/// revocation of an own device and the node serves a list without it, or none, the kept list goes
-/// out once over the same connection (ADR 0025 section 10): a list that this device signed before,
-/// so nothing is signed here.
+/// One check of `network` at the node at `address`. When the node serves a list without a
+/// revocation of the kept one, the kept list goes out once over the same connection (ADR 0025
+/// section 10); when it serves none, or one that does not verify, only while the network waits for
+/// a revocation. This device signed that list before, so nothing is signed here.
 ///
 /// In the public network the own `IdentityDoc` is read first, because another device may have
 /// joined a network since. It comes before the list, whose errors end the check.
@@ -388,7 +388,7 @@ pub(crate) async fn check_at<C: DirectoryConnector>(
         Ok(served) => {
             let observed = served.observe_to_learn(profile, account_id, keys)?;
             (
-                profile.serves_less_than_kept(observed.bytes(), keys)?,
+                profile.note_list_checked(network.as_proto(), observed.bytes(), keys)?,
                 Ok(()),
             )
         }

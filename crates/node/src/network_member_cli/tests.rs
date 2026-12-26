@@ -4,7 +4,7 @@
 
 use std::{fs, path::Path};
 
-use pigeon_crypto::mothers;
+use pigeon_crypto::{device::DeviceId, identity_records::device_list::DeviceSet, mothers};
 use pigeon_platform::{data_dir::private_tempdir, error_chain::chain_text};
 use rusqlite::Connection;
 
@@ -60,10 +60,19 @@ impl Place {
 
     /// The file of an account with no device for the network `one`.
     fn member_file(&self, account: &mothers::Account) -> PathBuf {
-        let devices = pigeon_crypto::identity_records::device_list::DeviceSet::new();
+        self.member_file_with(account, 1, &DeviceSet::new())
+    }
+
+    /// The file of an account with `devices` in its list; both records have the version `version`.
+    fn member_file_with(
+        &self,
+        account: &mothers::Account,
+        version: u64,
+        devices: &DeviceSet,
+    ) -> PathBuf {
         let bytes = MemberRecords {
-            identity_doc: &account.doc(1, &["one"]),
-            device_list: &account.device_list(1, &devices),
+            identity_doc: &account.doc(version, &["one"]),
+            device_list: &account.device_list(version, devices),
         }
         .to_file()
         .unwrap();
@@ -104,11 +113,14 @@ fn bob() -> mothers::Account {
 fn an_account_is_added_listed_and_removed_by_the_text_of_its_id() {
     let place = Place::new();
     let account_id = alice().account_id_bytes();
-    let text = hex(&account_id);
+    let text = hex::encode(&account_id);
     assert_eq!(text.len(), 64);
     assert!(text.starts_with(&format!("{:02x}{:02x}", account_id[0], account_id[1])));
 
-    assert_eq!(place.add(&alice()).unwrap(), format!("added {text}\n"));
+    assert_eq!(
+        place.add(&alice()).unwrap(),
+        format!("added {text}\ndevice-list-version 1\nactive-devices 0\n")
+    );
     assert_eq!(
         place.run(MemberAction::List).unwrap(),
         format!("{text} lists_network yes active_devices 0\n")
@@ -130,6 +142,53 @@ fn an_account_is_added_listed_and_removed_by_the_text_of_its_id() {
         remove(),
         Err(MemberCliError::Member(MemberError::UnknownAccount))
     ));
+}
+
+/// The numbers tell the owner an older list from the newest one: a revoked device is not counted.
+#[test]
+fn an_added_account_shows_the_version_and_the_active_devices_of_its_list() {
+    let place = Place::new();
+    let mut devices = DeviceSet::new();
+    let keys: Vec<_> = (1..=3)
+        .map(|id| {
+            let key = mothers::device_auth_public_key();
+            devices.add(DeviceId::new(id).unwrap(), key).unwrap();
+            key
+        })
+        .collect();
+    let mut without_one = devices.clone();
+    without_one.revoke(&keys[1]).unwrap();
+
+    for (version, devices, active) in [(4, &devices, 3), (7, &without_one, 2)] {
+        let file = place.member_file_with(&alice(), version, devices);
+        let added = place.run(MemberAction::Add { file }).unwrap();
+        let (_, numbers) = added.split_once('\n').unwrap();
+        assert_eq!(
+            numbers,
+            format!("device-list-version {version}\nactive-devices {active}\n")
+        );
+    }
+}
+
+/// The answer reads every member after the change: a damaged one does not hide that the account
+/// entered.
+#[test]
+fn an_account_that_entered_beside_a_damaged_member_is_not_called_refused() {
+    let place = Place::new();
+    place.add(&alice()).unwrap();
+    let raw = Connection::open(place.records()).unwrap();
+    raw.execute("UPDATE device_lists SET join_state = x'00'", [])
+        .unwrap();
+
+    let added = place.add(&bob());
+
+    assert!(matches!(added, Err(MemberCliError::AddedNotRead(_))));
+    let places: i64 = raw
+        .query_row("SELECT count(*) FROM admitted_identities", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(places, 2);
 }
 
 #[test]

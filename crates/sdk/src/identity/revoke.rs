@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Publishing the revocation of another device of the account (spec section
-//! 3.2, "Revoking a device"), from a [`DeviceIdentity`] or
-//! from an opened [`Profile`]: both entries call [`publish_revocation`], the one
-//! body of the checks and of the publication over one connection. `revoke_in_networks` runs the
-//! same checks and the same publication for every network of the account.
+//! The checks and the publication of one revocation, of another device's key or of the own one
+//! (spec section 3.2, "Revoking a device"). `revoke_in_networks` is the one caller: it checks once
+//! and sends the one signed list to every network of the account.
 
 use pigeon_core::{account::Account, own_list::VerifiedOwnList};
 use pigeon_crypto::{account::AccountId, device_auth::DeviceAuthPublicKey};
 
-use super::DeviceIdentity;
 use crate::{
     directory::DirectoryClient,
     error::{RecordCause, SdkError},
-    identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey,
     own_list::{
         OwnListError, OwnListOperation, OwnListOutcome, OwnListSubject, PublishFailure,
         publish_noting_the_keep,
@@ -21,113 +17,6 @@ use crate::{
     profile::{Profile, SpentAuthorization, UserAuthorization, own_records::PublishedRecords},
     revocation::{RevocationError, Revoked},
 };
-
-impl DeviceIdentity {
-    /// The [`UserAuthorization`] of the gated operations of this identity (spec
-    /// section 3.2): one line over [`Profile::authorize`].
-    ///
-    /// # Errors
-    /// As [`Profile::authorize`].
-    pub fn authorize(
-        &self,
-        password: &[u8],
-    ) -> Result<UserAuthorization, crate::profile::ProfileError> {
-        self.profile.authorize(password)
-    }
-
-    /// Signs, keeps and publishes the `DeviceList` that revokes `key`, the key
-    /// of another device of the account, behind the password confirmation
-    /// `authorization` (spec section 3.2). The list is built from the lists the
-    /// profile kept and the one the node serves, every tombstone included, so
-    /// no revoked key comes back; it is kept before it leaves, and the
-    /// rotation of the mailbox write keys starts in the same keep (ADR 0027
-    /// section 2.8, trigger b). Nothing is returned that could be published
-    /// again: a second publication reads the kept list as its floor.
-    ///
-    /// A device that is on standby or removed revokes no other device. A key
-    /// the served list shows revoked already publishes nothing only when
-    /// nothing is left to sign: no offered key is recorded, the served list
-    /// holds the devices of the join, and the kept list is the served one or
-    /// older. Otherwise the join is signed (ADR 0025 section 9.9).
-    ///
-    /// # Errors
-    /// [`RevocationError::Authorization`] when the authorization was made for
-    /// another account or device; [`RevocationError::Sdk`] with
-    /// `OwnKeyStandby` or `OwnDeviceRemoved` for the standing of this device
-    /// (nothing is sent), with `OwnRecordInvalid` when `key` is in no list and
-    /// for the transport; [`RevocationError::Profile`] when the profile no
-    /// longer opens as an identity (its listing is unconfirmed);
-    /// [`RevocationError::StaleNotConfirmed`],
-    /// [`RevocationError::DeviceListConflict`] and
-    /// [`RevocationError::VersionFloorNotReached`] as for every publication of
-    /// the own list.
-    pub async fn publish_device_revocation<N: DirectoryNode>(
-        &self,
-        authorization: UserAuthorization,
-        directory: &mut DirectoryClient<N>,
-        key: &SdkDeviceAuthPublicKey,
-    ) -> Result<Revoked, RevocationError> {
-        publish_revocation(
-            &self.account,
-            &self.profile,
-            authorization,
-            directory,
-            Some(key.to_crypto()),
-        )
-        .await
-    }
-}
-
-impl Profile {
-    /// Signs, keeps and publishes the `DeviceList` that revokes `key`, the key
-    /// of another device of the account, from an opened profile, behind the
-    /// password confirmation `authorization` (spec section 3.2). It is the
-    /// entry of a front end after the unlock, which holds a `Profile` and no
-    /// [`DeviceIdentity`]; it runs the same body as
-    /// [`DeviceIdentity::publish_device_revocation`], so the list, the keep,
-    /// the rotation of the mailbox write keys (ADR 0027 section 2.8, trigger b)
-    /// and the checks are the same, in the same order. No signed bytes are
-    /// returned.
-    ///
-    /// A profile whose listing is unconfirmed (a recovery that did not settle)
-    /// revokes nothing, and a device that is on standby or removed revokes no
-    /// other device; each is refused before anything is read from the network.
-    ///
-    /// # Errors
-    /// As [`DeviceIdentity::publish_device_revocation`], and
-    /// [`RevocationError::Profile`] when the seed of the profile cannot be
-    /// opened or its listing is unconfirmed
-    /// ([`ProfileError::ListingUnconfirmed`](crate::profile::ProfileError::ListingUnconfirmed)).
-    pub async fn publish_device_revocation<N: DirectoryNode>(
-        &self,
-        authorization: UserAuthorization,
-        directory: &mut DirectoryClient<N>,
-        key: &SdkDeviceAuthPublicKey,
-    ) -> Result<Revoked, RevocationError> {
-        let account = self.stored_account()?;
-        publish_revocation(
-            &account,
-            self,
-            authorization,
-            directory,
-            Some(key.to_crypto()),
-        )
-        .await
-    }
-}
-
-/// The shared body of the revocation entries over one open connection: `target` is the key of
-/// another device, or `None` for the own key of the profile.
-pub(crate) async fn publish_revocation<N: DirectoryNode>(
-    account: &Account,
-    profile: &Profile,
-    authorization: UserAuthorization,
-    directory: &mut DirectoryClient<N>,
-    target: Option<DeviceAuthPublicKey>,
-) -> Result<Revoked, RevocationError> {
-    let (checked, spent) = CheckedRevocation::check(account, profile, authorization, target)?;
-    checked.publish(spent, directory, &[]).await
-}
 
 /// A revocation whose checks passed, before anything was read from the network or signed.
 pub(super) struct CheckedRevocation<'a> {
@@ -150,9 +39,7 @@ impl<'a> CheckedRevocation<'a> {
     ) -> Result<(Self, SpentAuthorization), RevocationError> {
         let spent = authorization.spend_for(account)?;
         if target.is_some() {
-            // An unconfirmed listing is no usable identity (ADR 0025 2.8.4); the
-            // constructor of `DeviceIdentity` holds the same rule for its own
-            // paths, and this entry covers the `Profile` receiver.
+            // An unconfirmed listing is no usable identity (ADR 0025 2.8.4).
             profile.refuse_unconfirmed_listing()?;
         }
         let account_id = account.account_id().map_err(SdkError::from)?;
@@ -186,7 +73,7 @@ impl<'a> CheckedRevocation<'a> {
     }
 
     /// Signs, keeps and publishes the list over `directory`. `served` holds the lists the caller
-    /// just fetched, the one of `directory` first; empty, and the publication fetches it.
+    /// just fetched, the one of `directory` first.
     pub(super) async fn publish<N: DirectoryNode>(
         &self,
         spent: SpentAuthorization,

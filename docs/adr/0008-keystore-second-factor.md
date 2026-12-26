@@ -239,7 +239,7 @@ Versions of the crates.io API on 2026-10-22; each row says whether it was compil
 
 Each is added when it is validated, with an exact pin. The platform binding crates (the T1 store row above, and the
 T0 crates when their adapters are built) live in `crates/platform` and its leaves (ADR 0004 section 13.1: `platform`,
-`win32`, `fsio` and `secret-bus` are the only crates with platform `cfg`; the bus connection of the T1 store is in
+`win32`, `macos`, `fsio` and `secret-bus` are the only crates with platform `cfg`; the bus connection of the T1 store is in
 `crates/secret-bus`) and none in `crates/crypto`. The derivation crates live in `crates/crypto` (ADR 0004 §2 rule 2):
 `hkdf` and `sha2` for the factor, and `p256` (the peer-point row above), a RustCrypto P-256 implementation with
 RFC 9380 `hash_to_curve`, for the peer point.
@@ -341,6 +341,11 @@ Rules:
 |---|---|---|
 | T0 (macOS SE, Windows TPM, Linux TPM) | Not built yet | Not built yet |
 | T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name and the witness of the name (`KeyMissing`; section 2.7 Prepare and the store mark, The witness of a name) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name (`AnotherStore`), a proven absence without the witness of the name |
+
+The T1 store row is written for Linux. On macOS the store is the one login keychain, with no collections and no bus: the
+item does not exist when the search of its name lists nothing, and the conditions on the mark and the witness are the
+same. A read or a removal that an unlocked keychain refuses is a temporary failure there (`PermissionDenied`). See
+"T1 on macOS, pinned" below.
 
 **T1 on Linux, pinned.** The adapter opens one connection per port call and asks for no prompt.
 - **Bounds:** each bus call waits at most **2 s** and each port operation at most **10 s**, the handshake
@@ -532,6 +537,46 @@ Rules:
   writers `pigeon_platform::key_files::record_attempt` and `retire_attempts` and the reborrow
   `RecordedAttempt::lock_mut` are banned by a hand-written block of the member lint files, right after the neighbouring block and byte-equal in all seven (checked by `tools/guards/tests/clippy_bans.rs`).
 
+**T1 on macOS, pinned.** The adapter is `crates/platform/src/keystore/keychain/`, over the calls of the leaf
+`pigeon-macos` (ADR 0004 section 15). When it may set up a key is in section 2.3 rule 3, and who can read an item is in
+section 2.3 rule 7 (b).
+- **The store** is one file, the login keychain of the effective user: `Library/Keychains/login.keychain-db` below the
+  home folder that the password entry of the effective uid names, never `$HOME`. Every search, read, creation and
+  removal names that keychain, so no other keychain of the user is asked, and a search asks only for items that are not
+  synchronizable.
+- **Item names.** The adapter keeps three kinds of generic password. Each kind has a service of its own, so a search of
+  one kind never lists another. The label is constant, and no attribute holds profile data:
+
+  | Kind | Service | Account | Label | Value |
+  | --- | --- | --- | --- | --- |
+  | T1 item | `pigeon-swarm` | the name, 144 lowercase hex digits | `Pigeon Swarm device key` | the 32 bytes |
+  | store mark | `pigeon-swarm-store` | the store tag, 72 lowercase hex digits | `Pigeon Swarm store mark` | empty |
+  | witness of a name | `pigeon-swarm-witness` | the name | `Pigeon Swarm key witness` | empty |
+
+  These are the services and labels of the Linux adapter; the tag of a mark is in the account here and in the attribute
+  `store` there. The locator, the name and the store tag have the one encoding of section 2.10. Their boot tag comes from
+  `kern.bootsessionuuid`: exactly the canonical UUID in upper case and one NUL, 37 bytes; the NUL and the hyphens are
+  dropped and the digits are written in lower case. Any other answer stops `prepare_locator`, `create` and `remove` with
+  `Temporary(AdapterFault)` before any keychain call; `raw_output` needs no boot tag. A creation never replaces an item:
+  a name that the keychain already holds is `Temporary(Unclassified)`. A mark and a witness get the same access list as
+  a T1 item (section 2.3 rule 7 (b)).
+- **The store mark.** `prepare_locator` reads the lock state (locked is `Temporary(StoreLocked)`), then asks the keychain
+  for at most `STORE_MARKS_READ` = 3 marks. The new name takes the smallest tag of the answer; when the keychain has no
+  mark, the adapter creates one with a new tag. A mark whose account is not a store tag is `Temporary(Unclassified)`, and
+  no name is made. Pigeon never deletes a mark. The mark window, the witness and what an absence proves are the rules of
+  the Linux adapter above (Prepare and the store mark, The witness of a name), from the same functions
+  (`crates/platform/src/keystore/t1_verdicts.rs`): `create` needs the mark of the name, `raw_output`, `remove` and
+  `create` read it before they read, delete or create the item, and again before an answer that returns or retires
+  something. Two things differ. A search has no list of locked items: the adapter expects a locked keychain to refuse
+  the search, and answers that refusal with `Temporary(StoreLocked)`; `raw_output` and `remove` read the lock state only
+  to classify a refusal. This has not yet run against a locked login Keychain (section 2.3 rule 7 (b)). And the search of
+  that one keychain is the proof that an item is absent, because there are no collections to ask.
+- **How profiles share the store.** All profiles of a user keep their items in this one keychain, under the same marks.
+  A profile knows its own items by name: the one its locator file holds and those on its attempt list (section 2.10). The
+  adapter reads, creates and removes a T1 item or a witness only by an exact name, and the one search without a name is
+  the search of the marks. So a profile never lists or touches an item of another profile. Two set-ups at the same time
+  may each create a mark; both marks are valid, and neither set-up refuses the other.
+
 The reasons: the first paragraph and rules 1 to 6 above state the reason of each rule and are not repeated here.
 
 - **The T1 adapter on Linux** is pinned in section 2.7: the bounds, the bus address and peer checks, how each
@@ -620,7 +665,7 @@ Rules:
 
 The no-password row is built in `crypto`: the gate `check_mode` (`crates/crypto/src/local_protection/mode.rs`, section
 2.12) and the salted derivation `factor_only` (`crates/crypto-primitives/src/unlock.rs`, called from `crates/crypto/src/kdf/combine.rs`). No adapter reports
-`Presence::Enforced` yet (the one adapter, the Linux T1 store, reports `NotEnforced`), so no wrap of this mode can be
+`Presence::Enforced` yet (the T1 stores of Linux and macOS report `NotEnforced`), so no wrap of this mode can be
 written and the product never selects it until a T0 adapter with a presence policy is built.
 
 **What the client shows.** The level (hardware for `0x01`-`0x04`, system login for `0x10`, password only for `0x20`)
@@ -938,9 +983,9 @@ here.
     Secret Service owner at the first call). `Temporary(ServiceInterrupted)` (a timed-out call or handshake, the
     deadline, a full backlog, a pinned owner that left) does not qualify: a store was reached and may hold the item, so
     the entry is kept as answering and a later confirmed call retries it (section 2.7, Bounds).
-  - *Boot of a name:* `pigeon_platform::keystore::boot_of_t1_name` reads the boot tag of the Linux layout above
+  - *Boot of a name:* `pigeon_platform::keystore::boot_of_t1_name` reads the boot tag of the name layout above
     against the boot of this process: `AnotherBoot`, `ThisBoot`, or `Unknown` for a name that is not that one
-    encoding, a boot that cannot be read, and every target without a Linux T1 adapter. `Unknown` is never read as
+    encoding, a boot that cannot be read, and every target without a T1 adapter. `Unknown` is never read as
     another boot.
   - *Bound:* at most 8 entries (the list cap), each asked once within the operation bound of 10 s (section 2.7): at most
     80 s of store time plus local file I/O per confirmed call, under the profile lock, and at most 8 entries dropped.
@@ -2156,7 +2201,7 @@ their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 7. Where the contract is stated
 
-Section 2 of this page holds the factor contract (2.1), the mechanisms per platform (2.2 and 2.4; the adapters are not built yet), the kinds, constructions and labels (2.8), the unlock modes (2.9), the port and the Linux T1 adapter (2.7), the crates (2.6), the locator file and the attempt list (2.10) and the T1 store rules (2.13). The labels are registered in ADR 0001 section 2.3.1 [A7] and the unlock labels in ADR 0002 section 2.6.1.
+Section 2 of this page holds the factor contract (2.1), the mechanisms per platform (2.2 and 2.4; the adapters are not built yet), the kinds, constructions and labels (2.8), the unlock modes (2.9), the port and the T1 adapters of Linux and macOS (2.7), the crates (2.6), the locator file and the attempt list (2.10) and the T1 store rules (2.13). The labels are registered in ADR 0001 section 2.3.1 [A7] and the unlock labels in ADR 0002 section 2.6.1.
 
 ## 8. Reproduce
 

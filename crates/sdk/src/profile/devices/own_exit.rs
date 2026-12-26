@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The two ways a device leaves an account on its own say-so (ADR 0027 sections
 //! 2.3 and 2.4), each behind the password confirmation.
-//! [`Profile::publish_own_key_revocation`] signs, keeps and publishes the
+//! [`Profile::revoke_own_key_in_networks`] signs, keeps and publishes the
 //! `DeviceList` that revokes this device's own key: the one revocation a
 //! standby device may make (an active one may too; a removed one signs
 //! nothing). It is the intended change, so no notice is raised; the device
-//! rotates nothing from the keep on (section 2.8, point 4).
+//! rotates nothing from the keep on (section 2.8, point 4). This module holds
+//! the error of both.
 //! [`Profile::delete_this_device_profile`] removes the files, every locator and
 //! the T1 item under the profile lock; the identity stays in the network (ADR
 //! 0020).
@@ -21,12 +22,9 @@ use pigeon_store::{
 
 use crate::profile::{KeyStoreClass, Profile, ProfileError, UserAuthorization};
 use crate::{
-    directory::DirectoryClient,
     error::{SdkError, StoreCause},
-    identity::publish_revocation,
-    port::DirectoryNode,
     profile::AuthorizationError,
-    revocation::{RevocationError, Revoked},
+    revocation::RevocationError,
 };
 
 /// Why this device could not leave the account.
@@ -145,24 +143,6 @@ impl OwnExitError {
 }
 
 impl Profile {
-    /// Signs, keeps and publishes the `DeviceList` that revokes this device's
-    /// own key, kept before it leaves with the rotation mark (ADR 0027 section
-    /// 2.8 trigger b); active and standby devices only (2.4); `authorization`
-    /// is spent first.
-    ///
-    /// # Errors
-    /// `OwnExitError::Refused`, `Revocation`, `Profile`.
-    pub async fn publish_own_key_revocation<N: DirectoryNode>(
-        &self,
-        authorization: UserAuthorization,
-        directory: &mut DirectoryClient<N>,
-    ) -> Result<Revoked, OwnExitError> {
-        let account = self.stored_account()?;
-        publish_revocation(&account, self, authorization, directory, None)
-            .await
-            .map_err(OwnExitError::of_revocation)
-    }
-
     /// Removes the profile of this device from the disk: database, key file,
     /// locators and the T1 item. Final for this device; its key stays listed
     /// until another device revokes it. `authorization` is spent first, even on

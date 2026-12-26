@@ -430,7 +430,7 @@ first-run-restore-finish = Finish the restore
 first-run-restore-done-title = Your account is restored
 first-run-restore-done-text = Your account is now on this device.
 first-run-restore-done-history = Messages from before are not on this device.
-first-run-restore-done-devices = Your other devices stay in your account, also one you lost, until you remove them.
+first-run-restore-done-devices = Your other devices stay in your account, also one that you lost or that was stolen. They go on receiving your messages, and this app cannot remove them yet.
 first-run-restore-removed-title = The unfinished restore was removed
 first-run-restore-removed-text = It had not sent anything to a node. Type your seed to start the restore again.
 first-run-restore-revoked-title = This device was removed from your account
@@ -444,7 +444,7 @@ first-run-restore-devices-changed-text = That happened while this device was bei
 first-run-restore-list-not-taken-title = The node did not add this device
 first-run-restore-list-not-taken-text = It did not take the new list of your devices. Try again in a moment.
 first-run-restore-not-listed-title = This node does not show this device in your account
-first-run-restore-not-listed-text = Check that it is the node the restore started with, and try again. If you removed this device from another device, this restore cannot be finished. Your seed still works: you can restore your account in another profile folder.
+first-run-restore-not-listed-text = Check that it is the node the restore started with, and try again. If this device was removed from your account, this restore cannot be finished. Your seed still works: you can restore your account in another profile folder.
 first-run-restore-folder-taken-text = An account was made in this folder in the meantime, and it was not touched. To restore, choose another profile folder.
 first-run-restore-other-account-title = That seed is for a different account
 first-run-restore-other-account-text = It does not belong to the account that this computer started to restore. Check the seed against your notes.
@@ -498,7 +498,7 @@ first-run-restore-folder-then = Choose “I already have an account” there. Fr
 first-run-restore-folder-double-click-macos = A double click does not open it. It opens the default folder of the app, or brings the window that is already open to the front.
 first-run-restore-folder-double-click-linux = A start without that line does not open it. It opens the default folder of the app.
 first-run-restore-folder-nothing = If nothing opens, check that the path is a full one.
-first-run-restore-folder-keep = Keep this folder. The seed does not bring back the messages and contacts that are only here. Until you remove this device from your account, it still belongs to it.
+first-run-restore-folder-keep = Keep this folder. The seed does not bring back the messages and contacts that are only here. Restoring in a new folder does not remove this device from your account.
 
 ## A new profile folder for any account
 

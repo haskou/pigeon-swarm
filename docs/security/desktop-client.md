@@ -1285,8 +1285,8 @@ and in `apps/client/tests/sdk_backend.rs`
     other unable to open. A question that comes before the removal of an account that was sent to a node must say so.
     The T1 adapter for the macOS Keychain is built, and its item rules ran on a real Mac; its unlock, lock and upgrade
     paths did not (section 1, "macOS"). A build without an Apple-issued signature puts no item in that store (section 1,
-    "macOS"); it still opens and removes an item that it stored. ADR 0008 has no text for item names and the store mark on macOS (open
-    decision 10).
+    "macOS"); it still opens and removes an item that it stored. The item names, the store mark and how profiles share the store
+    on macOS are in ADR 0008 section 2.7, "T1 on macOS, pinned".
 
     **Why:** a clean-up in one profile that removed the item of another would lock that profile out of its key.
 
@@ -2887,8 +2887,8 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
    argument `--profile-dir <path>` for another one, and no other start argument (rule 22; tests in
    `apps/client/src/args/tests.rs` and `apps/client/src/start_folder/tests.rs`).
 10. **T1 on macOS.** Decided and built: only a build with an Apple-issued signature sets up a Keychain key
-    (ADR 0008 section 2.3 rule 3). Needs the ADR 0008 text for the Keychain adapter: item names, the store mark, and how two
-    profiles share the store.
+    (ADR 0008 section 2.3 rule 3). The item names, the store mark and how profiles share the store are in ADR 0008
+    section 2.7, "T1 on macOS, pinned".
 11. **The pasteboard after a seed paste, and the Edit menu at run time.** Decided: after the seed is accepted, the
     pasteboard is cleared only if it still holds that seed (rule 28), so another text of the user is not removed, except
     one that is copied while the clear runs (section 5). Built on Linux; on macOS the call waits until the platform crate

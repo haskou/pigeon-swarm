@@ -28,7 +28,6 @@ use super::OwnExitError;
 use crate::profile::test_environment::{CountingKeyStore, Script, StoreCall};
 use crate::{
     ContactCard,
-    directory::DirectoryClient,
     error::{ProtectionCause, SdkError, TransportError},
     linking::ListNode,
     mailbox_vault::MailboxVault,
@@ -37,8 +36,9 @@ use crate::{
     profile::{
         AuthorizationError, KeyStoreClass, ProfileError, UserAuthorization,
         devices::own_observation::tests::{Scene, device, key_larger_than, new_key},
+        revocation_reach::tests::{Networks, PUBLIC, a_node_in, kept_list},
     },
-    revocation::RevocationError,
+    revocation::{RevocationError, Revoked},
     scripted::{NoOutbound, NoOwn},
     test_file_system::{FileOverrides, Forwarding},
     test_support::read_limit::ReadLimit,
@@ -63,20 +63,23 @@ fn standby() -> (Scene, DeviceSet) {
     (scene, listed)
 }
 
-/// A directory connection to a node that serves `bytes` as the account's list.
-fn directory_serving(bytes: Vec<u8>) -> (DirectoryClient<ListNode>, ListNode) {
+/// The one network of the account, with a node that serves `bytes` as the account's list.
+fn network_serving(bytes: Vec<u8>) -> (Networks, ListNode) {
     let node = ListNode::serving(bytes);
-    (DirectoryClient::new(node.clone()), node)
+    (Networks::of(&[(PUBLIC, &node)]), node)
 }
 
-fn kept_list_bytes(scene: &Scene) -> Vec<u8> {
+/// Revokes the own key in the one network of the account.
+async fn revoke_own_key(
+    scene: &Scene,
+    authorization: UserAuthorization,
+    networks: &Networks,
+) -> Result<Revoked, OwnExitError> {
     scene
         .profile
-        .published_records_crypto(&scene.account_id())
-        .unwrap()
-        .unwrap()
-        .device_list_bytes()
-        .to_vec()
+        .revoke_own_key_in_networks(authorization, networks, &a_node_in(&[PUBLIC]))
+        .await
+        .map(|reach| reach.revoked)
 }
 
 fn revoked_own_key_in(scene: &Scene, bytes: &[u8]) -> bool {
@@ -90,11 +93,9 @@ fn revoked_own_key_in(scene: &Scene, bytes: &[u8]) -> bool {
 #[tokio::test]
 async fn a_standby_device_publishes_the_revocation_of_its_own_key() {
     let (scene, listed) = standby();
-    let (mut directory, node) = directory_serving(scene.list(2, &listed));
+    let (networks, node) = network_serving(scene.list(2, &listed));
 
-    let revoked = scene
-        .profile
-        .publish_own_key_revocation(authorization(&scene), &mut directory)
+    let revoked = revoke_own_key(&scene, authorization(&scene), &networks)
         .await
         .unwrap();
 
@@ -109,11 +110,9 @@ async fn a_standby_device_publishes_the_revocation_of_its_own_key() {
 async fn an_active_device_publishes_the_revocation_of_its_own_key_above_the_kept_version() {
     let scene = Scene::new();
     scene.baseline();
-    let (mut directory, node) = directory_serving(kept_list_bytes(&scene));
+    let (networks, node) = network_serving(kept_list(&scene));
 
-    let revoked = scene
-        .profile
-        .publish_own_key_revocation(authorization(&scene), &mut directory)
+    let revoked = revoke_own_key(&scene, authorization(&scene), &networks)
         .await
         .unwrap();
 
@@ -127,11 +126,9 @@ async fn a_removed_device_publishes_no_revocation() {
     scene.baseline();
     let mut listed = scene.first_devices();
     listed.revoke(&scene.own_key()).unwrap();
-    let (mut directory, node) = directory_serving(scene.list(2, &listed));
+    let (networks, node) = network_serving(scene.list(2, &listed));
 
-    let refused = scene
-        .profile
-        .publish_own_key_revocation(authorization(&scene), &mut directory)
+    let refused = revoke_own_key(&scene, authorization(&scene), &networks)
         .await
         .err();
 
@@ -145,16 +142,14 @@ async fn a_removed_device_publishes_no_revocation() {
 #[tokio::test]
 async fn the_confirmation_of_another_account_publishes_no_own_key_revocation() {
     let (scene, listed) = standby();
-    let (mut directory, node) = directory_serving(scene.list(2, &listed));
+    let (networks, _node) = network_serving(scene.list(2, &listed));
     let stranger = Account::for_device(
         crate::test_support::seed::from_provisioning(OTHER_SEED).unwrap(),
         scene.own_id(),
         RegistrationId::generate(),
     );
 
-    let refused = scene
-        .profile
-        .publish_own_key_revocation(UserAuthorization::for_test(&stranger), &mut directory)
+    let refused = revoke_own_key(&scene, UserAuthorization::for_test(&stranger), &networks)
         .await
         .err();
 
@@ -164,7 +159,7 @@ async fn the_confirmation_of_another_account_publishes_no_own_key_revocation() {
             AuthorizationError::ForAnotherDevice
         )))
     ));
-    assert_eq!(node.requests(), Vec::new(), "nothing was fetched or sent");
+    assert!(networks.dialled().is_empty(), "nothing was fetched or sent");
 }
 
 #[test]
@@ -392,11 +387,9 @@ async fn a_removed_device_publishes_no_revocation_of_its_own_key_even_when_the_l
 {
     let scene = Scene::new();
     scene.remove_this_device();
-    let (mut directory, node) = directory_serving(scene.list(2, &scene.first_devices()));
+    let (networks, _node) = network_serving(scene.list(2, &scene.first_devices()));
 
-    let refused = scene
-        .profile
-        .publish_own_key_revocation(authorization(&scene), &mut directory)
+    let refused = revoke_own_key(&scene, authorization(&scene), &networks)
         .await
         .err();
 
@@ -404,7 +397,7 @@ async fn a_removed_device_publishes_no_revocation_of_its_own_key_even_when_the_l
         refused,
         Some(OwnExitError::Refused(SdkError::OwnDeviceRemoved))
     ));
-    assert_eq!(node.requests(), Vec::new(), "nothing was fetched or sent");
+    assert!(networks.dialled().is_empty(), "nothing was fetched or sent");
 }
 
 // ---- the T1 item goes with the profile ----

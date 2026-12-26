@@ -6,7 +6,7 @@
 
 use clap::{Arg, ArgAction, Command};
 
-use super::{id, single_network_id, single_node, with_profile};
+use super::{PUBLIC_NETWORK_HEX, id, network, single_node, with_profile};
 
 /// The help of `--password-file`: the owner-only rule per platform.
 const OWNER_ONLY_RULE: &str = "the file must be readable and writable only by its owner (mode \
@@ -90,15 +90,8 @@ pub(super) fn approve_link() -> Command {
              takes the new device list: a multiaddr ending in `/p2p/<peer-id>`. The same node as \
              the new device's `--node`",
         ))
-        .arg(
-            Arg::new(id::NETWORK)
-                .long("network")
-                .value_name("NETWORK")
-                .help(
-                    "The network of this device's own mailbox, as the hexadecimal of its id (1 to \
-                     255 bytes); linking runs through the public network only for now, 7075626c6963",
-                )
-                .required(true)
-                .value_parser(single_network_id),
-        )
+        .arg(network(format!(
+            "The network of this device's own mailbox, as the hexadecimal of its id (1 to \
+             255 bytes); linking runs through the public network only for now, {PUBLIC_NETWORK_HEX}",
+        )))
 }

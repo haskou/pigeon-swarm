@@ -2270,11 +2270,13 @@ The command signs the next identity document of your account, with the network i
 publishes it at the node of your account in the public network. **The name of the private
 network is public from then on**: anyone who can fetch your identity document reads it there.
 Then the command writes the document and your device list to `--member-file` and prints
-`account-id <hex>`.
+three lines: `account-id <hex>`, `device-list-version <number>` and `active-devices <number>`.
 
 Give the file to the owner of the node, who runs `pigeon-node network-member add` with it
-([the node guide](node.md#the-members-of-a-private-network)). Send the account id over another
-way that you both trust: the file does not say who made it. Until the owner added you,
+([the node guide](node.md#the-members-of-a-private-network)). Send the three lines over another
+way that you both trust: `network-member add` prints the same numbers, and the owner compares
+them. The file does not say who made it, and an older file of yours would let a device in
+that you revoked. Until the owner added you,
 `list-networks` says `not-available-from-this-node` for that network. When you ended the use of
 that network on this device, the command makes the file and this device still does not use the
 network: run [`use-network`](#use-network).

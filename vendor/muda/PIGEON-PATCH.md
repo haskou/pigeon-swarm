@@ -1,15 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Pigeon Swarm patch of `muda` 0.17.2
 
-`vendor/muda` is the crates.io release `muda` 0.17.2 with one change: the macOS menu icon no
+`vendor/muda` is the crates.io release `muda` 0.17.2 with two changes. The macOS menu icon no
 longer goes through a PNG encoder, so the crate `png` (and its compression crates) leave the
-dependency closure of the client. The root manifest points `[patch.crates-io]` at this folder.
+dependency closure of the client. The exported macro `from_cargo_metadata!` is gone. The root manifest
+points `[patch.crates-io]` at this folder.
 
-The folder was read for security at commit `7aa18ac5abffc917978c5d83aa8226e860875870` (as text;
-nothing was run in that reading), when its content had the git tree hash
-`82b7c2937e3517eaaa8ac5a9a0d9ce64ff7e9caf` (`git rev-parse <commit>:vendor/muda` prints it). No
-code of the folder changed after that reading. `tools/guards/metadata_check.py` holds the
-reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
+The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791`: every
+line that differs from the release, as text; nothing was run in that reading. Its content then had the git
+tree hash `333f5e77b5e1a3bc5f3a89096414c82839b8e3fb` (`git rev-parse <commit>:vendor/muda`
+prints it). Changed after that reading: this file, and nothing else. `tools/guards/metadata_check.py`
+holds the reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
 
 ## Pristine source
 
@@ -35,15 +36,20 @@ default menu of `dioxus-desktop`, whose items are predefined and carry no icon.
 
 ## Changes
 
+No PNG encoder:
+
 - `Cargo.toml`: removed the macOS dependency `png` 0.17.
 - `src/platform_impl/macos/icon.rs`: removed `PlatformIcon::to_png` and its `std::io::Cursor`
   and `NSData` imports. `to_nsimage` returns `NSImage initWithSize:` of the size it computed
   before, so an icon set by a caller is an empty image of the right size instead of its pixels.
-  No other file changed.
+
+No exported macro:
+
 - `src/about_metadata.rs`: removed the exported macro `from_cargo_metadata!` and its test. Nothing
   in the client or in `dioxus-desktop` uses it, and a macro exported from a vendored package
   has no place in the macro census.
-- `PIGEON-PATCH.md`: this file.
+
+No other file of the release changed. `PIGEON-PATCH.md`, this file, is the only added one.
 
 ## What the patch does not cover
 
@@ -53,7 +59,7 @@ default menu of `dioxus-desktop`, whose items are predefined and carry no icon.
 
 ## Upstream status and removal condition
 
-- No issue or pull request was sent; one needs the user's OK.
+- No issue or pull request was sent.
 - Remove this folder and its `[patch.crates-io]` entry when an upstream release builds the
   macOS icon without `png` (or behind a feature that is off by default), or the desktop copy no
   longer uses `muda`.

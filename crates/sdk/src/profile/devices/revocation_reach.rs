@@ -4,7 +4,8 @@
 //!
 //! A network enters in the transaction that commits an observed revocation (`rotation_join`), all
 //! networks of the account at once, and a network that the account document adds later enters with
-//! that document ([`Profile::new_networks_may_lack_a_revocation`]). It leaves only when its node
+//! that document ([`Profile::new_networks_may_lack_a_revocation`]). A check that finds an older list
+//! at its node puts it back ([`Profile::note_list_checked`]). It leaves only when its node
 //! took the kept list ([`Profile::note_list_taken`]) or serves a list that verifies and says every
 //! revocation this device knows ([`Profile::note_list_served`]). Both read the kept list in the
 //! transaction that removes the network, so an answer to an older list removes nothing. Time, a
@@ -215,22 +216,38 @@ impl Profile {
         }
     }
 
-    /// Whether `served`, a list a node serves, lacks a revocation of the kept list, so the kept
-    /// list tells the node something. A list that does not verify under `keys` says nothing.
+    /// The check of `network` read `served` from its node. Returns whether the list lacks a
+    /// revocation of the kept one, so the kept list tells the node something.
+    ///
+    /// The network enters the record when the list lacks any revocation this device knows, the
+    /// rule that ends the wait read the other way. A list that does not verify under `keys` says
+    /// nothing, so it adds no network, and a removed device names none.
     ///
     /// # Errors
     /// `OwnRecordInvalid`, `Store`.
-    pub(crate) fn serves_less_than_kept(
+    pub(crate) fn note_list_checked(
         &self,
+        network: &ProtoNetworkId,
         served: &[u8],
         keys: &AccountKeys,
     ) -> Result<bool, SdkError> {
         let Ok(served) = VerifiedOwnList::verify(served.to_vec(), keys) else {
             return Ok(true);
         };
-        Ok(self
-            .known_revocations()?
-            .is_some_and(|known| !known.kept_is_said_by(served.devices())))
+        let own_key = self.signer().public_key()?;
+        self.transact(|transaction| {
+            let Some(known) = self.known_revocations_in(transaction)? else {
+                return Ok(false);
+            };
+            if !known.is_said_by(served.devices())
+                && !self
+                    .own_device_is_removed_in(transaction, &own_key)
+                    .map_err(own_store_error)?
+            {
+                enter(transaction, &BTreeSet::from([network.clone()]))?;
+            }
+            Ok(!known.kept_is_said_by(served.devices()))
+        })
     }
 
     /// The node of `network` took `list`, bytes that this device sent: the network leaves the
@@ -315,7 +332,8 @@ impl Profile {
     /// Another device entered the networks of `learned` before this one heard of them. Each enters
     /// the record when this device knows any revocation, also one that every network known so far
     /// has shown: nobody asked the new one. The account enters those of `joined` now, with a file
-    /// that says every revocation known, so they wait only when another network does.
+    /// that says every revocation known, so they wait only when another network does. Whether the
+    /// owner of the node added that file is for the check of the network to see.
     ///
     /// # Errors
     /// `OwnRecordInvalid`, `Store`. A record that does not decode stays as it is and is logged.

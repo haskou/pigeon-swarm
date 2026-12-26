@@ -137,7 +137,7 @@ fn a_device_the_node_already_shows_revoked_publishes_nothing_and_says_so() {
 /// answer `yes` with a CRLF line end: exit 0, the node serves v+1 with the own
 /// key revoked and the other key listed, `devices` then shows this device
 /// `removed`, and no notice says "this device was removed" for a removal this
-/// device made. Kills: the own key sent to `publish_device_revocation` (which
+/// device made. Kills: the own key sent to `revoke_device_in_networks` (which
 /// refuses it), a line end that is not stripped (`yes\r`), a `ThisDeviceRemoved`
 /// notice raised by the device's own act, a row that stays `active`.
 #[test]

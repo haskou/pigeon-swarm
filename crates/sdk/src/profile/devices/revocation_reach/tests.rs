@@ -12,20 +12,21 @@ use pigeon_crypto::{
     identity_records::device_list::{DeviceSet, observation::intended::ListIntent},
 };
 use pigeon_platform::timer::TokioTimer;
+use pigeon_proto::directory::ErrorCode;
 
 use super::{UnreachedNetwork, UnreachedReason};
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
     identifiers::NetworkId,
-    identity::publish_revocation,
     linking::{ListNode, OfferedListing, Publish},
+    own_recheck::NetworkNodes,
     port::{DirectoryConnector, NetworkEntry},
     profile::{
         UserAuthorization,
         own_observation::tests::{Scene, device, new_key},
     },
-    revocation::{RevocationError, Revoked},
+    revocation::{RevocationError, RevocationReach},
     test_network::sdk_network,
     test_support::signing::{device_list_with_intent, live},
 };
@@ -81,6 +82,12 @@ impl DirectoryConnector for Networks {
     }
 }
 
+/// The address of one node in each of `networks`, as [`Networks`] takes it.
+pub(crate) fn a_node_in(networks: &[&str]) -> Vec<NetworkNodes> {
+    let nodes = |network: &&str| NetworkNodes::new(net(network), vec!["node".to_owned()]);
+    networks.iter().map(nodes).collect()
+}
+
 /// A profile of an account in the networks [`PRIVATE`] and [`PUBLIC`] that lists this device and
 /// two others, at version 2.
 pub(crate) struct TwoNetworks {
@@ -127,16 +134,23 @@ impl TwoNetworks {
         UserAuthorization::for_test(&self.scene.profile.stored_account().unwrap())
     }
 
-    /// Revokes the second device over `node`, on a connection whose network nobody told.
-    async fn revoke_over(&self, node: &ListNode) -> Result<Revoked, RevocationError> {
-        publish_revocation(
-            &self.scene.profile.stored_account().unwrap(),
-            &self.scene.profile,
-            self.authorization(),
-            &mut DirectoryClient::new(node.clone()),
-            Some(self.second),
-        )
-        .await
+    /// Revokes the second device while `node`, in the private network, is the one that answers.
+    async fn revoke_over(&self, node: &ListNode) -> Result<RevocationReach, RevocationError> {
+        let networks = Networks::of(&[(PRIVATE, node)]);
+        let nodes = a_node_in(&[PRIVATE, PUBLIC]);
+        let key = crate::identifiers::DeviceAuthPublicKey::from_crypto(self.second);
+        let profile = &self.scene.profile;
+        profile
+            .revoke_device_in_networks(self.authorization(), &networks, &nodes, &key)
+            .await
+    }
+
+    /// Keeps a revocation of the second device that no network took.
+    async fn keep_a_revocation(&self) {
+        let node = ListNode::serving(self.list.clone());
+        node.script(&[Publish::Refuse(ErrorCode::Invalid)]);
+        let refused = self.revoke_over(&node).await;
+        assert!(matches!(refused, Err(error) if error.kept()));
     }
 
     /// The devices of the kept list with `revoked` revoked.
@@ -239,18 +253,36 @@ fn the_networks_of_the_account_are_those_of_its_document_and_the_public_one() {
 async fn a_kept_revocation_names_every_network_also_after_a_restart() {
     let account = TwoNetworks::new();
     assert_eq!(account.waiting(), [], "nothing was revoked");
-    let node = ListNode::serving(account.list.clone());
 
-    account.revoke_over(&node).await.unwrap();
+    account.keep_a_revocation().await;
 
     let both = all_wait(&[PRIVATE, PUBLIC], UnreachedReason::NextCheck);
-    assert_eq!(
-        account.waiting(),
-        both,
-        "nobody told the network of the node"
-    );
+    assert_eq!(account.waiting(), both);
     let scene = account.scene.restart();
     assert_eq!(waiting(&scene), both);
+}
+
+#[tokio::test]
+async fn a_list_taken_over_a_connection_of_no_named_network_ends_no_wait() {
+    let account = TwoNetworks::new();
+    account.keep_a_revocation().await;
+    let node = ListNode::serving(account.list.clone());
+
+    let reconciled = account
+        .scene
+        .profile
+        .reconcile_device_list(
+            account.authorization(),
+            &mut DirectoryClient::new(node.clone()),
+            &[],
+        )
+        .await
+        .unwrap();
+
+    assert!(reconciled.published);
+    assert_eq!(node.published(), [account.kept()]);
+    let both = all_wait(&[PRIVATE, PUBLIC], UnreachedReason::NextCheck);
+    assert_eq!(account.waiting(), both);
 }
 
 #[tokio::test(start_paused = true)]
@@ -276,8 +308,7 @@ async fn a_stop_between_the_keep_and_the_first_answer_loses_no_network() {
 #[tokio::test]
 async fn a_network_stops_waiting_when_its_node_takes_the_kept_list() {
     let account = TwoNetworks::new();
-    let node = ListNode::serving(account.list.clone());
-    account.revoke_over(&node).await.unwrap();
+    account.keep_a_revocation().await;
     let network = net(PRIVATE);
     let profile = &account.scene.profile;
 
@@ -292,10 +323,7 @@ async fn a_network_stops_waiting_when_its_node_takes_the_kept_list() {
 #[tokio::test]
 async fn an_answer_to_the_list_before_a_second_revocation_ends_nothing() {
     let account = TwoNetworks::new();
-    account
-        .revoke_over(&ListNode::serving(account.list.clone()))
-        .await
-        .unwrap();
+    account.keep_a_revocation().await;
     let on_its_way = account.kept();
     serves(&account.scene, PRIVATE, &on_its_way);
     assert_eq!(account.waiting().len(), 1);
@@ -317,10 +345,7 @@ async fn an_answer_to_the_list_before_a_second_revocation_ends_nothing() {
 #[tokio::test]
 async fn a_served_list_ends_the_wait_only_when_it_says_every_revocation() {
     let account = TwoNetworks::new();
-    account
-        .revoke_over(&ListNode::serving(account.list.clone()))
-        .await
-        .unwrap();
+    account.keep_a_revocation().await;
     let scene = &account.scene;
     let revoking = account.devices_without(&[account.second]);
     let mut damaged = scene.list(5, &revoking);
@@ -452,8 +477,7 @@ fn a_learned_revocation_that_the_kept_list_adopts_waits_for_the_next_check() {
 #[tokio::test]
 async fn a_refused_list_needs_the_password_until_another_list_is_kept() {
     let account = TwoNetworks::new();
-    let node = ListNode::serving(account.list.clone());
-    account.revoke_over(&node).await.unwrap();
+    account.keep_a_revocation().await;
     let (profile, network) = (&account.scene.profile, net(PRIVATE));
 
     profile.note_list_refused(network.as_proto(), 2);
@@ -490,10 +514,7 @@ fn an_offered_key_that_is_not_settled_needs_the_password() {
 #[tokio::test]
 async fn the_removal_of_this_device_deletes_the_record() {
     let account = TwoNetworks::new();
-    account
-        .revoke_over(&ListNode::serving(account.list.clone()))
-        .await
-        .unwrap();
+    account.keep_a_revocation().await;
     let scene = &account.scene;
     assert!(Scene::every_record(&scene.profile).contains_key(RECORD_NAME));
 
@@ -512,9 +533,9 @@ async fn a_damaged_record_stops_no_revocation_and_stays_as_it_is() {
     account.scene.damage(RECORD_NAME, &damaged);
     let node = ListNode::serving(account.list.clone());
 
-    let revoked = account.revoke_over(&node).await.unwrap();
+    let reach = account.revoke_over(&node).await.unwrap();
 
-    assert!(revoked.published);
+    assert!(reach.revoked.published);
     let kept = devices_of(&account.scene, &account.kept());
     assert!(kept.revoked().contains(&account.second));
     let stored = Scene::every_record(&account.scene.profile);

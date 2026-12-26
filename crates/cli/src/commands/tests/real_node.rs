@@ -424,10 +424,7 @@ mod receive_rotation {
     };
 
     use pigeon_platform::clock::{ManualClock, SystemClock};
-    use pigeon_sdk::{
-        Messenger, NetworkId, NodeRoles, Profile, directory::DirectoryClient,
-        port::DirectoryConnector,
-    };
+    use pigeon_sdk::{Messenger, NetworkId, NetworkNodes, NodeRoles, Profile};
 
     use super::super::receive;
     use super::*;
@@ -489,13 +486,14 @@ mod receive_rotation {
         observe_served_list(&first, &fixture.seed, &fixture.address);
         let second = reopen(&fixture.second_profile, PASSWORD.as_bytes());
         block_on(async {
-            let node = crate::notice_support::connector()
-                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), &fixture.address)
-                .await
-                .unwrap();
+            let connector = crate::notice_support::connector();
+            let nodes = [NetworkNodes::new(
+                NetworkId::public(),
+                vec![fixture.address.clone()],
+            )];
             let authorization = second.authorize(PASSWORD.as_bytes()).unwrap();
             second
-                .publish_own_key_revocation(authorization, &mut DirectoryClient::new(node))
+                .revoke_own_key_in_networks(authorization, &connector, &nodes)
                 .await
                 .unwrap();
         });

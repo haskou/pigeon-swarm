@@ -10,7 +10,7 @@
 # (the replication flows F22a, F22b and F28 are pending), (b) the clock of the profile
 # environment is a manual clock moved past the deadline the product drew (ADR
 # 0021 section 2.6.1), (c) the KDF cost of the test profiles is the test cost.
-# The revocation is the product's `Profile::publish_device_revocation` and the
+# The revocation is the product's `Profile::revoke_device_in_networks` and the
 # rotation is the product's `run_due_rotations`; no write key is handed between
 # devices.
 # The test is crates/libp2p-client/tests/f07_revoke_device.rs (the flow is

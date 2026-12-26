@@ -714,8 +714,8 @@ RESTORE_FOLDER = {
         "Si abres la aplicación sin esa línea, no se abre esa cuenta: se abre la carpeta predeterminada de la aplicación."),
     "first-run-restore-folder-nothing": ("If nothing opens, check that the path is a full one.",
         "Si no se abre nada, comprueba que la ruta esté completa."),
-    "first-run-restore-folder-keep": ("Keep this folder. The seed does not bring back the messages and contacts that are only here. Until you remove this device from your account, it still belongs to it.",
-        "Conserva esta carpeta. La semilla no recupera los mensajes ni los contactos que solo están aquí. Hasta que quites este dispositivo de tu cuenta, seguirá formando parte de ella."),
+    "first-run-restore-folder-keep": ("Keep this folder. The seed does not bring back the messages and contacts that are only here. Restoring in a new folder does not remove this device from your account.",
+        "Conserva esta carpeta. La semilla no recupera los mensajes ni los contactos que solo están aquí. Restaurar en una carpeta nueva no quita este dispositivo de tu cuenta."),
 }
 
 # The page of the own username, and the profile of the account page (`username_pages.py`).

@@ -12,10 +12,12 @@ all-features = true
 unmaintained = "workspace"
 unsound = "all"
 yanked = "warn"
-# The same entry as the root deny.toml. An ignore entry that no longer matches the lock
-# fails the check, so it goes in the same change that drops the affected version.
+# An ignore entry that no longer matches the lock fails the check, so it goes
+# in the same change that drops the affected version.
 unused-ignored-advisory = "deny"
-# Every ignored advisory needs an ID, a reason and a tracked follow-up.
+# Every ignored advisory needs an ID, a reason and a tracked follow-up. The list is empty because
+# fuzz/Cargo.lock holds none of the releases that the root deny.toml has entries for: no glib, no
+# tao, and no rand 0.7.
 ignore = []
 
 [licenses]

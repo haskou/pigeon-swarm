@@ -13,10 +13,9 @@ use pigeon_client::backend::sdk_first_run::PROFILE_DATABASE_FILE;
 use pigeon_client::port::first_run::{LowerTierChoice, Tier};
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Confirmation, DeviceAuthPublicKey, DeviceIdentity, PublishRequest, begin_identity,
-    directory::DirectoryClient,
+    Confirmation, DeviceAuthPublicKey, DeviceIdentity, NetworkId, NetworkNodes, Profile,
+    PublishRequest, begin_identity,
     new_device_draft::ProfileEnvironment,
-    port::DirectoryConnector as _,
     profile::{FirstRunChoice, ProtectionLevel},
 };
 
@@ -88,35 +87,24 @@ pub async fn make_removed(dir: &Path, password: &str, choice: LowerTierChoice, n
         publish(&mut identity, &directories, node).await,
         "the account was not published"
     );
-    let Ok(Some(records)) = identity.published_records() else {
-        panic!("the records of the account are not kept");
-    };
-    let active = records.device_list().devices().active();
-    let [(_, own)] = active.as_slice() else {
-        panic!("the account has {} devices", active.len());
-    };
-    let Ok(authorization) = identity.authorize(password.as_bytes()) else {
+    let profile = identity.into_profile_for_test();
+    let Ok(authorization) = profile.authorize(password.as_bytes()) else {
         panic!("the password does not authorize the removal");
     };
-    let Ok(connection) = directories
-        .connect_directory(pigeon_sdk::port::NetworkEntry::public(), node)
-        .await
-    else {
-        panic!("no connection to the directory");
-    };
-    let mut directory = DirectoryClient::new(connection);
-    // The removal is kept before it leaves, so it holds here whatever the directory answers.
-    let removed = identity
-        .publish_device_revocation(authorization, &mut directory, own)
+    let removed = profile
+        .revoke_own_key_in_networks(authorization, &directories, &public_node(node))
         .await;
-    if let Err(error) = removed {
-        assert!(error.kept(), "the removal was not kept: {error}");
+    match removed {
+        Ok(reach) => assert!(reach.revoked.published),
+        Err(error) => panic!("the device was not removed: {error}"),
     }
 }
 
 /// The first device of an account that a node confirmed. Its profile is open.
 pub struct FirstDevice {
-    identity: DeviceIdentity,
+    profile: Profile,
+    /// The keys of the devices that the first publication listed.
+    own: Vec<Vec<u8>>,
     /// The seed as a person writes it down.
     pub seed: String,
 }
@@ -136,7 +124,17 @@ impl FirstDevice {
             publish(&mut identity, directories, node).await,
             "the account was not published"
         );
-        Self { identity, seed }
+        let Ok(Some(records)) = identity.published_records() else {
+            panic!("the records of the account are not kept");
+        };
+        let active = records.device_list().devices().active();
+        let own = active.iter().map(|(_, key)| key.serialize().to_vec());
+        let own = own.collect();
+        Self {
+            profile: identity.into_profile_for_test(),
+            own,
+            seed,
+        }
     }
 
     /// Removes every other device that `directories` lists, as the user does it
@@ -147,43 +145,35 @@ impl FirstDevice {
         node: &str,
         directories: &MemoryDirectories,
     ) {
-        let Ok(Some(records)) = self.identity.published_records() else {
-            panic!("the records of the account are not kept");
-        };
-        let own: Vec<Vec<u8>> = records
-            .device_list()
-            .devices()
-            .active()
-            .iter()
-            .map(|(_, key)| key.serialize().to_vec())
-            .collect();
         for listed in directories.listed_keys() {
-            if own.contains(&listed) {
+            if self.own.contains(&listed) {
                 continue;
             }
             let Ok(key) = DeviceAuthPublicKey::from_serialized(&listed) else {
                 panic!("the listed key is no key of a device");
             };
-            let Ok(authorization) = self.identity.authorize(password.as_bytes()) else {
+            let Ok(authorization) = self.profile.authorize(password.as_bytes()) else {
                 panic!("the password does not authorize the removal");
             };
-            let Ok(connection) = directories
-                .connect_directory(pigeon_sdk::port::NetworkEntry::public(), node)
-                .await
-            else {
-                panic!("no connection to the directory");
-            };
-            let mut directory = DirectoryClient::new(connection);
+            let nodes = public_node(node);
             let removed = self
-                .identity
-                .publish_device_revocation(authorization, &mut directory, &key)
+                .profile
+                .revoke_device_in_networks(authorization, directories, &nodes, &key)
                 .await;
             match removed {
-                Ok(revoked) => assert!(revoked.published),
+                Ok(reach) => assert!(reach.revoked.published),
                 Err(error) => panic!("the device was not removed: {error}"),
             }
         }
     }
+}
+
+/// `node` as the one node of the public network, the network of every account here.
+fn public_node(node: &str) -> [NetworkNodes; 1] {
+    [NetworkNodes::new(
+        NetworkId::public(),
+        vec![node.to_owned()],
+    )]
 }
 
 /// A new account in `dir`, as [`create_with_seed`] makes it.

@@ -10,7 +10,7 @@
 use libp2p::{
     Multiaddr, Swarm,
     futures::StreamExt as _,
-    swarm::{SwarmEvent, dummy},
+    swarm::{SwarmEvent, dial_opts::DialOpts, dummy},
     tls,
 };
 use pigeon_node::node::NodeSwarm;
@@ -122,7 +122,15 @@ async fn a_tcp_handshake_that_the_node_dials_negotiates_x25519mlkem768() {
             break address;
         }
     };
-    node.dial(address).unwrap();
+    // A port of its own: a dial from the port the node listens on fails when another test of the
+    // machine holds that port.
+    node.dial(
+        DialOpts::unknown_peer_id()
+            .address(address)
+            .allocate_new_port()
+            .build(),
+    )
+    .unwrap();
 
     let group = negotiated_group(&mut node, &mut peer, &mut groups).await;
 

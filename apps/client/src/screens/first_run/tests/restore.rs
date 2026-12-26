@@ -884,13 +884,13 @@ fn a_device_the_node_does_not_show_names_both_causes_and_the_way_out() {
         [
             "This node does not show this device in your account",
             "Check that it is the node the restore started with, and try again.",
-            "If you removed this device from another device, this restore cannot be finished.",
+            "If this device was removed from your account, this restore cannot be finished.",
             "you can restore your account in another profile folder.",
         ],
         [
             "Este nodo no muestra este dispositivo en tu cuenta",
             "Comprueba que es el nodo con el que empezó la restauración e inténtalo de nuevo.",
-            "Si quitaste este dispositivo desde otro, esta restauración no se puede terminar.",
+            "Si este dispositivo se quitó de tu cuenta, esta restauración no se puede terminar.",
             "puedes restaurar tu cuenta en otra carpeta de perfil.",
         ],
     ];

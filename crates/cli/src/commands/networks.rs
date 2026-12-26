@@ -4,7 +4,7 @@
 
 use std::io::Write;
 
-use pigeon_sdk::{NetworkAtNode, NetworkStanding, Profile, lowercase_hex};
+use pigeon_sdk::{NetworkAtNode, NetworkStanding, Profile, error::SdkError, lowercase_hex};
 
 use super::{CommandError, connector, network, write_public_bytes};
 use crate::args::{JoinNetworkArgs, ListNetworksArgs};
@@ -50,7 +50,8 @@ fn line_of(at_node: &NetworkAtNode) -> String {
 }
 
 /// `join-network`: adds the network of `--network` to the account, writes the file for the owner
-/// of the node and prints the account id, as `create-identity` prints it.
+/// of the node and prints the account id, as `create-identity` prints it, with the version and the
+/// active devices of the list in the file: the owner of the node compares them.
 ///
 /// # Errors
 /// [`CommandError::JoinNetwork`] when no file was made; [`CommandError::File`] when it could not
@@ -74,6 +75,16 @@ pub async fn join_network(
         .join_network(&connector, &network, &args.node)
         .await?;
     write_public_bytes(&args.member_file, &joined.member_file)?;
-    let account_id = lowercase_hex(joined.account_id.as_bytes());
-    writeln!(out, "account-id {account_id}").map_err(CommandError::Output)
+    let records = profile
+        .published_records(&joined.account_id)?
+        .ok_or(SdkError::OwnRecordsNotPublished)?;
+    let list = records.device_list();
+    writeln!(
+        out,
+        "account-id {}\ndevice-list-version {}\nactive-devices {}",
+        lowercase_hex(joined.account_id.as_bytes()),
+        list.version(),
+        list.devices().active().len()
+    )
+    .map_err(CommandError::Output)
 }

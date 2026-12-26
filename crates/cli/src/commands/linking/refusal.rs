@@ -23,7 +23,7 @@ use pigeon_sdk::{
 };
 
 use super::screens::SENT_NOTE;
-use crate::commands::CommandError;
+use crate::{args::PUBLIC_NETWORK_HEX, commands::CommandError};
 
 /// Why a linking command ended without a link.
 #[derive(Debug, thiserror::Error)]
@@ -31,8 +31,9 @@ pub enum LinkingFailure {
     /// `approve-link` was given a private network: the new device replies in the public one only,
     /// so a seed sent for this linking would be sent for nothing.
     #[error(
-        "approve-link: linking runs through the public network only for now; give --network \
-         7075626c6963. Nothing was sent."
+        "approve-link: linking runs through the public network only for now; give --network {}. \
+         Nothing was sent.",
+        PUBLIC_NETWORK_HEX
     )]
     NetworkNotPublic,
     /// The new device could not publish its invitation (N0): no code exists.

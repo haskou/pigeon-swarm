@@ -646,6 +646,9 @@ pub struct JoinNetworkArgs {
 #[derive(Debug, Clone)]
 pub struct NetworkIdBytes(pub Vec<u8>);
 
+/// The id of the public network as the hexadecimal that `--network` takes.
+pub(crate) const PUBLIC_NETWORK_HEX: &str = "7075626c6963";
+
 impl CommandFactory for Cli {
     fn command() -> clap::Command {
         definition::cli()

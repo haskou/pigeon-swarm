@@ -211,7 +211,7 @@ fn a_device_that_is_not_active_says_its_state_and_an_active_one_says_none() {
 }
 
 #[test]
-fn the_row_of_this_device_has_no_remove_and_points_to_another_device() {
+fn the_row_of_this_device_has_no_remove_and_says_that_the_app_cannot_remove_it_yet() {
     let html = html_of(every_state_of_a_device(), Some(Tier::SystemLogin));
     let rows = rows_of(&html);
     let own = rows[0];
@@ -219,20 +219,26 @@ fn the_row_of_this_device_has_no_remove_and_points_to_another_device() {
     assert!(!own.contains(">Remove<"), "{own}");
     assert!(!own.contains("Not built yet: Removing a device"), "{own}");
     assert!(
-        own.contains("To remove this device, use another linked device."),
+        own.contains("This app cannot remove this device yet."),
+        "{own}"
+    );
+    let html = Run::speaking(at(shown(every_state_of_a_device())), Language::SPANISH).html();
+    let own = rows_of(&html)[0];
+    assert!(
+        own.contains("Esta aplicación todavía no puede quitar este dispositivo."),
         "{own}"
     );
 }
 
 #[test]
-fn a_this_device_row_that_is_removed_has_no_remove_and_no_line_to_use_another_device() {
+fn a_this_device_row_that_is_removed_has_no_remove_and_no_line_on_removing_it() {
     let html = html_of(vec![device(1, DeviceState::Removed, true)], None);
     assert!(html.contains(">Removed<"), "{html}");
     for text in [
         "form=\"shell-devices-remove\"",
         ">Remove<",
         "Not built yet: Removing a device",
-        "To remove this device",
+        "This app cannot remove this device yet.",
     ] {
         assert!(!html.contains(text), "{text} in {html}");
     }
@@ -261,7 +267,7 @@ fn only_an_active_or_standby_other_device_holds_the_remove_control_and_its_marke
         let off = format!("aria-disabled=\"true\" aria-describedby=\"{marker}\"");
         assert_eq!(row.contains(&off), remove, "{row}");
         assert!(
-            !row.contains("To remove this device") || number == 0,
+            !row.contains("This app cannot remove this device yet.") || number == 0,
             "{row}"
         );
     }

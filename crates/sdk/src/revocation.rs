@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Revoking a device behind the password confirmation (spec section 3.2, "Revoking a device").
 //!
-//! [`crate::DeviceIdentity::publish_device_revocation`],
-//! [`crate::Profile::publish_device_revocation`] and [`crate::Profile::publish_own_key_revocation`]
-//! sign and publish the `DeviceList` that revokes a key. They take the [`crate::UserAuthorization`]
-//! by value, so a call without the confirmation does not compile, and return no signed bytes: the
-//! list is kept and published in one call, so a front end cannot sign two lists at one floor (a
-//! fork every holder reports). The keep takes it only with the witness of the spent authorization,
-//! so this device raises no notice (ADR 0027 sections 2.3, 2.8). These calls reach the node of one
-//! connection; [`crate::Profile::revoke_device_in_networks`] and
-//! [`crate::Profile::revoke_own_key_in_networks`] reach every network of the account.
+//! [`crate::Profile::revoke_device_in_networks`] and [`crate::Profile::revoke_own_key_in_networks`]
+//! sign the `DeviceList` that revokes a key and publish it in every network of the account; the
+//! answer names each network that was not reached ([`RevocationReach`]). They take the
+//! [`crate::UserAuthorization`] by value, so a call without the confirmation does not compile, and
+//! return no signed bytes: the list is kept and published in one call, so a front end cannot sign
+//! two lists at one floor (a fork every holder reports). The keep takes it only with the witness of
+//! the spent authorization, so this device raises no notice (ADR 0027 sections 2.3, 2.8).
 //!
 //! A message of the removed device sent before a contact learns the list is accepted (ADR 0021
 //! section 2.6, residuals 2 and 3). No front end can sign such a list: crypto `sign` is

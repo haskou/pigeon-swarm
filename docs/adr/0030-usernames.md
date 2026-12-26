@@ -273,7 +273,7 @@ decoder refuses any other shape.
   the same name, is refused as `Stale`, and then withdraws until its version passes the held one. Otherwise the entry
   ends 90 days after its `published_at` plus the clock skew.
 - **The own record** (`pigeon_store::own_handles`, `own.handle.v1.<network id in hex>`; the layout of the stored bytes is
-  the codec documentation in [`crates/store/src/own_handles.rs`](../../crates/store/src/own_handles.rs)) holds the last name, the
+  in section 3.1) holds the last name, the
   choice of the person and the keys a node may hold (one byte, eight values),
   the `published_at` that introduced it, the highest version signed in the network with the `published_at` of the last record a node held,
   the oldest `published_at` among the entries a node holds (`entries_from`), and the pending step (one signed record for each key it has not
@@ -293,6 +293,63 @@ decoder refuses any other shape.
   step is dropped, and the highest version of each account stays. A lookup by full handle says, per account, `Found` or
   `Withdrawn` (the old key still says whose name it was), and `NotFound` when no valid record is under the key. A search by
   name lists `Found` accounts only, over every page of the key, and an empty list is a normal result.
+
+### 3.1 The stored bytes of the own record
+
+The encrypted database of the profile holds one record for each network, written and read by
+[`crates/store/src/own_handles.rs`](../../crates/store/src/own_handles.rs). Its key is `own.handle.v1.` followed by the
+network id (1 to 255 bytes) in lower-case hex. The value is **format 3**: the fields below in this order, with nothing
+between them and nothing after them. Every number is an unsigned integer, big endian. A flag is one byte: 0 says that the
+field is absent and that nothing follows for it, 1 says that its value follows.
+
+| # | Field | Bytes |
+| --- | --- | --- |
+| 1 | format | 1 byte, `0x03` |
+| 2 | current name | flag; if 1: the row (1 byte, table below), the length of the name (1 byte, 3 to 24), the canonical name |
+| 3 | `name_published_at`, the `published_at` of the entry that introduced the name | flag; if 1: 8 bytes |
+| 4 | `last_version`, the highest version this device signed in the network | 8 bytes |
+| 5 | `last_published_at`, the `published_at` of the last record a node held, 0 before the first | 8 bytes |
+| 6 | `entries_from`, the oldest `published_at` among the entries a node holds | flag; if 1: 8 bytes |
+| 7 | pending step | flag; if 1: the role (1 byte), the count of the records (1 byte, 1 or 2), then for each record its length (2 bytes) and the signed record |
+
+The row is the choice of the person with the keys a node may hold:
+
+| Row | Choice | Keys a node may hold |
+| --- | --- | --- |
+| 0 | not published | none |
+| 1 | full handle only | full handle |
+| 2 | findable by name | full handle and name |
+| 3 | findable by name | name |
+| 4 | not published | full handle |
+| 5 | not published | name |
+| 6 | not published | full handle and name |
+| 7 | full handle only | full handle and name |
+
+The role of the pending step is 0 (plain), 1 (renewal), 2 (first name) or 3 (rename). A signed record is one canonical
+`HandleEntry` of section 1, at most 7 646 bytes, for one key that the step has not reached yet; with two, the one for the
+full-handle key comes first. The kind, the keys and the `published_at` of the step are those inside its records and are
+not stored a second time.
+
+**Refused.** A read gives one error (`OwnRecordsMalformed`), and nothing is written over the value, for each of these:
+
+- another format byte (an older format too), a value that ends early, or a byte after the last field;
+- a flag that is not 0 or 1, a row above 7, or a role above 3;
+- a name that is not canonical by the rules of section 1;
+- a count that is not 1 or 2, or a signed record that is not one canonical `HandleEntry`;
+- two signed records that are not the full-handle one and then the name one, or that differ in another signed field;
+- a withdrawal with another role than plain;
+- an entry for a key that is not both held and in the choice, a withdrawal for a key that is not held or that is in the
+  choice, and any step without a current name.
+
+The store checks no signature, and it does not compare the name, the network, the account or the version inside a signed
+record with the own record: this device signed the kept record and wrote both together, and a node checks the record
+whole before it stores it (section 2.1).
+
+**Replaced.** A write names the value it read (or says that there was none) and changes nothing when another one is
+stored (`OwnRecordsChanged`). It is refused (`OwnRecordsNotNewer`) when `last_version` is lower. At the same version the
+pending step may only go away or keep fewer of its records, each with the same bytes and with the same role; only
+together with that may the name, its row, `name_published_at` and `entries_from` change and `last_published_at` rise.
+`last_published_at` never falls at the same version.
 
 ## 4. Not built
 

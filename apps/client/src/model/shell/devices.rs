@@ -99,7 +99,7 @@ pub(super) fn ask(mut shell: Shell) -> (Shell, ShellEffect) {
 pub enum RemoveOffer {
     /// The control to remove the device.
     Remove,
-    /// The line that points to another linked device.
+    /// The line that says that this app cannot remove the device yet.
     UseAnother,
     /// Nothing: the device is already out of the account.
     Nothing,
@@ -109,7 +109,7 @@ pub enum RemoveOffer {
 /// of the account already, so its row offers nothing, and neither does the row
 /// of another device that is revoked. The device in use never offers the
 /// control: removing it from itself would leave the account open on nothing, so
-/// its row points to another linked device until it is removed.
+/// its row says that the app cannot remove it yet, until it is removed.
 #[must_use]
 pub const fn remove_offer(row: &DeviceRow) -> RemoveOffer {
     match (row.this_device, row.state) {

@@ -49,7 +49,7 @@ use pigeon_libp2p_client::{
 };
 use pigeon_proto::identity_records::NetworkId;
 use pigeon_sdk::{
-    AccountId, InboxOutcome, Profile, Receiver, RecordKind,
+    AccountId, InboxOutcome, NetworkNodes, Profile, Receiver, RecordKind,
     directory::{DirectoryClient, FetchKind, OwnAccount},
     error::TransportError,
     linking::LinkingGuard,
@@ -107,6 +107,15 @@ pub async fn connect_directory(address: &str) -> Result<Libp2pDirectoryNode, Tra
     connector()
         .connect_directory(NetworkEntry::public(), address)
         .await
+}
+
+/// The node at `address`, which the test started, as the one node of the public network: what a
+/// revocation in every network of an account in that network alone takes.
+pub fn public_node(address: &str) -> [NetworkNodes; 1] {
+    [NetworkNodes::new(
+        pigeon_sdk::NetworkId::public(),
+        vec![address.to_owned()],
+    )]
 }
 
 /// The account of a [`TestProfile`]: an account other than the one under test,

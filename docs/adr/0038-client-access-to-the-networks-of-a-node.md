@@ -163,12 +163,16 @@ version floors and the revoked keys.
   list of a member, as a publish does (ADR 0014 section 2.4.1): a refused list leaves its revocations, and a list beside a
   document that is older than the stored one is judged by the stored one and taken, or leaves its revocations. The answer is
   still the refusal, and its text says what was stored. With a document that is not valid, has an older format, does not
-  list N or is of another account than the list, nothing is stored; an account leaves N by `remove`. The file says nothing about who made it: the owner compares the account id that the command
-  prints with the one that the person gives over another way.
+  list N or is of another account than the list, nothing is stored; an account leaves N by `remove`. The file does not say who made it,
+  nor whether its list is the newest: an old list has a real signature too. So both commands print the account id, the version
+  of the device list and the number of active devices, and the owner compares the three with those that the person gives
+  over another way. A file with an old list that is added all the same lets a revoked device in until the own-list check of
+  an active device of the account (ADR 0025 section 10) reaches the node and sends the newer list.
 - **`remove`** deletes the place and every record of the account in `directory.db`, in one write transaction. The access
   ends at the next request, because a grant is read from the file; an open notice stream of an intro queue ends at the look
   of the node (ADR 0039 section 2.3). The node has then forgotten the versions and the revocations of the account: it is
-  added again only with a file made now, else an old list brings a revoked device back until a later one arrives.
+  added again only with a file made now, else an old list brings a revoked device back until the own-list check of an active
+  device of the account that uses the network sends the newer one. An account with no such device stays with the old list.
 - **The intro queues** are in another file, whose bytes the running node counts in memory, so no command touches them. The
   look deletes the queue of each device that a command revoked or removed. What is left: a change made while the node is
   stopped, or of an account or a device that is not in memory (ADR 0039 section 2.3), leaves the queue until it expires, at

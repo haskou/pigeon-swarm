@@ -10,13 +10,13 @@ use crate::{
     error::SdkError,
     identifiers::DeviceAuthPublicKey as SdkDeviceAuthPublicKey,
     linking::{ListNode, Publish, Request},
-    own_recheck::NetworkNodes,
     profile::{
         UnreachedReason,
         own_exit::OwnExitError,
         own_observation::tests::{device, key_larger_than, new_key},
         revocation_reach::tests::{
-            Networks, PRIVATE, PUBLIC, TwoNetworks, all_wait, devices_of, kept_list, net, waiting,
+            Networks, PRIVATE, PUBLIC, TwoNetworks, a_node_in, all_wait, devices_of, kept_list,
+            net, waiting,
         },
     },
     revocation::{RevocationError, RevocationReach},
@@ -24,12 +24,6 @@ use crate::{
 
 mod account_doc;
 mod later;
-
-/// One node in each of `networks`.
-fn a_node_in(networks: &[&str]) -> Vec<NetworkNodes> {
-    let nodes = |network: &&str| NetworkNodes::new(net(network), vec!["node".to_owned()]);
-    networks.iter().map(nodes).collect()
-}
 
 /// The revocation of the second device in both networks.
 async fn revoke(
@@ -316,7 +310,10 @@ async fn a_key_of_no_device_of_the_account_is_refused_and_nothing_is_sent() {
         .revoke_device_in_networks(account.authorization(), &networks, &nodes, &unknown)
         .await;
 
-    assert!(matches!(refused, Err(error) if !error.kept()));
+    assert!(matches!(
+        refused,
+        Err(RevocationError::Sdk(SdkError::OwnRecordInvalid(_)))
+    ));
     assert_eq!(account.kept(), account.list);
     for node in [&private, &public] {
         assert_eq!(node.requests(), [Request::Fetch]);

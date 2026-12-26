@@ -506,7 +506,7 @@ impl Removed {
         }
         if let Some(chat) = &self.chat
             && chat.with == account
-            && chat.fault.is_none()
+            && chat.fault().is_none()
         {
             return Ok((self.clone(), RemovedEffect::None));
         }

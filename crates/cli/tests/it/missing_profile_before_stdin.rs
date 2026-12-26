@@ -56,6 +56,8 @@ const OPENS_A_PROFILE: &[(&str, &[&str])] = &[
     ),
     ("add-contact", &["--card", CARD]),
     ("accept-invitation", &["--network", NETWORK, "-"]),
+    ("end-network", &["--network", NETWORK]),
+    ("use-network", &["--network", NETWORK]),
     ("answer-change", &["--change", "1", "--answer", "mine"]),
     ("unlock", &[]),
     ("change-password", &[]),
@@ -69,6 +71,18 @@ const OPENS_A_PROFILE: &[(&str, &[&str])] = &[
     (
         "publish-device-list",
         &["--node", NODE_ADDRESS, "--network", "70"],
+    ),
+    ("list-networks", &["--node", NODE_ADDRESS]),
+    (
+        "join-network",
+        &[
+            "--node",
+            NODE_ADDRESS,
+            "--network",
+            "70",
+            "--member-file",
+            CARD,
+        ],
     ),
     ("resend-first-publication", &[]),
     (

@@ -423,8 +423,10 @@ impl Bench {
         node: &mut N,
         address: &str,
     ) -> Result<u64, SdkError> {
+        let used = self.profile.use_for_tests(b"public");
+        let vault = self.profile.mailboxes_in(&used);
         self.retry
-            .ensure_registered(node, address, &self.profile, &self.clock, self.mailbox())
+            .ensure_registered(node, address, &vault, &self.clock, self.mailbox())
             .await
             .map(|mailbox| mailbox.registration_version())
     }
@@ -598,12 +600,13 @@ async fn registration_closed_to_the_register_of_a_rotation_run_is_not_a_closed_j
     bench.accepted_then_rotated(OTHER);
     let mut node = bench.node(OTHER, vec![Err(rejected(ErrorCode::RegistrationClosed))]);
 
+    let used = bench.profile.use_for_tests(b"public");
     let outcome = bench
         .retry
         .register(
             &mut node,
             &address_of(OTHER),
-            &bench.profile,
+            &bench.profile.mailboxes_in(&used),
             &bench.clock,
             public().as_proto(),
             RegisterKind::Replace,
@@ -750,12 +753,13 @@ async fn the_register_of_a_rotation_run_carries_no_token() {
     bench.accepted_then_rotated(ISSUER);
     let mut issuer = bench.node(ISSUER, vec![]);
 
+    let used = bench.profile.use_for_tests(b"public");
     let outcome = bench
         .retry
         .register(
             &mut issuer,
             &address_of(ISSUER),
-            &bench.profile,
+            &bench.profile.mailboxes_in(&used),
             &bench.clock,
             public().as_proto(),
             RegisterKind::Replace,
@@ -779,11 +783,12 @@ async fn the_peer_id_is_read_again_for_every_send_after_the_connection_changes()
             next: Some(bench.node(second, vec![])),
         };
 
+        let used = bench.profile.use_for_tests(b"public");
         let ensured = ensure_registered_with(
             &mut resend,
             &mut node,
             &address_of(first),
-            &bench.profile,
+            &bench.profile.mailboxes_in(&used),
             &bench.clock,
             bench.mailbox(),
         )

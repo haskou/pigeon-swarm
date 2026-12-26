@@ -26,7 +26,9 @@ use crate::{
     mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault as _, mailbox_node},
 };
 
-/// The node that reads each own mailbox in this open, by network: in memory only.
+/// The node that reads each own mailbox in this open, by network: in memory only. A node noted
+/// before the use of its network ended names nothing: the end deletes the record of what it
+/// accepted, and a new use begins at a higher version.
 #[derive(Default)]
 pub(crate) struct ReadingNodes(Mutex<HashMap<Vec<u8>, String>>);
 

@@ -29,7 +29,7 @@ use super::{EnqueueError, SentRow, refusal_of};
 use crate::{
     error::{NotKept, SdkError, StoreCause},
     profile::{
-        Profile,
+        Profile, UseOfNetwork,
         directory::{stored_contacts::ReadContact, trust::send_gate_in},
         transaction::SWAP_ROUNDS,
     },
@@ -43,14 +43,14 @@ pub(crate) enum Recipients<'a> {
     One(&'a RemoteDevice),
 }
 
-/// What a keep stores: the text of the send, its history row and the network it goes in.
+/// What a keep stores: the text of the send, its history row and the use of the network it goes in.
 pub(crate) struct Keep<'a> {
     /// The text, which the history row holds.
     pub(crate) text: &'a [u8],
     /// The history row of the send, shared by every copy of it.
     pub(crate) row: &'a SentRow,
-    /// The network id bytes the send goes in.
-    pub(crate) network: &'a [u8],
+    /// The use of the network the send goes in.
+    pub(crate) used: &'a UseOfNetwork,
 }
 
 /// The pending text a keep stored for one device.
@@ -100,6 +100,8 @@ impl Profile {
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] when this device was removed from its account, also while
     /// the send was under way (nothing is written);
+    /// [`SdkError::NetworkNotInUse`] when the use of the network ended meanwhile (nothing is
+    /// written);
     /// [`SdkError::OutboxFull`] for a keep that passes a cap (nothing is written);
     /// [`SdkError::HistoryWrite`] for a row that cannot be written; [`SdkError::UnsentRefused`]
     /// when the unsent text of the send is gone; [`SdkError::Store`] for the rest, and the contact
@@ -170,6 +172,8 @@ impl Profile {
             if removed {
                 return Ok(());
             }
+            // The end of the use of the network ended the kept texts there already.
+            self.in_use_in(transaction, keep.used)?;
             refusal = keep_refusal_in(transaction, peer)?;
             if refusal.is_some() {
                 return Ok(());
@@ -188,10 +192,11 @@ impl Profile {
             if wrote {
                 written = Some(index);
             }
+            let network = keep.used.as_proto().as_bytes().to_vec();
             let pending = copies
                 .iter()
                 .map(|(address, id, _)| {
-                    PendingCopy::new(*id, keep.row.enqueued_at(), index, keep.network.to_vec())
+                    PendingCopy::new(*id, keep.row.enqueued_at(), index, network.clone())
                         .map(|copy| (address.clone(), copy))
                 })
                 .collect::<Result<Vec<_>, StoreError>>()?;

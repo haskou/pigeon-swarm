@@ -190,7 +190,7 @@ fn an_older_page_of_the_opening_before_says_nothing_about_this_one() {
         let chat = app.chat.as_ref().expect("a chat is open");
         assert!(chat.is_reading());
         assert!(chat.lines.is_empty());
-        assert_eq!(chat.fault, None);
+        assert_eq!(chat.fault(), None);
     }
 }
 
@@ -504,7 +504,7 @@ fn a_late_page_of_the_opening_before_leaves_the_second_read_waiting() {
             assert_eq!(refusal, Refusal::Unexpected);
             let chat = app.chat.as_ref().expect("a chat is open");
             assert_eq!((chat.reads_newest(), chat.reads_older()), (!older, older));
-            assert_eq!(chat.fault, None);
+            assert_eq!(chat.fault(), None);
             assert_eq!(chat.lines.len(), usize::from(older));
 
             moved(&mut app, answer_to(&second, Ok(page(2))));

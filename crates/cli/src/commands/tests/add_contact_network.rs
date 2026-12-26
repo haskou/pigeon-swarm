@@ -9,11 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pigeon_sdk::{
-    AccountId, ContactCard, DeviceAccount, RegistrationId,
-    directory::{DirectoryClient, FetchKind, OwnAccount},
-    port::{DirectoryConnector as _, NetworkEntry},
-};
+use pigeon_sdk::{AccountId, ContactCard, DeviceAccount, NetworkId, RegistrationId};
 
 use super::{super::CommandError, add_in, block_on};
 use crate::notice_support::{
@@ -76,34 +72,14 @@ impl Scene {
         }
     }
 
-    /// The owner of the node adds `party` to the private network, with the records that the
-    /// public network serves to `reader`.
-    fn admit(&self, party: &Party, reader: &Party) {
-        let reader = OwnAccount::of_profile(&notice_support::reopen(
-            &reader.profile,
-            PASSWORD.as_bytes(),
-        ));
-        let account_id = *party.account_id.as_bytes();
-        let records = block_on(async {
-            let node = connector()
-                .connect_directory(NetworkEntry::public(), &self.address)
-                .await
-                .unwrap();
-            let mut directory = DirectoryClient::new(node);
-            let document = directory
-                .fetch_record(FetchKind::IdentityDoc, account_id)
-                .await
-                .unwrap();
-            let list = directory.fetch_device_list(account_id).await.unwrap();
-            [document, list.of_contact(&reader).unwrap()]
-        });
-        let mut member = Vec::new();
-        for record in records {
-            member.extend(u32::try_from(record.len()).unwrap().to_be_bytes());
-            member.extend(record);
-        }
+    /// The owner of the node adds `party` to the private network, with the file that the party
+    /// made.
+    fn admit(&self, party: &Party) {
+        let profile = notice_support::reopen(&party.profile, PASSWORD.as_bytes());
+        let network = NetworkId::new(PRIVATE.to_vec()).unwrap();
+        let joined = block_on(profile.join_network(&connector(), &network, &self.address)).unwrap();
         let file = self.folder.path().join("member");
-        pigeon_test_support::files::write(&file, member).unwrap();
+        pigeon_test_support::files::write(&file, joined.member_file).unwrap();
         self.node.add_member(&file);
     }
 
@@ -127,8 +103,8 @@ fn holds_the_contact(scene: &Scene) -> bool {
 #[test]
 fn a_contact_is_added_in_the_private_network_that_the_command_names() {
     let scene = Scene::new();
-    scene.admit(&scene.adder, &scene.contact);
-    scene.admit(&scene.contact, &scene.adder);
+    scene.admit(&scene.adder);
+    scene.admit(&scene.contact);
     let admitted = Instant::now();
 
     let output = loop {

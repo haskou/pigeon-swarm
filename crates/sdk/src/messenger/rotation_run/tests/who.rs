@@ -20,7 +20,7 @@ use super::{
 use crate::{
     error::IntroSendError,
     identifiers::AccountId as SdkAccountId,
-    mailbox_vault::{MailboxVault as _, ProvenNode, RegisteredAt as _},
+    mailbox_vault::{ProvenNode, RegisteredAt as _, RegisteringVault as _},
     messenger::{Delivery, PendingStep, RoundOutcome},
     profile::{rotation_fault, tests::log_capture::Capture},
     test_support::seed::hex,
@@ -109,7 +109,9 @@ fn another_address_of_the_node_arms_every_contact_that_may_hold_the_old_grant() 
     assert_eq!(scene.armed(), NOBODY);
 
     let moved = ProvenNode::for_tests(&relay_of_own_node()).unwrap();
-    scene.profile.move_registered(&mailbox, &moved).unwrap();
+    let used = scene.profile.use_for_tests(mailbox.network().as_bytes());
+    let vault = scene.profile.mailboxes_in(&used);
+    vault.move_registered(&mailbox, &moved).unwrap();
 
     let contact = scene.correspondents[0].id();
     assert_eq!(scene.armed(), sorted(&[contact, own_account(&scene)]));
@@ -253,7 +255,12 @@ async fn a_contact_we_wrote_to_whose_grant_is_not_held_is_told() {
         "{:?}",
         sent.devices()
     );
-    assert!(!scene.profile.holds_a_grant_of(&contact.bytes()).unwrap());
+    assert!(
+        !scene
+            .profile
+            .holds_a_grant_or_unreadable_name_of(&contact.bytes())
+            .unwrap()
+    );
     scene.advance(AFTER_EVERY_DEADLINE);
 
     let run = run_on(&scene, &messenger).await;
@@ -299,7 +306,12 @@ async fn a_contact_whose_only_known_device_is_removed_during_the_run_is_still_to
 
     run_on(&scene, &messenger).await.unwrap();
 
-    assert!(!scene.profile.holds_a_grant_of(&account).unwrap());
+    assert!(
+        !scene
+            .profile
+            .holds_a_grant_or_unreadable_name_of(&account)
+            .unwrap()
+    );
     assert_eq!(
         (scene.told(), scene.armed_contacts()),
         (Vec::new(), vec![account])

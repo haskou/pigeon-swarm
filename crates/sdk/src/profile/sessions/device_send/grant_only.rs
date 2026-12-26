@@ -13,9 +13,9 @@ use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
     error::{GrantRefusal, SdkError},
-    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
+    identifiers::DeviceId as SdkDeviceId,
     port::DirectoryNode,
-    profile::Profile,
+    profile::{Profile, UseOfNetwork},
     size_class::SizeClass as SdkSizeClass,
 };
 
@@ -36,21 +36,20 @@ impl Profile {
         directory: &mut DirectoryClient<N>,
         peer: &AccountId,
         device_id: SdkDeviceId,
-        network: &SdkNetworkId,
+        used: &UseOfNetwork,
         class: SdkSizeClass,
         clock: Arc<dyn Clock>,
         queue: Option<&QueueCopy>,
     ) -> Result<Vec<u8>, SdkError> {
-        let (device_id, network, class) =
-            (device_id.to_crypto(), network.as_proto(), class.to_core());
-        if let Err(refusal) = self.held_contact_grant_refusal(peer, network)? {
+        let (device_id, class) = (device_id.to_crypto(), class.to_core());
+        if let Err(refusal) = self.held_contact_grant_refusal(peer, used.as_proto())? {
             return Err(SdkError::GrantNotSent(GrantRefusal::from_core(refusal)));
         }
         self.seal_content_for_device(
             account,
             directory,
             PeerDevice { peer, device_id },
-            &SendContent::grant_only(network, class),
+            &SendContent::grant_only(used, class),
             clock,
             queue,
         )

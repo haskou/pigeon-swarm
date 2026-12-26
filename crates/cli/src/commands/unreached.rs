@@ -8,7 +8,9 @@
 
 use std::io::{self, Write};
 
-use pigeon_sdk::{Profile, UnreachedNetwork, UnreachedReason, error::SdkError, lowercase_hex};
+use pigeon_sdk::{
+    NetworkId, Profile, UnreachedNetwork, UnreachedReason, error::SdkError, lowercase_hex,
+};
 
 use super::CommandError;
 
@@ -22,8 +24,8 @@ const NOT_READ: &str = "The networks that do not know a revocation yet could not
      publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK> once for each \
      network.";
 
-/// Writes to `notes` what a revocation did not reach: nothing when every network has it. `own` is
-/// true for the revocation of the key of this device, which can try nothing again.
+/// Writes to `notes` which known networks a revocation did not reach: nothing when each has it.
+/// `own` is true for the revocation of the key of this device, which can try nothing again.
 ///
 /// # Errors
 /// The error of `notes`.
@@ -53,6 +55,31 @@ pub(super) fn write_after_a_revocation(
     write_waiting(notes, unreached)
 }
 
+/// Writes to `notes` that the revocation could not check the networks of the account, so one that
+/// another device joined may lack it and have no name here. `own` as in
+/// [`write_after_a_revocation`].
+///
+/// # Errors
+/// The error of `notes`.
+pub(super) fn write_networks_not_checked(notes: &mut impl Write, own: bool) -> io::Result<()> {
+    let next = if own {
+        "Open another device of the account: it reads them and tells the networks that are left."
+            .to_owned()
+    } else {
+        let public = lowercase_hex(NetworkId::public().as_bytes());
+        format!(
+            "Run pigeon-cli receive with --network {public} later: it reads them, and pigeon-cli \
+             devices then names each network that is left. If this device no longer uses that \
+             network, run pigeon-cli use-network with --network {public} first."
+        )
+    };
+    writeln!(
+        notes,
+        "The networks of the account could not be checked. If another device of the account joined \
+         a network that this device does not know, that network does not know the removal. {next}"
+    )
+}
+
 /// Writes one line to `out` for each network that does not know a revocation yet, with the command
 /// that goes on there.
 ///
@@ -73,6 +100,10 @@ pub(super) fn write_waiting(
                 "waiting for another device of the account, which tells it once it is open"
                     .to_owned()
             }
+            UnreachedReason::NetworkNotInUse => format!(
+                "this device no longer uses it: run pigeon-cli publish-device-list --profile \
+                 <PROFILE> --node <NODE> --network {name}"
+            ),
             // The next check, and a reason that a later SDK adds, which waits as well.
             _ => format!("waiting: pigeon-cli receive with --network {name} tries again"),
         };

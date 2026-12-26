@@ -63,6 +63,9 @@ pub use self::key_protection::{
     TierOffer, TryAnyway, UnlockHint, UnlockMode, UnlockRefusal, forget_key_store_attempts,
 };
 pub use self::linking_route::InboxError;
+use self::network_use::NewUses;
+pub(crate) use self::network_use::UseOfNetwork;
+pub use self::network_use::{NetworkUse, NetworkUseEnded};
 pub use self::node_address::StoredNode;
 pub(crate) use self::open_mode::{OpenMode, OpenRequest};
 use self::own_mailbox_reads::EmptyReads;
@@ -198,6 +201,9 @@ pub struct Profile {
     /// When each own mailbox was last read to empty in this open (`own_mailbox_reads.rs`): in
     /// memory, so a new open has no proof that no acknowledgement waits.
     empty_reads: EmptyReads,
+    /// How many new uses of each network began in this open (`network_use.rs`): in memory, because
+    /// no work that a new use must not cover outlives the open.
+    new_uses: NewUses,
     /// The kept bundle of a rotation that no node answered for yet
     /// (`prekeys/rotation/on_its_way.rs`): in memory, one for every receiver of this open.
     bundle_on_its_way: BundleOnItsWay,
@@ -324,6 +330,8 @@ pub(crate) mod kept_public_profiles;
 pub(crate) mod key_protection;
 mod linking_route;
 mod linking_send;
+mod network_nodes;
+mod network_use;
 mod node_address;
 mod open;
 mod open_mode;

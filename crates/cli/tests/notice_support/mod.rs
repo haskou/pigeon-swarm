@@ -135,9 +135,11 @@ pub struct OneDevice {
     pub directory: tempfile::TempDir,
 }
 
-/// Starts a node that takes new identities for the network `public`.
+/// Starts a node that takes new identities for the network `public`. A test sends in half a second
+/// what people send in days, all from one address, so the node takes a longer burst: it leaves a
+/// request over its rate without an answer.
 fn identity_node() -> (NodeProcess, String) {
-    identity_node_with(&[])
+    identity_node_with(&["--request-burst", "200"])
 }
 
 /// As [`identity_node`], with `extra` flags of the node.
@@ -166,7 +168,18 @@ pub fn account_with_one_device() -> OneDevice {
 /// As [`account_with_one_device`], with the profile of the first device made in
 /// `environment`.
 pub fn account_with_one_device_in(environment: &ProfileEnvironment) -> OneDevice {
-    let (node, address) = identity_node();
+    account_at(identity_node(), environment)
+}
+
+/// As [`account_with_one_device`], at a node that the test started.
+pub fn account_with_one_device_at(node: (NodeProcess, String)) -> OneDevice {
+    account_at(node, &super::notice_fixture_environment())
+}
+
+fn account_at(
+    (node, address): (NodeProcess, String),
+    environment: &ProfileEnvironment,
+) -> OneDevice {
     let directory = tempfile::tempdir().unwrap();
     let first_profile = directory.path().join("first.db");
     let SeedTexts { canonical, checked } = runtime().block_on(create_first_device(

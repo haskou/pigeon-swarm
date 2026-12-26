@@ -50,8 +50,8 @@ pub struct Conversation {
     pub(in crate::model) newest_read: Option<Op>,
     /// The read of an older page, while it runs.
     pub(in crate::model) older_read: Option<Op>,
-    /// Why the last page was not read.
-    pub(in crate::model) fault: Option<HistoryFault>,
+    /// The page that was not read. The screens ask [`Self::fault`].
+    pub(in crate::model) unread_page: Option<UnreadPage>,
     /// A send of this conversation went ahead to keys that changed.
     pub(in crate::model) warned: bool,
     /// What is read after the delivery states of its first page.
@@ -88,6 +88,15 @@ pub struct PageRead {
     pub op: Op,
     /// The place the page ends before; `None` for the newest.
     pub older: Option<HistoryPosition>,
+}
+
+/// A page that was not read, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::model) enum UnreadPage {
+    /// The newest one: the last messages of the chat can be missing.
+    Newest(HistoryFault),
+    /// An older one.
+    Older(HistoryFault),
 }
 
 /// Whether the end of each message that was not sent is known.
@@ -199,7 +208,7 @@ impl Conversation {
             read: Stored::Reading,
             newest_read: None,
             older_read: None,
-            fault: None,
+            unread_page: None,
             warned: false,
             owed: Owed::Nothing,
             end: End::new(),
@@ -225,10 +234,13 @@ impl Conversation {
         self.opening
     }
 
-    /// Why the last page was not read.
+    /// Why a page was not read: the newest one, until it comes, else an older one.
     #[must_use]
     pub const fn fault(&self) -> Option<HistoryFault> {
-        self.fault
+        match self.unread_page {
+            Some(UnreadPage::Newest(fault) | UnreadPage::Older(fault)) => Some(fault),
+            None => None,
+        }
     }
 
     /// How much of each long message is drawn.
@@ -279,7 +291,7 @@ impl Conversation {
     pub(super) fn gate(&self, row: &ContactLine) -> Gate {
         if row.trust == Trust::KeysChangedVerified {
             Gate::Paused
-        } else if self.fault == Some(HistoryFault::Damaged) {
+        } else if self.fault() == Some(HistoryFault::Damaged) {
             Gate::Off
         } else {
             Gate::Open
@@ -311,13 +323,13 @@ impl Conversation {
     /// Whether its messages are being read for the first time.
     #[must_use]
     pub const fn is_reading(&self) -> bool {
-        matches!(self.read, Stored::Reading) && self.fault.is_none()
+        matches!(self.read, Stored::Reading) && self.fault().is_none()
     }
 
     /// Whether the history was read, so a chat with no message is empty.
     #[must_use]
     pub const fn is_known(&self) -> bool {
-        matches!(self.read, Stored::Read) && self.fault.is_none()
+        matches!(self.read, Stored::Read) && self.fault().is_none()
     }
 
     /// The place of the newest message read.
@@ -329,7 +341,7 @@ impl Conversation {
     /// and is not being read again. Whether an empty chat may be called empty is
     /// [`Self::is_known`].
     pub(super) fn read_newest(&self) -> bool {
-        !self.lines.is_empty() || (!self.reads_newest() && self.fault.is_none())
+        !self.lines.is_empty() || (!self.reads_newest() && self.fault().is_none())
     }
 
     /// The messages, to change them: they are copied when another state of the shell
@@ -396,7 +408,8 @@ impl Conversation {
     /// Takes the answer of `read`; gives the own messages of
     /// [`Conversation::take_slice`]. Refused for a read it does not wait for, and
     /// then nothing changes. While a read of the newest page still runs, its
-    /// messages count as not all read.
+    /// messages count as not all read. The fault of the newest page goes only when
+    /// that page comes; an older page takes back the fault of an older one alone.
     pub(in crate::model) fn answered(
         &mut self,
         read: PageRead,
@@ -411,19 +424,32 @@ impl Conversation {
         let slice = match answer {
             Ok(slice) => slice,
             Err(fault) => {
-                self.fault = Some(fault);
+                if read.older.is_none() {
+                    self.unread_page = Some(UnreadPage::Newest(fault));
+                } else if !self.lacks_newest() {
+                    self.unread_page = Some(UnreadPage::Older(fault));
+                }
                 return Ok(Vec::new());
             }
         };
         if read.older.is_none() && last {
             self.ends = Ends::Known;
         }
-        self.fault = None;
-        if !self.reads_newest() {
+        // A history that became shorter answers an older read with its newest page.
+        let newest = read.older.is_none() || slice.reset;
+        if newest || !self.lacks_newest() {
+            self.unread_page = None;
+        }
+        if newest && !self.reads_newest() {
             self.read = Stored::Read;
         }
         self.contact.take(slice.contact);
         Ok(self.take_slice(slice))
+    }
+
+    /// Whether the last read of the newest page failed, so that page is missing.
+    const fn lacks_newest(&self) -> bool {
+        matches!(self.unread_page, Some(UnreadPage::Newest(_)))
     }
 
     /// The send that ran ended, whatever it came to: no line is its own now.
@@ -698,14 +724,22 @@ impl Shell {
     }
 }
 
-/// The row of a contact in the side column: its conversation.
+/// The row of a contact in the side column: its conversation. The one that is open
+/// already stays as it is; when a page of it was not read, its newest page is
+/// asked for again, unless that read runs.
 pub(super) fn open(shell: &Shell, account: AccountKey) -> Step {
     shell.no_dialog()?;
     if !shell.holds(account) {
         return Err(Refusal::Unexpected);
     }
-    if shell.chat().is_some_and(|chat| chat.with == account) {
-        return Ok((shell.clone(), ShellEffect::None));
+    if let Some(chat) = shell.chat().filter(|chat| chat.with == account) {
+        let mut next = shell.clone();
+        let effect = if chat.fault().is_some() && !chat.reads_newest() {
+            next.ask_page(None)
+        } else {
+            ShellEffect::None
+        };
+        return Ok((next, effect));
     }
     Ok(shell.clone().opening(account))
 }
@@ -770,7 +804,7 @@ pub(super) fn page_loaded(
     if first && !open.is_empty() {
         chat.owed = Owed::Devices;
     }
-    if read.older.is_none() && chat.fault.is_none() {
+    if read.older.is_none() && chat.fault().is_none() {
         next.know_ends();
     }
     if first {

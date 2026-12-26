@@ -70,7 +70,10 @@ async fn a_request_is_stored_owed_and_nothing_is_listed_or_queued_before_the_acc
     // Even a grant of her mailbox does not make a stranger acknowledged: acceptance decides.
     holds_grant_of(&bob, &alice);
     let sealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 
@@ -145,7 +148,10 @@ async fn a_copy_re_delivered_while_the_id_is_owed_adds_no_entry_and_no_acknowled
     with_mailbox(&bob, b"public");
     let request = send_id(&alice, &mut bob, b"may I?", id(7)).await;
     let resealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     open_in(&bob, &mut inbox, &request).unwrap();
     let before = entry(&bob, &alice, &id(7));
     bob.profile.accept_request_for_a_test(&alice.account_id());
@@ -167,7 +173,10 @@ async fn a_re_sealed_copy_that_decrypts_after_the_settle_gets_the_single_re_ackn
     with_mailbox(&bob, b"public");
     let request = send_id(&alice, &mut bob, b"may I?", id(7)).await;
     let resealed = send_id(&alice, &mut bob, b"may I?", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     open_in(&bob, &mut inbox, &request).unwrap();
     bob.profile.accept_request_for_a_test(&alice.account_id());
     holds_grant_of(&bob, &alice);
@@ -342,7 +351,7 @@ async fn a_first_message_from_the_intro_queue_of_a_stranger_is_stored_owed() {
     let (received, _held) = bob
         .profile
         .inbox(clock())
-        .reading(&network(b"public"))
+        .reading(&bob.profile.use_for_tests(b"public"))
         .read_from(&bob.account, &first, BlobSource::IntroQueue)
         .unwrap();
 
@@ -359,7 +368,10 @@ async fn a_text_whose_accepted_state_cannot_be_read_is_stored_owed() {
     );
     bob.plant_row_at(&name, &[9]);
     let sealed = send_id(&alice, &mut bob, b"hello", id(7)).await;
-    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
 
     let (received, replies) = open_in(&bob, &mut inbox, &sealed).unwrap();
 

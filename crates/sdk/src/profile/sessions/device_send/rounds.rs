@@ -162,7 +162,6 @@ impl Profile {
             return Err(SdkError::OwnListAsContactList);
         }
         let account = account.account();
-        let _ = self.refuse_sending_when_removed()?;
         // Before any directory request, bundle or one-time prekey.
         self.send_gate(peer)?;
         let own_records = self
@@ -183,6 +182,8 @@ impl Profile {
         };
         let mut last_conflict = StoreError::Session(SessionError::SessionRecordChanged);
         for _ in 0..SWAP_ROUNDS {
+            // A round begins after the waits of the one before it.
+            let _ = self.permit_in(plan.content.used())?;
             let mut learned = LearnedInSend {
                 fetched: &mut fetched,
                 chosen: &mut chosen,

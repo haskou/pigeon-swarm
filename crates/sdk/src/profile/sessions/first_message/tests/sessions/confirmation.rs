@@ -10,7 +10,6 @@
 //! device, and her directory (`alice.served`) is the node he fetches from.
 
 use crate::identifiers::DeviceId as SdkDeviceId;
-use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::size_class::SizeClass as SdkSizeClass;
 use std::{
     cell::{Cell, RefCell},
@@ -89,7 +88,7 @@ pub(super) async fn send_through<N: DirectoryNode>(
             SdkDeviceId::from_crypto(to.account.device_id()),
             plaintext,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &from.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,

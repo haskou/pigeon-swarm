@@ -31,7 +31,6 @@ pub(super) async fn acknowledgement(
         .read_handing(&bob.account, &intro.blob, BlobSource::IntroQueue)
         .unwrap();
     bob.holds_the_contact(run.alice);
-    let public = public();
     bob.profile
         .seal_content_for_device(
             &bob.profile.device_account().unwrap(),
@@ -40,7 +39,11 @@ pub(super) async fn acknowledgement(
                 peer: &run.alice.account_id(),
                 device_id: run.alice.account.device_id(),
             },
-            &SendContent::ack(run.id.to_core(), &public, SizeClass::MailboxPut),
+            &SendContent::ack(
+                run.id.to_core(),
+                &bob.profile.use_for_tests(b"public"),
+                SizeClass::MailboxPut,
+            ),
             clock(),
             None,
         )

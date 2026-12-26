@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # cargo-deny policy for the guard tool workspace (tools/guards, own lockfile).
-# Same policy as the root deny.toml minus the product-only exceptions: no
-# [[bans.skip]] entries and no allow-git, because this workspace has no
-# duplicate versions and no git dependencies, and unmatched exceptions would
-# print `unmatched-skip` / unmatched allow-git warnings here.
+# Same policy as the root deny.toml without its [[bans.skip]] and allow-git entries:
+# this workspace has no duplicate versions and no git dependencies, and an entry that
+# matches nothing prints a warning.
 # The [licenses] section MUST stay identical to the root deny.toml: `just deny`
 # diffs the two and fails on drift. Schema: cargo-deny 0.20.
 
@@ -12,6 +11,7 @@ all-features = true
 
 [advisories]
 unmaintained = "workspace"
+unsound = "all"
 yanked = "warn"
 ignore = []
 

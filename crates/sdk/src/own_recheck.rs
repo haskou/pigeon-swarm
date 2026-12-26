@@ -8,7 +8,9 @@
 //! class N connection to a randomly picked node (ADR 0021 section 2.13), never the node of the own
 //! mailbox while another is given: no long-lived connection and no fixed node ties the checks
 //! together. Any other fetch of the own list resets the timer of its network. The check is also
-//! what sends the kept list to a network that has not shown a revocation (ADR 0025 section 10).
+//! what sends the kept list to a network that has not shown a revocation (ADR 0025 section 10),
+//! and, in the public network, what learns the networks that another device joined
+//! (`crate::own_doc`).
 //!
 //! The first check of a network is due when the re-check starts, once in one open of the profile
 //! (`OpenChecks`). Until a check of the network worked in this open, the next one comes a fixed
@@ -57,7 +59,7 @@ pub const DEFAULT_RECHECK_RETRY_WAIT: Duration = RECHECK_FLOOR;
 
 /// The longest a send may wait for the first check of its network, counted from
 /// the start of that check, and the default (ADR 0027 section 10): a dial and
-/// one fetch fit in it, and a silent node does not make the app look dead.
+/// two fetches fit in it, and a silent node does not make the app look dead.
 pub const LONGEST_SEND_WAIT: Duration = Duration::from_secs(10);
 
 /// Where the interval and the node pick come from: uniform whole numbers.
@@ -358,8 +360,12 @@ pub(crate) async fn check_own_device_list_crypto<C: DirectoryConnector>(
 /// out once over the same connection (ADR 0025 section 10): a list that this device signed before,
 /// so nothing is signed here.
 ///
+/// In the public network the own `IdentityDoc` is read first, because another device may have
+/// joined a network since. It comes before the list, whose errors end the check.
+///
 /// # Errors
-/// As [`check_own_device_list_crypto`]. A send that fails is logged: the check did its work, and
+/// As [`check_own_device_list_crypto`]. A document that is not served or not usable is
+/// logged. A send that fails is logged: the check did its work, and
 /// the network keeps waiting for the next one.
 pub(crate) async fn check_at<C: DirectoryConnector>(
     profile: &Profile,
@@ -371,6 +377,9 @@ pub(crate) async fn check_at<C: DirectoryConnector>(
 ) -> Result<(), SdkError> {
     let entry = profile.entry_to(network.as_proto())?;
     let mut directory = DirectoryClient::connect(connector, entry, address).await?;
+    if network.is_public() {
+        profile.learn_own_doc(&mut directory).await;
+    }
     let fetched = directory.fetch_device_list(*account_id.as_bytes()).await;
     let (lacks_it, checked) = match fetched {
         // The recheck raises the notice of a change (ADR 0027 section 2.2) and is a

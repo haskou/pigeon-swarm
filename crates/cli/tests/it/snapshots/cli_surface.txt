@@ -18,6 +18,8 @@ Commands:
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
+  end-network                End the use of one network on this device: it reads and sends nothing there
+  use-network                Use a network again whose use `end-network` ended on this device
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -31,6 +33,8 @@ Commands:
   forget-key-store-attempts  Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
   node-id                    Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
   resend-first-publication   Send again the first records that `create-identity` signed and kept and that no node confirmed
+  list-networks              List the networks of the account and say which of them a node serves to it
+  join-network               Add a private network to the account and write the file with which the owner of a node lets the account in
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -59,6 +63,8 @@ Commands:
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
+  end-network                End the use of one network on this device: it reads and sends nothing there
+  use-network                Use a network again whose use `end-network` ended on this device
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -72,6 +78,8 @@ Commands:
   forget-key-store-attempts  Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
   node-id                    Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
   resend-first-publication   Send again the first records that `create-identity` signed and kept and that no node confirmed
+  list-networks              List the networks of the account and say which of them a node serves to it
+  join-network               Add a private network to the account and write the file with which the owner of a node lets the account in
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -107,6 +115,8 @@ Commands:
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
+  end-network                End the use of one network on this device: it reads and sends nothing there
+  use-network                Use a network again whose use `end-network` ended on this device
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -120,6 +130,8 @@ Commands:
   forget-key-store-attempts  Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
   node-id                    Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
   resend-first-publication   Send again the first records that `create-identity` signed and kept and that no node confirmed
+  list-networks              List the networks of the account and say which of them a node serves to it
+  join-network               Add a private network to the account and write the file with which the owner of a node lets the account in
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -166,6 +178,8 @@ Commands:
   change-password            Change the local password of the profile
   add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
   accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
+  end-network                End the use of one network on this device: it reads and sends nothing there
+  use-network                Use a network again whose use `end-network` ended on this device
   verify                     Verify a contact: compare its safety number with the contact over a channel you trust, then type it on standard input
   reconfirm                  Reconfirm a contact whose identity changed: compare the safety number again, then type it on standard input as for `verify`
   delete-history             Delete the whole local chat history with a contact: its messages and the queued copies that carry their texts
@@ -179,6 +193,8 @@ Commands:
   forget-key-store-attempts  Forget the key store set-up attempts of a profile path that its key store can no longer answer for, after a typed yes; a key store that answers clears their items first, and items in a key store this device cannot reach stay there
   node-id                    Connect to a node typed as a name and a port and print the node ID that its handshake proved, to compare and to paste into `--peer` of `pigeon-node`
   resend-first-publication   Send again the first records that `create-identity` signed and kept and that no node confirmed
+  list-networks              List the networks of the account and say which of them a node serves to it
+  join-network               Add a private network to the account and write the file with which the owner of a node lets the account in
   help                       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2176,6 +2192,441 @@ Usage: pigeon-cli resend-first-publication [OPTIONS] --profile <PROFILE>
 For more information, try '--help'.
 
 --- end ---
+=== pigeon-cli list-networks
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+
+Usage: pigeon-cli list-networks --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli list-networks --help
+exit: 0
+--- stdout ---
+List the networks of the account and say which of them a node serves to it.
+
+Connects to `--node`, proves the account to it and prints one line per network of the account: `network=<hex> status=available`, or `status=not-available-from-this-node`, followed by `reach=<address>` when this device knows other nodes of that network, or `status=not-known` when the node gave no answer that says it. The networks and the addresses come from this device, never from the node.
+
+Usage: pigeon-cli list-networks [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+
+      --password-file <PASSWORD_FILE>
+          Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+
+      --node <NODE>
+          The node to ask: a multiaddr ending in `/p2p/<peer-id>`. It learns the account of this device
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli list-networks -h
+exit: 0
+--- stdout ---
+List the networks of the account and say which of them a node serves to it
+
+Usage: pigeon-cli list-networks [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    The node to ask: a multiaddr ending in `/p2p/<peer-id>`. It learns the account of this device
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help list-networks
+exit: 0
+--- stdout ---
+List the networks of the account and say which of them a node serves to it.
+
+Connects to `--node`, proves the account to it and prints one line per network of the account: `network=<hex> status=available`, or `status=not-available-from-this-node`, followed by `reach=<address>` when this device knows other nodes of that network, or `status=not-known` when the node gave no answer that says it. The networks and the addresses come from this device, never from the node.
+
+Usage: pigeon-cli list-networks [OPTIONS] --profile <PROFILE> --node <NODE>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+
+      --password-file <PASSWORD_FILE>
+          Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+
+      --node <NODE>
+          The node to ask: a multiaddr ending in `/p2p/<peer-id>`. It learns the account of this device
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli list-networks --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli list-networks [OPTIONS] --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli join-network
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --node <NODE>
+  --network <NETWORK>
+  --member-file <MEMBER_FILE>
+
+Usage: pigeon-cli join-network --profile <PROFILE> --node <NODE> --network <NETWORK> --member-file <MEMBER_FILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli join-network --help
+exit: 0
+--- stdout ---
+Add a private network to the account and write the file with which the owner of a node lets the account in.
+
+Signs the next identity document of the account with the network in it, publishes it at the node of the account and writes it, with the device list, to `--member-file`. Both are public, and so is the name of the network from then on. Give the file and, over another way, the account id that the command prints to the owner of the node, who runs `pigeon-node network-member add`. Until then no node serves the network to the account. A command that failed is run again as it was: a document is signed once.
+
+Usage: pigeon-cli join-network [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --member-file <MEMBER_FILE>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+
+      --password-file <PASSWORD_FILE>
+          Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+
+      --node <NODE>
+          A node of the network to join: a multiaddr ending in `/p2p/<peer-id>`. This device keeps its address as a way to reach the network
+
+      --network <NETWORK>
+          The network to join, as the hexadecimal of its id (1 to 255 bytes)
+
+      --member-file <MEMBER_FILE>
+          Where to write the file for the owner of the node (public data). A file that is there is replaced; a file of the profile is refused
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli join-network -h
+exit: 0
+--- stdout ---
+Add a private network to the account and write the file with which the owner of a node lets the account in
+
+Usage: pigeon-cli join-network [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --member-file <MEMBER_FILE>
+
+Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --profile <PROFILE>              The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+      --password-file <PASSWORD_FILE>  Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+      --node <NODE>                    A node of the network to join: a multiaddr ending in `/p2p/<peer-id>`. This device keeps its address as a way to reach the network
+      --network <NETWORK>              The network to join, as the hexadecimal of its id (1 to 255 bytes)
+      --member-file <MEMBER_FILE>      Where to write the file for the owner of the node (public data). A file that is there is replaced; a file of the profile is refused
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help join-network
+exit: 0
+--- stdout ---
+Add a private network to the account and write the file with which the owner of a node lets the account in.
+
+Signs the next identity document of the account with the network in it, publishes it at the node of the account and writes it, with the device list, to `--member-file`. Both are public, and so is the name of the network from then on. Give the file and, over another way, the account id that the command prints to the owner of the node, who runs `pigeon-node network-member add`. Until then no node serves the network to the account. A command that failed is run again as it was: a document is signed once.
+
+Usage: pigeon-cli join-network [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --member-file <MEMBER_FILE>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file of this device; `create-identity` and `recover` make it, and it opens with the password alone
+
+      --password-file <PASSWORD_FILE>
+          Read the password that opens the profile from the first line of this file instead of from standard input; the file must be readable by its owner only (mode 600). It never confirms a revocation
+
+      --node <NODE>
+          A node of the network to join: a multiaddr ending in `/p2p/<peer-id>`. This device keeps its address as a way to reach the network
+
+      --network <NETWORK>
+          The network to join, as the hexadecimal of its id (1 to 255 bytes)
+
+      --member-file <MEMBER_FILE>
+          Where to write the file for the owner of the node (public data). A file that is there is replaced; a file of the profile is refused
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli join-network --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli join-network [OPTIONS] --profile <PROFILE> --node <NODE> --network <NETWORK> --member-file <MEMBER_FILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli end-network
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --network <NETWORK>
+
+Usage: pigeon-cli end-network --profile <PROFILE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli end-network --help
+exit: 0
+--- stdout ---
+End the use of one network on this device: it reads and sends nothing there.
+
+The texts for that network that were never sent are deleted, and the copies that wait for a node or for an acknowledgement end. Contacts, the history and every other network stay. No node is asked and no contact is told: contacts may still write to this device there, and it does not read it. `use-network` uses the network again. The command is refused while a device removed from the account may still have access to the network, because no node there has taken the device list yet.
+
+Usage: pigeon-cli end-network [OPTIONS] --profile <PROFILE> --network <NETWORK>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --network <NETWORK>
+          The network whose use ends, as the hexadecimal of its id (1 to 255 bytes)
+
+      --even-if-revocation-waits
+          End it also while a removed device may still have access to the network; `publish-device-list` with a node of that network can still finish it
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli end-network -h
+exit: 0
+--- stdout ---
+End the use of one network on this device: it reads and sends nothing there
+
+Usage: pigeon-cli end-network [OPTIONS] --profile <PROFILE> --network <NETWORK>
+
+Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --network <NETWORK>              The network whose use ends, as the hexadecimal of its id (1 to 255 bytes)
+      --even-if-revocation-waits       End it also while a removed device may still have access to the network; `publish-device-list` with a node of that network can still finish it
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help end-network
+exit: 0
+--- stdout ---
+End the use of one network on this device: it reads and sends nothing there.
+
+The texts for that network that were never sent are deleted, and the copies that wait for a node or for an acknowledgement end. Contacts, the history and every other network stay. No node is asked and no contact is told: contacts may still write to this device there, and it does not read it. `use-network` uses the network again. The command is refused while a device removed from the account may still have access to the network, because no node there has taken the device list yet.
+
+Usage: pigeon-cli end-network [OPTIONS] --profile <PROFILE> --network <NETWORK>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --network <NETWORK>
+          The network whose use ends, as the hexadecimal of its id (1 to 255 bytes)
+
+      --even-if-revocation-waits
+          End it also while a removed device may still have access to the network; `publish-device-list` with a node of that network can still finish it
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli end-network --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli end-network [OPTIONS] --profile <PROFILE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli use-network
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+  --network <NETWORK>
+
+Usage: pigeon-cli use-network --profile <PROFILE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli use-network --help
+exit: 0
+--- stdout ---
+Use a network again whose use `end-network` ended on this device.
+
+The same mailbox comes back with a new write permission. Nothing that the end deleted or ended comes back. No node is asked: run `receive` in that network afterwards, which opens the mailbox, reads what contacts wrote meanwhile and tells them.
+
+Usage: pigeon-cli use-network [OPTIONS] --profile <PROFILE> --network <NETWORK>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --network <NETWORK>
+          The network to use again, as the hexadecimal of its id (1 to 255 bytes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli use-network -h
+exit: 0
+--- stdout ---
+Use a network again whose use `end-network` ended on this device
+
+Usage: pigeon-cli use-network [OPTIONS] --profile <PROFILE> --network <NETWORK>
+
+Options:
+      --allow-internal-addresses       Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --profile <PROFILE>              The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+      --password-file <PASSWORD_FILE>  Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+      --network <NETWORK>              The network to use again, as the hexadecimal of its id (1 to 255 bytes)
+  -h, --help                           Print help (see more with '--help')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli help use-network
+exit: 0
+--- stdout ---
+Use a network again whose use `end-network` ended on this device.
+
+The same mailbox comes back with a new write permission. Nothing that the end deleted or ended comes back. No node is asked: run `receive` in that network afterwards, which opens the mailbox, reads what contacts wrote meanwhile and tells them.
+
+Usage: pigeon-cli use-network [OPTIONS] --profile <PROFILE> --network <NETWORK>
+
+Options:
+      --allow-internal-addresses
+          Dial RFC 1918, unique local (ULA) and CGNAT addresses that a contact card, a linking code, an invitation or a device record names, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and a node typed with `--node` is dialled as typed
+          
+          [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+
+      --profile <PROFILE>
+          The profile database file, with the key file `<profile>.rootkey` next to it. `create-identity` and `recover` make it (it must not exist yet; `recover --finish`, `recover --give-up` and `recover --resume` open the one that a recovery left); `send`, `receive`, `unlock` and `change-password` open it and make nothing
+
+      --password-file <PASSWORD_FILE>
+          Read the local password from the first line of this file instead of from standard input. On Linux a path such as `/dev/fd/3` reads a descriptor the caller opened; on macOS a pipe reports group bits and is refused, so use a file of mode 600 with no extended ACL allow entry, or standard input. The file must be readable by its owner only (mode 600); one that the group or others can read is refused
+
+      --network <NETWORK>
+          The network to use again, as the hexadecimal of its id (1 to 255 bytes)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+--- stderr ---
+
+--- end ---
+=== pigeon-cli use-network --unknown-flag
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--unknown-flag' found
+
+Usage: pigeon-cli use-network [OPTIONS] --profile <PROFILE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
 === pigeon-cli send --profile p --network zz --to c --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
 exit: 2
 --- stdout ---
@@ -3049,6 +3500,162 @@ exit: 2
 error: the argument '--node <NODE>' cannot be used multiple times
 
 Usage: pigeon-cli resend-first-publication [OPTIONS] --profile <PROFILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli list-networks --profile p
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --node <NODE>
+
+Usage: pigeon-cli list-networks --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli list-networks --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --profile <PROFILE>
+
+Usage: pigeon-cli list-networks --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli list-networks --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--network' found
+
+Usage: pigeon-cli list-networks --profile <PROFILE> --node <NODE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli join-network --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network 70
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --member-file <MEMBER_FILE>
+
+Usage: pigeon-cli join-network --profile <PROFILE> --node <NODE> --network <NETWORK> --member-file <MEMBER_FILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli join-network --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --member-file m
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --network <NETWORK>
+
+Usage: pigeon-cli join-network --profile <PROFILE> --node <NODE> --network <NETWORK> --member-file <MEMBER_FILE>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli join-network --profile p --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA --network public --member-file m
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'public' for '--network <NETWORK>': expected hexadecimal digits only (0-9, a-f)
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli end-network --profile p
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --network <NETWORK>
+
+Usage: pigeon-cli end-network --profile <PROFILE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli end-network --profile p --network family
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'family' for '--network <NETWORK>': expected hexadecimal digits only (0-9, a-f)
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli end-network --profile p --network 70 --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--node' found
+
+Usage: pigeon-cli end-network --profile <PROFILE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli use-network --profile p
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: the following required arguments were not provided:
+  --network <NETWORK>
+
+Usage: pigeon-cli use-network --profile <PROFILE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli use-network --profile p --network family
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'family' for '--network <NETWORK>': expected hexadecimal digits only (0-9, a-f)
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli use-network --profile p --network 70 --node /ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--node' found
+
+Usage: pigeon-cli use-network --profile <PROFILE> --network <NETWORK>
+
+For more information, try '--help'.
+
+--- end ---
+=== pigeon-cli use-network --profile p --network 70 --even-if-revocation-waits
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: unexpected argument '--even-if-revocation-waits' found
+
+Usage: pigeon-cli use-network --profile <PROFILE> --network <NETWORK>
 
 For more information, try '--help'.
 

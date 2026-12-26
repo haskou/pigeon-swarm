@@ -3,7 +3,8 @@
 
 - Status: **Accepted** (2026-12-24). Built on the node: the proof, the membership check, the members in memory and
   their bound, and the commands that bring an account in and take it out. Built in the client library: the proof, on
-  each connection of class N to a private network. Not built: the replication of the records of a private network.
+  each connection of class N to a private network and on the connection that asks which networks a node serves. Not
+  built: the replication of the records of a private network.
 - Custom construction: **yes, three, for external review.** The proof `pigeon.network-access.v1` (a signature of the
   device authentication key over a message of our own), the membership check, and the table of the members in memory
   with its new read after each commit. No library does any of them. No cryptography is added.
@@ -47,7 +48,24 @@ takes neither the network nor a peer id from the message:
 
 - **The client proves only to the node of the address.** It asks for the challenge after the handshake proved the `PeerId` that
   the address names and after `OpenNetwork` was answered. Another node at that address gets neither the network nor a proof.
-- **The client reads no list.** The networks in the answer to the proof change nothing: the node judges each request.
+- **The list decides nothing.** On a connection that opened a network the client does not read it: the node judges each
+  request.
+- **Where the client reads the list.** To tell a person which networks of the account a node serves, the client opens a
+  connection for that alone, sends no `OpenNetwork` and no other request, proves the account and reads the answer. The names
+  that it shows are those of its own identity document. The answer only marks each one:
+
+  | The answer of the node | The network is shown as |
+  |---|---|
+  | the list has it | available |
+  | the list does not have it, and `incomplete` is not set | not available from this node |
+  | the list does not have it, and `incomplete` is set | not known |
+  | no connection, no answer, an error, an answer that cannot be read | every network is not known |
+
+  A network that only the node names is not shown. For a network that is not available the client adds the nodes of it that
+  it knows: the addresses of an accepted invitation, the address of `join-network` and nothing that came from a node, 8 at
+  most for each network, in the profile record `network.nodes.v1.<network id in hex>` (`u8 format (1) || u8 count || count
+  times (u8 length || binary multiaddr)`, the newest first, none twice). A node that lies can hide a network or claim one, and gets no name and no address from the client
+  by it.
 - **The device key and not the identity key.** Every device holds the identity key, a revoked one too, so a proof with it
   could never be taken back.
 - **The challenge** is 32 random bytes of the node, valid for `--challenge-ttl-secs` (30 s), used once and bound to the
@@ -121,7 +139,8 @@ and an entry that is behind opens nothing.
 - An intro notify stream lives long. It ends when the memory no longer has its device: by a revocation, by leaving, by a
   removal, or by a read that failed.
 - **A withheld revocation.** A node that no revoking list reached serves the stolen device. The bound is the first list
-  that reaches the set of N. A device publishes a revoking list in every network of the account.
+  that reaches the set of N. A device publishes a revoking list in each network
+  of the account that it knows (ADR 0025 section 10).
 
 ### 2.3 The new read after a commit
 
@@ -236,6 +255,8 @@ Refused ways:
 - The node learns the account, the device and the network of the connection. That connection is of class N (ADR 0021 section
   2.13.1). That node learns the account and the device that ask, with each record, username and contact they look up, also
   when only a contact card names the node. A connection of class U sends no proof.
+- The node of the address that a person asks for the list learns the account and the device, also when it serves the public
+  network only.
 - To an observer of the encrypted line, the count of the connections and the length of the list hint at how many networks
   the account shares with the node.
 - A device that no list names yet cannot prove an account: a new device in linking and a recovery (ADR 0026 section 1.2).
@@ -250,3 +271,4 @@ removal runs to its end, the same work and the same bytes for every refused proo
 program locks the files, the bytes and the counts of 2.4, and the moment of each answer under a paused clock.
 The client tests hold what a connection of each class sends to a node that a test scripts, the proof verified against the two
 peer ids of its handshake, and that a refused proof, a lost connection and another node at the address get nothing more.
+They hold each row of the table of the list in 2.1, and all that the connection for it sends.

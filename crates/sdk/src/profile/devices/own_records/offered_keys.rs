@@ -361,8 +361,9 @@ impl Profile {
     /// As [`Self::keep_byte_records`], for a list a gated operation signed:
     /// the signed list is observed first, with the exemption its signer
     /// recorded, and the bytes that are verified and stored are those of the
-    /// kept list it becomes. Returns that kept list, the only form that is
-    /// published.
+    /// kept list it becomes. A held document that is newer than `identity_doc`
+    /// stays: the caller read it before its requests. Returns that kept list,
+    /// the only form that is published.
     pub(in crate::profile) fn keep_signed_records(
         &self,
         account_id: &AccountId,
@@ -374,7 +375,8 @@ impl Profile {
         let (change, list) = self.transact(|transaction| {
             let (kept, list) =
                 self.observe_kept(transaction, account_id, keep, held.offered.as_ref())?;
-            let new = Self::verify_kept(account_id, identity_doc, list.bytes(), &held)?;
+            let new = Self::verify_kept(account_id, identity_doc, list.bytes(), &held)?
+                .with_no_older_doc(held.pin.as_ref());
             self.store_kept(
                 transaction,
                 &held,

@@ -14,10 +14,11 @@ use super::{
     net::Script,
 };
 use crate::{
-    ProfileEdit,
+    NetworkAtNode, NetworkStanding, ProfileEdit,
     error::{SdkError, TransportError},
     handle::HandleError,
     identifiers::AccountId,
+    port::AccessList,
     test_files::sibling,
 };
 
@@ -102,6 +103,32 @@ async fn an_inbox_opened_on_another_node_leaves_the_node_the_person_chose() {
         assert_eq!(script.dialled_at("own"), [card_address()]);
         let stored = within(handle.stored_node()).await.unwrap().unwrap();
         assert_eq!(stored.address().to_string(), known_node(9).address());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_networks_at_a_node_come_from_one_proof_and_an_unanswered_one_says_nothing() {
+    within(async {
+        let (home, script) = (Home::new(), Script::new());
+        let handle = start(&home, &script).await;
+        let public = network(b"public");
+        let list = AccessList::new(vec![public.clone()], false);
+        *script.access_list.lock().unwrap() = Some(list);
+
+        let seen = within(handle.networks_at_node(known_node(9))).await;
+        *script.access_list.lock().unwrap() = None;
+        let unanswered = within(handle.networks_at_node(known_node(9))).await;
+
+        let public_is = |standing| {
+            let network = public.clone();
+            vec![NetworkAtNode { network, standing }]
+        };
+        assert_eq!(seen.unwrap(), public_is(NetworkStanding::Available));
+        assert_eq!(unanswered.unwrap(), public_is(NetworkStanding::NotKnown));
+        let asked = known_node(9).address();
+        assert_eq!(script.dialled_at("access"), [asked.clone(), asked]);
+        assert_eq!(Script::count(&script.directory_connects), 0);
     })
     .await;
 }

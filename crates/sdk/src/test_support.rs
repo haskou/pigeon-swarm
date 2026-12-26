@@ -15,6 +15,8 @@ pub(crate) mod correspondent;
 mod joined_handle;
 pub(crate) mod mesh;
 mod own_device_scene;
+#[cfg(test)]
+pub(crate) mod read_limit;
 pub(crate) mod seed;
 pub(crate) mod signing;
 

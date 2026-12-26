@@ -41,6 +41,7 @@ use crate::{
         PutPermit, SendPermit, ViaClient,
     },
     profile::{ContactListLearner, ReceiverDirectory},
+    test_support::read_limit::ReadLimit,
 };
 
 /// What the directory double serves and what it was asked.
@@ -192,6 +193,8 @@ pub(super) struct Queues {
     mailbox: Vec<Vec<u8>>,
     intro: Vec<Vec<u8>>,
     confirmed: Confirmed,
+    /// Ends the test when a poll never answers.
+    limit: Arc<ReadLimit>,
 }
 
 /// How many confirmed blobs the node of a receiver saw.
@@ -225,6 +228,7 @@ impl OwnMailboxNode for Queues {
         &mut self,
         _mailbox_key: &pigeon_crypto::mailbox_key::MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        self.limit.restart();
         ready(Ok(self.mailbox.clone()))
     }
 
@@ -254,6 +258,7 @@ impl IntroNode for Queues {
         _own: &OwnIntroQueue,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        self.limit.restart();
         ready(Ok(self.intro.clone()))
     }
 
@@ -311,11 +316,13 @@ pub(super) fn receiver_counting<'profile>(
                 mailbox,
                 intro: Vec::new(),
                 confirmed: confirmed.clone(),
+                limit: Arc::default(),
             },
             Queues {
                 mailbox: Vec::new(),
                 intro,
                 confirmed: confirmed.clone(),
+                limit: Arc::default(),
             },
         ),
         record,

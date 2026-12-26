@@ -17,13 +17,14 @@ use pigeon_store::admission_tokens::{self, HeldAdmission};
 #[cfg(feature = "test-support")]
 use pigeon_store::error::StoreError;
 
-use super::{Profile, unix_millis};
+use super::{Profile, network_nodes::keep_invited_in, unix_millis};
 use crate::{error::SdkError, identifiers::NetworkId};
 
 impl Profile {
     /// Keeps the admission token of the public invitation in `invitation_text`
     /// for `network`, with the addresses of the node that issued it,
-    /// replacing the token held for that network and node.
+    /// replacing the token held for that network and node. Every address of the invitation is kept
+    /// with it as a node of `network`.
     ///
     /// The text is read at the time of `clock`; a refusal keeps nothing and
     /// never echoes the text or a token byte.
@@ -46,11 +47,10 @@ impl Profile {
             .map(AdmissionToken::from_wire)
             .ok_or(SdkError::InvitationWithoutToken)?;
         let held = HeldAdmission::of_invitation(&invitation, token)?;
-        self.database
-            .transaction(|transaction| {
-                admission_tokens::keep_in(transaction, network.as_proto(), &held)
-            })
-            .map_err(SdkError::from)
+        self.transact(|transaction| {
+            admission_tokens::keep_in(transaction, network.as_proto(), &held)?;
+            keep_invited_in(transaction, network.as_proto(), &invitation)
+        })
     }
 
     /// Deletes every held token that expired at the time of `clock`, unused,

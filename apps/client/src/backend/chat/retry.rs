@@ -16,6 +16,12 @@
 //!   over. A copy can end by its age alone, and the confirmation that it arrived
 //!   may still wait in the mailbox. A mailbox that gave no answer, or that does
 //!   not run empty within one tick, allows no pass.
+//! - A command of the person ends that read and does not wait for its answer; it
+//!   waits for the confirm of a message that the read brought and for a resend. The
+//!   pass ends with the read, and its contact is due at the next tick: commands that
+//!   come faster than the node answers put it off as long as they go on. No read
+//!   follows at the moment of the command, which the own node would see
+//!   (`Shared::read_was_cut`), and the loop has the next one.
 //! - A resend asks for the devices of the contact first, and that can find other
 //!   keys. So the trust in the contact is read after each one, whatever it came
 //!   to: a message that waits says then that it is paused.
@@ -31,7 +37,8 @@ use tokio::time::Instant;
 use super::super::connector;
 use super::account::Account;
 use super::calls::Contact;
-use super::inbox::{self, Sources};
+use super::commands::Commands;
+use super::inbox::{self, Reader, Sources, leave_next_read_to_the_loop, turn_to_read};
 use super::list::from_the_first_page;
 use super::mapping::{InboxError, inbox_error};
 use super::session::{SharedState, key_of};
@@ -264,6 +271,16 @@ struct Open<A: Outbox> {
     account: A,
     inbox: A::Inbox,
     gate: Rc<Mutex<()>>,
+    commands: Commands,
+}
+
+/// Why the inbox was not read to empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unread {
+    /// A command of the person ended the read.
+    Cut,
+    /// A read failed, the mailbox gave no answer, or the inbox does not run empty.
+    Failed(InboxError),
 }
 
 /// The open account, or `None` with no inbox, with no node (the account of a
@@ -278,6 +295,7 @@ fn open_of<A: Outbox>(shared: &SharedState<A>) -> Option<Open<A>> {
         account: session.handle.clone(),
         inbox: session.rid?,
         gate: Rc::clone(&session.loop_gate),
+        commands: state.commands.clone(),
     })
 }
 
@@ -294,18 +312,26 @@ fn with_due<A: Account, T>(
 }
 
 /// A step of the tick: one contact with something to send gets it sent again.
-/// A pass that cannot run leaves everything for the next tick.
+/// A pass that cannot run leaves everything for the next tick. After one that a
+/// command ended, this ends when the next read is due, which the loop has: the ticks
+/// after a long pass are counted from its end, never from the command.
 pub(super) async fn resend_waiting<A: Outbox>(shared: &SharedState<A>) {
     let Some(open) = open_of(shared) else {
         return;
     };
-    if pass(shared, &open).await == Err(InboxError::DeviceRemoved) {
-        with_due(shared, Due::end);
+    match pass(shared, &open).await {
+        Err(Unread::Failed(InboxError::DeviceRemoved)) => {
+            with_due(shared, Due::end);
+        }
+        Err(Unread::Cut) => {
+            leave_next_read_to_the_loop(shared).await;
+        }
+        Ok(()) | Err(Unread::Failed(_)) => {}
     }
 }
 
-/// One pass. The error is the one that ended it before any contact was tried.
-async fn pass<A: Outbox>(shared: &SharedState<A>, open: &Open<A>) -> Result<(), InboxError> {
+/// One pass. The error is the one of the read that ended it.
+async fn pass<A: Outbox>(shared: &SharedState<A>, open: &Open<A>) -> Result<(), Unread> {
     if with_due(shared, |due| due.listed) == Some(false) {
         list_missing(shared, open).await;
     }
@@ -324,8 +350,12 @@ async fn pass<A: Outbox>(shared: &SharedState<A>, open: &Open<A>) -> Result<(), 
     if matches!(resent, Some(Resent::InboxFirst(_))) {
         // Something came between: read it, then try the same contact once more,
         // and only once. Its wait began above and holds when the inbox does not
-        // run empty, or when that try comes to the same.
-        let _held = read_to_empty(shared, open).await?;
+        // run empty, or when that try comes to the same. A command ends that wait.
+        let read = read_to_empty(shared, open).await;
+        if matches!(read, Err(Unread::Cut)) {
+            with_due(shared, |due| due.lift(key));
+        }
+        let _held = read?;
         resend_to(shared, open, key).await;
     }
     Ok(())
@@ -367,32 +397,36 @@ async fn all_to_send<A: Outbox>(account: &A) -> Result<Vec<AccountId>, HandleErr
 
 /// Reads the inbox until nothing in it is new, and gives the gate of its loop,
 /// still held since that last read. Each message goes the way of the loop, with
-/// the gate free in between, so a send waits for one read at most. An inbox
-/// that still gives messages after the period of a tick is left to the loop.
+/// the gate free in between. An inbox that still gives messages after the period
+/// of a tick is left to the loop.
 ///
-/// When a command of the person ended the read this waited behind, it
-/// waits for the end of that window all the same: the own node sees the time of
-/// each read, and this one must not tell it of the command. The loop lets it go
-/// first at that end, so commands in a row do not keep it waiting.
+/// A command of the person ends the read as soon as it has to wait, also at a silent
+/// node (`a_command_ends_the_read_before_a_resend_and_the_contact_stays_due`), and
+/// nothing else does: a slow line may answer late. The library gives what that
+/// read brings to the next one, which waits for the clock of all reads
+/// (`the_read_after_one_that_a_command_ended_starts_at_the_end_of_a_window`).
 async fn read_to_empty<'gate, A: Outbox>(
     shared: &SharedState<A>,
     open: &'gate Open<A>,
-) -> Result<MutexGuard<'gate, ()>, InboxError> {
+) -> Result<MutexGuard<'gate, ()>, Unread> {
     let end = Instant::now() + PERIOD;
     loop {
-        let held = open.gate.lock().await;
-        let next_read = shared.borrow().next_read;
-        if let Some(next_read) = next_read.filter(|next| *next > Instant::now()) {
-            // Not held during the wait: a command may need the gate.
-            drop(held);
-            tokio::time::sleep_until(next_read).await;
-            continue;
-        }
-        match open.account.poll(open.inbox).await {
+        let held = turn_to_read(shared, &open.gate, Reader::Retries).await;
+        let began = Instant::now();
+        let read = tokio::select! {
+            biased;
+            read = open.account.poll(open.inbox) => read,
+            () = open.commands.one_runs() => {
+                // Before the gate is free, for the loop may wait for it.
+                shared.borrow_mut().read_was_cut(began);
+                return Err(Unread::Cut);
+            }
+        };
+        match read {
             Ok(Some(outcome)) => {
                 inbox::deliver(shared, &open.account, open.inbox, outcome).await;
                 if Instant::now() >= end {
-                    return Err(InboxError::Busy);
+                    return Err(Unread::Failed(InboxError::Busy));
                 }
             }
             Ok(None) => {
@@ -400,11 +434,11 @@ async fn read_to_empty<'gate, A: Outbox>(
                 // either, and the confirmation of a copy may still wait in it.
                 return match open.account.sources(open.inbox).await {
                     Ok(sources) if sources.mailbox_answered() => Ok(held),
-                    Ok(_) => Err(InboxError::Unreachable),
-                    Err(error) => Err(inbox_error(&error)),
+                    Ok(_) => Err(Unread::Failed(InboxError::Unreachable)),
+                    Err(error) => Err(Unread::Failed(inbox_error(&error))),
                 };
             }
-            Err(error) => return Err(inbox_error(&error)),
+            Err(error) => return Err(Unread::Failed(inbox_error(&error))),
         }
     }
 }

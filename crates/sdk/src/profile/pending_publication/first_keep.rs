@@ -172,7 +172,8 @@ impl Profile {
         network: &NetworkId,
     ) -> PrekeyStep {
         let mut step = PrekeyStep::default();
-        self.keep_prekeys(directory, network, &mut step).await;
+        let used = self.use_for_tests(network.as_bytes());
+        self.keep_prekeys(directory, &used, &mut step).await;
         step
     }
 
@@ -183,8 +184,9 @@ impl Profile {
         directory: &mut DirectoryClient<N>,
     ) -> Attempt {
         let mut reached = false;
+        let used = self.use_for_tests(network.as_bytes());
         let result = self
-            .refill_one_time_prekeys(network, directory, &mut Refill::default(), &mut reached)
+            .refill_one_time_prekeys(&used, directory, &mut Refill::default(), &mut reached)
             .await;
         Attempt { result, reached }
     }

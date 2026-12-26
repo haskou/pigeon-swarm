@@ -54,11 +54,10 @@ use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError, is_refusal},
     grant_node::address_of_node,
-    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
-    mailbox_vault::MailboxVault as _,
+    identifiers::DeviceId as SdkDeviceId,
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, IntroNode, NodeConnector, OutboundNode},
-    profile::{CopyRoute, QueueCopy},
+    profile::{CopyRoute, QueueCopy, UseOfNetwork},
     size_class::SizeClass,
 };
 
@@ -117,7 +116,12 @@ impl CopyTrail {
     /// turns a failed attempt into [`Delivery::Queued`], the outbox sends it again.
     fn routed(self, delivery: Delivery) -> Routed {
         let delivery = match delivery {
-            Delivery::Failed(_) if self.queued => Delivery::Queued,
+            // The end of the use of the network ended the copy too: it waits for nothing.
+            Delivery::Failed(error)
+                if self.queued && !matches!(error, SdkError::NetworkNotInUse) =>
+            {
+                Delivery::Queued
+            }
             other => other,
         };
         Routed {
@@ -144,7 +148,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 directory,
                 nodes,
                 target,
-                &OwnMailboxes::unread(target.network.as_bytes()),
+                &OwnMailboxes::unread(target.used.as_proto().as_bytes()),
                 &mut trail,
             )
             .await
@@ -169,7 +173,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ) -> Result<Delivery, SdkError> {
         let device = self.active_holder(target)?;
         // Before the room check: a withheld control copy must not fill the room of a text.
-        self.end_withheld_controls(inbox, &device, target.network, mailboxes)?;
+        self.end_withheld_controls(inbox, &device, target.used.as_proto(), mailboxes)?;
         // Before the seal: a refusal by a cap spends no ratchet step, bundle fetch or network work.
         self.profile
             .check_outbox_room_but(&device, target.admission(), target.unsent())?;
@@ -217,13 +221,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         intro: &[&str],
         peer: &AccountId,
         device_id: DeviceId,
-        network: &NetworkId,
+        used: &UseOfNetwork,
     ) -> Result<Delivery, SdkError> {
         let nodes = CardNodes::intro_only(intro)?;
         let target = Target {
             peer,
             device_id,
-            network,
+            used,
             content: Content::GrantOnly,
         };
         let device = self.active_holder(&target)?;
@@ -255,18 +259,18 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         device: &RemoteDevice,
         trail: &mut CopyTrail,
     ) -> Result<Option<Delivery>, SdkError> {
-        let Some(grant) = self.usable_grant(inbox, device, target.network)? else {
+        let Some(grant) = self.usable_grant(inbox, device, target.used.as_proto())? else {
             return Ok(None);
         };
         let queue = target.copy(CopyRoute::Mailbox {
-            network: target.network.as_bytes().to_vec(),
+            network: target.used.as_proto().as_bytes().to_vec(),
         });
         let blob = self
             .seal(directory, target, SizeClass::MailboxPut, Some(&queue))
             .await?;
         trail.enqueued(queue.id);
         let outcome = self
-            .put_with_recovery(inbox, device, target.network, &grant, &blob)
+            .put_with_recovery(inbox, device, target.used, &grant, &blob)
             .await?;
         Ok(match outcome {
             PutOutcome::Taken => Some(self.took(device, trail, Delivery::Put)),
@@ -323,21 +327,26 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         trail.queued = false;
     }
 
-    /// One `Put` of `blob` into the mailbox `grant` names, on a new class N
-    /// connection to the node the grant names and to no other, in the network of the grant, signed with the write
-    /// key of the grant (ADR 0021 section 2.16.1). The node of the grant is checked
-    /// here, on every `Put`, with the one check of `grant_node`.
+    /// One `Put` of `blob` into the mailbox `grant` names, on a new class N connection to the node
+    /// the grant names and to no other, in the network of the grant, signed with the write key of
+    /// the grant (ADR 0021 section 2.16.1). The node of the grant is checked here, on every `Put`,
+    /// with the one check of `grant_node`.
     ///
     /// # Errors
     /// [`SdkError::GrantNodeInvalid`] for a grant whose node is not a canonical node
     /// address: nothing is sent.
-    pub(super) async fn put(&self, grant: &ReceivedGrant, blob: Vec<u8>) -> Result<(), SdkError> {
+    pub(super) async fn put(
+        &self,
+        used: &UseOfNetwork,
+        grant: &ReceivedGrant,
+        blob: Vec<u8>,
+    ) -> Result<(), SdkError> {
         // TODO: once the registrations and the message blobs are replicated between swarm
         // nodes, a `Put` may go to any node that holds the mailbox, and the one node a grant
         // names becomes a hint for the first try, or goes.
         let address = address_of_node(grant.node()).ok_or(SdkError::GrantNodeInvalid)?;
-        let mut node = self.outbound_in(grant.network(), &address).await?;
-        let permit = self.profile.refuse_when_removed()?;
+        let mut node = self.outbound_in_use(used, &address).await?;
+        let permit = self.profile.permit_in(used)?;
         node.put(
             grant.mailbox_id(),
             blob,
@@ -449,7 +458,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     return Ok(IntroSent::Unsealed(SdkError::NoNodeAddress));
                 };
                 let route = CopyRoute::Intro {
-                    network: target.network.as_bytes().to_vec(),
+                    network: target.used.as_proto().as_bytes().to_vec(),
                     custodian,
                 };
                 Some(match earlier {
@@ -464,7 +473,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 if let (Some(trail), Some(queue)) = (trail.as_deref_mut(), &queue) {
                     trail.enqueued(queue.id);
                 }
-                self.send_intro_blob(target.network, address, device, blob, trail)
+                self.send_intro_blob(target.used, address, device, blob, trail)
                     .await
             }
             IntroSeal::Ended(sent) => Ok(sent),
@@ -480,7 +489,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         target: &Target<'_>,
         queue: Option<&QueueCopy>,
     ) -> Result<IntroSeal, SdkError> {
-        let mut directory = match self.directory_in(target.network, address).await {
+        let mut directory = match self.directory_in_use(target.used, address).await {
             Ok(directory) => directory,
             Err(SdkError::Transport(error)) => {
                 return Ok(IntroSeal::Ended(IntroSent::Unreached(error)));
@@ -497,22 +506,22 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
     }
 
-    /// `blob` sent to the intro queue of `device` at the node `address` in `network`. A copy of the `trail` ends
-    /// as `Sent` when the node took it and stays queued otherwise.
+    /// `blob` sent to the intro queue of `device` at the node `address` in `network`. A copy of the
+    /// `trail` ends as `Sent` when the node took it and stays queued otherwise.
     pub(super) async fn send_intro_blob(
         &self,
-        network: &NetworkId,
+        used: &UseOfNetwork,
         address: &str,
         device: &RemoteDevice,
         blob: Vec<u8>,
         trail: Option<&mut CopyTrail>,
     ) -> Result<IntroSent, SdkError> {
-        let mut node = match self.outbound_in(network, address).await {
+        let mut node = match self.outbound_in_use(used, address).await {
             Ok(node) => node,
             Err(SdkError::Transport(error)) => return Ok(IntroSent::Unreached(error)),
             Err(other) => return Err(other),
         };
-        let permit = self.profile.refuse_when_removed()?;
+        let permit = self.profile.permit_in(used)?;
         Ok(
             match IntroQueueAnswer::from(node.send_intro(device, blob, permit).await) {
                 IntroQueueAnswer::Taken => {
@@ -539,11 +548,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let Target {
             peer,
             device_id,
-            network,
+            used,
             ref content,
         } = *target;
         let device_id = SdkDeviceId::from_crypto(device_id);
-        let network = &SdkNetworkId::from_proto(network.clone());
         match content.text_sent() {
             Some((text, sent_ms)) => {
                 self.profile
@@ -554,7 +562,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                         device_id,
                         text,
                         sent_ms,
-                        network,
+                        used,
                         class,
                         clock,
                         queue,
@@ -568,7 +576,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                         directory,
                         peer,
                         device_id,
-                        network,
+                        used,
                         class,
                         clock,
                         queue,

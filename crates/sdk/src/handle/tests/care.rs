@@ -21,6 +21,7 @@ use crate::{
         interrupts::{Care, Interrupts},
         lifecycle::lifecycle,
         linking::OfferId,
+        profile_command::ProfileCommand,
         receivers::{ReceiverId, ReceiverIds, Receivers},
         username_command::UsernameCommand,
         wire::Slot,
@@ -141,22 +142,30 @@ fn profile_rows(card: &ContactCard) -> Vec<Row> {
             Care::Whole,
         ),
         (
+            "NetworksAtNode",
+            Command::NetworksAtNode {
+                node: Slot::new(super::fixture::known_node(1)),
+                reply: Reply::channel().0,
+            },
+            Care::Interruptible,
+        ),
+        (
             "PublishOwnProfile",
-            Command::PublishOwnProfile {
+            Command::Profile(ProfileCommand::PublishOwn {
                 network: Slot::new(crate::NetworkId::public()),
                 roles: Slot::new(roles()),
                 edit: Slot::new(crate::ProfileEdit::default()),
                 reply: Reply::channel().0,
-            },
+            }),
             Care::Whole,
         ),
         (
             "FetchContactProfile",
-            Command::FetchContactProfile {
+            Command::Profile(ProfileCommand::FetchContact {
                 network: Slot::new(crate::NetworkId::public()),
                 target: Slot::new(MessagingTarget::from(card())),
                 reply: Reply::channel().0,
-            },
+            }),
             Care::Interruptible,
         ),
         (
@@ -293,7 +302,8 @@ fn trust_rows() -> Vec<Row> {
     ]
 }
 
-/// The commands on one stored contact: the delete is one store transaction, which must not stop
+/// The commands on one network or on one stored contact: the end of the use of a network, its new
+/// use and the delete of a contact are each one store transaction, which must not stop
 /// half way; the name the user gave it is one store call, and its row is a run of store reads and
 /// signature checks with no await.
 fn contact_rows(account: &AccountId) -> Vec<Row> {
@@ -302,6 +312,23 @@ fn contact_rows(account: &AccountId) -> Vec<Row> {
             "AcknowledgeContactDeviceChange",
             Command::AcknowledgeContactDeviceChange {
                 change: Slot::new(super::contact_device_notices::a_line()),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "EndNetwork",
+            Command::EndNetwork {
+                network: Slot::new(network(b"public")),
+                even_if_a_revocation_waits: Slot::new(false),
+                reply: Reply::channel().0,
+            },
+            Care::Whole,
+        ),
+        (
+            "UseNetworkAgain",
+            Command::UseNetworkAgain {
+                network: Slot::new(network(b"public")),
                 reply: Reply::channel().0,
             },
             Care::Whole,
@@ -607,7 +634,7 @@ fn every_command_has_the_care_of_the_table() {
 
     let table = every_command(scene.account_id(), &card);
 
-    assert_eq!(table.len(), 50, "one row per command");
+    assert_eq!(table.len(), 53, "one row per command");
     for (name, command, care) in table {
         assert_eq!(command.care(), care, "{name}");
     }
@@ -628,6 +655,7 @@ fn only_the_reads_the_rotation_run_and_the_offer_may_be_cut_short() {
         cut,
         [
             "RunDueRotations",
+            "NetworksAtNode",
             "FetchContactProfile",
             "FindUsername",
             "SearchUsernames",

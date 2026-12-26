@@ -57,6 +57,17 @@ impl Profile {
         })
     }
 
+    /// The signer that proves the account on one connection in the public network, which asks the
+    /// node for the networks it serves to the account and does nothing else (ADR 0039 section 2.1).
+    ///
+    /// # Errors
+    /// As [`Profile::entry_to`] for a private network.
+    pub(crate) fn signer_of_the_access_list(&self) -> Result<AccessSigner<'_>, SdkError> {
+        Ok(self
+            .permitted_signer()?
+            .access_signer(ProtoNetworkId::public()))
+    }
+
     /// The entry of this device to `network` for one connection of class N that the caller opens
     /// itself, to a directory for example.
     ///

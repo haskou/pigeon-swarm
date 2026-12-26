@@ -17,9 +17,12 @@
 //!   after it was signed, so an app that was closed for longer publishes it
 //!   again at its next open.
 //!
-//! Each call queues behind a running read of the inbox, at most one receive
-//! window. They stop when the account is gone (device removed or closed), not
-//! when the inbox loop alone ends; the quit aborts them.
+//! Each call that is no read of the profile queues behind the one that the library
+//! runs. A read of the inbox loop holds it for one receive window at most. The read
+//! before a resend has no such limit: a rotation or a renewal waits until that read
+//! ends by itself or a command of the person ends it. The ticks stop when the
+//! account is gone (device removed or closed), not when the inbox loop alone ends;
+//! the quit aborts them.
 
 use std::time::Duration;
 

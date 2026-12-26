@@ -7,11 +7,12 @@
 //! | public network | nothing |
 //! | private network, unlinked | `OpenNetwork` |
 //! | private network, named | `OpenNetwork`, the challenge, `ProveAccess` |
+//! | public network, for the list | the challenge, `ProveAccess`, and nothing after them |
 //!
 //! Each step waits for the answer of the one before it, and the whole has the time of one request.
 //! Anything but the expected answer is an error, and the caller drops the swarm: that closes the
 //! connection, so nothing more is sent on it and no request reaches another network. The list in
-//! the answer to the proof is not read: the node judges each request.
+//! the answer to the proof opens nothing: the node judges each request.
 //!
 //! The handshake proved the node of the address before any of it, so another node at that address
 //! sees neither the network nor the proof.
@@ -33,7 +34,7 @@ use pigeon_proto::{
 };
 use pigeon_sdk::{
     error::TransportError,
-    port::{AccessSigner, NetworkEntry},
+    port::{AccessList, AccessSigner, NetworkEntry},
     protocol_floor::WireProtocol,
 };
 
@@ -95,22 +96,40 @@ impl<'a> Access<'a> {
         swarm: &mut Swarm<Behaviour<C>>,
         peer: PeerId,
     ) -> Result<(), TransportError> {
-        let (network, signer) = match self.0 {
-            Kind::Public => return Ok(()),
-            Kind::Unlinked(network) => (network, None),
-            Kind::Proven(signer) => (signer.network().clone(), Some(signer)),
-        };
-        let entering = async {
-            open(swarm, peer, network).await?;
-            match signer {
-                Some(signer) => prove(swarm, peer, signer).await,
-                None => Ok(()),
-            }
-        };
-        timeout(&TokioTimer, OPERATION_TIMEOUT, entering)
-            .await
-            .map_err(|_| TransportError::TimedOut)?
+        match self.0 {
+            Kind::Public => Ok(()),
+            Kind::Unlinked(network) => in_time(open(swarm, peer, network)).await,
+            Kind::Proven(signer) => access_list(swarm, peer, signer).await.map(drop),
+        }
     }
+}
+
+/// Proves the account on `swarm`, whose one connection is to `peer`, in the network that `signer`
+/// names, and returns the networks of the node that the account is in.
+///
+/// # Errors
+/// As [`Access::enter`].
+pub(super) async fn access_list<C: ClientCodec>(
+    swarm: &mut Swarm<Behaviour<C>>,
+    peer: PeerId,
+    signer: AccessSigner<'_>,
+) -> Result<AccessList, TransportError> {
+    in_time(async {
+        if !signer.network().is_public() {
+            open(swarm, peer, signer.network().clone()).await?;
+        }
+        prove(swarm, peer, signer).await
+    })
+    .await
+}
+
+/// `entering` in the time of one request.
+async fn in_time<T>(
+    entering: impl Future<Output = Result<T, TransportError>>,
+) -> Result<T, TransportError> {
+    timeout(&TokioTimer, OPERATION_TIMEOUT, entering)
+        .await
+        .map_err(|_| TransportError::TimedOut)?
 }
 
 /// The two protocols on which a connection enters its network. A connection in the public network
@@ -155,7 +174,7 @@ async fn prove<C: ClientCodec>(
     swarm: &mut Swarm<Behaviour<C>>,
     peer: PeerId,
     signer: AccessSigner<'_>,
-) -> Result<(), TransportError> {
+) -> Result<AccessList, TransportError> {
     let challenge = ChallengeRequest::NetworkAccess(*signer.account_id().as_bytes());
     let Response::Challenge { nonce } = ask_mailbox(swarm, peer, challenge).await? else {
         return Err(TransportError::UnexpectedResponse);
@@ -165,9 +184,22 @@ async fn prove<C: ClientCodec>(
         .sign(&peer.to_bytes(), &client, &nonce)
         .map_err(TransportError::request)?;
     match ask_directory(swarm, peer, DirectoryRequest::ProveAccess(Box::new(proof))).await? {
-        DirectoryResponse::ProveAccess { .. } => Ok(()),
+        DirectoryResponse::ProveAccess {
+            networks,
+            incomplete,
+        } => listed(&networks, incomplete),
         _ => Err(TransportError::UnexpectedResponse),
     }
+}
+
+/// The list in the answer to the proof, whose count and ids the codec checked.
+fn listed(networks: &[NetworkId], incomplete: bool) -> Result<AccessList, TransportError> {
+    let networks: Result<Vec<_>, _> = networks
+        .iter()
+        .map(|network| pigeon_sdk::NetworkId::new(network.as_bytes().to_vec()))
+        .collect();
+    let networks = networks.map_err(TransportError::request)?;
+    Ok(AccessList::new(networks, incomplete))
 }
 
 async fn ask_directory<C: ClientCodec>(

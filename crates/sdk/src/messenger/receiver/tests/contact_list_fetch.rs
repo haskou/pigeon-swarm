@@ -93,6 +93,12 @@ fn account_of(provisioning: &[u8; 64]) -> AccountId {
     *mothers::Account::of(provisioning).keys().account_id()
 }
 
+/// The user accepted `contact`: the list of nobody else is asked for.
+fn accept(fixture: &Fixture, contact: &AccountId) {
+    let profile = &fixture.scene.profile;
+    profile.add_correspondent_crypto(contact).unwrap();
+}
+
 const DUE: Step = Step::Refuses(|| ReceiveError::ContactListDue);
 
 #[tokio::test]
@@ -102,6 +108,7 @@ async fn a_message_held_for_a_contact_list_triggers_one_fetch_and_opens_on_the_s
     let blob = b"a message of a held contact".to_vec();
     node.put(BlobSource::Mailbox, blob.clone());
     let contact = account_of(mothers::provisioning_b());
+    accept(&fixture, &contact);
     let opens = ScriptedOpens::default();
     opens.script(&blob, &[DUE, Step::Opens]);
     opens.due_for(&blob, contact);
@@ -129,7 +136,9 @@ async fn a_second_refusal_for_the_list_is_final_and_leaves_the_blob_on_the_node(
     node.put(BlobSource::Mailbox, blob.clone());
     let opens = ScriptedOpens::default();
     opens.script(&blob, &[DUE, DUE, Step::Opens]);
-    opens.due_for(&blob, account_of(mothers::provisioning_b()));
+    let contact = account_of(mothers::provisioning_b());
+    accept(&fixture, &contact);
+    opens.due_for(&blob, contact);
     let (directory, asked) = CountingContacts::serving();
     let mut receiver = fixture
         .receiver_opening(&node, Box::new(opens.clone()))

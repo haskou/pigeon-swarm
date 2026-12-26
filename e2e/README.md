@@ -583,8 +583,12 @@ every `_f*` directory runs and must pass) and DR2 (every `_f*` directory has one
 **The topology.** `m2_topology_up` starts, on one internal network named after `E2E_M2_PREFIX`, the Kademlia server
 of `e2e/kad-dht` ("The Kademlia server") and six nodes: `pub1`, `pub2`, `pub3` (public network), `both` (public and private) and `priv1`, `priv2` (private), each
 dialling the server through `PIGEON_PEERS`, with the capture sidecar of F01 running before the first node. Everything
-is named `$E2E_M2_PREFIX-*` (`pigeon-` and at most 30 characters). The node cannot serve a private network yet, so the
-private part of a flow is a surface check, never a fake. The Docker run that proves the topology:
+is named `$E2E_M2_PREFIX-*` (`pigeon-` and at most 30 characters). A flow that sets
+`M2_PRIVATE_NETWORK` to `70726976617465` before `m2_topology_up` gets that private network on `both`, `priv1` and `priv2`:
+the helper writes the fixed operator key and the sealed network key file of
+`crates/crypto/tests/vectors/pnet_key_file.txt` into their volumes before they start (user 65532, mode 0600, checked with
+`stat`), and stops the run when two of their PeerIds are the same. `both` starts last and dials the other two in that network. Every other node draws an operator key of its own.
+`m2_add_member` runs `network-member add` for the owner of a node. The Docker run that proves the topology:
 
 ```
 E2E_M2_PREFIX=pigeon-m2-smoke E2E_IMAGE=pigeon-node:m2-e2e E2E_CLI_IMAGE=pigeon-cli:m2-e2e \
@@ -598,7 +602,6 @@ the real `--help` of both images.
 | Flow | Directory | Owning change |
 | --- | --- | --- |
 | F27 | `_f27_private_rendezvous` | the rendezvous point of a private network |
-| F18 | `_f18_network_intersection` | the client's view of node and identity networks |
 | F25 | `_f25_large_file` | large files over the data plane |
 | F02 | `_f02_refused_then_enter` | a node that refuses a new identity, and entering it later |
 | F03 | `_f03_same_state` | the same state through another node of the network |

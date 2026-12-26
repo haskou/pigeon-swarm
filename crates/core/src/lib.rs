@@ -51,6 +51,7 @@ pub mod linking;
 pub mod message_requests;
 pub mod outbound;
 pub mod outbox;
+pub mod own_doc;
 pub mod own_list;
 pub mod padding;
 pub mod payload;

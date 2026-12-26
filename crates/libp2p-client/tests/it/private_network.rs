@@ -31,6 +31,7 @@ use pigeon_sdk::{
 use self::node::{Did, LIMIT, PrivateNode, Script};
 use crate::support::{TestProfile, connector, networks};
 
+mod access_list;
 mod node;
 
 fn private() -> ProtoNetworkId {

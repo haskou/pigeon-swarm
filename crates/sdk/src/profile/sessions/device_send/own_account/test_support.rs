@@ -49,6 +49,7 @@ impl Profile {
         let device_id = device_id.to_crypto();
         let message = SiblingMessage {
             grant,
+            used: &self.use_for_tests(b"public"),
             class: class.to_core(),
         };
         let account = account.account();

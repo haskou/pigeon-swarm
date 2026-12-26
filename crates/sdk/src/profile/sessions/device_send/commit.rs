@@ -18,6 +18,10 @@
 //! are stored or none, and a cap of the outbox rolls both back. A state that was started because a
 //! text got no answer on the one before it makes the other texts of that silent state due in the
 //! same transaction (ADR 0021 section 2.6.2, "Re-seal").
+//!
+//! The same transaction asks whether the use of the network the send began in still lasts
+//! (`profile/network_use.rs`): a send that waited for a node while the user ended that use commits
+//! nothing, and its blob is dropped.
 
 use pigeon_core::outbound::OutboundConversation;
 use pigeon_crypto::{
@@ -140,7 +144,8 @@ impl Profile {
                 .commit(&mut SessionRows::new(transaction))
                 .map_err(session_commit_error)?;
             let Some((queue, state)) = queue.zip(state) else {
-                return Ok(());
+                // Nothing is queued, so nothing else asks: the blob must not leave either.
+                return self.in_use_in(transaction, content.used());
             };
             let entry = Entry {
                 admission: content.admission(),
@@ -151,7 +156,15 @@ impl Profile {
                 state,
             };
             written = self
-                .enqueue_in(transaction, device, queue, entry, sealed, now)
+                .enqueue_in(
+                    transaction,
+                    content.used(),
+                    device,
+                    queue,
+                    entry,
+                    sealed,
+                    now,
+                )
                 .map_err(|error| {
                     history_failed = error.history();
                     error.into_store()

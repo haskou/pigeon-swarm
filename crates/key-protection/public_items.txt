@@ -139,6 +139,7 @@ fn handle::mailbox::RootKeyHandle::load_mailbox(&self,database:&Database,network
 fn handle::mailbox::RootKeyHandle::open_sealed(&self,sealed:&SealedMailbox,network:&NetworkId)->Result<OwnMailbox,StoreError>
 fn handle::mailbox::RootKeyHandle::rotate_mailbox_with(&self,database:&Database,mailbox:&OwnMailbox,clock:&dyn Clock,also:impl FnOnce(&Transaction<'_>,&Advance)->Result<(),StoreError>)->Result<OwnMailbox,StoreError>
 fn handle::mailbox::RootKeyHandle::seal_mailbox(&self,mailbox_key:&MailboxKey,write_key:&MailboxWriteKey,version:u64)->Result<SealedMailbox,StoreError>
+fn handle::mailbox::RootKeyHandle::wake_mailbox_with<E:From<StoreError>>(&self,database:&Database,network:&NetworkId,clock:&dyn Clock,also:impl FnOnce(&Transaction<'_>)->Result<(),E>)->Result<Option<u64>,E>
 fn handle::mailbox::SealedMailbox::is(&self,mailbox:&OwnMailbox)->bool
 fn handle::mailbox::SealedMailbox::mailbox_id(&self)->MailboxId
 fn handle::seed::RootKeyHandle::bind_with_seed(&self,database:&Database,seed:&Seed)->Result<(),StoreError>

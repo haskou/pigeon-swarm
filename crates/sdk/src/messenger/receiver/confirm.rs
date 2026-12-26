@@ -42,8 +42,8 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     ///
     /// # Errors
     /// [`SdkError::Transport`] when a node refuses or does not answer the
-    /// confirm; [`SdkError::OwnDeviceRemoved`] when the device was removed (the
-    /// intro confirm signs with the device key, so none is sent);
+    /// confirm; [`SdkError::OwnDeviceRemoved`] when the device was removed and
+    /// [`SdkError::NetworkNotInUse`] when the use of the network ended (none is sent then);
     /// [`SdkError::ClockUnusable`] when the own mailbox needs a time the clock
     /// cannot give.
     pub async fn confirm_delivered(&mut self) -> Result<(), SdkError> {
@@ -109,7 +109,9 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         Ok(())
     }
 
-    /// One `ConfirmMailbox`, with the one corrected retry of `TIMESTAMP_REFUSED`.
+    /// One `ConfirmMailbox`, with the one corrected retry of `TIMESTAMP_REFUSED`. Each of the two
+    /// takes its own permit: a removed device, and one that ended the use of the network, sends
+    /// none.
     async fn confirm_mailbox(&mut self, batch: &[Digest]) -> Result<(), SdkError> {
         let digests = MailboxBlobDigests::new(
             batch
@@ -120,11 +122,15 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         .map_err(TransportError::request)?;
         let key = self.mailbox.mailbox_key();
         let own_time_ms = timestamp_ms(self.clock.as_ref())?;
+        let _ = self.profile.permit_in(&self.used)?;
         match self.mailbox_node.confirm(key, own_time_ms, &digests).await {
-            Err(TransportError::TimestampRefused { node_time_ms }) => Ok(self
-                .mailbox_node
-                .confirm(key, own_time_ms.min(node_time_ms), &digests)
-                .await?),
+            Err(TransportError::TimestampRefused { node_time_ms }) => {
+                let _ = self.profile.permit_in(&self.used)?;
+                Ok(self
+                    .mailbox_node
+                    .confirm(key, own_time_ms.min(node_time_ms), &digests)
+                    .await?)
+            }
             sent => Ok(sent?),
         }
     }
@@ -138,7 +144,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 .collect(),
         )
         .map_err(TransportError::request)?;
-        let signer = self.profile.permitted_signer()?.intro_signer();
+        let signer = self.profile.permitted_signer_in(&self.used)?.intro_signer();
         let queue = OwnIntroQueue::of(self.profile);
         Ok(self
             .intro_node

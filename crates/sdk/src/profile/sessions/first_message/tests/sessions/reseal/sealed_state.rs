@@ -42,7 +42,6 @@ pub(super) async fn start_of_bob(
     records: &mut DirectoryClient<MemoryDirectory>,
 ) -> Vec<u8> {
     bob.holds_the_contact(alice);
-    let public = public();
     bob.profile
         .seal_content_for_device(
             &bob.profile.device_account().unwrap(),
@@ -53,7 +52,7 @@ pub(super) async fn start_of_bob(
             },
             &SendContent::ack(
                 CoreMessageId::from_bytes([0xA5; 16]),
-                &public,
+                &bob.profile.use_for_tests(b"public"),
                 SizeClass::MailboxPut,
             ),
             clock(),

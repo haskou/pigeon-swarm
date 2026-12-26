@@ -37,6 +37,7 @@ mod history_ops;
 mod linking_ops;
 mod message_request_ops;
 mod messenger_ops;
+mod network_ops;
 mod outbox_ops;
 mod own_device_ops;
 mod password_ops;
@@ -231,7 +232,16 @@ where
                 card,
                 reply,
             } => apart(|| self.add_contact(mode, network, card, reply)).await,
+            Command::EndNetwork {
+                network,
+                even_if_a_revocation_waits,
+                reply,
+            } => self.end_network(network, even_if_a_revocation_waits, reply),
+            Command::UseNetworkAgain { network, reply } => self.use_network_again(network, reply),
             Command::KeepNode { node, reply } => self.keep_node(node, reply),
+            Command::NetworksAtNode { node, reply } => {
+                apart(|| self.networks_at_node(mode, node, reply)).await;
+            }
             Command::AnswerOwnDeviceChange {
                 change,
                 answer,
@@ -240,17 +250,7 @@ where
             Command::AcknowledgeContactDeviceChange { change, reply } => {
                 self.acknowledge_contact_device_change(change, reply);
             }
-            Command::PublishOwnProfile {
-                network,
-                roles,
-                edit,
-                reply,
-            } => apart(|| self.publish_own_profile(mode, network, roles, edit, reply)).await,
-            Command::FetchContactProfile {
-                network,
-                target,
-                reply,
-            } => apart(|| self.fetch_contact_profile(mode, network, target, reply)).await,
+            Command::Profile(command) => apart(|| self.published_profile(mode, command)).await,
             Command::Username(command) => apart(|| self.username(mode, command)).await,
             Command::DeleteMessageRequest { account, reply } => {
                 self.delete_message_request(account, reply);

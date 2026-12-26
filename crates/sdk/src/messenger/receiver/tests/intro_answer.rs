@@ -460,7 +460,7 @@ impl Peer {
                 SdkDeviceId::from_crypto(device_id),
                 text,
                 crate::test_network::SENT_MS,
-                &SdkNetworkId::from_proto(public()),
+                &self.profile.use_for_tests(b"public"),
                 class,
                 clock(),
                 None,
@@ -713,7 +713,12 @@ impl Scene {
             }
         });
         let opens = Handing {
-            inner: ProfileOpens::new(self.bob.profile.inbox(clock()).reading(&network(b"public"))),
+            inner: ProfileOpens::new(
+                self.bob
+                    .profile
+                    .inbox(clock())
+                    .reading(&self.bob.profile.use_for_tests(b"public")),
+            ),
             answers: alice,
             opened_from_intro: false,
             before: Rc::new(RefCell::new(before)),
@@ -846,7 +851,7 @@ async fn only_a_message_of_an_accepted_correspondent_from_the_intro_queue_hands_
             .bob
             .profile
             .inbox(clock())
-            .reading(&network(b"public")),
+            .reading(&scene.bob.profile.use_for_tests(b"public")),
     );
     let account = &scene.bob.account;
 
@@ -891,7 +896,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
             .bob
             .profile
             .inbox(clock())
-            .reading(&network(b"public")),
+            .reading(&scene.bob.profile.use_for_tests(b"public")),
     );
     let account = &scene.bob.account;
     opens
@@ -911,7 +916,7 @@ async fn a_message_of_an_accepted_correspondent_from_the_own_mailbox_hands_no_an
                 SdkDeviceId::from_crypto(device_id),
                 b"a later message",
                 crate::test_network::SENT_MS,
-                &SdkNetworkId::from_proto(public()),
+                &scene.alice.profile.use_for_tests(b"public"),
                 SdkSizeClass::MailboxPut,
                 clock(),
                 None,
@@ -1153,7 +1158,7 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
             SdkDeviceId::from_crypto(device_id),
             b"hello bob, with my grant",
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &scene.alice.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,
@@ -1185,7 +1190,7 @@ async fn the_receiver_queues_the_acknowledgement_of_an_accepted_correspondents_t
                 .bob
                 .profile
                 .inbox(clock())
-                .reading(&network(b"public")),
+                .reading(&scene.bob.profile.use_for_tests(b"public")),
         )),
         mailbox,
         scene.bob.profile.linking().clone(),
@@ -1259,7 +1264,7 @@ impl crate::profile::AckQueuer for CountedAcks {
         _account: &'call crate::device_account::DeviceAccount,
         _clock: &'call Arc<dyn Clock>,
         due: &'call crate::profile::AckDue,
-        _network: &'call NetworkId,
+        _used: &'call crate::profile::UseOfNetwork,
     ) -> std::pin::Pin<
         Box<
             dyn Future<Output = Option<pigeon_crypto::session::record::SessionRecordAddress>>
@@ -1292,7 +1297,9 @@ fn bobs_receiver<'p>(
             sent: Arc::clone(sent),
         },
         Box::new(ProfileOpens::new(
-            profile.inbox(clock()).reading(&network(b"public")),
+            profile
+                .inbox(clock())
+                .reading(&profile.use_for_tests(b"public")),
         )),
         mailbox,
         profile.linking().clone(),
@@ -1319,7 +1326,7 @@ async fn alice_seals(
             SdkDeviceId::from_crypto(device_id),
             text,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &alice.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,

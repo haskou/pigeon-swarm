@@ -12,7 +12,7 @@
 //! list, an own-device session). Each of those has its control: the same call
 //! with that one input put right stores the grant.
 
-use crate::identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId};
+use crate::identifiers::DeviceId as SdkDeviceId;
 use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_crypto::{
     device_auth::DeviceAuthPublicKey,
@@ -66,7 +66,7 @@ pub(super) async fn accept_and_seal(
                 &mut peer.served,
                 &peer_id,
                 device,
-                &SdkNetworkId::from_proto(public()),
+                &from.profile.use_for_tests(b"public"),
                 SdkSizeClass::MailboxPut,
                 clock(),
                 None,
@@ -145,7 +145,7 @@ async fn grant_only_in<N: DirectoryNode>(
             directory,
             peer,
             SdkDeviceId::from_crypto(device_id),
-            &SdkNetworkId::from_proto(network.clone()),
+            &crate::profile::UseOfNetwork::not_asked_for_tests(network.as_bytes()),
             SdkSizeClass::MailboxPut,
             clock(),
             None,
@@ -173,6 +173,7 @@ async fn correspondents_after_a_reply() -> (Party, Party, Vec<u8>) {
     (alice, bob, reply)
 }
 
+mod ended_network;
 pub(super) mod held_grant_confirmation;
 mod text_limit;
 
@@ -577,6 +578,8 @@ async fn an_intro_fallback_from_a_stranger_gets_no_answer() {
 async fn a_grant_only_message_without_an_own_mailbox_in_the_network_is_refused() {
     let (mut alice, bob) = bob_bound_alices_first_message().await;
     bob.profile.accept_request_for_a_test(&alice.account_id());
+    let network = crate::NetworkId::from_proto(public());
+    bob.profile.end_network(&network, false).unwrap();
     let requests_before = requests_made(&alice.served);
 
     let refused = grant_only(&bob, &mut alice).await;

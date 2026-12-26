@@ -153,6 +153,96 @@ async fn a_reconcile_ends_the_wait_of_the_network_of_its_node_alone() {
     }
 }
 
+/// The check of the public network learns the networks that another device joined, whatever the
+/// check of the list ends with, and each waits for the revocations known here.
+#[tokio::test]
+async fn a_check_of_the_public_network_learns_the_networks_of_the_account() {
+    let (account, networks, private, public) = revoked_with_the_private_network_down().await;
+    let scene = &account.scene;
+    let newer = scene.doc(2, &[PRIVATE, PUBLIC, "work"]);
+    for node in [&private, &public] {
+        node.serve_doc(newer.clone());
+    }
+    networks.up(PRIVATE, &private);
+
+    check(scene, &networks, PRIVATE).await.unwrap();
+    assert_eq!(
+        scene.kept_doc(),
+        scene.identity_doc(),
+        "only the public one"
+    );
+    assert_eq!(account.waiting(), []);
+    let without_a_list = ListNode::without_a_list();
+    without_a_list.serve_doc(newer.clone());
+    networks.up(PUBLIC, &without_a_list);
+    assert!(check(scene, &networks, PUBLIC).await.is_err());
+
+    assert_eq!(scene.kept_doc(), newer);
+    let work = all_wait(&["work"], UnreachedReason::NextCheck);
+    assert_eq!(account.waiting(), work);
+}
+
+/// Only a signature joins the two documents, and the check makes none: it keeps its document. The
+/// network that this one lacks waits all the same, and no other does.
+#[tokio::test]
+async fn a_check_that_may_not_join_two_documents_makes_the_new_network_wait() {
+    for (version, served) in [
+        (1, &[PRIVATE, PUBLIC, "work"][..]),
+        (2, &[PUBLIC, "work"][..]),
+    ] {
+        let account = TwoNetworks::new();
+        let (private, public) = both_serving(&account);
+        let networks = Networks::of(&[(PRIVATE, &private), (PUBLIC, &public)]);
+        revoke(&account, &networks).await.unwrap();
+        assert_eq!(account.waiting(), []);
+        let scene = &account.scene;
+        let kept = scene.kept_doc();
+        public.serve_doc(scene.doc(version, served));
+
+        check(scene, &networks, PUBLIC).await.unwrap();
+
+        let work = all_wait(&["work"], UnreachedReason::NextCheck);
+        assert_eq!(account.waiting(), work, "version {version}");
+        assert_eq!(scene.kept_doc(), kept);
+        assert_eq!(public.docs_published(), Vec::<Vec<u8>>::new());
+        let behind = ListNode::serving(account.list.clone());
+        networks.up("work", &behind);
+        check(scene, &networks, "work").await.unwrap();
+        assert_eq!(behind.published(), [account.kept()]);
+        assert_eq!(account.waiting(), []);
+    }
+}
+
+#[tokio::test]
+async fn two_documents_make_no_network_wait_when_no_device_was_revoked() {
+    let account = TwoNetworks::new();
+    let (_, public) = both_serving(&account);
+    public.serve_doc(account.scene.doc(2, &[PUBLIC, "work"]));
+
+    check(&account.scene, &Networks::of(&[(PUBLIC, &public)]), PUBLIC)
+        .await
+        .unwrap();
+
+    assert_eq!(account.waiting(), []);
+}
+
+#[tokio::test]
+async fn a_check_whose_document_does_not_verify_still_checks_the_list() {
+    let account = TwoNetworks::new();
+    let (_, public) = both_serving(&account);
+    public.serve_doc(vec![7; 40]);
+    let revoking = account.devices_without(&[account.second]);
+    let revoking = account.scene.list(3, &revoking);
+    public.serve(revoking.clone());
+
+    check(&account.scene, &Networks::of(&[(PUBLIC, &public)]), PUBLIC)
+        .await
+        .unwrap();
+
+    assert_eq!(account.kept(), revoking);
+    assert_eq!(account.scene.kept_doc(), account.scene.identity_doc());
+}
+
 /// A backup from before the revocation names no network. The first network that serves the
 /// revocation teaches it, and every other network waits for it from then on.
 #[tokio::test]

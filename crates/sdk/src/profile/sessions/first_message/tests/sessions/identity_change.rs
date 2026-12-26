@@ -10,7 +10,6 @@
 //! that serves it on the send path is the double of a hostile node.
 
 use crate::identifiers::DeviceId as SdkDeviceId;
-use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_core::contacts::trust::SendGate;
 use pigeon_crypto::{
@@ -199,6 +198,7 @@ async fn the_gate_hashes_no_byte() {
 
     let (peer, device_id) = (bob.account_id(), bob.account.device_id());
     let handle = alice.profile.device_account().unwrap();
+    let used = alice.profile.use_for_tests(b"public");
 
     for class in [SdkSizeClass::MailboxPut, SdkSizeClass::IntroQueue] {
         work_count::reset();
@@ -211,7 +211,7 @@ async fn the_gate_hashes_no_byte() {
                 SdkDeviceId::from_crypto(device_id),
                 b"never sealed",
                 crate::test_network::SENT_MS,
-                &SdkNetworkId::from_proto(public()),
+                &used,
                 class,
                 clock(),
                 None,

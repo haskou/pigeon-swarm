@@ -55,7 +55,8 @@ impl Profile {
     /// The one refusal of the removed state (ADR 0027 section 2.4) and the one
     /// mint of a [`SendPermit`] that checks: every path that sends for the
     /// account, or signs with the device key, takes its permit here (through
-    /// `MailboxVault::refuse_when_removed` for a profile behind a vault).
+    /// `MailboxVault::refuse_when_removed` for a profile behind a vault). A request in a network
+    /// goes through `Profile::permit_in`, which adds that this device still uses the network.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device; the errors of

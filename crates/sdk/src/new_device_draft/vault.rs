@@ -21,7 +21,7 @@ use pigeon_store::{
 use super::secrets::{Registration, Secrets, Shared, locked};
 use crate::{
     identifiers::NetworkId as SdkNetworkId,
-    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, ProvenNode},
+    mailbox_vault::{FIRST_REGISTRATION_VERSION, MailboxVault, ProvenNode, RegisteringVault},
 };
 
 /// The mailbox keys of one draft.
@@ -110,7 +110,9 @@ impl MailboxVault for MemoryVault {
             Some(_) => Err(StoreError::Mailbox(MailboxError::OwnMailboxMalformed)),
         }
     }
+}
 
+impl RegisteringVault for MemoryVault {
     fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
         let mut secrets = locked(&self.shared);
         secrets.root_key()?;

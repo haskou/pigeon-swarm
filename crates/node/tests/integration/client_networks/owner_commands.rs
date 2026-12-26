@@ -18,6 +18,7 @@ use pigeon_platform::clock::SystemClock;
 use pigeon_proto::{
     directory::{DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind},
     mailbox_v1::{ErrorCode as MailboxError, Response},
+    member_file::MemberRecords,
 };
 
 use super::support::{
@@ -51,12 +52,13 @@ fn member_command(node: &IntroNode, action: MemberAction) -> String {
 }
 
 /// The file with `doc` and `list`, in the folder `outside`.
-fn member_file(outside: &tempfile::TempDir, doc: Vec<u8>, list: Vec<u8>) -> PathBuf {
-    let mut bytes = Vec::new();
-    for record in [doc, list] {
-        bytes.extend(u32::try_from(record.len()).unwrap().to_be_bytes());
-        bytes.extend(record);
+fn member_file(outside: &tempfile::TempDir, doc: &[u8], list: &[u8]) -> PathBuf {
+    let bytes = MemberRecords {
+        identity_doc: doc,
+        device_list: list,
     }
+    .to_file()
+    .unwrap();
     let path = outside.path().join("member");
     std::fs::write(&path, bytes).unwrap();
     path
@@ -87,7 +89,7 @@ async fn an_account_added_beside_the_running_node_gets_in_within_two_seconds() {
     assert_eq!(refused.unwrap(), not_found());
 
     let outside = tempfile::tempdir().unwrap();
-    let file = member_file(&outside, account.doc(1, &[ONE]), account.list(1, &device));
+    let file = member_file(&outside, &account.doc(1, &[ONE]), &account.list(1, &device));
     member_command(&served.node, MemberAction::Add { file });
     let added = Instant::now();
     loop {
@@ -126,8 +128,8 @@ async fn the_look_deletes_the_intro_queue_of_a_revoked_device_and_of_a_removed_a
     let (account, [first, second]) = (Account::alice(), [Device::new(1), Device::new(2)]);
     fill_account(&node, ONE, &account, &first);
     let outside = tempfile::tempdir().unwrap();
-    let add = |node: &IntroNode, version, list| {
-        let file = member_file(&outside, account.doc(version, &[ONE]), list);
+    let add = |node: &IntroNode, version, list: Vec<u8>| {
+        let file = member_file(&outside, &account.doc(version, &[ONE]), &list);
         member_command(node, MemberAction::Add { file });
     };
     add(&node, 2, account.list_of(2, &[&first, &second]));

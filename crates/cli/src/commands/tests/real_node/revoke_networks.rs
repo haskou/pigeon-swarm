@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `revoke-device` and `devices` for an account of two networks against a real `pigeon-node` that
-//! serves only one of them: the network that did not take the revocation is named by the command,
-//! and by a later command on the profile opened again. The SDK tests cover what
-//! reaches that network later.
+//! `revoke-device` and `devices` for an account of two networks against a real `pigeon-node`: a
+//! network that the node does not serve is named by the command, and by a later command on the
+//! profile opened again; so is one that only the other device knew, unless the node serves it. The
+//! SDK tests cover what reaches a named network later.
 
-use pigeon_sdk::Profile;
+use std::{
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+use pigeon_sdk::{NetworkId, NetworkStanding, Profile};
 
 use crate::{
-    args::{DialArgs, ProfileArgs, RevokeDeviceArgs},
+    args::{
+        DialArgs, EndNetworkArgs, NetworkIdBytes, ProfileArgs, ReceiveArgs, RevokeDeviceArgs,
+        UseNetworkArgs,
+    },
     commands::{
-        devices::list_devices_to, revoke_device::revoke_device_to, unreached::write_what_is_left,
+        CommandError, devices::list_devices_to, end_network, receive,
+        revoke_device::revoke_device_to, tests::block_on, unreached::write_what_is_left,
+        use_network,
     },
     notice_support::{
-        Fixture, PASSWORD, connector, create_first_device, identity_node_with, observe_own_list,
-        recovery_of, reopen, runtime,
+        Fixture, PASSWORD, connector, create_first_device, identity_node_with,
+        node_process::{NodeProcess, PRIVATE_NETWORK},
+        observe_own_list, recovery_of, reopen, runtime,
     },
     scripted::Scripted,
 };
@@ -22,11 +34,20 @@ use crate::{
 const FAMILY: &[u8] = b"family";
 const FAMILY_HEX: &str = "66616d696c79";
 const PUBLIC_HEX: &str = "7075626c6963";
+/// The id of [`PRIVATE_NETWORK`], which a node can serve.
+const PRIVATE_NAME: &[u8] = b"n1";
+/// How long the node may take to see an account that its owner added: it looks once a second.
+const TAKEN_WITHIN: Duration = Duration::from_secs(30);
 
 /// An account in `networks` with two devices, at a node that serves the public network only; the
 /// first device holds the list with both.
 fn account_in(networks: &[&[u8]]) -> (Fixture, Profile) {
-    let (node, address) = identity_node_with(&[]);
+    // A test sends in half a second what people send in days, all from one address.
+    account_at(identity_node_with(&["--request-burst", "200"]), networks)
+}
+
+/// As [`account_in`], at a node that runs already.
+fn account_at((node, address): (NodeProcess, String), networks: &[&[u8]]) -> (Fixture, Profile) {
     let directory = tempfile::tempdir().unwrap();
     let first_profile = directory.path().join("first.db");
     let second_profile = directory.path().join("second.db");
@@ -53,6 +74,17 @@ fn account_in(networks: &[&[u8]]) -> (Fixture, Profile) {
     };
     let (profile, _events) = observe_own_list(&fixture);
     (fixture, profile)
+}
+
+/// The second device joins `network`: the file for the owner of a node.
+fn second_device_joins(fixture: &Fixture, network: &[u8]) -> PathBuf {
+    let profile = reopen(&fixture.second_profile, PASSWORD.as_bytes());
+    let network = NetworkId::new(network.to_vec()).unwrap();
+    let connector = connector();
+    let joined = profile.join_network(&connector, &network, &fixture.address);
+    let file = fixture.directory.path().join("member");
+    pigeon_test_support::files::write(&file, block_on(joined).unwrap().member_file).unwrap();
+    file
 }
 
 /// `revoke-device` of this device (`own`) or of the other one: standard output and standard error.
@@ -118,6 +150,121 @@ fn a_network_that_did_not_take_the_revocation_is_named_now_and_after_a_restart()
     assert_eq!(String::from_utf8(left).unwrap(), line);
 }
 
+/// `receive` in the network [`FAMILY`], which no node here serves: its failure.
+fn receive_in_family(fixture: &Fixture, profile: &Profile) -> CommandError {
+    let args = ReceiveArgs {
+        profile: ProfileArgs {
+            profile: fixture.first_profile.clone(),
+            password_file: None,
+        },
+        node: vec![fixture.address.clone()],
+        network: NetworkIdBytes(FAMILY.to_vec()),
+        card_out: fixture.directory.path().join("me.card"),
+        timeout_secs: 1,
+        expect_stdin: false,
+        expect_sender: None,
+        dial: DialArgs::default(),
+    };
+    let input = crate::input::read_input(&b""[..], false).unwrap();
+    let mut notices = crate::profile::notice_reporter(profile).unwrap();
+    let received = runtime().block_on(receive(&args, &input, profile, &mut notices));
+    received.expect_err("no node here serves the network")
+}
+
+/// `end-network` of [`FAMILY`]: what it wrote.
+fn end_family(
+    fixture: &Fixture,
+    profile: &Profile,
+    even_if_revocation_waits: bool,
+) -> Result<String, CommandError> {
+    let args = EndNetworkArgs {
+        profile: ProfileArgs {
+            profile: fixture.first_profile.clone(),
+            password_file: None,
+        },
+        network: NetworkIdBytes(FAMILY.to_vec()),
+        even_if_revocation_waits,
+    };
+    let mut out = Vec::new();
+    end_network(&args, profile, &mut out)?;
+    Ok(String::from_utf8(out).unwrap())
+}
+
+/// The line of the network as `devices` and the note of the other two commands show it.
+fn line_of_family(profile: &Profile) -> String {
+    let listed = devices(profile);
+    let mut left = Vec::new();
+    write_what_is_left(profile, &mut left).unwrap();
+    let left = String::from_utf8(left).unwrap();
+    assert!(listed.ends_with(&left), "{listed}");
+    left
+}
+
+#[test]
+fn after_the_end_of_a_network_the_waiting_revocation_names_a_command_that_works_there() {
+    let (fixture, profile) = account_in(&[FAMILY, b"public"]);
+    drop(profile);
+    let profile = reopen(&fixture.first_profile, PASSWORD.as_bytes());
+    // The mailbox is made before the node is asked, so this device uses the network from here.
+    let failed = receive_in_family(&fixture, &profile);
+    assert!(!matches!(failed, CommandError::NetworkUseEnded { .. }));
+    drop(profile);
+    let profile = reopen(&fixture.first_profile, PASSWORD.as_bytes());
+    revoke(&fixture, &profile, false);
+    drop(profile);
+    let profile = reopen(&fixture.first_profile, PASSWORD.as_bytes());
+    let rotation = format!("mailbox rotation not finished in network {FAMILY_HEX}: ");
+    assert!(devices(&profile).contains(&rotation), "receive finishes it");
+    let by_receive = line_of_family(&profile);
+    assert!(by_receive.contains("pigeon-cli receive"), "{by_receive}");
+
+    let refused = end_family(&fixture, &profile, false);
+    assert!(
+        matches!(
+            &refused,
+            Err(CommandError::RevocationWaits { network, record_unreadable: false })
+                if network == FAMILY_HEX
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(line_of_family(&profile), by_receive, "nothing was changed");
+    let ended = end_family(&fixture, &profile, true).unwrap();
+
+    let last = format!(
+        "This device now uses no network and receives no messages.\nA removed device may still \
+         have access to network {FAMILY_HEX}. Run publish-device-list with a node of that network \
+         to finish.\n"
+    );
+    assert!(ended.ends_with(&last), "{ended}");
+    let by_publishing = format!(
+        "revocation not known in network {FAMILY_HEX}: this device no longer uses it: run \
+         pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network \
+         {FAMILY_HEX}\n"
+    );
+    assert_eq!(line_of_family(&profile), by_publishing);
+    assert!(!devices(&profile).contains(&rotation), "receive would not");
+    drop(profile);
+    let profile = reopen(&fixture.first_profile, PASSWORD.as_bytes());
+    assert_eq!(line_of_family(&profile), by_publishing, "after a restart");
+    let failed = receive_in_family(&fixture, &profile);
+    assert_eq!(
+        crate::failure::lines(&failed),
+        [format!(
+            "this device no longer uses network {FAMILY_HEX}. Run use-network to use it again."
+        )]
+    );
+
+    let args = UseNetworkArgs {
+        profile: ProfileArgs {
+            profile: fixture.first_profile.clone(),
+            password_file: None,
+        },
+        network: NetworkIdBytes(FAMILY.to_vec()),
+    };
+    use_network(&args, &profile, &mut Vec::new()).unwrap();
+    assert_eq!(line_of_family(&profile), by_receive, "after the new use");
+}
+
 #[test]
 fn a_revocation_that_every_network_took_names_none() {
     let (fixture, profile) = account_in(&[b"public"]);
@@ -127,6 +274,56 @@ fn a_revocation_that_every_network_took_names_none() {
     assert_eq!(out, "device 2 revoked: list version 3\n");
     assert!(notes.ends_with("Type yes to revoke device 2:\n"), "{notes}");
     assert!(!devices(&profile).contains("revocation"));
+}
+
+/// The device that is revoked joined a network that this one never heard of.
+#[test]
+fn a_network_that_the_other_device_joined_is_named() {
+    let (fixture, profile) = account_in(&[b"public"]);
+    second_device_joins(&fixture, FAMILY);
+
+    let (_, notes) = revoke(&fixture, &profile, false);
+
+    let told = format!("These networks do not know it yet: {FAMILY_HEX}.");
+    assert!(notes.contains(&told), "{notes}");
+    let line = format!("revocation not known in network {FAMILY_HEX}: waiting");
+    assert!(devices(&profile).contains(&line));
+}
+
+#[test]
+fn a_network_that_the_other_device_joined_gets_the_revocation() {
+    let node = identity_node_with(&[
+        "--private-network",
+        PRIVATE_NETWORK,
+        "--request-burst",
+        "200",
+    ]);
+    let (fixture, profile) = account_at(node, &[b"public"]);
+    let file = second_device_joins(&fixture, PRIVATE_NAME);
+    fixture.node.add_member(&file);
+    // The node looks once a second for the accounts that its owner added.
+    let added = Instant::now();
+    while !is_served_to_the_second_device(&fixture) {
+        assert!(added.elapsed() < TAKEN_WITHIN, "the member is not served");
+        thread::sleep(Duration::from_millis(250));
+    }
+
+    let (out, notes) = revoke(&fixture, &profile, false);
+
+    assert_eq!(out, "device 2 revoked: list version 3\n");
+    assert!(notes.ends_with("Type yes to revoke device 2:\n"), "{notes}");
+    assert!(!devices(&profile).contains("revocation"));
+}
+
+/// Whether the node serves [`PRIVATE_NAME`] to the second device.
+fn is_served_to_the_second_device(fixture: &Fixture) -> bool {
+    let profile = reopen(&fixture.second_profile, PASSWORD.as_bytes());
+    let network = NetworkId::new(PRIVATE_NAME.to_vec()).unwrap();
+    let connector = connector();
+    let networks = profile.networks_at_node(&connector, &fixture.address);
+    let networks = block_on(networks).unwrap();
+    let served = networks.iter().find(|entry| entry.network == network);
+    served.is_some_and(|entry| entry.standing == NetworkStanding::Available)
 }
 
 #[test]

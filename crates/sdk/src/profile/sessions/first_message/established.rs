@@ -13,10 +13,7 @@ use pigeon_core::{
 use pigeon_crypto::{account::AccountId, session::peer::SessionPeer};
 use pigeon_store::sessions::SessionRows;
 
-use super::{
-    Failure, ProfileInbox, ReceiveError, contention,
-    store::{check_established_request_in, keep_request_text_in},
-};
+use super::{Failure, ProfileInbox, ReceiveError, contention, store::check_established_request_in};
 use crate::profile::{
     SpentListFetch,
     sessions::seen_verdict::{SeenText, SeenVerdict, seen_verdict_in},
@@ -88,6 +85,7 @@ impl ProfileInbox<'_> {
         let (outcome, verdict, request) = self
             .profile
             .transact_with::<_, ReceiveError>(|transaction| {
+                self.use_lasts_in(transaction)?;
                 in_transaction()?;
                 let outcome = inbox.open_established(
                     account,
@@ -113,13 +111,12 @@ impl ProfileInbox<'_> {
                         let verdict = seen_verdict_in(transaction, &text)?;
                         if open_request {
                             let sender = sender.device();
-                            request = keep_request_text_in(
+                            request = self.keep_request_text_in(
                                 transaction,
                                 sender,
                                 &outcome,
                                 &verdict,
                                 now_ms,
-                                self.network.as_ref(),
                             )?;
                         }
                         verdict

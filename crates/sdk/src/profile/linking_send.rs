@@ -45,9 +45,7 @@ impl Profile {
         offer: ConfirmedOffer<N>,
         authorization: UserAuthorization,
     ) -> Result<ProvisioningReceipt, SendError> {
-        let account = self
-            .device_account()
-            .map_err(|_| device_unreadable(SdkError::SeedUnreadable))?;
+        let account = self.unsealed_account().map_err(device_unreadable)?;
         let records = self
             .published_records_crypto(self.account_id())
             .map_err(device_unreadable)?

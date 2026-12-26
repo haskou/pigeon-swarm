@@ -58,6 +58,7 @@ pub mod key_files;
 pub mod local_names;
 mod mailbox_names;
 pub mod message_requests;
+pub mod network_end;
 pub mod offered_keys;
 pub mod outbox;
 pub mod own_device_notices;

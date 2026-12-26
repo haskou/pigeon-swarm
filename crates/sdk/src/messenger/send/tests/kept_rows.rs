@@ -24,7 +24,6 @@ use pigeon_crypto::{
     session::record::SessionRecordAddress,
 };
 use pigeon_platform::clock::ManualClock;
-use pigeon_proto::identity_records::NetworkId;
 
 use crate::{
     closing::tests::{already_requested, counted_after_each_poll},
@@ -34,7 +33,7 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, send::reseal::ResealPass},
     port::NodeConnector,
-    profile::{Keep, Profile, Recipients, SentRow, environment::ProfileEnvironment},
+    profile::{Keep, Profile, Recipients, SentRow, UseOfNetwork, environment::ProfileEnvironment},
     scripted::MemoryDirectory,
     test_network::network,
     test_profile_net::{ADDRESS_ONE, ADDRESS_TWO},
@@ -63,7 +62,7 @@ pub(in crate::messenger::send) struct Rows {
 pub(in crate::messenger::send) struct PassNode {
     directory: DirectoryClient<MemoryDirectory>,
     nodes: CardNodes<'static>,
-    network: NetworkId,
+    used: UseOfNetwork,
     mailboxes: OwnMailboxes,
 }
 
@@ -72,7 +71,7 @@ impl PassNode {
         Self {
             directory: DirectoryClient::new(MemoryDirectory::default()),
             nodes: CardNodes::of(&[ADDRESS_TWO]).unwrap(),
-            network: network(b"public"),
+            used: UseOfNetwork::not_asked_for_tests(b"public"),
             mailboxes: OwnMailboxes::unread(b"public"),
         }
     }
@@ -81,7 +80,7 @@ impl PassNode {
         ResealPass {
             directory: &mut self.directory,
             nodes: &self.nodes,
-            network: &self.network,
+            used: &self.used,
             mailboxes: &self.mailboxes,
         }
     }
@@ -207,7 +206,7 @@ impl Rows {
                     &Keep {
                         text: &[number],
                         row: &SentRow::at(sent_ms),
-                        network: b"public",
+                        used: &self.profile.use_for_tests(b"public"),
                     },
                 )
                 .unwrap();

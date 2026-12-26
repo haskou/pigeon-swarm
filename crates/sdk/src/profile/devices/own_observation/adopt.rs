@@ -5,14 +5,15 @@
 //! A served list reaches the observed set, which only denies; it reaches the
 //! held list only here, and only on a learning exit (`observe_to_learn`: the
 //! re-check, the fetch of a send to a sibling, the fetch a refused sibling
-//! message triggers). The rule is row D17 (spec section 3.2.1): this module
-//! loads the store facts, runs the cheap checks first and replaces the records
+//! message triggers, the fetch of a join to a network). The rule is row D17
+//! (spec section 3.2.1): this module loads the store facts, runs the cheap checks first and replaces the records
 //! by a compare-and-swap; the facts of the two lists are the one function
 //! [`pigeon_core::own_list::adoption::decide`]. The bytes are verified once,
 //! outside the retry loop. At most [`SWAP_ROUNDS`] attempts, retried
 //! only on a lost local swap: a node chooses the content of an answer, never
 //! how often this runs. Held records that no longer verify fail with
-//! [`SdkError::OwnRecordInvalid`]. The `IdentityDoc` is never replaced.
+//! [`SdkError::OwnRecordInvalid`]. The `IdentityDoc` is never replaced here
+//! (`own_records::newer_doc` does it).
 
 use pigeon_core::own_list::{
     VerifiedOwnList,

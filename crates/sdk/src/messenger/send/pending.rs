@@ -44,7 +44,7 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    profile::{Keep, KeptCopy, Recipients},
+    profile::{Keep, KeptCopy, Recipients, UseOfNetwork},
 };
 
 /// Whether a send that failed with `error` before it committed anything for a device may keep its
@@ -129,7 +129,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     pub(super) fn keep_after_step_one(
         &self,
         card: &ContactCard,
-        network: &pigeon_proto::identity_records::NetworkId,
+        used: &UseOfNetwork,
         content: &Content<'_>,
         error: SdkError,
     ) -> Result<SendReport, SdkError> {
@@ -142,11 +142,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let Some(peer) = self.profile.held_contact_account_crypto(card)? else {
             return Err(error);
         };
-        let keep = Keep {
-            text,
-            row,
-            network: network.as_bytes(),
-        };
+        let keep = Keep { text, row, used };
         let Ok(kept) = self
             .profile
             .keep_pending(&peer, &Recipients::Every, &keep)?
@@ -174,15 +170,17 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         unsent: &ReadUnsent,
     ) -> Result<KeptText, SdkError> {
         self.refuse_when_removed_dropping()?;
-        let network = unsent.network().as_proto();
-        if !self.profile.inbox_is_registered(network)? {
+        let network = unsent.network();
+        self.profile.refuse_ended_use(network)?;
+        if !self.profile.inbox_is_registered(network.as_proto())? {
             return Err(NotKept::NoInbox.into());
         }
+        let used = self.profile.use_of(network)?;
         let row = self.profile.sent_row_of_unsent(unsent.row);
         let keep = Keep {
             text: &unsent.text,
             row: &row,
-            network: network.as_bytes(),
+            used: &used,
         };
         let _ = self
             .profile
@@ -258,7 +256,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let keep = Keep {
             text,
             row,
-            network: target.network.as_bytes(),
+            used: target.used,
         };
         match self
             .profile
@@ -285,7 +283,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         device: &RemoteDevice,
     ) -> Result<bool, SdkError> {
         let address = SessionRecordAddress::of(device)?;
-        if !self.keeps_in(&address, target.network)? {
+        if !self.keeps_in(&address, target.used.as_proto())? {
             return Ok(false);
         }
         let mut report = ResendReport::default();
@@ -293,19 +291,19 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .settle_pending(
                 target.peer,
                 slice::from_ref(device),
-                target.network,
+                target.used.as_proto(),
                 &mut report,
             )
             .await?;
         let mut pass = ResealPass {
             directory,
             nodes,
-            network: target.network,
-            mailboxes: &OwnMailboxes::unread(target.network.as_bytes()),
+            used: target.used,
+            mailboxes: &OwnMailboxes::unread(target.used.as_proto().as_bytes()),
         };
         self.move_pending(inbox, &mut pass, device, &due, &mut report)
             .await?;
-        self.keeps_in(&address, target.network)
+        self.keeps_in(&address, target.used.as_proto())
     }
 
     /// Whether a text of `network` is kept under exactly `address`.
@@ -415,9 +413,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let ResealPass {
             directory,
             nodes,
-            network,
+            used,
             mailboxes,
         } = pass;
+        let network = used.as_proto();
         let address = SessionRecordAddress::of(device)?;
         let peer = device.account_id();
         let mine: Vec<&DuePending> = due.iter().filter(|copy| copy.address == address).collect();
@@ -442,7 +441,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                     let target = Target {
                         peer,
                         device_id: device.device_id(),
-                        network,
+                        used,
                         content: Content::Kept {
                             text: text.as_slice(),
                             id: copy.id,
@@ -500,7 +499,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 report.failed += 1;
                 return Ok(false);
             }
-            Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
+            Err(ended) if ended.ends_the_work() => return Err(ended.clone()),
             Ok(Delivery::Queued | Delivery::Failed(_)) | Err(_) => {}
         }
         Ok(self.profile.queue_state(address, &copy.id)? == Some(CoreState::Pending))

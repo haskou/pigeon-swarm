@@ -87,5 +87,7 @@ pub use unsent::{
     delete_unsent_in, end_unsent_in, store_unsent_in, unsent_of_account, unsent_of_claim,
 };
 
+pub(crate) use drops::end_copies_of_network_in;
 pub(crate) use history_hold::history_hold_in;
 pub(crate) use names::RESERVED_PREFIX;
+pub(crate) use unsent::delete_unsent_of_network_in;

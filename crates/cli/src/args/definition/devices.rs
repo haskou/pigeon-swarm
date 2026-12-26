@@ -10,9 +10,9 @@ use crate::{
     hex::{self, HexError},
 };
 
-/// The profile arguments of these commands, with a help text of their own: the
-/// shared one names the flags of other commands.
-fn device_profile(command: Command) -> Command {
+/// The profile arguments of a command that opens the profile of this device, with a help text of
+/// their own: the shared one names the flags of other commands.
+pub(super) fn device_profile(command: Command) -> Command {
     with_profile(command)
         .mut_arg(id::PROFILE, |argument| {
             argument.help(

@@ -33,9 +33,10 @@ use crate::{
     error::{IntroSendError, TransportError},
     linking::{ListNode, test_support::ScriptedConnector},
     port::{
-        DirectoryConnector, IntroNode, IntroSigner, LinkingConnector, NodeConnector, OutboundNode,
-        OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
+        AccessList, AccessSigner, DirectoryConnector, IntroNode, IntroSigner, LinkingConnector,
+        NodeConnector, OutboundNode, OwnIntroQueue, OwnMailboxNode, PutPermit, SendPermit,
     },
+    test_support::read_limit::ReadLimit,
 };
 
 /// A gate that starts closed: [`Gate::pass`] waits until [`Gate::open`].
@@ -133,6 +134,8 @@ type Hook = Box<dyn FnOnce() + Send>;
 
 /// What the connections do and what they were asked, shared by the test and the connector.
 pub(super) struct Script {
+    /// Ends the test when a poll never answers.
+    limit: ReadLimit,
     /// `connect_own` calls, which `publish_inbox` makes first.
     pub(super) own_connects: AtomicUsize,
     /// `fetch` calls of the own mailbox.
@@ -175,6 +178,8 @@ pub(super) struct Script {
     pub(super) dropped_on: Mutex<Vec<ThreadId>>,
     /// The `DeviceList` a directory connection serves; none refuses the connection.
     served_list: Mutex<Option<Vec<u8>>>,
+    /// The answer to the proof of the account; `None`: nobody answers.
+    pub(super) access_list: Mutex<Option<AccessList>>,
     /// The node the linking connections reach; none refuses them.
     linking_node: Mutex<Option<ScriptedConnector>>,
     /// The username node of [`Script::serve_names`].
@@ -189,6 +194,7 @@ pub(super) struct Script {
 impl Script {
     pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
+            limit: ReadLimit::default(),
             own_connects: AtomicUsize::new(0),
             fetches: AtomicUsize::new(0),
             directory_connects: AtomicUsize::new(0),
@@ -214,6 +220,7 @@ impl Script {
             threads: Mutex::new(Vec::new()),
             dropped_on: Mutex::new(Vec::new()),
             served_list: Mutex::new(None),
+            access_list: Mutex::new(None),
             linking_node: Mutex::new(None),
             names: Arc::new(Names::default()),
             serves_names: AtomicBool::new(false),
@@ -371,6 +378,7 @@ pub(super) struct Own {
 impl Own {
     /// The answer to the read that is out.
     async fn answer(&mut self) -> Result<Vec<Vec<u8>>, TransportError> {
+        self.script.limit.restart();
         if self.script.holds_fetches.load(Ordering::SeqCst) {
             self.script.fetch_gate.pass().await;
         }
@@ -543,6 +551,16 @@ impl DirectoryConnector for Net {
             Some(list) => Ok(Directory::List(ListNode::serving(list))),
             None => Err(TransportError::TimedOut),
         }
+    }
+
+    fn networks_of_account(
+        &self,
+        _signer: AccessSigner<'_>,
+        address: &str,
+    ) -> impl Future<Output = Result<AccessList, TransportError>> + Send {
+        self.0.note_dial("access", address);
+        let answer = self.0.access_list.lock().unwrap().clone();
+        std::future::ready(answer.ok_or(TransportError::TimedOut))
     }
 }
 

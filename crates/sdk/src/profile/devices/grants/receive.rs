@@ -9,12 +9,11 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 use pigeon_core::account::Account;
 use pigeon_crypto::clock::Clock;
-use pigeon_proto::identity_records::NetworkId;
 
 use super::gate::{AnswerNode, HeldGrant, IntroAnswer};
 use crate::{
     device_account::DeviceAccount,
-    profile::{PrekeyStep, Profile},
+    profile::{PrekeyStep, Profile, UseOfNetwork},
 };
 
 /// A [`HeldGrant`] that waits for the list of its giver, maybe over several calls. As little of the
@@ -92,7 +91,7 @@ pub(crate) enum AnswerEnd {
 
 /// The duty of the directory of the answer an [`IntroAnswer`] stands for.
 pub(crate) trait IntroAnswerer {
-    /// Runs the grant-only answer of `answer` for `network` with this
+    /// Runs the grant-only answer of `answer` for the network of `used` with this
     /// connection as the directory of its seal and `node` as its class N
     /// connection (`Profile::answer_intro`, `sessions/intro_answer.rs`). Nothing
     /// fails, and an answer that cannot go is over. With no `node` the answer is
@@ -103,20 +102,20 @@ pub(crate) trait IntroAnswerer {
         account: &'call DeviceAccount,
         clock: &'call Arc<dyn Clock>,
         answer: &'call mut PendingAnswer,
-        network: &'call NetworkId,
+        used: &'call UseOfNetwork,
         node: Option<&'call mut dyn AnswerNode>,
     ) -> Pin<Box<dyn Future<Output = AnswerEnd> + 'call>>;
 }
 
 /// The duty of keeping the prekeys of this device at this connection's node.
 pub(crate) trait PrekeyUpkeep {
-    /// Keeps the prekeys for the open of `network` (`Profile::keep_prekeys`):
+    /// Keeps the prekeys in the network of `used` (`Profile::keep_prekeys`):
     /// the static step, then the refill of the one-time prekeys. `step` says how
     /// far it came: a call that is dropped leaves the rest to the next one.
     fn keep_prekeys<'call>(
         &'call mut self,
         profile: &'call Profile,
-        network: &'call NetworkId,
+        used: &'call UseOfNetwork,
         step: &'call mut PrekeyStep,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>>;
 }

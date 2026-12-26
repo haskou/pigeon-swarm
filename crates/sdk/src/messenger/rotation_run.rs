@@ -28,6 +28,7 @@ use crate::{
     mailbox_vault::{MailboxVault as _, is_registered_at},
     node_roles::NodeRoles,
     port::{DirectoryConnector, NodeConnector},
+    profile::UseOfNetwork,
     registration::{PendingRotation, RegisterKind, RotationRegisterOutcome, RotationRetryCause},
 };
 
@@ -111,7 +112,8 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device, before any node is
-    /// asked; [`SdkError::Crypto`] for a clock before 1970; [`SdkError::Store`]
+    /// asked; [`SdkError::NetworkNotInUse`] when the use of `network` on this device ended
+    /// during the run; [`SdkError::Crypto`] for a clock before 1970; [`SdkError::Store`]
     /// when the profile cannot read or write its records;
     /// [`SdkError::OwnRecordInvalid`] for a stored schedule that does not
     /// decode or disagrees with the mailbox. What a node does is in the report,
@@ -123,16 +125,17 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ) -> Result<RotationRunReport, SdkError> {
         let mut run = self.run_rounds_of(network, roles).await;
         // What the messages leave is no failure of the rounds. Boxed, as at the open of the inbox.
-        if !matches!(run, Err(SdkError::OwnDeviceRemoved))
-            && matches!(
-                Box::pin(self.fan_out_when_due(network, roles)).await,
-                Err(SdkError::OwnDeviceRemoved)
-            )
+        if !run.as_ref().is_err_and(SdkError::ends_the_work)
+            && let Err(ended) = Box::pin(self.fan_out_when_due(network, roles)).await
+            && ended.ends_the_work()
         {
-            run = Err(SdkError::OwnDeviceRemoved);
+            run = Err(ended);
         }
         if matches!(run, Err(SdkError::OwnDeviceRemoved)) {
             self.rotation.end_every_wait();
+        }
+        if matches!(run, Err(SdkError::NetworkNotInUse)) {
+            self.rotation.forget_network(network.as_proto());
         }
         run
     }
@@ -149,7 +152,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         if due.is_empty() {
             // Another handle of the profile completed what waited here.
             self.rotation.retry().end_wait(network.as_proto());
+            return Ok(RotationRunReport::default());
         }
+        let used = self.profile.use_of(network)?;
         let mut rounds: Vec<RoundReport> = Vec::new();
         for round in due {
             // The rounds of the mailbox run in stored order, each to its own
@@ -160,7 +165,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             let outcome = if held {
                 REGISTRATION_PENDING
             } else {
-                self.run_round(roles, round).await?
+                self.run_round(roles, round, &used).await?
             };
             rounds.push(RoundReport {
                 network: network.clone(),
@@ -187,6 +192,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         &self,
         roles: &NodeRoles,
         round: DueRound,
+        used: &UseOfNetwork,
     ) -> Result<RoundOutcome, SdkError> {
         // The grants of the new version name the node it is registered at: a node
         // address that cannot be named stops the round before it moves anything.
@@ -194,7 +200,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
         let Some(mailbox) = self.profile.round_mailbox(&round, self.clock.as_ref())? else {
             return Ok(REGISTRATION_PENDING);
         };
-        if self.register(roles.own(), mailbox).await?.is_none() {
+        if self.register(roles.own(), mailbox, used).await?.is_none() {
             return Ok(REGISTRATION_PENDING);
         }
         // This run reads the mailbox at the node that now holds the new version, and every grant
@@ -212,11 +218,13 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
     ///
     /// # Errors
     /// A failure of this device, after which the mailbox waits as after any other;
-    /// [`SdkError::OwnDeviceRemoved`].
+    /// [`SdkError::OwnDeviceRemoved`]; [`SdkError::NetworkNotInUse`] when the use of the network
+    /// ended meanwhile.
     async fn register(
         &self,
         address: &str,
         mailbox: OwnMailbox,
+        used: &UseOfNetwork,
     ) -> Result<Option<OwnMailbox>, SdkError> {
         let retry = self.rotation.retry();
         let clock = self.clock.as_ref();
@@ -233,8 +241,9 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             retry.failed_with_no_send(network, RotationRetryCause::LocalFailure, clock);
             return Err(error);
         }
-        let named = NetworkId::from_proto(network.clone());
-        let Ok(mut node) = self.connector.connect_own(&named, address).await else {
+        let connected = self.connector.connect_own(used.network(), address).await;
+        self.profile.check_use(used)?;
+        let Ok(mut node) = connected else {
             retry.failed_with_no_send(network, RotationRetryCause::NoAnswer, clock);
             return Ok(None);
         };
@@ -242,7 +251,7 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             .register(
                 &mut node,
                 address,
-                self.profile,
+                &self.profile.mailboxes_in(used),
                 clock,
                 network,
                 RegisterKind::Replace,
@@ -250,7 +259,11 @@ impl<C: NodeConnector + DirectoryConnector> Messenger<'_, C> {
             .await?;
         Ok(match registered {
             RotationRegisterOutcome::Registered(mailbox) => Some(mailbox),
-            RotationRegisterOutcome::Retrying | RotationRegisterOutcome::Waiting => None,
+            RotationRegisterOutcome::Retrying | RotationRegisterOutcome::Waiting => {
+                // A mailbox out of use has no next attempt.
+                self.profile.check_use(used)?;
+                None
+            }
         })
     }
 }

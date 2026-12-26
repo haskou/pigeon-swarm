@@ -86,7 +86,7 @@ impl AcceptedVersion {
 
 /// The start of the name of every registered record of `network`.
 /// It ends in a dot, which hex has not, so no other network starts with it.
-fn network_prefix(network: &NetworkId) -> String {
+pub(super) fn network_prefix(network: &NetworkId) -> String {
     format!("{REGISTERED_PREFIX}{}.", network_hex(network))
 }
 
@@ -158,12 +158,29 @@ pub fn mark_registered(
     node_peer_id: &[u8],
     address: &GrantNode,
 ) -> Result<(), StoreError> {
+    mark_registered_with(database, mailbox, node_peer_id, address, |_| Ok(()))
+}
+
+/// As [`mark_registered`], and runs `also` in the same transaction; its error rolls the record
+/// back.
+///
+/// # Errors
+///
+/// Those of [`mark_registered`] and of `also`.
+pub fn mark_registered_with(
+    database: &Database,
+    mailbox: &OwnMailbox,
+    node_peer_id: &[u8],
+    address: &GrantNode,
+    also: impl FnOnce(&Transaction<'_>) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
     require_stored(mailbox)?;
-    let accepted = accepted_now(mailbox, address);
-    database.put(
-        &registered_name(mailbox, node_peer_id)?,
-        &accepted.encode(mailbox),
-    )
+    let name = registered_name(mailbox, node_peer_id)?;
+    let accepted = accepted_now(mailbox, address).encode(mailbox);
+    database.transaction(|transaction| {
+        RawRecords::put(transaction, &name, &accepted)?;
+        also(transaction)
+    })
 }
 
 /// Replaces the address recorded for the node of `node_peer_id`, which holds the

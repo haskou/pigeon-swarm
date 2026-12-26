@@ -3,7 +3,10 @@
 //! another one for the next request that needs it, in the same network and with a proof of its own,
 //! and a removed device opens none.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use pigeon_crypto::clock::timeout;
 use pigeon_platform::timer::TokioTimer;
@@ -144,6 +147,74 @@ async fn a_dial_that_is_out_when_the_device_is_removed_is_not_waited_for() {
 
     assert!(refused > 0, "the read is refused and waits for no dial");
     assert_eq!(plan.calls(dial), 1);
+}
+
+/// The use of the network ends while the directory connection is opened again for the prekey step of
+/// the day: the new connection carries no request.
+#[tokio::test(start_paused = true)]
+async fn a_dial_during_which_the_use_ends_is_followed_by_no_request() {
+    let scene = Scene::new(PRIVATE, &[]);
+    plant_published_node(&scene.profile, 10);
+    let plan = FaultPlan::default();
+    let connector = Faulty::new(scene.mesh.clone(), plan.clone());
+    let clock = Arc::new(scene.clock.clone());
+    let messenger = Messenger::new(connector, &scene.profile, clock).unwrap();
+    let mut inbox = messenger
+        .publish_inbox(&named(PRIVATE), &two_node_roles())
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        assert!(inbox.poll().await.unwrap().is_none());
+    }
+    scene.mesh.lose_proven_connections();
+    assert!(inbox.poll().await.unwrap().is_none());
+    let dial = Op::Connect(Connection::Directory);
+    let other_handle = Mutex::new(scene.second_handle());
+    plan.begin([Rule::on(dial).runs(Arc::new(move || {
+        let other_handle = other_handle.lock().unwrap();
+        other_handle.end_network(&named(PRIVATE), false).unwrap();
+    }))]);
+    // The prekey step is due once a day.
+    scene.advance(Duration::from_hours(25));
+
+    let mut refused = 0;
+    for _ in 0..3 {
+        if let Err(SdkError::NetworkNotInUse) = inbox.poll().await {
+            refused += 1;
+        }
+    }
+
+    assert!(refused > 0, "the receiver is over");
+    assert_eq!(plan.calls(dial), 1);
+    let requests = plan.requests();
+    assert!(requests.is_empty(), "{requests:?}");
+}
+
+/// The connections that an open of the inbox makes, in order.
+#[tokio::test(start_paused = true)]
+async fn an_open_during_which_the_use_ends_dials_no_further_connection() {
+    let dials = [Connection::Own, Connection::Outbound, Connection::Directory].map(Op::Connect);
+    for (last, expected) in [(dials[0], [1, 0, 0]), (dials[1], [1, 1, 0])] {
+        let scene = Scene::new(PRIVATE, &[]);
+        let other_handle = Mutex::new(scene.second_handle());
+        let plan = FaultPlan::new([Rule::on(last).call(1).runs(Arc::new(move || {
+            let other_handle = other_handle.lock().unwrap();
+            other_handle.end_network(&named(PRIVATE), false).unwrap();
+        }))]);
+        let connector = Faulty::new(scene.mesh.clone(), plan.clone());
+        let clock = Arc::new(scene.clock.clone());
+        let messenger = Messenger::new(connector, &scene.profile, clock).unwrap();
+
+        let opened = messenger
+            .publish_inbox(&named(PRIVATE), &two_node_roles())
+            .await;
+
+        assert_eq!(dials.map(|dial| plan.calls(dial)), expected, "{last:?}");
+        assert!(
+            matches!(opened.err(), None | Some(SdkError::NetworkNotInUse)),
+            "{last:?}"
+        );
+    }
 }
 
 /// The batches of one-time prekeys that the nodes were sent, in order.

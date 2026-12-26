@@ -149,6 +149,31 @@ impl RootKeyHandle {
             .ok_or(StoreError::Mailbox(MailboxError::OwnMailboxMalformed))
     }
 
+    /// Takes the resting mailbox of `network` back into use at its next registration version, with a
+    /// new write key made hedged under this key, and runs `also` in the same transaction. Returns
+    /// the version, or `None` when no mailbox rests there: nothing is written then and `also` does
+    /// not run. `also` sees the transaction and never the key.
+    ///
+    /// # Errors
+    /// As `pigeon_store::own_mailboxes::wake_in`, the errors of the key and those of `also`; nothing
+    /// is written then.
+    pub fn wake_mailbox_with<E: From<StoreError>>(
+        &self,
+        database: &Database,
+        network: &NetworkId,
+        clock: &dyn Clock,
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), E>,
+    ) -> Result<Option<u64>, E> {
+        let write_key = self.generate_write_key(clock)?;
+        database.transaction(|transaction| {
+            let woken = own_mailboxes::wake_in(transaction, &self.root_key, network, &write_key)?;
+            if woken.is_some() {
+                also(transaction)?;
+            }
+            Ok(woken)
+        })
+    }
+
     /// A new mailbox key and a first write key, made hedged under this key.
     ///
     /// # Errors

@@ -51,6 +51,14 @@ const BEHIND: [Behind; 5] = [
     Behind::Send,
 ];
 
+impl Behind {
+    /// Whether a send waits until this is over. A press ends a quiet read and the
+    /// read before a retry.
+    fn holds_a_send_up(self) -> bool {
+        !matches!(self, Self::QuietRead | Self::ReadOfARetry)
+    }
+}
+
 /// The answer to one press of "Send".
 type Answer = oneshot::Receiver<Result<Stored, StoreFault>>;
 
@@ -191,9 +199,7 @@ fn a_text_is_stored_before_its_send_waits_for_anything() {
             assert_eq!(given(&double), 1, "{behind:?}");
             let stored = answer.await.expect("an answer").expect("it is stored");
             assert_eq!(begun.elapsed(), Duration::ZERO, "{behind:?}");
-            // The press ends a quiet read; the other four hold the send up.
-            let held_up = behind != Behind::QuietRead;
-            assert_eq!(!asked.get(), held_up, "{behind:?}");
+            assert_eq!(!asked.get(), behind.holds_a_send_up(), "{behind:?}");
             drop(stored);
         });
     }
@@ -227,8 +233,8 @@ fn a_send_a_second_before_a_quit_reached_the_library() {
             tokio::time::sleep(Duration::from_secs(1)).await;
             shut_down(&shared).await;
             let stored = answer.await.expect("an answer").expect("it is stored");
-            // Behind a quiet read, which the press ends, the send was done.
-            let held_up = behind != Behind::QuietRead;
+            // Behind a read that the press ended the send was done.
+            let held_up = behind.holds_a_send_up();
             assert_eq!(stored.sent.await.is_err(), held_up, "{behind:?}");
             assert_eq!(!asked.get(), held_up, "{behind:?}");
             assert_eq!(double.count(&Call::Closed), 1);

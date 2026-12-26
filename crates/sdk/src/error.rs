@@ -12,7 +12,7 @@ use pigeon_crypto::error::{
 use pigeon_proto::directory::ErrorCode as DirectoryErrorCode;
 use pigeon_proto::invitation::InvitationError;
 use pigeon_proto::mailbox_v1::ErrorCode;
-use pigeon_store::error::{ContactError, StoreError};
+use pigeon_store::error::{ContactError, MailboxError, StoreError};
 
 use crate::{
     contact_card::ContactCardError, identifiers::RecordKind, linking::LinkingError,
@@ -208,6 +208,24 @@ pub enum SdkError {
     /// 0021 section 2.6.2). Nothing was asked or written.
     #[error("the receiver reads another network than the one of the call")]
     ReceiverOfAnotherNetwork,
+    /// This device does not use the network: the user ended its use here ([`Handle::end_network`]),
+    /// or it has no inbox there. Work that began before the end gets this too, also when the network
+    /// is in use again since. Nothing was asked or written by the step that was refused.
+    /// [`Handle::use_network_again`] takes a network back whose use ended.
+    ///
+    /// [`Handle::end_network`]: crate::Handle::end_network
+    /// [`Handle::use_network_again`]: crate::Handle::use_network_again
+    #[error("this device does not use the network")]
+    NetworkNotInUse,
+    /// The use of a network was not ended, because the newest revocation of an own device has not
+    /// reached that network, so the revoked device may still have access there. Nothing was
+    /// changed. The caller tells the network first, or says to go on.
+    #[error("a revoked device may still have access in the network")]
+    RevocationWaits {
+        /// It is not known whether the revocation has reached the network: the record of the
+        /// networks it has not reached cannot be read.
+        record_unreadable: bool,
+    },
     /// A queued copy was past its age limit when it was to be sent (or its age cannot be proven:
     /// the clock moved back), so it ended as failed and was not sent.
     #[error("the queued copy was past its age limit")]
@@ -510,11 +528,13 @@ from_lower!(SdkError {
 });
 
 /// A store failure as the SDK error, except the one a contact delete answers for an account
-/// that holds no contact: that is [`SdkError::UnknownContact`], not a failure of the store.
+/// that holds no contact, [`SdkError::UnknownContact`], and the one of work in a network this device
+/// does not use, [`SdkError::NetworkNotInUse`]: neither is a failure of the store.
 impl From<StoreError> for SdkError {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::Contact(ContactError::ContactUnknown) => Self::UnknownContact,
+            StoreError::Mailbox(MailboxError::NetworkNotInUse) => Self::NetworkNotInUse,
             other => Self::Store(StoreCause(other)),
         }
     }
@@ -580,6 +600,12 @@ pub enum DeleteRequestError {
 }
 
 impl SdkError {
+    /// Whether no later step of the same work can succeed: this device was removed from its
+    /// account, or the use of the network the work began in ended.
+    pub(crate) const fn ends_the_work(&self) -> bool {
+        matches!(self, Self::OwnDeviceRemoved | Self::NetworkNotInUse)
+    }
+
     /// Whether a node refused with the one answer it gives for a stale grant, a mailbox it does
     /// not hold and a bad proof (ADR 0021 section 2.3): the `DENIED` that starts the recovery of
     /// a `Put`.

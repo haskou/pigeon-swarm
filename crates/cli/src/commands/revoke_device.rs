@@ -4,10 +4,11 @@
 //! The order is fixed, cheap refusals first: the key is resolved from the rows of the SDK
 //! (`resolve`); the question is shown on standard error; the answer must be exactly `yes`
 //! (`answer`); only then is the password read, fresh and without echo, and checked by
-//! [`Profile::authorize`], the gate; only then is the node contacted, once in each network of the
-//! account, and the one list signed, kept and published by the SDK. The networks it did not reach
-//! are named after the result line (`unreached`), each with the command that goes on. The password
-//! of the unlock never reaches the gate, and the resolved key (never the id) goes to the SDK.
+//! [`Profile::authorize`], the gate; only then is the node contacted, first for the newest identity
+//! document of the account, which names its networks, then in each network, and the one list
+//! signed, kept and published by the SDK. The networks it did not reach are named after the result
+//! line (`unreached`), each with the command that goes on. The password of the unlock never reaches
+//! the gate, and the resolved key (never the id) goes to the SDK.
 //!
 //! A failure before the authorization says "nothing was signed"; after it the text follows the kept
 //! fact of the SDK error (spec section 3.2, "A revocation that no node confirmed"): a kept
@@ -33,7 +34,9 @@ use tokio::runtime::Handle;
 use zeroize::Zeroizing;
 
 use super::{
-    CommandError, connector, publish_device_list::Publication, unreached::write_after_a_revocation,
+    CommandError, connector,
+    publish_device_list::Publication,
+    unreached::{write_after_a_revocation, write_networks_not_checked},
 };
 use crate::{args::RevokeDeviceArgs, input::read_password_line};
 
@@ -56,7 +59,7 @@ const REMOVED_LINE: &str =
     "pigeon-cli: this device is now removed: it signs and sends nothing for the account.";
 
 /// `revoke-device`: revokes the device `args.device` of the account behind the
-/// question and the password, in every network of the account at the node of
+/// question and the password, in the networks of the account at the node of
 /// `args.node`. Standard output gets the result line, standard error the question
 /// and the networks that the revocation did not reach.
 ///
@@ -111,8 +114,12 @@ pub(super) fn revoke_device_to<S: Read + SecretLines>(
         Publication::AlreadyInPlace
     };
     report(&target, reach.revoked.version, publication, out, notes)?;
-    write_after_a_revocation(notes, &reach.unreached, target.row.is_this_device())
-        .map_err(CommandError::Output)
+    let own = target.row.is_this_device();
+    write_after_a_revocation(notes, &reach.unreached, own).map_err(CommandError::Output)?;
+    if !reach.networks_checked {
+        write_networks_not_checked(notes, own).map_err(CommandError::Output)?;
+    }
+    Ok(())
 }
 
 /// Reads the password of a gated operation (`prompt` names it on a terminal),
@@ -188,7 +195,8 @@ pub(in crate::commands) async fn connect(
 }
 
 /// Has the SDK sign, keep and publish the revocation of the key of `target` in
-/// every network of the account, at the node at `node` in each: this device's own
+/// the networks of the account, at the node at `node` in each: the networks that the newest
+/// document of the account at that node names, joined with the known ones. This device's own
 /// key goes to [`Profile::revoke_own_key_in_networks`], any other key to
 /// [`Profile::revoke_device_in_networks`].
 ///
@@ -205,7 +213,8 @@ pub(in crate::commands) async fn publish<C: DirectoryConnector>(
     target: &Target<'_>,
 ) -> Result<RevocationReach, CommandError> {
     let nodes: Vec<NetworkNodes> = profile
-        .account_networks()?
+        .newest_account_networks(connector, node)
+        .await?
         .into_iter()
         .map(|network| NetworkNodes::new(network, vec![node.to_owned()]))
         .collect();

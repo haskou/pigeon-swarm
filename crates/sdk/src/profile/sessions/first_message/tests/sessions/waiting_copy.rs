@@ -13,21 +13,26 @@ use pigeon_core::outbox::state::{
 use pigeon_store::outbox::Route;
 
 use super::{
+    history::OneNode,
     outbox::address_of,
     outbox_paths::{DENIED, keep_grant_at, keep_grant_of},
     outbox_resend::{card_at, node_address, refusal},
+    pending_order::{AT_THE_INTRO, removal_at, watched_at_the_intro},
     pending_scene::{Kept, two_devices},
     refused_ticket::{
         BOB_MAILBOX, Chat, LONGEST_WAIT, answered_chat, card_of_two_intro_nodes, counts, finished,
         no_room, no_ticket, one_node, queued_rows, read_by, stored_intro_blobs, texts,
     },
     reseal::{parties, records_of, start},
+    send_conflict::OtherHandle,
     *,
 };
 use crate::{
-    DeliveryState, FailedReason, NodeRoles,
+    DeliveryState, FailedReason, Messenger, NodeRoles,
     error::{IntroSendError, TransportError},
+    hook_slot::{self, Hook},
     messenger::Delivery,
+    profile::sessions::device_send::test_hook,
     test_support::mesh::Mesh,
 };
 
@@ -276,7 +281,7 @@ async fn a_waiting_text_that_starts_no_session<'a>(
     alice: &'a Party,
     records: &mut DirectoryClient<MemoryDirectory>,
     bob: &Party,
-    node: super::history::OneNode,
+    node: OneNode,
     clock: &pigeon_platform::clock::ManualClock,
 ) -> (Chat<'a>, crate::messenger::MessageId) {
     let mut chat = answered_chat(alice, records, bob, node, clock).await;
@@ -388,6 +393,111 @@ async fn a_text_whose_nodes_are_silent_waits_though_a_grant_is_held() {
     assert_eq!(chat.core(&id), WAITING);
     assert!(holds_all(&queued_rows(&alice), &rows));
     assert_eq!(chat.mesh.all_put_attempts(), 0);
+}
+
+/// Another handle of the profile of `alice` that seals for Bob before each commit of a send, so that
+/// no seal of the send is stored.
+fn no_seal_is_stored(alice: &Party, bob: &Party) -> impl Sized + use<> {
+    let other = OtherHandle::of(alice, bob);
+    test_hook::set(move || {
+        other.seal(b"another send");
+    })
+}
+
+#[tokio::test]
+async fn a_text_whose_seal_for_the_mailbox_fails_waits_as_it_was() {
+    let clock = start();
+    let (mut alice, bob, node) = parties(&clock).await;
+    let mut records = records_of(&mut alice);
+    let (mut chat, id) =
+        a_waiting_text_that_starts_no_session(&alice, &mut records, &bob, node, &clock).await;
+    chat.mesh.answer_intros([no_ticket(), no_ticket()]);
+    let rows = queued_rows(&alice);
+    let hook = no_seal_is_stored(&alice, &bob);
+
+    let report = chat.resend().await;
+    drop(hook);
+
+    assert_eq!(counts(&report), (0, 1, 0));
+    assert_eq!(chat.core(&id), WAITING);
+    assert!(holds_all(&queued_rows(&alice), &rows));
+    assert_eq!(chat.mesh.all_put_attempts(), 0);
+}
+
+/// The end is no failure of the seal, after which the text would wait for its next try.
+#[tokio::test]
+async fn a_text_whose_seal_for_the_mailbox_finds_the_work_ended_is_answered_with_that_end() {
+    for ended in [SdkError::OwnDeviceRemoved, SdkError::NetworkNotInUse] {
+        let clock = start();
+        let (mut alice, bob, node) = parties(&clock).await;
+        let mut records = records_of(&mut alice);
+        let (chat, _) =
+            a_waiting_text_that_starts_no_session(&alice, &mut records, &bob, node, &clock).await;
+        let (mesh, network) = (chat.mesh.clone(), chat.network.clone());
+        let node = OneNode {
+            directory: Arc::clone(&chat.directory),
+            mesh: mesh.clone(),
+        };
+        let messenger = Messenger::new(
+            watched_at_the_intro(node),
+            &alice.profile,
+            Arc::new(clock.wall_clock()),
+        )
+        .unwrap();
+        let mut inbox = messenger
+            .publish_inbox(&network, &one_node())
+            .await
+            .unwrap();
+        mesh.answer_intros([no_ticket(), no_ticket()]);
+        let before = mesh.intro_attempts();
+        // The last of the two intro nodes is handed the copy: the seal comes next.
+        let last = 2;
+        let end: Hook = if ended == SdkError::OwnDeviceRemoved {
+            Box::new(removal_at(&alice, &bob, last))
+        } else {
+            let (other, network) = (OtherHandle::of(&alice, &bob), network.clone());
+            let mut handed = 0;
+            Box::new(move || {
+                handed += 1;
+                if handed == last {
+                    other.profile.end_network(&network, false).unwrap();
+                }
+            })
+        };
+        let hook = hook_slot::arm(&AT_THE_INTRO, end);
+
+        let answer = messenger
+            .resend_queued(&mut inbox, &chat.account, &chat.card, &network)
+            .await;
+        drop(hook);
+
+        assert_eq!(mesh.intro_attempts(), before + last, "every node was asked");
+        assert_eq!(answer.err(), Some(ended));
+        assert_eq!(mesh.all_put_attempts(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_text_whose_grant_is_refused_waits_when_its_seal_for_the_intro_queue_fails() {
+    let clock = start();
+    let (alice, bob, node) = parties(&clock).await;
+    let mut chat = Chat::open(&alice, &bob, node, card_at(&bob, 1), &one_node(), &clock).await;
+    keep_grant_of(&alice, &bob);
+    chat.mesh
+        .answer_puts([Err(TransportError::TimedOut), Err(DENIED)]);
+    let (delivery, id) = chat.say("text 1").await;
+    assert_eq!(delivery, Delivery::Queued);
+    chat.clock.advance(LONGEST_WAIT);
+    let rows = queued_rows(&alice);
+    let hook = no_seal_is_stored(&alice, &bob);
+
+    let report = chat.resend().await;
+    drop(hook);
+
+    assert_eq!(counts(&report), (0, 1, 0));
+    assert_eq!(chat.core(&id), WAITING);
+    assert!(holds_all(&queued_rows(&alice), &rows));
+    assert_eq!(chat.mesh.intro_attempts(), 0);
 }
 
 #[tokio::test]

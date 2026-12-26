@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::error::StoreCause;
 use crate::profile::devices::grants::gate::{Held, IntroAnswer};
 use crate::profile::transaction::SWAP_ROUNDS;
-use crate::profile::{AckDue, Profile};
+use crate::profile::{AckDue, Profile, UseOfNetwork};
 use pigeon_core::{
     account::Account,
     inbox::{
@@ -32,7 +32,7 @@ use pigeon_core::{
     seen_messages::SenderTimeRefusal,
 };
 use pigeon_crypto::{account::AccountId, clock::Clock};
-use pigeon_proto::identity_records::NetworkId;
+use pigeon_store::{database::Transaction, error::StoreError};
 
 mod begin;
 mod commit;
@@ -103,10 +103,11 @@ pub struct ProfileInbox<'profile> {
     /// The account of the device whose message the last open refused with
     /// [`ReceiveError::ContactListDue`], assigned by every open.
     list_due: Option<AccountId>,
-    /// The network whose mailbox and intro queue the blobs come from
-    /// ([`ProfileInbox::reading`]): the acknowledgement of a text goes out there and nowhere else.
-    /// `None` for a reader that does not say, whose texts are never acknowledged.
-    network: Option<NetworkId>,
+    /// The use of the network whose mailbox and intro queue the blobs come from
+    /// ([`ProfileInbox::reading`]): the acknowledgement of a text goes out there and nowhere else,
+    /// and no message is opened once the use is over. `None` for a reader that does not say, whose
+    /// texts are never acknowledged.
+    used: Option<UseOfNetwork>,
 }
 
 impl Profile {
@@ -124,7 +125,7 @@ impl Profile {
             duplicate_ack: None,
             asks_for_contact_lists: false,
             list_due: None,
-            network: None,
+            used: None,
         }
     }
 }
@@ -322,11 +323,24 @@ impl ProfileInbox<'_> {
         self
     }
 
-    /// This inbox, for the blobs of the mailbox and the intro queue of `network`.
+    /// This inbox, for the blobs of the mailbox and the intro queue of the network of `used`.
     #[must_use]
-    pub(crate) fn reading(mut self, network: &NetworkId) -> Self {
-        self.network = Some(network.clone());
+    pub(crate) fn reading(mut self, used: &UseOfNetwork) -> Self {
+        self.used = Some(used.clone());
         self
+    }
+
+    /// Refuses the open of a message whose network this device stopped using since the reader
+    /// began, inside the transaction of the open: the ratchet step rolls back and the blob stays at
+    /// the node, unconfirmed, for a later use.
+    ///
+    /// # Errors
+    /// As [`Profile::in_use_in`].
+    fn use_lasts_in(&self, transaction: &Transaction<'_>) -> Result<(), StoreError> {
+        match &self.used {
+            Some(used) => self.profile.in_use_in(transaction, used),
+            None => Ok(()),
+        }
     }
 
     /// An inbox over the record as it is now.

@@ -44,7 +44,6 @@ mod requests;
 pub(super) use self::base_keys::base_key_cap;
 use self::base_keys::list_fresh_state_in;
 
-pub(super) use self::request_text::keep_request_text_in;
 pub(super) use self::requests::check_established_request_in;
 #[cfg(test)]
 pub(super) use self::requests::request_cap;
@@ -242,6 +241,7 @@ impl ProfileInbox<'_> {
         };
         let mut committed = None;
         self.transact_in_scope(scope, |writes, tombstone_removed| {
+            self.use_lasts_in(writes)?;
             list_fresh_state_in(writes, scope.list_account(), fresh_state.as_ref())?;
             if let Some((address, now)) = &restarted {
                 make_due_in(writes, address, None, *now)?;
@@ -286,14 +286,7 @@ impl ProfileInbox<'_> {
                     Some(sender),
                     Some(RequestStanding::New | RequestStanding::Open),
                     Some(now_ms),
-                ) => keep_request_text_in(
-                    writes,
-                    sender,
-                    &outcome,
-                    &verdict,
-                    now_ms,
-                    self.network.as_ref(),
-                )?,
+                ) => self.keep_request_text_in(writes, sender, &outcome, &verdict, now_ms)?,
                 _ => false,
             };
             committed = Some(Committed {

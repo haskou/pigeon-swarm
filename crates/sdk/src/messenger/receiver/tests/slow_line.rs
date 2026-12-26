@@ -33,6 +33,7 @@ use crate::{
         OwnMailboxNode, SendPermit, ViaClient,
     },
     profile::environment::ProfileEnvironment,
+    test_support::read_limit::ReadLimit,
 };
 
 /// The window in which the application reads, and the pause of the application between two.
@@ -81,8 +82,24 @@ impl Time {
         }
     }
 
+    /// `time` passes tick by tick while nobody polls, so the limit of a poll does not run. A day of
+    /// ticks takes some real seconds.
     pub(super) async fn passes(&self, time: Duration) {
-        self.during(TokioTimer.sleep(time)).await;
+        let limit = ReadLimit::default();
+        let restarts = async {
+            loop {
+                TokioTimer.sleep(Duration::from_hours(1)).await;
+                limit.restart();
+            }
+        };
+        self.during(async {
+            tokio::select! {
+                biased;
+                () = TokioTimer.sleep(time) => {}
+                () = restarts => {}
+            }
+        })
+        .await;
     }
 
     /// `time` passes while nobody calls, to the nanosecond on every clock.

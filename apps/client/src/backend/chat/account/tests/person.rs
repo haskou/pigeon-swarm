@@ -5,15 +5,18 @@
 use std::rc::Rc;
 
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 use super::partly::timed_out;
 use super::silent::{INTO, MOMENT, gaps_of_reads};
 use super::*;
 use crate::backend::chat::account::recording::account;
 use crate::backend::chat::open::spawn_renewals;
-use crate::backend::chat::retry::resend_waiting;
+use crate::backend::chat::retry::{Resent, resend_waiting};
 use crate::backend::chat::session::key_of;
+use crate::backend::chat::talk::one_send;
 use crate::backend::chat::thread::spawn;
+use crate::backend::chat::tick::{self, every};
 use crate::backend::chat::timing::SILENT_AFTER;
 
 /// A little less than the window of one read.
@@ -23,10 +26,28 @@ impl Rig {
     /// The person gives a command that calls the library once: the time from
     /// now until its answer.
     pub(super) async fn command(&self) -> Duration {
-        let (reply, answer) = oneshot::channel();
         let double = self.double.clone();
+        self.answered_after(async move { double.ask().await }).await
+    }
+
+    /// As [`Self::command`], for a step that takes the gate of the loop before it
+    /// calls the library, as the deletion of a contact does.
+    async fn command_with_the_gate(&self) -> Duration {
+        let (lock, gate) = {
+            let state = self.shared.borrow();
+            let session = state.session.as_ref().expect("an open account");
+            (Rc::clone(&session.send_lock), Rc::clone(&session.loop_gate))
+        };
+        let double = self.double.clone();
+        self.answered_after(async move { one_send(&lock, &gate, double.ask()).await })
+            .await
+    }
+
+    /// The person gives the command `work`: the time from now until its answer.
+    async fn answered_after(&self, work: impl Future<Output = ()> + 'static) -> Duration {
+        let (reply, answer) = oneshot::channel();
         let given = Instant::now();
-        spawn(&self.shared, reply, |_| async move { double.ask().await });
+        spawn(&self.shared, reply, |_| work);
         assert!(answer.await.is_ok(), "the command gave no answer");
         given.elapsed()
     }
@@ -243,7 +264,7 @@ fn a_read_after_a_command_tells_of_the_node_only_when_the_mailbox_answered_or_fa
 }
 
 #[test]
-fn commands_in_a_row_never_end_two_reads_with_no_whole_read_between_them() {
+fn commands_in_a_row_never_end_two_reads_of_the_loop_with_no_whole_read_between_them() {
     run(async {
         let rig = reading_since(Duration::from_millis(100)).await;
         for _ in 0..10 {
@@ -387,11 +408,222 @@ fn prepare_a_resend(rig: &Rig) {
 }
 
 /// `rig` holds a contact that something waits for; one pass of the retries runs
-/// in a task of its own.
-fn resend_in_the_background(rig: &Rig) {
+/// in a task of its own, which gives the time of its end.
+pub(super) fn resend_in_the_background(rig: &Rig) -> JoinHandle<Instant> {
     prepare_a_resend(rig);
     let shared = Rc::clone(&rig.shared);
-    tokio::task::spawn_local(async move { resend_waiting(&shared).await });
+    tokio::task::spawn_local(async move {
+        resend_waiting(&shared).await;
+        Instant::now()
+    })
+}
+
+/// As [`resend_in_the_background`], with one pass after the other from now on, as
+/// the ticks of the retries make them: a tick that a long pass missed comes as soon
+/// as that pass is over.
+pub(super) fn retry_in_ticks(rig: &Rig) {
+    prepare_a_resend(rig);
+    let shared = Rc::clone(&rig.shared);
+    tokio::task::spawn_local(async move {
+        let mut ticks = every(tick::PERIOD, Instant::now());
+        loop {
+            ticks.tick().await;
+            resend_waiting(&shared).await;
+        }
+    });
+}
+
+/// A rig whose pass of the retries reads the inbox and gets no answer: the first
+/// read of that pass, or with `second` the one after a resend that asked for it.
+/// With the pass and the time that read began, a moment ago.
+async fn a_pass_with_no_answer(second: bool) -> (Rig, JoinHandle<Instant>, Instant) {
+    let started = Instant::now();
+    let never = started + Duration::from_hours(1);
+    let rig = reading_since(INTO).await;
+    let double = rig.double.clone();
+    let silence = move || double.the_next_read_ends_at(never, false);
+    if second {
+        rig.double
+            .resend_gives(account(1), &[Resent::InboxFirst(None)]);
+        rig.double.during_the_next_resend(silence);
+    } else {
+        silence();
+    }
+    let pass = resend_in_the_background(&rig);
+    // The pass takes the gate for its list, and each time the loop has a turn after
+    // it, a window long.
+    let began = started + RECEIVE_WINDOW * (2 + u32::from(second));
+    tokio::time::sleep_until(began + MOMENT).await;
+    assert_eq!(rig.double.times_of(&Call::Poll).last(), Some(&began));
+    assert_eq!(rig.double.resent().len(), usize::from(second));
+    (rig, pass, began)
+}
+
+#[test]
+fn a_command_ends_the_read_before_a_resend_and_the_contact_stays_due() {
+    run(async {
+        // The read that has no answer, whether the step takes the gate, how long the
+        // step waits, and the resends in the window after it and at the next tick.
+        let none = Duration::ZERO;
+        let wanted = [
+            ("first", false, none, 0, 1),
+            ("first", true, none, 0, 1),
+            ("second", false, none, 1, 2),
+            ("second", true, none, 1, 2),
+        ];
+        let mut seen = Vec::new();
+        for (which, with_the_gate, ..) in wanted {
+            let (rig, _pass, _) = a_pass_with_no_answer(which == "second").await;
+            let delay = if with_the_gate {
+                rig.command_with_the_gate().await
+            } else {
+                rig.command().await
+            };
+            tokio::time::sleep(RECEIVE_WINDOW).await;
+            let after = rig.double.resent().len();
+            // The node answers again, and the next tick comes.
+            rig.double.the_next_read_ends_at(Instant::now(), false);
+            resend_waiting(&rig.shared).await;
+            let at_the_tick = rig.double.resent().len();
+            seen.push((which, with_the_gate, delay, after, at_the_tick));
+        }
+        assert_eq!(seen, wanted);
+    });
+}
+
+/// The times of the reads in the eight windows after the read of
+/// [`a_pass_with_no_answer`], which the first of `steps` ends, and the time the
+/// pass was over, all in milliseconds since that read. With `again` a tick of the
+/// retries comes right after the last step.
+async fn after_the_cut(steps: &[u64], second: bool, again: bool) -> (Vec<u128>, u128) {
+    let (rig, pass, began) = a_pass_with_no_answer(second).await;
+    for step in steps {
+        tokio::time::sleep_until(began + Duration::from_millis(*step)).await;
+        assert_eq!(rig.command().await, Duration::ZERO, "{steps:?}");
+    }
+    if again {
+        resend_in_the_background(&rig);
+    }
+    tokio::time::sleep_until(began + RECEIVE_WINDOW * 8 + MOMENT).await;
+    let mut reads = rig.double.times_of(&read());
+    reads.extend(rig.double.times_of(&Call::Poll));
+    reads.sort();
+    reads.dedup();
+    let since = |at: Instant| (at - began).as_millis();
+    let after = reads.into_iter().filter(|at| *at > began).map(since);
+    (after.collect(), since(pass.await.expect("the pass ends")))
+}
+
+#[test]
+fn the_read_after_one_that_a_command_ended_starts_at_the_end_of_a_window() {
+    run(async {
+        let window = RECEIVE_WINDOW.as_millis();
+        // The window of the steps, and the steps.
+        let rows: [(u128, Vec<u64>); 9] = [
+            (1, vec![1]),
+            (1, vec![100]),
+            (1, vec![1000]),
+            (1, vec![1999]),
+            (1, vec![500, 1500]),
+            (3, vec![4001]),
+            (3, vec![5000]),
+            (3, vec![5999]),
+            (3, (4001..5999).step_by(20).collect()),
+        ];
+        for (number, steps) in rows {
+            for second in [false, true] {
+                let end = number * window;
+                let (reads, over) = after_the_cut(&steps, second, false).await;
+                let clock: Vec<u128> = (number..=8).map(|number| number * window).collect();
+                assert_eq!(reads, clock, "{steps:?} {second}");
+                // The ticks after a long pass are counted from its end.
+                assert_eq!(over, end, "{steps:?} {second}");
+                // The retries go first at that time, and get no answer again.
+                let (reads, _) = after_the_cut(&steps, second, true).await;
+                assert_eq!(reads, [end], "{steps:?} {second}");
+            }
+        }
+    });
+}
+
+#[test]
+fn the_loop_reads_after_each_long_pass_that_a_command_ended_and_tells_of_a_silent_node() {
+    run(async {
+        let started = Instant::now();
+        let mut rig = reading_since(INTO).await;
+        rig.double
+            .the_next_read_ends_at(started + Duration::from_hours(1), false);
+        rig.double.silence_the_mailbox();
+        retry_in_ticks(&rig);
+        // Each pass is longer than a tick, so the next one is due when it is over.
+        let mut passes = Vec::new();
+        let mut loops = vec![started, started + RECEIVE_WINDOW];
+        let mut began = started + RECEIVE_WINDOW * 2;
+        for _ in 0..15 {
+            passes.push(began);
+            tokio::time::sleep_until(began + Duration::from_millis(12_500)).await;
+            assert_eq!(rig.link_told(), None);
+            assert_eq!(rig.command().await, Duration::ZERO);
+            loops.push(began + RECEIVE_WINDOW * 7);
+            began += RECEIVE_WINDOW * 8;
+        }
+        tokio::time::sleep_until(began - MOMENT).await;
+        assert_eq!(rig.double.times_of(&Call::Poll), passes);
+        assert_eq!(rig.double.times_of(&read()), loops);
+        tokio::time::sleep(MOMENT * 2).await;
+        assert_eq!(rig.link_told(), Some(LinkState::Unreachable));
+        assert_eq!(rig.double.resent(), []);
+    });
+}
+
+#[test]
+fn a_command_does_not_move_the_read_after_one_that_waited_for_the_library() {
+    run(async {
+        for step in [2100, 2500, 3400] {
+            let double = Recording::default();
+            double.stay_quiet();
+            let library = double.clone();
+            tokio::task::spawn_local(async move {
+                library.works_for(Duration::from_millis(1500)).await;
+            });
+            tokio::task::yield_now().await;
+            let rig = Rig::new(double);
+            let began = Instant::now();
+            assert!(rig.spawn(NO_TICK));
+            // The window of the read began late, so it is longer than one window.
+            tokio::time::sleep(Duration::from_millis(step)).await;
+            assert_eq!(rig.command().await, Duration::ZERO, "{step}");
+            until("the next read", || rig.reads() == 2).await;
+            let next = rig.double.times_of(&Call::Poll)[0];
+            assert_eq!(next - began, RECEIVE_WINDOW * 2, "{step}");
+        }
+    });
+}
+
+#[test]
+fn a_message_of_a_read_that_a_command_ended_before_a_resend_comes_once() {
+    run(async {
+        let (mut rig, _pass, began) = a_pass_with_no_answer(false).await;
+        let message = InboxOutcome::UnconfirmedMessage(Zeroizing::new(b"hi".to_vec()));
+        rig.double.poll_gives(vec![Ok(Some(message))]);
+        // It is on its way when the command comes, and the next tick reads on.
+        rig.command().await;
+        let answer = began + RECEIVE_WINDOW + INTO;
+        rig.double.the_next_read_ends_at(answer, false);
+        resend_in_the_background(&rig);
+        tokio::time::sleep_until(began + RECEIVE_WINDOW).await;
+        assert_eq!(rig.events.try_recv().ok(), None);
+        assert_eq!(rig.double.resent(), []);
+        tokio::time::sleep(RECEIVE_WINDOW * 4).await;
+        let text = MessageText::new("hi".to_owned());
+        assert_eq!(
+            rig.events.try_recv().ok(),
+            Some(ChatEvent::Unnamed { text })
+        );
+        assert_eq!(rig.events.try_recv().ok(), None);
+        assert_eq!(rig.count(&Call::ConfirmDelivered(INBOX)), 1);
+        assert_eq!(rig.double.resent(), [key_of(&account(1))]);
+    });
 }
 
 #[test]

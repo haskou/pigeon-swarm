@@ -4,17 +4,26 @@
 //! and 2.8 point 4; rows W11 and D16): it rotates nothing, and it sends nothing
 //! (the `SendPermit` refusal).
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
 use pigeon_proto::directory::RecordKind;
 
 use super::{
-    AFTER_EVERY_DEADLINE, SEED_B, due_scene, outcomes,
+    AFTER_EVERY_DEADLINE, SEED_B, SEED_C, due_scene, outcomes,
     pacing::run_on,
     scene::{Scene, two_node_roles},
+    telling::{network, scene_with},
 };
-use crate::{error::SdkError, identifiers::NetworkId as SdkNetworkId, messenger::RoundOutcome};
+use crate::{
+    error::SdkError,
+    faulty::{Connection, FaultPlan, Faulty, Op, Rule},
+    identifiers::NetworkId as SdkNetworkId,
+    messenger::{FanoutReport, Messenger, RoundOutcome},
+};
 
 /// A scene with a mark whose deadline passed and then the removal of this
 /// device by a list the device observed.
@@ -153,4 +162,55 @@ async fn a_removal_learned_after_the_wait_leaves_nothing_waiting_in_the_status()
 
     assert!(ended.contains(&Err(SdkError::OwnDeviceRemoved)));
     assert_eq!(messenger.rotation_status(), Vec::new());
+}
+
+/// Tells the contacts of `scene`, while this device learns its removal at the first call of `op`.
+async fn told_while_the_removal_is_learned(
+    scene: &mut Scene,
+    op: Op,
+) -> Result<FanoutReport, SdkError> {
+    let removal = scene.sign_the_removal_of_this_device();
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.profile, &scene.network);
+    for contact in &scene.correspondents {
+        scene.profile.plant_fanout(&contact.bytes()).unwrap();
+    }
+    let (other_handle, seed) = (Mutex::new(scene.second_handle()), scene.seed);
+    let learns = Rule::on(op).call(1).runs(Arc::new(move || {
+        let other_handle = other_handle.lock().unwrap();
+        let account = other_handle.account(seed).unwrap();
+        let (id, keys) = (account.account_id().unwrap(), account.keys().unwrap());
+        other_handle
+            .observe_received_own_list(&id, keys, &removal)
+            .unwrap();
+    }));
+    let connector = Faulty::new(scene.mesh.clone(), FaultPlan::new([learns]));
+    let clock = Arc::new(scene.clock.clone());
+    let messenger = Messenger::new(connector, &scene.profile, clock).unwrap();
+    messenger
+        .fan_out_grants(&network(scene), &two_node_roles())
+        .await
+}
+
+/// The node takes the message that is out when the device learns its removal, so it is the turn of
+/// the next contact that meets it.
+#[tokio::test]
+async fn a_removal_learned_between_two_contacts_ends_the_run_with_its_error() {
+    let mut scene = scene_with(&[SEED_B, SEED_C]);
+
+    let run = told_while_the_removal_is_learned(&mut scene, Op::SendIntro).await;
+
+    assert_eq!(scene.told().len(), 1, "the message that was out");
+    assert_eq!(run, Err(SdkError::OwnDeviceRemoved));
+}
+
+/// The removal is no answer of the node, which would leave the contact for a later run.
+#[tokio::test]
+async fn a_removal_learned_while_the_message_dials_ends_the_run_with_its_error() {
+    let mut scene = scene_with(&[SEED_B]);
+
+    let run =
+        told_while_the_removal_is_learned(&mut scene, Op::Connect(Connection::Outbound)).await;
+
+    assert_eq!(scene.told(), Vec::new());
+    assert_eq!(run, Err(SdkError::OwnDeviceRemoved));
 }

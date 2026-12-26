@@ -412,7 +412,8 @@ Questions decided on 2026-10-23:
 Open points for other work:
 - Client endpoint: decided. A connection serves one network, named by its first request; the node answers the same for a
   network it does not serve and for an account that is not in it. [ADR 0038](0038-client-access-to-the-networks-of-a-node.md) holds
-  the formats.
+  the formats of the connection and of the file that enters a member, and
+  [ADR 0039](0039-account-proof-on-a-private-connection.md) those of the account proof and of the list of networks.
 - Per-network PeerId rotation to limit scanner tracking: it would lock out nodes with a stale log
   (3.4). Not in v1; the security review judges a design that announces the new PeerId in the log first.
 - Recovery of a node that missed a PSK rotation when QUIC is off: out-of-band key delivery to the

@@ -31,7 +31,9 @@ use pigeon_store::{
 use crate::{
     error::{SdkError, TransportError},
     linking::{DeviceDraft, DeviceDrafter, ProvisionedSeed},
-    mailbox_vault::{MailboxVault, ProvenNode, RegisteredAt as _, SendPermit, SharedVault},
+    mailbox_vault::{
+        MailboxVault, ProvenNode, RegisteredAt as _, RegisteringVault, SendPermit, SharedVault,
+    },
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::OwnMailboxNode,
     registration::{
@@ -236,7 +238,9 @@ impl MailboxVault for RemovedAfterSends {
     ) -> Result<Option<AcceptedVersion>, StoreError> {
         self.inner.registered_version(mailbox, node_peer_id)
     }
+}
 
+impl RegisteringVault for RemovedAfterSends {
     fn mark_registered(&self, mailbox: &OwnMailbox, node: &ProvenNode) -> Result<(), StoreError> {
         self.inner.mark_registered(mailbox, node)
     }
@@ -297,7 +301,9 @@ impl MailboxVault for ForgetfulVault {
     ) -> Result<Option<AcceptedVersion>, StoreError> {
         self.inner.registered_version(mailbox, node_peer_id)
     }
+}
 
+impl RegisteringVault for ForgetfulVault {
     fn mark_registered(&self, _: &OwnMailbox, _: &ProvenNode) -> Result<(), StoreError> {
         Err(StoreError::BackendFault(None))
     }
@@ -426,7 +432,7 @@ impl Scene {
     }
 
     /// One call of the retry over `vault`, bounded by [`WAIT_LIMIT`].
-    pub(super) async fn register_on<V: MailboxVault + ?Sized>(
+    pub(super) async fn register_on<V: RegisteringVault + ?Sized>(
         &self,
         vault: &V,
         node: &mut RotationNode,

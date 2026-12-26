@@ -9,9 +9,9 @@
 //! `registration` (ADR 0021 section 2.3), `peer`; the owned `'static` handle for a binding or a
 //! client, which runs a profile on a thread of its own: [`handle`] (ADR 0028 section 2.9); storage:
 //! [`profile`] (spec section 3.3), `mailbox_vault` (ADR 0021 section 2.1); network: [`port`],
-//! [`error`], [`directory`], [`node_roles`] (ADR 0021 section 2.13), [`protocol_floor`] (ADR 0012
-//! section 10.2, row V10). The adapters of the node ports
-//! are a crate of their own (ADR 0028 section 2.4).
+//! [`error`], [`directory`], the networks a node serves: [`NetworkAtNode`], [`node_roles`]
+//! (ADR 0021 section 2.13), [`protocol_floor`] (ADR 0012 section 10.2, row V10). The adapters of
+//! the node ports are a crate of their own (ADR 0028 section 2.4).
 //!
 //! The own mailbox is read only through `ProfileInbox::open_or_link` and [`Receiver::poll`], which
 //! ask the linking state first (ADR 0025 section 2.8.4, rule A1). The witnesses of the port methods
@@ -55,8 +55,10 @@ pub mod messenger;
 mod name_key;
 pub mod new_device_draft;
 pub mod node_address;
+mod node_networks;
 pub mod node_roles;
 pub mod own_devices;
+mod own_doc;
 pub(crate) mod own_list;
 pub mod own_recheck;
 mod peer;
@@ -143,8 +145,8 @@ pub use identifiers::{
 };
 pub use identity::{
     AccountCreation, Confirmation, ConfirmedIdentity, ConfirmedProfile, DeviceIdentity,
-    OpenedAccount, PendingIdentity, PublishRequest, Published, ReconcileError, Reconciled,
-    ResendOutcome, UnfinishedProfile, UnfinishedState, begin_identity,
+    JoinNetworkError, JoinedNetwork, OpenedAccount, PendingIdentity, PublishRequest, Published,
+    ReconcileError, Reconciled, ResendOutcome, UnfinishedProfile, UnfinishedState, begin_identity,
 };
 pub use linking::{
     Invitation, LinkingError, OwnProfilePart, PollOutcome, SendError, connect_to_node,
@@ -157,16 +159,17 @@ pub use messenger::{
     QueuedCopyRef, Receiver, ResendReport, RowDelivery, SourceRead, ToSendKinds,
 };
 pub use name_key::NameKey;
+pub use node_networks::{NetworkAtNode, NetworkStanding};
 pub use node_roles::NodeRoles;
 pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
 pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
 pub use pigeon_crypto::random::check_generator;
 pub use profile::{
     AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome,
-    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, PasswordChanged, Profile, ProfileError,
-    ProfileRemoved, RestoreStanding, RetentionError, RetentionSetting, RotationDelay,
-    RotationDelayError, StoredNode, StoredProfile, UnreachedNetwork, UnreachedReason,
-    UserAuthorization,
+    MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, NetworkUse, NetworkUseEnded,
+    PasswordChanged, Profile, ProfileError, ProfileRemoved, RestoreStanding, RetentionError,
+    RetentionSetting, RotationDelay, RotationDelayError, StoredNode, StoredProfile,
+    UnreachedNetwork, UnreachedReason, UserAuthorization,
     contact_device_notices::{
         ContactDeviceChange, ContactDeviceChangeError, ContactDeviceChangeKind,
     },

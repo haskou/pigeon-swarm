@@ -72,7 +72,7 @@ async fn sixty_days_without_an_answer_to_three_devices_stay_inside_the_limits_of
             let mut inbox = bob
                 .profile
                 .inbox(Arc::new(clock.wall_clock()))
-                .reading(&network(b"public"));
+                .reading(&bob.profile.use_for_tests(b"public"));
             let mut blobs = new_blobs(chat, known);
             let newest = blobs.pop().unwrap();
             // The new seal of a text that was read shows nothing.

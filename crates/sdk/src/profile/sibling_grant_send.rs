@@ -24,7 +24,7 @@ use pigeon_crypto::{
 };
 
 use super::{
-    Profile,
+    Profile, UseOfNetwork,
     devices::own_records::PublishedRecords,
     sessions::device_send::{ServedHolder, SiblingMessage},
 };
@@ -42,6 +42,7 @@ pub(crate) struct SiblingStep<'a, C: DirectoryConnector> {
     connector: &'a C,
     node: &'a str,
     grant: &'a WriteGrant,
+    used: &'a UseOfNetwork,
     clock: Arc<dyn Clock>,
     own_records: PublishedRecords,
     directory: DirectoryClient<C::Node>,
@@ -70,27 +71,29 @@ pub(crate) enum SiblingAnswer {
 }
 
 impl Profile {
-    /// The step that sends `grant`, the grant of this device's new mailbox write key, up to the
-    /// own list that the class N node `node` serves.
+    /// The step that sends `grant`, the grant of this device's new mailbox write key in the network
+    /// of `used`, up to the own list that the class N node `node` serves.
     ///
     /// # Errors
     /// `OwnDeviceRemoved` (also when the fetched list shows it; no bundle
-    /// fetched), `OwnRecordsNotPublished` (before any request), and the
-    /// own-list fetch's: no sibling is known, nothing is sent;
-    /// `OwnRecordInvalid` with `InvalidJoinState` while the own list is not
-    /// settled (before any request).
+    /// fetched), `NetworkNotInUse` (no list fetched), `OwnRecordsNotPublished`
+    /// (before any request), and the own-list fetch's: no sibling is known,
+    /// nothing is sent; `OwnRecordInvalid` with `InvalidJoinState` while the
+    /// own list is not settled (before any request).
     pub(crate) async fn sibling_step<'a, C: DirectoryConnector>(
         &self,
         account: &'a DeviceAccount,
         connector: &'a C,
         node: &'a str,
         grant: &'a WriteGrant,
+        used: &'a UseOfNetwork,
         clock: Arc<dyn Clock>,
     ) -> Result<SiblingStep<'a, C>, SdkError> {
         let _ = self.refuse_sending_when_removed()?;
         let own_records = self.sibling_records()?;
-        let entry = self.entry_to(grant.network_id())?;
+        let entry = self.entry_in(used)?;
         let mut directory = DirectoryClient::connect(connector, entry, node).await?;
+        let _ = self.permit_in(used)?;
         let list = self
             .served_own_list(account.account(), &mut directory)
             .await?;
@@ -99,6 +102,7 @@ impl Profile {
             connector,
             node,
             grant,
+            used,
             clock,
             own_records,
             directory,
@@ -119,7 +123,7 @@ impl Profile {
     }
 
     /// Seals the grant of `step` for `sibling` and leaves it in its intro queue.
-    /// Errors: `OwnDeviceRemoved`; everything else is the answer.
+    /// Errors: `OwnDeviceRemoved` and `NetworkNotInUse`; everything else is the answer.
     pub(crate) async fn send_to_sibling<C: NodeConnector + DirectoryConnector>(
         &self,
         step: &mut SiblingStep<'_, C>,
@@ -135,6 +139,7 @@ impl Profile {
                 },
                 SiblingMessage {
                     grant: step.grant,
+                    used: step.used,
                     class: SizeClass::IntroQueue,
                 },
                 &step.own_records,
@@ -143,7 +148,7 @@ impl Profile {
             .await;
         match sealed {
             Ok(blob) => self.leave_in_intro_queue(step, sibling, blob).await,
-            Err(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
+            Err(ended) if ended.ends_the_work() => Err(ended),
             Err(SdkError::Transport(error)) if is_silence(&error) => Ok(SiblingAnswer::Silent),
             Err(SdkError::Transport(_)) => Ok(SiblingAnswer::Refused),
             // No session at the floor, or a bundle that does not verify for
@@ -154,7 +159,8 @@ impl Profile {
 
     /// The last step of the module documentation: leaves `blob` in the intro queue of
     /// `sibling` at the node of `step`, in the network of its grant.
-    /// Errors: [`SdkError::OwnDeviceRemoved`] for a removed device (each send
+    /// Errors: [`SdkError::OwnDeviceRemoved`] for a removed device and
+    /// [`SdkError::NetworkNotInUse`] when the use of the network is over (each send
     /// takes its own permit).
     async fn leave_in_intro_queue<C: NodeConnector + DirectoryConnector>(
         &self,
@@ -162,10 +168,10 @@ impl Profile {
         sibling: &RemoteDevice,
         blob: Vec<u8>,
     ) -> Result<SiblingAnswer, SdkError> {
-        let entry = self.entry_to(step.grant.network_id())?;
+        let entry = self.entry_in(step.used)?;
         let sent = match step.connector.connect_outbound(entry, step.node).await {
             Ok(mut node) => {
-                let permit = self.refuse_sending_when_removed()?;
+                let permit = self.permit_in(step.used)?;
                 node.send_intro(sibling, blob, permit).await
             }
             Err(error) => Err(IntroSendError::Transport(error)),

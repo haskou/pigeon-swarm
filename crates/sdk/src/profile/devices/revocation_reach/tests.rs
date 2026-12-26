@@ -392,6 +392,47 @@ fn a_revocation_that_the_kept_list_does_not_hold_needs_the_password() {
     assert_eq!(account.waiting(), left);
 }
 
+#[tokio::test]
+async fn a_network_whose_use_ended_waits_for_the_list_to_be_published_there() {
+    let two = TwoNetworks::new();
+    let profile = &two.scene.profile;
+    drop(profile.use_for_tests(PRIVATE.as_bytes()));
+    let list = two.scene.list(3, &two.devices_without(&[two.second]));
+    two.scene.keep_plain(&list).unwrap();
+    assert_eq!(
+        two.waiting(),
+        all_wait(&[PRIVATE, PUBLIC], UnreachedReason::NextCheck)
+    );
+    profile.end_network(&net(PRIVATE), true).unwrap();
+
+    let ended = [
+        all_wait(&[PRIVATE], UnreachedReason::NetworkNotInUse),
+        all_wait(&[PUBLIC], UnreachedReason::NextCheck),
+    ]
+    .concat();
+    assert_eq!(two.waiting(), ended);
+    let two = TwoNetworks {
+        scene: two.scene.restart(),
+        ..two
+    };
+    assert_eq!(two.waiting(), ended, "after a restart");
+
+    let profile = &two.scene.profile;
+    let clock = pigeon_platform::clock::SystemClock;
+    profile.use_network_again(&net(PRIVATE), &clock).unwrap();
+    assert_eq!(
+        two.waiting(),
+        all_wait(&[PRIVATE, PUBLIC], UnreachedReason::NextCheck)
+    );
+    // A node of a network whose use ended can still take the list, which ends the wait.
+    profile.end_network(&net(PRIVATE), true).unwrap();
+    serves(&two.scene, PRIVATE, &list);
+    assert_eq!(
+        two.waiting(),
+        all_wait(&[PUBLIC], UnreachedReason::NextCheck)
+    );
+}
+
 #[test]
 fn a_learned_revocation_that_the_kept_list_adopts_waits_for_the_next_check() {
     let account = TwoNetworks::new();

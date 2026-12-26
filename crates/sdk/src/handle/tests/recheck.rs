@@ -186,14 +186,13 @@ async fn the_recheck_runs_beside_a_poll_that_waits_at_its_read() {
         let (handle, receiver) = removal.running(&script, &monotonic).await;
         let asked_before = Script::count(&script.directory_connects);
         script.hold_fetches();
-        monotonic.advance(PAST_EVERY_INTERVAL);
 
         let mut poll = pin!(handle.poll(receiver));
-        until(|| {
-            Script::count(&script.fetches) >= 1
-                && Script::count(&script.directory_connects) > asked_before
-        })
-        .await;
+        until(|| Script::count(&script.fetches) >= 1).await;
+        // Due only now: a check before the read would learn the removal, and the poll would not
+        // read at all.
+        monotonic.advance(PAST_EVERY_INTERVAL);
+        until(|| Script::count(&script.directory_connects) > asked_before).await;
 
         tokio::select! {
             biased;
@@ -405,7 +404,7 @@ fn waiting_messages(profile: &Profile, plant: PlantQueued) -> (AccountId, [CoreM
     let keep = Keep {
         text: b"hello",
         row: &row,
-        network: b"public",
+        used: &profile.use_for_tests(b"public"),
     };
     let kept = profile.keep_pending(&account, &Recipients::Every, &keep);
     let kept = kept.unwrap().unwrap()[0].id;

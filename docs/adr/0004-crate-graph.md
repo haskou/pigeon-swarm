@@ -401,8 +401,10 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    names the release, not the copy, so a copy that already carries the fix is red as well until it moves to the fixed
    release. An `ignore` entry for a copy needs a policy file of its own for this run: in `deny.toml` it would match
    nothing in the product graph, and an unused entry fails there. The database is RustSec, as for every
-   other package: an advisory published only elsewhere is not seen (GitHub's database holds three for `yamux`
-   releases before 0.13.10 that RustSec does not have).
+   other package: this check does not see an advisory published only elsewhere (GitHub's database holds three for
+   `yamux` releases before 0.13.10 that RustSec does not have). Those are looked for once per milestone, at its
+   security review, and not in every change: `osv-scanner` compares the lock files, the patched copies included, with
+   the database of osv.dev, which holds both lists (`docs/dev.md`, "Second list of known security holes: osv-scanner").
 8. **The TLS provider of `libp2p`.** Every TCP and QUIC connection between Pigeon peers runs TLS 1.3 with one key
    exchange group, X25519MLKEM768. `aws-lc-rs` and `aws-lc-sys` provide it and run on every handshake; `ring` stays
    below `libp2p-tls`, `libp2p-quic`, `rcgen` and `rustls-webpki`. They leave when a `ring` or pure-Rust provider of

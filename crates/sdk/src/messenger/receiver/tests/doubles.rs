@@ -45,6 +45,7 @@ use crate::{
         ReceiveError, Received, Replies,
         devices::{grants::gate::Held, own_observation::tests::Scene},
     },
+    test_support::read_limit::ReadLimit,
 };
 
 /// The digest a node derives for `blob` (spec section 4.5.9). It is not the
@@ -129,6 +130,8 @@ impl StreamScript {
 
 #[derive(Default)]
 struct NodeState {
+    /// Ends the test when a poll never answers.
+    limit: ReadLimit,
     mailbox_stream: StreamScript,
     intro_stream: StreamScript,
     /// Woken by every frame of a stream.
@@ -188,6 +191,12 @@ impl Node {
 
     fn now(&self) -> Duration {
         self.state().stopwatch.read()
+    }
+
+    /// A read arrived, here or at the double of a test that has this node inside: the time that a
+    /// poll may take begins again.
+    pub(super) fn was_asked(&self) {
+        self.state().limit.restart();
     }
 
     /// Appends `blob` to the queue of `source`.
@@ -321,6 +330,7 @@ impl Node {
         source: BlobSource,
         goes_on: bool,
     ) -> Result<Vec<Vec<u8>>, TransportError> {
+        self.was_asked();
         if !(goes_on && self.is_out(source)) {
             self.ask_anew(source);
         }

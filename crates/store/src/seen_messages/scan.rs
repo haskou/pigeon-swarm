@@ -2,7 +2,8 @@
 //! The range reader of the seen message ids: the rows of a range that are exactly what the writer
 //! writes, and the deletion of the ones that are not (ADR 0021 section 2.6.2, "Seen message ids
 //! (receiver)"). The callers are the owed listing, the eviction, the sweep and the rebuild of the
-//! counts; each one decides what a deleted row costs the set.
+//! counts; each one decides what a deleted row costs the set. The end of the use of a network reads
+//! its owed rows and deletes none.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +14,7 @@ use super::{
     names::{self, AccountBytes, Form},
     record,
 };
-use crate::database::{RawRecords, Transaction};
+use crate::database::{RawRecords, Transaction, range_of_prefix};
 use crate::error::StoreError;
 
 /// One row of a range read that passed both checks: its name is the one computed from its account
@@ -60,6 +61,25 @@ pub(super) fn scan_in(
         removed,
         lost: removed,
     })
+}
+
+/// The owed rows of every account whose acknowledgement goes out in `network`. A row that does not
+/// read back has no network: it is neither returned nor deleted.
+pub(super) fn owed_of_network_in(
+    transaction: &Transaction<'_>,
+    network: &[u8],
+) -> Result<Vec<Row>, StoreError> {
+    let (first, end) = range_of_prefix(names::OWED_PREFIX);
+    let rows = RawRecords::read_name_range(transaction, &first, &end)?;
+    Ok(rows
+        .iter()
+        .filter_map(|(name, value)| read_row(Form::Owed, name, value))
+        .filter(|row| {
+            row.owed
+                .as_ref()
+                .is_some_and(|owed| owed.network() == network)
+        })
+        .collect())
 }
 
 /// The rows of both forms inside the range that `bounds` gives for each form, shown rows first, and

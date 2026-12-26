@@ -9,6 +9,7 @@ use std::{sync::Arc, time::Duration};
 use pigeon_crypto::clock::{Clock, Timer as _, timeout};
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::{clock::SystemClock, timer::TokioTimer};
+use pigeon_proto::member_file::MemberRecords;
 use pigeon_sdk::{
     ContactCard, DeliveryState, InboxOutcome, Messenger, NodeRoles, Receiver, ResendReport,
     directory::{DirectoryClient, FetchKind},
@@ -55,14 +56,13 @@ async fn member(node: &NodeProcess, address: &str, token: &str) -> Contact {
         .await
         .unwrap();
     let list = directory.fetch_device_list(account_id).await.unwrap();
-    let mut records = Vec::new();
-    for record in [document, list.of_contact(another_account()).unwrap()] {
-        records.extend(u32::try_from(record.len()).unwrap().to_be_bytes());
-        records.extend(record);
-    }
+    let records = MemberRecords {
+        identity_doc: &document,
+        device_list: &list.of_contact(another_account()).unwrap(),
+    };
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("member");
-    pigeon_test_support::files::write(&file, records).unwrap();
+    pigeon_test_support::files::write(&file, records.to_file().unwrap()).unwrap();
     node.add_member(&file);
     timeout(&TokioTimer, TAKEN_WITHIN, async {
         while document_in_the_private_network(&contact, address)

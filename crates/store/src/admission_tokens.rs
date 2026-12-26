@@ -29,7 +29,7 @@ use pigeon_proto::invitation::{
 };
 use zeroize::Zeroizing;
 
-use crate::database::{Database, RawRecords, Transaction};
+use crate::database::{Database, RawRecords, Transaction, range_of_prefix};
 use crate::error::{MailboxError, StoreError};
 use crate::mailbox_names::{FORMAT, network_hex};
 
@@ -153,11 +153,13 @@ const fn layout(_: LayoutError) -> StoreError {
 
 /// The name of the record of `network` and the node of `issuer`.
 fn record_name(network: &NetworkId, issuer: &[u8]) -> String {
-    format!(
-        "{NAME_PREFIX}{}.{}",
-        network_hex(network),
-        hex::encode(issuer)
-    )
+    network_prefix(network) + &hex::encode(issuer)
+}
+
+/// The start of the name of every record of `network`. It ends in a dot, which hex has not, so no
+/// other network starts with it.
+fn network_prefix(network: &NetworkId) -> String {
+    format!("{NAME_PREFIX}{}.", network_hex(network))
 }
 
 /// Writes `held` as the record of `network` and its issuer, replacing the one
@@ -270,6 +272,15 @@ pub fn discard_in(
     issuer: &[u8],
 ) -> Result<bool, StoreError> {
     transaction.delete(&record_name(network, issuer))
+}
+
+/// Removes every record of `network`, whoever issued it and whatever it holds.
+pub(crate) fn discard_network_in(
+    transaction: &Transaction<'_>,
+    network: &NetworkId,
+) -> Result<(), StoreError> {
+    let (first, end) = range_of_prefix(&network_prefix(network));
+    transaction.delete_name_range(&first, &end).map(drop)
 }
 
 /// Removes, in one transaction, every record that expires at or before

@@ -244,6 +244,7 @@ async fn seal_to_sibling(removed: bool) -> (Option<SdkError>, usize) {
             },
             SiblingMessage {
                 grant: &Household::new_grant(),
+                used: &rotating.profile.use_for_tests(b"public"),
                 class: SizeClass::IntroQueue,
             },
             &records,

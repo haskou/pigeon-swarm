@@ -45,6 +45,11 @@ pub struct RevocationReach {
     /// members of the network, so a front end names them and never says that the device is removed
     /// everywhere.
     pub unreached: Vec<UnreachedNetwork>,
+    /// Whether a node of the public network gave the newest identity document of the account. When
+    /// false, another device may have joined a network that this device does not know, and
+    /// `unreached` cannot name it: a front end says that the networks could not be checked, also
+    /// when `unreached` is empty.
+    pub networks_checked: bool,
 }
 
 /// Why a revocation was not published.

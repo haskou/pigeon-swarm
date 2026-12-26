@@ -8,6 +8,7 @@ use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_store::{
     contacts, correspondents,
     outbox::{self, NewUnsentText, UnsentAccounts, UnsentOfAccount, UnsentText},
+    own_mailboxes,
 };
 
 use super::{Profile, sessions::device_send::outbox_refusal};
@@ -19,13 +20,14 @@ use crate::{
 impl Profile {
     /// Stores `text`, to go to `account` in `network`, as the newest unsent text of the account and
     /// gives the id its history row will have. With `replaces` the unsent text of that row goes in
-    /// the same step. The contact, its acceptance and the removal of this device are read in the
-    /// transaction that writes; changed keys, no inbox and no active device refuse nothing, because
+    /// the same step. The contact, its acceptance, the removal of this device and the end of the use
+    /// of `network` are read in the transaction that writes; changed keys, no inbox and no active device refuse nothing, because
     /// nothing is promised.
     ///
     /// # Errors
     /// [`SdkError::ProfileNotAContact`]; [`SdkError::NotKept`] for an account that is no accepted
-    /// correspondent; [`SdkError::OwnDeviceRemoved`]; [`SdkError::UnsentRefused`] for a row
+    /// correspondent; [`SdkError::OwnDeviceRemoved`]; [`SdkError::NetworkNotInUse`] when the use
+    /// of `network` ended on this device; [`SdkError::UnsentRefused`] for a row
     /// `replaces` may not name; [`SdkError::OutboxFull`]; [`SdkError::Store`] for the rest. Nothing
     /// is changed then.
     pub(crate) fn store_unsent(
@@ -54,6 +56,10 @@ impl Profile {
             }
             if self.own_device_is_removed_in(transaction, &own_key)? {
                 return Err(SdkError::OwnDeviceRemoved);
+            }
+            // A network this device never opened an inbox in is no ended one: the text waits.
+            if own_mailboxes::is_resting_in(transaction, network.as_proto())? {
+                return Err(SdkError::NetworkNotInUse);
             }
             outbox::store_unsent_in(transaction, &settings, account, &new, replaces)
                 .map_err(outbox_refusal)

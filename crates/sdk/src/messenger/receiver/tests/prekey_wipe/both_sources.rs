@@ -235,6 +235,7 @@ impl<N> Slowly<N> {
     }
 
     async fn read(&mut self, goes_on: bool) -> Result<Vec<Vec<u8>>, TransportError> {
+        self.node.was_asked();
         if !goes_on {
             self.out = None;
         }

@@ -188,7 +188,13 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
 
     /// The answer of the own mailbox. This, and [`Receiver::read_queue`], are the places that ask a
     /// node for a source, so they record when a read was asked for and how it ended (`reads`).
+    ///
+    /// # Errors
+    /// Those of `Profile::permit_in`, before the node is asked; [`SdkError::Transport`];
+    /// [`SdkError::NetworkNotInUse`] for an answer that came after the end of the use, which is
+    /// thrown away unread.
     pub(super) async fn read_mailbox(&mut self, reading: Reading) -> Result<Answer, SdkError> {
+        let _ = self.profile.permit_in(&self.used)?;
         let now = self.profile.read_begins_at();
         let key = self.mailbox.mailbox_key();
         let goes_on = self.reads.asks(BlobSource::Mailbox, reading, now);
@@ -208,10 +214,10 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
     /// (`renewal`): that dial is a part of the read.
     async fn read_queue(&mut self) -> Result<Option<Answer>, SdkError> {
         let now = self.profile.read_begins_at();
-        let profile = self.profile;
-        if let Err(removed) = profile.permitted_signer() {
+        let (profile, used) = (self.profile, &self.used);
+        if let Err(refused) = profile.permitted_signer_in(used) {
             self.intro_renewal.forget();
-            return Err(removed);
+            return Err(refused);
         }
         let queue = OwnIntroQueue::of(self.profile);
         let goes_on = self
@@ -229,7 +235,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
             if node.is_spent() {
                 *node = renewal.connection().await?;
             }
-            let signer = profile.permitted_signer()?.intro_signer();
+            let signer = profile.permitted_signer_in(used)?.intro_signer();
             let read = if goes_on {
                 node.read_own_intro_on(&queue, signer).await
             } else {
@@ -285,6 +291,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         self.rounds
             .was_read(source, blobs.is_err(), now.saturating_sub(asked));
         let blobs = blobs?;
+        self.profile.check_use(&self.used)?;
         let full = answer_is_full(&blobs);
         self.notices.page_was_full(source, full);
         let served: Vec<Served> = blobs

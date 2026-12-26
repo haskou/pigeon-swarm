@@ -157,6 +157,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Receivers<'profile, C> {
             .map(drop)
             .ok_or(HandleError::UnknownReceiver)
     }
+
+    /// Ends the receiver of `network`, if it has one: the use of the network is over.
+    pub(super) fn close_in(&mut self, network: &NetworkId) {
+        self.live.retain(|_, live| live.network != *network);
+    }
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ use crate::backend::chat::removal::forget;
 use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
 use crate::backend::chat::talk::one_send;
 use crate::backend::chat::tick::PERIOD;
-use crate::backend::chat::timing::{LONGEST_WAIT, SILENT_AFTER};
+use crate::backend::chat::timing::{LONGEST_WAIT, RECEIVE_WINDOW, SILENT_AFTER};
 use crate::backend::chat::trust::trust_found;
 use crate::backend::settings::LibrarySettings;
 use crate::port::chat::{ChatEvent, Trust};
@@ -126,6 +126,20 @@ fn no_resend_runs_before_the_inbox_was_read_to_empty() {
         rig.double.poll_gives(vec![control(), Err(silent())]);
         rig.ticks(1).await;
         assert_eq!(rig.double.resent().len(), 1);
+    });
+}
+
+#[test]
+fn a_read_that_takes_longer_than_a_window_is_waited_for_and_the_resend_goes_out() {
+    run(async {
+        let rig = Rig::new(&[contact()]);
+        let begun = Instant::now();
+        let answer = begun + RECEIVE_WINDOW * 4;
+        rig.double.the_next_read_ends_at(answer, false);
+        rig.ticks(1).await;
+        assert_eq!(Instant::now(), answer);
+        let resend = Call::Resend(key_of(&contact()));
+        assert_eq!(rig.double.calls(), [Call::ToSend, Call::Poll, resend]);
     });
 }
 

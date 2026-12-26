@@ -1199,8 +1199,8 @@ other one.
 
 **Commands.** The `Handle` holds a bounded `mpsc::Sender` of a closed `Command` enum, and each command carries a oneshot
 for its reply. There is no accessor for the profile, the messenger or a receiver and no closure that runs on them, so the
-set of things a caller can do is the set of variants of `Command`, `UsernameCommand`, `LocalRead`, `DeletionRequest` and
-`UnsentRequest`. Commands run one at a time, in arrival order: rule A1 of ADR 0025 section 2.8.4 (one reader, one cursor,
+set of things a caller can do is the set of variants of `Command`, `UsernameCommand`,
+`ProfileCommand`, `LocalRead`, `DeletionRequest` and `UnsentRequest`. Commands run one at a time, in arrival order: rule A1 of ADR 0025 section 2.8.4 (one reader, one cursor,
 one linking state), one `SQLCipher` connection and the `&mut Receiver` borrow all need it. A request to store or delete an
 unsent text does not wait for them. The reads of the profile that ask no node are not commands: they are the closed enum
 `LocalRead`, on a queue of their own, and the owner thread answers them also while a command waits for a node (see "Reads
@@ -1214,6 +1214,7 @@ returns inside `HandleError::Sdk`:
 | `target_of_contact` | `Messenger::target_of_contact`: the target of a contact this profile holds, for the calls that take a card or a target; it reads the store only and dials no node, names the nodes kept with the contact or, when it has none, `roles.named()`, and no mailbox node (a send to it `Put`s only at the node of a held grant, ADR 0021 section 2.16.1), and refuses an account the profile holds no contact for with `ProfileNotAContact` inside `HandleError::Sdk`. The target is public data with no `encode` |
 | `own_profile`, `publish_own_profile`, `fetch_contact_profile`, `contact_profile` | the `Messenger` method of that name (`fetch_contact_profile` takes a card or a target); the edit, the profile and the fetch outcome are `wire_public` types whose `Debug` prints lengths and states, never the name or the bio |
 | `stored_node` | `Messenger::stored_node`, which reads `Profile::stored_node`: the record `node.address.v1` in `SQLCipher`, the home of the node of the account: a caller that opens the account must take the node from here when there is one; a file outside the encrypted profile is not authenticated, so it may only give a start value to a profile that kept none. `keep_node` and the publication of the account (`DeviceIdentity::publish`, `Profile::resend_first_publication`) replace it; `publish_inbox` writes it only when there is no record, so opening an inbox never replaces the node a person chose, and a record that cannot be read stays as it was (layout: `u8 format (1) || u8 length || binary multiaddr`; the reader takes only the canonical node address of ADR 0025 value LV6, 1 to 255 bytes ending in `/p2p/<peer id>`, and a damaged record is `SdkError::NodeAddressMalformed`, never "no node"); it asks no node, and the `StoredNode` type prints neither address nor peer id in `Debug` |
+| `networks_at_node` | `Profile::networks_at_node` with a `KnownNode`: asks the node with one proof of the account on a connection of its own which networks of the account it serves (ADR 0039 section 2.1) and gives every network of the account as available, not available from this node (with the other nodes this device knows) or not known. A node that gives no answer is no error, and no network is shown that only the node names |
 | `keep_node` | `Messenger::keep_node` with a `KnownNode` (an endpoint and a node id in the stored form; the type proves the form, not a handshake, so the caller keeps only a node whose id a handshake proved and that the person chose): replaces the record above, also a malformed one (`SdkError::NodeAddressMalformed`); it asks no node, and a failed write, or a stored row that fails its tag, is the error of the call and leaves the old record |
 | `own_devices` | `Profile::own_device_rows`: the keys of the own account with their state (active, standby, revoked), from the held list and the observed set; no node |
 | `own_device_notices` | `Profile::pending_own_device_notices` grouped by change: the changes with a pending notice, ascending by change id, each with its notices in notice id order. It reads the stored record on the owner thread and asks no node, so it lists on a removed device too. The layout of the whole record is checked and the key of each returned notice, each distinct key once (section 2.10); a record that does not decode is `SdkError::OwnRecordInvalid`, never an empty list. The change id is an `OwnDeviceChangeId`: it carries the number of the owner thread that listed it and has no constructor from numbers, so the id of another handle is compared and refused before any store read. The change and the id are `wire_public` (a key, a device id and counts: the kinds of ADR 0027 section 2.4 carry no secret and no message text) |
@@ -1235,6 +1236,8 @@ returns inside `HandleError::Sdk`:
 | `publish_inbox` | `Messenger::publish_inbox`; the `Receiver` it returns stays on the thread and the caller gets a `ReceiverId` |
 | `send`, `accept` | `Messenger::send` and `accept` on the receiver the id names, to a card the contact issued or a target (`target_of_contact`); the plaintext is passed as a slice, never copied. An account marked changed that was never accepted is refused with `SdkError::ChangedIdentityNotAccepted`: nothing is sent or kept and its request waits; after `reconfirm_contact` the same call goes on. `accept` answers with an `AcceptReport` once the account is accepted, also when the reply could not be made, and a `send` that accepted a request and committed no copy is `SdkError::RequestAcceptedNotSent` (ADR 0021 section 2.6.2, "What a send reports") |
 | `run_due_rotations` | `Messenger::run_due_rotations`: the due rounds of one network, then the messages to the contacts and to the other devices that are still to be told of a new grant (ADR 0021 section 2.15) |
+| `end_network` | `Profile::end_network`, and the receiver of that network closes: one store transaction, no node; ADR 0021 section 2.6.2, "The end of the use of a network" |
+| `use_network_again` | `Profile::use_network_again`: one store transaction, no node; ADR 0021 section 2.6.2, "The end of the use of a network" |
 | `start_own_list_recheck`, `stop_own_list_recheck` | the re-check of `Messenger::own_list_recheck`, run beside the commands |
 | `linking_status`, `cancel_linking` | the linking state of the profile reduced to a view and to one wipe (`cancel_linking` also ends the live offer and the sent one, see "Linking"); no guard and no `&OwnLinking` crosses |
 | `link_offer` | `ExistingDevice::offer` (E1 to E7) on the profile's one linking state, dialled with the connector of the thread |
@@ -1379,9 +1382,9 @@ into a waiter; `try_send` is what makes the bound hard. A deeper queue adds no t
 queues.
 
 **Caller cancels.** Each command is `Whole` or `Interruptible`, and the one function `Command::care` says which (its table
-is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `fetch_contact_profile`, `link_offer`: 6 in
-`Command::care`, plus `find_username` and `search_usernames`: 2 in `UsernameCommand::care`) are dropped when
-the caller drops
+is a test). `Interruptible` ones (`poll`, `poll_linking`, `receive`, `run_due_rotations`, `networks_at_node` and
+`link_offer`: 6 in `Command::care`, plus `find_username` and `search_usernames`: 2 in `UsernameCommand::care`, and
+`fetch_contact_profile`: 1 in `ProfileCommand::care`) are dropped when the caller drops
 its future or when the handle shuts down. A `poll` or `receive` that is dropped, or whose window ends, leaves the read that is
 out with the connection of its receiver, and the next one goes on with it (ADR 0021 section 2.14, "A read that outlives its
 call"): the next command gets its turn at once and does not make the read start again, unless it reads the mailbox itself. The work
@@ -1392,15 +1395,16 @@ acknowledgement and a key are in the store or at the node. A rotation run that i
 (`messenger/rotation_run/driver.rs`), so
 a close never waits for every correspondent. `Whole` ones (`send`, `accept`, `add_contact`, `publish_inbox`,
 `confirm_senders`, `confirm_delivered`, `contact_card`, `keep_node`, `answer_own_device_change`,
-`acknowledge_contact_device_change`, `publish_own_profile`, `verify_contact`, `reconfirm_contact`, `change_password`,
+`acknowledge_contact_device_change`, `verify_contact`, `reconfirm_contact`, `change_password`,
 `rotation_status`, `start_own_list_recheck`, `stop_own_list_recheck`, `link_confirm`, `link_send`,
 `link_confirm_account_number`, `link_apply_reply`, `linking_status`, `cancel_linking`, `inbox_reads`,
 `close_receiver`, `mark_conversation_read`, `delete_conversation`, `set_history_retention`, `delete_contact`,
 `set_contact_local_name`, `delete_message_request`, `delete_message_requests`,
-`set_refuse_strangers`, `contacts_to_send`, `send_unsent`, `keep_text` and `resend_queued`: 37, as the `match` of `Command::care` in
+`set_refuse_strangers`, `contacts_to_send`, `send_unsent`, `keep_text`, `resend_queued`, `end_network` and
+`use_network_again`: 38, as the `match` of `Command::care` in
 `handle/command.rs` lists them; and `publish_username`, `withdraw_username`, `rename_username`, `renew_username_if_due`
 and `add_contact_from_entry`: 5, as the `match` of `UsernameCommand::care` in `handle/username_command.rs` lists them;
-`Command::care` passes that group on) run to the end whether or not anyone waits, and their reply is discarded when
+and `publish_own_profile`: 1, in `ProfileCommand::care` of `handle/profile_command.rs`; `Command::care` passes both groups on) run to the end whether or not anyone waits, and their reply is discarded when
 nobody waits (a `publish_inbox` whose caller left closes its
 receiver, see "Receiver ids"): a message half sent whose outcome nobody can learn is worse than a finished one. Two
 `Whole` commands ask once whether they may still go on: `link_send`, after the gate and before anything is put (see
@@ -1660,7 +1664,7 @@ types are `Wire`. The enum of the commands is written only by the `commands!` ma
 `Slot<Type>` for
 every field and `Reply<Type>` for every answer, so a raw field cannot be written (the compile-fail cases
 `command_with_a_field_that_is_not_wire` and `command_with_an_answer_that_is_not_wire`, with a pass control). The commands are
-one flat enum and groups of commands (`UsernameCommand`): a `groups` block of `commands!` accepts only an enum that
+one flat enum and groups of commands (`UsernameCommand`, `ProfileCommand`): a `groups` block of `commands!` accepts only an enum that
 `commands!` wrote, because the macro emits for each enum the sealed marker `CommandGroup` and asserts it for every group
 type, so a hand-written enum with an unclassed field cannot sit in the closed set (the compile-fail case
 `command_group_that_is_not_a_command_enum`, with the pass control `command_group_of_a_command_enum`). A payload

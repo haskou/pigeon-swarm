@@ -341,7 +341,8 @@ impl Household {
         let profile = &self.rotating().profile;
         let handle = profile.device_account().unwrap();
         let mut report = SiblingReport::default();
-        let step = profile.sibling_step(&handle, &self.mesh, node, grant, clock());
+        let used = profile.use_for_tests(b"public");
+        let step = profile.sibling_step(&handle, &self.mesh, node, grant, &used, clock());
         let mut step = step.await?;
         for device_id in step.device_ids() {
             let Some(sibling) = profile.sibling_in(&step, device_id)? else {

@@ -419,8 +419,9 @@ impl NodeProcess {
 
     /// Runs `network-member add` as the owner does beside the running node: the account of the
     /// records in `file` enters [`PRIVATE_NETWORK`]. The node takes the change at its next look.
-    pub fn add_member(&self, file: &Path) {
-        let status = Command::new(node_binary())
+    /// Returns what the command printed.
+    pub fn add_member(&self, file: &Path) -> String {
+        let output = Command::new(node_binary())
             .args(["--private-network", PRIVATE_NETWORK, "--data-dir"])
             .arg(self.data.path())
             .arg("--operator-key-file")
@@ -431,10 +432,10 @@ impl NodeProcess {
             .env("RUST_LOG", "warn")
             .env_remove("SSLKEYLOGFILE")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()
+            .output()
             .expect("cannot run pigeon-node network-member add");
-        assert!(status.success(), "network-member add failed");
+        assert!(output.status.success(), "network-member add failed");
+        String::from_utf8(output.stdout).expect("the answer is text")
     }
 
     /// A node that takes new mailboxes, and its address.

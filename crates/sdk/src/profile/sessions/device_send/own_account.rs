@@ -42,7 +42,10 @@ use crate::{
     error::{CoreCause, SdkError, StoreCause},
     peer::fetch_verified_bundle,
     port::DirectoryNode,
-    profile::{Profile, devices::own_records::PublishedRecords, sessions::session_commit_error},
+    profile::{
+        Profile, UseOfNetwork, devices::own_records::PublishedRecords,
+        sessions::session_commit_error,
+    },
 };
 use pigeon_core::error::CoreError;
 
@@ -52,6 +55,8 @@ use pigeon_core::error::CoreError;
 pub(in crate::profile) struct SiblingMessage<'a> {
     /// The grant of this device's own mailbox.
     pub(in crate::profile) grant: &'a WriteGrant,
+    /// The use of the network whose mailbox the grant is for.
+    pub(in crate::profile) used: &'a UseOfNetwork,
     /// The size class of the blob.
     pub(in crate::profile) class: SizeClass,
 }
@@ -165,6 +170,8 @@ impl Profile {
             Stored::NotConfirmed(conversation) => Some(*conversation),
             Stored::Absent => None,
         };
+        // A network that is over spends no one-time prekey of the sibling.
+        let _ = self.permit_in(message.used)?;
         let fetched = fetch_verified_bundle(directory, &self.account_id, keys, holder).await?;
         let mut conversation = match stale {
             Some(mut conversation) => {
@@ -197,7 +204,7 @@ impl Profile {
         message: SiblingMessage<'_>,
         own_records: &PublishedRecords,
     ) -> Result<Vec<u8>, SdkError> {
-        let SiblingMessage { grant, class } = message;
+        let SiblingMessage { grant, used, class } = message;
         // The one entry names this device: its account and its own key, never
         // a name a caller passed.
         let own_key = self.signer.public_key().map_err(CoreError::from)?;
@@ -211,6 +218,7 @@ impl Profile {
         before_send_commit();
         self.transact(|transaction| {
             let _ = self.refuse_sending_when_removed()?;
+            self.in_use_in(transaction, used)?;
             let still_held = self.own_holder_in(served.list.list(), served.holder.device_id())?;
             if still_held != Some(served.holder) {
                 return Err(DirectoryError::DeviceNotActive.into());

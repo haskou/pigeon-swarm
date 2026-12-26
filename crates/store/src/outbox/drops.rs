@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The range drops of the outbox: a revocation, a holder that changed, a contact that is gone, a
-//! sealed account, a device of this profile that was removed, the age limit and a history that was
-//! deleted.
+//! sealed account, a device of this profile that was removed, a network whose use ended on this
+//! device, the age limit and a history that was deleted.
 //!
 //! A drop covers the three families that hold a copy that is not finished: the pending texts, the
 //! queued rows and the copies awaiting their acknowledgement. It lists the names of its range,
 //! deletes the range and writes one finished record per canonical name; a name that is not
 //! canonical is deleted with no record. A drop removes the blob in the same transaction, so the
 //! ciphertext of a revoked device is not kept at rest, and a full outbox never blocks a drop. A
-//! drop ends its whole range in one state, by its reason; the drop of a removed device takes no
-//! reason and ends each copy as what this device knows of it. A history that was deleted drops the
-//! copies that carry a text of it and keeps the control copies, which hold none; it also deletes
-//! the unsent texts of the account, which are no copies and leave no finished record. No other drop
-//! touches an unsent text. A revocation deletes for a key only in the families that hold a copy
-//! for it.
+//! drop ends its whole range in one state, by its reason; the drop of a removed device and the one
+//! of an ended network take no reason and end each copy as what this device knows of it. The
+//! network of a copy is in its value alone, so the drop of an ended network reads the values and
+//! leaves a row that does not read back. A history that was deleted drops the copies that carry a
+//! text of it and keeps the control copies, which hold none; it also deletes the unsent texts of
+//! the account, which are no copies and leave no finished record. No other drop touches an unsent
+//! text. A revocation deletes for a key only in the families that hold a copy for it.
 
 use std::collections::BTreeSet;
 
@@ -26,6 +27,7 @@ use pigeon_core::outbox::{
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device_auth::DeviceAuthPublicKey;
 use pigeon_crypto::session::record::{SessionRecordAddress, SessionRecordKeyPrefix};
+use pigeon_proto::identity_records::NetworkId;
 
 use super::ending::{ending_of, write_terminal};
 use super::names::{
@@ -68,6 +70,15 @@ impl DropRanges {
             awaiting: NameRange::all_awaiting(),
         }
     }
+}
+
+/// Which rows of its ranges a drop takes.
+#[derive(Clone, Copy)]
+enum Rows<'a> {
+    /// Every name, one that is not canonical too.
+    All,
+    /// The canonical rows sent in this network. Every other row stays.
+    OfNetwork(&'a NetworkId),
 }
 
 /// Drops every pending text, queued copy and copy awaiting its acknowledgement of exactly
@@ -114,13 +125,16 @@ pub fn drop_keys_in(
     };
     let mut removed = 0;
     for key in held_in(&NameRange::pending_account(account), PENDING_PREFIX)? {
-        removed += end_pending(transaction, &NameRange::pending_key(&key), now, &ending)?;
+        let range = NameRange::pending_key(&key);
+        removed += end_pending(transaction, &range, Rows::All, now, &ending)?;
     }
     for key in held_in(&NameRange::queued_account(account), QUEUED_PREFIX)? {
-        removed += end_queued(transaction, &NameRange::queued_key(&key), now, &ending)?;
+        let range = NameRange::queued_key(&key);
+        removed += end_queued(transaction, &range, Rows::All, now, &ending)?;
     }
     for key in held_in(&NameRange::awaiting_of_account(account), AWAITING_PREFIX)? {
-        removed += end_awaiting(transaction, &NameRange::awaiting_key(&key), now, &ending)?;
+        let range = NameRange::awaiting_key(&key);
+        removed += end_awaiting(transaction, &range, Rows::All, now, &ending)?;
     }
     prune_over_cap(transaction, settings, now)?;
     Ok(removed)
@@ -233,11 +247,42 @@ pub fn drop_every_copy_in(
     settings: &OutboxSettings,
     now: u64,
 ) -> Result<usize, StoreError> {
-    let removed = end_ranges(transaction, &DropRanges::of_profile(), now, |held| {
-        transition(Some(held), Trigger::OwnDeviceRemoved)
+    let trigger = Trigger::OwnDeviceRemoved;
+    end_profile(transaction, settings, Rows::All, trigger, now)
+}
+
+/// Ends every pending text, queued copy and copy awaiting its acknowledgement of the profile that
+/// was sent in `network`, in the caller's transaction: the use of the network ended on this device.
+/// Each ends as what this device knows of it ([`Trigger::NetworkEnded`]). It reads each family once,
+/// which the caps of the outbox bound. Returns how many rows were removed.
+///
+/// # Errors
+/// As [`drop_address_in`].
+pub(crate) fn end_copies_of_network_in(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    network: &NetworkId,
+    now: u64,
+) -> Result<usize, StoreError> {
+    let rows = Rows::OfNetwork(network);
+    end_profile(transaction, settings, rows, Trigger::NetworkEnded, now)
+}
+
+/// Ends the `rows` of every device of every account, each in the state that the table gives for
+/// `trigger`, then prunes the finished records once.
+fn end_profile(
+    transaction: &Transaction<'_>,
+    settings: &OutboxSettings,
+    rows: Rows<'_>,
+    trigger: Trigger,
+    now: u64,
+) -> Result<usize, StoreError> {
+    let ending = |held| {
+        transition(Some(held), trigger)
             .map_err(OutboxError::from)?
             .ok_or_else(|| OutboxError::NotAnEnding.into())
-    })?;
+    };
+    let removed = end_ranges(transaction, &DropRanges::of_profile(), rows, now, ending)?;
     prune_over_cap(transaction, settings, now)?;
     Ok(removed)
 }
@@ -402,23 +447,24 @@ fn drop_ranges(
     now: u64,
 ) -> Result<usize, StoreError> {
     let ending = ending_of(Trigger::Dropped(reason))?;
-    let removed = end_ranges(transaction, ranges, now, |_held| Ok(ending))?;
+    let removed = end_ranges(transaction, ranges, Rows::All, now, |_held| Ok(ending))?;
     prune_over_cap(transaction, settings, now)?;
     Ok(removed)
 }
 
-/// Ends every pending, queued and awaiting name in `ranges` in the state that `ending` gives for
-/// the state its name says. It reads names only, never a blob, and leaves the prune of the finished
-/// records to the caller, which prunes once for all its ranges.
+/// Ends the pending, queued and awaiting `rows` in `ranges` in the state that `ending` gives for
+/// the state their name says. For [`Rows::All`] it reads names only, never a blob. It leaves the
+/// prune of the finished records to the caller, which prunes once for all its ranges.
 fn end_ranges(
     transaction: &Transaction<'_>,
     ranges: &DropRanges,
+    rows: Rows<'_>,
     now: u64,
     ending: impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
 ) -> Result<usize, StoreError> {
-    let pending = end_pending(transaction, &ranges.pending, now, &ending)?;
-    let queued = end_queued(transaction, &ranges.queued, now, &ending)?;
-    let awaiting = end_awaiting(transaction, &ranges.awaiting, now, &ending)?;
+    let pending = end_pending(transaction, &ranges.pending, rows, now, &ending)?;
+    let queued = end_queued(transaction, &ranges.queued, rows, now, &ending)?;
+    let awaiting = end_awaiting(transaction, &ranges.awaiting, rows, now, &ending)?;
     Ok(pending + queued + awaiting)
 }
 
@@ -426,10 +472,15 @@ fn end_ranges(
 fn end_pending(
     transaction: &Transaction<'_>,
     range: &NameRange,
+    rows: Rows<'_>,
     now: u64,
     ending: &impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
 ) -> Result<usize, StoreError> {
-    end_range(transaction, range, now, ending, |name| {
+    let network_of = |name: &str, value: &[u8]| {
+        canonical_pending(name, value).map(|(_, copy)| copy.network().to_vec())
+    };
+    let names = take_rows(transaction, range, rows, network_of)?;
+    end_names(transaction, names, now, ending, |name| {
         let identity = pending_identity(name)?;
         Some((identity.terminal_name, identity.id, DeliveryState::Pending))
     })
@@ -439,10 +490,15 @@ fn end_pending(
 fn end_queued(
     transaction: &Transaction<'_>,
     range: &NameRange,
+    rows: Rows<'_>,
     now: u64,
     ending: &impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
 ) -> Result<usize, StoreError> {
-    end_range(transaction, range, now, ending, |name| {
+    let network_of = |name: &str, value: &[u8]| {
+        canonical_queued(name, value).map(|(_, copy)| copy.route().network().to_vec())
+    };
+    let names = take_rows(transaction, range, rows, network_of)?;
+    end_names(transaction, names, now, ending, |name| {
         let identity = queued_identity(name)?;
         let held = DeliveryState::Queued(identity.kind?);
         Some((identity.terminal_name, identity.id, held))
@@ -453,10 +509,15 @@ fn end_queued(
 fn end_awaiting(
     transaction: &Transaction<'_>,
     range: &NameRange,
+    rows: Rows<'_>,
     now: u64,
     ending: &impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
 ) -> Result<usize, StoreError> {
-    end_range(transaction, range, now, ending, |name| {
+    let network_of = |name: &str, value: &[u8]| {
+        canonical_awaiting(name, value).map(|(_, copy)| copy.network().to_vec())
+    };
+    let names = take_rows(transaction, range, rows, network_of)?;
+    end_names(transaction, names, now, ending, |name| {
         let identity = awaiting_identity(name)?;
         // The round is in the value alone, and both rounds have one end in every range drop.
         let held = DeliveryState::AwaitingAck(Round::First);
@@ -464,19 +525,41 @@ fn end_awaiting(
     })
 }
 
-/// Deletes the range and writes the finished record of each name that `copy_of` reads as a
-/// canonical copy, in the state that `ending` gives for the one the copy was in.
-fn end_range(
+/// Deletes the `rows` in `range` and returns their names. `network_of` is the network of a canonical
+/// row, and it is asked only for [`Rows::OfNetwork`].
+fn take_rows(
     transaction: &Transaction<'_>,
     range: &NameRange,
+    rows: Rows<'_>,
+    network_of: impl Fn(&str, &[u8]) -> Option<Vec<u8>>,
+) -> Result<Vec<String>, StoreError> {
+    let Rows::OfNetwork(network) = rows else {
+        let names = RawRecords::names_with_prefix(transaction, &range.first)?;
+        transaction.delete_name_range(&range.first, &range.end)?;
+        return Ok(names);
+    };
+    let mut names = Vec::new();
+    for (name, value) in RawRecords::read_name_range(transaction, &range.first, &range.end)? {
+        if network_of(&name, &value).as_deref() == Some(network.as_bytes()) {
+            RawRecords::delete(transaction, &name)?;
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// Writes the finished record of each name that `copy_of` reads as a canonical copy, in the state
+/// that `ending` gives for the one the copy was in. How many names there were.
+fn end_names(
+    transaction: &Transaction<'_>,
+    names: Vec<String>,
     now: u64,
     ending: &impl Fn(DeliveryState) -> Result<DeliveryState, StoreError>,
     copy_of: impl Fn(&str) -> Option<(String, MessageId, DeliveryState)>,
 ) -> Result<usize, StoreError> {
-    let names = RawRecords::names_with_prefix(transaction, &range.first)?;
-    let removed = transaction.delete_name_range(&range.first, &range.end)?;
-    for name in &names {
-        if let Some((terminal_name, id, held)) = copy_of(name) {
+    let removed = names.len();
+    for name in names {
+        if let Some((terminal_name, id, held)) = copy_of(&name) {
             write_terminal(transaction, &terminal_name, &id, ending(held)?, now)?;
         }
     }

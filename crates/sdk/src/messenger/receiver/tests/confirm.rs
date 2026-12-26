@@ -293,7 +293,7 @@ async fn a_removed_device_sends_no_intro_confirm() {
 }
 
 #[tokio::test]
-async fn a_removed_device_still_confirms_its_mailbox() {
+async fn a_removed_device_sends_no_mailbox_confirm() {
     let fixture = Fixture::unbaselined();
     let node = Node::default();
     let blob = b"an honest message".to_vec();
@@ -302,11 +302,14 @@ async fn a_removed_device_still_confirms_its_mailbox() {
     assert_eq!(text_of(receiver.poll().await.unwrap()), blob);
 
     fixture.scene.remove_this_device();
-    receiver.confirm_delivered().await.unwrap();
+    let confirmed = receiver.confirm_delivered().await;
 
-    // The mailbox key signs the mailbox confirm, as it signs the read (ADR 0027
-    // section 2.4 stops what signs with the device key).
-    assert_eq!(confirmed_digests(&node), vec![vec![digest_of(&blob)]]);
+    assert_eq!(confirmed, Err(SdkError::OwnDeviceRemoved));
+    assert!(
+        node.confirms().is_empty(),
+        "no mailbox confirm for a removed device"
+    );
+    assert_eq!(node.held(BlobSource::Mailbox), vec![blob]);
 }
 
 #[tokio::test]

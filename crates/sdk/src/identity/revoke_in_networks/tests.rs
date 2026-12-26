@@ -14,7 +14,7 @@ use crate::{
     profile::{
         UnreachedReason,
         own_exit::OwnExitError,
-        own_observation::tests::{device, new_key},
+        own_observation::tests::{device, key_larger_than, new_key},
         revocation_reach::tests::{
             Networks, PRIVATE, PUBLIC, TwoNetworks, all_wait, devices_of, kept_list, net, waiting,
         },
@@ -22,6 +22,7 @@ use crate::{
     revocation::{RevocationError, RevocationReach},
 };
 
+mod account_doc;
 mod later;
 
 /// One node in each of `networks`.
@@ -55,10 +56,12 @@ async fn revoke_own_key(
         .await
 }
 
-/// Two nodes that serve the kept list of `account`.
+/// Two nodes that serve the kept list of `account`; the public one serves its document too.
 fn both_serving(account: &TwoNetworks) -> (ListNode, ListNode) {
     let node = || ListNode::serving(account.list.clone());
-    (node(), node())
+    let public = node();
+    public.serve_doc(account.scene.kept_doc());
+    (node(), public)
 }
 
 #[tokio::test]
@@ -78,7 +81,13 @@ async fn one_signed_list_reaches_every_network() {
     assert!(revoked.revoked().contains(&account.second));
     assert_eq!(private.published(), std::slice::from_ref(&kept));
     assert_eq!(public.published(), [kept]);
-    assert_eq!(networks.dialled(), [PRIVATE, PUBLIC, PUBLIC], "ascending");
+    assert!(reach.networks_checked);
+    assert_eq!(public.docs_published(), Vec::<Vec<u8>>::new());
+    assert_eq!(
+        networks.dialled(),
+        [PUBLIC, PRIVATE, PUBLIC, PUBLIC],
+        "the document, each list in ascending order, the send"
+    );
 }
 
 #[tokio::test]
@@ -93,7 +102,7 @@ async fn a_network_that_is_down_is_named_and_dialled_once() {
     assert_eq!(reach.unreached, private);
     assert_eq!(account.waiting(), private);
     assert_eq!(public.published(), [account.kept()]);
-    assert_eq!(networks.dialled(), [PRIVATE, PUBLIC]);
+    assert_eq!(networks.dialled(), [PUBLIC, PRIVATE, PUBLIC]);
 }
 
 #[tokio::test]
@@ -114,7 +123,7 @@ async fn a_network_with_no_known_node_is_named() {
 
     let unreached = all_wait(&[PRIVATE], UnreachedReason::NextCheck);
     assert_eq!(reach.unreached, unreached);
-    assert_eq!(networks.dialled(), [PUBLIC]);
+    assert_eq!(networks.dialled(), [PUBLIC, PUBLIC]);
 }
 
 /// A node that never held a list of the account gets the first one, and cannot be the one whose
@@ -164,7 +173,7 @@ async fn a_revocation_that_one_network_shows_already_is_signed_for_the_other() {
     assert_eq!(reach.unreached, []);
     assert_eq!(reach.revoked.version, 4);
     assert_eq!(public.published(), [account.kept()]);
-    assert_eq!(networks.dialled()[..2], [PRIVATE, PUBLIC]);
+    assert_eq!(networks.dialled()[..3], [PUBLIC, PRIVATE, PUBLIC]);
 }
 
 /// One network serves a list so full that it cannot be joined with the kept one: the revoking list

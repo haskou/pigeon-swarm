@@ -129,7 +129,7 @@ async fn send_to_card(
     let card_nodes: Vec<&str> = card.node_addresses().collect();
     let roles = NodeRoles::choose_for_card(&args.node, &card_nodes)?;
     let network = network(&args.network.0)?;
-    let mut receiver = messenger.publish_inbox(&network, &roles).await?;
+    let mut receiver = open_inbox(messenger, &network, &roles).await?;
     tracing::info!("inbox registered");
     resend_before_a_send(messenger, &mut receiver, profile, card, &network).await;
     if let Some(path) = &args.card_out {
@@ -146,6 +146,25 @@ type LiveReceiver<'profile> = Receiver<
     <Libp2pConnector as NodeConnector>::Own,
     <Libp2pConnector as NodeConnector>::Outbound,
 >;
+
+/// Opens the inbox of this device in `network`, with the registration of its mailbox.
+///
+/// # Errors
+/// [`CommandError::NetworkUseEnded`] for a network whose use ended on this device; the other errors
+/// of the SDK as they are.
+async fn open_inbox<'profile>(
+    messenger: &Messenger<'profile, Libp2pConnector>,
+    network: &NetworkId,
+    roles: &NodeRoles,
+) -> Result<LiveReceiver<'profile>, CommandError> {
+    let opened = messenger.publish_inbox(network, roles).await;
+    opened.map_err(|error| match error {
+        SdkError::NetworkNotInUse => CommandError::NetworkUseEnded {
+            network: pigeon_sdk::lowercase_hex(network.as_bytes()),
+        },
+        other => other.into(),
+    })
+}
 
 /// Sends again the queued copies of the card's account before a new message. A failure is
 /// logged and goes no further: the send that follows asks the same nodes and reports its own.
@@ -230,7 +249,7 @@ pub(super) async fn resend_through(
     let card_nodes: Vec<&str> = card.node_addresses().collect();
     let roles = NodeRoles::choose_for_card(&args.node, &card_nodes)?;
     let network = network(&args.network.0)?;
-    let mut receiver = messenger.publish_inbox(&network, &roles).await?;
+    let mut receiver = open_inbox(&messenger, &network, &roles).await?;
     let report = resend_for_card(&messenger, &mut receiver, profile, &card, &network).await?;
     if report.waiting_for_inbox() > 0 {
         writeln!(notes, "{INBOX_FIRST_NOTE}").map_err(CommandError::Output)?;
@@ -515,7 +534,7 @@ async fn receive_one(
     let expected_card = args.expect_sender.as_deref().map(read_card).transpose()?;
     let roles = NodeRoles::choose(&args.node)?;
     let network = network(&args.network.0)?;
-    let mut receiver = messenger.publish_inbox(&network, &roles).await?;
+    let mut receiver = open_inbox(messenger, &network, &roles).await?;
     let card = messenger.contact_card(&network, &roles).await?;
     write_card(&args.card_out, &card)?;
     let expected_sender = match &expected_card {

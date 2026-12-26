@@ -19,10 +19,11 @@ use pigeon_sdk::{
 use super::{
     AcceptInvitationArgs, AccountIdBytes, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs,
     ChangePasswordArgs, Command, ContactDevicesArgs, CreateIdentityArgs, DeleteHistoryArgs,
-    DevicesArgs, DialArgs, ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs, LinkDeviceArgs,
-    NetworkIdBytes, NodeIdArgs, ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs,
-    RecoverMode, ResendArgs, ResendFirstPublicationArgs, RevokeDeviceArgs, SeenChange, SendArgs,
-    TrustArgs, UnlockArgs,
+    DevicesArgs, DialArgs, EndNetworkArgs, ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs,
+    JoinNetworkArgs, LinkDeviceArgs, ListNetworksArgs, NetworkIdBytes, NodeIdArgs, ProfileArgs,
+    PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
+    ResendFirstPublicationArgs, RevokeDeviceArgs, SeenChange, SendArgs, TrustArgs, UnlockArgs,
+    UseNetworkArgs,
     definition::{self, id},
 };
 
@@ -93,6 +94,15 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
         "receive" => receive(&mut matches).map(Command::Receive),
         "add-contact" => add_contact(&mut matches).map(Command::AddContact),
         "accept-invitation" => accept_invitation(&mut matches).map(Command::AcceptInvitation),
+        "end-network" => Ok(Command::EndNetwork(EndNetworkArgs {
+            profile: profile(&mut matches)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
+            even_if_revocation_waits: switch(&mut matches, id::EVEN_IF_REVOCATION_WAITS)?,
+        })),
+        "use-network" => Ok(Command::UseNetwork(UseNetworkArgs {
+            profile: profile(&mut matches)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
+        })),
         "verify" => trust(&mut matches).map(Command::Verify),
         "reconfirm" => trust(&mut matches).map(Command::Reconfirm),
         "delete-history" => delete_history(&mut matches).map(Command::DeleteHistory),
@@ -116,6 +126,18 @@ pub(super) fn command(matches: &mut ArgMatches) -> Result<Command, ExtractError>
                 dial: dial(&mut matches)?,
             },
         )),
+        "list-networks" => Ok(Command::ListNetworks(ListNetworksArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+            dial: dial(&mut matches)?,
+        })),
+        "join-network" => Ok(Command::JoinNetwork(JoinNetworkArgs {
+            profile: profile(&mut matches)?,
+            node: required::<String>(&mut matches, id::NODE)?,
+            network: required::<NetworkIdBytes>(&mut matches, id::NETWORK)?,
+            member_file: required::<PathBuf>(&mut matches, id::MEMBER_FILE)?,
+            dial: dial(&mut matches)?,
+        })),
         "publish-device-list" => Ok(Command::PublishDeviceList(PublishDeviceListArgs {
             profile: profile(&mut matches)?,
             node: required::<String>(&mut matches, id::NODE)?,

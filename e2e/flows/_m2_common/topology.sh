@@ -22,17 +22,28 @@
 # all other nodes dial it, and f01_cleanup removes it. A flow that talks to another
 # node sets F01_NODE and F01_ADDR to it before f01_stop_capture.
 #
-# What the node cannot do yet is not faked: it cannot serve a private network, so
-# the four nodes of the public network take new identities (the options of the
-# nodes of F09) and priv1 and priv2 take none; the private part of a flow is a surface check of
-# the flow.
+# The four nodes of the public network take new identities (the options of the nodes of F09) and
+# priv1 and priv2 take none. A flow that sets M2_PRIVATE_NETWORK before m2_topology_up gets that
+# private network on both, priv1 and priv2: their operator key and their network key file are the
+# fixed public test values of $M2_PNET_FILE, every other node draws an operator key of its own. A
+# flow that does not set it runs the six nodes on the public network alone.
 
 # shellcheck source=../../kad-dht/identity.sh
 . e2e/kad-dht/identity.sh
 
+# The fixed test values of the private nodes, and the port of their private network.
+M2_PNET_FILE=crates/crypto/tests/vectors/pnet_key_file.txt
+M2_PRIVATE_PORT=4002
+
 # m2_node_names: the six nodes besides the Kademlia server.
 m2_node_names() {
   echo "pub1 pub2 pub3 both priv1 priv2"
+}
+
+# m2_start_order: the same six in the order of their start: `both` comes last, because it dials the
+# other two nodes of the private network and needs their addresses.
+m2_start_order() {
+  echo "pub1 pub2 pub3 priv1 priv2 both"
 }
 
 # m2_container <short name>, m2_volume <short name>: the names of the run.
@@ -67,13 +78,14 @@ m2_preflight() {
 }
 
 # m2_run_node <container> <volume> [docker run argument]...: one node of the
-# topology, locked down like the nodes of F09 (init process, read-only root, all
+# topology, with an operator key drawn for it unless this run made its key volume already,
+# locked down like the nodes of F09 (init process, read-only root, all
 # capabilities dropped, no-new-privileges, pid and memory limits, one named
 # volume on /data, the user of the image). The extra arguments are put before the
 # image. Waits until it is healthy and sets M2_NODE_ADDR to its dialable address.
 m2_run_node() {
   m2rn_name=$1; m2rn_volume=$2; shift 2
-  f01_make_node_key "$m2rn_volume" "$F01_DIR"
+  f01_owns "$m2rn_volume-key" || f01_make_node_key "$m2rn_volume" "$F01_DIR"
   docker run -d --name "$m2rn_name" --network "$F01_NETWORK" -v "$m2rn_volume:/data" \
     --mount "type=volume,src=$m2rn_volume-key,dst=$F01_KEY_MOUNT,volume-subpath=operator-key,readonly" \
     -e "PIGEON_OPERATOR_KEY_FILE=$F01_KEY_MOUNT" \
@@ -130,6 +142,92 @@ m2_dht_image_prepare() {
     || { tail -n 150 "$F01_DIR/build-kad-dht.log" >&2; die "kad-dht image build failed (last 150 lines above, full log $F01_DIR/build-kad-dht.log)"; }
 }
 
+# m2_private_names: the nodes of the private network.
+m2_private_names() {
+  echo "both priv1 priv2"
+}
+
+# m2_pnet_row <row>: the hexadecimal value of one row of $M2_PNET_FILE; dies when there is none.
+m2_pnet_row() {
+  m2pr_value=$(awk -v row="$1 =" '$1 " " $2 == row { print $3 }' "$M2_PNET_FILE") || die "M2: cannot read $M2_PNET_FILE (reason above)"
+  case "$m2pr_value" in ""|*[!0-9a-f]*) die "M2: $M2_PNET_FILE has no single hexadecimal row '$1'" ;; esac
+  printf '%s\n' "$m2pr_value"
+}
+
+# m2_put_node_file <volume> <name> <hex>: writes the bytes into a volume that a node mounts, as the
+# user of the node and for that user alone, and proves both with stat. The image of the node is
+# created on the volume first, never started: Docker then gives the root of a new volume the owner
+# of /data in the image.
+m2_put_node_file() {
+  m2pn_volume=$1; m2pn_name=$2; m2pn_hex=$3
+  m2pn_container=$(m2_container put)
+  m2pn_log="$F01_DIR/put-$m2pn_volume.log"
+  f01_own "$m2pn_container"
+  docker create --name "$m2pn_container" -v "$m2pn_volume:/data" "$F01_NODE_IMAGE" >"$m2pn_log" 2>&1 \
+    || { cat "$m2pn_log" >&2; die "M2: cannot create the container that opens $m2pn_volume"; }
+  docker rm -v "$m2pn_container" >>"$m2pn_log" 2>&1 || { cat "$m2pn_log" >&2; die "M2: cannot remove $m2pn_container"; }
+  # shellcheck disable=SC2016 # expanded by the shell of the container
+  m2pn_stat=$(canary_hex_to_bytes "$m2pn_hex" | docker run -i --rm --name "$m2pn_container" --network none --user 65532:65532 \
+    --read-only --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 16 --memory 64m \
+    -v "$m2pn_volume:/data" --entrypoint sh "$F01_CAP_IMAGE" \
+    -c 'set -e; umask 077; cat >"/data/$1"; stat -c "%u:%g %a %s" "/data/$1"' sh "$m2pn_name" 2>>"$m2pn_log") \
+    || { cat "$m2pn_log" >&2; die "M2: cannot write $m2pn_name into $m2pn_volume"; }
+  [ "$m2pn_stat" = "65532:65532 600 $(( ${#m2pn_hex} / 2 ))" ] || die "M2: $m2pn_name in $m2pn_volume has the wrong owner, mode or size: '$m2pn_stat'"
+  pass "M2: $m2pn_name in $m2pn_volume: owner, mode and size '$m2pn_stat'"
+}
+
+# m2_provision_private_node <short name>: the fixed operator key and the network key file sealed
+# under it, in the volumes of a node that has not started yet.
+m2_provision_private_node() {
+  m2pp_volume=$(m2_volume "$1")
+  m2pp_key=$(m2_pnet_row operator-key)
+  m2pp_locator=$(m2_pnet_row locator)
+  m2pp_sealed=$(m2_pnet_row pnet-private)
+  m2_volume_create M2 "$m2pp_volume-key"
+  m2_put_node_file "$m2pp_volume-key" operator-key "$m2pp_key"
+  m2_put_node_file "$m2pp_volume" "pnet.$m2pp_locator.v1" "$m2pp_sealed"
+}
+
+# m2_private_addr_of <log text> <port>: the one dialable address of a private network in the log of
+# a node: not a loopback one, with the port and a PeerId. "" and exit 1 when there is none or more.
+m2_private_addr_of() {
+  printf '%s\n' "$1" | LC_ALL=C awk -v port="$2" '
+    /private network listening/ {
+      gsub(/\033\[[0-9;]*m/, "")
+      for (i = 1; i <= NF; i++) {
+        if ($i !~ /^addr=\/ip4\/[0-9.]+\/tcp\/[0-9]+\/p2p\/[A-Za-z0-9]+$/) continue
+        split($i, part, "/")
+        if (part[3] !~ /^127\./ && part[5] == port) { found = substr($i, 6); n++ }
+      }
+    }
+    END { if (n != 1) exit 1; print found }'
+}
+
+# m2_private_addr <short name>: that address of a running node.
+m2_private_addr() {
+  m2pa_log=$(docker logs "$(m2_container "$1")" 2>&1) || return 1
+  m2_private_addr_of "$m2pa_log" "$M2_PRIVATE_PORT"
+}
+
+# m2_all_different <value>...: 0 when there is a value, none is empty and no two are the same.
+m2_all_different() {
+  [ "$#" -gt 0 ] || return 1
+  printf '%s\n' "$@" | awk '$0 == "" || $0 in seen { bad = 1 } { seen[$0] = 1 } END { exit bad }'
+}
+
+# m2_check_private_peers: dies when two nodes of the private network have one PeerId, there or on
+# the public network: they share an operator key, and each must have drawn its own identities.
+m2_check_private_peers() {
+  set --
+  for m2cp_short in $(m2_private_names); do
+    m2cp_private=$(m2_private_addr "$m2cp_short") || die "M2: $m2cp_short printed no single private address on port $M2_PRIVATE_PORT"
+    m2cp_public=$(m2_addr "$m2cp_short") || die "M2: $m2cp_short printed no public address"
+    set -- "$@" "${m2cp_private##*/}" "${m2cp_public##*/}"
+  done
+  m2_all_different "$@" || die "M2: two identities of the private nodes are the same: $*"
+  pass "M2: the private nodes have $# different PeerIds"
+}
+
 # m2_topology_up: the internal network (Docker picks the subnet), the volumes, the
 # capture (started before the nodes, so the first packet is in the pcap), the
 # Kademlia server and the six nodes. Sets M2_DHT_ADDR. Needs F01_DIR; the images of
@@ -137,6 +235,9 @@ m2_dht_image_prepare() {
 m2_topology_up() {
   m2_bind_names
   m2_dht_image_prepare
+  if [ -n "${M2_PRIVATE_NETWORK:-}" ] && [ "$M2_PRIVATE_NETWORK" != "$(m2_pnet_row network-id)" ]; then
+    die "M2: $M2_PNET_FILE holds no key file for the network $M2_PRIVATE_NETWORK"
+  fi
   docker network create --internal "$F01_NETWORK" >"$F01_DIR/network-create.log" 2>&1 \
     || { cat "$F01_DIR/network-create.log" >&2; die "M2: cannot create the network"; }
   f01_own "$F01_NETWORK"
@@ -150,13 +251,28 @@ m2_topology_up() {
   f01_start_capture
   m2_run_dht
   M2_DHT_ADDR=$M2_NODE_ADDR
-  for m2tu_short in $(m2_node_names); do
+  m2tu_peers=""
+  for m2tu_short in $(m2_start_order); do
+    set -- -e PIGEON_PEERS="$M2_DHT_ADDR"
     case "$m2tu_short" in
-      priv*) m2_run_node "$(m2_container "$m2tu_short")" "$(m2_volume "$m2tu_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" ;;
-      *) m2_run_node "$(m2_container "$m2tu_short")" "$(m2_volume "$m2tu_short")" -e PIGEON_PEERS="$M2_DHT_ADDR" \
-           -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 ;;
+      priv*) ;;
+      *) set -- "$@" -e PIGEON_ALLOW_NEW_IDENTITIES=true -e PIGEON_MAX_IDENTITIES=4 ;;
+    esac
+    case "${M2_PRIVATE_NETWORK:+private}:$m2tu_short" in
+      private:both|private:priv*)
+        m2_provision_private_node "$m2tu_short"
+        set -- "$@" -e PIGEON_PRIVATE_NETWORKS="$M2_PRIVATE_NETWORK" \
+          -e PIGEON_PRIVATE_LISTEN="$M2_PRIVATE_NETWORK=/ip4/0.0.0.0/tcp/$M2_PRIVATE_PORT"
+        if [ "$m2tu_short" = both ]; then set -- "$@" -e PIGEON_PRIVATE_PEERS="$m2tu_peers"; fi ;;
+    esac
+    m2_run_node "$(m2_container "$m2tu_short")" "$(m2_volume "$m2tu_short")" "$@"
+    case "${M2_PRIVATE_NETWORK:+private}:$m2tu_short" in
+      private:priv*)
+        m2tu_address=$(m2_private_addr "$m2tu_short") || die "M2: $m2tu_short printed no single private address on port $M2_PRIVATE_PORT"
+        m2tu_peers="${m2tu_peers:+$m2tu_peers,}$M2_PRIVATE_NETWORK=$m2tu_address" ;;
     esac
   done
+  if [ -n "${M2_PRIVATE_NETWORK:-}" ]; then m2_check_private_peers; fi
   log "M2: Kademlia server on $M2_DHT_ADDR; started $(m2_node_names)"
 }
 
@@ -206,7 +322,7 @@ m2_cleanup_extra() {
   m2ce_rc=0
   if [ "$F01_OWNED" = " " ]; then return 0; fi
   m2ce_names=$(docker ps -a --format '{{.Names}}') || { log "M2 cleanup: cannot list containers (reason above)"; return 1; }
-  for m2ce_short in $(m2_node_names); do
+  for m2ce_short in $(m2_node_names) put; do
     m2ce_c=$(m2_container "$m2ce_short")
     if f01_listed "$m2ce_names" "$m2ce_c"; then
       if f01_owns_or_runs "$m2ce_c"; then docker rm -f -v "$m2ce_c" >/dev/null || { log "M2 cleanup: could not remove container $m2ce_c"; m2ce_rc=1; }; fi

@@ -31,7 +31,7 @@ pub(crate) use self::pending::{Keep, KeptCopy, Recipients};
 use crate::profile::write_setting;
 use crate::{
     error::{SdkError, StoreCause, UnsentRefused},
-    profile::{Profile, duration_ms, read_setting, wall_clock::unix_seconds},
+    profile::{Profile, UseOfNetwork, duration_ms, read_setting, wall_clock::unix_seconds},
 };
 use pigeon_core::history::{row_id::RowId, settings::HistorySettings};
 use pigeon_core::outbox::{
@@ -152,16 +152,28 @@ impl Profile {
     /// the next route that replaces the queued copy of its id, the one new seal of a copy that
     /// awaits its acknowledgement, or the one seal of a pending text, which deletes the pending row
     /// of its id. Returns the index of the history row this transaction wrote.
+    ///
+    /// `used` is the use of the network the copy goes in, as its send began: a copy for another
+    /// network is refused as `CopyInvalid`, and a use that is over as `NetworkNotInUse`.
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one queued copy: where it is written, by which right, for whom, what and when"
+    )]
     pub(in crate::profile) fn enqueue_in(
         &self,
         transaction: &Transaction<'_>,
+        used: &UseOfNetwork,
         device: &RemoteDevice,
         queue: &QueueCopy,
         entry: Entry<'_>,
         sealed: SealedBlob<'_>,
         now: u64,
     ) -> Result<Option<u64>, EnqueueError> {
+        if queue.route.network() != used.as_proto().as_bytes() {
+            return Err(StoreError::from(OutboxError::CopyInvalid).into());
+        }
+        self.in_use_in(transaction, used)?;
         let address = SessionRecordAddress::of(device)
             .map_err(|_| StoreError::from(OutboxError::AddressInvalid))?;
         let settings = self.outbox_settings();
@@ -477,9 +489,11 @@ impl Profile {
             admission,
             text: None,
         };
+        let used = self.use_for_tests(queue.route.network());
         Ok(self.database.transaction(|transaction| {
             self.enqueue_in(
                 transaction,
+                &used,
                 device,
                 queue,
                 entry,

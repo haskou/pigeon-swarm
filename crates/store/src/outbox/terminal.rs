@@ -9,8 +9,9 @@
 //! 2.6.2): failed 1 expired, 2 unreachable, 4 unacknowledged, 5 unanswered
 //! (3 is never written and never read); dropped 1 revoked, 2 account sealed, 3
 //! device not active, 4 contact gone, 5 history gone, 6 own device removed
-//! before the seal, 7 own device removed while queued. Anything else is not a
-//! record.
+//! before the seal, 7 own device removed while queued, 8 use of the network
+//! ended before the seal, 9 use of the network ended while queued. Anything
+//! else is not a record.
 
 use pigeon_core::outbox::{
     MESSAGE_ID_LEN, MessageId,
@@ -109,6 +110,8 @@ const fn state_bytes(state: DeliveryState) -> Option<(u8, u8)> {
         DeliveryState::Dropped(DropReason::HistoryGone) => Some((STATE_DROPPED, 5)),
         DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent) => Some((STATE_DROPPED, 6)),
         DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued) => Some((STATE_DROPPED, 7)),
+        DeliveryState::Dropped(DropReason::NetworkEndedUnsent) => Some((STATE_DROPPED, 8)),
+        DeliveryState::Dropped(DropReason::NetworkEndedQueued) => Some((STATE_DROPPED, 9)),
     }
 }
 
@@ -129,6 +132,8 @@ const fn state_of_bytes(state: u8, reason: u8) -> Option<DeliveryState> {
         (STATE_DROPPED, 5) => Some(DeliveryState::Dropped(DropReason::HistoryGone)),
         (STATE_DROPPED, 6) => Some(DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent)),
         (STATE_DROPPED, 7) => Some(DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued)),
+        (STATE_DROPPED, 8) => Some(DeliveryState::Dropped(DropReason::NetworkEndedUnsent)),
+        (STATE_DROPPED, 9) => Some(DeliveryState::Dropped(DropReason::NetworkEndedQueued)),
         _ => None,
     }
 }

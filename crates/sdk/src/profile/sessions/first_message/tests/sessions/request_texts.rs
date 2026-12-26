@@ -89,7 +89,7 @@ async fn a_first_and_a_later_text_are_stored_with_their_owed_ids_and_neither_is_
     let received = bob
         .profile
         .inbox(clock())
-        .reading(&network(b"public"))
+        .reading(&bob.profile.use_for_tests(b"public"))
         .open(&bob.account, &later);
 
     let Ok(Received::Request(account)) = received else {
@@ -206,7 +206,10 @@ async fn a_text_over_the_bound_is_not_kept_not_owed_and_arrives_in_the_chat_when
     );
     // The one new seal of the sender is judged again: the account is accepted now.
     let again = send_id(&alice, &mut bob, &long("b"), id(3)).await;
-    let mut inbox = bob.profile.inbox(clock()).reading(&network(b"public"));
+    let mut inbox = bob
+        .profile
+        .inbox(clock())
+        .reading(&bob.profile.use_for_tests(b"public"));
     let (received, replies) = open_in(&bob, &mut inbox, &again).unwrap();
     assert_eq!(received.as_slice(), long("b"));
     assert!(replies.ack.is_some(), "it is acknowledged");

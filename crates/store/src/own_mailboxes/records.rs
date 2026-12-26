@@ -43,11 +43,12 @@ pub(super) fn network_of_name(name: &str) -> Result<NetworkId, StoreError> {
 
 /// The name of the write key record of `mailbox_id` at `version`.
 pub(super) fn write_key_name(mailbox_id: &MailboxId, version: u64) -> String {
-    format!(
-        "{WRITE_KEY_PREFIX}{}.{}",
-        mailbox_id_hex(mailbox_id),
-        version_hex(version)
-    )
+    write_key_prefix(mailbox_id) + &version_hex(version)
+}
+
+/// The start of the name of every write key record of `mailbox_id`.
+pub(super) fn write_key_prefix(mailbox_id: &MailboxId) -> String {
+    format!("{WRITE_KEY_PREFIX}{}.", mailbox_id_hex(mailbox_id))
 }
 
 /// The value of a mailbox record.

@@ -19,9 +19,8 @@
 #![deny(clippy::wildcard_enum_match_arm)] // state table (spec 3.2.1): list every variant, no `_`
 
 use pigeon_platform::error_chain::chain_text;
-use pigeon_proto::identity_records::NetworkId;
 
-use super::{Profile, pending_publication::Refill};
+use super::{Profile, UseOfNetwork, pending_publication::Refill};
 use crate::{
     directory::DirectoryClient,
     error::{TransportError, is_refusal},
@@ -111,22 +110,22 @@ impl PrekeyStep {
 }
 
 impl Profile {
-    /// Keeps the prekeys of this device at one node of `network` for one day:
-    /// the static step, then the refill of the one-time pool. A failed part is
-    /// logged without a key and does not stop the next. A call that is dropped
-    /// leaves the rest of `step` to the next one; each call reads the records
-    /// again, so a device that was removed meanwhile sends nothing. The part whose connection was
-    /// lost is done once more, with the same bytes.
+    /// Keeps the prekeys of this device at one node of the network of `used` for one day: the
+    /// static step, then the refill of the one-time pool. A failed part is logged without a key and
+    /// does not stop the next. A call that is dropped leaves the rest of `step` to the next one;
+    /// each call reads the records again, so a device that was removed meanwhile sends nothing, and
+    /// nothing is signed or sent once the use `used` is over. The part whose connection was lost is
+    /// done once more, with the same bytes.
     pub(in crate::profile) async fn keep_prekeys<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
-        network: &NetworkId,
+        used: &UseOfNetwork,
         step: &mut PrekeyStep,
     ) {
         if matches!(step.stage, Stage::Static) {
             // Once more at most, so nothing that a node answers keeps the step here.
             for _ in 0..2 {
-                let kept = self.keep_static_prekeys(directory).await;
+                let kept = self.keep_static_prekeys(directory, used).await;
                 let failed = kept.unwrap_or_else(|error| {
                     tracing::warn!(error = %chain_text(&error), "the static prekeys were not kept");
                     None
@@ -143,7 +142,7 @@ impl Profile {
                 return;
             };
             let refilled = self
-                .refill_one_time_prekeys(network, directory, refill, &mut step.reached)
+                .refill_one_time_prekeys(used, directory, refill, &mut step.reached)
                 .await;
             let Err(error) = refilled else {
                 return;

@@ -11,7 +11,7 @@ use pigeon_crypto::work_count;
 use pigeon_core::outbox::state::{DeliveryState, DropReason};
 
 use super::{own_support::*, revoked_support::*, *};
-use crate::profile::{CopyRoute, QueueCopy, test_mailboxes::add_own_mailbox};
+use crate::profile::{CopyRoute, QueueCopy};
 
 /// What `one` holds after a sibling's first message was opened and the
 /// sibling's key gave a grant: the sibling's session row, the grants of its key
@@ -119,7 +119,6 @@ async fn a_failing_step_of_the_observation_rolls_the_deletion_back_with_the_revo
     let Siblings { one, two } = &held.siblings;
     // The schedule step reads the stored rotation mark after the rows went: one
     // that does not decode fails the step, and the transaction with it.
-    add_own_mailbox(&one.profile, b"public");
     one.profile
         .database
         .put("own.rotation_mark.v1", b"not a mark")
@@ -205,7 +204,6 @@ async fn a_failing_observation_keeps_the_copies_queued_with_the_rows() {
     let held = one_holding_what_device_two_gave().await;
     let Siblings { one, two } = &held.siblings;
     let copy = plant_copy(one, two);
-    add_own_mailbox(&one.profile, b"public");
     one.profile
         .database
         .put("own.rotation_mark.v1", b"not a mark")

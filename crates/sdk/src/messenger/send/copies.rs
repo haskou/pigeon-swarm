@@ -120,7 +120,7 @@ pub enum FailedReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_enums,
-    reason = "the closed set of the seven ways a copy is dropped, which a chat screen words one by one"
+    reason = "the closed set of the nine ways a copy is dropped, which a chat screen words one by one"
 )]
 pub enum DroppedReason {
     /// The key of the device the copy was for was revoked.
@@ -138,6 +138,11 @@ pub enum DroppedReason {
     /// This device was removed from its account while the copy was queued: no node said that it
     /// took the copy, and one may have.
     OwnDeviceRemovedQueued,
+    /// The use of the network of the text ended on this device before any node had it.
+    NetworkEndedUnsent,
+    /// The use of the network of the copy ended on this device: no node said that it took the
+    /// copy, and one may have.
+    NetworkEndedQueued,
 }
 
 /// Where a queued copy is in its life. A copy leaves `Queued` once and never
@@ -154,7 +159,8 @@ pub enum DeliveryState {
     /// Kept for a device whose keys have not arrived: nothing is sealed yet, and the text waits in
     /// the local history. It is sealed and queued once a node serves the keys, and ends as
     /// `Failed(Expired)` at the age limit, or as `Dropped` when the device, the contact or the
-    /// text is gone, or this device was removed from its account.
+    /// text is gone, this device was removed from its account, or the use of its network ended
+    /// here.
     Pending,
     /// Sealed and stored, not yet taken by a node: it is sent again, also after
     /// a restart.
@@ -206,6 +212,12 @@ impl DeliveryState {
             }
             CoreState::Dropped(DropReason::OwnDeviceRemovedQueued) => {
                 Self::Dropped(DroppedReason::OwnDeviceRemovedQueued)
+            }
+            CoreState::Dropped(DropReason::NetworkEndedUnsent) => {
+                Self::Dropped(DroppedReason::NetworkEndedUnsent)
+            }
+            CoreState::Dropped(DropReason::NetworkEndedQueued) => {
+                Self::Dropped(DroppedReason::NetworkEndedQueued)
             }
         }
     }

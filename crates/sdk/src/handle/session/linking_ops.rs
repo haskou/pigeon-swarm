@@ -199,9 +199,7 @@ async fn apply<C>(
 where
     C: DirectoryConnector,
 {
-    let account = profile
-        .device_account()
-        .map_err(|_| SdkError::SeedUnreadable)?;
+    let account = profile.unsealed_account()?;
     let account_id = account.account_id()?;
     let records = profile
         .published_records(&account_id)?

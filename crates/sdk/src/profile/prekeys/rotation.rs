@@ -28,7 +28,7 @@ use crate::{
     error::TransportError,
     port::DirectoryNode,
     profile::{
-        Profile,
+        Profile, UseOfNetwork,
         pending_publication::{PublicationState, signed_floor::StoredFloor},
     },
 };
@@ -47,17 +47,19 @@ pub(in crate::profile) use on_its_way::BundleOnItsWay;
 const RECORD_NAME: &str = "prekeys.rotation.v1";
 
 impl Profile {
-    /// Runs one static prekey step on `directory`, the class N
-    /// connection of the receiver's intro node (rows P1 and P2 to P4, in the
-    /// module documentation). Errors: [`RotationError`] for a damaged or
-    /// missing record, a seed that does not open when due, a removed device or
-    /// the store; [`Profile::keep_prekeys`] logs it. Returns how the request
+    /// Runs one static prekey step on `directory`, the class N connection of
+    /// the receiver's intro node (rows P1 and P2 to P4, in the module
+    /// documentation), while the use `used` lasts: after it nothing is rotated
+    /// either. Errors: [`RotationError`] for a damaged or missing record, a
+    /// seed that does not open when due, a removed device, a use that is over
+    /// or the store; [`Profile::keep_prekeys`] logs it. Returns how the request
     /// failed, if it did.
     pub(super) async fn keep_static_prekeys<N: DirectoryNode>(
         &self,
         directory: &mut DirectoryClient<N>,
+        used: &UseOfNetwork,
     ) -> Result<Option<TransportError>, RotationError> {
-        let permit = self.refuse_sending_when_removed()?;
+        let permit = self.permit_in(used)?;
         let Some(kept) = self.settle_static_pair()? else {
             return Ok(None);
         };

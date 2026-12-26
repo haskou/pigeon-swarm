@@ -102,7 +102,7 @@ impl FanOutProgress {
         self.turns.remove(account);
     }
 
-    /// The node at `address` did not answer, so the run ends at `account`.
+    /// The node that had to answer for `account` did not, so the run ends there.
     pub(in crate::messenger) fn stop_at(&mut self, account: AccountBytes) {
         self.stopped = Some(account);
     }

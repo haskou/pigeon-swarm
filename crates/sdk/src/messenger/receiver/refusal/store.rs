@@ -132,6 +132,7 @@ pub(super) fn of_store_error(error: StoreError) -> Refusal {
             | MailboxError::OwnMailboxAlreadyExists
             | MailboxError::OwnMailboxChanged
             | MailboxError::OwnMailboxNotStored
+            | MailboxError::NetworkNotInUse
             | MailboxError::OwnMailboxWriteKeyNotNew
             | MailboxError::OwnMailboxVersionExhausted
             | MailboxError::MailboxKeyDoesNotOpen

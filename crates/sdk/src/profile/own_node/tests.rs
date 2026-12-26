@@ -103,6 +103,28 @@ fn a_node_that_holds_an_older_version_is_not_named() {
     );
 }
 
+#[test]
+fn a_node_noted_before_the_end_of_the_use_is_not_named_after_a_new_use() {
+    let scene = scene();
+    let before = fresh_mailbox(&scene);
+    let network = crate::identifiers::NetworkId::from_proto(before.network().clone());
+    scene.profile.mark_at(&before, &address(1)).unwrap();
+    scene
+        .profile
+        .note_reading_node(before.network(), &address(1));
+    let named = scene.profile.own_grant_node(&before).unwrap();
+    assert_eq!(named, Some(node_for_tests(1)));
+
+    scene.profile.end_network(&network, false).unwrap();
+    scene
+        .profile
+        .use_network_again(&network, &scene.clock)
+        .unwrap();
+
+    let again = scene.profile.load(&network).unwrap().unwrap();
+    assert_eq!(scene.profile.own_grant_node(&again).unwrap(), None);
+}
+
 /// Killer: two nodes at the current version (the device moved between nodes) are not two
 /// answers: the one this run reads is named, the other is not.
 #[test]

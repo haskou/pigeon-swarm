@@ -10,6 +10,7 @@ all-features = true
 
 [advisories]
 unmaintained = "workspace"
+unsound = "all"
 yanked = "warn"
 # The same entry as the root deny.toml. An ignore entry that no longer matches the lock
 # fails the check, so it goes in the same change that drops the affected version.

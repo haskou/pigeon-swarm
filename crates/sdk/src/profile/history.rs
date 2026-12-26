@@ -131,7 +131,7 @@ impl Profile {
             #[cfg(test)]
             fault_hook::fail_when_armed()?;
             if let Some((entry, first_seen)) = named
-                && let Some(seen) = Self::add_shown_id_in(transaction, entry, first_seen)?
+                && let Some(seen) = self.add_shown_id_in(transaction, entry, first_seen)?
             {
                 return Ok(Some(seen));
             }
@@ -215,8 +215,8 @@ impl Profile {
         let device = pigeon_crypto::device::DeviceId::new(1).unwrap();
         let holder = contact.holder_of(device).unwrap();
         let sender = self.lists_fetched.confirm(&holder).unwrap();
-        let network = crate::test_network::network(b"public");
-        let named = ShownId::new(&holder, id, self.history_time_ms(), Some(&network));
+        let used = self.use_for_tests(b"public");
+        let named = ShownId::new(&holder, id, self.history_time_ms(), Some(&used));
         let recorded = self.record_received_text(&sender, text, Some(&named));
         assert_eq!(recorded.history, None);
         !matches!(recorded.id, IdState::Present(_))

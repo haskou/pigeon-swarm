@@ -38,7 +38,7 @@ async fn by_intro_then(intro: Answer) -> Result<Delivery, SdkError> {
             &[NAMED_NODE],
             &correspondent.id(),
             DeviceId::new(1).unwrap(),
-            &scene.network,
+            &scene.profile.use_for_tests(scene.network.as_bytes()),
         )
         .await;
 
@@ -93,7 +93,7 @@ async fn the_route_makes_a_device_unreachable_when_one_node_refuses_and_one_is_s
             &["refusing-node", "silent-node"],
             &correspondent.id(),
             device,
-            &scene.network,
+            &scene.profile.use_for_tests(scene.network.as_bytes()),
         )
         .await;
 

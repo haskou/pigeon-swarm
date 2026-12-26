@@ -244,6 +244,12 @@ impl Recording {
         let _turn = self.0.owner.lock().await;
     }
 
+    /// Work of the library that takes `work`: every command waits behind it.
+    pub(in crate::backend::chat) async fn works_for(&self, work: Duration) {
+        let _turn = self.0.owner.lock().await;
+        tokio::time::sleep(work).await;
+    }
+
     /// From now on the removal of a device waits for `waits`.
     pub(in crate::backend::chat) fn removal_waits_for(&self, waits: Vec<RemovalWait>) {
         *self.0.removal_waits.borrow_mut() = waits;

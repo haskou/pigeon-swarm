@@ -486,6 +486,35 @@ async fn a_silent_queue_hides_the_mailbox_for_two_calls_of_a_program_that_pauses
     }
 }
 
+/// The call with which the owned handle reads once, as the application does while its node is away.
+#[tokio::test(start_paused = true)]
+async fn a_poll_that_hands_out_asks_anew_for_a_read_that_the_call_before_asked_for_late() {
+    let (fixture, node) = (Fixture::new(), Node::timed());
+    let (mut receiver, time) = with_time(&fixture, &node, true).await;
+    time.during(windows(&mut receiver, 1)).await;
+    let reads = || node.reads_of(BlobSource::IntroQueue).len();
+    let before = reads();
+    time.passes_at_once(56 * SECOND).await;
+    // The read gets to its 60 s while this call reads the mailbox for news, so the call asks for it
+    // again after that.
+    node.silence(BlobSource::Mailbox, true);
+    node.notice(BlobSource::Mailbox);
+    let late = time.during(async {
+        tokio::join!(receiver.receive(10 * SECOND, SECOND), async {
+            TokioTimer.sleep(5 * SECOND).await;
+            node.answer_the_read_that_is_out(BlobSource::Mailbox);
+        })
+    });
+    assert!(late.await.0.is_err(), "nothing arrived");
+    assert_eq!(reads(), before + 1, "asked for late");
+
+    time.passes_at_once(31 * SECOND).await;
+    let polled = timeout(&TokioTimer, SECOND / 10, receiver.poll_handing()).await;
+
+    assert!(polled.is_err(), "the queue is still silent");
+    assert_eq!(reads(), before + 2, "its number can not be signed any more");
+}
+
 // The age of a read and of an outcome
 
 #[tokio::test(start_paused = true)]

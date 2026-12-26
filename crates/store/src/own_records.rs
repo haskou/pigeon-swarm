@@ -215,8 +215,9 @@ pub enum Observed<'a> {
     /// before its baseline exists, ADR 0027 section 2.6): no anchor may be
     /// stored.
     NoBaseline,
-    /// The list bytes do not change, only the mark does (the confirmation of
-    /// a recovery's listing): the new list must be the stored one.
+    /// The list bytes do not change, only the mark (the confirmation of a
+    /// recovery's listing) or the identity document (one with more networks)
+    /// does: the new list must be the stored one.
     SameList,
 }
 

@@ -8,9 +8,9 @@
 //! the own list, observed first and verified by the caller after it; X1b
 //! [`ServedDeviceList::observe_to_learn`], a learning exit, which verifies the list first and
 //! observes it only when it verifies, after which the held own list may adopt it (spec section
-//! 3.10.4 point 4; only the re-check, the fetch of a send to a sibling and the fetch a refused
-//! sibling message triggers take it); X2 [`ServedDeviceList::of_contact`], another account's list,
-//! refused for the own one; X3 [`ServedDeviceList::for_new_device`], the wait of a new device
+//! 3.10.4 point 4; only the re-check, the fetch of a send to a sibling, the fetch a refused
+//! sibling message triggers and the join of a network take it); X2
+//! [`ServedDeviceList::of_contact`], another account's list, refused for the own one; X3 [`ServedDeviceList::for_new_device`], the wait of a new device
 //! before its activation, only for the account its accepted provisioning names; X4
 //! [`ServedDeviceList::for_recovery`], before any profile exists, only for the account the seed
 //! derives; X5 [`ServedDeviceList::is`], a comparison with no bytes out. Every exit that names an

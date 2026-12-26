@@ -107,6 +107,7 @@ impl Profile {
             contact_sweep: _,
             reading_nodes: _,
             empty_reads: _,
+            new_uses: _,
             bundle_on_its_way: _,
             refused_lists: _,
             history_retention_schedule: _,

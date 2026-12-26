@@ -153,33 +153,31 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             })
         }
         Command::AcceptInvitation(args) => accept_invitation(args),
-        Command::AddContact(args) => {
-            let mut input = read_input(&args.profile)?;
-            let (profile, mut notices) =
-                profile::open_profile(&args.profile, &mut input, Needs::ConfirmedAccount)?;
-            // At unlock, before any network request (ADR 0027 section 2.4).
-            notices.report();
-            notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
-                let mut output = std::io::stdout().lock();
-                runtime()?.block_on(commands::add_contact(args, profile, &mut output))?;
-                Ok(())
-            })
-        }
+        Command::AddContact(args) => printing_command(&args.profile, |runtime, profile, out| {
+            runtime.block_on(commands::add_contact(args, profile, out))
+        }),
+        Command::ListNetworks(args) => printing_command(&args.profile, |runtime, profile, out| {
+            runtime.block_on(commands::list_networks(args, &profile, out))
+        }),
+        Command::JoinNetwork(args) => printing_command(&args.profile, |runtime, profile, out| {
+            runtime.block_on(commands::join_network(args, &profile, out))
+        }),
+        Command::EndNetwork(args) => local_command(&args.profile, |profile| {
+            commands::end_network(args, profile, &mut std::io::stdout().lock())
+        }),
+        Command::UseNetwork(args) => local_command(&args.profile, |profile| {
+            commands::use_network(args, profile, &mut std::io::stdout().lock())
+        }),
         Command::Verify(args) => trust_command(args, |args, profile, stdin, output| {
             commands::verify(args, profile, stdin, output)
         }),
         Command::Reconfirm(args) => trust_command(args, |args, profile, stdin, output| {
             commands::reconfirm(args, profile, stdin, output)
         }),
-        Command::AnswerChange(args) => {
-            let mut input = read_input(&args.profile)?;
-            let profile = profile::unlock_profile(&args.profile, &mut input, Needs::ProfileOnly)?;
-            let mut notices = profile::notice_reporter(&profile)?;
-            // The pending notices come before the output, the one being
-            // answered included.
-            notices.report();
-            Ok(commands::answer_change(args, &profile)?)
-        }
+        // The pending notices come before the output, the one being answered included.
+        Command::AnswerChange(args) => local_command(&args.profile, |profile| {
+            commands::answer_change(args, profile)
+        }),
         Command::DeleteHistory(args) => local_command(&args.profile, |profile| {
             commands::delete_history(args, profile, &mut std::io::stdout().lock())
         }),
@@ -211,8 +209,32 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-/// `delete-history` and `history-retention`: the profile opens with the password line alone,
-/// its notices are reported, and `command` runs on it. No node is contacted.
+/// `add-contact`, `list-networks` and `join-network`: the profile opens with the password line, its
+/// notices are reported at unlock, before any network request (ADR 0027 section 2.4), and
+/// `command` runs on it and prints to standard output.
+fn printing_command(
+    args: &ProfileArgs,
+    command: impl FnOnce(
+        &tokio::runtime::Runtime,
+        pigeon_sdk::Profile,
+        &mut std::io::StdoutLock<'_>,
+    ) -> Result<(), commands::CommandError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = read_input(args)?;
+    let (profile, mut notices) = profile::open_profile(args, &mut input, Needs::ConfirmedAccount)?;
+    notices.report();
+    notices.around(|_| -> Result<(), Box<dyn std::error::Error>> {
+        Ok(command(
+            &runtime()?,
+            profile,
+            &mut std::io::stdout().lock(),
+        )?)
+    })
+}
+
+/// The commands that change or read the profile alone (`delete-history`, `history-retention`,
+/// `contact-devices`, `answer-change`, `end-network` and `use-network`): the profile opens with the
+/// password line alone, its notices are reported, and `command` runs on it. No node is contacted.
 fn local_command(
     args: &ProfileArgs,
     command: impl FnOnce(&pigeon_sdk::Profile) -> Result<(), commands::CommandError>,

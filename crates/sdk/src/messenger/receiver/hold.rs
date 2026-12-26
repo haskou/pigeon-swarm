@@ -144,15 +144,19 @@ pub(super) enum OwnList {
 }
 
 impl<I: IntroNode> Desk<'_, '_, I> {
-    /// Begins the fetch of the wanted list, when it still is due.
+    /// Begins the fetch of the wanted list, when it still is due: it may have waited for another
+    /// work, while the contact was deleted or another receiver asked for its list.
     pub(super) fn begins_contact_list(&mut self) -> bool {
         let Some(contact) = self.work.wanted.take() else {
             return false;
         };
+        let Some(fetch) = self.profile.contact_list_fetch(contact) else {
+            return false;
+        };
         // The error of a fetch that is out is not known.
         self.work.list_error = None;
-        self.work.list = self.profile.contact_list_fetch(contact).ok();
-        self.work.list.is_some()
+        self.work.list = Some(fetch);
+        true
     }
 
     pub(super) async fn fetch_contact_list(&mut self) {

@@ -47,7 +47,9 @@ use crate::{
         LinkingError,
         test_support::{Existing, ManualMonotonic, manual_clock},
     },
-    mailbox_vault::{MailboxVault, ProvenNode, RegisteredAt as _, SendPermit, SharedVault},
+    mailbox_vault::{
+        MailboxVault, ProvenNode, RegisteredAt as _, RegisteringVault, SendPermit, SharedVault,
+    },
     new_device_draft::{MemoryDrafter, ProfileEnvironment},
     port::NodeConnector,
     registration::retry::RetrySchedule,
@@ -531,7 +533,9 @@ impl MailboxVault for RefusesTheSecondSend {
     ) -> Result<Option<AcceptedVersion>, pigeon_store::error::StoreError> {
         self.inner.registered_version(mailbox, node_peer_id)
     }
+}
 
+impl RegisteringVault for RefusesTheSecondSend {
     fn mark_registered(
         &self,
         mailbox: &OwnMailbox,

@@ -5,7 +5,7 @@
 # proves each one with a planted input that must pass and one that must fail.
 # Sourced by flow.sh. POSIX sh only.
 #
-# The token (red.sh header): `pigeon-cli list-networks` prints one whole line per
+# The token (run.sh header): `pigeon-cli list-networks` prints one whole line per
 # network of the identity that the node serves or that the identity is in:
 #   network=<hex id> status=available
 #   network=<hex id> status=not-available-from-this-node reach=<multiaddr>

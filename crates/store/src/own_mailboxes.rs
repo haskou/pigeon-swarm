@@ -6,10 +6,12 @@
 //! `WrappedMailboxWriteKey`). The types hold secrets, so they have no `Debug`, `Clone` or
 //! `Serialize`, and no error of this module carries a key, a mailbox id or a network id.
 //!
-//! Records: `mailbox.own.v1.<network>` (103 bytes), `mailbox.write-key.v1.<mailbox>.<version>`
-//! (95 bytes), `mailbox.registered.v1.<network>.<node peer id>` (43 to 297 bytes, module
-//! `registered`). The layouts, the derived mailbox id and the accepted risk R7 (the seal does not
-//! authenticate version or network) are in ADR 0021 section 2.5.3, `own_mailboxes.rs`.
+//! Records: `mailbox.own.v1.<network>` (103 bytes), `mailbox.write-key.v1.<mailbox>.<version>` (95
+//! bytes), `mailbox.registered.v1.<network>.<node peer id>` (43 to 297 bytes, module `registered`),
+//! and `mailbox.rest.v1.<network>` (103 bytes, module `rest`) in the place of the first one while
+//! the use of the network has ended on this device. The layouts, the derived mailbox id and the
+//! accepted risk R7 (the seal does not authenticate version or network) are in ADR 0021 section
+//! 2.5.3, `own_mailboxes.rs`.
 //! Rules: canonical form before any key is opened, and a value that is not exactly what this
 //! module writes is refused whole; a version goes up by one only ([`advance_in`]); a record is
 //! replaced only if it is still the bytes the caller read (`OwnMailboxChanged`); [`create_in`] and
@@ -18,14 +20,18 @@
 mod advance;
 mod records;
 mod registered;
+mod rest;
 
 pub use self::advance::{
     Advance, advance, advance_in, advance_with, discard_superseded_write_key_in,
 };
 pub use self::registered::{
     AcceptedVersion, StaleRegistrations, discard_stale_registrations_in, holds_registration,
-    mark_registered, move_registered_with, registered_version, stale_registrations,
+    mark_registered, mark_registered_with, move_registered_with, registered_version,
+    stale_registrations,
 };
+pub(crate) use self::rest::{count_in, rest_in};
+pub use self::rest::{is_in_use_in, is_resting, is_resting_in, wake_in};
 
 use pigeon_crypto::local_protection::RootKey;
 use pigeon_crypto::mailbox_key::{MailboxKey, MailboxPublicKey};
@@ -145,7 +151,8 @@ impl OwnMailbox {
 /// # Errors
 ///
 /// [`MailboxError::OwnMailboxAlreadyExists`] when the network already has a
-/// mailbox (nothing is written), [`StoreError::Protection`] or
+/// mailbox, [`MailboxError::NetworkNotInUse`] when its mailbox rests because the
+/// use of the network ended (nothing is written in both), [`StoreError::Protection`] or
 /// [`StoreError::Crypto`] when a key cannot be sealed, [`StoreError::BackendFault`].
 pub fn create(
     database: &Database,
@@ -182,6 +189,9 @@ pub fn create_in(
     write_key: &MailboxWriteKey,
     registration_version: u64,
 ) -> Result<MailboxId, StoreError> {
+    if is_resting_in(transaction, network)? {
+        return Err(StoreError::Mailbox(MailboxError::NetworkNotInUse));
+    }
     let mailbox_public = mailbox_key.public_key()?;
     let mailbox_id = mailbox_public.mailbox_id();
     let mailbox_record = MailboxRecord {

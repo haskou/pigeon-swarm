@@ -8,6 +8,7 @@
 use super::{CLOSED, TRANSPORT};
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::ProfileRead;
+use crate::model::username_words::DEVICE_REMOVED;
 use crate::port::profile::ProfileFault;
 use crate::text::profile::page;
 use crate::text::shell::notice;
@@ -18,7 +19,7 @@ pub const fn save_fault(fault: ProfileFault) -> Notice {
     match fault {
         ProfileFault::Unreachable => TRANSPORT,
         ProfileFault::Closed => CLOSED,
-        ProfileFault::DeviceRemoved => device_removed(),
+        ProfileFault::DeviceRemoved => DEVICE_REMOVED,
         ProfileFault::Refused => Notice::danger(page::SAVE_REFUSED_TITLE, page::SAVE_REFUSED_TEXT),
         ProfileFault::Store => Notice::danger(page::SAVE_STORE_TITLE, page::SAVE_STORE_TEXT),
         ProfileFault::Busy => Notice::danger(page::SAVE_BUSY_TITLE, page::SAVE_BUSY_TEXT),
@@ -37,7 +38,7 @@ pub const fn save_fault(fault: ProfileFault) -> Notice {
 pub const fn read_fault(fault: ProfileFault) -> Notice {
     match fault {
         ProfileFault::Closed => CLOSED,
-        ProfileFault::DeviceRemoved => device_removed(),
+        ProfileFault::DeviceRemoved => DEVICE_REMOVED,
         ProfileFault::Refused
         | ProfileFault::Stale
         | ProfileFault::Unreachable
@@ -65,12 +66,4 @@ pub const fn not_confirmed(read: &ProfileRead) -> Option<Notice> {
         | ProfileRead::Loading(_)
         | ProfileRead::Failed(_) => None,
     }
-}
-
-/// The account removed this device.
-const fn device_removed() -> Notice {
-    Notice::danger(
-        notice::OPEN_DEVICE_REMOVED_TITLE,
-        notice::OPEN_DEVICE_REMOVED_TEXT,
-    )
 }

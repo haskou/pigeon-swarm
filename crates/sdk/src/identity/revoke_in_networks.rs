@@ -3,6 +3,10 @@
 //! holds the list of that network alone, so a revocation reaches a network only by a connection
 //! there.
 //!
+//! The networks come first: another device may have joined one, so the own `IdentityDoc` is read at
+//! a node of the public network before anything else (`crate::own_doc`). When none gives it the
+//! revocation goes on in the networks known here, and the result says that they were not checked.
+//!
 //! One list is signed for all of them. Every network is asked first for the list it serves, one
 //! after another in ascending order of the network id, and the new list is signed over all the
 //! lists that came, so no network that answered refuses it as old. The first network that answered
@@ -24,6 +28,7 @@ use crate::{
     identifiers::{DeviceAuthPublicKey as SdkDeviceAuthPublicKey, NetworkId},
     mailbox_vault::SendPermit,
     node_roles::check_nodes,
+    own_doc::DocUse,
     own_list::{OwnListError, OwnListSubject, fetch_served, publish_kept_list},
     own_recheck::{NetworkNodes, check_at},
     port::{DirectoryConnector, DirectoryNode},
@@ -38,12 +43,14 @@ impl Profile {
     /// Revokes `key`, the key of another device of the account, in every network of the account,
     /// behind the password confirmation `authorization`: the checks and the one signed list of
     /// [`Profile::publish_device_revocation`], sent once in each network of `nodes`. A network with
-    /// no entry in `nodes` counts as not reached. The networks not reached stay named in the
+    /// no entry in `nodes` counts as not reached, so the caller takes the networks from
+    /// [`Profile::newest_account_networks`]. A document of the account that joins the networks of
+    /// two devices is signed first when it is needed. The networks not reached stay named in the
     /// profile ([`Profile::networks_without_revocation`]) and the check of the own list sends the
     /// list there later, also after a restart.
     ///
     /// # Errors
-    /// As [`Profile::publish_device_revocation`]. With `RevocationError::Sdk` nothing was signed:
+    /// As [`Profile::publish_device_revocation`]. With `RevocationError::Sdk` no list was signed:
     /// `NoNodeAddress` when `nodes` names no node of a network of the account, and the first
     /// failure when no network answered. An error after the keep is returned only when no network
     /// took the list.
@@ -92,6 +99,17 @@ struct Signing<N: DirectoryNode> {
     directory: DirectoryClient<N>,
 }
 
+/// The networks of the account, as the newest document that was read names them.
+struct AccountNetworks<'a> {
+    networks: Vec<NetworkId>,
+    /// Whether a node of the public network gave the document.
+    checked: bool,
+    /// The nodes of the public network that gave no connection, which the call does not dial again.
+    down: Vec<&'a str>,
+    /// Why the first of them gave none.
+    error: Option<SdkError>,
+}
+
 /// What the first round learned.
 struct FirstRound<'a, N: DirectoryNode> {
     answered: Vec<Answered<'a>>,
@@ -115,7 +133,9 @@ async fn revoke_in_networks<C: DirectoryConnector>(
     target: Option<DeviceAuthPublicKey>,
 ) -> Result<RevocationReach, RevocationError> {
     let (checked, spent) = CheckedRevocation::check(account, profile, authorization, target)?;
-    let networks = profile.account_networks()?;
+    let asked = ask_for_the_networks(account, profile, connector, nodes).await?;
+    let networks_checked = asked.checked;
+    let networks = asked.networks.clone();
     let subject = checked.subject();
     let key = target.map_or_else(|| profile.signer().public_key().map_err(SdkError::from), Ok)?;
     let FirstRound {
@@ -125,7 +145,7 @@ async fn revoke_in_networks<C: DirectoryConnector>(
             mut directory,
         },
         lists,
-    } = first_round(profile, connector, &subject, &networks, nodes, &key).await?;
+    } = first_round(profile, connector, &subject, asked, nodes, &key).await?;
     let signing = answered.remove(index).network;
     // Before the list is signed: its keep makes a device that revokes its own key a removed one.
     let passes = match target {
@@ -162,7 +182,67 @@ async fn revoke_in_networks<C: DirectoryConnector>(
         },
         Ok(revoked) => revoked,
     };
-    Ok(RevocationReach { revoked, unreached })
+    Ok(RevocationReach {
+        revoked,
+        unreached,
+        networks_checked,
+    })
+}
+
+/// Reads the newest document of the account at the first node of the public network that gives it.
+/// A device on standby signs nothing for the account but the end of its own key, so it only learns.
+async fn ask_for_the_networks<'a, C: DirectoryConnector>(
+    account: &Account,
+    profile: &Profile,
+    connector: &C,
+    nodes: &'a [NetworkNodes],
+) -> Result<AccountNetworks<'a>, SdkError> {
+    let may_sign = profile.refuse_linking_unless_active(profile.account_id(), &[]);
+    let usage = match may_sign {
+        Ok(()) => DocUse::Sign {
+            account,
+            joined: None,
+        },
+        Err(_) => DocUse::Learn,
+    };
+    let mut named = None;
+    let mut down = Vec::new();
+    let mut error = None;
+    for address in check_nodes(addresses_in(nodes, &NetworkId::public())) {
+        let entry = NetworkEntry::public();
+        let mut directory = match DirectoryClient::connect(connector, entry, address).await {
+            Ok(directory) => directory,
+            Err(refused) => {
+                down.push(address);
+                error.get_or_insert(SdkError::from(refused));
+                continue;
+            }
+        };
+        match profile.take_over_own_doc(&mut directory, usage).await {
+            Ok(networks) => {
+                named = Some(networks);
+                break;
+            }
+            Err(error) => {
+                tracing::warn!(error = %chain_text(&error), "the account document was not read");
+            }
+        }
+    }
+    let checked = named.is_some();
+    Ok(AccountNetworks {
+        networks: profile.networks_with(named.unwrap_or_default())?,
+        checked,
+        down,
+        error,
+    })
+}
+
+/// The addresses that `nodes` names for `network`.
+fn addresses_in<'a>(nodes: &'a [NetworkNodes], network: &NetworkId) -> &'a [String] {
+    nodes
+        .iter()
+        .find(|nodes| nodes.network() == network)
+        .map_or(&[][..], NetworkNodes::addresses)
 }
 
 /// One pass for each network of `others`, in their order.
@@ -196,14 +276,14 @@ async fn send_with_passes<'a, C: DirectoryConnector>(
     reached
 }
 
-/// Asks each of `networks` for the list it serves, over one connection at a time beside the one
-/// that is held: a node takes few connections of one device at once. The held one is that of the
-/// first network whose list does not revoke `key`, or of the first that serves a list.
+/// Asks each network of `asked` for the list it serves, over one connection at a time beside the
+/// one that is held: a node takes few connections of one device at once. The held one is that of
+/// the first network whose list does not revoke `key`, or of the first that serves a list.
 async fn first_round<'a, C: DirectoryConnector>(
     profile: &Profile,
     connector: &C,
     subject: &OwnListSubject<'_>,
-    networks: &[NetworkId],
+    asked: AccountNetworks<'_>,
     nodes: &'a [NetworkNodes],
     key: &DeviceAuthPublicKey,
 ) -> Result<FirstRound<'a, C::Node>, RevocationError> {
@@ -211,13 +291,12 @@ async fn first_round<'a, C: DirectoryConnector>(
     let mut lists = Vec::new();
     let mut signing: Option<Signing<C::Node>> = None;
     let mut signs_new = false;
-    let mut first_error = None;
-    for network in networks {
-        let addresses = nodes
-            .iter()
-            .find(|nodes| nodes.network() == network)
-            .map_or(&[][..], NetworkNodes::addresses);
-        for address in check_nodes(addresses) {
+    let mut first_error = asked.error;
+    for network in &asked.networks {
+        for address in check_nodes(addresses_in(nodes, network)) {
+            if network.is_public() && asked.down.contains(&address) {
+                continue;
+            }
             match ask(profile, connector, subject, network, address).await {
                 Ok((directory, list)) => {
                     let index = answered.len();

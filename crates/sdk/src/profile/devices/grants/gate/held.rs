@@ -18,8 +18,7 @@ pub(crate) struct HeldGrant {
 }
 
 impl HeldGrant {
-    /// The sender, for the confirmation; only [`Profile::keep_grant`] takes the
-    /// grant out.
+    /// The sender, for the confirmation; only the gate takes the grant out.
     pub(crate) const fn sender(&self) -> &RemoteDevice {
         &self.sender
     }

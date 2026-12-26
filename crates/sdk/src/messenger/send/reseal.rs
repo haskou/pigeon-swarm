@@ -51,6 +51,7 @@ use crate::{
     error::SdkError,
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
+    profile::UseOfNetwork,
 };
 
 /// What one resend pass seals with: its directory connection, the nodes of the card, the network of
@@ -58,7 +59,7 @@ use crate::{
 pub(super) struct ResealPass<'p, N: DirectoryNode> {
     pub(super) directory: &'p mut DirectoryClient<N>,
     pub(super) nodes: &'p CardNodes<'p>,
-    pub(super) network: &'p NetworkId,
+    pub(super) used: &'p UseOfNetwork,
     pub(super) mailboxes: &'p OwnMailboxes,
 }
 
@@ -224,7 +225,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         written_at: u64,
         report: &mut ResendReport,
     ) -> Result<(), SdkError> {
-        let reason = match self.profile.holds_grant_of_account(peer) {
+        let reason = match self.profile.sweep_and_check_grants_of(peer) {
             Ok(holds) => Unconfirmed::of_grant(holds),
             Err(_)
                 if self
@@ -266,9 +267,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let ResealPass {
             directory,
             nodes,
-            network,
+            used,
             mailboxes,
         } = pass;
+        let network = used.as_proto();
         let address = SessionRecordAddress::of(device)?;
         let peer = device.account_id();
         let mut point = self.closing.rows();
@@ -305,7 +307,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             let target = Target {
                 peer,
                 device_id: device.device_id(),
-                network,
+                used,
                 content: Content::Reseal {
                     text: text.as_slice(),
                     id: copy.id,
@@ -362,7 +364,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 self.fail_unconfirmed(device, peer, &copy.id, copy.written_at, report)?;
                 true
             }
-            Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
+            Err(ended) if ended.ends_the_work() => return Err(ended.clone()),
             Err(_) => true,
         };
         if !address_waits {

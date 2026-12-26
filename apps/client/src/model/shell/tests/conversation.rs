@@ -131,6 +131,46 @@ fn the_row_of_the_open_chat_reads_nothing_again() {
     assert_eq!(shell, before);
 }
 
+/// The open chat with Ada, with one message, a text in its box and a fault of its
+/// newest page.
+fn not_read_again() -> Shell {
+    let newest = slice(vec![line(50, Direction::Received, "x", 1)]);
+    let mut shell = chatting(holding(listed(), 1), 1, newest);
+    page_comes(&mut shell, None, Err(HistoryFault::Store));
+    shell
+}
+
+#[test]
+fn the_row_of_an_open_chat_with_a_fault_asks_for_its_newest_page_and_changes_nothing_else() {
+    let mut shell = not_read_again();
+    let before = shell.clone();
+    let effect = moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    assert_eq!(page_asked(&effect), (key(1), None));
+    let asked = Conversation {
+        newest_read: None,
+        ..conversation(&shell).clone()
+    };
+    assert_eq!(&asked, conversation(&before));
+    assert_eq!(shell.composers, before.composers);
+    page(
+        &mut shell,
+        None,
+        slice(vec![line(51, Direction::Received, "y", 2)]),
+    );
+    let chat = conversation(&shell);
+    assert_eq!((chat.fault(), chat.lines.len()), (None, 2));
+}
+
+#[test]
+fn the_row_of_an_open_chat_with_a_fault_asks_nothing_while_its_newest_page_is_read() {
+    let mut shell = not_read_again();
+    let press = || ShellEvent::User(UserEvent::ChatPressed(key(1)));
+    moved(&mut shell, press());
+    let before = shell.clone();
+    assert_eq!(moved(&mut shell, press()), ShellEffect::None);
+    assert_eq!(shell, before);
+}
+
 #[test]
 fn chat_details_opens_the_details_of_the_contact_of_the_chat() {
     let mut shell = chatting(listed(), 2, slice(vec![]));
@@ -307,7 +347,7 @@ fn an_older_page_of_the_opening_before_says_nothing_about_this_one() {
         let chat = conversation(&shell);
         assert!(chat.is_reading());
         assert!(chat.lines.is_empty());
-        assert_eq!(chat.fault, None);
+        assert_eq!(chat.fault(), None);
     }
 }
 
@@ -372,7 +412,7 @@ fn a_page_that_was_not_read_keeps_its_fault_and_its_lines() {
     );
     page_comes(&mut shell, None, Err(HistoryFault::Damaged));
     let chat = conversation(&shell);
-    assert_eq!(chat.fault, Some(HistoryFault::Damaged));
+    assert_eq!(chat.fault(), Some(HistoryFault::Damaged));
     assert_eq!(chat.lines.len(), 1);
     assert!(!chat.reads_newest());
 }

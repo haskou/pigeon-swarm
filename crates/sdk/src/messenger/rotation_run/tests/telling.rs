@@ -27,9 +27,10 @@ use super::{
 };
 use crate::{
     error::{IntroSendError, SdkError, TransportError},
+    grant_node::node_of_address,
     identifiers::NetworkId as SdkNetworkId,
     mailbox_vault::{MailboxVault as _, RegisteredAt as _},
-    messenger::{FanoutReport, Messenger},
+    messenger::{FanoutReport, Messenger, pacing::Told},
     port::{DirectoryConnector, NodeConnector},
     profile::{CopyRoute, QueueCopy},
     registration::RotationRetryCause,
@@ -319,6 +320,17 @@ impl DirectoryConnector for DuringTheFirst {
     }
 }
 
+/// Another handle of the profile of `scene` that gives the own mailbox its next write key, which its
+/// node then has.
+fn rotates_elsewhere(scene: &Scene) -> impl FnOnce() + Send + use<> {
+    let (other_handle, mailbox_network) = (scene.second_handle(), network(scene));
+    move || {
+        let mailbox = other_handle.load(&mailbox_network).unwrap().unwrap();
+        let rotated = other_handle.rotate(&mailbox, &SystemClock).unwrap();
+        other_handle.mark_at(&rotated, OWN_NODE).unwrap();
+    }
+}
+
 /// The message on its way carries the grant of version 1, which the device
 /// that reads it can no longer write with.
 #[tokio::test]
@@ -327,12 +339,7 @@ async fn a_rotation_during_a_run_leaves_the_device_pending() {
     let contact = &scene.correspondents[0];
     crate::profile::test_mailboxes::register_at_the_test_node(&scene.profile, &scene.network);
     scene.profile.plant_fanout(contact.id().as_bytes()).unwrap();
-    let (other_handle, mailbox_network) = (scene.second_handle(), network(&scene));
-    let connector = DuringTheFirst::new(Moment::Send, &scene, move || {
-        let mailbox = other_handle.load(&mailbox_network).unwrap().unwrap();
-        let rotated = other_handle.rotate(&mailbox, &SystemClock).unwrap();
-        other_handle.mark_at(&rotated, OWN_NODE).unwrap();
-    });
+    let connector = DuringTheFirst::new(Moment::Send, &scene, rotates_elsewhere(&scene));
     let messenger =
         Messenger::new(connector, &scene.profile, Arc::new(scene.clock.clone())).unwrap();
 
@@ -365,12 +372,7 @@ async fn a_grant_that_changed_while_that_account_was_asked_for_leaves_its_record
     profile.add_correspondent_crypto(&carried.id()).unwrap();
     crate::profile::test_mailboxes::register_at_the_test_node(&scene.profile, &scene.network);
     scene.profile.plant_fanout(&carried.bytes()).unwrap();
-    let (other_handle, mailbox_network) = (scene.second_handle(), network(&scene));
-    let connector = DuringTheFirst::new(Moment::Lookup, &scene, move || {
-        let mailbox = other_handle.load(&mailbox_network).unwrap().unwrap();
-        let rotated = other_handle.rotate(&mailbox, &SystemClock).unwrap();
-        other_handle.mark_at(&rotated, OWN_NODE).unwrap();
-    });
+    let connector = DuringTheFirst::new(Moment::Lookup, &scene, rotates_elsewhere(&scene));
     let messenger =
         Messenger::new(connector, &scene.profile, Arc::new(scene.clock.clone())).unwrap();
 
@@ -439,6 +441,89 @@ async fn a_run_that_fails_on_this_device_waits_and_is_shown() {
     let tick = messenger.run_due_rotations(&network, &roles).await;
     tick.unwrap();
     assert_eq!(scene.mesh.connections(), connections, "it waits");
+}
+
+/// Tells the one contact of `scene` while `act` is done during its lookup: asserts that the run gives
+/// `error`, and that neither a wait for the grant it told of nor a status is left.
+async fn assert_nothing_waits_after(
+    scene: &Scene,
+    act: impl FnOnce() + Send + 'static,
+    error: Option<SdkError>,
+) {
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.profile, &scene.network);
+    let contact = scene.correspondents[0].bytes();
+    scene.profile.plant_fanout(&contact).unwrap();
+    let grant = Told {
+        version: scene.mailbox().registration_version(),
+        node: node_of_address(OWN_NODE).unwrap(),
+    };
+    let connector = DuringTheFirst::new(Moment::Lookup, scene, act);
+    let messenger =
+        Messenger::new(connector, &scene.profile, Arc::new(scene.clock.clone())).unwrap();
+
+    let run = messenger
+        .fan_out_grants(&network(scene), &two_node_roles())
+        .await;
+
+    assert_eq!(run.err(), error);
+    let waits = messenger
+        .rotation
+        .fan_out_waits(&scene.network, &grant, &scene.clock);
+    assert_eq!((waits, shown(&messenger)), (false, Vec::new()), "{error:?}");
+}
+
+/// The next run tells of another grant.
+#[tokio::test]
+async fn a_run_whose_grant_changed_leaves_no_wait_and_no_status() {
+    let scene = scene_with(&[SEED_B]);
+
+    assert_nothing_waits_after(&scene, rotates_elsewhere(&scene), None).await;
+}
+
+/// Nothing is tried again in that network, or by that device.
+#[tokio::test]
+async fn a_run_that_the_end_of_the_use_or_the_removal_ends_leaves_no_wait_and_no_status() {
+    let scene = scene_with(&[SEED_B]);
+    let (other_handle, ended) = (scene.second_handle(), network(&scene));
+    let ends = move || {
+        other_handle.end_network(&ended, false).unwrap();
+    };
+    assert_nothing_waits_after(&scene, ends, Some(SdkError::NetworkNotInUse)).await;
+
+    let mut scene = scene_with(&[SEED_B]);
+    let removal = scene.sign_the_removal_of_this_device();
+    let (own, keys) = (own_account(&scene), scene.account.keys().unwrap().clone());
+    let other_handle = scene.second_handle();
+    let learns = move || {
+        other_handle
+            .observe_received_own_list(&own, &keys, &removal)
+            .unwrap();
+    };
+    assert_nothing_waits_after(&scene, learns, Some(SdkError::OwnDeviceRemoved)).await;
+}
+
+#[tokio::test]
+async fn a_contact_whose_kept_nodes_do_not_read_stays_pending_and_the_next_one_is_told() {
+    let scene = scene_with(&[SEED_B, SEED_C]);
+    let contacts = contacts_at(&scene, &[&[address(7)], &[address(8)]]);
+    crate::profile::test_mailboxes::register_at_the_test_node(&scene.profile, &scene.network);
+    for contact in &contacts {
+        scene.profile.plant_fanout(contact.id().as_bytes()).unwrap();
+    }
+    let no_address = [1, 0];
+    scene
+        .profile
+        .plant_kept_nodes_for_tests(&contacts[0].id(), &no_address);
+
+    let run = scene
+        .messenger()
+        .fan_out_grants(&network(&scene), &two_node_roles())
+        .await;
+
+    let counts = run.map(|run| (run.sent(), run.completed(), run.pending()));
+    assert_eq!(counts, Ok((1, 1, 1)));
+    assert_eq!(told(&scene, contacts[1]), 1);
+    assert_eq!(scene.armed(), [contacts[0].bytes()]);
 }
 
 /// The node of the contact decides how long its answer takes.

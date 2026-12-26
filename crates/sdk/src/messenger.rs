@@ -67,7 +67,10 @@ use crate::{
     node_roles::NodeRoles,
     own_recheck::{NetworkNodes, OpenChecks, OwnListRecheck, RecheckSettings},
     port::{DirectoryConnector, DirectoryNode, IntroNode as _, NodeConnector, OwnIntroQueue},
-    profile::{Profile, ReceiverDirectory, StoredNode, unix_millis},
+    profile::{
+        NetworkUse, NetworkUseEnded, Profile, ReceiverDirectory, StoredNode, UseOfNetwork,
+        unix_millis,
+    },
 };
 
 /// A device with its profile, a way to reach nodes and a clock.
@@ -115,11 +118,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         Ok(Self {
             connector: Arc::new(connector),
             profile,
-            account: Arc::new(
-                profile
-                    .device_account()
-                    .map_err(|_| SdkError::SeedUnreadable)?,
-            ),
+            account: Arc::new(profile.unsealed_account()?),
             clock,
             rotation: RotationPacing::new(),
             outbox: Arc::new(OutboxPacing::new()),
@@ -234,12 +233,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// (`DENIED`: it is not the custodian of this device's queue);
     /// [`SdkError::Transport`] when it cannot be reached; [`SdkError::Contact`]
     /// for an address a card cannot carry; [`SdkError::Crypto`] when the account
-    /// cannot be read.
+    /// cannot be read; [`SdkError::NetworkNotInUse`] when the use of `network` ended on this
+    /// device: a card would lead others to a mailbox that nobody reads.
     pub async fn contact_card(
         &self,
         network: &NetworkId,
         roles: &NodeRoles,
     ) -> Result<ContactCard, SdkError> {
+        self.profile.refuse_ended_use(network)?;
         self.require_intro_node_keys(network, roles.named()).await?;
         let mut addresses = vec![roles.own().to_owned()];
         if roles.is_split() {
@@ -302,8 +303,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`Handle::receive`]: crate::Handle::receive
     ///
     /// # Errors
-    /// [`SdkError`] when the keys cannot be made or read, a node cannot be
-    /// reached, or the node refuses the registration.
+    /// [`SdkError::NetworkNotInUse`] when the use of `network` ended on this device: only
+    /// [`Handle::use_network_again`](crate::Handle::use_network_again) begins a new one, so a
+    /// program that opens its inbox at each start does not undo the end. [`SdkError`] when the
+    /// keys cannot be made or read, a node cannot be reached, or the node refuses the
+    /// registration.
     pub async fn publish_inbox(
         &self,
         network: &NetworkId,
@@ -319,6 +323,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // the registration takes its own permit right before it is sent.
         let _ = self.profile.refuse_when_removed()?;
         let mailbox = self.stored_or_new_mailbox(network)?;
+        let used = self.profile.use_of(network)?;
         let mut node = self.connector.connect_own(network, roles.own()).await?;
         // The record a pending rotation of this open keeps for the version, so
         // that the inbox never sends other bytes of it (module `rotation_run`).
@@ -328,7 +333,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .ensure_registered(
                 &mut node,
                 roles.own(),
-                self.profile,
+                &self.profile.mailboxes_in(&used),
                 self.clock.as_ref(),
                 mailbox,
             )
@@ -338,10 +343,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // section 2.16.1, item 2).
         self.profile
             .note_reading_node(network.as_proto(), roles.own());
-        let intro = self.outbound_in(network.as_proto(), roles.named()).await?;
-        let directory = self
-            .receiver_directory(network.as_proto(), roles.named())
-            .await;
+        let intro = self.outbound_in_use(&used, roles.named()).await?;
+        let directory = self.receiver_directory(&used, roles.named()).await;
+        let (intro_renewal, directory_renewal) = (
+            self.intro_renewal(&used, roles.named()),
+            self.directory_renewal(&used, roles.named()),
+        );
         let receiver = Receiver::over(ReceiverParts {
             profile: self.profile,
             account: Arc::clone(&self.account),
@@ -349,9 +356,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             mailbox_node: node,
             intro_node: intro,
             mailbox,
+            used,
             directory,
-            intro_renewal: self.intro_renewal(network.as_proto(), roles.named()),
-            directory_renewal: self.directory_renewal(network.as_proto(), roles.named()),
+            intro_renewal,
+            directory_renewal,
             named_node: roles.named().to_owned(),
             pacing: Arc::clone(&self.outbox),
             class_u_node: roles.is_split().then(|| roles.own().to_owned()),
@@ -370,52 +378,48 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         Ok(receiver)
     }
 
-    /// How a receiver opens another connection to its intro queue in `network`.
-    fn intro_renewal(
-        &self,
-        network: &ProtoNetworkId,
-        address: &str,
-    ) -> Renewal<'profile, C::Outbound>
+    /// How a receiver opens another connection to its intro queue in the network of `used`.
+    fn intro_renewal(&self, used: &UseOfNetwork, address: &str) -> Renewal<'profile, C::Outbound>
     where
         C: 'profile,
     {
         let (connector, profile) = (Arc::clone(&self.connector), self.profile);
-        let (network, address) = (network.clone(), address.to_owned());
+        let (used, address) = (used.clone(), address.to_owned());
         Renewal::of(move || {
             let connector = Arc::clone(&connector);
-            let (network, address) = (network.clone(), address.clone());
-            async move { outbound_in(connector.as_ref(), profile, &network, &address).await }
+            let (used, address) = (used.clone(), address.clone());
+            async move { outbound_in(connector.as_ref(), profile, &used, &address).await }
         })
     }
 
-    /// How a receiver opens another directory connection in `network`.
+    /// How a receiver opens another directory connection in the network of `used`.
     fn directory_renewal(
         &self,
-        network: &ProtoNetworkId,
+        used: &UseOfNetwork,
         address: &str,
     ) -> Renewal<'profile, Box<dyn ReceiverDirectory + 'profile>>
     where
         C: 'profile,
     {
         let (connector, profile) = (Arc::clone(&self.connector), self.profile);
-        let (network, address) = (network.clone(), address.to_owned());
+        let (used, address) = (used.clone(), address.to_owned());
         Renewal::of(move || {
             let connector = Arc::clone(&connector);
-            let (network, address) = (network.clone(), address.clone());
+            let (used, address) = (used.clone(), address.clone());
             async move {
                 let directory =
-                    named_directory(connector.as_ref(), profile, &network, &address).await?;
+                    named_directory(connector.as_ref(), profile, &used, &address).await?;
                 Ok(receivers_own(directory))
             }
         })
     }
 
-    /// A new directory connection for a receiver in `network`, `None` when the node at `address`
-    /// cannot be dialled. Class N, on the node the intro queue is read on (ADR 0021 section 2.13), never on
-    /// the class U node of the own mailbox.
+    /// A new directory connection for a receiver in the network of `used`, `None` when the node at
+    /// `address` cannot be dialled. Class N, on the node the intro queue is read on (ADR 0021
+    /// section 2.13), never on the class U node of the own mailbox.
     async fn receiver_directory(
         &self,
-        network: &ProtoNetworkId,
+        used: &UseOfNetwork,
         address: &str,
     ) -> Option<Box<dyn ReceiverDirectory + 'profile>>
     where
@@ -425,7 +429,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let dial = Box::pin(named_directory(
             self.connector.as_ref(),
             self.profile,
-            network,
+            used,
             address,
         ));
         Some(receivers_own(dial.await.ok()?))
@@ -433,26 +437,29 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 
     /// Dials the intro node of `receiver` again when its directory connection is missing, at most
     /// once every 24 hours counted from its opening or the last try, and has the receiver take the
-    /// connection. A removed device dials nothing: the read that follows says so. A dial that
-    /// fails, or that the caller cuts, changes nothing, and the next one comes a day later.
+    /// connection. A removed device, and one that ended the use of the network, dials nothing: the
+    /// read that follows says so. A dial that fails, or that the caller cuts, changes nothing, and
+    /// the next one comes a day later.
     pub(crate) async fn dial_missing_directory(
         &self,
         receiver: &mut Receiver<'profile, C::Own, C::Outbound>,
     ) where
         C: 'profile,
     {
-        if self.profile.refuse_when_removed().is_err() {
+        if self.profile.permit_in(receiver.used()).is_err() {
             return;
         }
-        let Some((network, address)) = receiver.directory_dial_starts() else {
+        let Some((used, address)) = receiver.directory_dial_starts() else {
             return;
         };
-        if let Some(directory) = self.receiver_directory(&network, &address).await {
+        if let Some(directory) = self.receiver_directory(&used, &address).await {
             receiver.take_directory(directory);
         }
     }
 
-    /// A new class N connection to the directory of the node at `address`, in `network`.
+    /// A new class N connection to the directory of the node at `address`, in `network`, for a call
+    /// that holds no use of it (adding a contact, the profiles, a confirmation of senders). Work
+    /// that holds one dials with [`Messenger::directory_in_use`].
     ///
     /// # Errors
     /// [`SdkError::Transport`] when it cannot be opened there, and no other network is tried; for
@@ -462,11 +469,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         network: &ProtoNetworkId,
         address: &str,
     ) -> Result<DirectoryClient<<C as DirectoryConnector>::Node>, SdkError> {
-        named_directory(self.connector.as_ref(), self.profile, network, address).await
+        let entry = self.profile.entry_to(network)?;
+        Ok(DirectoryClient::connect(self.connector.as_ref(), entry, address).await?)
     }
 
     /// A new class N connection to the mailboxes and the intro queues of the node at `address`, in
-    /// `network`.
+    /// `network`, for a call that holds no use of it ([`Messenger::contact_card`]). Work that holds
+    /// one dials with [`Messenger::outbound_in_use`].
     ///
     /// # Errors
     /// As [`Messenger::directory_in`].
@@ -475,10 +484,66 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         network: &ProtoNetworkId,
         address: &str,
     ) -> Result<C::Outbound, SdkError> {
-        outbound_in(self.connector.as_ref(), self.profile, network, address).await
+        let entry = self.profile.entry_to(network)?;
+        Ok(self.connector.connect_outbound(entry, address).await?)
+    }
+
+    /// [`Messenger::directory_in`] for work that holds `used`, in its network.
+    ///
+    /// # Errors
+    /// [`SdkError::OwnDeviceRemoved`] and [`SdkError::NetworkNotInUse`], with no dial;
+    /// [`SdkError::Transport`] when the connection cannot be opened.
+    async fn directory_in_use(
+        &self,
+        used: &UseOfNetwork,
+        address: &str,
+    ) -> Result<DirectoryClient<<C as DirectoryConnector>::Node>, SdkError> {
+        named_directory(self.connector.as_ref(), self.profile, used, address).await
+    }
+
+    /// [`Messenger::outbound_in`] for work that holds `used`, in its network.
+    ///
+    /// # Errors
+    /// As [`Messenger::directory_in_use`].
+    async fn outbound_in_use(
+        &self,
+        used: &UseOfNetwork,
+        address: &str,
+    ) -> Result<C::Outbound, SdkError> {
+        outbound_in(self.connector.as_ref(), self.profile, used, address).await
+    }
+
+    /// Ends the use of `network` on this device ([`Profile::end_network`]) and forgets what this
+    /// messenger waits for there.
+    ///
+    /// # Errors
+    /// Those of [`Profile::end_network`].
+    pub(crate) fn end_network(
+        &self,
+        network: &NetworkId,
+        even_if_a_revocation_waits: bool,
+    ) -> Result<NetworkUseEnded, SdkError> {
+        let ended = self
+            .profile
+            .end_network(network, even_if_a_revocation_waits)?;
+        self.outbox.forget_network(network.as_proto());
+        self.rotation.forget_network(network.as_proto());
+        Ok(ended)
+    }
+
+    /// Takes `network` back into use on this device ([`Profile::use_network_again`]).
+    ///
+    /// # Errors
+    /// Those of [`Profile::use_network_again`].
+    pub(crate) fn use_network_again(&self, network: &NetworkId) -> Result<NetworkUse, SdkError> {
+        self.profile.use_network_again(network, self.clock.as_ref())
     }
 
     /// The mailbox of `network` from the store, or a new one.
+    ///
+    /// # Errors
+    /// [`SdkError::NetworkNotInUse`] when the use of the network ended here: its mailbox rests, and
+    /// no second one is made beside it.
     fn stored_or_new_mailbox(&self, network: &NetworkId) -> Result<OwnMailbox, SdkError> {
         match self.profile.load(network)? {
             Some(stored) => Ok(stored),
@@ -487,25 +552,26 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     }
 }
 
-/// The one dial of a messenger to the directory of a node, in `network`.
+/// The one dial of work that holds a use to the directory of a node, in its network.
 async fn named_directory<C: DirectoryConnector>(
     connector: &C,
     profile: &Profile,
-    network: &ProtoNetworkId,
+    used: &UseOfNetwork,
     address: &str,
 ) -> Result<DirectoryClient<C::Node>, SdkError> {
-    let entry = profile.entry_to(network)?;
+    let entry = profile.entry_in(used)?;
     Ok(DirectoryClient::connect(connector, entry, address).await?)
 }
 
-/// The one dial of a messenger to the mailboxes and the intro queues of a node, in `network`.
+/// The one dial of work that holds a use to the mailboxes and the intro queues of a node, in its
+/// network.
 async fn outbound_in<C: NodeConnector>(
     connector: &C,
     profile: &Profile,
-    network: &ProtoNetworkId,
+    used: &UseOfNetwork,
     address: &str,
 ) -> Result<C::Outbound, SdkError> {
-    let entry = profile.entry_to(network)?;
+    let entry = profile.entry_in(used)?;
     Ok(connector.connect_outbound(entry, address).await?)
 }
 

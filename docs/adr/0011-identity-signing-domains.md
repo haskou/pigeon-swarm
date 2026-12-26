@@ -2079,6 +2079,10 @@ It depends on `identity_records` for the lengths and on `signing_domain`.
 depends on `challenge` for the nonce, on `identity_records` for the lengths and
 the network id, and on `signing_domain`.
 
+`member_file` holds the layout of the file that brings an account into a private
+network (ADR 0038 §2.2): one function makes the bytes of the two signed records and
+one reads them. It depends on `identity_records` for the size of a record.
+
 `signing_domain` holds `SigningDomain<K>`, a signing domain typed with the kind of
 the key that signs it (`DeviceAuth`, `Identity`, `MailboxKey` or `MailboxWriteKey`).
 `challenge`, `directory`, `handle_entry`, `identity_records`, `mailbox_v1`,
@@ -2544,7 +2548,11 @@ Reasoning that the module docs of `crates/sdk` anchor here; what the sections ab
 verified and joined as `verify` does. A version equal to or below it teaches its revocations after both signatures, or
 teaches nothing and costs no signature at all (the same bytes again, a lower list, another list for the held version).
 The `IdentityDoc` is compared with the held bytes before any signature and verified by `peer::verify_identity_doc`
-otherwise; a refused one does not stop the list of its answer, which is checked under the keys of the held document.
+otherwise. An `IdentityDoc` older than the held one is no refusal for a send and for a message: the node of a private
+network holds the document that its owner brought in, and a sender can be behind. Both its signatures and the pinned key
+are checked, then the held document stands in for it and nothing is written. As the answer to a question for the contact
+itself (`Source::Served`) it stays refused, and so does another document for the held version everywhere. A refused one
+does not stop the list of its answer, which is checked under the keys of the held document.
 Another list signed for the held version is an equivocation only when it taught a revocation (both signatures
 checked), so a forged fork frames nobody. What was learned is stored first and the refusal is returned after.
 

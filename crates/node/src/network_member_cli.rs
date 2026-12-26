@@ -9,7 +9,10 @@
 use std::{io, path::PathBuf};
 
 use pigeon_platform::data_dir::{self, DataDirError};
-use pigeon_proto::identity_records::{ACCOUNT_ID_BYTES, NetworkId};
+use pigeon_proto::{
+    identity_records::{ACCOUNT_ID_BYTES, NetworkId},
+    member_file::MemberRecords,
+};
 
 use crate::{
     config::{Config, PrivateNetworksError},
@@ -20,7 +23,7 @@ use crate::{
 
 mod member_file;
 
-pub use member_file::{MAX_MEMBER_FILE_BYTES, MemberFileError};
+pub use member_file::MemberFileError;
 
 /// What the owner asked of the members of one private network.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,8 +100,9 @@ pub fn run(
     let members = open_member_register(config, &path, &network)?;
     match &command.action {
         MemberAction::Add { file } => {
-            let records = member_file::read(file)?;
-            let account_id = members.add(&records.identity_doc, &records.device_list)?;
+            let file = member_file::read(file)?;
+            let records = MemberRecords::from_file(&file).map_err(MemberFileError::from)?;
+            let account_id = members.add(records.identity_doc, records.device_list)?;
             writeln!(out, "added {}", hex(&account_id)).map_err(MemberCliError::Output)
         }
         MemberAction::Remove { account_id } => {

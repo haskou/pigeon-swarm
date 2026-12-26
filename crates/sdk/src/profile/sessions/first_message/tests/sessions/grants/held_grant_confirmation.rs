@@ -23,7 +23,7 @@ use pigeon_store::correspondents;
 use super::{
     super::{
         confirmation::{alices_devices, held_list_bytes, serve_list},
-        own_support::{Siblings, both, list_of, revoking, siblings},
+        own_support::{Siblings, both, keep, list_of, revoking, siblings},
         revoked_support::{id_reuse_list, key_of, learn, standby_list},
     },
     *,
@@ -511,6 +511,58 @@ async fn a_device_gets_one_fetch_per_open_whatever_the_answer_was() {
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
 }
 
+/// `party` lists the networks `private` and `public` in its `IdentityDoc`, which it serves, and has a
+/// mailbox in the first.
+async fn joins_a_second_network(party: &mut Party) {
+    let own = party.profile.published_records_crypto(&party.account_id());
+    let list = own.unwrap().unwrap().device_list_bytes().to_vec();
+    let identity = party.account.identity().unwrap();
+    let identity_pq = party.account.identity_pq().unwrap();
+    let networks = network_ids(&[b"private".to_vec(), b"public".to_vec()]).unwrap();
+    party.identity_doc = RecordSigner::new(&identity, &identity_pq)
+        .unwrap()
+        .identity_doc(FIRST_VERSION + 1, networks, None)
+        .unwrap();
+    keep(party, &list);
+    let (doc, permit) = (
+        party.identity_doc.clone(),
+        crate::port::SendPermit::for_test(),
+    );
+    party
+        .served
+        .publish_record_proto(RecordKind::IdentityDoc, doc, permit)
+        .await
+        .unwrap();
+    with_mailbox(party, b"private");
+}
+
+/// Both messages came on the `0x01` record, before a node served the list that names the device.
+#[tokio::test]
+async fn the_grants_of_one_new_device_for_two_networks_are_both_kept_after_one_fetch() {
+    let Siblings { one, two: mut n } = siblings().await;
+    let mut bob = party("bob", 3).await;
+    joins_a_second_network(&mut n).await;
+    joins_a_second_network(&mut bob).await;
+    learn(&bob, &n, &one.device_list).unwrap();
+    correspondent_with_a_mailbox(&bob, &n);
+    may_grant(&n, &bob);
+    let in_public = grant_only(&n, &mut bob).await.unwrap();
+    let (peer, device) = (bob.account_id(), bob.account.device_id());
+    let private = network(b"private");
+    let in_private = grant_only_in(&n, &mut bob.served, &peer, device, &private).await;
+    let held = [in_public, in_private.unwrap()].map(|message| opens_holding(&bob, &message).1);
+    let asked = device_list_fetches(&n.served.node().requests);
+
+    for grant in held {
+        confirms(&bob, &mut n.served, grant.expect("each is held")).await;
+    }
+
+    let fetches = device_list_fetches(&n.served.node().requests) - asked;
+    assert_eq!(fetches, 1, "one fetch for the device");
+    assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
+    assert_eq!(held_grant(&bob, &n.remote(), b"private"), Some(1));
+}
+
 #[tokio::test]
 async fn two_devices_of_one_correspondent_each_get_their_one_fetch() {
     let Siblings { one, two } = siblings().await;
@@ -648,7 +700,7 @@ async fn the_next_send_to_the_device_still_runs_its_first_send_fetch() {
 }
 
 #[tokio::test]
-async fn a_record_another_handle_promoted_before_the_confirm_keeps_no_grant() {
+async fn a_grant_whose_record_was_confirmed_before_its_turn_is_kept_with_no_fetch() {
     let Linked {
         mut n, bob, first, ..
     } = the_new_device_wrote_first().await;
@@ -665,7 +717,28 @@ async fn a_record_another_handle_promoted_before_the_confirm_keeps_no_grant() {
         asked,
         "nothing to confirm"
     );
+    assert_eq!(held_grant(&bob, &n.remote(), b"public"), Some(1));
+    let address = SessionRecordAddress::of(&n.remote()).unwrap();
+    let is_left = bob.profile.lists_fetched.try_first_grant_fetch(address);
+    assert!(is_left, "the one fetch of the device is not spent");
+}
+
+/// The confirmed record alone keeps nothing: the list held at the turn of the grant decides.
+#[tokio::test]
+async fn a_grant_on_a_confirmed_record_whose_sender_became_a_standby_key_is_dropped() {
+    let Linked {
+        mut n, bob, first, ..
+    } = the_new_device_wrote_first().await;
+    let (_received, held) = opens_holding(&bob, &first);
+    send(&bob, &mut n, b"a reply").await.unwrap();
+    learn(&bob, &n, &standby_list(&n, 3)).unwrap();
+    assert_eq!(bob.row_for(&n).unwrap()[0], SEND_READY);
+    let asked = device_list_fetches(&n.served.node().requests);
+
+    confirms(&bob, &mut n.served, held.unwrap()).await;
+
     assert_eq!(held_grant(&bob, &n.remote(), b"public"), None);
+    assert_eq!(device_list_fetches(&n.served.node().requests), asked);
 }
 
 #[tokio::test]

@@ -60,17 +60,13 @@ impl Place {
 
     /// The file of an account with no device for the network `one`.
     fn member_file(&self, account: &mothers::Account) -> PathBuf {
-        let mut bytes = Vec::new();
-        for record in [
-            account.doc(1, &["one"]),
-            account.device_list(
-                1,
-                &pigeon_crypto::identity_records::device_list::DeviceSet::new(),
-            ),
-        ] {
-            bytes.extend(u32::try_from(record.len()).unwrap().to_be_bytes());
-            bytes.extend(record);
+        let devices = pigeon_crypto::identity_records::device_list::DeviceSet::new();
+        let bytes = MemberRecords {
+            identity_doc: &account.doc(1, &["one"]),
+            device_list: &account.device_list(1, &devices),
         }
+        .to_file()
+        .unwrap();
         let path = self.root.path().join("member");
         fs::write(&path, bytes).unwrap();
         path

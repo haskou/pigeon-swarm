@@ -13,6 +13,7 @@ use super::*;
 use inbox_first::AGE_LIMIT;
 
 mod acknowledgements;
+mod ended;
 mod mailboxes;
 mod sends;
 

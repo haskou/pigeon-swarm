@@ -56,7 +56,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
             .as_mut()
             .and_then(|directory| directory.prekeys());
         if let (Some(upkeep), Some(step)) = (upkeep, &mut self.work.prekeys) {
-            upkeep.keep_prekeys(self.profile, self.network, step).await;
+            upkeep.keep_prekeys(self.profile, self.used, step).await;
         }
         self.prekeys_ended(false);
     }
@@ -68,7 +68,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
         };
         let settled = self
             .profile
-            .settle_prekey_custody(self.network, step.reached());
+            .settle_prekey_custody(self.used.as_proto(), step.reached());
         if let Err(error) = settled {
             tracing::warn!(error = %chain_text(&error), "the custody of the published one-time prekeys was not settled");
         }

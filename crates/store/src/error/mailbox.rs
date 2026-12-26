@@ -44,6 +44,11 @@ pub enum MailboxError {
     /// The registration version cannot go up: it is already the highest value.
     #[error("the registration version cannot be advanced")]
     OwnMailboxVersionExhausted,
+    /// This device does not use the network, or it uses it again since the work began: the use
+    /// ended on this device (ADR 0021 section 2.6.2, "The end of the use of a network"). Nothing
+    /// was written.
+    #[error("the use of the network ended on this device")]
+    NetworkNotInUse,
     /// A sealed mailbox key or write key does not open for the mailbox it is
     /// stored for: another root key, an edited record, a key of another kind,
     /// or a record moved to another mailbox or version. The caller opens it

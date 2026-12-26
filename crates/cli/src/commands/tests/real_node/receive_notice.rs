@@ -25,8 +25,9 @@ const FALLBACK_POLL: Duration = Duration::from_secs(30);
 /// shorter than two fallback polls, so that a poll could not read the message in time.
 const RECEIVE_TIMEOUT_SECS: u64 = 58;
 
-/// The longest the whole test may take before it is called hung.
-const DEADLINE: Duration = Duration::from_secs(150);
+/// The longest the two commands may take before the test is called hung: well before the test
+/// runner would kill it, so that its nodes still stop and remove their files.
+const DEADLINE: Duration = Duration::from_secs(90);
 
 /// The pause between the card of the receiver and the send: past the first fallback poll, where
 /// the stream is up and nothing polls any more.

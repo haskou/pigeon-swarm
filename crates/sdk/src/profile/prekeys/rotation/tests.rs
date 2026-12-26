@@ -42,6 +42,7 @@ use crate::{
 
 mod answers;
 mod clock_ahead;
+mod ended;
 mod log;
 pub(crate) mod planted;
 mod record;
@@ -513,7 +514,9 @@ impl DirectoryNode for BundleNode {
 async fn step(profile: &Profile, node: BundleNode) -> (Result<(), RotationError>, BundleNode) {
     planted::wipe_what_is_due(profile);
     let mut directory = DirectoryClient::new(node);
-    let result = profile.keep_static_prekeys(&mut directory).await;
+    let result = profile
+        .keep_static_prekeys(&mut directory, &profile.use_for_tests(PUBLIC))
+        .await;
     (result.map(drop), directory.into_node())
 }
 

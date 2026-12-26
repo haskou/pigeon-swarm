@@ -22,6 +22,7 @@ use std::{
     },
 };
 
+use super::read_limit::ReadLimit;
 use libp2p_identity::PeerId;
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice,
@@ -85,6 +86,8 @@ struct Node {
 
 #[derive(Default)]
 struct State {
+    /// Ends the test when a poll never answers.
+    limit: ReadLimit,
     nodes: HashMap<String, Node>,
     served: Vec<Served>,
     connections: usize,
@@ -209,6 +212,7 @@ pub struct Link {
 impl Link {
     fn with_node<T>(&self, request: &'static str, work: impl FnOnce(&mut Node) -> T) -> T {
         let mut state = self.network.0.lock().unwrap();
+        state.limit.restart();
         state.served.push(Served {
             address: self.address.clone(),
             connection: self.connection,

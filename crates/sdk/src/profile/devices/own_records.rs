@@ -50,6 +50,7 @@ use crate::{
 
 pub(in crate::profile) mod holder;
 pub(in crate::profile) mod listing;
+mod newer_doc;
 mod offered_keys;
 
 pub(crate) use offered_keys::ListBase;

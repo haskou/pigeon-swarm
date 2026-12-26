@@ -499,12 +499,14 @@ fn queue_text_copy(
         text: Some(b"to bob"),
     };
     let mut queued = false;
+    let used = alice.profile.use_for_tests(b"public");
     alice
         .profile
         .database
         .transaction(|transaction| {
             match alice.profile.enqueue_in(
                 transaction,
+                &used,
                 device,
                 &queue,
                 entry,

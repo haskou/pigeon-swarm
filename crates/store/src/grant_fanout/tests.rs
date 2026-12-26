@@ -7,7 +7,7 @@ use pigeon_proto::identity_records::NetworkId;
 
 use super::{
     DoneEntry, FanoutRecord, MAX_DONE_ENTRIES, NAME_PREFIX, add_pending_in, finish, is_stored_in,
-    list, load, mark_done, rearm_device_in, rearm_in, record_name,
+    list, load, mark_done_in, rearm_device_in, rearm_in, record_name,
 };
 use crate::{
     database::Database,
@@ -86,6 +86,16 @@ fn network(name: &[u8]) -> NetworkId {
 
 fn entry(key_byte: u8, name: &[u8]) -> DoneEntry {
     DoneEntry::new([key_byte; 32], network(name))
+}
+
+/// [`mark_done_in`] in a transaction of its own.
+fn mark_done(
+    database: &Database,
+    record: &FanoutRecord,
+    entry: DoneEntry,
+    keep: impl Fn(&DoneEntry) -> bool,
+) -> Result<FanoutRecord, StoreError> {
+    database.transaction(|transaction| mark_done_in(transaction, record, entry, keep))
 }
 
 /// The bytes of a record written by hand: the format, the account, the stated

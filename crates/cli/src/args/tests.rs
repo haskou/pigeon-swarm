@@ -18,8 +18,9 @@ use pigeon_sdk::{
 use super::{
     AcceptInvitationArgs, AccountIdBytes, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs,
     ChangePasswordArgs, Cli, Command, ContactDevicesArgs, CreateIdentityArgs, DeleteHistoryArgs,
-    HistoryRetentionArgs, LinkDeviceArgs, NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode,
-    ResendArgs, ResendFirstPublicationArgs, SeenChange, SendArgs, TrustArgs, UnlockArgs,
+    HistoryRetentionArgs, JoinNetworkArgs, LinkDeviceArgs, ListNetworksArgs, NodeIdArgs,
+    ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, ResendFirstPublicationArgs, SeenChange,
+    SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -102,6 +103,20 @@ fn node_id(arguments: &[&str]) -> NodeIdArgs {
     }
 }
 
+fn list_networks(arguments: &[&str]) -> ListNetworksArgs {
+    match parse(arguments).expect("a valid `list-networks`").command {
+        Command::ListNetworks(args) => args,
+        other => panic!("not a `list-networks`: {other:?}"),
+    }
+}
+
+fn join_network(arguments: &[&str]) -> JoinNetworkArgs {
+    match parse(arguments).expect("a valid `join-network`").command {
+        Command::JoinNetwork(args) => args,
+        other => panic!("not a `join-network`: {other:?}"),
+    }
+}
+
 fn change_arguments(arguments: &[&str]) -> ChangePasswordArgs {
     match parse(arguments).expect("a valid `change-password`").command {
         Command::ChangePassword(args) => args,
@@ -123,7 +138,7 @@ fn the_program_is_named_pigeon_cli_and_carries_the_package_version() {
 }
 
 #[test]
-fn the_program_has_exactly_the_twenty_three_commands() {
+fn the_program_has_exactly_the_twenty_seven_commands() {
     let command = Cli::command();
     let mut names: Vec<&str> = command
         .get_subcommands()
@@ -142,9 +157,12 @@ fn the_program_has_exactly_the_twenty_three_commands() {
             "create-identity",
             "delete-history",
             "devices",
+            "end-network",
             "forget-key-store-attempts",
             "history-retention",
+            "join-network",
             "link-device",
+            "list-networks",
             "node-id",
             "publish-device-list",
             "receive",
@@ -155,6 +173,7 @@ fn the_program_has_exactly_the_twenty_three_commands() {
             "revoke-device",
             "send",
             "unlock",
+            "use-network",
             "verify"
         ]
     );
@@ -621,6 +640,67 @@ fn accept_invitation_takes_no_node() {
         "-",
     ]);
     assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+}
+
+// ---- end-network and use-network ---------------------------------------------
+
+#[test]
+fn end_network_reads_the_profile_the_network_and_the_switch() {
+    let line = [
+        "end-network",
+        "--profile",
+        "p",
+        "--password-file",
+        "pass",
+        "--network",
+        "66616D",
+    ];
+    for (more, goes_on) in [(&[][..], false), (&["--even-if-revocation-waits"], true)] {
+        let Command::EndNetwork(args) = parse(&[&line, more].concat()).unwrap().command else {
+            panic!("not an `end-network`");
+        };
+        assert_eq!(args.profile.profile, path("p"));
+        assert_eq!(args.profile.password_file, Some(path("pass")));
+        assert_eq!(args.network.0, b"fam");
+        assert_eq!(args.even_if_revocation_waits, goes_on);
+    }
+}
+
+#[test]
+fn use_network_reads_the_profile_and_the_network() {
+    let line = ["use-network", "--profile", "p", "--network", "70"];
+    let Command::UseNetwork(args) = parse(&line).unwrap().command else {
+        panic!("not a `use-network`");
+    };
+    assert_eq!(args.profile.profile, path("p"));
+    assert_eq!(args.profile.password_file, None);
+    assert_eq!(args.network.0, b"p");
+}
+
+#[test]
+fn both_need_a_profile_and_one_network_and_take_no_node() {
+    for command in ["end-network", "use-network"] {
+        for missing in [&["--network", "70"][..], &["--profile", "p"]] {
+            let error = refusal(&[&[command], missing].concat());
+            assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+        }
+        let line = [command, "--profile", "p", "--network", "70"];
+        let node = refusal(&[&line[..], &["--node", NODE]].concat());
+        assert_eq!(node.kind(), ErrorKind::UnknownArgument, "{command}");
+        let twice = refusal(&[&line[..], &["--network", "71"]].concat());
+        assert_eq!(twice.kind(), ErrorKind::ArgumentConflict, "{command}");
+        let text = refusal(&[command, "--profile", "p", "--network", "family"]);
+        assert_eq!(text.kind(), ErrorKind::ValueValidation, "{command}");
+    }
+    let switch = refusal(&[
+        "use-network",
+        "--profile",
+        "p",
+        "--network",
+        "70",
+        "--even-if-revocation-waits",
+    ]);
+    assert_eq!(switch.kind(), ErrorKind::UnknownArgument);
 }
 
 // ---- verify and reconfirm -------------------------------------------------
@@ -2040,5 +2120,35 @@ fn the_linking_commands_say_which_access_lists_are_refused_and_where_to_put_the_
             assert!(help.contains(part), "{name}: {help}");
         }
         assert!(!help.contains("chmod"), "{name}: {help}");
+    }
+}
+
+#[test]
+fn the_commands_about_networks_take_one_node_and_require_each_of_their_flags() {
+    let listed = list_networks(&["list-networks", "--profile", "p", "--node", NODE]);
+    assert_eq!(listed.profile.profile, path("p"));
+    assert_eq!(listed.node, NODE);
+
+    let whole = [
+        "join-network",
+        "--profile",
+        "p",
+        "--node",
+        NODE,
+        "--network",
+        "6e31",
+        "--member-file",
+        "m",
+    ];
+    let joined = join_network(&whole);
+    assert_eq!(joined.node, NODE);
+    assert_eq!(joined.network.0, b"n1");
+    assert_eq!(joined.member_file, path("m"));
+    for flag in (1..whole.len()).step_by(2) {
+        let left = [&whole[..flag], &whole[flag + 2..]].concat();
+        let error = refusal(&left);
+        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument, "{left:?}");
+        let twice = [&whole[..], &whole[flag..flag + 2]].concat();
+        assert_eq!(refusal(&twice).kind(), ErrorKind::ArgumentConflict);
     }
 }

@@ -32,7 +32,7 @@ use super::mapping::no_inbox_fault;
 use super::requests::RequestNames;
 use super::reserved::{Own, Reserved};
 use super::retry::Due;
-use super::timing::{CONFIRM_WAIT_START, next_confirm_wait};
+use super::timing::{CONFIRM_WAIT_START, RECEIVE_WINDOW, next_confirm_wait};
 use crate::port::account_at::OwnNodeSays;
 use crate::port::chat::{
     AccountKey, ChatEvent, ContactName, ContactsCursor, DeviceLineId, HistoryPosition, LinkState,
@@ -66,9 +66,9 @@ pub(super) struct Shared<H: Account = Handle> {
     /// The pasteboard for the text of a paper copy that matched; `None` where
     /// the app leaves a pasted copy alone.
     pub(super) pasted_seed: Option<Box<dyn PastedSeed>>,
-    /// When the inbox is read next, after a command ended a read of it: no read
-    /// that the runtime makes by itself starts before.
-    pub(super) next_read: Option<Instant>,
+    /// The one clock of the reads of the inbox: no read that the runtime makes by
+    /// itself starts before. Never more than a window ahead.
+    next_read: Option<Instant>,
     /// The number of the delivery state given out last. It counts for the
     /// whole run, over every account that is opened, so a later state always
     /// has a higher number.
@@ -101,6 +101,30 @@ impl<H: Account> Shared<H> {
     pub(super) fn track(&mut self, task: JoinHandle<()>) {
         self.tasks.retain(|running| !running.is_finished());
         self.tasks.push(task);
+    }
+
+    /// When the inbox is read next, while that time is still to come.
+    pub(super) fn next_read(&self) -> Option<Instant> {
+        self.next_read.filter(|next| *next > Instant::now())
+    }
+
+    /// The inbox is not read before `at`, nor before a later time that was set.
+    pub(super) fn no_read_before(&mut self, at: Instant) {
+        self.next_read = self.next_read.max(Some(at));
+    }
+
+    /// A command of the person ended the read of the inbox that began at `began`.
+    /// The next one starts where the window that runs now ends, counted from
+    /// `began`: the own node sees its time, which tells the window of the command
+    /// and never its moment.
+    pub(super) fn read_was_cut(&mut self, began: Instant) {
+        let windows = began
+            .elapsed()
+            .as_nanos()
+            .div_ceil(RECEIVE_WINDOW.as_nanos())
+            .max(1);
+        let windows = u32::try_from(windows).unwrap_or(u32::MAX);
+        self.no_read_before(began + RECEIVE_WINDOW.saturating_mul(windows));
     }
 
     /// The number of one more change of a contact's devices.

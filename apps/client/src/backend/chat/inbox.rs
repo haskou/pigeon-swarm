@@ -6,8 +6,9 @@
 //!   a read, and the loop then reads the inbox to empty ([`Reading::catch_up`]).
 //! - While the node cannot be reached it waits for no message
 //!   ([`Reading::ask_again`]), and pauses only after a read that failed.
-//! - No command moves the time of a read, which the own node sees
-//!   ([`Reading::rest_of_the_window`]).
+//! - No read starts at the moment of a command, for the own node sees its time:
+//!   the loop and the retries share one clock and wait for it in one place
+//!   ([`turn_to_read`]).
 //! - What the library says of the last reads makes the state of the link, never
 //!   the end of a window or its error alone ([`Link::read`]).
 //! - [`deliver`] makes the events. A changed list of requests comes from a message
@@ -19,7 +20,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use pigeon_sdk::{AccountId, HandleError, InboxOutcome, SourceRead};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::Instant;
 
 use super::account::Account;
@@ -139,7 +140,7 @@ impl<A: Outbox> Reading<A> {
     /// Waits for a message for one window, or until a command of the person
     /// runs. A tick ends no read. `asked` is set when the node is asked.
     async fn quiet(&self, commands: &Commands, asked: &mut Instant) -> Read {
-        let _held = self.gate.lock().await;
+        let _held = self.turn().await;
         if commands.any_runs() {
             return Read::Cut;
         }
@@ -150,7 +151,7 @@ impl<A: Outbox> Reading<A> {
         let ended = tokio::select! {
             biased;
             ended = read => ended,
-            () = commands.one_runs() => return Read::Cut,
+            () = commands.one_runs() => return self.cut(*asked),
         };
         let Err(error) = &ended else {
             return Read::Ended(ended);
@@ -179,11 +180,11 @@ impl<A: Outbox> Reading<A> {
     }
 
     /// Reads the inbox once and waits for no message. No command ends this read,
-    /// so the inbox is read between any two reads that were cut, however
-    /// fast the commands come. So its time has an end of its own. `asked` is set
-    /// as in [`Self::quiet`].
+    /// so the loop never has two of its own reads cut in a row, however fast the
+    /// commands come; a pass of the retries can have one cut between them. So its
+    /// time has an end of its own. `asked` is set as in [`Self::quiet`].
     async fn catch_up(&self, asked: &mut Instant) -> Read {
-        let _held = self.gate.lock().await;
+        let _held = self.turn().await;
         self.round(asked).await
     }
 
@@ -192,15 +193,26 @@ impl<A: Outbox> Reading<A> {
     /// in the library, and the next one goes on with it: after a pause its number
     /// would be too old to be used.
     async fn ask_again(&self, commands: &Commands, asked: &mut Instant) -> Read {
-        let _held = self.gate.lock().await;
+        let _held = self.turn().await;
         if commands.any_runs() {
             return Read::Cut;
         }
         tokio::select! {
             biased;
             read = self.round(asked) => read,
-            () = commands.one_runs() => Read::Cut,
+            () = commands.one_runs() => self.cut(*asked),
         }
+    }
+
+    /// The turn of the loop to read the inbox.
+    async fn turn(&self) -> MutexGuard<'_, ()> {
+        turn_to_read(&self.shared, &self.gate, Reader::Loop).await
+    }
+
+    /// A command ended the read that began at `asked`.
+    fn cut(&self, asked: Instant) -> Read {
+        self.shared.borrow_mut().read_was_cut(asked);
+        Read::Cut
     }
 
     /// One read of both places of the inbox that waits for no message, one window
@@ -234,15 +246,63 @@ impl<A: Outbox> Reading<A> {
             .unwrap_or(Read::Late)
     }
 
-    /// Waits until the window of the read that began at `asked` is over, cut or
-    /// not: the own node sees the time of every read, so a command moves none.
-    /// Commands run in this pause. The retries keep to the same clock
-    /// (`Shared::next_read`): one that waits for this instant takes the gate
-    /// first, as one that waited behind that read would have.
-    async fn rest_of_the_window(&self, asked: Instant) {
-        let next = asked + RECEIVE_WINDOW;
-        self.shared.borrow_mut().next_read = Some(next);
+    /// Keeps every read away until the window of the one that began at `asked` is
+    /// over, and gives that time. Commands run until then.
+    fn keep_the_window(&self, asked: Instant) -> Instant {
+        let end = asked + RECEIVE_WINDOW;
+        self.shared.borrow_mut().no_read_before(end);
+        end
+    }
+}
+
+/// Who reads the inbox next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reader {
+    /// The loop.
+    Loop,
+    /// A pass of the retries.
+    Retries,
+}
+
+/// The turn of `reader` to read the inbox: `gate`, held from now on, and never
+/// before the next read is due. The one place that waits for that time, which a
+/// command can set while this waits for the gate. When both wait for the same time
+/// the retries go first, as one that waited behind the read before would have,
+/// except after a pass that a command ended ([`leave_next_read_to_the_loop`]).
+pub(super) async fn turn_to_read<'gate, A: Account>(
+    shared: &SharedState<A>,
+    gate: &'gate Mutex<()>,
+    reader: Reader,
+) -> MutexGuard<'gate, ()> {
+    loop {
+        // Not held during the wait: a command may need the gate.
+        if wait_for_next_read(shared).await && reader == Reader::Loop {
+            tokio::task::yield_now().await;
+        }
+        let held = gate.lock().await;
+        if shared.borrow().next_read().is_none() {
+            return held;
+        }
+    }
+}
+
+/// Waits until the inbox may be read again; `false` when it may be already.
+async fn wait_for_next_read<A: Account>(shared: &SharedState<A>) -> bool {
+    let next = shared.borrow().next_read();
+    if let Some(next) = next {
         tokio::time::sleep_until(next).await;
+    }
+    next.is_some()
+}
+
+/// Waits until the inbox may be read again, and lets the loop take the gate first
+/// when it waits for that time too: passes that commands end, one after the other,
+/// would keep it out. It ends at that time also when the loop pauses or is over,
+/// and never waits for the gate, which a command can hold or free.
+pub(super) async fn leave_next_read_to_the_loop<A: Account>(shared: &SharedState<A>) {
+    wait_for_next_read(shared).await;
+    // Once more than the loop does in `turn_to_read`.
+    for _ in 0..2 {
         tokio::task::yield_now().await;
     }
 }
@@ -277,7 +337,7 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
         let after = match read {
             Read::Cut => {
                 behind = true;
-                reading.rest_of_the_window(asked).await;
+                reading.keep_the_window(asked);
                 After::Again
             }
             Read::Quiet(sources) => {
@@ -290,7 +350,7 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
                 behind = false;
                 backoff = BACKOFF_START;
                 link.read(&reading.shared, Some(&sources));
-                reading.rest_of_the_window(asked).await;
+                reading.keep_the_window(asked);
                 After::Again
             }
             Read::Late => {
@@ -299,7 +359,7 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
                 if away {
                     link.read(&reading.shared, reading.sources().await.as_ref());
                 }
-                reading.rest_of_the_window(asked).await;
+                reading.keep_the_window(asked);
                 After::Again
             }
             Read::MailboxFailed => {
@@ -335,10 +395,12 @@ pub(super) async fn run<A: Outbox>(reading: Reading<A>) {
             After::Again => {}
             After::Pause(pause) => {
                 // A quiet read would have told the error at its end.
-                if !is_quiet {
-                    reading.rest_of_the_window(asked).await;
-                }
-                tokio::time::sleep(pause).await;
+                let from = if is_quiet {
+                    Instant::now()
+                } else {
+                    reading.keep_the_window(asked)
+                };
+                tokio::time::sleep_until(from + pause).await;
             }
             After::Gone => {
                 if let Some(session) = reading.shared.borrow_mut().session.as_mut() {

@@ -45,6 +45,7 @@ const CONTACT_NAME: &str = "bobby";
 const INBOX: usize = 3;
 
 const FETCH_LIST: Op = Op::FetchRecord(RecordKind::DeviceList);
+const FETCH_DOC: Op = Op::FetchRecord(RecordKind::IdentityDoc);
 
 /// How often a test looks at a number it waits for.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -394,7 +395,8 @@ async fn a_put_a_search_and_a_recheck_each_have_a_connection_of_their_own() {
     assert_eq!(counter.row("lookup").carried, [[Op::LookupHandle]]);
     assert_eq!(
         counter.row("search beside a re-check").carried,
-        [[FETCH_LIST], [Op::SearchHandles]]
+        [vec![FETCH_DOC, FETCH_LIST], vec![Op::SearchHandles]],
+        "a check of the public network reads the own document first"
     );
 }
 

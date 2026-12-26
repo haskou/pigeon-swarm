@@ -71,6 +71,10 @@ pub enum Command {
     ///
     /// The invitation is a path or `-`, never text on the command line.
     AcceptInvitation(AcceptInvitationArgs),
+    /// End the use of one network on this device. No node is asked and no contact is told.
+    EndNetwork(EndNetworkArgs),
+    /// Use a network again whose use `end-network` ended on this device. No node is asked.
+    UseNetwork(UseNetworkArgs),
     /// Verify a contact: compare its safety number with the contact over a
     /// channel you trust, then type it on standard input.
     ///
@@ -181,6 +185,11 @@ pub enum Command {
     /// Opens no profile and reads no password. Writes nothing to disk and adds
     /// no peer anywhere: the ID is shown, never saved.
     NodeId(NodeIdArgs),
+    /// List the networks of the account and say which of them the node of `--node` serves to it.
+    ListNetworks(ListNetworksArgs),
+    /// Add a private network to the account and write the file with which the owner of a node lets
+    /// the account in.
+    JoinNetwork(JoinNetworkArgs),
     /// Send again the first records that `create-identity` signed and kept and that no node
     /// confirmed.
     ///
@@ -315,6 +324,26 @@ pub struct AcceptInvitationArgs {
     /// The file that holds the invitation, or `-` for standard input. The
     /// invitation text itself is refused here: it holds the token.
     pub invitation: PathBuf,
+}
+
+/// Arguments of `end-network`.
+#[derive(Debug)]
+pub struct EndNetworkArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The network whose use ends, as the hexadecimal of its id (1 to 255 bytes).
+    pub network: NetworkIdBytes,
+    /// End it also while a revocation has not reached the network.
+    pub even_if_revocation_waits: bool,
+}
+
+/// Arguments of `use-network`.
+#[derive(Debug)]
+pub struct UseNetworkArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The network to use again, as the hexadecimal of its id (1 to 255 bytes).
+    pub network: NetworkIdBytes,
 }
 
 /// Arguments of `verify` and `reconfirm`.
@@ -584,6 +613,32 @@ pub struct ForgetKeyStoreAttemptsArgs {
 pub struct NodeIdArgs {
     /// The node to connect to.
     pub endpoint: NodeEndpoint,
+}
+
+/// Arguments of `list-networks`.
+#[derive(Debug)]
+pub struct ListNetworksArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// The node that is asked: a multiaddr ending in `/p2p/<peer-id>`.
+    pub node: String,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
+}
+
+/// Arguments of `join-network`.
+#[derive(Debug)]
+pub struct JoinNetworkArgs {
+    /// The profile of this device.
+    pub profile: ProfileArgs,
+    /// A node of the network to join: a multiaddr ending in `/p2p/<peer-id>`.
+    pub node: String,
+    /// The network to join, as the hexadecimal of its id (1 to 255 bytes).
+    pub network: NetworkIdBytes,
+    /// Where to write the file for the owner of the node (public data).
+    pub member_file: PathBuf,
+    /// How the addresses someone else wrote are judged; see [`DialArgs`].
+    pub dial: DialArgs,
 }
 
 /// The bytes of one network id given on the command line. A type of its own

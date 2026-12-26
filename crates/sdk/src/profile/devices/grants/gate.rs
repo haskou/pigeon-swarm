@@ -28,6 +28,7 @@ use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{correspondents, error::StoreError, own_mailboxes};
 
 use crate::{
+    contacts::StoredContact,
     error::SdkError,
     profile::{Profile, directory::address::sender_address},
 };
@@ -313,6 +314,21 @@ impl Profile {
     pub(in crate::profile) fn keep_grant(&self, held: HeldGrant) {
         let HeldGrant { grant, sender } = held;
         self.store_grant(&sender, &grant);
+    }
+
+    /// Row G1 for `held`, whose record became `0x02` while it waited: judged by the
+    /// `contact` that is held now, as a grant that arrives now.
+    pub(in crate::profile) fn keep_held_on_send_ready(
+        &self,
+        contact: &StoredContact,
+        held: HeldGrant,
+    ) {
+        let HeldGrant { grant, sender } = held;
+        let holder = contact
+            .device_list_crypto()
+            .active_device(sender.device_id());
+        let source = GrantSource::of(holder.as_ref(), &sender, contact);
+        self.keep_received_grant(&source, &grant);
     }
 
     /// Stores `grant` under the address of `sender` once the gate let it

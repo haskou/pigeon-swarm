@@ -26,7 +26,7 @@ use pigeon_store::{
 use crate::{
     contacts::StoredContact,
     error::SdkError,
-    profile::{Profile, directory::trust::send_gate_in},
+    profile::{Profile, UseOfNetwork, directory::trust::send_gate_in},
 };
 
 impl Profile {
@@ -45,29 +45,24 @@ impl Profile {
         Ok(grant_fanout::load(&self.database, account)?)
     }
 
-    /// Records that the grant-only message for `entry` went out, in one
-    /// compare-and-swap against `record`, and drops every entry whose device
-    /// `contact` no longer lists as active or whose network is no longer
-    /// grantable ([`Profile::grantable_networks`]), so the record keeps its
-    /// bound. Errors: `Store` (`FanoutChanged`).
+    /// Records that the grant-only message to the device whose key hashes to `device` went out in
+    /// the network of `used`, in one compare-and-swap against `record`, and drops every entry whose
+    /// device `contact` no longer lists as active or whose network is no longer one of
+    /// [`Profile::fanout_networks`], so the record keeps its bound. Errors: `NetworkNotInUse` when
+    /// that use is over, `Store` (`FanoutChanged`).
     pub(crate) fn mark_fanout_done(
         &self,
         record: &FanoutRecord,
-        entry: DoneEntry,
+        device: [u8; 32],
+        used: &UseOfNetwork,
         contact: &StoredContact,
     ) -> Result<FanoutRecord, SdkError> {
-        let active: Vec<[u8; 32]> = contact
-            .active_holders()
-            .iter()
-            .map(|holder| holder.key().device_address_hash())
-            .collect();
-        let grantable = self.grantable_networks(contact.identity_doc_crypto().network_ids())?;
-        Ok(grant_fanout::mark_done(
-            &self.database,
-            record,
-            entry,
-            |held| active.contains(held.key_hash()) && grantable.contains(held.network()),
-        )?)
+        let active = active_key_hashes(contact);
+        let grantable = self.fanout_networks(contact)?;
+        let entry = DoneEntry::new(device, used.as_proto().clone());
+        self.mark_done(used, record, entry, |held| {
+            active.contains(held.key_hash()) && grantable.contains(held.network())
+        })
     }
 
     /// The networks in which the devices of `contact` can be told of the grant: this device has a
@@ -88,20 +83,16 @@ impl Profile {
         record: &FanoutRecord,
         contact: &StoredContact,
     ) -> Result<Vec<NetworkId>, SdkError> {
-        let hashes: Vec<[u8; 32]> = contact
-            .active_holders()
-            .iter()
-            .map(|holder| holder.key().device_address_hash())
-            .collect();
+        let hashes = active_key_hashes(contact);
         let mut networks = self.fanout_networks(contact)?;
         networks.retain(|network| hashes.iter().any(|hash| !record.is_done(hash, network)));
         Ok(networks)
     }
 
     /// Whether this device holds a write grant of any device of the account `carried`, in any
-    /// network. A grant name that does not read counts as held: the account is told rather than
+    /// network, or a grant name of it that does not read: the account is told rather than
     /// left out. Errors: `Store`.
-    pub(crate) fn holds_a_grant_of(
+    pub(crate) fn holds_a_grant_or_unreadable_name_of(
         &self,
         carried: &[u8; ACCOUNT_ID_LEN],
     ) -> Result<bool, SdkError> {
@@ -140,18 +131,20 @@ impl Profile {
         grant_fanout::rearm_in(transaction, self.account_id().as_bytes(), network)
     }
 
-    /// Writes down that `device` is still to be told of the grant of the own mailbox in `network`,
-    /// after the answer to a message of it did not go out; the other devices of its account stay as
-    /// they are. Whether it was written. Nothing is for a key that is not the active holder of its
-    /// id in the held list. The acceptance of the contact and its mark are read in the transaction:
-    /// one deleted meanwhile does not come back, and one marked changed is written nothing.
+    /// Writes down that `device` is still to be told of the grant of the own mailbox in the network
+    /// of `used`, after the answer to a message of it did not go out; the other devices of its
+    /// account stay as they are. Whether it was written. Nothing is for a key that is not the
+    /// active holder of its id in the held list. The acceptance of the contact and its mark are read
+    /// in the transaction: one deleted meanwhile does not come back, and one marked changed is
+    /// written nothing.
     ///
     /// # Errors
-    /// [`SdkError::PeerRecord`] for a stored contact that no longer verifies; [`SdkError::Store`].
+    /// [`SdkError::PeerRecord`] for a stored contact that no longer verifies;
+    /// [`SdkError::NetworkNotInUse`] when that use is over; [`SdkError::Store`].
     pub(in crate::profile) fn rearm_device(
         &self,
         device: &RemoteDevice,
-        network: &NetworkId,
+        used: &UseOfNetwork,
     ) -> Result<bool, SdkError> {
         let account = device.account_id();
         let Some(contact) = self.contact_crypto(account)? else {
@@ -168,8 +161,9 @@ impl Profile {
         };
         let holders = contact.active_holders().into_iter();
         let others = holders.flat_map(done_everywhere).collect();
-        let entry = DoneEntry::new(device.key().device_address_hash(), network.clone());
-        self.database.transaction(|transaction| {
+        let entry = DoneEntry::new(device.key().device_address_hash(), used.as_proto().clone());
+        self.transact(|transaction| {
+            self.in_use_in(transaction, used)?;
             let is_clear = matches!(send_gate_in(transaction, account)?, Ok(SendGate::Clear));
             if !is_clear || !correspondents::contains_in(transaction, account)? {
                 return Ok(false);
@@ -180,24 +174,41 @@ impl Profile {
     }
 
     /// Records in `record`, the one of the own account, that the device whose key hashes to
-    /// `sibling` got the grant of `network`, and drops every entry of a device that is not among
-    /// `siblings`, the other active devices, or of a network with no own mailbox. Errors: `Store`
-    /// (`FanoutChanged`).
+    /// `sibling` got the grant of the network of `used`, and drops every entry of a device that is
+    /// not among `siblings`, the other active devices, or of a network with no own mailbox.
+    /// Errors: `NetworkNotInUse` when that use is over, `Store` (`FanoutChanged`).
     pub(crate) fn mark_sibling_told(
         &self,
         record: &FanoutRecord,
         sibling: [u8; 32],
-        network: &NetworkId,
+        used: &UseOfNetwork,
         siblings: &[[u8; 32]],
     ) -> Result<FanoutRecord, SdkError> {
         let own = own_mailboxes::networks(&self.database)?;
-        let entry = DoneEntry::new(sibling, network.clone());
-        Ok(grant_fanout::mark_done(
-            &self.database,
-            record,
-            entry,
-            |held| siblings.contains(held.key_hash()) && own.contains(held.network()),
-        )?)
+        let entry = DoneEntry::new(sibling, used.as_proto().clone());
+        self.mark_done(used, record, entry, |held| {
+            siblings.contains(held.key_hash()) && own.contains(held.network())
+        })
+    }
+
+    /// Records `entry` in `record` while the use `used` lasts: a new use of the network makes a new
+    /// grant, and a message that went out before it tells nobody of that one.
+    fn mark_done(
+        &self,
+        used: &UseOfNetwork,
+        record: &FanoutRecord,
+        entry: DoneEntry,
+        keep: impl Fn(&DoneEntry) -> bool,
+    ) -> Result<FanoutRecord, SdkError> {
+        self.transact(|transaction| {
+            self.in_use_in(transaction, used)?;
+            Ok(grant_fanout::mark_done_in(
+                transaction,
+                record,
+                entry,
+                keep,
+            )?)
+        })
     }
 
     /// Whether every one of `siblings` got the grant of every own mailbox, as `record` says.
@@ -239,6 +250,13 @@ fn may_hold_own_grant_in(
     let held = received_grants::holds_any_of_account_in(transaction, &sender);
     Ok(unreadable_counts_as_held(held)?
         || contacts::shows_a_removed_device_in(transaction, account)?)
+}
+
+/// The hashes of the active device keys of `contact`, as the entries of a fan-out record name them.
+fn active_key_hashes(contact: &StoredContact) -> Vec<[u8; 32]> {
+    let holders = contact.active_holders();
+    let hash = |holder: &RemoteDevice| holder.key().device_address_hash();
+    holders.iter().map(hash).collect()
 }
 
 /// `held` with a grant name that does not read as a held grant.

@@ -40,12 +40,14 @@ use crate::{
     identifiers::NetworkId,
 };
 
+mod access_list;
 mod node_probe;
 mod notify_wait;
 mod own_intro_queue;
 
 pub use crate::profile::capability::{AccessSigner, IntroSigner, NetworkEntry};
 pub use crate::{directory::ViaClient, linking::PreActivationPermit, mailbox_vault::SendPermit};
+pub use access_list::AccessList;
 pub use node_probe::{NodeProbe, ProbedNode};
 pub use notify_wait::{NoticeEvent, NotifyError};
 pub use own_intro_queue::OwnIntroQueue;
@@ -546,4 +548,22 @@ pub trait DirectoryConnector: Send + Sync {
         entry: NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend;
+
+    /// Proves the account of `signer` to the node at `address`, on a connection of its own in the
+    /// network that `signer` names, and returns the networks of the node that the account is in
+    /// (ADR 0039 section 2.1). The connection carries nothing else and closes with the answer.
+    ///
+    /// A connector that has no way to ask refuses: nothing is dialled.
+    fn networks_of_account(
+        &self,
+        _signer: AccessSigner<'_>,
+        _address: &str,
+    ) -> impl Future<Output = Result<AccessList, TransportError>> + MaybeSend {
+        std::future::ready(Err(TransportError::build(AccessListUnsupported)))
+    }
 }
+
+/// Why a connector refused to ask a node for the networks of the account: it has no way to.
+#[derive(Debug, thiserror::Error)]
+#[error("this connector cannot ask a node for the networks of an account")]
+struct AccessListUnsupported;

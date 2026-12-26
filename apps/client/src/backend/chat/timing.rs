@@ -13,14 +13,15 @@ use pigeon_sdk::port::READ_LIMIT;
 /// notice of a new message while the notify stream of the node is up, so this
 /// is the longest a quiet read holds the loop gate and the owner thread of the
 /// library, which runs one command at a time and answers a read of the profile
-/// beside it. The ticks wait for it. A command of
-/// the person does not: it ends the quiet read at once. The next read starts
-/// when the window would have ended, so the node does not see the command in
-/// the times of the reads. That read waits for no message and no command ends
-/// it, so a command waits for the answer of the node there, and at most this
-/// long when the node is silent. While commands run with no gap, the inbox is
-/// left unread for this long at most, apart from a command that itself takes
-/// longer.
+/// beside it. The ticks wait for it. A command of the person does not: it ends
+/// the quiet read at once. The next read starts at the end of a window counted
+/// from the start of the ended one, so its time never shows the moment of the
+/// command. The read that the loop makes then waits for no message and no command
+/// ends it, so a command waits there for the answer of the node, this long at
+/// most. The read before a resend has no such limit, and a command ends each one.
+/// While commands run with no gap, the inbox is left unread for this long at most,
+/// or twice as long when such a read was ended in between, apart from a command
+/// that itself takes longer.
 pub(super) const RECEIVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// How often one read asks the node again inside its window, only while the

@@ -173,6 +173,8 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "change-password",
             "add-contact",
             "accept-invitation",
+            "end-network",
+            "use-network",
             "verify",
             "reconfirm",
             "delete-history",
@@ -185,7 +187,9 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
             "approve-link",
             "forget-key-store-attempts",
             "node-id",
-            "resend-first-publication"
+            "resend-first-publication",
+            "list-networks",
+            "join-network"
         ]
     );
     let receive = &sections[3].flags;
@@ -203,12 +207,12 @@ fn the_definition_has_the_commands_and_flags_the_guide_is_checked_against() {
     assert!(sections[0].flags.contains("--version"));
     assert!(sections[0].flags.contains("--allow-internal-addresses"));
     assert!(!sections[1].flags.contains("--allow-internal-addresses"));
-    let link = &sections[19].flags;
+    let link = &sections[21].flags;
     assert!(link.contains("--password-only"), "{link:?}");
-    let approve = &sections[20].flags;
+    let approve = &sections[22].flags;
     assert!(approve.contains("--network"), "{approve:?}");
     assert!(!approve.contains("--password-only"), "{approve:?}");
-    let retention = &sections[14].flags;
+    let retention = &sections[16].flags;
     assert!(
         retention.contains("--keep") && retention.contains("--off"),
         "{retention:?}"

@@ -167,6 +167,26 @@ fn a_refused_grant_counts_for_no_other_device_or_network_that_gave_the_same_mail
 }
 
 #[test]
+fn a_forgotten_network_has_no_wait_and_no_refused_grant_and_the_other_one_keeps_its_own() {
+    let pacing = OutboxPacing::new();
+    let mailbox = granted(1, 3, 1);
+    for network in [public(), private()] {
+        pacing.failed("a", &network, 1, 61_000);
+        pacing.refuse_grant(giver(1, network.as_bytes()), mailbox.clone());
+    }
+
+    pacing.forget_network(&public());
+
+    let is_due = |network| pacing.is_due("a", &network, 1_000, LONGEST);
+    assert_eq!((is_due(public()), is_due(private())), (true, false));
+    let is_refused = |network| pacing.is_grant_refused(&giver(1, network), &mailbox);
+    assert_eq!(
+        (is_refused(b"public"), is_refused(b"private")),
+        (false, true)
+    );
+}
+
+#[test]
 fn a_clock_that_moved_back_leaves_no_address_waiting_for_ever() {
     let pacing = OutboxPacing::new();
     pacing.failed("a", &public(), 9, 10_000_000);

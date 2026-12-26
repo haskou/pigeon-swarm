@@ -25,7 +25,7 @@ use crate::{
     directory::DirectoryClient,
     port::DirectoryNode,
     profile::{
-        Profile,
+        Profile, UseOfNetwork,
         devices::grants::{
             gate::AnswerNode,
             receive::{AnswerEnd, PendingAnswer},
@@ -37,7 +37,7 @@ use crate::{
 
 impl Profile {
     /// Answers the message the token of `answer` stands for with one grant-only
-    /// send of this device's mailbox grant in `network` (module documentation);
+    /// send of this device's mailbox grant in the network of `used` (module documentation);
     /// `directory` and `node` are the receiver's class N connections. Nothing
     /// is logged. An answer that does not go out leaves the device to the fan-out; one that could
     /// not be written down either is tried again at the next intro message. A call that is dropped
@@ -48,9 +48,10 @@ impl Profile {
         account: &DeviceAccount,
         clock: &Arc<dyn Clock>,
         answer: &mut PendingAnswer,
-        network: &NetworkId,
+        used: &UseOfNetwork,
         node: Option<&mut dyn AnswerNode>,
     ) -> AnswerEnd {
+        let network = used.as_proto();
         let sender = *answer.token.sender();
         if !matches!(self.intro_answer_refusal(&sender, network), Ok(Ok(()))) {
             return AnswerEnd::Over;
@@ -68,11 +69,11 @@ impl Profile {
             return AnswerEnd::Over;
         };
         if answer.sealed.is_none() {
-            let content = SendContent::grant_only(network, SizeClass::IntroQueue);
+            let content = SendContent::grant_only(used, SizeClass::IntroQueue);
             let sealed = self.seal_answer(directory, account, &sender, content, clock);
             answer.sealed = sealed.await.map(|blob| (version, blob));
         }
-        let Ok(permit) = self.refuse_sending_when_removed() else {
+        let Ok(permit) = self.permit_in(used) else {
             return AnswerEnd::Over;
         };
         let is_stored = match (&answer.sealed, node) {
@@ -83,7 +84,7 @@ impl Profile {
             (None, _) => false,
         };
         // No wait between the end of the send and the record: a call that is dropped has neither.
-        if is_stored || matches!(self.rearm_device(&sender, network), Ok(true)) {
+        if is_stored || matches!(self.rearm_device(&sender, used), Ok(true)) {
             turn.stored();
         }
         AnswerEnd::Over

@@ -75,7 +75,7 @@ pub(in crate::handle) struct EndingNode<N> {
 }
 
 /// The answer of a request, or the failure of the wire when the handle closes first.
-async fn request<T>(
+pub(super) async fn request<T>(
     closing: &Closing,
     asked: impl Future<Output = Result<T, TransportError>>,
 ) -> Result<T, TransportError> {

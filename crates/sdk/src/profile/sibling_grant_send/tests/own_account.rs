@@ -4,11 +4,10 @@
 //! the one sender to an own device.
 
 use crate::identifiers::DeviceId as SdkDeviceId;
-use crate::identifiers::NetworkId as SdkNetworkId;
 use crate::size_class::SizeClass as SdkSizeClass;
 use pigeon_crypto::device::DeviceId;
 
-use super::scene::{Household, clock, public};
+use super::scene::{Household, clock};
 use crate::{directory::DirectoryClient, error::SdkError, port::DirectoryConnector as _};
 
 #[tokio::test]
@@ -34,7 +33,7 @@ async fn a_grant_only_message_to_the_own_account_is_refused_before_any_directory
             &mut directory,
             &home.account_id(),
             SdkDeviceId::from_crypto(DeviceId::new(2).unwrap()),
-            &SdkNetworkId::from_proto(public()),
+            &rotating.profile.use_for_tests(b"public"),
             SdkSizeClass::IntroQueue,
             clock(),
             None,

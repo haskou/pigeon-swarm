@@ -1698,9 +1698,10 @@ and in `apps/client/tests/sdk_backend.rs`
     `of_a_chat_that_is_not_open_only_a_text_with_no_copy_in_the_profile_is_a_draft` of the shell model;
     `an_unsent_message_is_never_sent_without_a_press` of the chat runtime over seven days and of the shell model;
     `the_accounts_with_unsent_texts_are_read_before_any_node_is_asked`; and, on a real node,
-    `a_message_behind_a_read_of_the_inbox_is_not_lost_by_a_quit`,
-    `a_message_behind_the_confirm_of_another_contact_is_not_lost_by_a_quit` and
-    `a_message_behind_another_send_is_not_lost_by_a_quit` (each also from a copy of the profile as a crash leaves it),
+    `a_message_behind_the_confirm_of_another_contact_is_not_lost_by_a_quit`,
+    `a_message_behind_another_send_is_not_lost_by_a_quit` and
+    `a_send_does_not_wait_behind_the_read_before_a_resend_and_a_quit_loses_no_text` (rule 35b), each also from a copy
+    of the profile as a crash leaves it, and
     `a_quit_while_a_chat_waits_to_be_deleted_sends_nothing` and `an_unsent_text_leaves_no_trace_outside_the_profile`.
 
     For a message written while the node was not reached: the tests of `apps/client/src/backend/chat/tests/kept.rs`, one
@@ -1970,18 +1971,42 @@ and in `apps/client/tests/sdk_backend.rs`
 
 35b. **A step of the person does not move the reads of the inbox.** A step ends the wait for a new message, so it is
     answered at once (`apps/client/src/backend/chat/inbox.rs`). The next read still starts when the wait would have
-    ended, two seconds after the last read began, and so does the one after it. No step ends the read that follows
-    one, so the inbox is read however fast the steps come. The read before a retry (rule 35a) keeps the same times.
-    Key rotations, the renewal of the username and a new try to confirm a contact do not wait for them.
+    ended, two seconds after the last read was asked for, and so does the one after it. A read that had to wait for
+    other work of the account library can end later than that: then the next one starts at the end of the two-second
+    window in which the step came. The inbox loop never has two of its own reads in a row ended by a step: a step waits
+    for the read after an ended one, two seconds at most, so the inbox is read however fast the steps come.
 
-    **Why:** the own node sees the time of every read. A read that followed each step would tell it when the person
-    is at the device, also for a step that asks no node, such as opening a chat. The price is that a message that
-    lands shortly after a step waits up to two seconds. What the node can still see is in
-    [threat model section 2.1](threat-model.md#21-network-and-node-attackers).
+    The read before a retry (rule 35a) keeps to the same clock. A step ends that read too, at whatever time, also when
+    the step before it ended another read, and a step that runs already ends it as soon as it has to wait. So a step
+    does not wait for the answer to that read. It still waits while the client confirms to the node a message that the
+    read brought, and while something is sent again. After an ended read nothing is sent again in that turn, and the
+    contact has its next turn as usual. The next read starts at the end of a two-second window, counted from the start
+    of the read that was ended, and the inbox loop has it before the next retry when it waits for one. A message that
+    an ended read had is kept and comes with the next one. Key rotations, the renewal of the username and a new try to
+    confirm a contact do not wait for this clock.
+
+    **Why:** the own node sees the time of every read. A read that followed each step would tell it when the person is
+    at the device, also for a step that asks no node, such as opening a chat. The price is that a message that lands
+    shortly after a step waits up to two seconds. A step during the read before a retry, or one that runs already when
+    that read begins, puts the retry off to the next turn, ten seconds later as a rule, at a silent node and at a slow
+    one. The read of a chat that the app makes by itself after a message came counts as a step here. Steps that come
+    faster than the node answers put the retries off for as long as they go on, with no upper limit. The contact stays
+    due meanwhile, and the first turn that no step ends tries it. When the read that a step ended had lasted longer
+    than two seconds, the time of the next read tells the node in which window of two seconds the step came, and never
+    its moment. A request that waits for the end of a read goes out at the step, though, and can show it. What else the
+    node can still see is in [threat model section 2.1](threat-model.md#21-network-and-node-attackers).
 
     **Held by:** tests on a paused clock that compare the times of all reads with and without steps
-    (`no_command_moves_a_read_of_the_inbox` and `no_command_moves_the_read_before_a_retry`,
-    `apps/client/src/backend/chat/account/tests/person.rs`).
+    (`no_command_moves_a_read_of_the_inbox`, `no_command_moves_the_read_before_a_retry` and
+    `the_read_after_one_that_a_command_ended_starts_at_the_end_of_a_window`),
+    `a_command_ends_the_read_before_a_resend_and_the_contact_stays_due` and
+    `the_loop_reads_after_each_long_pass_that_a_command_ended_and_tells_of_a_silent_node`, all in
+    `apps/client/src/backend/chat/account/tests/person.rs`;
+    `a_command_that_ends_the_read_before_a_resend_shortens_no_pause` and
+    `a_pass_after_one_that_a_command_ended_waits_for_no_loop_that_pauses_or_is_over` of `outage.rs` beside it; and, at
+    a real node that takes a connection and never answers,
+    `a_send_does_not_wait_behind_the_read_before_a_resend_and_a_quit_loses_no_text`
+    (`apps/client/tests/chat_backend/unstored.rs`).
 
 35c. **An account whose node is away is opened again by itself, and shows what it keeps meanwhile.** The app reads the
     own name, the contacts, the chats and the message requests from the profile before it asks any node. Then it asks
@@ -2020,6 +2045,12 @@ and in `apps/client/tests/sdk_backend.rs`
     the node cannot be reached, the app waits up to 30 seconds before it asks again, but never while an answer is still
     on its way. Only the reads of the own node count: a message that waits because no node of its sender gives the
     device list of the sender changes neither the state nor the time of the next read.
+
+    The app takes over what the library says when a read of the inbox loop ends with a message, an answer or a failure
+    of the mailbox, and when a wait for a new message has lasted its two seconds. A wait that a step of the person ends
+    (rule 35b) tells nothing, nor does the read after it when that one has no end within two seconds, nor the read
+    before a retry. So a bar that says connected or partly keeps that state at a silent node for as long as steps end
+    each of these waits, also past the 240 seconds, with no upper limit. The first wait that no step ends tells it.
 
     **Why:** a person who is told "connected" does not know that nobody new can write to them, and one who is told that
     the node cannot be reached looks for a fault of the network. A refusal of the queue does not prove that the node

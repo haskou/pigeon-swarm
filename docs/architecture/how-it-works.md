@@ -213,7 +213,8 @@ Commands: `pigeon-cli devices`, then `pigeon-cli revoke-device`
 2. You run `revoke-device` with its id. The command shows the device and asks you to type `yes`,
    then your password.
 3. The device signs a `DeviceList` v+1 that marks the key revoked, keeps it and publishes it to
-   one node of every network of the account. A revoked key never becomes active again
+   one node of each network of the account that it knows; it reads the newest identity document
+   first, because another device may have joined one. A revoked key never becomes active again
    ([4.3](#43-how-a-client-and-a-node-verify-a-record)).
 4. When no network answers, nothing is signed. A network that did not take the list is named, also
    after a restart: `pigeon-cli receive` in that network sends the list again, and
@@ -1258,6 +1259,11 @@ acknowledged under the one id, and the second one is not shown again (the ids it
 per sender and expire).
 A message never leaves the network it was sent in: each stored copy names that network, and a send or a resend in another
 network neither tries it nor asks a node for it (ADR 0021 section 2.6.2, "The network of a copy").
+`Handle::end_network` ends the use of one network on this device: its inbox closes, its unsent texts are deleted, the copies that
+wait there end, and no node and no contact is told. Contacts, the history and the other networks stay. Opening an inbox there is
+refused until `Handle::use_network_again`, which takes the same mailbox back with a new write key and tells the contacts once the
+inbox is open. While a revocation has not reached the network the end is refused, unless the caller says to go on (ADR 0021
+section 2.6.2, "The end of the use of a network"). The command line has both as `end-network` and `use-network`.
 The CLI sends the queued copies again with `resend --to <card>`, and `send` does it first. A text
 for an accepted contact that could not be sealed yet, because no node gave the keys of the contact,
 is kept in the same outbox with no text of its own (the text stays in the local history), shows as
@@ -1338,7 +1344,7 @@ goes only on a send-ready session. A received grant is stored only when the send
 holder of its device id in the verified list, the network is one the receiver is in, and the
 mailbox id and version agree with what is already held. A grant that arrives on a `0x01` session
 is held in memory and stored only after the receiver fetched the sender's device list and that
-list promoted the session to `0x02`.
+list promoted the session to `0x02`. One fetch serves the grants of that device for every network.
 
 The node answers every refusal of a registration, a read or a write with the same `DENIED`, so
 it does not tell a prober which mailboxes it holds; the quota and closed-node answers go only
@@ -2001,8 +2007,8 @@ Source: `pigeon-crypto` `identity_records::device_list::observation`; `pigeon-st
 `pigeon-cli devices` lists the devices of the account and `pigeon-cli revoke-device` revokes one
 by id. `pigeon-sdk` does the work: `revoke_device_in_networks` (another device's key) and
 `revoke_own_key_in_networks` (its own key) each sign a `DeviceList` that marks the key revoked,
-keep it and publish it in every network of the account in one call. Both take a
-`UserAuthorization`, made from a password confirmation and spent by the call, so a call without it
+keep it and publish it in each network of the account that the device knows, in one call.
+Both take a `UserAuthorization`, made from a password confirmation and spent by the call, so a call without it
 does not compile; a standby or removed
 device revokes no other device. When the node cannot be reached after the signature,
 `publish-device-list` publishes the list kept on the device. `recover --give-up` also revokes a

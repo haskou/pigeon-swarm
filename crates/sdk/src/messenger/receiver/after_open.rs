@@ -45,7 +45,6 @@ use std::{
 use pigeon_core::send::list_hold::FETCH_LIMIT;
 use pigeon_crypto::{account::AccountId, clock::Clock, local_protection::MonotonicClock};
 use pigeon_platform::error_chain::chain_text;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::own_mailboxes::OwnMailbox;
 use tokio::select;
 
@@ -54,11 +53,10 @@ use crate::{
     closing::Closing,
     device_account::DeviceAccount,
     error::TransportError,
-    mailbox_vault::MailboxVault as _,
     messenger::pacing::OutboxPacing,
     port::{IntroNode, OwnMailboxNode, READ_LIMIT},
     profile::{
-        AckDue, ContactListFetch, PrekeyStep, Profile, ReceiverDirectory, Replies,
+        AckDue, ContactListFetch, PrekeyStep, Profile, ReceiverDirectory, Replies, UseOfNetwork,
         devices::grants::{
             gate::{Held, HeldOwnGrant},
             receive::{AnswerEnd, GrantTurn, PendingAnswer},
@@ -277,7 +275,8 @@ pub(super) struct Desk<'a, 'profile, I> {
     pub(super) account: &'a DeviceAccount,
     pub(super) clock: &'a Arc<dyn Clock>,
     pub(super) monotonic: Arc<dyn MonotonicClock>,
-    pub(super) network: &'a NetworkId,
+    /// The use of the network that the work is for.
+    pub(super) used: &'a UseOfNetwork,
     pub(super) directory: &'a mut Option<Box<dyn ReceiverDirectory + 'profile>>,
     /// The way to another directory connection, for one that is spent.
     pub(super) directory_renewal: &'a mut Renewal<'profile, Box<dyn ReceiverDirectory + 'profile>>,
@@ -291,10 +290,17 @@ pub(super) struct Desk<'a, 'profile, I> {
 }
 
 impl<I: IntroNode> Desk<'_, '_, I> {
-    /// Does the work that is left, one after the other. A call that is dropped loses nothing.
+    /// Does the work that is left, one after the other. A call that is dropped loses nothing. None
+    /// is taken up once the use of the network is over: what is left stays undone.
     pub(super) async fn run(&mut self) -> Stop {
-        while let Some(work) = self.takes_up() {
+        while self.profile.check_use(self.used).is_ok()
+            && let Some(work) = self.takes_up()
+        {
             self.renews_the_directory().await;
+            // The dial of another connection is a wait too.
+            if self.profile.check_use(self.used).is_err() {
+                return Stop::Idle;
+            }
             let stop = match work {
                 Work::ContactList => {
                     self.fetch_contact_list().await;
@@ -332,7 +338,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
         if !self.directory.as_ref().is_some_and(|held| held.is_spent()) {
             return;
         }
-        if self.profile.refuse_when_removed().is_err() {
+        if self.profile.permit_in(self.used).is_err() {
             self.directory_renewal.forget();
             return;
         }
@@ -556,7 +562,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
                 account: self.account.as_ref(),
                 clock: &self.clock,
                 monotonic: self.linking.monotonic_clock(),
-                network: self.mailbox.network(),
+                used: &self.used,
                 directory: &mut self.directory,
                 directory_renewal: &mut self.directory_renewal,
                 queue_node: for_the_work,
@@ -565,6 +571,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
                 class_u_node: self.class_u_node.as_deref(),
                 closing: &self.closing,
             },
+            used: &self.used,
             mailbox: &self.mailbox,
             mailbox_node: &mut self.mailbox_node,
             queue_node: for_notices,
@@ -626,7 +633,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         if let Some(due) = &ack {
             // Before any wait: a call that is dropped, a full queue or a profile that is closed
             // leaves it owed, and the commit that queues it settles it.
-            self.profile.keep_ack_owed(due, self.mailbox.network());
+            self.profile.keep_ack_owed(due, &self.used);
         }
         let queued = self.after_open.queue(Entry {
             grant: held.map(|held| match held {
@@ -647,6 +654,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
 /// What [`Receiver::desk_beside_notices`] lends.
 pub(super) struct BesideNotices<'a, 'profile, N, I> {
     pub(super) desk: Desk<'a, 'profile, I>,
+    pub(super) used: &'a UseOfNetwork,
     pub(super) mailbox: &'a OwnMailbox,
     pub(super) mailbox_node: &'a mut N,
     /// `None` while the work delivers an answer on it.

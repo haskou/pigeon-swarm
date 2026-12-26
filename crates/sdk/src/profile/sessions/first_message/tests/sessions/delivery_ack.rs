@@ -56,7 +56,7 @@ async fn send_text(
             SdkDeviceId::from_crypto(device_id),
             text,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &from.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             Some(&queue),
@@ -94,7 +94,7 @@ fn open_with_replies(party: &Party, blob: &[u8]) -> (Read, Replies) {
     party
         .profile
         .inbox(clock())
-        .reading(&network(b"public"))
+        .reading(&party.profile.use_for_tests(b"public"))
         .read_handing(&party.account, blob, BlobSource::Mailbox)
         .unwrap()
 }
@@ -121,10 +121,18 @@ pub(super) async fn queue_ack(
 ) -> Option<SessionRecordAddress> {
     let handle = party.profile.device_account().unwrap();
     // As the receiver does before its first wait.
-    party.profile.keep_ack_owed(&due, &public());
     party
         .profile
-        .queue_ack(directory, &handle, &clock(), &due, &public())
+        .keep_ack_owed(&due, &party.profile.use_for_tests(b"public"));
+    party
+        .profile
+        .queue_ack(
+            directory,
+            &handle,
+            &clock(),
+            &due,
+            &party.profile.use_for_tests(b"public"),
+        )
         .await
 }
 
@@ -368,7 +376,6 @@ async fn an_acknowledgement_from_another_device_ends_no_copy_of_the_device_it_na
     // Carol, an accepted correspondent too, names the copy Alice sent Bob.
     carol.holds_the_contact(&alice);
     let handle = carol.profile.device_account().unwrap();
-    let public = public();
     let (alice_account, alice_device) = (alice.account_id(), alice.account.device_id());
     let ack = carol
         .profile
@@ -379,7 +386,11 @@ async fn an_acknowledgement_from_another_device_ends_no_copy_of_the_device_it_na
                 peer: &alice_account,
                 device_id: alice_device,
             },
-            &SendContent::ack(second_id, &public, SizeClass::MailboxPut),
+            &SendContent::ack(
+                second_id,
+                &carol.profile.use_for_tests(b"public"),
+                SizeClass::MailboxPut,
+            ),
             clock(),
             None,
         )
@@ -481,7 +492,11 @@ async fn an_acknowledgement_past_its_share_is_refused_at_the_commit_and_nothing_
             &handle,
             &mut alice.served,
             &alice_device,
-            &SendContent::ack(second_id, &public, SizeClass::MailboxPut),
+            &SendContent::ack(
+                second_id,
+                &bob.profile.use_for_tests(b"public"),
+                SizeClass::MailboxPut,
+            ),
             clock(),
             Some(&queue),
         )
@@ -504,12 +519,10 @@ async fn an_acknowledgement_past_its_share_is_refused_at_the_commit_and_nothing_
 
 #[test]
 fn an_acknowledgement_is_admitted_under_the_acknowledgement_share() {
-    let (id, public) = (
-        pigeon_core::outbox::MessageId::from_bytes([3; 16]),
-        public(),
-    );
+    let id = pigeon_core::outbox::MessageId::from_bytes([3; 16]);
+    let used = crate::profile::UseOfNetwork::not_asked_for_tests(b"public");
 
-    let content = SendContent::ack(id, &public, SizeClass::MailboxPut);
+    let content = SendContent::ack(id, &used, SizeClass::MailboxPut);
 
     assert_eq!(content.admission(), Admission::Acknowledgement);
 }

@@ -154,7 +154,7 @@ flows:
     title: "A client sees only the node ∩ identity intersection, with a notice of the unavailable networks"
     milestone: M2
     card: PS-035
-    test: pending
+    test: f18_network_intersection
   - id: F19
     title: "Propagation between networks by the client"
     milestone: M2

@@ -4,10 +4,13 @@
 
 use std::future::Future;
 
-use super::{Handle, HandleError, command::Command, local_read::LocalRead, wire::Slot};
+use super::{
+    Handle, HandleError, command::Command, local_read::LocalRead, profile_command::ProfileCommand,
+    wire::Slot,
+};
 use crate::{
-    AsMessagingTarget, ContactProfileFetch, NodeRoles, OwnDeviceRow, OwnProfile, ProfileEdit,
-    PublicProfile, StoredNode,
+    AsMessagingTarget, ContactProfileFetch, NetworkAtNode, NodeRoles, OwnDeviceRow, OwnProfile,
+    ProfileEdit, PublicProfile, StoredNode,
     identifiers::{AccountId, NetworkId},
     node_address::KnownNode,
 };
@@ -47,6 +50,22 @@ impl Handle {
         })
     }
 
+    /// Asks `node` which networks of the account it serves: [`Profile::networks_at_node`]. A node
+    /// that gives no answer is no error: each network then comes back as
+    /// [`NetworkStanding::NotKnown`].
+    ///
+    /// [`Profile::networks_at_node`]: crate::Profile::networks_at_node
+    /// [`NetworkStanding::NotKnown`]: crate::NetworkStanding::NotKnown
+    pub fn networks_at_node(
+        &self,
+        node: KnownNode,
+    ) -> impl Future<Output = Result<Vec<NetworkAtNode>, HandleError>> + Send + use<> {
+        self.call(|reply| Command::NetworksAtNode {
+            node: Slot::new(node),
+            reply,
+        })
+    }
+
     /// The rows of the devices of the own account, one per device key that the held own list or
     /// the observed set shows, in ascending key order: [`Profile::own_device_rows`]. The state of
     /// each row is decided there, never by the caller. Nothing is read from the network, and a
@@ -69,11 +88,13 @@ impl Handle {
         roles: &NodeRoles,
         edit: ProfileEdit,
     ) -> impl Future<Output = Result<OwnProfile, HandleError>> + Send + use<> {
-        self.call(|reply| Command::PublishOwnProfile {
-            network: Slot::new(network.clone()),
-            roles: Slot::new(roles.clone()),
-            edit: Slot::new(edit),
-            reply,
+        self.call(|reply| {
+            Command::Profile(ProfileCommand::PublishOwn {
+                network: Slot::new(network.clone()),
+                roles: Slot::new(roles.clone()),
+                edit: Slot::new(edit),
+                reply,
+            })
         })
     }
 
@@ -87,10 +108,12 @@ impl Handle {
         network: &NetworkId,
         target: &T,
     ) -> impl Future<Output = Result<ContactProfileFetch, HandleError>> + Send + use<T> {
-        self.call(|reply| Command::FetchContactProfile {
-            network: Slot::new(network.clone()),
-            target: Slot::new(target.messaging_target()),
-            reply,
+        self.call(|reply| {
+            Command::Profile(ProfileCommand::FetchContact {
+                network: Slot::new(network.clone()),
+                target: Slot::new(target.messaging_target()),
+                reply,
+            })
         })
     }
 

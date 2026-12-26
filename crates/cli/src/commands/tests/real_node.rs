@@ -387,6 +387,7 @@ fn a_wrong_password_signs_nothing_for_finish_or_give_up() {
 
 mod first_send_failure;
 mod handoff;
+mod join_network;
 mod linking;
 mod linking_cancel;
 mod linking_wait;

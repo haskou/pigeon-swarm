@@ -62,6 +62,12 @@ impl StoredNode {
         Some(Self { address, peer_id })
     }
 
+    /// The node of a multiaddr in binary form, under the rule of [`StoredNode::from_text`].
+    pub(super) fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (address, peer_id) = canonical_address(bytes)?;
+        Some(Self { address, peer_id })
+    }
+
     /// The node of `known`, through the one check of [`StoredNode::from_text`]:
     /// what is written is always what the reader takes.
     pub(crate) fn of_known(known: &KnownNode) -> Result<Self, SdkError> {
@@ -98,8 +104,7 @@ impl StoredNode {
         let mut reader = RecordReader::open(record, FORMAT).ok()?;
         let bytes = reader.prefixed_u8().ok()?;
         reader.finish().ok()?;
-        let (address, peer_id) = canonical_address(bytes)?;
-        Some(Self { address, peer_id })
+        Self::from_bytes(bytes)
     }
 }
 

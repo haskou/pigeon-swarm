@@ -20,7 +20,7 @@ use pigeon_store::error::{HistoryError, StoreError};
 use super::{
     confirmation::{alices_devices, alices_list},
     history::{OneNode, fill_to_the_conversation_bound},
-    outbox_paths::{roles, set_before_directory},
+    outbox_paths::{DENIED, keep_grant_of, roles, set_before_directory, set_before_outbound},
     outbox_resend::{card_at, refusal, texts_of},
     pending_scene::{Kept, both_devices_list, parties, remove_own_device, start, two_devices},
     revoked_support::key_of,
@@ -32,7 +32,7 @@ use pigeon_crypto::log_forms::Watched;
 
 use crate::{
     DeliveryState, FailedReason, Messenger,
-    error::IntroSendError,
+    error::{IntroSendError, TransportError},
     faulty::{FaultPlan, Faulty, Op, Rule},
     hook_slot::{self, Hook, HookSlot},
     messenger::Delivery,
@@ -338,7 +338,7 @@ async fn a_removed_device_drops_every_kept_queued_and_awaiting_copy_and_asks_no_
 
 /// Another handle of the profile of `alice` that learns, at the call number `at` of the hook, that
 /// this device was removed.
-fn removal_at(alice: &Party, bob: &Party, at: usize) -> impl FnMut() + 'static {
+pub(super) fn removal_at(alice: &Party, bob: &Party, at: usize) -> impl FnMut() + 'static {
     alice
         .profile
         .keep_created_records(
@@ -430,13 +430,66 @@ async fn a_removal_stored_while_the_second_device_is_routed_keeps_no_text_for_it
     );
 }
 
+/// The text a resend hands over when this device learns its removal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Resent {
+    /// Kept, never sealed.
+    Kept,
+    /// Taken by a node, with no acknowledgement for so long that it is sealed again.
+    Unanswered,
+    /// Sealed for the mailbox of a held grant.
+    ForTheGrant,
+    /// The same, and the node refuses the grant, so it is sealed for the intro queue.
+    WithARefusedGrant,
+}
+
+/// The removal is no failure of a node, after which the text would wait for its next try.
+#[tokio::test]
+async fn a_resend_answers_with_the_removal_that_is_stored_while_it_dials() {
+    use Resent::{ForTheGrant, Kept as KeptText, Unanswered, WithARefusedGrant};
+    for (resent, dial) in [
+        (KeptText, 1),
+        (Unanswered, 1),
+        (ForTheGrant, 1),
+        (WithARefusedGrant, 2),
+    ] {
+        let clock = start();
+        let (alice, bob, node) = parties(&clock).await;
+        let mut run = Kept::stored(&alice, &bob, node, clock).await;
+        if resent == KeptText {
+            run.down();
+        }
+        if matches!(resent, ForTheGrant | WithARefusedGrant) {
+            keep_grant_of(&alice, &bob);
+            run.mesh
+                .answer_puts([Err(TransportError::TimedOut), Err(DENIED)]);
+        }
+        run.send(b"to bob").await.unwrap();
+        run.up();
+        run.pass(alice.profile.outbox_settings().reseal_wait());
+        let taken = (run.mesh.intro_attempts(), run.mesh.all_put_attempts());
+        let hook = set_before_outbound(removal_at(&alice, &bob, dial));
+
+        let answer = run.resend().await;
+        drop(hook);
+
+        assert_eq!(answer.err(), Some(SdkError::OwnDeviceRemoved), "{resent:?}");
+        let refused_puts = usize::from(resent == WithARefusedGrant);
+        assert_eq!(
+            (run.mesh.intro_attempts(), run.mesh.all_put_attempts()),
+            (taken.0, taken.1 + refused_puts),
+            "{resent:?}: no node is handed the text"
+        );
+    }
+}
+
 thread_local! {
     /// What runs when a node is handed an intro blob, before it takes it.
-    static AT_THE_INTRO: HookSlot<Hook> = const { hook_slot::empty() };
+    pub(super) static AT_THE_INTRO: HookSlot<Hook> = const { hook_slot::empty() };
 }
 
 /// `node`, which runs the armed [`AT_THE_INTRO`] at each intro blob it is handed.
-fn watched_at_the_intro(node: OneNode) -> Faulty<OneNode> {
+pub(super) fn watched_at_the_intro(node: OneNode) -> Faulty<OneNode> {
     let hook = Rule::on(Op::SendIntro).runs(Arc::new(|| {
         hook_slot::run(&AT_THE_INTRO, |hook| hook());
     }));

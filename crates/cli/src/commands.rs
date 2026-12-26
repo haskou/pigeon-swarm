@@ -44,12 +44,16 @@ use identity::find_account;
 mod linking;
 pub use linking::{approve_link, link_device};
 mod messaging;
+mod network_use;
+mod networks;
 mod node_id;
 mod recheck;
 mod request_texts;
 mod unreached;
 pub use identity::{answer_change, publish_identity, recover};
 pub use messaging::{receive, resend, send};
+pub use network_use::{end_network, use_network};
+pub use networks::{join_network, list_networks};
 pub use node_id::node_id;
 mod resend_first_publication;
 mod resume;
@@ -103,13 +107,13 @@ fn network(bytes: &[u8]) -> Result<NetworkId, CommandError> {
 
 fn write_card(path: &Path, card: &ContactCard) -> Result<(), CommandError> {
     let bytes = card.encode();
-    write_card_bytes(path, &bytes)
+    write_public_bytes(path, &bytes)
 }
 
-/// Writes the encoded card at the path the user typed. `write_user_file`
-/// refuses a path that is a key file, a database or a link to one before any
-/// file operation, so `--card-out` cannot truncate a profile.
-fn write_card_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
+/// Writes public bytes, a card or a member file, at the path the user typed.
+/// `write_user_file` refuses a path that is a key file, a database or a link to
+/// one before any file operation, so no such flag can truncate a profile.
+fn write_public_bytes(path: &Path, bytes: &[u8]) -> Result<(), CommandError> {
     write_user_file(path, bytes).map_err(|source| CommandError::File {
         path: path.display().to_string(),
         source,
@@ -259,7 +263,7 @@ mod tests {
         let key_file = directory.path().join("phone.db.rootkey");
         pigeon_test_support::files::write(&key_file, b"the wrapped keys").unwrap();
 
-        let error = write_card_bytes(&key_file, b"a contact card").unwrap_err();
+        let error = write_public_bytes(&key_file, b"a contact card").unwrap_err();
 
         assert!(matches!(error, CommandError::File { .. }), "{error}");
         assert_eq!(fs::read(&key_file).unwrap(), b"the wrapped keys");
@@ -299,7 +303,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let card = directory.path().join("card.bin");
 
-        write_card_bytes(&card, b"a contact card").unwrap();
+        write_public_bytes(&card, b"a contact card").unwrap();
 
         assert_eq!(fs::read(&card).unwrap(), b"a contact card");
     }

@@ -39,7 +39,6 @@ use pigeon_crypto::{
     clock::Clock, identity_records::device_list::RemoteDevice,
     session::record::SessionRecordAddress,
 };
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::seen_messages::Seen;
 
 use super::device_send::{CopyRoute, QueueCopy, Sealed};
@@ -47,7 +46,7 @@ use crate::{
     device_account::DeviceAccount,
     directory::DirectoryClient,
     port::DirectoryNode,
-    profile::{Profile, devices::grants::send::SendContent},
+    profile::{Profile, UseOfNetwork, devices::grants::send::SendContent},
 };
 
 /// The acknowledgement an open of an accepted correspondent's text hands the
@@ -132,7 +131,7 @@ fn accepted(profile: &Profile, sender: &RemoteDevice) -> bool {
 /// queues an [`AckDue`] (`ReceiverDirectory::acks`).
 pub(crate) trait AckQueuer {
     /// Seals the acknowledgement of `due` on the stored session of its sender
-    /// and queues it for the mailbox in `network` (`Profile::queue_ack`).
+    /// and queues it for the mailbox in the network of `used` (`Profile::queue_ack`).
     /// Returns the session address of the queued copy, `None` when none was
     /// queued. Nothing fails: an acknowledgement that cannot be queued stays
     /// owed in the seen message ids.
@@ -142,7 +141,7 @@ pub(crate) trait AckQueuer {
         account: &'call DeviceAccount,
         clock: &'call Arc<dyn Clock>,
         due: &'call AckDue,
-        network: &'call NetworkId,
+        used: &'call UseOfNetwork,
     ) -> Pin<Box<dyn Future<Output = Option<SessionRecordAddress>> + 'call>>;
 }
 
@@ -153,15 +152,15 @@ impl<N: DirectoryNode> AckQueuer for DirectoryClient<N> {
         account: &'call DeviceAccount,
         clock: &'call Arc<dyn Clock>,
         due: &'call AckDue,
-        network: &'call NetworkId,
+        used: &'call UseOfNetwork,
     ) -> Pin<Box<dyn Future<Output = Option<SessionRecordAddress>> + 'call>> {
-        Box::pin(profile.queue_ack(self, account, clock, due, network))
+        Box::pin(profile.queue_ack(self, account, clock, due, used))
     }
 }
 
 impl Profile {
     /// Seals the acknowledgement of `due` on the session stored for its sender
-    /// and queues it as a control copy for the mailbox in `network`, in the
+    /// and queues it as a control copy for the mailbox in the network of `used`, in the
     /// commit of the session row; returns the session address of the copy.
     /// When no grant of the sender device's mailbox is held, a count cap of the
     /// outbox is full (for an acknowledgement, the queue at half the total cap)
@@ -176,41 +175,19 @@ impl Profile {
         account: &DeviceAccount,
         clock: &Arc<dyn Clock>,
         due: &AckDue,
-        network: &NetworkId,
-    ) -> Option<SessionRecordAddress> {
-        self.queue_ack_copy(directory, account, clock, due, network)
-            .await
-    }
-
-    /// The acknowledgement of `due` is not queued yet for the mailbox in `network`: the entry of a
-    /// copy shown before becomes owed there, and the entry of a first copy was written owed and
-    /// stays so.
-    pub(crate) fn keep_ack_owed(&self, due: &AckDue, network: &NetworkId) {
-        if due.entry == SeenForm::Shown {
-            self.owe_ack(&due.sender, &due.id, network);
-        }
-    }
-
-    /// The seal and the queue of [`Profile::queue_ack`].
-    async fn queue_ack_copy<N: DirectoryNode>(
-        &self,
-        directory: &mut DirectoryClient<N>,
-        account: &DeviceAccount,
-        clock: &Arc<dyn Clock>,
-        due: &AckDue,
-        network: &NetworkId,
+        used: &UseOfNetwork,
     ) -> Option<SessionRecordAddress> {
         let AckDue { sender, id, .. } = due;
-        if !matches!(self.held_grant(sender, network), Ok(Some(_))) {
+        if !matches!(self.held_grant(sender, used.as_proto()), Ok(Some(_))) {
             return None;
         }
         self.check_outbox_room(sender, Admission::Acknowledgement)
             .ok()?;
         let route = CopyRoute::Mailbox {
-            network: network.as_bytes().to_vec(),
+            network: used.as_proto().as_bytes().to_vec(),
         };
         let queue = QueueCopy::fresh(route).settling(*sender.account_id(), *id);
-        let content = SendContent::ack(*id, network, SizeClass::MailboxPut);
+        let content = SendContent::ack(*id, used, SizeClass::MailboxPut);
         let sealed = self
             .seal_on_stored_session(
                 account,
@@ -224,6 +201,15 @@ impl Profile {
         match sealed {
             Ok(Sealed::Blob(_)) => SessionRecordAddress::of(sender).ok(),
             Ok(Sealed::NoStoredSession) | Err(_) => None,
+        }
+    }
+
+    /// The acknowledgement of `due` is not queued yet for the mailbox in the network of `used`: the
+    /// entry of a copy shown before becomes owed there, and the entry of a first copy was written
+    /// owed and stays so.
+    pub(crate) fn keep_ack_owed(&self, due: &AckDue, used: &UseOfNetwork) {
+        if due.entry == SeenForm::Shown {
+            self.owe_ack(&due.sender, &due.id, used);
         }
     }
 }

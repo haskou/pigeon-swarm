@@ -31,35 +31,35 @@ use pigeon_store::{
 };
 
 use super::delivery_ack::AckDue;
-use crate::profile::{Profile, wall_clock::unix_seconds};
+use crate::profile::{Profile, UseOfNetwork, wall_clock::unix_seconds};
 #[cfg(test)]
 use crate::test_network::network;
 
 /// The id of a text about to be shown, with the sender time of the copy, the sender device it came
-/// from and the network whose mailbox it was read in.
+/// from and the use of the network whose mailbox it was read in.
 pub(in crate::profile) struct ShownId<'a> {
     sender: &'a RemoteDevice,
     id: MessageId,
     sender_time_ms: u64,
-    network: Option<&'a NetworkId>,
+    used: Option<&'a UseOfNetwork>,
 }
 
 impl<'a> ShownId<'a> {
     /// The id `id` of a text of `sender` that carried the sender time `sender_time_ms` (unix
     /// milliseconds). It is written owed: its acknowledgement is queued later, if at all, in
-    /// `network`. With no network it is written shown, for no mailbox is known to be the one where
+    /// the network of `used`. With no network it is written shown, for no mailbox is known to be the one where
     /// the sender waits for an acknowledgement.
     pub(in crate::profile) const fn new(
         sender: &'a RemoteDevice,
         id: MessageId,
         sender_time_ms: u64,
-        network: Option<&'a NetworkId>,
+        used: Option<&'a UseOfNetwork>,
     ) -> Self {
         Self {
             sender,
             id,
             sender_time_ms,
-            network,
+            used,
         }
     }
 }
@@ -106,18 +106,24 @@ impl Profile {
     }
 
     /// Adds `entry` in `transaction` at `first_seen`: `None` when it was new, what held the id
-    /// when it was not.
+    /// when it was not. Once the use of its network is over the entry is written shown, as the end
+    /// of that use left every other one: no acknowledgement goes out there any more.
     ///
     /// # Errors
     /// [`StoreError::SeenMessage`] with `SeenMessageMalformed` for a stored record that does not
     /// read back, and the store errors of a write.
     pub(in crate::profile) fn add_shown_id_in(
+        &self,
         transaction: &Transaction<'_>,
         entry: &ShownId<'_>,
         first_seen: u64,
     ) -> Result<Option<Found>, StoreError> {
         let account = entry.sender.account_id();
-        let inserted = match entry.network {
+        let owed_there = match entry.used {
+            Some(used) if self.use_lasts_in(transaction, used)? => Some(used.as_proto()),
+            _ => None,
+        };
+        let inserted = match owed_there {
             Some(network) => {
                 let owed = OwedAck::new(
                     first_seen,
@@ -143,17 +149,19 @@ impl Profile {
         }
     }
 
-    /// Turns the shown entry of (`sender`, `id`) into an owed one of `network`: its acknowledgement
-    /// could not be queued. A store that fails leaves the entry shown, as it was.
-    pub(super) fn owe_ack(&self, sender: &RemoteDevice, id: &MessageId, network: &NetworkId) {
+    /// Turns the shown entry of (`sender`, `id`) into an owed one of the network of `used`: its
+    /// acknowledgement could not be queued. A use that is over and a store that fails leave the
+    /// entry shown, as it was.
+    pub(super) fn owe_ack(&self, sender: &RemoteDevice, id: &MessageId, used: &UseOfNetwork) {
         let owed = self.transact_with::<_, StoreError>(|transaction| {
+            self.in_use_in(transaction, used)?;
             owe_in(
                 transaction,
                 sender.account_id(),
                 id,
                 sender.key().device_address_hash(),
                 sender.device_id(),
-                network.as_bytes(),
+                used.as_proto().as_bytes(),
             )
         });
         if let Err(error) = owed {

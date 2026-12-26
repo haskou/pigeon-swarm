@@ -46,7 +46,7 @@ async fn a_text_is_sealed_with_the_time_it_is_given_and_the_receiver_reads_it_ba
             SdkDeviceId::from_crypto(device_id),
             b"hello bob",
             SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &alice.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             clock(),
             None,

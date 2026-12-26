@@ -305,14 +305,14 @@ async fn a_send_behind_the_kept_texts_keeps_its_own_behind_them_once_a_close_was
     let ResealPass {
         directory,
         nodes,
-        network,
+        used,
         ..
     } = node.pass();
     let sent_ms = rows.profile.outbox_now().unwrap() * 1_000;
     let target = Target {
         peer: rows.account(),
         device_id: rows.device.device_id(),
-        network,
+        used,
         content: Content::Text {
             text: b"behind them",
             row: SentRow::at(sent_ms),

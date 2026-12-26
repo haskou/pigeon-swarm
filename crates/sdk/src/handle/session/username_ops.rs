@@ -230,10 +230,7 @@ where
                 return Ok(UsernameOutcome::Unchanged);
             };
             call.still_in_the_account(&network).await?;
-            let account = call
-                .profile
-                .device_account()
-                .map_err(|_| SdkError::SeedUnreadable)?;
+            let account = call.profile.unsealed_account()?;
             call.profile.keep_withdrawal(
                 account.account(),
                 network.as_proto(),
@@ -280,10 +277,7 @@ where
                 return Ok(UsernameOutcome::Unchanged);
             }
             call.still_in_the_account(&network).await?;
-            let account = call
-                .profile
-                .device_account()
-                .map_err(|_| SdkError::SeedUnreadable)?;
+            let account = call.profile.unsealed_account()?;
             let mut directory = call.directory(&network).await?;
             let renewed = call
                 .profile

@@ -3,7 +3,6 @@
 //! of a `DENIED` (ADR 0021 section 2.15), and the answer of an intro queue.
 
 use pigeon_crypto::identity_records::device_list::RemoteDevice;
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::received_grants::ReceivedGrant;
 
 use super::super::{Messenger, Receiver};
@@ -11,6 +10,7 @@ use crate::{
     error::{IntroSendError, SdkError, TransportError},
     node_address::ConnectFailure,
     port::{DirectoryConnector, NodeConnector},
+    profile::UseOfNetwork,
 };
 
 /// What a `Put` with the recovery of a `DENIED` came to.
@@ -54,7 +54,7 @@ impl From<Result<(), IntroSendError>> for IntroQueueAnswer {
 impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// `blob` put into the mailbox `grant` names, at the node it names, with the recovery of a
     /// `DENIED` (ADR 0021 section 2.15): read the own mailbox once through `inbox`, and put again
-    /// only when the grant `device` holds for `network` is another mailbox or another registration
+    /// only when the grant `device` holds for the network of `used` is another mailbox or another registration
     /// version, at the node of that grant. A grant that is refused after that, or whose address
     /// this device may not dial, is remembered for this open: no `Put` goes by it again until the
     /// contact sends another one (ADR 0021 section 2.6.2, rule 11). The rotation and the fan-out,
@@ -62,29 +62,32 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ///
     /// # Errors
     /// The read of the own mailbox and of the held grants fail as they do elsewhere
-    /// ([`SdkError::Store`], [`SdkError::OwnDeviceRemoved`]); a failed `Put` is
+    /// ([`SdkError::Store`], [`SdkError::OwnDeviceRemoved`], [`SdkError::NetworkNotInUse`]); a failed `Put` is
     /// [`PutOutcome::Failed`].
     pub(super) async fn put_with_recovery(
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         device: &RemoteDevice,
-        network: &NetworkId,
+        used: &UseOfNetwork,
         grant: &ReceivedGrant,
         blob: &[u8],
     ) -> Result<PutOutcome, SdkError> {
-        let mut answer = self.put(grant, blob.to_vec()).await;
+        let mut answer = self.put(used, grant, blob.to_vec()).await;
         let mut fresh = None;
         if answer.as_ref().is_err_and(SdkError::is_denied) {
             // The node refused the grant: the contact may have rotated its mailbox and written the
             // new grant to ours.
             inbox.take_grants_from_mailbox().await?;
-            fresh = self.profile.held_grant(device, network)?.filter(|held| {
-                (held.mailbox_id(), held.registration_version())
-                    != (grant.mailbox_id(), grant.registration_version())
-                    && !Self::put_withheld(inbox, held)
-            });
+            fresh = self
+                .profile
+                .held_grant(device, used.as_proto())?
+                .filter(|held| {
+                    (held.mailbox_id(), held.registration_version())
+                        != (grant.mailbox_id(), grant.registration_version())
+                        && !Self::put_withheld(inbox, held)
+                });
             if let Some(fresh) = &fresh {
-                answer = self.put(fresh, blob.to_vec()).await;
+                answer = self.put(used, fresh, blob.to_vec()).await;
             }
         }
         Ok(match answer {

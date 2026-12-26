@@ -256,6 +256,21 @@ impl Vault {
         mailbox_vault::rotate_mailbox(database, &self.key, mailbox, clock, also)
     }
 
+    /// Takes the resting mailbox of `network` back into use with a new write key, with the writes
+    /// of `also` in the same transaction. Only `Profile::use_network_again` calls it.
+    ///
+    /// # Errors
+    /// As `pigeon_key_protection::handle::RootKeyHandle::wake_mailbox_with`.
+    pub(in crate::profile) fn wake_mailbox<E: From<StoreError>>(
+        &self,
+        database: &Database,
+        network: &NetworkId,
+        clock: &dyn Clock,
+        also: impl FnOnce(&Transaction<'_>) -> Result<(), E>,
+    ) -> Result<Option<u64>, E> {
+        self.key.wake_mailbox_with(database, network, clock, also)
+    }
+
     /// The account of the device `device_id` over the seed the profile keeps,
     /// opened with its root key and checked against its account binding: the
     /// seed moves into a new account, so the vault lends no seed.

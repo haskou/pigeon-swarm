@@ -1485,6 +1485,106 @@ generator (pinned in `tools/dev/Dockerfile`).
   its licence file and licence header read, and a `clarify` entry (with `start` and `end` for part of a file) when it
   finds one. The Windows bundle, the SBOM and the release signatures come later.
 
+## Second list of known security holes: osv-scanner
+
+`cargo deny` reads the RustSec database only. GitHub publishes advisories that RustSec does not have, for example
+three for `yamux` releases before 0.13.10. The database of osv.dev holds both lists, and `osv-scanner` compares it with
+the lock files. This is done by hand on the host, once per milestone, at its security review, and not in every change:
+no recipe and no gate runs it.
+
+There are two container runs, so that no file of ours is ever in a container that has a network:
+
+- **Run 1** has a network. It sees an empty folder for the database and a stub lock file with one old public package,
+  `yamux` 0.13.1, and downloads the database. The request holds the name of the ecosystem (`crates.io`) and the name
+  and version of the tool, never a package name. This run is also the control that the scan finds something: the stub
+  has three known holes that only GitHub lists.
+- **Run 2** has no network. It reads that database and our lock files, all read-only.
+
+Never leave out `--offline`: without it the tool sends the name and version of every package to `api.osv.dev`, and
+`--offline-vulnerabilities` alone does not switch off every request. Never add `--call-analysis`: this version does not
+switch it off for `--offline`, and it builds the code.
+
+Run 1, in `bash` from the repository root:
+
+```sh
+IMAGE='ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde'
+SOURCE='source = "registry+https://github.com/rust-lang/crates.io-index"'
+OPTIONS=(--rm --init --memory 1g --read-only --cap-drop ALL --security-opt no-new-privileges
+  --user "$(id -u):$(id -g)" -e OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/db)
+WORK="$(mktemp -d)"; mkdir "$WORK/stub" "$WORK/download"
+printf 'version = 4\n\n[[package]]\nname = "yamux"\nversion = "0.13.1"\n%s\n' "$SOURCE" > "$WORK/stub/Cargo.lock"
+docker pull "$IMAGE"
+
+timeout -k 10 300 docker run "${OPTIONS[@]}" --name pigeon-osv-download \
+  --mount type=bind,source="$WORK/download",target=/db \
+  --mount type=bind,source="$WORK/stub",target=/in,readonly \
+  "$IMAGE" scan source --offline --download-offline-databases --lockfile /in/Cargo.lock > "$WORK/run-1.txt" 2>&1
+code=$?; cat "$WORK/run-1.txt"; echo "run 1: exit $code"
+
+[ "$code" = 1 ] && [ -s "$WORK/download/osv-scalibr/crates.io/all.zip" ] &&
+  grep GHSA-3999-5ffv-wp2r "$WORK/run-1.txt" && grep GHSA-4w32-2493-32g7 "$WORK/run-1.txt" &&
+  grep GHSA-vxx9-2994-q338 "$WORK/run-1.txt" &&
+  mv "$WORK/download" "$WORK/db" && sha256sum "$WORK/db/osv-scalibr/crates.io/all.zip"
+```
+
+Run 1 is good when it exits 1, names the three advisories and leaves a database file that is not empty (the tool says
+nothing when it cannot write the file). Only then does the last command give the folder the name that run 2 mounts, so
+run 2 does not start after any other answer. The tool has no time limit for the download; `timeout` ends the run after
+five minutes with exit 124.
+
+Run 2, in the same shell:
+
+```sh
+for lock in Cargo.lock fuzz/Cargo.lock tools/guards/Cargo.lock tools/dev/selftest/Cargo.lock; do
+  mkdir -p "$WORK/locks/$(dirname "$lock")"
+  sed '/^version = "/{n;/^source = /!s|^|'"$SOURCE"'\n|;}' "$lock" > "$WORK/locks/$lock"
+  echo "$lock: $(grep -c '^\[\[package\]\]' "$lock") packages"
+done
+
+docker run "${OPTIONS[@]}" --name pigeon-osv-scan --network none \
+  --mount type=bind,source="$WORK/db",target=/db,readonly \
+  --mount type=bind,source="$WORK/locks",target=/in,readonly \
+  --mount type=bind,source="$PWD/.config/osv-scanner.toml",target=/osv-scanner.toml,readonly \
+  "$IMAGE" scan source --offline --config /osv-scanner.toml \
+  --lockfile /in/Cargo.lock --lockfile /in/fuzz/Cargo.lock \
+  --lockfile /in/tools/guards/Cargo.lock --lockfile /in/tools/dev/selftest/Cargo.lock > "$WORK/run-2.txt" 2>&1
+code=$?; cat "$WORK/run-2.txt"; echo "run 2: exit $code"
+```
+
+Run 2 is good when all three hold:
+
+- **It exits 0.** Exit 1 is a finding, 127 an error (a missing database too), 128 no packages. Judge by the exit code,
+  never by the text: without a database the tool still prints "0 known vulnerabilities".
+- **The output has no line "has unused ignores".** The tool only warns about an accepted finding that matches nothing
+  any more; the entry has to go.
+- **The number after "found" is the number of packages that the loop printed**, for each of the four lock files.
+
+Write down the exit codes, the four numbers, the date and the sha256 of the database file.
+
+**The `sed` line.** A patched copy in `vendor/` is a path package, and its row in `Cargo.lock` has no `source` line.
+Version 2.7.1 reads such a row; from 2.8.0 on the tool skips it and says nothing. So run 2 reads copies of the lock
+files in which every row has the crates.io source line; the lock files themselves do not change. With 2.7.1 the number
+of packages is the same without the `sed` line, so it does not prove that the line works; from 2.8.0 on it does.
+
+**A finding** is a vulnerability until somebody has read the advisory and looked whether our code reaches it. An
+accepted one gets an entry in `.config/osv-scanner.toml`: the id, the reason and an end date not later than the next
+milestone review. From the end date on (that day included) the scan reports it again, and every milestone review reads
+each entry again before that date. An entry for a vulnerability or for unsound code needs a security review first.
+
+**A new version of the tool** is the newest release that is at least 14 days old, pinned by version and digest. The
+move past 2.7.1 matters: that version misses an advisory, without a word, when a range of git commits stands before the
+range of versions (no crates.io record had one in December 2026). Before the new version counts, repeat run 1 and these
+two controls with the options of run 2:
+
+- An empty folder as the database: the scan must not exit 0 (2.7.1 exits 127).
+- A copy of `Cargo.lock` with the `yamux` row changed from 0.14.1 to 0.13.9 before the `sed` line: the scan must exit 1
+  and name GHSA-vxx9-2994-q338.
+
+**What the scan does not see.** The six packages that come from git (libsignal and `spqr`) are compared by name and
+version, not by commit. The Python packages of `tools/dev` are not covered. The tool compares versions and does not read
+our changes in `vendor/`: a copy that carries a fix is reported until it moves to the fixed release, and a hole that a
+change of ours opens is not found.
+
 ## Rebuild / bump versions
 
 ```sh

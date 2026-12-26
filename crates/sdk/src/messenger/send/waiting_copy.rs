@@ -14,7 +14,6 @@ use pigeon_core::outbox::{
 use pigeon_crypto::{
     identity_records::device_list::RemoteDevice, session::record::SessionRecordAddress,
 };
-use pigeon_proto::identity_records::NetworkId;
 use pigeon_store::{outbox::QueuedCopy, received_grants::ReceivedGrant};
 
 use super::{
@@ -28,7 +27,7 @@ use crate::{
     error::SdkError,
     messenger::{Messenger, Receiver},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    profile::{CopyRoute, QueueCopy},
+    profile::{CopyRoute, QueueCopy, UseOfNetwork},
     size_class::SizeClass,
 };
 
@@ -57,12 +56,12 @@ impl TextOfCopy<'_> {
     pub(super) fn target<'t>(
         &'t self,
         device: &'t RemoteDevice,
-        network: &'t NetworkId,
+        used: &'t UseOfNetwork,
     ) -> Target<'t> {
         Target {
             peer: device.account_id(),
             device_id: device.device_id(),
-            network,
+            used,
             content: Content::Reseal {
                 text: self.text.as_slice(),
                 id: *self.copy.id(),
@@ -85,12 +84,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         custodian: &[u8],
         copy: &QueuedCopy,
     ) -> Result<Attempt, SdkError> {
-        let mut grant = self.usable_grant(inbox, device, pass.network)?;
+        let mut grant = self.usable_grant(inbox, device, pass.used.as_proto())?;
         if starts_session(copy)
             && let Some(grant) = grant.take()
         {
             match self
-                .put_with_recovery(inbox, device, pass.network, &grant, copy.blob())
+                .put_with_recovery(inbox, device, pass.used, &grant, copy.blob())
                 .await?
             {
                 PutOutcome::Denied => {
@@ -132,7 +131,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let mut offered = Offered::Refused;
         for address in pass.nodes.starting_at(Some(custodian)) {
             let blob = copy.blob().to_vec();
-            let sent = self.send_intro_blob(pass.network, address, device, blob, None);
+            let sent = self.send_intro_blob(pass.used, address, device, blob, None);
             match sent.await? {
                 IntroSent::Taken => return Ok(Offered::Taken),
                 IntroSent::NotNow => offered = Offered::NotNow,
@@ -165,23 +164,23 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             return Ok(Attempt::Dropped);
         };
         let route = CopyRoute::Mailbox {
-            network: pass.network.as_bytes().to_vec(),
+            network: pass.used.as_proto().as_bytes().to_vec(),
         };
         let blob = match self
             .seal(
                 pass.directory,
-                &text.target(device, pass.network),
+                &text.target(device, pass.used),
                 SizeClass::MailboxPut,
                 Some(&QueueCopy::rerouted(*copy.id(), route)),
             )
             .await
         {
             Ok(blob) => blob,
-            Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
+            Err(ended) if ended.ends_the_work() => return Err(ended),
             Err(_) => return Ok(Attempt::Retry),
         };
         let outcome = self
-            .put_with_recovery(inbox, device, pass.network, grant, &blob)
+            .put_with_recovery(inbox, device, pass.used, grant, &blob)
             .await?;
         attempt_of(&outcome)
     }

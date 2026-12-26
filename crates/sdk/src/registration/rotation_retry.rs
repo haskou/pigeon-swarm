@@ -36,7 +36,7 @@ use super::{Ensured, Resend, ensure_registered_with, is_no_answer, retry::RetryW
 use crate::{
     error::{SdkError, StoreCause, TransportError, is_refusal},
     identifiers::NetworkId,
-    mailbox_vault::{self, MailboxVault},
+    mailbox_vault::{self, RegisteringVault},
     port::OwnMailboxNode,
 };
 
@@ -121,7 +121,7 @@ impl RotationRegisterRetry {
     /// (asked for every send). After the wait of a `Replace` was started: the
     /// failure of the device itself (a store that fails, a record that cannot be
     /// signed).
-    pub(crate) async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
+    pub(crate) async fn register<N: OwnMailboxNode, V: RegisteringVault + ?Sized>(
         &self,
         node: &mut N,
         node_address: &str,
@@ -168,7 +168,7 @@ impl RotationRegisterRetry {
         error: SdkError,
         clock: &dyn Clock,
     ) -> Result<RotationRegisterOutcome, SdkError> {
-        if matches!(kind, RegisterKind::Insert) || matches!(error, SdkError::OwnDeviceRemoved) {
+        if matches!(kind, RegisterKind::Insert) || error.ends_the_work() {
             return Err(error);
         }
         if matches!(
@@ -310,7 +310,7 @@ impl RotationRegisterRetry {
     ///
     /// # Errors
     /// As [`ensure_registered_with`]: the failure of the send itself.
-    pub(crate) async fn ensure_registered<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
+    pub(crate) async fn ensure_registered<N: OwnMailboxNode, V: RegisteringVault + ?Sized>(
         &self,
         node: &mut N,
         node_address: &str,

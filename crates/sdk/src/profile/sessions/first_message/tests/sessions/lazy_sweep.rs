@@ -123,7 +123,7 @@ const USES: [Use; 10] = [
         assert!(
             !owner
                 .profile
-                .holds_grant_of_account(device.account_id())
+                .sweep_and_check_grants_of(device.account_id())
                 .unwrap()
         );
     }),

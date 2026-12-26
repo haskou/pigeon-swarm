@@ -100,7 +100,7 @@ use crate::{
     mailbox_vault::MailboxVault as _,
     messaging_target::{AsMessagingTarget, MessagingTarget},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    profile::{ContentKind, CopyRoute, QueueCopy, ReadContact, SentRow},
+    profile::{ContentKind, CopyRoute, QueueCopy, ReadContact, SentRow, UseOfNetwork},
 };
 
 /// What a send carries to each device, with where its copies come from: a variant holds exactly
@@ -186,7 +186,7 @@ impl ReadUnsent {
 struct Target<'a> {
     peer: &'a AccountId,
     device_id: DeviceId,
-    network: &'a NetworkId,
+    used: &'a UseOfNetwork,
     content: Content<'a>,
 }
 
@@ -442,6 +442,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         outgoing: Option<Outgoing<'_>>,
     ) -> Result<Delivered, SdkError> {
         inbox.check_reads(self.profile, network)?;
+        let used = &inbox.used().clone();
         let card = target.card();
         // Read before the first wait: a contact that is deleted from here on stays deleted.
         let held_at_start = self.profile.held_contact_account_crypto(card);
@@ -450,6 +451,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         // A removed device seals and connects nothing, and its copies are dropped; each put and
         // intro takes its own permit right before it is sent.
         self.refuse_when_removed_dropping()?;
+        self.profile.check_use(used)?;
         let held_at_start = held_at_start?.is_some();
         self.profile.refuse_stored_change(card.account_bytes())?;
         // A text that cannot be stored is refused before any node is asked or anything is sealed,
@@ -472,24 +474,26 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let addresses: Vec<&str> = card.node_addresses().collect();
         let nodes = target.nodes(&addresses)?;
         // A text whose account or list no node served is kept, when the failure is the wire's.
-        let (mut directory, peer, document) =
-            match self.resolve_at_answering_node(network, card, &nodes).await {
-                Ok(resolved) => resolved,
-                Err(error) => {
-                    return self
-                        .keep_after_step_one(card, network, &content, error)
-                        .map(Delivered::kept);
-                }
-            };
+        let (mut directory, peer, document) = match self
+            .resolve_at_answering_node(network, card, &nodes, Some(used))
+            .await
+        {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                return self
+                    .keep_after_step_one(card, used, &content, error)
+                    .map(Delivered::kept);
+            }
+        };
         let stored = self
-            .store_fetched(&mut directory, &peer, &document, held_at_start)
+            .store_fetched(&mut directory, &peer, &document, held_at_start, Some(used))
             .await;
         let stored = match stored {
             Ok(stored) => stored,
             Err(refused) => {
                 let error = self.block_or(&peer, refused);
                 return self
-                    .keep_after_step_one(card, network, &content, error)
+                    .keep_after_step_one(card, used, &content, error)
                     .map(Delivered::kept);
             }
         };
@@ -523,7 +527,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let targets = active.into_iter().map(|device_id| Target {
             peer: &peer,
             device_id,
-            network,
+            used,
             content: content.clone(),
         });
         let sent = self
@@ -609,7 +613,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         self.profile.refusal_of_records(peer, refused)
     }
 
-    /// Step 1 of a send (see the module documentation): the account `card`
+    /// Step 1 of a send (see the module documentation) for a confirmation of
+    /// senders, which this device may ask for in a network it never used: the account `card`
     /// claims, proven at the first intro node of `nodes` that answers, its list
     /// fetched there and stored as the contact. Returns that directory
     /// connection, the proven account and the stored contact.
@@ -634,24 +639,28 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         ),
         SdkError,
     > {
-        let (mut directory, peer, document) =
-            self.resolve_at_answering_node(network, card, nodes).await?;
+        let (mut directory, peer, document) = self
+            .resolve_at_answering_node(network, card, nodes, None)
+            .await?;
         let stored = self
-            .store_fetched(&mut directory, &peer, &document, held_at_start)
+            .store_fetched(&mut directory, &peer, &document, held_at_start, None)
             .await?;
         Ok((directory, peer, stored.into_contact()))
     }
 
     /// The rest of step 1 once `peer` is proven by `document`: its list fetched
     /// from `directory` and both stored as the contact, whose active devices
-    /// count as fetched in this open (`Profile::fetch_and_accept_contact`).
+    /// count as fetched in this open (`Profile::fetch_and_accept_contact`). Nothing is asked for
+    /// once the use `used` is over.
     async fn store_fetched(
         &self,
         directory: &mut DirectoryClient<<C as DirectoryConnector>::Node>,
         peer: &AccountId,
         document: &[u8],
         held_at_start: bool,
+        used: Option<&UseOfNetwork>,
     ) -> Result<ReadContact, SdkError> {
+        self.permit_request(used)?;
         self.profile
             .fetch_and_accept_contact(directory, peer, document, held_at_start)
             .await
@@ -660,12 +669,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// The directory connection in `network` of the first intro node that **answers** the
     /// fetch of the claimed account's `IdentityDoc`, with the proven account and
     /// the document. A node that connects and then fails, or does not hold the
-    /// document, is passed over; a document that does not verify ends the send.
+    /// document, is passed over; a document that does not verify ends the send, and so does the end
+    /// of the use `used`, after which no node is asked.
     async fn resolve_at_answering_node(
         &self,
         network: &NetworkId,
         card: &ContactCard,
         nodes: &CardNodes<'_>,
+        used: Option<&UseOfNetwork>,
     ) -> Result<
         (
             DirectoryClient<<C as DirectoryConnector>::Node>,
@@ -676,7 +687,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     > {
         let mut last = SdkError::NoNodeAddress;
         for address in nodes.intro {
-            let mut directory = match self.directory_in(network, address).await {
+            let opened = match used {
+                Some(used) => self.directory_in_use(used, address).await,
+                None => self.directory_in(network, address).await,
+            };
+            let mut directory = match opened {
                 Ok(directory) => directory,
                 Err(error @ SdkError::Transport(_)) => {
                     last = error;
@@ -684,6 +699,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 }
                 Err(other) => return Err(other),
             };
+            self.permit_request(used)?;
             match resolve_claimed_account(&mut directory, *card.account_bytes()).await {
                 Ok((peer, document)) => return Ok((directory, peer, document)),
                 Err(error @ SdkError::Transport(_)) => last = error,
@@ -691,6 +707,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             }
         }
         Err(last)
+    }
+
+    /// Refuses a request of the work that holds `used` once that use is over or this device was
+    /// removed. `None` is a confirmation of senders, which holds no use.
+    fn permit_request(&self, used: Option<&UseOfNetwork>) -> Result<(), SdkError> {
+        used.map_or(Ok(()), |used| self.profile.permit_in(used).map(drop))
     }
 }
 

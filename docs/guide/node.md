@@ -254,8 +254,8 @@ pigeon-node --data-dir /data --private-network 0a1b network-member remove --netw
 
 - `add` takes a file with the signed identity document and the signed device list of one
   account. Both are public. The file holds, for each of the two in that order, its length
-  in 4 bytes (big-endian) and its bytes, 65 520 at most, and nothing else. No command of
-  this release makes the file yet. The node checks both records as it checks a publish,
+  in 4 bytes (big-endian) and its bytes, 65 520 at most, and nothing else. The person makes
+  it with [`pigeon-cli join-network`](cli.md#join-network). The node checks both records as it checks a publish,
   and the document must list the network. It prints `added <account id>`. The file says
   nothing about who made it: compare that id with the one that the person gives you over
   another way. With later records of a member it stores them, and he keeps his place.

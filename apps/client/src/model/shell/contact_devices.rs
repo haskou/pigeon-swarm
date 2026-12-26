@@ -441,7 +441,7 @@ impl Shell {
                 fresh: chat.news.fresh.as_ref(),
                 presses: (chat.starts(), chat.cuts.presses()),
                 reading: (chat.is_reading(), chat.reads_older()),
-                fault: chat.fault,
+                fault: chat.fault(),
             },
             around: self.around(chat),
         })

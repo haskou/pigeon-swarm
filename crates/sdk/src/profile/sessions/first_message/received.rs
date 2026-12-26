@@ -16,12 +16,11 @@ use std::{future::Future, pin::Pin};
 use pigeon_core::send::fetched_lists::ConfirmedSender;
 use pigeon_core::{inbox::OpenOutcome, payload::BlobSource};
 use pigeon_crypto::account::AccountId;
-use pigeon_proto::identity_records::NetworkId;
 use zeroize::Zeroizing;
 
 use crate::error::SdkError;
 use crate::profile::{
-    AckDue, AckQueuer, HistoryWriteError, Profile, Replies, SpentListFetch,
+    AckDue, AckQueuer, HistoryWriteError, Profile, Replies, SpentListFetch, UseOfNetwork,
     devices::grants::{
         gate::{GrantSource, Held, IntroAnswer},
         receive::{GrantKeeper, IntroAnswerer, PrekeyUpkeep},
@@ -219,11 +218,11 @@ impl Profile {
         let sent_ms = opened.sender_time_ms();
         note_sender_time(&opened);
         let due = from
-            .network
+            .used
             .and_then(|_| AckDue::minted(self, source.sender, id.as_ref()));
         let entry = id
             .zip(sent_ms)
-            .map(|(id, sent_ms)| ShownId::new(source.sender, id, sent_ms, from.network));
+            .map(|(id, sent_ms)| ShownId::new(source.sender, id, sent_ms, from.used));
         let received = match home {
             Home::Request => Received::Request(*source.sender.account_id()),
             Home::Conversation(standing) => Received::of(opened, standing),
@@ -295,9 +294,9 @@ impl Profile {
 pub(in crate::profile) struct ReadFrom<'a> {
     /// The mailbox or the intro queue.
     pub(in crate::profile) source: BlobSource,
-    /// The network of that queue, `None` when the reader does not say
+    /// The use of the network of that queue, `None` when the reader does not say
     /// (`ProfileInbox::reading`): nothing is acknowledged then.
-    pub(in crate::profile) network: Option<&'a NetworkId>,
+    pub(in crate::profile) used: Option<&'a UseOfNetwork>,
 }
 
 /// A message whose text a second insert of its id found shown already: what is owed for the

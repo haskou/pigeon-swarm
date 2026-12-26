@@ -17,12 +17,14 @@ use std::sync::Arc;
 
 use pigeon_crypto::clock::MaybeSend;
 
-use self::ending::{EndingNode, dial};
+use self::ending::{EndingNode, dial, request};
 use crate::{
     closing::Closing,
     error::TransportError,
     identifiers::NetworkId,
-    port::{DirectoryConnector, LinkingConnector, NetworkEntry, NodeConnector},
+    port::{
+        AccessList, AccessSigner, DirectoryConnector, LinkingConnector, NetworkEntry, NodeConnector,
+    },
 };
 
 /// The connector of the owner thread, shared by the messenger and the session.
@@ -85,6 +87,16 @@ impl<C: DirectoryConnector> DirectoryConnector for SharedConnector<C> {
     ) -> impl Future<Output = Result<Self::Node, TransportError>> + MaybeSend {
         dial(&self.closing, async move {
             self.connector.connect_directory(entry, address).await
+        })
+    }
+
+    fn networks_of_account(
+        &self,
+        signer: AccessSigner<'_>,
+        address: &str,
+    ) -> impl Future<Output = Result<AccessList, TransportError>> + MaybeSend {
+        request(&self.closing, async move {
+            self.connector.networks_of_account(signer, address).await
         })
     }
 }

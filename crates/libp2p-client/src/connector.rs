@@ -7,16 +7,18 @@ use pigeon_sdk::{
     NetworkId,
     error::TransportError,
     node_address::{ThirdPartyAddresses, TypedNodes},
-    port::{DirectoryConnector, LinkingConnector, NetworkEntry, NodeConnector},
+    port::{
+        AccessList, AccessSigner, DirectoryConnector, LinkingConnector, NetworkEntry, NodeConnector,
+    },
     protocol_floor::WireProtocol,
 };
 
 use crate::{
     directory_node::Libp2pDirectoryNode,
     libp2p_node::{ClassN, ClassU, Libp2pNode},
-    offer::NotifyFloors,
+    offer::{NotifyFloors, directory_offer},
     resolve::{Admission, DialRule},
-    transport::Access,
+    transport::{self, Access},
 };
 
 /// Opens libp2p connections to nodes, each in the network that the call names.
@@ -97,5 +99,15 @@ impl DirectoryConnector for Libp2pConnector {
         );
         let access = Access::named(entry);
         Libp2pDirectoryNode::connect_with_floor(address, floor, admission, access).await
+    }
+
+    async fn networks_of_account(
+        &self,
+        signer: AccessSigner<'_>,
+        address: &str,
+    ) -> Result<AccessList, TransportError> {
+        let offer =
+            directory_offer(WireProtocol::Directory.newest()).map_err(TransportError::connect)?;
+        transport::networks_of_account(address, offer, self.rule.admission(address), signer).await
     }
 }

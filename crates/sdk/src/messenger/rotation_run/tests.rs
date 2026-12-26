@@ -9,6 +9,7 @@ mod answers;
 mod at_open;
 mod completion;
 mod driver;
+mod ended;
 mod grants;
 mod node_move;
 mod pacing;

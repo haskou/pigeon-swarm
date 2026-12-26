@@ -417,6 +417,7 @@ async fn a_message_that_waits_for_a_list_keeps_the_keys_and_the_prekey_step_runs
     bob.retire_everything();
     bob.at(GRACE);
     let sender = peer("alice", 1).await.id();
+    bob.peer.profile.add_correspondent_crypto(&sender).unwrap();
     let opens = ScriptedOpens::default();
     opens.script(TEXT, &[DUE, DUE, Step::Opens]);
     opens.due_for(TEXT, sender);

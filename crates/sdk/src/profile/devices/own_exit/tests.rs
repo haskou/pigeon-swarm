@@ -41,6 +41,7 @@ use crate::{
     revocation::RevocationError,
     scripted::{NoOutbound, NoOwn},
     test_file_system::{FileOverrides, Forwarding},
+    test_support::read_limit::ReadLimit,
 };
 
 const OTHER_SEED: &[u8; 64] = pigeon_crypto::mothers::provisioning_b();
@@ -628,6 +629,7 @@ fn deleting_with_the_confirmation_of_another_account_asks_the_source_nothing() {
 
 #[tokio::test]
 async fn a_removed_device_stops_the_poll_at_once() {
+    let _limit = ReadLimit::default();
     let scene = Scene::new();
     scene.baseline();
     let clock = Arc::new(SystemClock);

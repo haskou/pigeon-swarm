@@ -29,6 +29,7 @@ use pigeon_core::time::end_of_second_ms;
 use pigeon_crypto::account::AccountId;
 use pigeon_crypto::device::DeviceId;
 use pigeon_crypto::device_auth::DEVICE_ADDRESS_HASH_LEN;
+use pigeon_proto::identity_records::NetworkId;
 
 pub use self::sweep::{SweepReport, sweep, sweep_while};
 pub use self::watermark::Marks;
@@ -478,6 +479,30 @@ pub fn settle_account_in(
             &id,
             (Form::Owed, Form::Shown),
             &record::encode_shown(owed.times()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Settles every acknowledgement owed in `network`, of every account: the entry becomes a shown one
+/// with its id and its times, so the text is not shown twice and no acknowledgement is owed there.
+/// An entry of another network and one that does not read back stay as they are. It reads the owed
+/// entries once, which the caps of the set bound.
+///
+/// # Errors
+///
+/// [`StoreError::BackendFault`] and the other errors of the writes.
+pub(crate) fn settle_network_in(
+    transaction: &Transaction<'_>,
+    network: &NetworkId,
+) -> Result<(), StoreError> {
+    for row in scan::owed_of_network_in(transaction, network.as_bytes())? {
+        swap_form(
+            transaction,
+            &row.account,
+            &row.id,
+            (Form::Owed, Form::Shown),
+            &record::encode_shown(row.times),
         )?;
     }
     Ok(())

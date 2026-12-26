@@ -22,16 +22,21 @@ mod credentials;
 use credentials::{change_password, forget_key_store_attempts, unlock};
 mod devices;
 use devices::{
-    contact_devices, devices, publish_device_list, resend_first_publication, revoke_device,
+    contact_devices, device_profile, devices, publish_device_list, resend_first_publication,
+    revoke_device,
 };
 mod identity;
 use identity::{answer_change, create_identity, recover};
 mod linking;
 use linking::{approve_link, link_device};
+mod network_use;
+use network_use::{end_network, use_network};
 mod node;
 use node::node_id;
 mod invitation;
 use invitation::accept_invitation;
+mod networks;
+use networks::{join_network, list_networks};
 mod messaging;
 use messaging::{delete_history, history_retention, receive, resend, send};
 
@@ -47,6 +52,7 @@ pub(super) mod id {
     pub(in super::super) const NODE: &str = "node";
     pub(in super::super) const NETWORK: &str = "network";
     pub(in super::super) const NETWORKS: &str = "networks";
+    pub(in super::super) const MEMBER_FILE: &str = "member_file";
     pub(in super::super) const TO: &str = "to";
     pub(in super::super) const CARD: &str = "card";
     pub(in super::super) const CARD_OUT: &str = "card_out";
@@ -72,6 +78,7 @@ pub(super) mod id {
     pub(in super::super) const OFF: &str = "off";
     pub(in super::super) const ADDRESS: &str = "address";
     pub(in super::super) const INVITATION: &str = "invitation";
+    pub(in super::super) const EVEN_IF_REVOCATION_WAITS: &str = "even_if_revocation_waits";
     pub(in super::super) const ALLOW_INTERNAL_ADDRESSES: &str = "allow_internal_addresses";
 }
 
@@ -113,6 +120,8 @@ pub(super) fn cli() -> Command {
         .subcommand(change_password())
         .subcommand(add_contact())
         .subcommand(accept_invitation())
+        .subcommand(end_network())
+        .subcommand(use_network())
         .subcommand(verify())
         .subcommand(reconfirm())
         .subcommand(delete_history())
@@ -126,6 +135,8 @@ pub(super) fn cli() -> Command {
         .subcommand(forget_key_store_attempts())
         .subcommand(node_id())
         .subcommand(resend_first_publication())
+        .subcommand(list_networks())
+        .subcommand(join_network())
 }
 
 /// `--allow-internal-addresses`, global: off unless the flag or its variable is set. It is read

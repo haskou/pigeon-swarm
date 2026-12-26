@@ -545,8 +545,20 @@ impl NodeConnector for Watched {
         entry: crate::port::NetworkEntry<'_>,
         address: &str,
     ) -> impl Future<Output = Result<Self::Outbound, TransportError>> + Send {
+        hook_slot::run(&BEFORE_OUTBOUND, |hook| hook());
         self.node.connect_outbound(entry, address)
     }
+}
+
+thread_local! {
+    /// What runs when a connection for a blob opens: the seal is stored and the node was not asked
+    /// yet. Empty unless a test sets it.
+    static BEFORE_OUTBOUND: HookSlot<Hook> = const { hook_slot::empty() };
+}
+
+/// Sets the hook of the connections for blobs until the returned guard is dropped.
+pub(super) fn set_before_outbound(hook: impl FnMut() + 'static) -> Armed<Hook> {
+    hook_slot::arm(&BEFORE_OUTBOUND, Box::new(hook))
 }
 
 thread_local! {
@@ -604,6 +616,7 @@ impl OwnMailboxNode for WatchedOwn {
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.was_asked();
         let answer = self.post.answer();
         async move {
             match answer {

@@ -20,10 +20,7 @@ use pigeon_crypto::{
     error::CryptoError,
     prekeys::{PrivateOneTimePrekeys, PrivatePrekeys},
 };
-use pigeon_proto::{
-    directory::{PrekeyBatch, limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH},
-    identity_records::NetworkId,
-};
+use pigeon_proto::directory::{PrekeyBatch, limits::MAX_ONE_TIME_PREKEYS_PER_PUBLISH};
 use pigeon_store::error::StoreError;
 
 use super::{
@@ -35,7 +32,7 @@ use crate::{
     directory::{DirectoryClient, PrekeyReceipt},
     error::{SdkError, TransportError},
     port::DirectoryNode,
-    profile::{NodeFaultCause, Profile, ProfileError, transaction::SWAP_ROUNDS},
+    profile::{NodeFaultCause, Profile, ProfileError, UseOfNetwork, transaction::SWAP_ROUNDS},
 };
 
 mod outcome;
@@ -71,7 +68,8 @@ struct KeptBatch {
 /// Why a refill stopped. No variant carries a key.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RefillError {
-    /// The device is removed, the node refused, or the request failed.
+    /// The device is removed, the use of the network is over, the node refused, or
+    /// the request failed.
     #[error(transparent)]
     Sdk(#[from] SdkError),
     /// A record of the publication, the signed counter, the retired list or the
@@ -135,11 +133,11 @@ pub(crate) struct Refilled {
     pub(crate) receipt: PrekeyReceipt,
 }
 
-/// The node a refill sends to and the network its ledger entry is attributed
-/// to.
+/// The node a refill sends to and the use of the network its ledger entry is
+/// attributed to.
 struct NodeInNetwork<'a> {
-    /// The bytes of the network the node belongs to.
-    network: &'a [u8],
+    /// The use of the network the node belongs to.
+    used: &'a UseOfNetwork,
     /// The peer id of the node.
     node_peer_id: &'a [u8],
 }
@@ -161,50 +159,44 @@ pub(crate) struct Refill {
 impl Profile {
     /// Sends the batch kept unconfirmed for the node of `directory`, if any,
     /// then a new batch of the room under the cap (the module documentation
-    /// gives the order); the node's ledger entry is attributed to `network`
-    /// before anything is sent. A failure that proves nothing leaves the keys
+    /// gives the order); the node's ledger entry is attributed to the network of
+    /// `used` before anything is sent, and nothing is signed or sent once that
+    /// use is over. A failure that proves nothing leaves the keys
     /// and signed bytes for the next refill. `reached` is set once a batch is
     /// handed to the node's connection, whatever the node answers, and stays
     /// for a refill that stopped before (a removed device, a publication in
     /// progress, a refusal of the local records).
     pub(crate) async fn refill_one_time_prekeys<N: DirectoryNode>(
         &self,
-        network: &NetworkId,
+        used: &UseOfNetwork,
         directory: &mut DirectoryClient<N>,
         refill: &mut Refill,
         reached: &mut bool,
     ) -> Result<Refilled, RefillError> {
-        let network = network.as_bytes();
-        let _ = self.refuse_sending_when_removed()?;
+        let network = used.as_proto().as_bytes();
+        let _ = self.permit_in(used)?;
         match self.publication_state()? {
             PublicationState::Interrupted(_) => return Err(RefillError::PublicationInProgress),
             PublicationState::Fresh | PublicationState::Published => {}
         }
         let node_peer_id = directory.node_peer_id();
+        let node = NodeInNetwork {
+            used,
+            node_peer_id: &node_peer_id,
+        };
         let state = State::read(self)?;
         if state.ledger().needs_network(&node_peer_id, network) {
             self.settle(|state| state.attribute(&node_peer_id, network))?;
         }
         if !refill.resent {
             if let Some(signed) = self.mark_resent(&node_peer_id)?
-                && let Transmitted::Stale { current, .. } = transmit(
-                    self,
-                    directory,
-                    &node_peer_id,
-                    signed,
-                    Origin::Resent,
-                    reached,
-                )
-                .await?
+                && let Transmitted::Stale { current, .. } =
+                    transmit(self, directory, &node, signed, Origin::Resent, reached).await?
             {
                 refill.start = Start::AfterStale(current);
             }
             refill.resent = true;
         }
-        let node = NodeInNetwork {
-            network,
-            node_peer_id: &node_peer_id,
-        };
         self.send_new(&node, directory, refill, reached).await
     }
 
@@ -228,9 +220,9 @@ impl Profile {
         refill: &mut Refill,
         reached: &mut bool,
     ) -> Result<Refilled, RefillError> {
-        let node_peer_id = node.node_peer_id;
         // The new batch and the one signed again, so no node keeps this device signing.
         for _ in 0..2 {
+            let _ = self.permit_in(node.used)?;
             let kept = match &mut refill.out {
                 Some(kept) => kept,
                 empty => empty.insert(self.keep_new_batch(node, refill.start, refill.offer)?),
@@ -238,7 +230,7 @@ impl Profile {
             let keys = kept.batch.one_time_prekeys.len();
             let origin = Origin::First { taken: &kept.taken };
             let batch = kept.batch.clone();
-            let answer = transmit(self, directory, node_peer_id, batch, origin, reached).await;
+            let answer = transmit(self, directory, node, batch, origin, reached).await;
             refill.out = None;
             match answer? {
                 Transmitted::Answered(receipt) => return Ok(Refilled { keys, receipt }),
@@ -268,10 +260,7 @@ impl Profile {
         start: Start,
         offer: Offer,
     ) -> Result<KeptBatch, RefillError> {
-        let NodeInNetwork {
-            network,
-            node_peer_id,
-        } = *node;
+        let NodeInNetwork { used, node_peer_id } = *node;
         let mut state = State::read(self)?;
         let held = state.prekeys().one_time_prekey_ids().len();
         let reserved = sequence::reserve(self, node_peer_id, start)?;
@@ -303,7 +292,7 @@ impl Profile {
             };
             (node_peer_id, now, kept)
         });
-        state.merge_batch(private, entry, network)?;
+        state.merge_batch(private, entry, used.as_proto().as_bytes())?;
         let signed = SignedFloor {
             bundle_version: reserved.floor.floor.bundle_version,
             batch_sequence: reserved.sequence,

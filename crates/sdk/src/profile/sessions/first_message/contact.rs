@@ -37,7 +37,7 @@ impl ProfileInbox<'_> {
     fn origin(&self, source: BlobSource) -> ReadFrom<'_> {
         ReadFrom {
             source,
-            network: self.network.as_ref(),
+            used: self.used.as_ref(),
         }
     }
 

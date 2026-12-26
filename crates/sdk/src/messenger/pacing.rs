@@ -217,6 +217,15 @@ impl OutboxPacing {
         self.waits().remove(address);
     }
 
+    /// Forgets the waits and the refused grants of `network`: this device ended its use there.
+    pub(in crate::messenger) fn forget_network(&self, network: &NetworkId) {
+        for waits in self.waits().values_mut() {
+            waits.remove(network);
+        }
+        self.refused_grants()
+            .retain(|giver, _| giver.network != *network);
+    }
+
     /// Holds `address` back in `network` until `due_ms` at least, with its count of
     /// failures kept: the first try of a copy that must not go at once (an
     /// acknowledgement). A later due time already set stays.
@@ -265,6 +274,14 @@ impl RotationPacing {
     pub(in crate::messenger) fn end_every_wait(&self) {
         self.retry.end_every_wait();
         self.waits().clear();
+    }
+
+    /// Forgets what waits for `network`: this device ended its use there, and a new use begins
+    /// with no wait. A run of the messages that goes on stops at its next write. The progress of
+    /// the last run stays: it is of a grant that no new use gives again ([`FanOutProgress::begin`]).
+    pub(in crate::messenger) fn forget_network(&self, network: &NetworkId) {
+        self.retry.end_wait(network);
+        self.waits().remove(network);
     }
 
     /// The one fan-out of this messenger at a time, or `None` while another one runs: a run of

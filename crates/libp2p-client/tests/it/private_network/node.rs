@@ -48,6 +48,8 @@ pub enum Script {
     RefusesTheNetwork,
     /// It opens the network and answers the proof with a refusal.
     RefusesTheProof,
+    /// It opens the network and answers the proof with the list `listed`.
+    Lists { incomplete: bool },
     /// It closes the connection on the first request after the entry, without an answer.
     ClosesOnARequest,
 }
@@ -260,6 +262,13 @@ fn request_of(event: request_response::Event<Vec<u8>, Vec<u8>>) -> Option<Asked>
     }
 }
 
+/// The networks of the list of [`Script::Lists`].
+fn listed() -> Vec<NetworkId> {
+    [&b"n1"[..], b"public"]
+        .map(|id| NetworkId::new(id.to_vec()).unwrap())
+        .to_vec()
+}
+
 fn directory_answer(request: &[u8], script: Script) -> (Did, Option<DirectoryResponse>) {
     let refusal = || Some(DirectoryResponse::error(directory::ErrorCode::Invalid));
     match DirectoryRequest::decode(request).expect("a request of the protocol") {
@@ -275,9 +284,13 @@ fn directory_answer(request: &[u8], script: Script) -> (Did, Option<DirectoryRes
             let answer = if script == Script::RefusesTheProof {
                 refusal()
             } else {
+                let (networks, incomplete) = match script {
+                    Script::Lists { incomplete } => (listed(), incomplete),
+                    _ => (Vec::new(), false),
+                };
                 Some(DirectoryResponse::ProveAccess {
-                    networks: Vec::new(),
-                    incomplete: false,
+                    networks,
+                    incomplete,
                 })
             };
             (Did::Prove(proof), answer)

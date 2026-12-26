@@ -30,17 +30,14 @@ use pigeon_crypto::{
 };
 use pigeon_store::sessions::SessionTable;
 
-use crate::profile::Profile;
 use crate::profile::devices::{
     grants::send::{DeviceAndBasis, PeerDevice, SendContent},
     own_records::PublishedRecords,
 };
+use crate::profile::{Profile, UseOfNetwork};
 use crate::{
-    device_account::DeviceAccount,
-    directory::DirectoryClient,
-    error::SdkError,
-    identifiers::{DeviceId as SdkDeviceId, NetworkId as SdkNetworkId},
-    port::DirectoryNode,
+    device_account::DeviceAccount, directory::DirectoryClient, error::SdkError,
+    identifiers::DeviceId as SdkDeviceId, port::DirectoryNode,
     size_class::SizeClass as SdkSizeClass,
 };
 
@@ -111,15 +108,16 @@ impl Profile {
     /// `peer` and stores the session's new state; returns the blob of size
     /// class `class`. The only
     /// send path of the profile; rule R4 applies to every kind of message. A
-    /// grant of this device's mailbox in `network` goes along when the send
+    /// grant of this device's mailbox in the network of `used` goes along when the send
     /// gate lets one go.
     ///
     /// # Errors
-    /// `OwnListAsContactList` (first), `OwnDeviceRemoved`,
-    /// `VerifiedIdentityChanged` (nothing asked or sealed),
-    /// `OwnRecordsNotPublished`, `PeerBundle` (`DeviceNotActive`),
+    /// `OwnListAsContactList` (first), `VerifiedIdentityChanged`,
+    /// `OwnRecordsNotPublished` and `OwnDeviceRemoved` (nothing asked or
+    /// sealed), `PeerBundle` (`DeviceNotActive`),
     /// `SessionNotConfirmed` (R3), `ProfileNotAContact` (the contact was
-    /// deleted meanwhile), `Core`, `Store`; on a `0x01` record every error but
+    /// deleted meanwhile), `NetworkNotInUse` (the use `used` is over, nothing
+    /// stored), `Core`, `Store`; on a `0x01` record every error but
     /// `DeviceNotActive` keeps the message (module documentation).
     #[expect(
         clippy::too_many_arguments,
@@ -133,7 +131,7 @@ impl Profile {
         device_id: SdkDeviceId,
         plaintext: &[u8],
         sent_ms: u64,
-        network: &SdkNetworkId,
+        used: &UseOfNetwork,
         class: SdkSizeClass,
         clock: Arc<dyn Clock>,
         queue: Option<&QueueCopy>,
@@ -149,7 +147,7 @@ impl Profile {
                 peer,
                 device_id: device_id.to_crypto(),
             },
-            &SendContent::text(plaintext, id, sent_ms, network.as_proto(), class.to_core()),
+            &SendContent::text(plaintext, id, sent_ms, used, class.to_core()),
             clock,
             queue,
         )
@@ -173,7 +171,9 @@ impl Profile {
         sealing: &Sealing<'_>,
         chosen: &mut Option<RemoteDevice>,
     ) -> Result<Vec<u8>, SdkError> {
-        let resolved = self.resolve_for_send(directory, device, chosen).await?;
+        let resolved = self
+            .resolve_for_send(directory, device, sealing.content.used(), chosen)
+            .await?;
         // The resolution fetched and verified the list: it was this open's
         // first-send fetch for the device (`first_send.rs`).
         self.record_resolved_list(&resolved);

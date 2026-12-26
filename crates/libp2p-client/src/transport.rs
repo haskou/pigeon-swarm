@@ -44,6 +44,7 @@ use libp2p::{
 
 use pigeon_crypto::clock::{Timer as _, TimerSleep, timeout};
 use pigeon_net::{
+    directory::codec::DirectoryClientCodec,
     notify::{NotifyBehaviour, NotifyEvent, NotifyRole, NotifyStream, OpenFailure},
     transport::TransportWindows,
 };
@@ -54,7 +55,10 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use pigeon_sdk::error::TransportError;
+use pigeon_sdk::{
+    error::TransportError,
+    port::{AccessList, AccessSigner},
+};
 
 use crate::{
     offer::{NotifyFloors, ProtocolOffer},
@@ -227,17 +231,8 @@ impl<C: ClientCodec> Connection<C> {
         admission: Admission,
         access: Access<'_>,
     ) -> Result<Self, TransportError> {
-        let address: Multiaddr = address
-            .parse()
-            .map_err(|_| TransportError::InvalidAddress)?;
-        let peer = peer_of(&address).ok_or(TransportError::InvalidAddress)?;
-        let again = access.again();
-        let node = NodeDial {
-            address,
-            peer,
-            offer,
-            admission,
-        };
+        let node = NodeDial::new(address, offer, admission)?;
+        let (peer, again) = (node.peer, access.again());
         let (swarm, connection_id) = node.dial(access).await?;
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE);
         let dials_again = again.is_some();
@@ -352,18 +347,61 @@ struct NodeDial {
 }
 
 impl NodeDial {
+    /// # Errors
+    /// [`TransportError::InvalidAddress`] for an address that is none or names no peer id.
+    fn new(
+        address: &str,
+        offer: ProtocolOffer,
+        admission: Admission,
+    ) -> Result<Self, TransportError> {
+        let address: Multiaddr = address
+            .parse()
+            .map_err(|_| TransportError::InvalidAddress)?;
+        let peer = peer_of(&address).ok_or(TransportError::InvalidAddress)?;
+        Ok(Self {
+            address,
+            peer,
+            offer,
+            admission,
+        })
+    }
+
+    /// A connection of a new swarm, with a new identity, that sent no request yet.
+    async fn connect<C: ClientCodec>(
+        &self,
+    ) -> Result<(Box<Swarm<Behaviour<C>>>, ConnectionId), TransportError> {
+        let mut swarm = Box::new(build_swarm::<C>(&self.offer)?);
+        let admission = self.admission.clone();
+        let connection = dial_node(&mut swarm, &self.address, self.peer, admission).await?;
+        Ok((swarm, connection))
+    }
+
     /// A connection of a new swarm, with a new identity, that entered the network of `access`. An
     /// entry that fails drops the swarm, which closes the connection.
     async fn dial<C: ClientCodec>(
         &self,
         access: Access<'_>,
     ) -> Result<(Box<Swarm<Behaviour<C>>>, ConnectionId), TransportError> {
-        let mut swarm = Box::new(build_swarm::<C>(&self.offer)?);
-        let admission = self.admission.clone();
-        let connection = dial_node(&mut swarm, &self.address, self.peer, admission).await?;
+        let (mut swarm, connection) = self.connect().await?;
         access.enter(&mut swarm, self.peer).await?;
         Ok((swarm, connection))
     }
+}
+
+/// The networks of the node at `address` that the account of `signer` is in, asked on a connection
+/// of its own, which carries nothing else and closes with the answer.
+///
+/// # Errors
+/// As [`Connection::open`].
+pub(crate) async fn networks_of_account(
+    address: &str,
+    offer: ProtocolOffer,
+    admission: Admission,
+    signer: AccessSigner<'_>,
+) -> Result<AccessList, TransportError> {
+    let node = NodeDial::new(address, offer, admission)?;
+    let (mut swarm, _) = node.connect::<DirectoryClientCodec>().await?;
+    entry::access_list(&mut swarm, node.peer, signer).await
 }
 
 /// Dials the node `peer` at `address` on `swarm` and waits for the handshake. The name of the

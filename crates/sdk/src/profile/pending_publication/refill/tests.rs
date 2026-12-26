@@ -58,6 +58,7 @@ use crate::{
 };
 
 mod answers;
+mod ended;
 mod malformed;
 mod networks;
 mod reoffer;

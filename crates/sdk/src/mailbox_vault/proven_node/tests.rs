@@ -14,9 +14,10 @@ use super::{ProvenNode, same_node};
 use crate::{
     error::{SdkError, TransportError},
     grant_node::node_of_address,
-    mailbox_vault::{MailboxVault, SendPermit},
+    mailbox_vault::{MailboxVault, RegisteringVault, SendPermit},
     node_address::ConnectFailure,
     port::OwnMailboxNode,
+    profile::Profile,
     test_network::fixed_peer_id,
     test_profile_net::{ADDRESS_ONE, ADDRESS_TWO},
 };
@@ -43,12 +44,21 @@ pub(crate) trait RegisteredAt: MailboxVault {
     }
 
     /// Records that the node of `address`, reached there, accepted the version.
+    fn mark_at(&self, mailbox: &OwnMailbox, address: &str) -> Result<(), StoreError>;
+}
+
+impl<V: RegisteringVault + ?Sized> RegisteredAt for V {
     fn mark_at(&self, mailbox: &OwnMailbox, address: &str) -> Result<(), StoreError> {
         self.mark_registered(mailbox, &ProvenNode::for_tests(address)?)
     }
 }
 
-impl<V: MailboxVault + ?Sized> RegisteredAt for V {}
+/// A profile records it with no use of the network: the scene of a test, not a registration.
+impl RegisteredAt for Profile {
+    fn mark_at(&self, mailbox: &OwnMailbox, address: &str) -> Result<(), StoreError> {
+        self.mark_registered_at(mailbox, &ProvenNode::for_tests(address)?)
+    }
+}
 
 /// A connection whose handshake proved these bytes, or nothing.
 struct Proves(Option<Vec<u8>>);

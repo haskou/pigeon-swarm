@@ -3,7 +3,7 @@
 
 use pigeon_sdk::{NetworkId, UnreachedNetwork, UnreachedReason, error::SdkError};
 
-use super::{write_after_a_revocation, write_left, write_waiting};
+use super::{write_after_a_revocation, write_left, write_networks_not_checked, write_waiting};
 
 const PRIVATE_HEX: &str = "66616d696c79";
 const PUBLIC_HEX: &str = "7075626c6963";
@@ -60,6 +60,20 @@ fn each_network_is_one_line_with_the_command_that_goes_on() {
 }
 
 #[test]
+fn a_network_whose_use_ended_names_the_command_that_still_works_there() {
+    let text = waiting(&[network("family", UnreachedReason::NetworkNotInUse)]);
+
+    assert_eq!(
+        text,
+        format!(
+            "revocation not known in network {PRIVATE_HEX}: this device no longer uses it: run \
+             pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network \
+             {PRIVATE_HEX}\n"
+        )
+    );
+}
+
+#[test]
 fn a_revocation_names_its_networks_and_what_they_still_allow() {
     let text = after(&both(), false);
 
@@ -91,6 +105,34 @@ fn the_revocation_of_this_device_names_another_device_and_no_command_of_this_one
     );
 }
 
+fn not_checked(own: bool) -> String {
+    let mut text = Vec::new();
+    write_networks_not_checked(&mut text, own).unwrap();
+    String::from_utf8(text).unwrap()
+}
+
+#[test]
+fn a_revocation_that_could_not_check_the_networks_says_so() {
+    let told = "The networks of the account could not be checked. If another device of the \
+                account joined a network that this device does not know, that network does not \
+                know the removal. ";
+    assert_eq!(
+        not_checked(false),
+        format!(
+            "{told}Run pigeon-cli receive with --network {PUBLIC_HEX} later: it reads them, and \
+             pigeon-cli devices then names each network that is left. If this device no longer uses \
+             that network, run pigeon-cli use-network with --network {PUBLIC_HEX} first.\n"
+        )
+    );
+    assert_eq!(
+        not_checked(true),
+        format!(
+            "{told}Open another device of the account: it reads them and tells the networks that \
+             are left.\n"
+        )
+    );
+}
+
 #[test]
 fn networks_that_cannot_be_read_are_told_as_any_network_and_change_no_result() {
     let told = |left| {
@@ -114,6 +156,8 @@ fn no_text_says_that_the_device_is_removed_everywhere() {
         after(&both(), false),
         after(&both(), true),
         waiting(&both()),
+        not_checked(false),
+        not_checked(true),
     ] {
         assert!(!text.contains("everywhere"), "{text}");
     }

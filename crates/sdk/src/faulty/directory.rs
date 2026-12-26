@@ -11,7 +11,10 @@ use super::{Action, Connection, Fault, Faulty, Op, settle};
 use pigeon_sdk::{
     NetworkId,
     error::TransportError,
-    port::{DirectoryConnector, DirectoryNode, LinkingConnector, NetworkEntry, ViaClient},
+    port::{
+        AccessList, AccessSigner, DirectoryConnector, DirectoryNode, LinkingConnector,
+        NetworkEntry, ViaClient,
+    },
 };
 
 /// The account a directory request names, if it names one.
@@ -147,6 +150,15 @@ impl<C: DirectoryConnector> DirectoryConnector for Faulty<C> {
         let verdict = self.dial(Connection::Directory, address);
         let node = settle(&verdict, || self.inner.connect_directory(entry, address)).await?;
         Ok(self.connection(node, Connection::Directory, address))
+    }
+
+    async fn networks_of_account(
+        &self,
+        signer: AccessSigner<'_>,
+        address: &str,
+    ) -> Result<AccessList, TransportError> {
+        let verdict = self.dial(Connection::Directory, address);
+        settle(&verdict, || self.inner.networks_of_account(signer, address)).await
     }
 }
 

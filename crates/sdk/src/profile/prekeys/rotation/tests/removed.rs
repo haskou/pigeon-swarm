@@ -7,7 +7,7 @@
 use pigeon_core::registration::resign::SignedFloor;
 
 use super::{
-    BundleNode, DAY, Device, GRACE, ROTATED, assert_rotated,
+    BundleNode, DAY, Device, GRACE, PUBLIC, ROTATED, assert_rotated,
     planted::{late_note, plant_seen_row, seen_rows},
     remove_this_device,
 };
@@ -60,7 +60,11 @@ async fn a_removed_device_drops_its_stamped_retired_pair_by_the_late_rule() {
 async fn attempt(device: &Device) -> BundleNode {
     device.profile.check_late_wipe();
     let mut directory = DirectoryClient::new(BundleNode::confirming());
-    let _ = device.profile.keep_static_prekeys(&mut directory).await;
+    let used = device.profile.use_for_tests(PUBLIC);
+    let _ = device
+        .profile
+        .keep_static_prekeys(&mut directory, &used)
+        .await;
     directory.into_node()
 }
 

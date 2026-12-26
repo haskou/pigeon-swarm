@@ -6,7 +6,7 @@
 # are the near misses (a loose substring, a missing field, an empty capture). It
 # runs in every e2e host step through e2e/flows/_m2_common/selftest.sh (DR1).
 #
-#   e2e/flows/_f18_network_intersection/selftest.sh     must exit 0
+#   e2e/flows/f18_network_intersection/selftest.sh     must exit 0
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)

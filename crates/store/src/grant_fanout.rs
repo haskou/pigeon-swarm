@@ -11,7 +11,7 @@
 //! Three events create a record: the activation of a linked device ([`add_pending_in`]), a change
 //! of the grant ([`rearm_in`]) and an answer that a device of a contact did not get
 //! ([`rearm_device_in`]), the only one that a message of a peer reaches. The fan-out marks a device
-//! done ([`mark_done`]) or deletes the record ([`finish`]).
+//! done ([`mark_done_in`]) or deletes the record ([`finish`]).
 //! A value that is not exactly the encoding under its own name is
 //! [`ContactError::FanoutRecordMalformed`]: refused whole by every other call, and [`list`] counts
 //! it as pending. At an arming a value that is no record is replaced by an empty one: the account
@@ -370,7 +370,7 @@ pub fn load(
 }
 
 /// Records `entry` as done for `record`, keeping only the entries `keep`
-/// accepts, and returns the record as it is now stored: a compare-and-swap
+/// accepts, and returns the record as it is once `transaction` commits: a compare-and-swap
 /// against the bytes `record` was read as.
 ///
 /// # Errors
@@ -379,14 +379,14 @@ pub fn load(
 /// was read, or it is no longer stored (nothing is written; read it again);
 /// [`ContactError::FanoutRecordMalformed`] when the new record would exceed its
 /// bound; [`StoreError::BackendFault`].
-pub fn mark_done(
-    database: &Database,
+pub fn mark_done_in(
+    transaction: &Transaction<'_>,
     record: &FanoutRecord,
     entry: DoneEntry,
     keep: impl Fn(&DoneEntry) -> bool,
 ) -> Result<FanoutRecord, StoreError> {
     let marked = record.with_done(entry, keep);
-    let replaced = database.replace_if(
+    let replaced = transaction.replace_if(
         &record_name(&record.account),
         &record.encode()?,
         &marked.encode()?,

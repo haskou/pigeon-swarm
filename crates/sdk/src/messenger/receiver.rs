@@ -38,7 +38,7 @@ use crate::{
     grant_node::address_of_node,
     linking::{InboxOutcome, OwnLinking, ReplyEvent},
     port::{IntroNode, OwnMailboxNode},
-    profile::{Profile, ReceiverDirectory, SweepSeat},
+    profile::{Profile, ReceiverDirectory, SweepSeat, UseOfNetwork},
 };
 
 mod ack;
@@ -127,6 +127,9 @@ pub struct Receiver<'profile, N: OwnMailboxNode, I: IntroNode + 'profile> {
     /// profile).
     directory_dialled_at: u64,
     mailbox: OwnMailbox,
+    /// The use of the network of `mailbox` that this receiver was opened in: every read, every
+    /// confirm and every write of it asks whether that use still lasts.
+    used: UseOfNetwork,
     /// The linking state of the device, asked first about every blob.
     linking: OwnLinking,
     /// The digests of the blobs of the mailbox that were handled (see
@@ -184,6 +187,8 @@ pub(super) struct ReceiverParts<'profile, N, I> {
     pub(super) mailbox_node: N,
     pub(super) intro_node: I,
     pub(super) mailbox: OwnMailbox,
+    /// The use of the network of `mailbox` that this receiver works in.
+    pub(super) used: UseOfNetwork,
     pub(super) directory: Option<Box<dyn ReceiverDirectory + 'profile>>,
     pub(super) intro_renewal: Renewal<'profile, I>,
     pub(super) directory_renewal: Renewal<'profile, Box<dyn ReceiverDirectory + 'profile>>,
@@ -260,13 +265,19 @@ fn handler_beside<'profile>(
     directory: Option<&mut Box<dyn ReceiverDirectory + 'profile>>,
     profile: &'profile Profile,
     clock: &Arc<dyn Clock>,
-    network: &NetworkId,
+    used: &UseOfNetwork,
 ) -> Box<dyn Opens + 'profile> {
-    let mut inbox = profile.inbox(Arc::clone(clock)).reading(network);
+    let mut inbox = profile.inbox(Arc::clone(clock)).reading(used);
     if directory.is_some_and(|directory| directory.contacts().is_some()) {
         inbox = inbox.asking_for_contact_lists();
     }
     Box::new(ProfileOpens::new(inbox))
+}
+
+/// The use of the network of `mailbox`, for a receiver that a test makes from its parts.
+#[cfg(test)]
+fn use_of_the_mailbox(profile: &Profile, mailbox: &OwnMailbox) -> UseOfNetwork {
+    profile.use_for_tests(mailbox.network().as_bytes())
 }
 
 impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
@@ -277,7 +288,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             parts.directory.as_mut(),
             parts.profile,
             &parts.clock,
-            parts.mailbox.network(),
+            &parts.used,
         );
         let linking = parts.profile.linking().clone();
         Self::assemble(parts, opens, linking)
@@ -302,6 +313,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             clock: Arc::new(pigeon_platform::clock::SystemClock),
             mailbox_node,
             intro_node,
+            used: use_of_the_mailbox(profile, &mailbox),
             mailbox,
             directory: None,
             intro_renewal: Renewal::none(),
@@ -331,6 +343,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             clock: Arc::new(pigeon_platform::clock::SystemClock),
             mailbox_node: nodes.0,
             intro_node: nodes.1,
+            used: use_of_the_mailbox(profile, &mailbox),
             mailbox,
             directory,
             intro_renewal: Renewal::none(),
@@ -356,6 +369,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             mailbox_node,
             intro_node,
             mailbox,
+            used,
             directory,
             intro_renewal,
             directory_renewal,
@@ -379,6 +393,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
             // The dial of the opening was the first.
             directory_dialled_at: seconds_on(profile),
             mailbox,
+            used,
             linking,
             mailbox_cursor: Box::default(),
             intro_cursor: Box::default(),
@@ -396,28 +411,23 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         }
     }
 
-    /// The network and the address at which the missing directory connection is dialled now: a full day after the
-    /// last dial, which counts from here, so one that is cut is not made again by the next read.
-    /// `None` too for a receiver that has its connection.
-    pub(super) fn directory_dial_starts(&mut self) -> Option<(NetworkId, String)> {
+    /// The use of the network and the address at which the missing directory connection is dialled
+    /// now: a full day after the last dial, which counts from here, so one that is cut is not made
+    /// again by the next read. `None` too for a receiver that has its connection.
+    pub(super) fn directory_dial_starts(&mut self) -> Option<(UseOfNetwork, String)> {
         let now = seconds_on(self.profile);
         if self.directory.is_some() || !period_elapsed(Some(self.directory_dialled_at), now, DAILY)
         {
             return None;
         }
         self.directory_dialled_at = now;
-        Some((self.mailbox.network().clone(), self.named_node.clone()))
+        Some((self.used.clone(), self.named_node.clone()))
     }
 
     /// Takes the `directory` connection that a later dial opened, with the handler that goes with
     /// it. The handler before it kept nothing that is not in the store.
     pub(super) fn take_directory(&mut self, mut directory: Box<dyn ReceiverDirectory + 'profile>) {
-        self.opens = handler_beside(
-            Some(&mut directory),
-            self.profile,
-            &self.clock,
-            self.mailbox.network(),
-        );
+        self.opens = handler_beside(Some(&mut directory), self.profile, &self.clock, &self.used);
         self.directory = Some(directory);
     }
 
@@ -477,8 +487,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// when the linking handler took a reply that broke the strict reader (the
     /// linking is over and the blob is not handed on), also at once.
     pub async fn poll(&mut self) -> Result<Option<InboxOutcome>, SdkError> {
-        self.call_begins();
-        let taken = self.poll_taking(Take::Everything).await?;
+        let taken = self.poll_once(Take::Everything).await?;
         Ok(taken.map(|opened| self.deliver(opened)))
     }
 
@@ -514,8 +523,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
     /// [`Receiver::receive`] and link again. The errors of [`Receiver::poll`]
     /// otherwise.
     pub async fn poll_linking(&mut self) -> Result<Option<ReplyEvent>, SdkError> {
-        self.call_begins();
-        let taken = self.poll_taking(Take::LinkingOnly).await?;
+        let taken = self.poll_once(Take::LinkingOnly).await?;
         Ok(taken
             .map(|opened| self.deliver(opened))
             .and_then(|outcome| linking_event(&outcome)))
@@ -557,7 +565,14 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         }
     }
 
-    /// The round of [`Receiver::poll`] and [`Receiver::poll_linking`]: a new one, or the one that a
+    /// One call of the program that reads once: the shared step of [`Receiver::poll`],
+    /// [`Receiver::poll_linking`] and `poll_handing` (`handout`).
+    async fn poll_once(&mut self, take: Take) -> Result<Option<Opened>, SdkError> {
+        self.call_begins();
+        self.poll_taking(take).await
+    }
+
+    /// The round of a poll or of a turn of [`Receiver::receive`]: a new one, or the one that a
     /// dropped call left (`round`).
     ///
     /// The outcome it returns is not marked yet: the caller marks it as delivered
@@ -584,7 +599,11 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
 
     /// Does what the round still owes: the read of a source with no outcome, the confirm after a
     /// read, and the end of the round.
+    ///
+    /// # Errors
+    /// [`SdkError::NetworkNotInUse`], before anything else, when the use of the network is over.
     async fn go_on_with_round(&mut self, take: Take) -> Result<Option<Opened>, SdkError> {
+        self.profile.check_use(&self.used)?;
         if self.rounds.goes_on_or_begins(take, self.reads.instant()) {
             self.profile.start_receive_round();
             self.notices.new_round();
@@ -633,6 +652,8 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
 
     /// The end of a round in which neither source gave a blob to hand out.
     async fn end_round(&mut self, take: Take) -> Result<Option<Opened>, SdkError> {
+        // The use may have ended while a node was asked: nothing is proven for the network then.
+        self.profile.check_use(&self.used)?;
         // Neither source gave a blob to handle. What needs a proof that nothing waits asks for
         // it: the wipe of the retired prekeys for a read to the end of every own network, the
         // sweep of the expired seen message ids for two answers and no held blob. The upkeep of
@@ -739,11 +760,17 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         }
     }
 
+    /// The use of its network that this receiver works in, which a send through it works in too.
+    pub(super) const fn used(&self) -> &UseOfNetwork {
+        &self.used
+    }
+
     /// Refuses this receiver for a call of a messenger of `profile` in `network` unless it reads
     /// the mailbox of that profile in that network.
     ///
     /// # Errors
-    /// [`SdkError::ReceiverOfAnotherProfile`] and [`SdkError::ReceiverOfAnotherNetwork`].
+    /// [`SdkError::ReceiverOfAnotherProfile`] and [`SdkError::ReceiverOfAnotherNetwork`];
+    /// [`SdkError::NetworkNotInUse`] when the use this receiver works in is over.
     pub(super) fn check_reads(
         &self,
         profile: &Profile,
@@ -755,7 +782,7 @@ impl<'profile, N: OwnMailboxNode, I: IntroNode> Receiver<'profile, N, I> {
         if self.mailbox.network() != network {
             return Err(SdkError::ReceiverOfAnotherNetwork);
         }
-        Ok(())
+        self.profile.check_use(&self.used)
     }
 
     /// Polls every `interval` until a message opens, the linking handler takes

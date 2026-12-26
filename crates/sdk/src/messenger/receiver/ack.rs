@@ -62,7 +62,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
                 return;
             }
             let mut entries = self.closing.rows();
-            for due in self.profile.owed_acks_of(&account, self.network) {
+            for due in self.profile.owed_acks_of(&account, self.used.as_proto()) {
                 if entries.stops().await {
                     return;
                 }
@@ -82,7 +82,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
         // in this open (section 2.6.2, rule 11): no copy is queued that could never go, and the
         // acknowledgement stays owed like one with no grant.
         let withheld = matches!(
-            self.profile.held_grant(due.sender(), self.network),
+            self.profile.held_grant(due.sender(), self.used.as_proto()),
             Ok(Some(grant)) if self.withholds_put_with(&grant)
         );
         if withheld {
@@ -95,7 +95,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
         else {
             return;
         };
-        let copy = queuer.queue_ack(self.profile, self.account, self.clock, due, self.network);
+        let copy = queuer.queue_ack(self.profile, self.account, self.clock, due, self.used);
         let Some(address) = copy.await else {
             return;
         };
@@ -107,7 +107,7 @@ impl<I: IntroNode> Desk<'_, '_, I> {
         };
         self.pacing.hold_until(
             address.as_str(),
-            self.network,
+            self.used.as_proto(),
             now_ms.saturating_add(wait_ms),
         );
     }

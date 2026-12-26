@@ -139,6 +139,9 @@ fn of_sdk_error(error: &SdkError) -> Refusal {
         | SdkError::FirstRecordsNotKept
         | SdkError::KeptFirstRecordsDoNotMatch
         | SdkError::OwnDeviceRemoved
+        // The use of a network is local state: the blob stays at the node for the next use.
+        | SdkError::NetworkNotInUse
+        | SdkError::RevocationWaits { .. }
         | SdkError::PollIntervalBelowFloor { .. }
         | SdkError::NothingReceived
         | SdkError::OwnMailboxPageFull

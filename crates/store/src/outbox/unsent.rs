@@ -11,7 +11,8 @@
 //!
 //! A search by id, a count and a delete go by name and read no text. A row that is not canonical
 //! is never deleted by a read and never fails the read of the others: it is counted, holds its
-//! place in the room and goes with its conversation or contact.
+//! place in the room and goes with its conversation or contact. The end of the use of a network on
+//! this device deletes the unsent texts of that network ([`delete_unsent_of_network_in`]).
 
 use std::collections::BTreeSet;
 
@@ -21,7 +22,7 @@ use pigeon_core::record::RecordReader;
 use pigeon_crypto::account::{ACCOUNT_ID_LEN, AccountId};
 use pigeon_crypto::hex;
 use pigeon_crypto::random::history_row_id::HISTORY_ROW_ID_LEN;
-use pigeon_proto::identity_records::MAX_NETWORK_ID_BYTES;
+use pigeon_proto::identity_records::{MAX_NETWORK_ID_BYTES, NetworkId};
 use pigeon_proto::payload_envelope::{MAX_TEXT_BYTES, text_body_length};
 use zeroize::Zeroizing;
 
@@ -164,6 +165,28 @@ pub fn delete_unsent_in(transaction: &Transaction<'_>, id: &RowId) -> Result<(),
     let names = unsent_names(transaction)?;
     let at = position_of(&names, id).ok_or(OutboxError::UnsentNotThere)?;
     RawRecords::delete(transaction, &names[at]).map(drop)
+}
+
+/// Deletes every unsent text of `network`, of every account, in the caller's transaction, with no
+/// record: an unsent text is no copy and has no delivery state. A row that is not canonical has no
+/// network and stays. It reads the unsent texts once, which their caps bound. How many it deleted.
+///
+/// # Errors
+/// [`StoreError::BackendFault`] and the authentication errors of the store.
+pub(crate) fn delete_unsent_of_network_in(
+    transaction: &Transaction<'_>,
+    network: &NetworkId,
+) -> Result<usize, StoreError> {
+    let range = NameRange::all_unsent();
+    let mut deleted = 0;
+    for (name, value) in RawRecords::read_name_range(transaction, &range.first, &range.end)? {
+        let sent_in = canonical_unsent(&name, &value);
+        if sent_in.is_some_and(|text| text.network() == network.as_bytes()) {
+            RawRecords::delete(transaction, &name)?;
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
 }
 
 /// Ends the unsent text `id` of `account` in the caller's transaction, the one that writes the

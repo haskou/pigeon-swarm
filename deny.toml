@@ -15,14 +15,21 @@ all-features = true
 # Vulnerabilities always fail, for every package that comes from a registry. A copy in vendor/ is a path package
 # with no source, and cargo-deny matches no advisory against it: `just deny` checks the release behind each copy
 # in a run of its own, over vendor/released.json, with this same section. Unmaintained crates fail only when a
-# workspace crate depends on them directly (transitive ones are for upstream to fix).
+# workspace crate depends on them directly (transitive ones are for upstream to fix). Unsound crates fail wherever
+# they stand in the graph; without the value cargo-deny reports only the direct ones.
 unmaintained = "workspace"
+unsound = "all"
 yanked = "warn"
 # An ignore entry that no longer matches the lock fails the check, so it goes
 # in the same change that drops the affected version.
 unused-ignored-advisory = "deny"
 # Every ignored advisory needs an ID, a reason and a tracked follow-up.
-ignore = []
+# The entries stand in .config/osv-scanner.toml too, with the full reason, what ends them and an end date.
+ignore = [
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18.5: nothing calls VariantStrIter" },
+    { id = "RUSTSEC-2026-0097", reason = "rand 0.7.3: only the Android build of wry uses it" },
+    { id = "RUSTSEC-2026-0717", reason = "tao 0.34.8: built without the features x11 and rwh_05" },
+]
 
 [licenses]
 # Licences whose terms allow distribution of the combined work under

@@ -9,8 +9,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use pigeon_client::port::chat::{
-    AccountKey, ContactsPort, Direction, HistoryPort, MessageText, PastedCard, RowKey, SessionPort,
-    StoredText, TalkPort,
+    AccountKey, ChatEvent, ContactsPort, Delivery, Direction, HistoryPort, LinkState, MessageText,
+    PastedCard, RowKey, SessionPort, StoredText, TalkPort,
 };
 use pigeon_test_support::files;
 
@@ -19,7 +19,7 @@ use super::support::switch::Switch;
 use super::support::{
     Running, block_on, block_on_for, card_of, folder, opened, start, wait_for_message,
 };
-use super::{acquainted, history, sends, timed_drop, unlocked_on};
+use super::{acquainted, history, sends, state_of, timed_drop, unlocked_on};
 
 /// A send that takes longer than this waits for something else: one to a node
 /// that answers takes a few hundredths of a second, and the read of the inbox
@@ -171,7 +171,14 @@ struct Pair {
 fn a_pair() -> Pair {
     let (server, address) = a_node();
     let switch = Switch::to(&address);
-    let (dir, ada, _) = opened(switch.address(), "Ada Lovelace");
+    let way = switch.address().to_owned();
+    a_pair_on(server, address, switch, &way)
+}
+
+/// As [`a_pair`], on the node `server` at `address`, which Ada reaches at `way`: the
+/// one of `switch` or one before it.
+fn a_pair_on(server: NodeProcess, address: String, switch: Switch, way: &str) -> Pair {
+    let (dir, ada, _) = opened(way, "Ada Lovelace");
     let (dir_b, bruno, _) = opened(&address, "Bruno Diaz");
     let (ada_key, bruno_key) = acquainted(&ada, &bruno);
     Pair {
@@ -217,34 +224,101 @@ fn behind_a_send() -> Behind {
     }
 }
 
+/// The reads that the loop of the inbox makes while its node refuses, in seconds
+/// since the app told that the node is away. Between two of them are the two
+/// seconds of a read and a pause, which is one second at first and then twice as
+/// long each time.
+const READS_OF_THE_LOOP: [u64; 6] = [1, 5, 11, 21, 39, 71];
+
+/// Cuts `switch`, the way to the node of `app`, and gives the time at which the app
+/// told that its node is away.
+fn away(app: &Running, switch: &Switch) -> Instant {
+    // What was told before says nothing of the cut.
+    while let Some(Some(_)) = block_on_for(app.chat.next_event(), Duration::ZERO) {}
+    switch.cut();
+    loop {
+        match block_on_for(app.chat.next_event(), Duration::from_secs(30)) {
+            Some(Some(ChatEvent::Link(LinkState::Unreachable))) => return Instant::now(),
+            Some(Some(_)) => {}
+            Some(None) | None => panic!("the app did not tell that its node is away"),
+        }
+    }
+}
+
+/// Waits until the read of the inbox before a resend hangs at the node behind
+/// `switch`, which refuses since `away`. That read alone asks the node in a pause of
+/// the loop: so the node takes a connection and says nothing in the pauses only, and
+/// never so late that the loop reads while a send waits.
+fn until_the_read_before_a_resend_hangs(switch: &Switch, away: Instant) {
+    let at = |milliseconds| away + Duration::from_millis(milliseconds);
+    let sleep_until = |at: Instant| {
+        std::thread::sleep(at.saturating_duration_since(Instant::now()));
+    };
+    for pause in READS_OF_THE_LOOP.windows(2) {
+        let (read, next) = (pause[0] * 1_000, pause[1] * 1_000);
+        // Longer than `WAITS` before the next read.
+        let until = at(next - 3_000);
+        if until <= Instant::now() {
+            continue;
+        }
+        if Instant::now() < at(read - 500) {
+            sleep_until(at(read - 500));
+            let before = switch.refused();
+            sleep_until(at(read + 500));
+            assert!(switch.refused() > before, "no read of the loop: {pause:?}");
+        }
+        let before = switch.held();
+        switch.silence_after(0);
+        while switch.held() == before && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        switch.answer_new();
+        if switch.held() > before {
+            return;
+        }
+    }
+    panic!("no read before a resend asked the silent node");
+}
+
 #[test]
 #[ignore = "needs a node: PIGEON_CLIENT_NODE_FILE"]
-fn a_message_behind_a_read_of_the_inbox_is_not_lost_by_a_quit() {
-    let pair = a_pair();
-    // Bruno is gone: what waits for his receipt makes the app read the inbox
-    // again and again, every ten seconds.
+fn a_send_does_not_wait_behind_the_read_before_a_resend_and_a_quit_loses_no_text() {
+    let (server, address) = a_node();
+    let switch = Switch::to(&address);
+    // Ends a connection that the switch took and says nothing on.
+    let line = Switch::to(switch.address());
+    let pair = a_pair_on(server, address, switch, line.address());
+    // Bruno is gone: no receipt comes, so each turn of the retries has something to
+    // send again and reads the inbox first.
     drop(pair.bruno);
-    sends(&pair.ada, pair.bruno_key, "no receipt comes");
-    let mut number = 0;
-    let text = loop {
-        pair.switch.silence_after(0);
-        pair.switch.hang_up();
-        std::thread::sleep(Duration::from_secs(11 + number % 8));
-        pair.switch.answer_new();
-        let text = format!("waits {number}");
-        if waits(&mut press(&pair.ada, pair.bruno_key, &text)) {
-            break text;
+    let away = away(&pair.ada, &pair.switch);
+    std::thread::sleep(Duration::from_secs(2));
+    sends(&pair.ada, pair.bruno_key, "written while the node is away");
+    // A pass of the retries comes every 10 seconds. Wherever in the pauses they fall,
+    // one comes from 21.5 to 36 seconds and two from 39.5 to 68: three reads at least.
+    let texts = ["first", "second", "third"];
+    for text in texts {
+        until_the_read_before_a_resend_hangs(&pair.switch, away);
+        // The node answers a new connection; the one of the read still hangs.
+        pair.switch.restore();
+        let mut stored = press(&pair.ada, pair.bruno_key, text);
+        match block_on_for(stored.sent.as_mut(), WAITS) {
+            Some(Ok(sent)) => assert_eq!(state_of(&sent), Some(Delivery::Sent), "{text}"),
+            Some(Err(fault)) => panic!("{text:?} was not sent: {fault:?}"),
+            None => panic!("{text:?} waited behind the read before a resend"),
         }
-        number += 1;
-        assert!(number < 16, "no send waited");
-    };
+        pair.switch.cut();
+        line.hang_up();
+    }
     let crashed = folder();
     copy_of_a_crash(pair.dir.path(), crashed.path());
     quits(pair.ada);
-    let node = pair.switch.address();
+    pair.switch.restore();
     for dir in [crashed.path(), pair.dir.path()] {
-        let (again, _) = left_in(dir, node, &[pair.bruno_key]);
-        stands_once(&again, pair.bruno_key, &text);
+        let (again, _) = left_in(dir, line.address(), &[pair.bruno_key]);
+        for text in texts {
+            stands_once(&again, pair.bruno_key, text);
+        }
     }
 }
 

@@ -49,10 +49,10 @@ mod tests;
 /// How long [`OwnListRecheck::run`] sleeps between the end of one round of
 /// checks and the next reading of the monotonic clock. It is the most a check
 /// is late while no other runs (10 s against an interval of 15 to 45 minutes);
-/// a round with a silent node ends after its dial and its request, 30 s each,
-/// so a check that falls due meanwhile starts up to 60 s later still. The tick
-/// keeps a suspend from stretching an interval, see the module documentation.
-/// Not a protocol value: it moves no bound of ADR 0027 O1.
+/// a round with a silent node ends after its dial and its requests, 30 s each
+/// and two of them in the public network, so a check that falls due meanwhile
+/// starts up to 90 s later still. The tick keeps a suspend from stretching an
+/// interval, see the module documentation. Not a protocol value: it moves no bound of ADR 0027 O1.
 pub const RECHECK_TICK: Duration = Duration::from_secs(10);
 
 /// The nodes a check of one network may ask: the check picks one at random.

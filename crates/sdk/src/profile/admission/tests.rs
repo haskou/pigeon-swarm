@@ -186,14 +186,31 @@ fn the_issuer_is_the_entry_the_invitation_names_not_the_first_one() {
 }
 
 #[test]
+fn every_address_of_a_kept_invitation_is_a_known_node_of_its_network() {
+    let bench = Bench::new();
+    let public = network(b"public");
+    let entries = three_entries();
+    let text = invitation_text(NOW_MS + DAY_MS, Some(TOKEN), 0, &entries);
+
+    bench.keep(&public, &text, &clock()).unwrap();
+
+    let known = bench.profile.nodes_of_network(public.as_proto()).unwrap();
+    let known: Vec<&[u8]> = known.iter().map(|node| node.address().as_ref()).collect();
+    assert_eq!(known, entries);
+}
+
+#[test]
 fn an_invitation_without_a_token_is_refused_and_keeps_nothing() {
     let bench = Bench::new();
     let text = invitation_text(NOW_MS + DAY_MS, None, 0, &three_entries());
 
-    let outcome = bench.keep(&network(b"public"), &text, &clock());
+    let public = network(b"public");
+    let outcome = bench.keep(&public, &text, &clock());
 
     assert_eq!(outcome, Err(SdkError::InvitationWithoutToken));
     assert_eq!(bench.record_count(), 0);
+    let known = bench.profile.nodes_of_network(public.as_proto()).unwrap();
+    assert_eq!(known, []);
 }
 
 #[test]

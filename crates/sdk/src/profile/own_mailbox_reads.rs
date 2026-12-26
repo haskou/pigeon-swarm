@@ -51,6 +51,13 @@ impl EmptyReads {
         // Every write is one whole entry, so a poisoned lock holds whole entries.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// The use of `network` ended: what was proved of its queues says nothing of a later use.
+    pub(in crate::profile) fn forget(&self, network: &NetworkId) {
+        let mut reads = self.locked();
+        reads.mailboxes.remove(network);
+        reads.networks.remove(network);
+    }
 }
 
 impl Profile {

@@ -29,7 +29,7 @@ use pigeon_store::own_mailboxes::OwnMailbox;
 
 use crate::{
     error::{SdkError, TransportError},
-    mailbox_vault::{MailboxVault, ProvenNode},
+    mailbox_vault::{ProvenNode, RegisteringVault},
     port::OwnMailboxNode,
 };
 
@@ -102,8 +102,8 @@ pub(crate) enum Ensured<S> {
 /// the version again, is refused, and rotates once.
 ///
 /// `vault` is generic so that a caller with a `Sync` vault (the shared vault of a
-/// new device's draft) gets a `Send` future, which `&dyn MailboxVault` would not
-/// give; a `&dyn MailboxVault` still works (`?Sized`).
+/// new device's draft) gets a `Send` future, which `&dyn RegisteringVault` would not
+/// give; a `&dyn RegisteringVault` still works (`?Sized`).
 ///
 /// `resend` decides what happens around the sends. The rotation after a `DENIED`
 /// stays here, the one place that makes a new write key.
@@ -118,7 +118,7 @@ pub(crate) enum Ensured<S> {
 /// accepted before.
 pub(crate) async fn ensure_registered_with<
     N: OwnMailboxNode,
-    V: MailboxVault + ?Sized,
+    V: RegisteringVault + ?Sized,
     R: Resend<N>,
 >(
     resend: &mut R,
@@ -210,7 +210,7 @@ pub(crate) fn first_identity_doc_failure(error: TransportError) -> SdkError {
 /// Sends the record of the current version; after a refusal, rotates once and
 /// sends the next version. `first_at_node` says whether the sends may carry the
 /// admission token.
-async fn register<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
+async fn register<N: OwnMailboxNode, V: RegisteringVault + ?Sized, R: Resend<N>>(
     resend: &mut R,
     node: &mut N,
     vault: &V,
@@ -249,7 +249,7 @@ enum Submitted<S> {
 /// Signs the record of the mailbox at its stored version, once, and sends it
 /// until the node answers or `resend` ends it. Every send carries the same
 /// signed bytes.
-async fn submit<N: OwnMailboxNode, V: MailboxVault + ?Sized, R: Resend<N>>(
+async fn submit<N: OwnMailboxNode, V: RegisteringVault + ?Sized, R: Resend<N>>(
     resend: &mut R,
     node: &mut N,
     sending: &Sending<'_, V>,
@@ -324,7 +324,7 @@ struct Sending<'a, V: ?Sized> {
 /// Sends `record` once. A removed device sends nothing (ADR 0027 section 2.4):
 /// the vault refuses first, and is asked again for every send, so a device
 /// removed while a retry waits sends no more.
-async fn send_once<N: OwnMailboxNode, V: MailboxVault + ?Sized>(
+async fn send_once<N: OwnMailboxNode, V: RegisteringVault + ?Sized>(
     node: &mut N,
     sending: &Sending<'_, V>,
     mailbox: &OwnMailbox,

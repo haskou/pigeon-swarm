@@ -48,11 +48,13 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             Route::Mailbox { .. } => true,
             Route::Intro { .. } => starts_session,
         };
-        let by_put =
-            ahead_may_be_put && self.usable_grant(inbox, device, target.network)?.is_some();
+        let by_put = ahead_may_be_put
+            && self
+                .usable_grant(inbox, device, target.used.as_proto())?
+                .is_some();
         let queue = if by_put {
             let queue = target.copy(CopyRoute::Mailbox {
-                network: target.network.as_bytes().to_vec(),
+                network: target.used.as_proto().as_bytes().to_vec(),
             });
             self.seal(
                 directory,
@@ -74,7 +76,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let mut pass = ResealPass {
             directory,
             nodes,
-            network: target.network,
+            used: target.used,
             mailboxes,
         };
         let flushed = self.flush_address(inbox, &mut pass, device).await?;
@@ -125,6 +127,12 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 trail.queued = false;
                 Delivery::Failed(SdkError::OwnDeviceRemoved)
             }
+            Some(CoreState::Dropped(
+                DropReason::NetworkEndedUnsent | DropReason::NetworkEndedQueued,
+            )) => {
+                trail.queued = false;
+                Delivery::Failed(SdkError::NetworkNotInUse)
+            }
         })
     }
 
@@ -146,7 +154,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         for address in nodes.starting_at(custodian) {
             let custodian = CardNodes::peer_id_bytes(address).ok_or(SdkError::NoNodeAddress)?;
             let queue = target.copy(CopyRoute::Intro {
-                network: target.network.as_bytes().to_vec(),
+                network: target.used.as_proto().as_bytes().to_vec(),
                 custodian,
             });
             match self.seal_for_intro(address, target, Some(&queue)).await? {

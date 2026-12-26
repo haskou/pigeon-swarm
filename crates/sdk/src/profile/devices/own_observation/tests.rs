@@ -37,6 +37,7 @@ use crate::{
     error::SdkError,
     new_device_draft::ProfileEnvironment,
     profile::{Profile, test_mailboxes::add_own_mailbox},
+    test_network::network,
     test_support::account::TestAccount,
 };
 
@@ -253,6 +254,22 @@ impl Scene {
 
     pub(crate) fn identity_doc(&self) -> Vec<u8> {
         self.account.identity_doc()
+    }
+
+    /// The signed bytes of an `IdentityDoc` at `version` that lists `networks`, as another device
+    /// of the account signs it.
+    pub(crate) fn doc(&self, version: u64, networks: &[&str]) -> Vec<u8> {
+        let networks = networks.iter().map(|name| network(name.as_bytes()));
+        let signed = self
+            .signer()
+            .identity_doc(version, networks.collect(), None);
+        signed.unwrap()
+    }
+
+    /// The `IdentityDoc` that the profile keeps.
+    pub(crate) fn kept_doc(&self) -> Vec<u8> {
+        let kept = self.profile.kept_own_records().unwrap().unwrap();
+        kept.identity_doc_bytes().to_vec()
     }
 
     /// The devices of the first list: this device alone.

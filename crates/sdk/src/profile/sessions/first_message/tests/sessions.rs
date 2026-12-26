@@ -104,6 +104,8 @@ const BOUND_NOT_CONFIRMED: u8 = 0x01;
 /// Every row of the database of `party`, name and value: compared whole to prove that a refusal
 /// stored nothing.
 fn every_row_of(party: &Party) -> Vec<(String, Vec<u8>)> {
+    // The own mailbox that a reader has: made before the rows are read, not by the read after it.
+    party.profile.use_for_tests(b"public");
     party.profile.rows_for_a_test()
 }
 
@@ -326,7 +328,7 @@ async fn send_at(
             SdkDeviceId::from_crypto(device_id),
             plaintext,
             crate::test_network::SENT_MS,
-            &SdkNetworkId::from_proto(public()),
+            &from.profile.use_for_tests(b"public"),
             SdkSizeClass::MailboxPut,
             at,
             None,
@@ -344,7 +346,7 @@ fn open(party: &Party, blob: &[u8]) -> Result<Read, ReceiveError> {
     party
         .profile
         .inbox(clock())
-        .reading(&public())
+        .reading(&party.profile.use_for_tests(b"public"))
         .read(&party.account, blob)
 }
 

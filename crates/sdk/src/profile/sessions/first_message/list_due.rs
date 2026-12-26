@@ -63,15 +63,16 @@ impl Profile {
     /// The fetch of the list of `account` that a message of it waits for, which starts now and is
     /// out for as long as the value lives. Make it before the request.
     ///
-    /// # Errors
-    /// [`CoreError`] for a clock before 1970: nothing is out, so ask nothing.
-    pub(crate) fn contact_list_fetch(
-        &self,
-        account: AccountId,
-    ) -> Result<ContactListFetch<'_>, CoreError> {
-        self.lists_fetched
-            .receive_fetch_starts(&account, self.clock_millis()?);
-        Ok(ContactListFetch {
+    /// `None` when no fetch is due for `account`, when it is no accepted correspondent, and when
+    /// the clock or the correspondents cannot be read: nothing is out, so ask nothing.
+    pub(crate) fn contact_list_fetch(&self, account: AccountId) -> Option<ContactListFetch<'_>> {
+        let is_due = matches!(self.contact_list_step(&account), Ok(ListStep::Fetch));
+        if !is_due || !matches!(self.is_accepted_correspondent(&account), Ok(true)) {
+            return None;
+        }
+        let now_ms = self.clock_millis().ok()?;
+        self.lists_fetched.receive_fetch_starts(&account, now_ms);
+        Some(ContactListFetch {
             profile: self,
             account,
         })

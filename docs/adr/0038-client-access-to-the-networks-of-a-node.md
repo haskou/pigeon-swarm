@@ -147,6 +147,14 @@ node, on `directory.db` of N, and make no file. A file with other tables than th
 is, as at the start (section 2.5): the open of the stores would make a lost table new, and an empty one has forgotten the
 version floors and the revoked keys.
 
+- **The person makes the file** with `pigeon-cli join-network`. The command signs the next `IdentityDoc` of the account with N
+  in it, publishes it at the node of the account in the public network and writes it with the newest `DeviceList`
+  of the account that the device knows. N is public from then on, as every network of a document is. The device keeps the document before it sends it: a
+  command that failed is run again and signs no second document for one version. The device signs nothing while the node
+  serves a list that the device does not follow, while the list it keeps leaves out a revocation it knows, or when the
+  account removed the device. The command asks for no second password: it only adds a network, and the owner still
+  decides who enters. Two devices that use different public nodes can sign two documents for one version; each lists only
+  its own network until one device sees both.
 - **`add`** takes a file with the signed `IdentityDoc` and `DeviceList` of one account: for each, in this order, its length
   in 4 bytes (big-endian) and its wire bytes, 1 to 65 520, and nothing after them. Both go through the code of a publish.
   The document must list N. The count of the places, the place, both records and the row that tells the node (ADR 0039

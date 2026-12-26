@@ -25,6 +25,7 @@ use crate::{
     error::SdkError,
     messenger::{Messenger, Receiver},
     port::{DirectoryConnector, NodeConnector},
+    profile::UseOfNetwork,
 };
 
 /// What settling the head copy of a queue came to.
@@ -93,10 +94,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         inbox: &Receiver<'profile, C::Own, C::Outbound>,
         nodes: &CardNodes<'_>,
         device: &RemoteDevice,
-        network: &NetworkId,
+        used: &UseOfNetwork,
         copy: &QueuedCopy,
     ) -> Result<Settled, SdkError> {
-        if !self.withheld_put_copy(inbox, device, network, copy)? {
+        if !self.withheld_put_copy(inbox, device, used.as_proto(), copy)? {
             return Ok(Settled::NotWithheld);
         }
         if matches!(copy.attempt(), CopyAttempt::Control) {
@@ -107,7 +108,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let Some(text) = self.text_of_copy(device, copy)? else {
             return Ok(Settled::Gone(CopyEnd::Dropped));
         };
-        let target = text.target(device, network);
+        let target = text.target(device, used);
         // The copy of the intro route takes the place of this one, under the same id, in the
         // transaction that stores its seal: a seal that fails leaves the `Put` copy queued.
         let mut trail = CopyTrail::default();
@@ -119,7 +120,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             {
                 Ok(Delivery::Intro) => Settled::Gone(CopyEnd::TakenByIntro),
                 Ok(Delivery::Unreachable(_)) => Settled::Gone(CopyEnd::Failed),
-                Err(SdkError::OwnDeviceRemoved) => return Err(SdkError::OwnDeviceRemoved),
+                Err(ended) if ended.ends_the_work() => return Err(ended),
                 // The text stays queued: the intro queue did not take it now.
                 Ok(Delivery::Put | Delivery::Queued | Delivery::Failed(_)) | Err(_) => {
                     Settled::Waits

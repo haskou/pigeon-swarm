@@ -4,11 +4,11 @@
 
 use super::Session;
 use crate::{
-    ContactCard, ContactProfileFetch, MessagingTarget, NetworkId, NodeRoles, OwnProfile,
-    PendingRotation, ProfileEdit, RecheckSettings,
+    ContactCard, ContactProfileFetch, MessagingTarget, NetworkAtNode, NetworkId, NodeRoles,
+    OwnProfile, PendingRotation, ProfileEdit, RecheckSettings,
     handle::{
         command::Reply, error::HandleError, interrupts::Care, message_requests::acceptance_error,
-        payload::LinkingStatus, receivers::ReceiverId, wire::Slot,
+        payload::LinkingStatus, profile_command::ProfileCommand, receivers::ReceiverId, wire::Slot,
     },
     identifiers::AccountId,
     messenger::{AddedContact, HistoryRowId, KeptText, RotationRunReport},
@@ -130,7 +130,42 @@ where
         reply.send_sdk(self.messenger.keep_node(&node.into_inner()));
     }
 
-    pub(super) async fn publish_own_profile(
+    pub(super) async fn networks_at_node(
+        &mut self,
+        mode: Care,
+        node: Slot<KnownNode>,
+        mut reply: Reply<Vec<NetworkAtNode>>,
+    ) {
+        let (profile, connector) = (self.profile, &self.connector);
+        let address = node.into_inner().address();
+        let asked = profile.networks_at_node(connector, &address);
+        let driven = self.interrupts.drive(mode, &mut reply, asked).await;
+        reply.conclude(driven);
+    }
+
+    pub(super) async fn published_profile(&mut self, mode: Care, command: ProfileCommand) {
+        match command {
+            ProfileCommand::PublishOwn {
+                network,
+                roles,
+                edit,
+                reply,
+            } => {
+                self.publish_own_profile(mode, network, roles, edit, reply)
+                    .await;
+            }
+            ProfileCommand::FetchContact {
+                network,
+                target,
+                reply,
+            } => {
+                self.fetch_contact_profile(mode, network, target, reply)
+                    .await;
+            }
+        }
+    }
+
+    async fn publish_own_profile(
         &mut self,
         mode: Care,
         network: Slot<NetworkId>,
@@ -151,7 +186,7 @@ where
         reply.conclude(driven);
     }
 
-    pub(super) async fn fetch_contact_profile(
+    async fn fetch_contact_profile(
         &mut self,
         mode: Care,
         network: Slot<NetworkId>,

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The commands of the person that run now, so the inbox loop can end a
-//! read for them: the library runs one command at a time (it answers a read of
-//! the profile beside it), and such a read of the inbox holds it for its whole
-//! window.
+//! The commands of the person that run now, so that the inbox loop ends a quiet
+//! read for them, and a pass of the retries each read before a resend: the library
+//! runs one command at a time (it answers a read of the profile beside it), and a
+//! read of the inbox holds it, a quiet one for its whole window and one before a
+//! resend until the node answers. The loop ends no two of its own reads in a row.
 //!
 //! Every port call is counted from the moment it is taken until its answer is
-//! sent, in the one place that starts them (`thread::spawn_answering`). The
+//! sent, in the one place that starts them (`thread::spawn_answering`), also one
+//! that the UI makes by itself, as the read of a chat after a message came. The
 //! notices about the own devices make their calls outside the runtime, and count
 //! what the person asks for there (`backend::notices`). What the app does by
 //! itself (the retries, the renewals, the rotations, the confirm that follows an

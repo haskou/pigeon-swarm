@@ -42,6 +42,12 @@ const REMOVED_QUEUED: CopyOfRow = CopyOfRow::State(DeliveryState::Dropped(
     DroppedReason::OwnDeviceRemovedQueued,
 ));
 
+/// The same when the use of the network of the copy ended on this device.
+const ENDED_KEPT: CopyOfRow =
+    CopyOfRow::State(DeliveryState::Dropped(DroppedReason::NetworkEndedUnsent));
+const ENDED_QUEUED: CopyOfRow =
+    CopyOfRow::State(DeliveryState::Dropped(DroppedReason::NetworkEndedQueued));
+
 /// The state of a message with `copies`, one for each device of the contact.
 fn of(copies: &[CopyOfRow]) -> Delivery {
     with_keys(copies, Trust::NotVerified)
@@ -333,6 +339,18 @@ fn a_message_one_device_confirmed_is_sent_after_the_contact_removed_another() {
     assert_eq!(of(&[confirmed, REVOKED]), Delivery::Sent);
     // The control: a copy that ended with the removal of this device counts.
     assert_eq!(of(&[confirmed, REMOVED_KEPT]), Delivery::Partly(Rest::Lost));
+}
+
+#[test]
+fn after_the_use_of_a_network_ended_a_message_says_what_is_known_of_each_copy() {
+    for (copies, state) in [
+        (&[ENDED_KEPT][..], Delivery::NotDelivered),
+        (&[ENDED_QUEUED], Delivery::NotKnown),
+        (&[TAKEN, ENDED_KEPT], Delivery::Partly(Rest::Lost)),
+        (&[TAKEN, ENDED_QUEUED], Delivery::NotKnown),
+    ] {
+        assert_eq!(of(copies), state, "{copies:?}");
+    }
 }
 
 #[test]

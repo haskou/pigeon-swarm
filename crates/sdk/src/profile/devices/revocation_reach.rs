@@ -3,11 +3,12 @@
 //! section 10), over the record `pigeon_store::revocation_unreached`.
 //!
 //! A network enters in the transaction that commits an observed revocation (`rotation_join`), all
-//! networks of the account at once. It leaves only when its node took the kept list
-//! ([`Profile::note_list_taken`]) or serves a list that verifies and says every revocation this
-//! device knows ([`Profile::note_list_served`]). Both read the kept list in the transaction that
-//! removes the network, so an answer to an older list removes nothing. Time, a count and an answer
-//! that does not verify never remove one.
+//! networks of the account at once, and a network that the account document adds later enters with
+//! that document ([`Profile::new_networks_may_lack_a_revocation`]). It leaves only when its node
+//! took the kept list ([`Profile::note_list_taken`]) or serves a list that verifies and says every
+//! revocation this device knows ([`Profile::note_list_served`]). Both read the kept list in the
+//! transaction that removes the network, so an answer to an older list removes nothing. Time, a
+//! count and an answer that does not verify never remove one.
 //!
 //! What a front end shows is read from the record ([`Profile::networks_without_revocation`]). One
 //! reason is kept in memory, for this open: that a node refused the kept list as old, because the
@@ -31,7 +32,7 @@ use pigeon_proto::identity_records::NetworkId as ProtoNetworkId;
 use pigeon_store::{
     database::{Database, Transaction},
     error::{OwnDeviceError, StoreError},
-    own_device_notices, own_records,
+    own_device_notices, own_mailboxes, own_records,
     revocation_unreached::{self, UnreachedError},
 };
 
@@ -70,6 +71,11 @@ pub enum UnreachedReason {
     /// A new signature, which only the password gives
     /// ([`Profile::reconcile_device_list`] over a connection of that network).
     Password,
+    /// The kept list, sent with the password ([`Profile::reconcile_device_list`] over a connection
+    /// of that network): the use of the network ended on this device
+    /// ([`Handle::end_network`](crate::Handle::end_network)), so no inbox there runs the check of
+    /// the own list. After a new use it waits for the next check again.
+    NetworkNotInUse,
     /// Another device of the account: this one was removed or is on standby, and sends nothing.
     /// The other device learns the revocation once it is open, and tells the network.
     AnotherDevice,
@@ -124,7 +130,13 @@ impl Known {
         })
     }
 
-    /// Whether the kept list can end the wait of a network as it is.
+    /// Whether this device knows of any revoked key of the account.
+    fn is_any_revocation(&self) -> bool {
+        let kept = self.kept.core_list().devices();
+        kept.floor() > 0 || !kept.revoked().is_empty() || !self.observed.revoked_keys().is_empty()
+    }
+
+    /// Whether the kept list needs the next signature before it can end the wait of a network.
     fn needs_a_signature(&self) -> bool {
         !self.kept.is_settled() || !self.is_said_by(self.kept.core_list().devices())
     }
@@ -169,22 +181,25 @@ impl Profile {
             Err(SdkError::OwnKeyStandby)
         );
         let refused = self.refused_lists.locked();
-        Ok(networks
+        networks
             .into_iter()
             .map(|network| {
                 let is_old = version.is_some() && refused.get(&network).copied() == version;
-                UnreachedNetwork {
+                let waits_for = if is_standby {
+                    UnreachedReason::AnotherDevice
+                } else if unsigned || is_old {
+                    UnreachedReason::Password
+                } else if own_mailboxes::is_resting(&self.database, &network)? {
+                    UnreachedReason::NetworkNotInUse
+                } else {
+                    UnreachedReason::NextCheck
+                };
+                Ok(UnreachedNetwork {
                     network: NetworkId::from_proto(network),
-                    waits_for: if is_standby {
-                        UnreachedReason::AnotherDevice
-                    } else if unsigned || is_old {
-                        UnreachedReason::Password
-                    } else {
-                        UnreachedReason::NextCheck
-                    },
-                }
+                    waits_for,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Whether `network` has not shown the newest revocation yet, or the record does not decode.
@@ -284,6 +299,48 @@ impl Profile {
         })
     }
 
+    /// Whether this device knows a revocation that its kept list does not say, or keeps a list with
+    /// a key whose linking did not end: that list goes to nobody, and the password signs the next
+    /// one. False for a profile that keeps no list.
+    ///
+    /// # Errors
+    /// `OwnRecordInvalid`, `Store`.
+    pub(crate) fn kept_list_needs_a_signature(&self) -> Result<bool, SdkError> {
+        let known = self.known_revocations()?;
+        Ok(known.as_ref().is_some_and(Known::needs_a_signature))
+    }
+
+    /// The document of the account adds networks, inside `transaction`, which keeps it.
+    ///
+    /// Another device entered the networks of `learned` before this one heard of them. Each enters
+    /// the record when this device knows any revocation, also one that every network known so far
+    /// has shown: nobody asked the new one. The account enters those of `joined` now, with a file
+    /// that says every revocation known, so they wait only when another network does.
+    ///
+    /// # Errors
+    /// `OwnRecordInvalid`, `Store`. A record that does not decode stays as it is and is logged.
+    pub(super) fn new_networks_may_lack_a_revocation(
+        &self,
+        transaction: &Transaction<'_>,
+        learned: &BTreeSet<&ProtoNetworkId>,
+        joined: &BTreeSet<&ProtoNetworkId>,
+    ) -> Result<(), SdkError> {
+        let mut added = BTreeSet::new();
+        let known = self.known_revocations_in(transaction)?;
+        if known.is_some_and(|known| known.is_any_revocation()) {
+            added.extend(learned.iter().copied().cloned());
+        }
+        match revocation_unreached::load_in(transaction) {
+            Ok(waiting) if waiting.is_empty() => {}
+            // `add_in` refuses a malformed record, and `enter` logs it.
+            Ok(_) | Err(_) => added.extend(joined.iter().copied().cloned()),
+        }
+        if added.is_empty() {
+            return Ok(());
+        }
+        enter(transaction, &added)
+    }
+
     fn known_revocations(&self) -> Result<Option<Known>, SdkError> {
         self.transact(|transaction| self.known_revocations_in(transaction))
     }
@@ -325,7 +382,16 @@ pub(super) fn every_network_lacks_it(
             tracing::warn!(error = %chain_text(&error), "the networks of the account could not be read");
             None
         });
-    match revocation_unreached::add_in(transaction, &networks_of(kept.as_ref())) {
+    enter(transaction, &networks_of(kept.as_ref()))
+}
+
+/// Adds `networks` to the record inside `transaction`; one that does not decode stays as it is and
+/// is logged.
+fn enter(
+    transaction: &Transaction<'_>,
+    networks: &BTreeSet<ProtoNetworkId>,
+) -> Result<(), SdkError> {
+    match revocation_unreached::add_in(transaction, networks) {
         Ok(()) => Ok(()),
         Err(error @ UnreachedError::Malformed) => {
             tracing::warn!(error = %chain_text(&error), "a revocation could not name its networks");
@@ -354,7 +420,7 @@ fn networks_of(kept: Option<&PublishedRecords>) -> BTreeSet<ProtoNetworkId> {
 
 /// The SDK error of a failure of the record: one that does not decode is an own record that does
 /// not verify, and a record that another writer changed is read again as any own-device record.
-fn unreached_error(error: UnreachedError) -> SdkError {
+pub(in crate::profile) fn unreached_error(error: UnreachedError) -> SdkError {
     match error {
         UnreachedError::Malformed => {
             SdkError::OwnRecordInvalid(RecordCause(RecordError::InvalidJoinState))

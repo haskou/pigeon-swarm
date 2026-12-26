@@ -314,6 +314,7 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
         loop {
             let BesideNotices {
                 mut desk,
+                used,
                 mailbox,
                 mailbox_node,
                 mut queue_node,
@@ -362,12 +363,18 @@ impl<N: OwnMailboxNode, I: IntroNode> Receiver<'_, N, I> {
                 Wake::Retry(source) => {
                     let outcome = match (source, queue_node) {
                         (BlobSource::Mailbox, _) => {
+                            if profile.permit_in(used).is_err() {
+                                notices.mailbox.not_attempted();
+                                notices.mailbox.arm(timer, interval);
+                                continue;
+                            }
                             mailbox_node.subscribe_mailbox(mailbox.mailbox_key()).await
                         }
                         (BlobSource::IntroQueue, node) => {
                             // A removed device subscribes to nothing: the intro read of the
                             // round reports it and ends the poll.
-                            let (Some(node), Ok(permitted)) = (node, profile.permitted_signer())
+                            let (Some(node), Ok(permitted)) =
+                                (node, profile.permitted_signer_in(used))
                             else {
                                 notices.intro.not_attempted();
                                 notices.intro.arm(timer, interval);

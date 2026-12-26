@@ -144,7 +144,7 @@ async fn a_text_to_a_contact_who_was_added_again_and_is_silent_is_in_the_chat_an
     let mut inbox = bob
         .profile
         .inbox(Arc::new(clock.wall_clock()))
-        .reading(&network(b"public"));
+        .reading(&bob.profile.use_for_tests(b"public"));
     for blob in new_blobs(&chat, known) {
         if let Ok((_, replies)) = open_in(&bob, &mut inbox, &blob)
             && let Some(due) = replies.ack

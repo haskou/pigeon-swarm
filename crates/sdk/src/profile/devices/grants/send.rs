@@ -28,7 +28,8 @@ use pigeon_crypto::{
 use pigeon_proto::identity_records::NetworkId;
 
 use crate::profile::{
-    Profile, devices::own_records::PublishedRecords, directory::stored_contacts::ReadContact,
+    Profile, UseOfNetwork, devices::own_records::PublishedRecords,
+    directory::stored_contacts::ReadContact,
 };
 use crate::{
     error::{GrantRefusal, SdkError},
@@ -37,11 +38,12 @@ use crate::{
 
 /// What one send puts in its payload envelope, as the caller asked: a text
 /// with the id of its copy, nothing (a grant-only message) or the
-/// acknowledgement of a received copy, the network whose mailbox grant may go
-/// with a text or a grant-only message, and the size class of the blob.
+/// acknowledgement of a received copy, the use of the network the send goes in,
+/// whose mailbox grant may go with a text or a grant-only message, and the size
+/// class of the blob.
 pub(in crate::profile) struct SendContent<'a> {
     body: Body<'a>,
-    network: &'a NetworkId,
+    used: &'a UseOfNetwork,
     class: SizeClass,
 }
 
@@ -58,40 +60,40 @@ enum Body<'a> {
 
 impl<'a> SendContent<'a> {
     /// A message of `text` in the copy `id`, sent at `sent_ms`, with a grant
-    /// of the mailbox in `network` when the send gate lets one go.
+    /// of the mailbox in the network of `used` when the send gate lets one go.
     pub(in crate::profile) const fn text(
         text: &'a [u8],
         id: MessageId,
         sent_ms: u64,
-        network: &'a NetworkId,
+        used: &'a UseOfNetwork,
         class: SizeClass,
     ) -> Self {
         Self {
             body: Body::Text(text, id, sent_ms),
-            network,
+            used,
             class,
         }
     }
 
-    /// A grant-only control message for the mailbox in `network`.
-    pub(in crate::profile) const fn grant_only(network: &'a NetworkId, class: SizeClass) -> Self {
+    /// A grant-only control message for the mailbox in the network of `used`.
+    pub(in crate::profile) const fn grant_only(used: &'a UseOfNetwork, class: SizeClass) -> Self {
         Self {
             body: Body::GrantOnly,
-            network,
+            used,
             class,
         }
     }
 
     /// An acknowledgement-only control message of the received copy `acked`,
-    /// sent into the mailbox in `network`; no grant goes with it.
+    /// sent into the mailbox in the network of `used`; no grant goes with it.
     pub(in crate::profile) const fn ack(
         acked: MessageId,
-        network: &'a NetworkId,
+        used: &'a UseOfNetwork,
         class: SizeClass,
     ) -> Self {
         Self {
             body: Body::Ack(acked),
-            network,
+            used,
             class,
         }
     }
@@ -102,6 +104,11 @@ impl<'a> SendContent<'a> {
             Body::Text(text, ..) => Some(text),
             Body::GrantOnly | Body::Ack(_) => None,
         }
+    }
+
+    /// The use of the network the send goes in, which the commit asks for.
+    pub(in crate::profile) const fn used(&self) -> &'a UseOfNetwork {
+        self.used
     }
 
     /// The admission of the copy this content is queued as
@@ -194,7 +201,7 @@ impl Profile {
         };
         match &content.body {
             Body::Text(text, id, sent_ms) => {
-                match self.grant_offer(device.account_id(), basis, content.network)? {
+                match self.grant_offer(device.account_id(), basis, content.used.as_proto())? {
                     Ok(grant) => {
                         seal(&OutgoingPayload::text(text, id, *sent_ms).with_grant(&grant))
                     }
@@ -202,7 +209,7 @@ impl Profile {
                 }
             }
             Body::GrantOnly => {
-                match self.grant_offer(device.account_id(), basis, content.network)? {
+                match self.grant_offer(device.account_id(), basis, content.used.as_proto())? {
                     Ok(grant) => seal(&OutgoingPayload::grant_only(&grant)),
                     Err(refusal) => Err(SdkError::GrantNotSent(GrantRefusal::from_core(refusal))),
                 }

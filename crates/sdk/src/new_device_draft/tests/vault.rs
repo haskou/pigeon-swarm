@@ -10,7 +10,7 @@ use pigeon_store::error::{MailboxError, StoreError};
 use super::drafted;
 use crate::grant_node::node_of_address;
 use crate::mailbox_vault::{
-    FIRST_REGISTRATION_VERSION, MailboxVault, ProvenNode, RegisteredAt as _,
+    FIRST_REGISTRATION_VERSION, MailboxVault, ProvenNode, RegisteredAt as _, RegisteringVault as _,
 };
 use crate::new_device_draft::secrets::locked;
 use crate::test_network::{fixed_peer_id, network};

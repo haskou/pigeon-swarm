@@ -41,8 +41,9 @@ const NODE_ADDRESS: &str =
 /// `node-id`, which takes one `name:port` and no flag, `accept-invitation`, whose invitation is
 /// a path or `-` and never text, and `resend-first-publication`, which takes the profile and at
 /// most another address of the node, and no seed, device or password argument, and
-/// `contact-devices`, which takes an account, a kind and a number.
-const COMMANDS: [&str; 18] = [
+/// `contact-devices`, which takes an account, a kind and a number, and `end-network` and
+/// `use-network`, which take one network and no node.
+const COMMANDS: [&str; 22] = [
     "send",
     "resend",
     "receive",
@@ -61,6 +62,10 @@ const COMMANDS: [&str; 18] = [
     "node-id",
     "accept-invitation",
     "resend-first-publication",
+    "list-networks",
+    "join-network",
+    "end-network",
+    "use-network",
 ];
 
 /// An account id, as `receive` prints it.
@@ -533,6 +538,61 @@ fn resend_first_publication_refusals() -> Vec<Vec<&'static str>> {
     ]
 }
 
+/// The refusals of `list-networks` and `join-network`: a missing flag, an id that is no
+/// hexadecimal, and a flag that the command does not have.
+fn network_refusals() -> Vec<Vec<&'static str>> {
+    let join = [
+        "join-network",
+        "--profile",
+        "p",
+        "--node",
+        NODE_ADDRESS,
+        "--network",
+        "70",
+        "--member-file",
+        "m",
+    ];
+    vec![
+        vec!["list-networks", "--profile", "p"],
+        vec!["list-networks", "--node", NODE_ADDRESS],
+        [&["list-networks"], &join[1..7]].concat(),
+        join[..7].to_vec(),
+        [&join[..5], &join[7..]].concat(),
+        [&join[..6], &["public"], &join[7..]].concat(),
+    ]
+}
+
+/// The refusals of `end-network` and `use-network`: no network, a network that is not hexadecimal,
+/// a node, and the switch of the first given to the second.
+fn network_use_refusals() -> Vec<Vec<&'static str>> {
+    let of = |command: &'static str| {
+        [
+            vec![command, "--profile", "p"],
+            vec![command, "--profile", "p", "--network", "family"],
+            vec![
+                command,
+                "--profile",
+                "p",
+                "--network",
+                "70",
+                "--node",
+                NODE_ADDRESS,
+            ],
+        ]
+    };
+    let switch = vec![
+        "use-network",
+        "--profile",
+        "p",
+        "--network",
+        "70",
+        "--even-if-revocation-waits",
+    ];
+    let mut cases = [of("end-network"), of("use-network")].concat();
+    cases.push(switch);
+    cases
+}
+
 /// Every case of the snapshot: the arguments of one run of the binary.
 fn cases() -> Vec<Vec<&'static str>> {
     let mut cases: Vec<Vec<&'static str>> = vec![
@@ -566,6 +626,8 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases.extend(contact_devices_refusals());
     cases.extend(node_id_refusals());
     cases.extend(resend_first_publication_refusals());
+    cases.extend(network_refusals());
+    cases.extend(network_use_refusals());
     cases
 }
 

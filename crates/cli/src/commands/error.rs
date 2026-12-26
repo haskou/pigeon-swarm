@@ -21,6 +21,9 @@ pub enum CommandError {
     /// The domain or the network refused.
     #[error(transparent)]
     Sdk(#[from] SdkError),
+    /// `join-network`: no file was made.
+    #[error(transparent)]
+    JoinNetwork(#[from] pigeon_sdk::JoinNetworkError),
     /// A card file could not be read or written. The operating-system error is
     /// the `source`.
     #[error("cannot access {path}")]
@@ -37,6 +40,22 @@ pub enum CommandError {
     /// The network id is empty or longer than 255 bytes.
     #[error("the network id must be 1 to 255 bytes")]
     InvalidNetwork,
+    /// `send`, `resend` and `receive` in a network whose use ended on this device: opening its
+    /// mailbox does not begin a new use. No node was asked.
+    #[error("this device no longer uses network {network}. Run use-network to use it again.")]
+    NetworkUseEnded {
+        /// The network, as `--network` takes it.
+        network: String,
+    },
+    /// `end-network` while a device removed from the account may still have access to the network.
+    /// Nothing was changed.
+    #[error("{}", revocation_waits(.network, *.record_unreadable))]
+    RevocationWaits {
+        /// The network, as `--network` takes it.
+        network: String,
+        /// It is not known whether a revocation has reached the network.
+        record_unreadable: bool,
+    },
     /// `send`: standard input holds a text that no message can carry. No node was dialled and the
     /// profile is as it was. What is wrong with the text is the `source`; no byte of it is in the
     /// error.
@@ -476,6 +495,25 @@ fn password_file_not_private(path: &str, reason: NotOwnerOnly) -> String {
         NotOwnerOnly::ExtendedAcl(reason) => {
             reason.refusal_of(format_args!("the password file {path}"))
         }
+    }
+}
+
+/// The text of an `end-network` that a waiting revocation refused: why a removed device may still
+/// have access to `network`, and the two ways on.
+fn revocation_waits(network: &str, record_unreadable: bool) -> String {
+    if record_unreadable {
+        format!(
+            "it is not known whether a revocation has reached network {network}: its record on \
+             this device cannot be read. A removed device may still have access there. Run \
+             publish-device-list with a node of that network first, then repeat with \
+             --even-if-revocation-waits. Nothing was changed."
+        )
+    } else {
+        format!(
+            "a removed device may still have access to network {network}, because no node there \
+             has taken the device list yet. Run publish-device-list with a node of that network \
+             first, or repeat with --even-if-revocation-waits. Nothing was changed."
+        )
     }
 }
 

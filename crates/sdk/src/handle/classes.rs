@@ -39,8 +39,8 @@ use super::{
 };
 use crate::{
     ContactCard, ContactDeviceChange, ContactProfileFetch, ContactTrust, InboxOutcome, InboxReads,
-    MessagingTarget, NetworkId, NodeRoles, NoticeAnswer, OwnDeviceRow, OwnProfile, PendingRotation,
-    ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber, StoredNode,
+    MessagingTarget, NetworkAtNode, NetworkId, NodeRoles, NoticeAnswer, OwnDeviceRow, OwnProfile,
+    PendingRotation, ProfileEdit, PublicProfile, RecheckSettings, SafetyNumber, StoredNode,
     error::TransportError,
     identifiers::{AccountId, DeviceId},
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -51,7 +51,7 @@ use crate::{
     node_address::KnownNode,
     own_recheck::NetworkNodes,
     profile::{
-        HistoryUsage, PasswordChanged,
+        HistoryUsage, NetworkUse, NetworkUseEnded, PasswordChanged,
         username::{AccountHandle, HandleLookup, UsernameOutcome},
     },
 };
@@ -93,8 +93,11 @@ wire_public!(MessagePlace);
 wire_public!(MessageRequestCursor);
 wire_public!(MessageRequestPageSize);
 wire_public!(MessagingTarget);
+wire_public!(NetworkAtNode);
 wire_public!(NetworkId);
 wire_public!(NetworkNodes);
+wire_public!(NetworkUse);
+wire_public!(NetworkUseEnded);
 wire_public!(NodeRoles);
 wire_public!(NoticeAnswer);
 wire_public!(OfferId);

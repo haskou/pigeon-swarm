@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # The command line client
 
-`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twenty-three
+`pigeon-cli` is the headless client of Pigeon Swarm. Today it has twenty-seven
 commands. `create-identity` makes a new account and publishes it on a node.
 `recover` brings an existing account to a new device from its recovery seed, and
 with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half way.
@@ -18,6 +18,11 @@ that you compared it, and `reconfirm` accepts a contact whose identity changed
 `accept-invitation` keeps the admission token of a public invitation, so the first
 registration of your mailbox at a node that asks for one can carry it (see
 [`accept-invitation`](#accept-invitation)).
+`end-network` ends the use of one network on this device and `use-network` uses it
+again (see [`end-network`](#end-network) and [`use-network`](#use-network)).
+`list-networks` says which networks of your account a node serves and `join-network`
+adds a private one (see [`list-networks`](#list-networks) and
+[`join-network`](#join-network)).
 `delete-history` deletes the local chat history with a contact and
 `history-retention` keeps only its newest rows (see
 [The local history](#the-local-history), [`delete-history`](#delete-history) and
@@ -598,7 +603,7 @@ $ pigeon-cli revoke-device --profile alice.db --node "$NODE" --device 2 --passwo
 Revoke this device of the account?
   device 2  fingerprint 8SCG-F5H3-YCZY-XBCH  active
 Check this fingerprint on the Devices row of the device you mean (pigeon-cli devices). The key of a revoked device can never be used for this account again; a device that holds the recovery seed can come back with a new key: then follow SE-01 (seed exposure: make a new account).
-Revoking does not stop that device at once: a contact that has not seen the new device list yet still accepts its messages, and messages accepted before stay. The new device list goes to the node of this command in every network of the account, and the command names each network that did not take it: until a node there does, that device can still read there who is in the network, and contacts there can still send it messages. Another node that served this account before can still show the device until nodes copy lists between each other. To update a node now, run pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK>, once for each node and network.
+Revoking does not stop that device at once: a contact that has not seen the new device list yet still accepts its messages, and messages accepted before stay. The new device list goes to the node of this command in each network of the account that this device knows, and the command names each network that did not take it: until a node there does, that device can still read there who is in the network, and contacts there can still send it messages. Another node that served this account before can still show the device until nodes copy lists between each other. To update a node now, run pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network <NETWORK>, once for each node and network.
 Type yes to revoke device 2:
 <you type yes>
 Password to confirm the revocation:
@@ -626,7 +631,13 @@ The device is removed. These networks do not know it yet: 66616d696c79. Until th
 revocation not known in network 66616d696c79: waiting: pigeon-cli receive with --network 66616d696c79 tries again
 ```
 
-`devices` shows the second line until a node of that network has the list.
+`devices` shows the second line until a node of that network has the list. When you
+ended the use of that network on this device (see [`end-network`](#end-network)),
+`receive` opens no inbox there, and the line names the command that still works:
+
+```text
+revocation not known in network 66616d696c79: this device no longer uses it: run pigeon-cli publish-device-list --profile <PROFILE> --node <NODE> --network 66616d696c79
+```
 
 On the revoked device, every command that opens the profile now prints a notice,
 and `devices` lists the device as `removed`:
@@ -1682,6 +1693,76 @@ same pair replaces the first.
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- accept-invitation --profile alice.db --network 7075626c6963 invitation.txt
 ```
 
+## `end-network`
+
+Ends the use of one network on this device: from then on this device reads and sends no message
+there. No node is asked and no contact is told.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--network <hex>` | yes | none | The network whose use ends, as the hexadecimal of its id (1 to 255 bytes). |
+| `--even-if-revocation-waits` | no | off | End it also while a removed device may still have access to the network. |
+
+Standard input carries the password line (unless `--password-file` is given) and
+nothing else. The texts for that network that were never sent are deleted, and the
+copies that wait for a node or for an acknowledgement end. The contacts, the history
+and every other network of this device stay. Standard output says what ended:
+
+```text
+network 66616d696c79: this device no longer uses it
+unsent texts deleted: 0
+copies of messages ended: 2
+No node and no contact was told. Contacts may still write to this device there, and it does not read it. Other devices of this account are not changed.
+```
+
+When it was the last network, one more line says `This device now uses no network and
+receives no messages.` A network that this device does not use is said to be so
+(`this device does not use it; nothing was changed`), with exit code 0.
+
+The command is refused with exit code 1, and changes nothing, while a device that you
+removed may still have access to the network because no node there has taken the device
+list yet (see [`revoke-device`](#revoke-device)). Run
+[`publish-device-list`](#publish-device-list) with a node of that network first, or
+repeat the command with `--even-if-revocation-waits`: the last line then says that the
+removed device may still have access, and `devices` keeps showing it until
+`publish-device-list` reached a node of that network. When the record of the networks
+that wait cannot be read, the message says that it is not known whether a revocation
+has reached the network. Run `publish-device-list` first and then repeat the command
+with `--even-if-revocation-waits`.
+
+`send`, `resend` and `receive` with that network stop from then on with `this device no
+longer uses network <hex>. Run use-network to use it again.`
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- end-network --profile alice.db --network 66616d696c79
+```
+
+## `use-network`
+
+Uses a network again whose use [`end-network`](#end-network) ended on this device.
+The same mailbox comes back with a new write permission; nothing that the end deleted
+or ended comes back. No node is asked.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
+| `--network <hex>` | yes | none | The network to use again, as the hexadecimal of its id (1 to 255 bytes). |
+
+Standard input carries the password line (unless `--password-file` is given) and
+nothing else. Standard output says `network <hex>: this device uses it again. Run
+receive to open its mailbox. Contacts are told after that.` Run [`receive`](#receive)
+with that network next: it reads what contacts wrote meanwhile, as far as the node kept
+it and this device still has the keys for it. A network whose use was not ended is said
+to be so (`its use was not ended on this device; nothing was changed`), with exit code
+0. A device that was removed from the account is refused.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- use-network --profile alice.db --network 66616d696c79
+```
+
 ## `verify`
 
 Records that you compared the safety number of a contact with that person and
@@ -1947,9 +2028,14 @@ revocation, the served list holds every device this device knows, and the list
 this device kept is the served one or older. Otherwise the command signs the
 list that joins them and says `device <id> revoked`.
 
-The new list goes to the node of `--node` once in every network of your account: the
-networks of your identity and the public one. Standard error names each network that did
-not take it, as the hexadecimal of its id, and what goes on there:
+The new list goes to the node of `--node` once in each network of your account: the
+public one and those of your identity document. The command reads the newest document at that
+node first, because another device of yours may have joined a network. When the node does not
+give it, the device is revoked in the networks that this device knows, and standard error says
+that the networks of the account could not be checked. Run [`receive`](#receive) in the public
+network later: it reads the document. When you ended the use of the public network on this
+device, run [`use-network`](#use-network) for it first. Standard error names each network that
+did not take it, as the hexadecimal of its id, and what goes on there:
 
 - `waiting`: [`receive`](#receive) with that network sends the list again while it runs. No
   other command tries it again by itself, and nothing is signed for it. When `receive`
@@ -1960,6 +2046,10 @@ not take it, as the hexadecimal of its id, and what goes on there:
   it once for every network of the account: the revocation can be in the list of another
   network. After a restart a network whose node refused the list shows as `waiting` until
   the next `receive` there.
+- `this device no longer uses it`: the use of the network ended on this device (see
+  [`end-network`](#end-network)), so `receive` opens no inbox there. Run
+  [`publish-device-list`](#publish-device-list) with a node of that network. After
+  [`use-network`](#use-network) the network shows as `waiting` again.
 - `waiting for another device of the account`: this device is on standby and
   sends nothing. Open another device of your account, which learns the
   revocation and tells the network.
@@ -1996,11 +2086,13 @@ records (the node could not be reached for the send, did not answer or refused a
 record) and when another command stops with a message that names it. A profile in
 that state is one whose records are signed and kept but that no node confirmed,
 so the commands that talk to a node (`send`, `resend`, `receive`, `add-contact`,
-`approve-link`, `revoke-device`, `publish-device-list`) refuse it before any
+`approve-link`, `revoke-device`, `publish-device-list`, `list-networks`,
+`join-network`) refuse it before any
 connection, with exit code 1 and nothing sent. The commands that only read or
 change the profile (`unlock`, `change-password`, `devices`, `answer-change`,
 `delete-history`, `history-retention`, `verify`, `reconfirm`, `accept-invitation`,
-`contact-devices`) open it, and print one line on standard error that says the first records are not
+`contact-devices`, `end-network`, `use-network`) open it, and print one line on
+standard error that says the first records are not
 confirmed and names `resend-first-publication`. A profile that never kept its
 first records (`create-identity` stopped before that, for example because the
 node could not be reached, so, as far as this profile knows, no node holds this
@@ -2045,8 +2137,8 @@ of an unfinished linking waits for its revocation, it signs nothing.
 
 Use it also after a revocation that went well, for every other node that served your
 account before: `revoke-device` gives the new device list to the node of its own command,
-in every network of the account, and another node can still show the revoked device until
-nodes copy lists between each other. Run `publish-device-list` once for each node and
+in each network of the account that this device knows, and another node can still show the
+revoked device until nodes copy lists between each other. Run `publish-device-list` once for each node and
 network to update a node now. A line `revocation not known in network <hex>` ends for the
 network of the command when its node took the list or already serves one with every
 revocation; standard error then shows the lines of the other networks that are left.
@@ -2128,6 +2220,78 @@ its own, so whoever answers the lookup (a café network, a hijacked domain) is
 reached as the node. If you paste what you did not compare, you list that
 machine as your peer. A node that cannot be reached, or that fails the handshake,
 exits 1 with the cause.
+
+## `list-networks`
+
+Lists the networks of your account and says which of them one node serves to you.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the password that opens the profile from the first line of this file. |
+| `--node <address>` | yes | none | The node to ask: a multiaddr ending in `/p2p/<peer-id>`. The command proves your account to it, so that node learns your account id. |
+
+Standard output has one line for each network of the account:
+
+- `network=<hex> status=available`: the node serves this network to your account.
+- `network=<hex> status=not-available-from-this-node reach=<address>[,<address>...]`: it does
+  not. `reach=` names the nodes of that network that this device knows, from the invitations
+  you accepted and from `join-network`, the newest first. It is left out when this device
+  knows no other node.
+- `network=<hex> status=not-known`: the node did not answer, or it said that its list is not
+  complete. The network may be there: ask again later.
+
+The networks and the addresses come from this device, never from the node. A network that only
+the node names is not shown. A network whose use you ended on this device (see
+[`end-network`](#end-network)) is listed like any other: the line says what the node serves to
+your account, not what this device uses. A node says nothing about a private network that does
+not list you as a member, so `not-available-from-this-node` does not tell you whether the node
+serves that network to others. A node that cannot be reached is no error: every line then says
+`not-known`, and the command exits 0.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- list-networks --profile alice.db --node "$NODE"
+```
+
+## `join-network`
+
+Adds a private network to your account and makes the file with which the owner of a node of
+that network lets you in.
+
+| Flag | Required | Default | What it does |
+| --- | --- | --- | --- |
+| `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
+| `--password-file <path>` | no | standard input | Read the password that opens the profile from the first line of this file. |
+| `--node <address>` | yes | none | A node of the network to join: a multiaddr ending in `/p2p/<peer-id>`. The command connects to it to check that the address is right, tells it nothing when your account has another node, and keeps it as a way to reach the network. |
+| `--network <hex>` | yes | none | The network to join, as the hexadecimal of its id. The public network is refused: every account is in it. |
+| `--member-file <path>` | yes | none | Where to write the file for the owner of the node. It holds public data only. A file that is there is replaced; a file of the profile is refused. |
+
+The command signs the next identity document of your account, with the network in it, and
+publishes it at the node of your account in the public network. **The name of the private
+network is public from then on**: anyone who can fetch your identity document reads it there.
+Then the command writes the document and your device list to `--member-file` and prints
+`account-id <hex>`.
+
+Give the file to the owner of the node, who runs `pigeon-node network-member add` with it
+([the node guide](node.md#the-members-of-a-private-network)). Send the account id over another
+way that you both trust: the file does not say who made it. Until the owner added you,
+`list-networks` says `not-available-from-this-node` for that network. When you ended the use of
+that network on this device, the command makes the file and this device still does not use the
+network: run [`use-network`](#use-network).
+
+Run the command again as it was when it fails, or when you need a new file, for example after
+you linked or revoked a device. It signs a document only when the newest one does not list the
+network yet. When another device of the account published at the same moment, the node refuses
+the document as older; run the command again. Another device of your account knows the network
+once it has read the new document from the node of your account. The nodes of your other
+private networks keep the older document until their owners add a new file. When the command
+says that the device list of this device is not the newest, finish the revocation first
+(`devices` shows what is left), then join again. A device that was removed from the account signs
+nothing.
+
+```sh
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- join-network --profile alice.db --node "$NODE" --network 0a1b --member-file alice.member
+```
 
 ## `link-device`
 
@@ -2327,7 +2491,7 @@ A path that held nothing prints `nothing to forget now` and leaves an empty
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded (for `link-device` and `approve-link`: the new device is listed); `--help` and `--version` also exit 0. |
-| `1` | The command failed: a refusal at start (a target that the gate refuses, which is every one except Linux and macOS, the core-dump guard or `SSLKEYLOGFILE`), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `resend`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a path without a profile (`send`, `resend`, `receive`, `unlock`, `change-password`, `delete-history`, `history-retention`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, a copy still queued after `resend`, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of (`verify`, `reconfirm` and `delete-history`), a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a send that would pass a bound of the chat history (`send`); a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, a profile whose first records no node confirmed or that never signed them (every command that talks to a node stops before any connection and names `resend-first-publication` or `create-identity`), a first send that failed after the records were kept (`create-identity`), first records kept that do not match the profile, an address of another node, a profile that never signed its first records or whose first records a node confirmed already (`resend-first-publication`), standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a change of the password that could not be confirmed (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed, or an own mailbox whose first page of unread messages hides the reply (`link-device`, `approve-link`), a standard input that is not a terminal, an answer that is not `yes`, a set-up list that cannot be read or written (`forget-key-store-attempts`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `1` | The command failed: a refusal at start (a target that the gate refuses, which is every one except Linux and macOS, the core-dump guard or `SSLKEYLOGFILE`), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `resend`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a path without a profile (`send`, `resend`, `receive`, `unlock`, `change-password`, `delete-history`, `history-retention`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, a copy still queued after `resend`, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of (`verify`, `reconfirm` and `delete-history`), a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a send that would pass a bound of the chat history (`send`); a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, a profile whose first records no node confirmed or that never signed them (every command that talks to a node stops before any connection and names `resend-first-publication` or `create-identity`), a first send that failed after the records were kept (`create-identity`), first records kept that do not match the profile, an address of another node, a profile that never signed its first records or whose first records a node confirmed already (`resend-first-publication`), standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a network whose use ended on this device (`send`, `resend`, `receive`), a revocation that may not have reached the network (`end-network` without `--even-if-revocation-waits`), a removed device (`use-network`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a change of the password that could not be confirmed (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed, or an own mailbox whose first page of unread messages hides the reply (`link-device`, `approve-link`), a standard input that is not a terminal, an answer that is not `yes`, a set-up list that cannot be read or written (`forget-key-store-attempts`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
 | `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 

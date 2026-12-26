@@ -22,14 +22,15 @@ use super::{
     outbox::{ToSendCursor, ToSendPage},
     own_device_notices::OwnDeviceChangeId,
     payload::{LinkingStatus, OutgoingText},
+    profile_command::ProfileCommand,
     receivers::ReceiverId,
     typed_number::TypedSafetyNumber,
     username_command::UsernameCommand,
     wire::{Slot, Wire, commands},
 };
 use crate::{
-    ContactCard, ContactDeviceChange, ContactProfileFetch, InboxReads, MessagingTarget, NetworkId,
-    NodeRoles, NoticeAnswer, OwnProfile, PendingRotation, ProfileEdit, RecheckSettings,
+    ContactCard, ContactDeviceChange, InboxReads, MessagingTarget, NetworkAtNode, NetworkId,
+    NodeRoles, NoticeAnswer, PendingRotation, RecheckSettings,
     error::{SdkError, TrustError},
     identifiers::AccountId,
     linking::{ProvisioningReceipt, ReplyEvent},
@@ -39,7 +40,7 @@ use crate::{
     },
     node_address::KnownNode,
     own_recheck::NetworkNodes,
-    profile::PasswordChanged,
+    profile::{NetworkUse, NetworkUseEnded, PasswordChanged},
 };
 
 /// The answer of one command: sent once, by the owner thread.
@@ -123,15 +124,12 @@ commands! {
         KeepText { account: AccountId, row: HistoryRowId } -> KeptText,
         Accept { receiver: ReceiverId, target: MessagingTarget, network: NetworkId } -> AcceptReport,
         ConfirmSenders { network: NetworkId, target: MessagingTarget } -> AccountId,
+        EndNetwork { network: NetworkId, even_if_a_revocation_waits: bool } -> NetworkUseEnded,
+        UseNetworkAgain { network: NetworkId } -> NetworkUse,
         KeepNode { node: KnownNode } -> (),
+        NetworksAtNode { node: KnownNode } -> Vec<NetworkAtNode>,
         AnswerOwnDeviceChange { change: OwnDeviceChangeId, answer: NoticeAnswer } -> (),
         AcknowledgeContactDeviceChange { change: ContactDeviceChange } -> (),
-        PublishOwnProfile {
-            network: NetworkId,
-            roles: NodeRoles,
-            edit: ProfileEdit,
-        } -> OwnProfile,
-        FetchContactProfile { network: NetworkId, target: MessagingTarget } -> ContactProfileFetch,
         DeleteContact { account: AccountId } -> (),
         SetContactLocalName { account: AccountId, name: Option<LocalContactName> } -> (),
         DeleteMessageRequest { account: AccountId } -> (),
@@ -173,6 +171,7 @@ commands! {
     }
     groups {
         Username(UsernameCommand),
+        Profile(ProfileCommand),
     }
 }
 
@@ -188,11 +187,12 @@ impl Command {
     pub(super) const fn care(&self) -> Care {
         match self {
             Self::Username(command) => command.care(),
+            Self::Profile(command) => command.care(),
             Self::Poll { .. }
             | Self::PollLinking { .. }
             | Self::Receive { .. }
             | Self::RunDueRotations { .. }
-            | Self::FetchContactProfile { .. }
+            | Self::NetworksAtNode { .. }
             | Self::LinkOffer { .. } => Care::Interruptible,
             Self::ContactCard { .. }
             | Self::PublishInbox { .. }
@@ -202,10 +202,11 @@ impl Command {
             | Self::KeepText { .. }
             | Self::Accept { .. }
             | Self::ConfirmSenders { .. }
+            | Self::EndNetwork { .. }
+            | Self::UseNetworkAgain { .. }
             | Self::KeepNode { .. }
             | Self::AnswerOwnDeviceChange { .. }
             | Self::AcknowledgeContactDeviceChange { .. }
-            | Self::PublishOwnProfile { .. }
             | Self::DeleteContact { .. }
             | Self::SetContactLocalName { .. }
             | Self::DeleteMessageRequest { .. }

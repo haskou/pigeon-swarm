@@ -17,14 +17,13 @@ use std::{
 };
 
 use pigeon_core::{account::Account, payload::BlobSource};
-use pigeon_proto::identity_records::NetworkId;
 
 use super::doubles::{Fixture, Node, ScriptedOpens};
 use crate::{
     error::SdkError,
     own_recheck::OwnListLearner,
     profile::{
-        PrekeyStep, Profile, ReceiverDirectory,
+        PrekeyStep, Profile, ReceiverDirectory, UseOfNetwork,
         devices::grants::receive::PrekeyUpkeep,
         pending_publication::{ledgered_ids, plant_published_node, retired_ids},
         prekeys::planted::retired_pair,
@@ -129,7 +128,7 @@ impl PrekeyUpkeep for CountingRefills {
     fn keep_prekeys<'call>(
         &'call mut self,
         profile: &'call Profile,
-        _network: &'call NetworkId,
+        _used: &'call UseOfNetwork,
         step: &'call mut PrekeyStep,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         if let Some(steps) = &self.steps {

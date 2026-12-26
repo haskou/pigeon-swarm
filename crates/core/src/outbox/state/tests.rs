@@ -30,13 +30,15 @@ const DROPS: [DropReason; 5] = [
     DropReason::HistoryGone,
 ];
 
-/// The reasons only the removal of this device writes.
-const REMOVED: [DropReason; 2] = [
+/// The reasons only the removal of this device and the end of the use of a network write.
+const NO_DROP: [DropReason; 4] = [
     DropReason::OwnDeviceRemovedUnsent,
     DropReason::OwnDeviceRemovedQueued,
+    DropReason::NetworkEndedUnsent,
+    DropReason::NetworkEndedQueued,
 ];
 
-const TERMINALS: [DeliveryState; 13] = [
+const TERMINALS: [DeliveryState; 15] = [
     DeliveryState::Sent,
     DeliveryState::Acknowledged,
     DeliveryState::Failed(FailureReason::Expired),
@@ -50,6 +52,8 @@ const TERMINALS: [DeliveryState; 13] = [
     DeliveryState::Dropped(DropReason::HistoryGone),
     DeliveryState::Dropped(DropReason::OwnDeviceRemovedUnsent),
     DeliveryState::Dropped(DropReason::OwnDeviceRemovedQueued),
+    DeliveryState::Dropped(DropReason::NetworkEndedUnsent),
+    DeliveryState::Dropped(DropReason::NetworkEndedQueued),
 ];
 
 /// The triggers that end a queued copy of any kind in one terminal state: a
@@ -98,9 +102,10 @@ fn all_triggers() -> Vec<Trigger> {
         Trigger::Unconfirmed(Unconfirmed::Unanswered),
         Trigger::Rerouted,
         Trigger::OwnDeviceRemoved,
+        Trigger::NetworkEnded,
     ];
     triggers.extend(DROPS.map(Trigger::Dropped));
-    triggers.extend(REMOVED.map(Trigger::Dropped));
+    triggers.extend(NO_DROP.map(Trigger::Dropped));
     triggers.push(Trigger::Pruned);
     triggers
 }
@@ -143,6 +148,34 @@ const REMOVAL_ENDS: [(DeliveryState, DeliveryState); 6] = [
     (AWAITING_FIRST, DeliveryState::Sent),
     (AWAITING_RESEAL, DeliveryState::Sent),
 ];
+
+/// What the end of the use of the network of a copy ends each state in that is not final.
+const NETWORK_ENDS: [(DeliveryState, DeliveryState); 6] = [
+    (
+        PENDING,
+        DeliveryState::Dropped(DropReason::NetworkEndedUnsent),
+    ),
+    (
+        QUEUED_CONTROL,
+        DeliveryState::Dropped(DropReason::NetworkEndedQueued),
+    ),
+    (
+        QUEUED_FIRST,
+        DeliveryState::Dropped(DropReason::NetworkEndedQueued),
+    ),
+    (QUEUED_RESEAL, DeliveryState::Sent),
+    (AWAITING_FIRST, DeliveryState::Sent),
+    (AWAITING_RESEAL, DeliveryState::Sent),
+];
+
+/// The rows of `trigger`, which ends each state as `ends` says.
+fn ended_by(
+    trigger: Trigger,
+    ends: [(DeliveryState, DeliveryState); 6],
+) -> impl Iterator<Item = Row> {
+    ends.into_iter()
+        .map(move |(held, ended)| (Some(held), trigger, Some(ended)))
+}
 
 /// The rows of the table: state, trigger, state after. Every other pair is refused.
 fn rows() -> Vec<Row> {
@@ -237,9 +270,8 @@ fn rows() -> Vec<Row> {
         Trigger::AgeLimit,
         Some(DeliveryState::Failed(FailureReason::Expired)),
     ));
-    for (held, ended) in REMOVAL_ENDS {
-        rows.push((Some(held), Trigger::OwnDeviceRemoved, Some(ended)));
-    }
+    rows.extend(ended_by(Trigger::OwnDeviceRemoved, REMOVAL_ENDS));
+    rows.extend(ended_by(Trigger::NetworkEnded, NETWORK_ENDS));
     for terminal in TERMINALS {
         rows.push((Some(terminal), Trigger::Pruned, None));
     }
@@ -361,8 +393,11 @@ fn a_trigger_whose_move_depends_on_the_kind_ends_no_queued_copy_by_itself() {
         Trigger::Unconfirmed(Unconfirmed::Unanswered),
         Trigger::Rerouted,
         Trigger::OwnDeviceRemoved,
+        Trigger::NetworkEnded,
         Trigger::Dropped(DropReason::OwnDeviceRemovedUnsent),
         Trigger::Dropped(DropReason::OwnDeviceRemovedQueued),
+        Trigger::Dropped(DropReason::NetworkEndedUnsent),
+        Trigger::Dropped(DropReason::NetworkEndedQueued),
         Trigger::Pruned,
     ] {
         assert_eq!(trigger.ends_any_queued(), None, "{trigger:?}");

@@ -69,7 +69,7 @@ const fn never_left(copy: CopyOfRow) -> bool {
     matches!(
         copy,
         CopyOfRow::State(DeliveryState::Dropped(
-            DroppedReason::OwnDeviceRemovedUnsent
+            DroppedReason::OwnDeviceRemovedUnsent | DroppedReason::NetworkEndedUnsent
         ))
     )
 }
@@ -126,7 +126,9 @@ pub(super) fn fold(devices: usize, copies: &[CopyOfRow], trust: Trust) -> Delive
         let why = match copy {
             // Nobody can say of either whether a node had it.
             CopyOfRow::Gone
-            | CopyOfRow::State(DeliveryState::Dropped(DroppedReason::OwnDeviceRemovedQueued)) => {
+            | CopyOfRow::State(DeliveryState::Dropped(
+                DroppedReason::OwnDeviceRemovedQueued | DroppedReason::NetworkEndedQueued,
+            )) => {
                 gone = true;
                 continue;
             }
@@ -162,7 +164,8 @@ pub(super) fn fold(devices: usize, copies: &[CopyOfRow], trust: Trust) -> Delive
                 | DeliveryState::Dropped(
                     DroppedReason::Revoked
                     | DroppedReason::DeviceNotActive
-                    | DroppedReason::OwnDeviceRemovedUnsent,
+                    | DroppedReason::OwnDeviceRemovedUnsent
+                    | DroppedReason::NetworkEndedUnsent,
                 ),
             ) => None,
         };

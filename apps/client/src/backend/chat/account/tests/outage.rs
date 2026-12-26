@@ -3,7 +3,7 @@
 //! that is on its way, and pauses only after a read that has its end.
 
 use super::partly::timed_out;
-use super::person::reading_since;
+use super::person::{reading_since, resend_in_the_background, retry_in_ticks};
 use super::silent::{INTO, MOMENT, gaps_of_reads, times_of_reads};
 use super::*;
 use crate::backend::chat::timing::SILENT_AFTER;
@@ -145,6 +145,57 @@ fn no_command_moves_a_read_while_the_node_cannot_be_reached() {
             ] {
                 assert_eq!(times_with(&steps, slow).await, clock, "{slow} {steps:?}");
             }
+        }
+    });
+}
+
+#[test]
+fn a_command_that_ends_the_read_before_a_resend_shortens_no_pause() {
+    run(async {
+        // The loop pauses from 15 to 23 seconds, and the retries read at 15.5. The
+        // step, and the next read, in milliseconds.
+        for (step, next) in [
+            (16_000, 23_000),
+            (17_400, 23_000),
+            (22_000, 23_500),
+            (22_900, 23_500),
+            (23_200, 23_500),
+        ] {
+            let (rig, began) = away().await;
+            tokio::time::sleep_until(began + Duration::from_millis(15_500)).await;
+            rig.double
+                .the_next_read_ends_at(began + Duration::from_hours(1), false);
+            resend_in_the_background(&rig);
+            tokio::time::sleep_until(began + Duration::from_millis(step)).await;
+            assert_eq!(rig.command().await, Duration::ZERO, "{step}");
+            tokio::time::sleep_until(began + Duration::from_secs(24)).await;
+            let wanted = [0, 3_000, 7_000, 13_000, 15_500, next].map(Duration::from_millis);
+            assert_eq!(times_of_reads(&rig), wanted, "{step}");
+        }
+    });
+}
+
+#[test]
+fn a_pass_after_one_that_a_command_ended_waits_for_no_loop_that_pauses_or_is_over() {
+    run(async {
+        for pauses in [true, false] {
+            // The loop pauses from 43 to 73 seconds; the other rig has none.
+            let (rig, began) = if pauses {
+                away().await
+            } else {
+                (Rig::new(Recording::default()), Instant::now())
+            };
+            let at = |milliseconds| began + Duration::from_millis(milliseconds);
+            tokio::time::sleep_until(at(45_000)).await;
+            rig.double
+                .the_next_read_ends_at(began + Duration::from_hours(1), false);
+            retry_in_ticks(&rig);
+            tokio::time::sleep_until(at(57_500)).await;
+            assert_eq!(rig.command().await, Duration::ZERO, "{pauses}");
+            tokio::time::sleep_until(at(72_000)).await;
+            let mut polls = rig.double.times_of(&Call::Poll);
+            polls.retain(|poll| *poll >= at(45_000));
+            assert_eq!(polls, [at(45_000), at(59_000)], "{pauses}");
         }
     });
 }

@@ -43,7 +43,7 @@ use crate::{
     messaging_target::{AsMessagingTarget, MessagingTarget},
     messenger::{Messenger, Receiver, timestamp_ms},
     port::{DirectoryConnector, DirectoryNode, NodeConnector},
-    profile::duration_ms,
+    profile::{UseOfNetwork, duration_ms},
 };
 
 /// How the attempt to send one stored copy ended.
@@ -97,6 +97,8 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// [`SdkError::OwnDeviceRemoved`] for a removed device;
     /// [`SdkError::ReceiverOfAnotherProfile`] for a receiver of another profile and
     /// [`SdkError::ReceiverOfAnotherNetwork`] for one that does not read `network`;
+    /// [`SdkError::NetworkNotInUse`] when the use that `inbox` was opened in ended, before the call
+    /// or during it;
     /// [`SdkError::Transport`] when no intro node of the card answers the directory (every copy
     /// stays queued and its address waits); [`SdkError::PeerRecord`], [`SdkError::PeerBundle`]
     /// and [`SdkError::PeerEquivocation`] for records a node served that do not verify;
@@ -119,6 +121,9 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
             .is_ok_and(|report| report.sent + report.failed + report.dropped > 0);
         inbox.settle_owed_after_drain(ended).await;
         let mut report = drained?;
+        // An end of the use of the network took its copies away meanwhile: the counts of this run
+        // would say that nothing was left to do.
+        self.profile.check_use(inbox.used())?;
         report.left = self.left_of(account.as_crypto())?;
         Ok(report)
     }
@@ -166,8 +171,10 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     ) -> Result<ResendReport, SdkError> {
         let card = target.card();
         let network = network.as_proto();
+        let used = &inbox.used().clone();
         self.first_own_check_over(network).await;
         self.refuse_when_removed_dropping()?;
+        self.profile.check_use(used)?;
         self.profile.prune_finished_copies()?;
         let claimed = *account.as_crypto();
         // The card says which nodes to ask; a card of another account has no copy to send here.
@@ -232,7 +239,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let nodes = target.nodes(&addresses)?;
         // A resend is a send (rule R4): the list is fetched first. A failure of the fetch keeps
         // every copy and makes every address wait, the way a failed send does.
-        let fetched = self.refetch_contact(network, card, &nodes).await;
+        let fetched = self.refetch_contact(used, card, &nodes).await;
         let (mut directory, contact) = match fetched {
             Ok(fetched) => fetched,
             Err(error) => {
@@ -247,7 +254,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         let mut pass = ResealPass {
             directory: &mut directory,
             nodes: &nodes,
-            network,
+            used,
             mailboxes: &mailboxes,
         };
         for device in &after {
@@ -281,7 +288,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
     /// before this wait, so one that is gone after it was deleted.
     async fn refetch_contact(
         &self,
-        network: &NetworkId,
+        used: &UseOfNetwork,
         card: &ContactCard,
         nodes: &CardNodes<'_>,
     ) -> Result<
@@ -291,10 +298,11 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         ),
         SdkError,
     > {
-        let (mut directory, peer, document) =
-            self.resolve_at_answering_node(network, card, nodes).await?;
+        let (mut directory, peer, document) = self
+            .resolve_at_answering_node(used.as_proto(), card, nodes, Some(used))
+            .await?;
         let stored = self
-            .store_fetched(&mut directory, &peer, &document, true)
+            .store_fetched(&mut directory, &peer, &document, true, Some(used))
             .await;
         match stored {
             Ok(stored) => Ok((directory, stored.into_contact())),
@@ -340,7 +348,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         }
         let address = SessionRecordAddress::of(device)?;
         let now_ms = timestamp_ms(self.clock.as_ref())?;
-        let network = pass.network;
+        let network = pass.used.as_proto();
         let failures = self.outbox.failures(address.as_str(), network);
         let due_ms = self
             .outbox
@@ -373,7 +381,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         for _ in 0..settings.per_device() {
             let stops = point.stops().await;
             let Some(copy) = self.profile.queue_head(&address, pass.mailboxes)? else {
-                self.outbox.cleared(address.as_str(), pass.network);
+                self.outbox.cleared(address.as_str(), pass.used.as_proto());
                 return Ok(flush);
             };
             if stops {
@@ -396,7 +404,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 return Ok(flush);
             }
             match self
-                .settle_withheld(inbox, pass.nodes, device, pass.network, &copy)
+                .settle_withheld(inbox, pass.nodes, device, pass.used, &copy)
                 .await?
             {
                 Settled::NotWithheld => {}
@@ -407,7 +415,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 Settled::Waits => {
                     self.wait_after_failure(
                         device,
-                        pass.network,
+                        pass.used.as_proto(),
                         timestamp_ms(self.clock.as_ref())?,
                     )?;
                     flush.still_queued += 1;
@@ -439,7 +447,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
                 Attempt::Retry => {
                     self.wait_after_failure(
                         device,
-                        pass.network,
+                        pass.used.as_proto(),
                         timestamp_ms(self.clock.as_ref())?,
                     )?;
                     flush.still_queued += 1;
@@ -482,7 +490,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         copy: &QueuedCopy,
     ) -> Result<Attempt, SdkError> {
         match copy.route() {
-            Route::Mailbox { .. } => self.put_copy(inbox, device, pass.network, copy).await,
+            Route::Mailbox { .. } => self.put_copy(inbox, device, pass.used, copy).await,
             Route::Intro { custodian, .. } => {
                 self.send_waiting_copy(inbox, pass, device, custodian, copy)
                     .await
@@ -501,14 +509,14 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
         &self,
         inbox: &mut Receiver<'profile, C::Own, C::Outbound>,
         device: &RemoteDevice,
-        network: &NetworkId,
+        used: &UseOfNetwork,
         copy: &QueuedCopy,
     ) -> Result<Attempt, SdkError> {
-        let Some(grant) = self.profile.held_grant(device, network)? else {
+        let Some(grant) = self.profile.held_grant(device, used.as_proto())? else {
             return Ok(Attempt::Retry);
         };
         let outcome = self
-            .put_with_recovery(inbox, device, network, &grant, copy.blob())
+            .put_with_recovery(inbox, device, used, &grant, copy.blob())
             .await?;
         attempt_of(&outcome)
     }
@@ -560,7 +568,7 @@ impl<'profile, C: NodeConnector + DirectoryConnector> Messenger<'profile, C> {
 pub(super) fn attempt_of(outcome: &PutOutcome) -> Result<Attempt, SdkError> {
     match outcome {
         PutOutcome::Taken => Ok(Attempt::Put),
-        PutOutcome::Failed(SdkError::OwnDeviceRemoved) => Err(SdkError::OwnDeviceRemoved),
+        PutOutcome::Failed(ended) if ended.ends_the_work() => Err(ended.clone()),
         PutOutcome::Denied => Ok(Attempt::LookAgain),
         PutOutcome::Failed(_) => Ok(Attempt::Retry),
     }

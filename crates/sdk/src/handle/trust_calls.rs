@@ -10,9 +10,7 @@ use super::{
     Handle, HandleError, TypedSafetyNumber, command::Command, local_read::LocalRead, wire::Slot,
 };
 use crate::{
-    ContactTrust, Profile, SafetyNumber,
-    device_account::DeviceAccount,
-    error::{SdkError, TrustError},
+    ContactTrust, Profile, SafetyNumber, device_account::DeviceAccount, error::TrustError,
     identifiers::AccountId,
 };
 
@@ -36,9 +34,7 @@ impl ClaimedAccount {
 
 /// The account of this device, unsealed for one read or command: as the messenger opens it.
 pub(super) fn own_account(profile: &Profile) -> Result<DeviceAccount, TrustError> {
-    profile
-        .device_account()
-        .map_err(|_| TrustError::Sdk(SdkError::SeedUnreadable))
+    profile.unsealed_account().map_err(TrustError::Sdk)
 }
 
 impl Handle {

@@ -7,7 +7,7 @@
 //! and names is tested with real sessions (`receive_hold.rs`).
 
 use std::{
-    future::{Future, ready},
+    future::{Future, pending, ready},
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
@@ -16,7 +16,7 @@ use std::{
 use pigeon_core::{account::Account, payload::BlobSource};
 use pigeon_crypto::{account::AccountId, clock::Timer as _, mothers};
 use pigeon_platform::timer::TokioTimer;
-use pigeon_proto::{identity_records::NetworkId, mailbox_v1::limits::MAX_GET_BLOBS};
+use pigeon_proto::mailbox_v1::limits::MAX_GET_BLOBS;
 
 use super::{
     doubles::{Fixture, NamedConnection, Node, OwnConnection, ScriptedOpens, Step, text_of},
@@ -28,7 +28,7 @@ use crate::{
     messenger::{Receiver, receiver::Take},
     own_recheck::OwnListLearner,
     profile::{
-        ContactListLearner, PrekeyStep, Profile, ReceiveError, ReceiverDirectory,
+        ContactListLearner, PrekeyStep, Profile, ReceiveError, ReceiverDirectory, UseOfNetwork,
         devices::grants::receive::PrekeyUpkeep, tests::log_capture::Capture,
     },
     test_profile_net::Peer,
@@ -46,6 +46,8 @@ pub(super) struct Asked {
     lists: Vec<AccountId>,
     pub(super) prekey_steps: usize,
     answers: bool,
+    /// The fetch of the own list waits for ever.
+    own_list_waits: bool,
     /// The contact whose list another path records during every fetch.
     recorded_meanwhile: Option<StoredContact>,
 }
@@ -75,7 +77,11 @@ impl OwnListLearner for Contacts {
         _profile: &'call Profile,
         _account: &'call Account,
     ) -> Pin<Box<dyn Future<Output = Result<(), SdkError>> + 'call>> {
-        Box::pin(ready(Ok(())))
+        if self.asked().own_list_waits {
+            Box::pin(pending())
+        } else {
+            Box::pin(ready(Ok(())))
+        }
     }
 }
 
@@ -102,7 +108,7 @@ impl PrekeyUpkeep for Contacts {
     fn keep_prekeys<'call>(
         &'call mut self,
         _profile: &'call Profile,
-        _network: &'call NetworkId,
+        _used: &'call UseOfNetwork,
         _step: &'call mut PrekeyStep,
     ) -> Pin<Box<dyn Future<Output = ()> + 'call>> {
         self.asked().prekey_steps += 1;
@@ -152,8 +158,15 @@ impl Setting {
         }
     }
 
-    /// The mailbox holds a message of `sender` that goes through `steps`.
+    /// The user accepted `sender`: the list of nobody else is asked for.
+    fn accept(&self, sender: &AccountId) {
+        let profile = &self.fixture.scene.profile;
+        profile.add_correspondent_crypto(sender).unwrap();
+    }
+
+    /// The mailbox holds a message of the accepted `sender` that goes through `steps`.
     fn message(&self, sender: AccountId, steps: &[Step]) -> Vec<u8> {
+        self.accept(&sender);
         let blob = sender.as_bytes().to_vec();
         self.node.put(BlobSource::Mailbox, blob.clone());
         self.opens.script(&blob, steps);
@@ -277,6 +290,41 @@ async fn a_read_for_a_grant_opens_neither_a_held_message_nor_a_handled_one_again
     let opens = [&held, &handled].map(|blob| setting.opens.times_given(blob));
     assert_eq!(opens, [1, 1], "the held and the handled message");
     assert_eq!(setting.contacts.lists(), 1, "no new fetch");
+}
+
+/// The list is wanted while the fetch of the own list is out, so it is asked for only later.
+#[tokio::test(start_paused = true)]
+async fn a_list_that_waited_for_another_work_is_asked_for_only_while_it_is_due() {
+    type Event = fn(&Profile, AccountId);
+    let nothing: Event = |_, _| {};
+    let deleted: Event = |profile, contact| profile.delete_contact(&contact).unwrap();
+    let answered_elsewhere: Event = |profile, contact| {
+        let fetch = profile.contact_list_fetch(contact).unwrap();
+        fetch.answered();
+    };
+    for (event, asked) in [(nothing, 1), (deleted, 0), (answered_elsewhere, 0)] {
+        let setting = Setting::over(Node::timed());
+        let profile = &setting.fixture.scene.profile;
+        let sender = Peer::new(&[b'6'; 64]);
+        let contact = sender.account_id();
+        let list = sender.device_list(1, &sender.first_devices());
+        profile
+            .accept_contact_crypto(&contact, &sender.identity_doc(), &list)
+            .unwrap();
+        setting.message(contact, &[DUE, Step::Opens]);
+        setting.contacts.asked().own_list_waits = true;
+        let mut receiver = setting.receiver();
+        receiver.after_open.own_list_wanted = true;
+        assert!(receiver.poll().await.unwrap().is_none(), "it is held");
+        assert_eq!(receiver.after_open.wanted, Some(contact));
+
+        event(profile, contact);
+        setting.contacts.asked().own_list_waits = false;
+        let outcome = receiver.poll().await.unwrap();
+
+        assert_eq!(setting.contacts.lists(), asked);
+        assert_eq!(outcome.is_some(), asked == 0, "opened when not held");
+    }
 }
 
 #[tokio::test]
@@ -459,6 +507,7 @@ async fn a_full_page_of_held_messages_is_not_read_again_at_the_floor() {
     node.script_subscribes(BlobSource::Mailbox, &[Ok(())]);
     node.script_subscribes(BlobSource::IntroQueue, &[Ok(())]);
     let setting = Setting::over(node);
+    setting.accept(&bob());
     for number in 0..MAX_GET_BLOBS {
         let blob = vec![u8::try_from(number).unwrap(); 40];
         setting.node.put(BlobSource::Mailbox, blob.clone());

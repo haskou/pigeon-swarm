@@ -183,6 +183,9 @@ pub(crate) struct IntroAttempt {
 
 #[derive(Default)]
 struct State {
+    /// Ends a test of this crate when a poll never answers.
+    #[cfg(test)]
+    limit: super::read_limit::ReadLimit,
     records: HashMap<([u8; 32], u8), Vec<u8>>,
     records_at: HashMap<(String, [u8; 32], u8), Vec<u8>>,
     own_intro: Vec<Vec<u8>>,
@@ -651,6 +654,8 @@ impl<E: From<MeshEvent> + Clone> Mesh<E> {
 
     /// Notes a connection that names no account.
     fn joined(&self, dialled: Dialled, network: &NetworkId, address: &str) {
+        #[cfg(test)]
+        self.state().limit.restart();
         self.state().joins.push(Join {
             dialled,
             network: network.clone(),
@@ -664,6 +669,8 @@ impl<E: From<MeshEvent> + Clone> Mesh<E> {
         let network = entry.network();
         let proved = entry.into_signer().is_some();
         let mut state = self.state();
+        #[cfg(test)]
+        state.limit.restart();
         state.joins.push(Join {
             dialled,
             network,
@@ -782,6 +789,14 @@ pub(crate) struct MeshOwn<E = MeshEvent> {
     address: String,
 }
 
+#[cfg(test)]
+impl<E: From<MeshEvent> + Clone + Send> MeshOwn<E> {
+    /// The own mailbox was read, here or at the double of a test that has this one inside.
+    pub(crate) fn was_asked(&self) {
+        self.mesh.state().limit.restart();
+    }
+}
+
 impl<E: From<MeshEvent> + Clone + Send> OwnMailboxNode for MeshOwn<E> {
     fn register(
         &mut self,
@@ -811,6 +826,8 @@ impl<E: From<MeshEvent> + Clone + Send> OwnMailboxNode for MeshOwn<E> {
         &mut self,
         _mailbox_key: &MailboxKey,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        #[cfg(test)]
+        self.was_asked();
         ready(Ok(Vec::new()))
     }
 
@@ -892,6 +909,8 @@ impl<E: From<MeshEvent> + Clone + Send> IntroNode for MeshOutbound<E> {
         _own: &OwnIntroQueue,
         _signer: IntroSigner<'_>,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, TransportError>> + Send {
+        #[cfg(test)]
+        self.mesh.state().limit.restart();
         if self.is_spent() {
             return ready(Err(TransportError::TimedOut));
         }

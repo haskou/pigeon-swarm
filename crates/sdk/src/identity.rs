@@ -35,6 +35,7 @@ use crate::{
 
 mod first_publication;
 mod first_resend;
+mod join_network;
 mod kept_first_records;
 mod opened_account;
 mod reconcile;
@@ -43,6 +44,7 @@ mod revoke_in_networks;
 
 pub(crate) use revoke::publish_revocation;
 
+pub use join_network::{JoinNetworkError, JoinedNetwork};
 pub use opened_account::{
     ConfirmedProfile, OpenedAccount, ResendOutcome, UnfinishedProfile, UnfinishedState,
 };

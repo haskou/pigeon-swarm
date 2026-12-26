@@ -596,6 +596,9 @@ const fn delete_fault(error: &HandleError) -> RequestDeleteFault {
         HandleError::DeleteRequest(DeleteRequestError::Unreadable) => {
             RequestDeleteFault::Unreadable
         }
+        HandleError::DeleteRequest(DeleteRequestError::HistoryUnreadable) => {
+            RequestDeleteFault::HistoryUnreadable
+        }
         HandleError::DeleteRequest(DeleteRequestError::Sdk(SdkError::Store(_)))
         | HandleError::Sdk(SdkError::Store(_)) => RequestDeleteFault::Store,
         _ => RequestDeleteFault::Unclassified,

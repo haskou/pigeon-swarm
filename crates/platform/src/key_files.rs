@@ -40,6 +40,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pigeon_fsio::barrier::{SyncedTemporary, link_new, remove_durably, replace};
 use pigeon_fsio::owner_only::{self, NewFile};
 
+use crate::AclRefusal;
+
 mod attempt_list;
 #[cfg(unix)]
 mod descriptor;
@@ -299,7 +301,7 @@ fn remove_at(path: &Path) -> io::Result<()> {
 pub fn is_owner_only(path: &Path) -> io::Result<bool> {
     #[cfg(target_os = "macos")]
     {
-        file_is_owner_only(&File::open(path)?)
+        Ok(owner_only_refusal(&File::open(path)?)?.is_none())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -307,22 +309,35 @@ pub fn is_owner_only(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Like [`is_owner_only`], for a file that is already open: the answer is
-/// about that file, not about whatever the path names a moment later (the
-/// password file of the CLI).
+/// Why an open file is not private to its owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotOwnerOnly {
+    /// The group or others have a permission bit on it.
+    OpenToOthers,
+    /// On macOS: its extended ACL was refused, for this reason.
+    ExtendedAcl(AclRefusal),
+}
+
+/// Like [`is_owner_only`], for a file that is already open, with the reason of
+/// a refusal (`None`: owner-only): the answer is about that file, not about
+/// whatever the path names a moment later (the password file of the CLI).
 ///
 /// # Errors
 ///
 /// The file's metadata cannot be read; [`io::ErrorKind::Unsupported`] off
-/// unix, never `true`.
-pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
-    let mode_owner_only = metadata_is_owner_only(&file.metadata()?)?;
-    #[cfg(target_os = "macos")]
-    if mode_owner_only {
-        use std::os::fd::AsFd as _;
-        return Ok(crate::owner_only::judge_descriptor(file.as_fd()).is_ok());
+/// unix, never `None`.
+pub fn owner_only_refusal(file: &File) -> io::Result<Option<NotOwnerOnly>> {
+    if !metadata_is_owner_only(&file.metadata()?)? {
+        return Ok(Some(NotOwnerOnly::OpenToOthers));
     }
-    Ok(mode_owner_only)
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsFd as _;
+        if let Err(reason) = crate::owner_only::judge_descriptor(file.as_fd()) {
+            return Ok(Some(NotOwnerOnly::ExtendedAcl(reason)));
+        }
+    }
+    Ok(None)
 }
 
 /// Sets `path` back to owner-only (0600 on unix; on macOS every extended ACL
@@ -331,8 +346,8 @@ pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
 ///
 /// # Errors
 ///
-/// The permissions or the ACL cannot be changed, or the file is still open to
-/// others; [`io::ErrorKind::Unsupported`] off unix, never success.
+/// The permissions or the ACL cannot be changed, or nothing shows that the file
+/// is closed to others; [`io::ErrorKind::Unsupported`] off unix, never success.
 pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
     owner_only::restrict_to_owner(path)?;
     #[cfg(target_os = "macos")]
@@ -548,13 +563,14 @@ mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let path = directory.path().join("password");
         pigeon_test_support::files::write(&path, b"x").expect("write");
-        for (mode, owner_only) in [(0o600, true), (0o400, true), (0o640, false), (0o604, false)] {
+        let open = Some(NotOwnerOnly::OpenToOthers);
+        for (mode, refusal) in [(0o600, None), (0o400, None), (0o640, open), (0o604, open)] {
             pigeon_test_support::files::set_permissions(&path, fs::Permissions::from_mode(mode))
                 .expect("chmod");
             let file = File::open(&path).expect("open");
             assert_eq!(
-                file_is_owner_only(&file).expect("mode"),
-                owner_only,
+                owner_only_refusal(&file).expect("mode"),
+                refusal,
                 "{mode:o}"
             );
         }

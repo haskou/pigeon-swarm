@@ -489,18 +489,17 @@ fn every_refusal_of_a_send_has_its_own_words() {
 }
 
 #[test]
-fn every_reason_a_message_was_not_delivered_has_its_words() {
+fn every_reason_a_message_was_given_up_has_its_words() {
     use crate::model::shell::strings::chat::delivery_words;
-    use crate::port::chat::{Delivery, NotDeliveredWhy};
-    let more = |why| delivery_words(Delivery::NotDelivered(why), true, false).more;
+    use crate::port::chat::{Delivery, EndedWhy};
+    let more = |why| delivery_words(Delivery::Unconfirmed(why), true, false).more;
     assert_eq!(more(None), None);
     let mut seen = std::collections::BTreeSet::new();
     for why in [
-        NotDeliveredWhy::Expired,
-        NotDeliveredWhy::AccountSealed,
-        NotDeliveredWhy::ContactGone,
-        NotDeliveredWhy::Unacknowledged,
-        NotDeliveredWhy::HistoryGone,
+        EndedWhy::Expired,
+        EndedWhy::AccountSealed,
+        EndedWhy::ContactGone,
+        EndedWhy::HistoryGone,
     ] {
         let line = more(Some(why)).unwrap_or_else(|| panic!("{why:?} has no words"));
         assert!(seen.insert(say(line)), "{why:?} shares its words");

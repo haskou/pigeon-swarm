@@ -3,10 +3,10 @@
 //! and that nothing else is touched.
 
 use super::conversation::{chatting, conversation, holding, listed};
-use super::{enter, moved, refused};
+use super::{enter, moved, page_comes, refused};
 use crate::model::shell::{
-    LOCAL_KEPT, MessageKey, PortAnswer, Refusal, SendTicket, Shell, ShellEffect, ShellEvent,
-    UNNAMED_KEPT, UserEvent,
+    LOCAL_KEPT, MessageKey, Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UNNAMED_KEPT,
+    UserEvent,
 };
 use crate::port::chat::{ChatEvent, Direction, HistorySlice, MessageText, NotSavedWhy};
 use crate::port::doubles::chat::{key, line, row, slice};
@@ -183,14 +183,7 @@ fn a_history_numbered_anew_without_the_message_ends_what_was_said_of_it() {
             reset: true,
             ..slice(vec![line(place, Direction::Received, &long(3), 1)])
         };
-        moved(
-            &mut shell,
-            ShellEvent::Port(PortAnswer::PageLoaded {
-                with: key(1),
-                older: None,
-                answer: Ok(anew),
-            }),
-        );
+        page_comes(&mut shell, None, Ok(anew));
         let cuts = &conversation(&shell).cuts;
         assert_eq!(cuts.last(), said.filter(|_| stays), "place {place}");
         assert_eq!(cuts.pieces(stored(0)), if stays { 2 } else { 1 });

@@ -7,7 +7,7 @@ use super::details::details;
 use super::history::{loaded, settings_page, space};
 use super::variants::PROFILE_FAULTS;
 use super::wiring::assert_does_nothing;
-use super::{Run, held, open_with, say};
+use super::{Run, changed, held, open_with, say};
 use crate::model::shell::{
     Check, ContactProfile, Details, EditState, KeepPage, Main, Number, Op, Page, ProfilePage,
     ProfileRead, Shell,
@@ -30,10 +30,7 @@ fn at(page: ProfilePage) -> Shell {
         page: Page::Account,
         ..loaded(space(40, None))
     };
-    Shell {
-        profile: page,
-        ..settings_page(settings)
-    }
+    changed(settings_page(settings), |shell| shell.profile = page)
 }
 
 /// The page that shows the profile `held`.
@@ -143,12 +140,16 @@ pub(super) fn states() -> Vec<(String, Shell)> {
 
 /// The details of "Ada" with her profile in each state.
 fn contact_states() -> Vec<(String, Shell)> {
-    let shown = |profile: ContactProfile| Shell {
-        main: Main::Contact(Details {
-            profile,
-            ..Details::of(key(1))
-        }),
-        ..open_with(me("Sam", "sam"), vec![contact(1, "Ada")], 0)
+    let shown = |profile: ContactProfile| {
+        changed(
+            open_with(me("Sam", "sam"), vec![contact(1, "Ada")], 0),
+            |shell| {
+                *shell.main_mut() = Main::Contact(Details {
+                    profile,
+                    ..Details::of(key(1))
+                });
+            },
+        )
     };
     let mut states = vec![
         (
@@ -333,7 +334,7 @@ fn the_form_shows_a_payload_in_both_fields_as_text() {
 fn the_bio_of_a_contact_shows_a_payload_as_text() {
     assert_slot_shows_text(|text| {
         let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
-        shell.main = Main::Contact(Details {
+        *shell.main_mut() = Main::Contact(Details {
             profile: ContactProfile::Held(profile("Ada", text)),
             ..Details::of(key(1))
         });
@@ -401,7 +402,7 @@ fn no_state_of_the_page_draws_a_picture() {
 #[test]
 fn the_profile_of_a_contact_shows_its_bio_and_the_marker_of_its_picture() {
     let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
-    shell.main = Main::Contact(Details {
+    *shell.main_mut() = Main::Contact(Details {
         profile: ContactProfile::Held(with_pictures(
             "Ada",
             "Climbing",
@@ -423,7 +424,7 @@ fn the_profile_of_a_contact_shows_its_bio_and_the_marker_of_its_picture() {
 fn a_contact_with_no_profile_held_shows_nothing_of_one() {
     for held in [ContactProfile::None, ContactProfile::NotAsked] {
         let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
-        shell.main = Main::Contact(Details {
+        *shell.main_mut() = Main::Contact(Details {
             profile: held,
             ..Details::of(key(1))
         });
@@ -437,14 +438,14 @@ fn a_contact_with_no_profile_held_shows_nothing_of_one() {
 fn a_contact_profile_that_failed_has_a_notice_and_one_that_is_read_says_so() {
     for &fault in PROFILE_FAULTS {
         let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
-        shell.main = Main::Contact(Details {
+        *shell.main_mut() = Main::Contact(Details {
             profile: ContactProfile::Failed(fault),
             ..Details::of(key(1))
         });
         assert!(Run::at(shell).html().contains("class=\"note"), "{fault:?}");
     }
     let mut shell = details(Trust::NotVerified, Number::Hidden, Check::Idle);
-    shell.main = Main::Contact(Details {
+    *shell.main_mut() = Main::Contact(Details {
         profile: ContactProfile::Loading(Op::new(1)),
         ..Details::of(key(1))
     });

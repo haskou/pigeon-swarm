@@ -3,7 +3,7 @@
 //! brings them, and which answers of the page are dropped.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{enter, moved, refused};
+use super::{enter, moved, page_comes, refused};
 use crate::model::shell::{
     EndPlace, Growth, MessageKey, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
@@ -32,13 +32,10 @@ fn end(shell: &mut Shell, in_view: bool) {
     );
 }
 
-/// The page read for the answer with `lines`.
-fn page(older: Option<u64>, lines: HistorySlice) -> ShellEvent {
-    ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: older.map(at),
-        answer: Ok(lines),
-    })
+/// The page `lines` of the chat with Ada came, asked with `older`.
+#[track_caller]
+fn page(shell: &mut Shell, older: Option<u64>, lines: HistorySlice) {
+    page_comes(shell, older.map(at), Ok(lines));
 }
 
 /// A message of the contact, stored at `place`, and the page that brings it.
@@ -48,7 +45,7 @@ fn receives(shell: &mut Shell, place: u64) {
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
     let new = line(place, Direction::Received, "new", place);
-    moved(shell, page(None, slice(vec![new])));
+    page(shell, None, slice(vec![new]));
 }
 
 /// The places of the messages that are drawn.
@@ -101,7 +98,7 @@ fn an_older_page_is_drawn_while_the_end_is_out_of_view() {
     receives(&mut shell, 8);
     moved(&mut shell, ShellEvent::User(UserEvent::OlderPressed));
     let older = line(4, Direction::Received, "x", 4);
-    moved(&mut shell, page(Some(5), slice(vec![older])));
+    page(&mut shell, Some(5), slice(vec![older]));
     assert_eq!(drawn(&shell), [4, 5, 6, 7]);
 }
 
@@ -245,7 +242,7 @@ fn an_own_message_read_from_the_history_never_waits() {
         ..own_line(9, "own", told(1, crate::port::chat::Delivery::Sent))
     };
     let new = line(8, Direction::Received, "new", 8);
-    moved(&mut shell, page(None, slice(vec![new, own])));
+    page(&mut shell, None, slice(vec![new, own]));
     assert_eq!(drawn(&shell), [5, 6, 7, 9]);
 }
 
@@ -278,7 +275,7 @@ fn a_history_that_was_numbered_anew_is_drawn_whole() {
         reset: true,
         ..slice(vec![line(0, Direction::Received, "x", 0)])
     };
-    moved(&mut shell, page(None, anew));
+    page(&mut shell, None, anew);
     assert_eq!(drawn(&shell), [0]);
 }
 
@@ -540,7 +537,7 @@ fn an_answer_of_before_the_history_was_numbered_anew_is_dropped() {
             reset: true,
             ..slice(vec![line(7, Direction::Received, "x", 0)])
         };
-        moved(&mut shell, page(None, anew));
+        page(&mut shell, None, anew);
         assert_ne!(conversation(&shell).end_place(), Some(before));
         let late = ShellEvent::End {
             place: before,

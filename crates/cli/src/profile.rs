@@ -11,7 +11,7 @@
 use std::{fs::File, io::Write, path::Path};
 
 use pigeon_platform::{
-    key_files::file_is_owner_only,
+    key_files::owner_only_refusal,
     terminal::{Echo, SecretLines},
 };
 use pigeon_sdk::{
@@ -454,9 +454,10 @@ fn read_password_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CommandError> {
         source,
     };
     let file = File::open(path).map_err(file_error)?;
-    if !file_is_owner_only(&file).map_err(file_error)? {
+    if let Some(reason) = owner_only_refusal(&file).map_err(file_error)? {
         return Err(CommandError::PasswordFileNotPrivate {
             path: path.display().to_string(),
+            reason,
         });
     }
     Ok(read_first_line(file)?)

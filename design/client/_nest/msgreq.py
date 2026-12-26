@@ -113,6 +113,9 @@ def screens():
     delete_one = shell("Requests / delete one", [page(*rows(REQUESTS, 0))], requests=3, panel=detail(REQUESTS[0]),
                        overlay=scrim(modal("Delete", body(english("REQ_DELETE_BODY")), w=520, title=english("REQ_DELETE_TITLE"),
                                            foot=[btn(english("REQ_CANCEL"), "neutral", state="focus"), SP(), btn(english("REQ_DELETE"), "danger")])))
+    damaged = shell("Requests / delete one, history damaged", [page(*rows(REQUESTS, 0))], requests=3, panel=detail(REQUESTS[0]),
+                    overlay=scrim(modal("Delete", body(english("REQ_DELETE_BODY")), note(english("REQ_DELETE_FAILED_HISTORY"), english("REQ_DELETE_FAILED_TITLE"), "danger", "alert"),
+                                        w=520, title=english("REQ_DELETE_TITLE"), foot=[btn(english("REQ_CANCEL"), "neutral", state="focus"), SP(), btn(english("REQ_DELETE"), state="disabled")])))
     delete_all = shell("Requests / delete all", [page(*rows(REQUESTS))], requests=3,
                        overlay=scrim(modal("Delete all", body(english("REQ_DELETE_ALL_BODY_MANY")), w=520, title=english("REQ_DELETE_ALL_TITLE_MANY", count=3),
                                            foot=[btn(english("REQ_CANCEL"), "neutral", state="focus"), SP(), btn(english("REQ_DELETE_ALL"), "danger")])))
@@ -124,7 +127,7 @@ def screens():
     small = lambda name, **kw: dict(detail(REQUESTS[kw.pop("who", 0)], **kw), name=name, h=620)
     no_text = small("Requests / request without a message", who=2, no_text=True)
     not_kept = small("Requests / request with messages not kept", not_kept=True)
-    return [chat, listing, first, accept, accepted, delete_one, delete_all, kept, none, keys], [removed, several, no_text, not_kept]
+    return [chat, listing, first, accept, accepted, delete_one, delete_all, kept, none, keys], [removed, several, no_text, not_kept, damaged]
 
 
 def switch_card(on):

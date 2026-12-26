@@ -291,8 +291,12 @@ pub enum RequestDeleteFault {
     NotARequest,
     /// The account is accepted already: it is a contact.
     Accepted,
-    /// A record of the request cannot be read on this device.
+    /// A record of the request itself cannot be read on this device.
     Unreadable,
+    /// The history counter of another conversation does not read back. A deletion
+    /// of one request or of a set reads all of them, so none works until that
+    /// counter is repaired.
+    HistoryUnreadable,
     /// The store could not write the deletion.
     Store,
     /// The account is closed, or the runtime ended.

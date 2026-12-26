@@ -154,7 +154,7 @@ fn removing_the_name_of_the_user_brings_the_name_the_contact_chose_back_everywhe
         ..held()
     };
     let mut start = on_details(true);
-    start.main = Main::Contact(Details::of(key(1)));
+    *start.main_mut() = Main::Contact(Details::of(key(1)));
     let mut run = Run::with(start, script, Some(Tier::SystemLogin));
     let html = run.html();
     assert!(html.contains("<span class=\"chat-row-name\"><bdi>Mum</bdi></span>"));

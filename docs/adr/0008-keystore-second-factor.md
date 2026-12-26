@@ -990,7 +990,10 @@ here.
   other than Linux and macOS lifts Windows in MPLAT). A test pins 0600 at creation (unix). On macOS the owner-only
   check also reads the extended ACL on the same descriptor, which macOS checks before the mode bits: an allow entry
   for any principal makes the file not owner-only, the restriction after an unlock removes every entry, and a key
-  file or its temporary is created only in a folder without an allow entry, which it would inherit. The key file, which must
+  file or its temporary is created only in a folder without an allow entry, which it would inherit. An ACL that
+  cannot be read is refused like an allow entry, and the text of the refusal says which of the two it is and names the object. No text
+  tells the person to remove the ACL: the object can be a shared folder above the chosen one, whose entries protect
+  other people. The key file, which must
   never replace one that is there, is created through a hard link of its synced temporary, and the directory is synced once more
   **before** the link: every entry made before it, the staging database of the creation
   among them, is on the disk before the key-file name can exist, so a power loss never keeps a key file whose staging

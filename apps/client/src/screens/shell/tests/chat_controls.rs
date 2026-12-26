@@ -29,7 +29,7 @@ fn conversations() -> Vec<(String, Shell)> {
             ("sending a long message".to_owned(), sending),
             ("a long message not sent".to_owned(), left_with(&[&long])),
         ])
-        .filter(|(_, shell)| matches!(shell.main, Main::Conversation(_)))
+        .filter(|(_, shell)| matches!(shell.main(), Main::Conversation(_)))
         .collect()
 }
 

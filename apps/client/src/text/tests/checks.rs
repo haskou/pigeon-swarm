@@ -50,7 +50,7 @@ fn the_spanish_history_file_has_the_text_of_every_history_key_and_no_other() {
 /// Every message with a place for a text that is no word of the client: the
 /// username of the user, the name and port of a node or the end of its id, a
 /// path or a part that is not built. None is the name of another person.
-const WITH_A_NAME: [&str; 25] = [
+const WITH_A_NAME: [&str; 26] = [
     "common-not-built-label",
     "first-run-restore-other-node-text",
     "shell-nodes-banner-title",
@@ -58,6 +58,7 @@ const WITH_A_NAME: [&str; 25] = [
     "shell-nodes-removed-text",
     "shell-nodes-use-new-confirm",
     "signin-node-saved-id",
+    "start-refusal-access-not-checked",
     "start-refusal-in-use",
     "start-refusal-leftover",
     "start-refusal-link-or-file",

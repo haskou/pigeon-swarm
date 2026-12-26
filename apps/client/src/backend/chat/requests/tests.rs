@@ -309,6 +309,10 @@ fn every_refusal_of_a_deletion_has_its_fault() {
             RequestDeleteFault::Unreadable,
         ),
         (
+            HandleError::DeleteRequest(DeleteRequestError::HistoryUnreadable),
+            RequestDeleteFault::HistoryUnreadable,
+        ),
+        (
             HandleError::DeleteRequest(DeleteRequestError::Sdk(SdkError::NothingReceived)),
             RequestDeleteFault::Unclassified,
         ),

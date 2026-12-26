@@ -47,7 +47,7 @@ fn cleaned(path: &str) -> UserText {
 /// A notice, and its sentence in English and in Spanish with `{}` for the path.
 type Row = (fn(UserText) -> RefusalNotice, &'static str, &'static str);
 
-const ROWS: [Row; 9] = [
+const ROWS: [Row; 10] = [
     (
         RefusalNotice::InUse,
         "Pigeon Swarm is already running with this profile folder: {}. Use the window that is open. If you see none, wait a moment and open the app again.",
@@ -60,8 +60,13 @@ const ROWS: [Row; 9] = [
     ),
     (
         RefusalNotice::NotPrivate,
-        "Pigeon Swarm did not open the profile folder, because another user of this computer may be able to read or change {}. No account was opened. Remove that access, then open the app again.",
-        "Pigeon Swarm no abrió la carpeta de perfil, porque otro usuario de este equipo podría leer o cambiar {}. No se abrió ninguna cuenta. Quita ese acceso y vuelve a abrir la aplicación.",
+        "Pigeon Swarm did not open the profile folder, because another user of this computer may be able to read or change {}. No account was opened. Use a private folder of your own, or ask the person who manages this computer.",
+        "Pigeon Swarm no abrió la carpeta de perfil, porque otro usuario de este equipo podría leer o cambiar {}. No se abrió ninguna cuenta. Usa una carpeta privada tuya o pregunta a la persona que administra este equipo.",
+    ),
+    (
+        RefusalNotice::AccessNotChecked,
+        "Pigeon Swarm did not open the profile folder, because it could not check who has access to {}. No account was opened. Use a private folder of your own, or ask the person who manages this computer.",
+        "Pigeon Swarm no abrió la carpeta de perfil, porque no pudo comprobar quién tiene acceso a {}. No se abrió ninguna cuenta. Usa una carpeta privada tuya o pregunta a la persona que administra este equipo.",
     ),
     (
         RefusalNotice::SecondName,

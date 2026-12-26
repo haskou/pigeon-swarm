@@ -2741,7 +2741,7 @@ input {
   color: var(--danger);
 }
 
-/* It may not have arrived everywhere: a warning, with no button. */
+/* It may be lost, or it may not have arrived everywhere: a warning. */
 .delivery.warn {
   gap: 8px;
   color: var(--orange);

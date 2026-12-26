@@ -2,7 +2,7 @@
 //! Planted payloads in every text slot of the shell: each comes out as text,
 //! isolated.
 
-use super::{Run, open, open_with};
+use super::{Run, changed, open, open_with};
 use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Check, Details, LocalLine, Main, Number, Op, Removal, Subject, Way,
 };
@@ -58,14 +58,13 @@ fn every_name_sits_in_an_isolate() {
 
 /// The open shell with the add flow at `phase`.
 fn in_flow(phase: AddPhase) -> crate::model::shell::Shell {
-    crate::model::shell::Shell {
-        add: Some(AddFlow {
+    changed(open(), |shell| {
+        shell.add = Some(AddFlow {
             way: Way::Username,
             phase,
             compared: false,
-        }),
-        ..open()
-    }
+        });
+    })
 }
 
 /// A result named `name`.
@@ -148,7 +147,7 @@ fn the_name_in_the_details_shows_a_payload_as_text() {
                 ..contact(1, "x")
             };
             let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
-            shell.main = Main::Contact(Details {
+            *shell.main_mut() = Main::Contact(Details {
                 account: key(1),
                 number: Number::Shown(number()),
                 check,
@@ -180,7 +179,7 @@ fn the_name_in_the_confirmation_of_a_deletion_shows_a_payload_as_text() {
             };
             let asked = removal(Subject::of(&row));
             let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
-            shell.main = Main::Contact(Details::of(key(1)));
+            *shell.main_mut() = Main::Contact(Details::of(key(1)));
             shell.removal = Some(asked);
             Run::at(shell).html()
         });

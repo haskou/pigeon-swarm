@@ -18,6 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{replace, write_unique_temporary};
+use crate::AclRefusal;
 use crate::data_dir::{self, DataDirError};
 
 /// The name of the settings file inside the profile folder.
@@ -60,12 +61,13 @@ pub enum SettingsFileError {
         /// The number of names of the file.
         links: u64,
     },
-    /// On macOS: the file has an extended ACL that grants access whatever its
-    /// mode says, or one that cannot be read.
-    #[error(
-        "the settings file has an extended ACL that grants access, or one that cannot be read: run chmod -N on it"
-    )]
-    ExtendedAcl,
+    /// On macOS: the extended ACL of the file grants access whatever its mode
+    /// says, or cannot be read.
+    #[error("{}", .reason.refusal_of("the settings file"))]
+    ExtendedAcl {
+        /// Why it was refused.
+        reason: AclRefusal,
+    },
     /// The file is longer than [`SETTINGS_FILE_MAX_LEN`].
     #[error("the settings file is longer than {SETTINGS_FILE_MAX_LEN} bytes")]
     TooLarge,
@@ -76,7 +78,7 @@ pub enum SettingsFileError {
     #[error("the settings file cannot be read")]
     Read(#[source] io::Error),
     /// This target has no settings file reader.
-    #[error("the settings file {} is read only on Linux", .path.display())]
+    #[error("the settings file {} is read only on Linux and macOS", .path.display())]
     Unsupported {
         /// The file.
         path: PathBuf,
@@ -219,7 +221,9 @@ fn refused(refusal: &super::descriptor::DescriptorRefusal, user: u32) -> Setting
         DescriptorRefusal::OpenToOthers { mode } => SettingsFileError::OpenToOthers { mode: *mode },
         DescriptorRefusal::HardLinked { links } => SettingsFileError::HardLinked { links: *links },
         #[cfg(target_os = "macos")]
-        DescriptorRefusal::ExtendedAcl => SettingsFileError::ExtendedAcl,
+        DescriptorRefusal::ExtendedAcl(reason) => {
+            SettingsFileError::ExtendedAcl { reason: *reason }
+        }
     }
 }
 

@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::history::{loaded, settings_page};
-use super::{Run, held};
+use super::{Run, changed, held};
 use crate::components::checkbox::TICKED;
 use crate::model::first_run::{NodeForm, NodePhase};
 use crate::model::shell::{
@@ -73,13 +73,13 @@ pub(super) fn saved() -> SavedNode {
 
 /// The shell at the Nodes page showing `nodes`.
 pub(super) fn at(nodes: NodesPage) -> Shell {
-    Shell {
-        nodes,
-        ..settings_page(KeepPage {
+    changed(
+        settings_page(KeepPage {
             page: Page::Nodes,
             ..loaded(super::history::space(40, None))
-        })
-    }
+        }),
+        |shell| shell.nodes = nodes,
+    )
 }
 
 /// The page with the entry node `check`ed.

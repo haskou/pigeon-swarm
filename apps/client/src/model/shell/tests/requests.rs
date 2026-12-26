@@ -944,6 +944,7 @@ fn a_deletion_of_a_request_that_is_none_any_more_says_so_and_never_deleted() {
 fn a_refused_deletion_stays_in_the_question_with_its_reason() {
     for (fault, again) in [
         (RequestDeleteFault::Unreadable, false),
+        (RequestDeleteFault::HistoryUnreadable, false),
         (RequestDeleteFault::Store, true),
         (RequestDeleteFault::Closed, false),
         (RequestDeleteFault::Unclassified, true),

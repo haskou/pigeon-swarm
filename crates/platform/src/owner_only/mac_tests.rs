@@ -16,10 +16,14 @@ use pigeon_macos::acl::{AclVerdict, extended_acl_of_descriptor, extended_acl_of_
 use pigeon_test_support::files;
 use tempfile::TempDir;
 
-use crate::data_dir::{check, prepare, private_tempdir};
+use super::{
+    AclRefusal, NewFileFolderRefused, judge_path_no_follow, require_no_grant_on_folder_of,
+};
+use crate::data_dir::{DataDirError, check, prepare, private_tempdir};
 use crate::key_files::{
-    SiblingFile, create_new_private, file_is_owner_only, is_owner_only, read_settings_file,
-    restrict_to_owner, update_settings_file, write_atomically, write_user_file,
+    NotOwnerOnly, SettingsFileError, SiblingFile, create_new_private, is_owner_only,
+    owner_only_refusal, read_settings_file, restrict_to_owner, update_settings_file,
+    write_atomically, write_user_file,
 };
 use crate::profile_lock::{ProfileLock, lock_path};
 
@@ -83,6 +87,20 @@ fn add_entry(path: &Path, entry: &str) {
     assert!(status.success(), "chmod +a {entry:?} {}", path.display());
 }
 
+/// Asserts that `refused` is the refusal of an allow entry on `object`.
+fn assert_grants_access(refused: &DataDirError, object: &Path) {
+    let DataDirError::ExtendedAcl {
+        object: named,
+        reason: AclRefusal::GrantsAccess,
+        ..
+    } = refused
+    else {
+        panic!("not a refusal of an allow entry: {refused:?}");
+    };
+    let real = |path: &Path| std::fs::canonicalize(path).expect("the object is there");
+    assert_eq!(real(named), real(object));
+}
+
 fn acl_of_path(path: &Path) -> AclVerdict {
     extended_acl_of_path_no_follow(path).expect("the ACL of the test file reads")
 }
@@ -111,13 +129,16 @@ fn is_owner_only_never_answers_true_for_a_link_to_a_file_with_an_allow_entry() {
 
 #[test]
 #[ignore = "reads real ACLs; run on the Mac only"]
-fn file_is_owner_only_answers_false_for_an_open_file_with_an_allow_entry() {
+fn an_open_file_with_an_allow_entry_is_refused_with_that_reason() {
     let scratch = Scratch::new();
     let path = scratch.owner_only_file("password");
     let file = File::open(&path).expect("the file opens");
-    assert!(file_is_owner_only(&file).expect("the mode reads"), "no ACL");
+    assert_eq!(owner_only_refusal(&file).expect("the mode reads"), None);
     add_entry(&path, ALLOW_READ);
-    assert!(!file_is_owner_only(&file).expect("the mode reads"));
+    assert_eq!(
+        owner_only_refusal(&file).expect("the mode reads"),
+        Some(NotOwnerOnly::ExtendedAcl(AclRefusal::GrantsAccess))
+    );
 }
 
 #[test]
@@ -143,7 +164,12 @@ fn the_settings_read_refuses_a_settings_file_with_an_allow_entry() {
         "the settings read before the entry"
     );
     add_entry(&settings, ALLOW_READ);
-    assert!(read_settings_file(scratch.path()).is_err());
+    // The folder check, which comes first, meets the file as an entry of the folder.
+    let refused = read_settings_file(scratch.path()).expect_err("refused");
+    let SettingsFileError::Folder(refused) = refused else {
+        panic!("not a refusal of the folder check: {refused:?}");
+    };
+    assert_grants_access(&refused, &settings);
 }
 
 #[test]
@@ -153,7 +179,7 @@ fn the_data_dir_check_refuses_a_folder_with_an_allow_entry() {
     add_entry(scratch.path(), DENY_DELETE);
     assert!(check(scratch.path()).is_ok(), "deny only");
     add_entry(scratch.path(), ALLOW_READ);
-    assert!(check(scratch.path()).is_err());
+    assert_grants_access(&check(scratch.path()).expect_err("refused"), scratch.path());
 }
 
 #[test]
@@ -162,7 +188,7 @@ fn the_data_dir_check_refuses_a_folder_with_an_inherit_only_allow_entry() {
     let scratch = Scratch::new();
     assert!(check(scratch.path()).is_ok(), "no ACL");
     add_entry(scratch.path(), INHERIT_ONLY_ALLOW);
-    assert!(check(scratch.path()).is_err());
+    assert_grants_access(&check(scratch.path()).expect_err("refused"), scratch.path());
 }
 
 #[test]
@@ -173,7 +199,7 @@ fn the_data_dir_check_refuses_an_ancestor_with_an_allow_entry() {
     add_entry(scratch.path(), DENY_DELETE);
     assert!(check(&profile).is_ok(), "deny only on the ancestor");
     add_entry(scratch.path(), ALLOW_READ);
-    assert!(check(&profile).is_err());
+    assert_grants_access(&check(&profile).expect_err("refused"), scratch.path());
 }
 
 #[test]
@@ -184,7 +210,36 @@ fn the_data_dir_check_refuses_an_entry_with_an_allow_entry() {
     add_entry(&entry, DENY_DELETE);
     assert!(check(scratch.path()).is_ok(), "deny only on the entry");
     add_entry(&entry, ALLOW_READ);
-    assert!(check(scratch.path()).is_err());
+    assert_grants_access(&check(scratch.path()).expect_err("refused"), &entry);
+}
+
+#[test]
+#[ignore = "reads real ACLs; run on the Mac only"]
+fn the_folder_of_a_new_file_with_an_allow_entry_is_refused_with_that_reason() {
+    let scratch = Scratch::new();
+    let new_file = scratch.path().join("export.txt");
+    require_no_grant_on_folder_of(&new_file).expect("no ACL");
+    add_entry(scratch.path(), ALLOW_READ);
+    let refused = require_no_grant_on_folder_of(&new_file).expect_err("refused");
+    let refused = refused
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<NewFileFolderRefused>())
+        .expect("the typed refusal");
+    assert_eq!(refused.reason, AclRefusal::GrantsAccess);
+    assert_eq!(
+        refused.folder,
+        std::fs::canonicalize(scratch.path()).expect("the folder is there")
+    );
+}
+
+#[test]
+#[ignore = "reads real ACLs; run on the Mac only"]
+fn an_object_whose_access_list_does_not_answer_is_refused_as_unreadable() {
+    let scratch = Scratch::new();
+    assert_eq!(
+        judge_path_no_follow(&scratch.path().join("absent")),
+        Err(AclRefusal::Unreadable)
+    );
 }
 
 #[test]

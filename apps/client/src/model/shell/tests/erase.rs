@@ -3,7 +3,7 @@
 //! and what shows after it. Nothing is deleted before the confirmation.
 
 use super::conversation::{chatting, conversation, holding, listed};
-use super::{moved, op, refused, user};
+use super::{moved, op, page_asked, refused, user};
 use crate::model::shell::{
     Composer, ComposerPhase, Erase, Full, Main, Op, PortAnswer, Refusal, Shell, ShellEffect,
     ShellEvent, Subject, UserEvent,
@@ -216,13 +216,7 @@ fn a_deletion_that_runs_is_neither_repeated_nor_cancelled() {
 fn a_deletion_that_worked_closes_the_dialog_and_reads_the_chat_again() {
     let (mut shell, op) = deleting();
     let effect = moved(&mut shell, deleted(op, 1, Ok(())));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: None
-        }
-    );
+    assert_eq!(page_asked(&effect), (key(1), None));
     assert_eq!(shell.erase, None);
     assert_eq!(shell.deleted, Some(key(1)));
     assert!(conversation(&shell).lines.is_empty());
@@ -236,13 +230,7 @@ fn a_deletion_from_the_list_opens_the_chat_that_was_emptied() {
     let effect = moved(&mut shell, user(UserEvent::EraseConfirmed));
     let op = op_of(&effect);
     let effect = moved(&mut shell, deleted(op, 2, Ok(())));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(2),
-            older: None
-        }
-    );
+    assert_eq!(page_asked(&effect), (key(2), None));
     assert_eq!(conversation(&shell).with, key(2));
 }
 

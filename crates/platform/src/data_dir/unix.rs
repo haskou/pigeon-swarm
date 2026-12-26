@@ -96,9 +96,10 @@ fn require_safe_ancestors(path: &Path, resolved: &Path, user: u32) -> Result<(),
             user,
         },
         #[cfg(target_os = "macos")]
-        AncestorRefusal::ExtendedAcl { ancestor } => DataDirError::ExtendedAcl {
+        AncestorRefusal::ExtendedAcl { ancestor, reason } => DataDirError::ExtendedAcl {
             path: path.to_owned(),
             object: ancestor,
+            reason,
         },
     })
 }
@@ -202,10 +203,11 @@ fn judge_open_leaf(path: &Path, leaf: &OwnedFd, user: u32) -> Result<(), DataDir
         },
     )?;
     #[cfg(target_os = "macos")]
-    crate::owner_only::judge_descriptor(std::os::fd::AsFd::as_fd(leaf)).map_err(|_refusal| {
+    crate::owner_only::judge_descriptor(std::os::fd::AsFd::as_fd(leaf)).map_err(|reason| {
         DataDirError::ExtendedAcl {
             path: path.to_owned(),
             object: path.to_owned(),
+            reason,
         }
     })?;
     Ok(())
@@ -350,10 +352,11 @@ fn require_trusted_entry(
     #[cfg(target_os = "macos")]
     {
         let entry_path = resolved.join(name);
-        crate::owner_only::judge_path_no_follow(&entry_path).map_err(|_refusal| {
+        crate::owner_only::judge_path_no_follow(&entry_path).map_err(|reason| {
             DataDirError::ExtendedAcl {
                 path: path.to_owned(),
                 object: entry_path.clone(),
+                reason,
             }
         })?;
     }

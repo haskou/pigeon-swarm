@@ -8,13 +8,13 @@
 use super::add::comparing_states;
 use super::contact_devices::{buttons, idle, opened, removed};
 use super::conversation::{
-    ada, chatting, every_state, own_messages, pending, read, talking, three_sends,
+    ada, chatting, every_state, faulty, own_messages, pending, read, talking, three_sends,
 };
 use super::details::details;
 use super::unsent::left_with;
 use super::{Run, held, open_with_two};
-use crate::model::shell::{Check, Main, Number, PortAnswer, Shell, ShellEvent, UserEvent};
-use crate::port::chat::{Delivery, HistoryFault, NotDeliveredWhy, SendFault, StoreFault, Trust};
+use crate::model::shell::{Check, Number, PortAnswer, Shell, ShellEvent, UserEvent};
+use crate::port::chat::{Delivery, HistoryFault, SendFault, StoreFault, Trust};
 use crate::port::doubles::chat::{ChatScript, Waits, at, contact, key, number, row};
 use crate::screens::shell::composer::EMPTY_MARK;
 use crate::screens::shell::handlers::{
@@ -216,9 +216,8 @@ fn the_button_to_the_newest_message_gives_no_focus_to_a_field_with_a_text() {
         if with_text {
             put_back(&mut run);
         }
-        let Main::Conversation(chat) = run.model().main else {
-            panic!("a conversation is open");
-        };
+        let model = run.model();
+        let chat = model.chat().expect("a conversation is open");
         let place = chat.end_place().expect("an end mark");
         run.apply(ShellEvent::End {
             place,
@@ -322,12 +321,7 @@ fn button_of<'a>(html: &'a str, form: &str) -> &'a str {
 fn try_again_and_delete_message_name_the_message_box() {
     let ticket = crate::model::shell::SendTicket::new(6);
     let of_this_run = pending(talking(), 6, "hola", Some(SendFault::Unreachable));
-    let stored = own_messages(
-        ada(Trust::NotVerified),
-        &[Delivery::NotDelivered(Some(
-            NotDeliveredWhy::Unacknowledged,
-        ))],
-    );
+    let stored = own_messages(ada(Trust::NotVerified), &[Delivery::Unconfirmed(None)]);
     for (shell, forms) in [
         (
             of_this_run,
@@ -359,14 +353,12 @@ fn try_again_and_delete_message_name_the_message_box() {
 
 #[test]
 fn while_there_is_no_form_what_stands_in_its_place_takes_the_keyboard() {
-    let mut damaged = read(Vec::new());
-    damaged.fault = Some(HistoryFault::Damaged);
     for (shell, class) in [
         (
             chatting(ada(Trust::KeysChangedVerified), read(Vec::new())),
             "hold-words",
         ),
-        (chatting(ada(Trust::NotVerified), damaged), "composer off"),
+        (faulty(HistoryFault::Damaged), "composer off"),
     ] {
         let html = Run::at(shell).html();
         let tag = takes_the_keys(&html);

@@ -267,7 +267,6 @@ pub mod chat {
         WHY_EXPIRED = "shell-chat-why-expired";
         WHY_CONTACT_GONE = "shell-chat-why-contact-gone";
         WHY_ACCOUNT_SEALED = "shell-chat-why-account-sealed";
-        WHY_UNACKNOWLEDGED = "shell-chat-why-unacknowledged";
         WHY_HISTORY_GONE = "shell-chat-why-history-gone";
         DAMAGED_TITLE = "shell-chat-damaged-title";
         DAMAGED_TEXT = "shell-chat-damaged-text";

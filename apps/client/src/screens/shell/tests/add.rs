@@ -9,7 +9,7 @@ use dioxus::html::SerializedClipboardData;
 use dioxus::prelude::*;
 
 use super::variants::NUMBER_FAULTS;
-use super::{Run, notice_said, open, open_with_two, say, sheet};
+use super::{Run, changed, notice_said, open, open_with_two, say, sheet};
 use crate::components::icon::IconName;
 use crate::components::qr::path_data;
 use crate::model::shell::strings::{self, add as text_strings};
@@ -56,15 +56,14 @@ fn number_line(number: &str) -> String {
 
 /// The open shell with the add flow at `phase` on `way`, and the card shown.
 pub(super) fn flow(way: Way, phase: AddPhase) -> Shell {
-    Shell {
-        add: Some(AddFlow::at(way, phase)),
-        card: OwnCard::Shown {
+    changed(open(), |shell| {
+        shell.add = Some(AddFlow::at(way, phase));
+        shell.card = OwnCard::Shown {
             text: CardText::new("02ab".to_owned()),
             qr: Qr::of("02ab"),
             copied: false,
-        },
-        ..open()
-    }
+        };
+    })
 }
 
 pub(super) fn typed(text: &str) -> SearchText {
@@ -1141,7 +1140,7 @@ fn every_flow_state() -> Vec<Shell> {
         phase: AddPhase::Idle,
         compared: false,
     });
-    over_details.main =
+    *over_details.main_mut() =
         crate::model::shell::Main::Contact(crate::model::shell::Details::of(key(1)));
     states.push(over_details);
     states

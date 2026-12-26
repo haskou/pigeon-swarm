@@ -8,7 +8,7 @@ use super::add::{flow, typed};
 use super::conversation::{
     ada, chatting, composing, own_messages, pending, read, talking, three_sends,
 };
-use super::variants::{DELIVERY_STATES, NOT_DELIVERED_REASONS, NUMBER_FAULTS, TRUSTS};
+use super::variants::{DELIVERY_STATES, ENDED_REASONS, NUMBER_FAULTS, TRUSTS};
 use super::{Run, open_with};
 use crate::model::shell::{
     AddPhase, AddStep, Check, ComposerPhase, Conversation, Details, Main, Number, Op, Removal,
@@ -114,7 +114,7 @@ fn details(trust: Trust, number: Number, check: Check, name: &str) -> Shell {
         ..contact(1, name)
     };
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
-    shell.main = Main::Contact(Details {
+    *shell.main_mut() = Main::Contact(Details {
         account: key(1),
         number,
         check,
@@ -215,9 +215,9 @@ fn no_sentence_about_a_contact_holds_its_name() {
             ),
         ),
     ];
-    let reasons = NOT_DELIVERED_REASONS
+    let reasons = ENDED_REASONS
         .iter()
-        .map(|why| Delivery::NotDelivered(Some(*why)));
+        .map(|why| Delivery::Unconfirmed(Some(*why)));
     for state in DELIVERY_STATES.iter().copied().chain(reasons) {
         states.push((
             format!("{state:?}"),

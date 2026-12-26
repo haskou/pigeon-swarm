@@ -5,7 +5,7 @@
 use super::alike::{known, not_whole};
 use super::conversation::{chatting, listed};
 use super::requests::{marta, on_marta};
-use super::{moved, port, refused, user};
+use super::{moved, page_comes, port, refused, user};
 use crate::model::shell::name_note::Asks;
 use crate::model::shell::{
     AddFlow, AddPhase, NoteSays, Op, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent,
@@ -448,14 +448,7 @@ fn the_wait_of_the_status_region_and_the_one_of_a_held_press_end_apart() {
         line(0, Direction::Received, "hi", 0),
         line(1, Direction::Received, "you", 1),
     ];
-    moved(
-        &mut shell,
-        port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(both)),
-        }),
-    );
+    page_comes(&mut shell, None, Ok(slice(both)));
     let spoken = shell.spoken_wait().expect("the wait of the region");
     moved(&mut shell, user(UserEvent::EraseThisPressed));
     names(&mut shell, 2, &[(40, "Ada")]);

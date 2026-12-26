@@ -5,7 +5,7 @@
 //! their order.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{enter, moved, refused, unsent};
+use super::{enter, moved, page_comes, refused, unsent};
 use crate::model::shell::{
     ComposerPhase, Main, MessageKey, Outgoing, Pending, PortAnswer, Refusal, SendTicket, Shell,
     ShellEffect, ShellEvent, TextOf, UserEvent,
@@ -73,13 +73,10 @@ fn drawn(shell: &Shell) -> Vec<String> {
         .collect()
 }
 
-/// The answer of the newest page of Ada with `lines`.
-fn page(lines: Vec<Line>) -> ShellEvent {
-    ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(lines)),
-    })
+/// The newest page of Ada came, with `lines`.
+#[track_caller]
+fn page(shell: &mut Shell, lines: Vec<Line>) {
+    page_comes(shell, None, Ok(slice(lines)));
 }
 
 #[test]
@@ -144,7 +141,7 @@ fn a_stored_row_is_not_drawn_beside_its_running_send() {
         own_line(1, "hola", told(1, Delivery::Sent)),
         line(2, Direction::Received, "¿qué tal?", 0),
     ];
-    moved(&mut shell, page(lines.clone()));
+    page(&mut shell, lines.clone());
     assert_eq!(shown(&shell), [("hola".to_owned(), None)]);
     assert_eq!(drawn(&shell), ["hola Sam", "¿qué tal?"]);
     // The answer turns the row into the message, still once.
@@ -160,7 +157,7 @@ fn an_older_own_message_of_the_same_text_stays_beside_a_running_send() {
     let older = line(0, Direction::Sent, "hola", 0);
     let mut shell = chatting(listed(), 1, slice(vec![older.clone()]));
     enter(&mut shell, submit("hola"));
-    moved(&mut shell, page(vec![older]));
+    page(&mut shell, vec![older]);
     assert_eq!(shown(&shell), [("hola".to_owned(), None)]);
     assert_eq!(drawn(&shell), ["hola"]);
 }
@@ -172,7 +169,7 @@ fn a_message_sent_before_the_first_page_hides_no_message_of_that_page() {
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
     enter(&mut shell, submit("ok"));
     // The page holds an "ok" of an earlier run: not the row of this send.
-    moved(&mut shell, page(vec![line(0, Direction::Sent, "ok", 0)]));
+    page(&mut shell, vec![line(0, Direction::Sent, "ok", 0)]);
     assert_eq!(shown(&shell), [("ok".to_owned(), None)]);
     assert_eq!(drawn(&shell), ["ok"]);
 }
@@ -182,7 +179,7 @@ fn a_message_sent_before_the_first_page_hides_no_message_of_that_page() {
 fn being_sent(place: u64, text: &str) -> Line {
     Line {
         sending: true,
-        ..own_line(place, text, told(2, Delivery::NotDelivered(None)))
+        ..own_line(place, text, told(2, Delivery::NotDelivered))
     }
 }
 
@@ -192,8 +189,8 @@ fn a_send_before_the_first_page_shows_its_message_once_and_offers_no_second_send
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
     let ticket = ticket_of(&enter(&mut shell, submit("ok")));
     // The page holds an older "ok" that failed, and the message of the send.
-    let older = own_line(0, "ok", told(1, Delivery::NotDelivered(None)));
-    moved(&mut shell, page(vec![older.clone(), being_sent(1, "ok")]));
+    let older = own_line(0, "ok", told(1, Delivery::NotDelivered));
+    page(&mut shell, vec![older.clone(), being_sent(1, "ok")]);
     assert_eq!(shown(&shell), [("ok".to_owned(), None)]);
     assert_eq!(drawn(&shell), ["ok"]);
     let places = |shell: &Shell| -> Vec<(u64, bool)> {
@@ -210,7 +207,7 @@ fn a_send_before_the_first_page_shows_its_message_once_and_offers_no_second_send
     }
     // The answer says which message it is, and that the send failed: it offers its
     // own, and the older one has the same text below it.
-    let failed = own_line(1, "ok", told(3, Delivery::NotDelivered(None)));
+    let failed = own_line(1, "ok", told(3, Delivery::NotDelivered));
     let mut outcome = sent_at(1, "ok");
     outcome.slice = slice(vec![older, failed]);
     moved(&mut shell, answer(ticket, Ok(outcome)));
@@ -224,7 +221,7 @@ fn a_send_that_ends_with_a_refusal_hides_no_message_after_it() {
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
     let first = ticket_of(&enter(&mut shell, submit("uno")));
     enter(&mut shell, submit("dos"));
-    moved(&mut shell, page(vec![being_sent(0, "uno")]));
+    page(&mut shell, vec![being_sent(0, "uno")]);
     assert_eq!(drawn(&shell), Vec::<String>::new());
     // Nobody knows whether it went out. Its message is there, and "dos" runs.
     moved(&mut shell, answer(first, Err(SendFault::NotSaved)));
@@ -237,7 +234,7 @@ fn a_stored_send_whose_page_was_not_read_leaves_its_message_drawn_beside_the_nex
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
     let first = ticket_of(&enter(&mut shell, submit("uno")));
     enter(&mut shell, submit("dos"));
-    moved(&mut shell, page(vec![being_sent(0, "uno")]));
+    page(&mut shell, vec![being_sent(0, "uno")]);
     assert_eq!(drawn(&shell), Vec::<String>::new());
     // "uno" is stored, but the page after it could not be read.
     let mut outcome = sent_at(0, "uno");
@@ -272,7 +269,7 @@ fn a_send_refused_on_a_removed_device_is_not_offered_again() {
 fn the_first_message_of_an_empty_chat_is_drawn_once() {
     let mut shell = chatting(listed(), 1, slice(Vec::new()));
     enter(&mut shell, submit("ok"));
-    moved(&mut shell, page(vec![line(0, Direction::Sent, "ok", 0)]));
+    page(&mut shell, vec![line(0, Direction::Sent, "ok", 0)]);
     assert_eq!(shown(&shell), [("ok".to_owned(), None)]);
     assert_eq!(drawn(&shell), Vec::<String>::new());
 }
@@ -287,12 +284,12 @@ fn a_send_whose_page_was_not_read_hides_no_message_from_the_next_one() {
     outcome.slice = slice(Vec::new());
     moved(&mut shell, answer(first, Ok(outcome)));
     // The page read again shows it, though "dos" was sent before that page.
-    moved(
+    page(
         &mut shell,
-        page(vec![
+        vec![
             line(0, Direction::Received, "hola Sam", 0),
             line(1, Direction::Sent, "uno", 0),
-        ]),
+        ],
     );
     assert_eq!(shown(&shell), [("dos".to_owned(), None)]);
     assert_eq!(drawn(&shell), ["hola Sam", "uno"]);
@@ -313,13 +310,10 @@ fn a_refused_send_turns_the_pending_row_into_a_failed_row_that_keeps_its_text() 
     let composer = shell.composer(key(1));
     assert_eq!(composer.form, form);
     // It is not dropped by a page read again.
-    moved(
+    page_comes(
         &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(vec![line(0, Direction::Received, "hola Sam", 0)])),
-        }),
+        None,
+        Ok(slice(vec![line(0, Direction::Received, "hola Sam", 0)])),
     );
     assert_eq!(
         shown(&shell),
@@ -522,7 +516,7 @@ fn two_quick_sends_of_one_text_each_take_their_own_row() {
     let mut one = sent_at(1, "sí");
     one.slice = slice(lines[..2].to_vec());
     moved(&mut shell, answer(first, Ok(one)));
-    moved(&mut shell, page(lines));
+    page(&mut shell, lines);
     assert_eq!(shown(&shell), [("sí".to_owned(), None)]);
     assert_eq!(drawn(&shell), ["hola Sam", "sí"]);
 }

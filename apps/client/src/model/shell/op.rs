@@ -6,8 +6,9 @@
 //! answer comes back with the number. The shell takes an answer only when its
 //! number is the one of the operation that still waits: an answer that comes
 //! late, after the person closed the dialog and asked something else, never
-//! lands in the new operation. The first run numbers the presses of its Copy
-//! button the same way, with a counter of its own.
+//! lands in the new operation. One late answer is taken: a page of the newest
+//! messages of an open chat, when a newer read of it still runs. The first run
+//! numbers the presses of its Copy button the same way, with a counter of its own.
 
 use super::Shell;
 

@@ -560,13 +560,17 @@ fn an_answer_of_the_lock_that_nobody_asked_for_is_refused() {
 #[test]
 fn an_answer_of_the_old_account_after_the_lock_is_refused() {
     let mut shell = unlocked();
+    moved(&mut shell, user(UserEvent::CloseAddPressed));
+    let ShellEffect::LoadPage(read) = moved(&mut shell, user(UserEvent::ChatPressed(key(1))))
+    else {
+        panic!("no page is read");
+    };
     moved(&mut shell, user(UserEvent::LockPressed));
     moved(&mut shell, ShellEvent::Port(PortAnswer::Locked));
     for answer in [
         PortAnswer::CardLoaded(Ok(CardText::new("02ab".to_owned()))),
         PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
+            read,
             answer: Err(HistoryFault::Closed),
         },
         PortAnswer::Locked,

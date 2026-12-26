@@ -49,7 +49,7 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Elemen
         .me
         .as_ref()
         .map(|me| UserColour::of(me.account.bytes()));
-    let open = state.chat.as_ref().map(|chat| chat.with);
+    let open = state.chat().map(Conversation::with);
     let pane = match state.pane() {
         Pane::Empty => rsx! {},
         Pane::NoChats => rsx! { NoChats {} },
@@ -255,7 +255,7 @@ fn StoredChat(
     let onmore = use_callback(move |message| reader.press(RemovedControl::MoreText(message)));
     let name = UserText::new(row.name.text().to_owned());
     let colour = UserColour::of(row.account.bytes());
-    let unreadable_count = chat.unsent.unreadable;
+    let unreadable_count = chat.unreadable_unsent();
     let empty = shown.is_empty() && unreadable_count == 0 && chat.is_known();
     rsx! {
         section { class: "conversation",
@@ -263,7 +263,7 @@ fn StoredChat(
             ChatStream { chat: chat.clone(),
                 if chat.is_reading() {
                     p { class: "chat-older", "{words.plain(chat_key::LOADING)}" }
-                } else if chat.loading_older {
+                } else if chat.reads_older() {
                     p { class: "chat-older", "{words.plain(chat_key::LOADING_OLDER)}" }
                 } else if chat.older().is_some() {
                     div { class: "chat-older",
@@ -275,7 +275,7 @@ fn StoredChat(
                         Fixed { control: RemovedControl::Older }
                     }
                 }
-                if let Some(fault) = chat.fault {
+                if let Some(fault) = chat.fault() {
                     NoticeBox { notice: history_fault(fault) }
                 }
                 if empty {

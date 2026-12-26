@@ -46,7 +46,7 @@ def chat_frames(lang=ENGLISH):
     again = lambda: btn(w("common-try-again"), "neutral", True, "retry")
     waits = lambda newest: said(w("shell-chat-waiting"), w("shell-chat-waiting-answer") if newest else None)
     sent = lambda: said(w("shell-chat-sent"), glyph="check")
-    refused = lambda more, action=None: said(w("shell-chat-not-delivered"), more, "alert", "danger", action)
+    unconfirmed = lambda more, action=None: said(w("shell-chat-no-answer"), more, "alert", "orange", action)
     nobody = lambda more, action=None: said(w("shell-chat-no-answer"), more, "info", "text/3", action)
     below, twice = w("shell-chat-same-text-below"), w("shell-chat-partly-lost-more")
 
@@ -64,7 +64,7 @@ def chat_frames(lang=ENGLISH):
         """The message below was never sent, so it has no time: the one of its press is older than the messages over it."""
         left = F("Not sent", note(w("shell-chat-unsent-text"), w("shell-chat-send-not-sent-title"), "warn", "alert"),
                  F("Ways", again(), btn(w("shell-chat-unsent-delete"), "neutral", True), gap=8), d="v", w="fill", gap=8, pad=(4, 0, 0, 0))
-        return page(name, day(EARLIER[lang]), me("17:20", HELLO, refused(below)), me("", HELLO, left),
+        return page(name, day(EARLIER[lang]), me("17:20", HELLO, unconfirmed(below)), me("", HELLO, left),
                     row=state_row("Alice Martin", HELD_ALICE, w("shell-chats-unsent"), "alert", "danger", preview=HELLO, time="14 Dec", open=True, stacked=True))
 
     def too_long(name, count):
@@ -76,7 +76,7 @@ def chat_frames(lang=ENGLISH):
                     composer=F("Composer area", box, d="v", w="fill", pad=(0, 16, 16, 16)))
 
     return [waiting("Chat / waiting until this person answers"), small(waiting("Chat / waiting until this person answers, smallest window")),
-            page("Chat / sent again, the older one points to it", day(EARLIER[lang]), me("17:20", HELLO, refused(below)), day(TODAY[lang]), me("09:41", HELLO, sent()),
+            page("Chat / sent again, the older one points to it", day(EARLIER[lang]), me("17:20", HELLO, unconfirmed(below)), day(TODAY[lang]), me("09:41", HELLO, sent()),
                  row=row(None, "check", HELLO, "09:41")),
             left_unsent("Chat / not sent in an earlier run, below the same text"),
             unanswered("Chat / no confirmation so far, try again"), small(unanswered("Chat / no confirmation so far, smallest window")),

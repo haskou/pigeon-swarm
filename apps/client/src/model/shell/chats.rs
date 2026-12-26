@@ -6,7 +6,7 @@
 //! - A step that changes a chat (a message received or sent, a new delivery
 //!   state, a deletion, another name) only marks the list as due. One step asks
 //!   the port once, so the read starts when the calls that step led to ask for
-//!   nothing more (`Shell::with_due_read`). One read runs at a time.
+//!   nothing more (`Shell::due_chats`). One read runs at a time.
 //! - The answer of a read that something overtook is dropped, and the list is
 //!   read again. A fault keeps the rows.
 //! - The contacts with no message show once the chats are read to their end:
@@ -254,7 +254,7 @@ fn with_no_chat<'a>(
 
 impl Shell {
     /// The side column. While a send to a contact runs whose message can be the
-    /// newest one of the chat, no row says that it was not delivered: it waits.
+    /// newest one of the chat, no row says that it may be lost: it waits.
     #[must_use]
     pub fn column(&self) -> Column {
         let mut column = Column::of(
@@ -268,7 +268,10 @@ impl Shell {
             row.unread = self.unread(row.contact.account);
             row.unsaved = self.unsaved.on_row(row.contact.account);
             if let Some(last) = &mut row.last
-                && matches!(last.delivery, Some(Delivery::NotDelivered(_)))
+                && matches!(
+                    last.delivery,
+                    Some(Delivery::NotDelivered | Delivery::Unconfirmed(_))
+                )
                 && self.sends_unplaced(row.contact.account)
             {
                 last.delivery = Some(Delivery::Waiting);
@@ -385,17 +388,17 @@ impl Shell {
         self
     }
 
-    /// This shell and `effect`, or the read of the chats when it is due and
-    /// nothing else is asked for.
-    pub(super) fn with_due_read(mut self, effect: ShellEffect) -> (Self, ShellEffect) {
-        let idle = effect == ShellEffect::None;
-        if !idle || !self.chats.due || self.chats.loading {
-            return (self, effect);
+    /// The read of the chats when it is due and none runs: this shell with it
+    /// running, and its call.
+    pub(super) fn due_chats(&self) -> Option<(Self, ShellEffect)> {
+        if !self.chats.due || self.chats.loading {
+            return None;
         }
-        self.chats.due = false;
-        self.chats.loading = true;
-        let keep = self.chats.keep();
-        (self, ShellEffect::LoadChats { keep })
+        let mut next = self.clone();
+        next.chats.due = false;
+        next.chats.loading = true;
+        let keep = next.chats.keep();
+        Some((next, ShellEffect::LoadChats { keep }))
     }
 
     /// This shell after a list was read again over `before`. A contact whose

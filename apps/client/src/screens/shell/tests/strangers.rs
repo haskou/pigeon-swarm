@@ -5,7 +5,7 @@
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::history::{loaded, settings_page, space};
-use super::{Run, held, say};
+use super::{Run, changed, held, say};
 use crate::model::shell::{Op, Setting, Shell, Strangers};
 use crate::port::chat::StrangersFault;
 use crate::port::doubles::chat::{ChatCall, STRANGERS_FAULTS};
@@ -17,10 +17,9 @@ use crate::text::{Key, Language, NoArgs};
 
 /// The privacy page with the setting at `strangers`.
 fn page(strangers: Strangers) -> Shell {
-    Shell {
-        strangers,
-        ..settings_page(loaded(space(50, None)))
-    }
+    changed(settings_page(loaded(space(50, None))), |shell| {
+        shell.strangers = strangers;
+    })
 }
 
 /// The setting after a read that gave `read`.

@@ -6,7 +6,7 @@
 
 use super::Session;
 use crate::{
-    error::SdkError,
+    error::DeleteRequestError,
     handle::{
         DeletedMessageRequests, HandleError, MessageRequestName, command::Reply,
         message_requests::setting_error, wire::Slot,
@@ -18,11 +18,15 @@ use crate::{
 use pigeon_store::message_requests::DeleteAllError;
 
 /// The error of the delete of many as the caller sees it: only the stop that the close asked for is
-/// `Closed`. A failure of the store stays one, also while the handle closes.
+/// `Closed`, and a refusal has the name that the delete of one gives it. Any other failure of the
+/// store stays one, also while the handle closes.
 fn delete_many_error(error: DeleteAllError) -> HandleError {
     match error {
         DeleteAllError::Stopped => HandleError::Closed,
-        DeleteAllError::Store(error) => HandleError::Sdk(SdkError::from(error)),
+        DeleteAllError::Store(error) => match DeleteRequestError::from_store(error) {
+            DeleteRequestError::Sdk(error) => HandleError::Sdk(error),
+            refused => HandleError::DeleteRequest(refused),
+        },
     }
 }
 
@@ -67,5 +71,32 @@ where
                 .set_refuses_strangers(refuse.into_inner())
                 .map_err(setting_error),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pigeon_store::error::{HistoryError, StoreError};
+
+    use super::*;
+    use crate::error::SdkError;
+
+    #[test]
+    fn a_store_error_that_is_no_malformed_counter_stays_the_error_of_the_database() {
+        for error in [
+            StoreError::ReservedRecordName,
+            StoreError::from(HistoryError::HistoryDamaged),
+        ] {
+            let expected = SdkError::from(error);
+            assert_eq!(
+                DeleteRequestError::from_store(error),
+                DeleteRequestError::Sdk(expected.clone())
+            );
+            let many = delete_many_error(DeleteAllError::Store(error));
+            assert!(
+                matches!(&many, HandleError::Sdk(found) if *found == expected),
+                "{many:?}"
+            );
+        }
     }
 }

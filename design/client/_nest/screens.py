@@ -3,7 +3,7 @@
 """Screens of the Nest design file, built only from instances of the main components, tokens and text styles."""
 
 from components import A, LOGO, STK, todo
-from msgreq_copy import CAUSES, CONTACT, CONTACT_DEVICES, CONTACT_REUSED, COPY, MESSAGE_STATES, PAUSED, REMOVED_REUSED, USERNAME
+from msgreq_copy import CAUSES, CAUSES_REUSED, CONTACT, CONTACT_DEVICES, CONTACT_REUSED, COPY, MESSAGE_STATES, PAUSED, REMOVED_REUSED, USERNAME
 from kit import F, IC, IMG, LINE, SP, T, X
 from usercolor import sample
 
@@ -735,11 +735,11 @@ def mac_composer(placeholder=CONTACT["shell-chat-placeholder"][0], typed=None, o
 
 
 def delivery(kind, why=None):
-    """What the sender sees under one of their own messages: queued, sent or not delivered. "Sent" is only under the newest one. `why` is the second line of a failure, or of a message that waits."""
-    if kind == "failed":
-        line = T(app("shell-chat-not-delivered"), "label", "danger")
-        words = F("Words", line, T(why, "label", "text/3"), d="v", gap=2) if why else line
-        return F("Delivery: not delivered", IC("alert", 14, "danger"), words, btn("Try again", "neutral", True, "retry"), gap=8, cross="center")
+    """What the sender sees under one of their own messages: queued, sent, or given up with no confirmation. "Sent" is only under the newest one. `why` is the line below the first one: why a message waits, or why the app gave it up."""
+    if kind == "unconfirmed":
+        words = F("Words", T(CAUSES_REUSED["shell-chat-no-answer"][0], "label", "orange"), T(why, "label", "text/2") if why else None,
+                  T(CAUSES_REUSED["shell-chat-partly-lost-more"][0], "label", "text/2"), d="v", gap=2)
+        return F("Delivery: unconfirmed", IC("alert", 14, "orange"), words, btn("Try again", "neutral", True, "retry"), gap=8, cross="center")
     words, glyph, color = {"queued": (MESSAGE_STATES["shell-chat-waiting"][0], "clock", "text/3"), "sending": ("Sending…", "clock", "text/3"),
                            "sent": ("Sent", "check", "text/3")}[kind]
     line = T(words, "label", color)
@@ -775,7 +775,7 @@ def delivery_history():
     return mac_messages(day("Today"), message("them", "Alice Martin", "17:40", "Are we still on for six?"),
                         message("me", "Sam Rivera", "17:50", "Yes, six is good"),
                         message("me", "Sam Rivera", "17:55", "Is the table by the window free?", delivery("queued")),
-                        message("me", "Sam Rivera", "17:56", "See you there", delivery("failed")),
+                        message("me", "Sam Rivera", "17:56", "See you there", delivery("unconfirmed")),
                         message("me", "Sam Rivera", "17:57", "I can bring the dessert", delivery("sent")))
 
 
@@ -1043,7 +1043,7 @@ def mac_chat_frames():
             shell("Chat / held contact, delivery states", htop() + [held(message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class."),
                                                                                      message("me", "Sam Rivera", "17:20", "I got your username from Bruno.", delivery("queued", CAUSES["shell-chat-waiting-answer"][0])),
                                                                                      mine("Are you free on Thursday?", "sending")), held_note(), mac_composer()], chats="held"),
-            shell("Chat / held contact, not delivered", htop() + [held(message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class.", delivery("failed", "It waited too long."))), held_note(), mac_composer()], chats="held"),
+            shell("Chat / held contact, may be lost", htop() + [held(message("me", "Sam Rivera", "17:20", "Hi Alice! It is Sam, from the Tuesday pottery class.", delivery("unconfirmed", "It waited too long."))), held_note(), mac_composer()], chats="held"),
             shell("Chat / held contact, send refused", htop() + [held(mine("Hi Alice! It is Sam, from the Tuesday pottery class.", "sent")), held_note(),
                                                                           F("Refusal", note(app("shell-chat-send-refused-text"), app("shell-chat-send-not-sent-title"), "warn", "alert"), d="v", w="fill", pad=(0, 16, 8, 16)),
                                                                           mac_composer(typed="Are you free on Thursday?")], chats="held"),

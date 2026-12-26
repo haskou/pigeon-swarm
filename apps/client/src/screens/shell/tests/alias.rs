@@ -4,7 +4,7 @@
 //! shows after the call.
 
 use super::details::details;
-use super::{Run, held, open_with, say};
+use super::{Run, changed, held, open_with, say};
 use crate::model::shell::strings::alias::{AliasPlaced, alias_fault, remove_fault};
 use crate::model::shell::{Alias, Check, Details, Main, Number, Op, Shell, Subject, Unalias};
 use crate::port::chat::{AliasFault, ContactLine, ContactName, ContactPage, LocalNameText, Trust};
@@ -64,10 +64,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
 
 /// The dialog `alias` over the details of Ada, from where it opens.
 pub(super) fn over_ada(alias: Alias) -> Shell {
-    Shell {
-        alias: Some(alias),
-        ..on_ada()
-    }
+    changed(on_ada(), |shell| shell.alias = Some(alias))
 }
 
 /// Submits the alias form with `typed`.
@@ -162,7 +159,7 @@ fn a_contact_with_no_name_of_its_own_starts_with_an_empty_field() {
         ..contact(1, "x")
     };
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
-    shell.main = Main::Contact(Details::of(key(1)));
+    *shell.main_mut() = Main::Contact(Details::of(key(1)));
     let mut run = Run::at(shell);
     assert!(run.press(ShellControl::SetAlias));
     let html = run.html();
@@ -350,7 +347,7 @@ fn a_question_about_a_contact_the_list_does_not_hold_draws_no_dialog() {
 /// alias in the state `alias` when given.
 fn drawn(row: ContactLine, alias: Option<Alias>) -> String {
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
-    shell.main = Main::Contact(Details::of(key(1)));
+    *shell.main_mut() = Main::Contact(Details::of(key(1)));
     shell.alias = alias;
     Run::at(shell).html()
 }
@@ -422,7 +419,7 @@ fn named_ada() -> Shell {
         ..contact(1, "x")
     };
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
-    shell.main = Main::Contact(Details::of(key(1)));
+    *shell.main_mut() = Main::Contact(Details::of(key(1)));
     shell
 }
 
@@ -503,7 +500,7 @@ fn a_failed_removal_keeps_the_name_and_says_why_in_words_of_its_own() {
 fn a_long_name_stays_inside_the_dialog() {
     let long = "W".repeat(128);
     let mut shell = open_with(me("Sam", "sam"), vec![contact(1, &long)], 0);
-    shell.main = Main::Contact(Details::of(key(1)));
+    *shell.main_mut() = Main::Contact(Details::of(key(1)));
     let mut run = Run::at(shell);
     assert!(run.press(ShellControl::SetAlias));
     let html = run.html();

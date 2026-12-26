@@ -2,35 +2,44 @@
 //! A message that no device is known to have, in a page: its button, what it says
 //! of a second one, and the line under the newest message that waits.
 
-use super::conversation::{ada, chatting, own_messages, read};
+use std::fmt::Write as _;
+
+use super::conversation::{ada, chatting, own_messages, read_page};
 use super::{Run, say};
 use crate::model::shell::Shell;
 use crate::port::chat::{
-    AddedBy, Delivery, HasWritten, MessageText, Trust, UnsentText, UnsentTexts,
+    AddedBy, Delivery, EndedWhy, HasWritten, HistorySlice, MessageText, Trust, UnsentText,
+    UnsentTexts,
 };
-use crate::port::doubles::chat::{ChatCall, at, key, known_as, own_line, row, sent_at, told};
+use crate::port::doubles::chat::{
+    ChatCall, at, key, known_as, own_line, row, sent_at, slice, told,
+};
 use crate::screens::shell::handlers::{delete_unsent_form, retry_form, retry_unsent_form};
 use crate::test_probes::escaped;
+use crate::text::Language;
 use crate::text::shell::chat;
 
 /// A message no device is known to have.
-const FAILED: Delivery = Delivery::NotDelivered(None);
+const FAILED: Delivery = Delivery::NotDelivered;
 
 /// The chat with Ada with an own message "hola" in each of `states`, and as many
 /// that were not sent as `left`.
 fn same_text(states: &[Delivery], left: u64) -> Shell {
     let lines = (0..).zip(states);
     let lines = lines.map(|(place, state)| own_line(place, "hola", told(1, *state)));
-    let mut chat = read(lines.collect());
     let texts = (10..10 + left).map(|place| UnsentText {
         row: row(place),
         text: MessageText::new("hola".to_owned()),
     });
-    chat.unsent = UnsentTexts {
+    let unsent = UnsentTexts {
         texts: texts.collect(),
         unreadable: 0,
     };
-    chatting(ada(Trust::NotVerified), chat)
+    let page = HistorySlice {
+        unsent: Some(unsent),
+        ..slice(lines.collect())
+    };
+    chatting(ada(Trust::NotVerified), read_page(page))
 }
 
 #[test]
@@ -54,9 +63,63 @@ fn a_message_nobody_confirmed_offers_the_button_and_says_that_it_may_arrive_twic
 }
 
 #[test]
+fn a_message_that_may_be_lost_says_that_nobody_confirmed_it_and_never_not_delivered() {
+    // What stands under a message nobody confirmed, first the state and last what
+    // a second send does; why the app gave it up, between the two when it is
+    // known; and what stands under a message that no node ever had.
+    let said = [
+        (
+            Language::ENGLISH,
+            [
+                "No confirmation so far. This person may have it.",
+                "If you send it again, it may arrive twice.",
+            ],
+            "It waited too long.",
+            "Not delivered. This person may not have it.",
+        ),
+        (
+            Language::SPANISH,
+            [
+                "Sin confirmación por ahora. Puede que esta persona lo tenga.",
+                "Si lo envías otra vez, puede que llegue dos veces.",
+            ],
+            "Esperó demasiado.",
+            "No entregado. Puede que esta persona no lo tenga.",
+        ),
+    ];
+    for (language, unconfirmed, expired, not_delivered) in said {
+        let [state_line, twice] = unconfirmed;
+        for (why, below) in [
+            (None, vec![twice]),
+            (Some(EndedWhy::Expired), vec![expired, twice]),
+        ] {
+            let state = Delivery::Unconfirmed(why);
+            let shell = own_messages(ada(Trust::NotVerified), &[state]);
+            let run = Run::speaking(shell, language);
+            let html = run.html();
+            let mut drawn = format!("<p class=\"delivery-line\">{state_line}</p>");
+            for line in below {
+                write!(drawn, "<p class=\"delivery-why\">{line}</p>").unwrap();
+            }
+            assert!(html.contains(&format!("{drawn}</div>")), "{drawn}: {html}");
+            assert!(html.contains("class=\"delivery warn\""), "{html}");
+            assert!(!html.contains(not_delivered), "{html}");
+            assert!(run.page.shows_id(&retry_form(at(0))), "{html}");
+        }
+        let shell = own_messages(ada(Trust::NotVerified), &[Delivery::NotDelivered]);
+        let html = Run::speaking(shell, language).html();
+        assert_eq!(html.matches(not_delivered).count(), 1, "{html}");
+        assert!(html.contains("class=\"delivery failed\""), "{html}");
+        for line in unconfirmed {
+            assert!(!html.contains(line), "{line}: {html}");
+        }
+    }
+}
+
+#[test]
 fn the_older_of_two_equal_messages_says_that_its_text_is_below() {
     let below = escaped(&say(chat::SAME_TEXT_BELOW));
-    for lost in [FAILED, Delivery::NoAnswer] {
+    for lost in [FAILED, Delivery::Unconfirmed(None), Delivery::NoAnswer] {
         let run = Run::at(same_text(&[lost, lost], 0));
         let html = run.html();
         assert_eq!(html.matches(&below).count(), 1, "{html}");

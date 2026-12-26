@@ -251,7 +251,6 @@ shell-chat-not-delivered = No entregado. Puede que esta persona no lo tenga.
 shell-chat-why-expired = Esperó demasiado.
 shell-chat-why-contact-gone = Esta persona ya no es tu contacto.
 shell-chat-why-account-sealed = La cuenta de esta persona está cerrada.
-shell-chat-why-unacknowledged = Esta persona no confirmó que llegara.
 shell-chat-why-history-gone = El mensaje ya no está en este dispositivo.
 shell-chat-damaged-title = Esta conversación no se puede leer en este dispositivo
 shell-chat-damaged-text = El envío está desactivado en este chat.

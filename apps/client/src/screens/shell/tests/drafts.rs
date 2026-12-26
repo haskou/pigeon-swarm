@@ -4,8 +4,10 @@
 //! says of a field: that it is empty or not, on the change only.
 
 use super::conversation::{pending, read};
-use super::{Run, open_with_two, sheet};
-use crate::model::shell::{FieldWord, Main, PortAnswer, SendTicket, Shell, ShellEvent};
+use super::{Run, changed, open_with_two, sheet};
+use crate::model::shell::{
+    Conversation, FieldWord, Main, PortAnswer, SendTicket, Shell, ShellEvent,
+};
 use crate::port::chat::SendFault;
 use crate::port::doubles::chat::key;
 use crate::screens::shell::composer::EMPTY_MARK;
@@ -15,10 +17,9 @@ use crate::test_probes::{rule_body, visible};
 /// The shell with the two contacts of the tests and the conversation with the
 /// first one open, its newest page read.
 fn with_ada_open() -> Shell {
-    Shell {
-        main: Main::Conversation(read(Vec::new())),
-        ..open_with_two()
-    }
+    changed(open_with_two(), |shell| {
+        *shell.main_mut() = Main::Conversation(read(Vec::new()));
+    })
 }
 
 /// How many forms with a submit listener the page has made so far.
@@ -33,10 +34,7 @@ fn the_composer_of_another_contact_is_a_new_element() {
     // The conversation with the second contact: the composer there is at the
     // same generation as the one of the first, and must still be a new form.
     assert!(run.page.submit(&row_form(1), &[]));
-    let Main::Conversation(chat) = run.model().main else {
-        panic!("a conversation is open");
-    };
-    assert_eq!(chat.with, key(2));
+    assert_eq!(run.model().chat().map(Conversation::with), Some(key(2)));
     let after = forms_made(&run);
     assert!(
         after > before,
@@ -78,10 +76,7 @@ fn the_composer_of_the_same_contact_stays_when_its_row_is_pressed_again() {
 
 /// What the page last said of the field of the open chat.
 fn word(run: &Run) -> FieldWord {
-    let Main::Conversation(chat) = run.model().main else {
-        panic!("a conversation is open");
-    };
-    chat.field
+    run.model().chat().expect("a conversation is open").field()
 }
 
 /// The page says that the message field is empty, or that it is not.

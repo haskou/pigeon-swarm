@@ -147,8 +147,9 @@ pub enum HandleError {
     /// ([`Handle::delete_message_request`](super::Handle::delete_message_request)).
     #[error("the message request is damaged")]
     MessageRequestDamaged,
-    /// The delete of a message request was refused: it is no request, it was accepted, or a
-    /// record of it does not read back. Nothing was removed.
+    /// The delete of a message request was refused: it is no request, it was accepted, a record of
+    /// it does not read back, or the history counter of another conversation does not. Nothing was
+    /// removed.
     #[error(transparent)]
     DeleteRequest(#[from] DeleteRequestError),
     /// The answer to an own-device change was refused: the change is unknown (never listed by this

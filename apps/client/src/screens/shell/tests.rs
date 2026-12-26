@@ -66,7 +66,8 @@ use crate::model::first_run::LockNote;
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::{Link, Names, Outcome, Shell, ShellEvent, Stored};
 use crate::port::chat::{
-    ChatBackend, ContactPage, ContactsCursor, Findable, LinkState, Me, StartReport,
+    ChatBackend, ContactPage, ContactsCursor, Findable, HistoryFault, HistoryPosition,
+    HistorySlice, LinkState, Me, StartReport,
 };
 use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me, names_of, own_name};
 use crate::port::first_run::Tier;
@@ -308,6 +309,23 @@ impl Run {
         })
     }
 
+    /// Hands the model `answer` for the read of the open chat that runs, as
+    /// [`Shell::page_answer`] makes it, and draws, as [`Run::apply`] does.
+    #[track_caller]
+    fn page_comes(
+        &mut self,
+        older: Option<HistoryPosition>,
+        answer: Result<HistorySlice, HistoryFault>,
+    ) -> Vec<Mutation> {
+        let mut shell = self.shell.get().expect("the page was drawn");
+        self.page.change(move || {
+            let mut shell = shell.write();
+            let event = shell.page_answer(older, answer);
+            let outcome = shell.apply(event);
+            assert!(matches!(outcome, Outcome::Moved(_)), "{outcome:?}");
+        })
+    }
+
     /// Presses `control`. Returns `true` when the page stopped the navigation.
     fn press(&mut self, control: ShellControl) -> bool {
         let form = control.form().expect("a control with a fixed form");
@@ -340,6 +358,12 @@ fn held() -> ChatScript {
         hold: true,
         ..ChatScript::opened()
     }
+}
+
+/// `shell` after `change`.
+fn changed(mut shell: Shell, change: impl FnOnce(&mut Shell)) -> Shell {
+    change(&mut shell);
+    shell
 }
 
 /// The shell of an open account of `me`, with `rows`.

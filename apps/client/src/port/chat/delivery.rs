@@ -35,17 +35,15 @@ impl fmt::Debug for RowKey {
     }
 }
 
-/// Why a message will not go out, when one reason holds for every copy of it.
+/// Why the app gave a message up, when one reason holds for every copy of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotDeliveredWhy {
+pub enum EndedWhy {
     /// It waited too long.
     Expired,
     /// The account of the contact is closed.
     AccountSealed,
     /// The contact is no longer a contact.
     ContactGone,
-    /// A node took it, and nobody ever confirmed that it arrived.
-    Unacknowledged,
     /// The message is gone from the history of this device.
     HistoryGone,
 }
@@ -76,10 +74,14 @@ pub enum Delivery {
     Sent,
     /// It went out in part.
     Partly(Rest),
-    /// A node took it and nobody ever answered for it: it may have arrived.
+    /// A node took it and nobody ever answered for it: it may have arrived. The
+    /// contact has not accepted the own account, so nothing says that it is lost.
     NoAnswer,
-    /// It will not go out, and no device is known to have it.
-    NotDelivered(Option<NotDeliveredWhy>),
+    /// The app gave it up and nobody confirmed it. A node can have had a copy, so
+    /// it may have arrived, and it may be lost.
+    Unconfirmed(Option<EndedWhy>),
+    /// It will not go out, and no node ever had a copy of it.
+    NotDelivered,
     /// Nothing is known of it. It never looks like [`Delivery::Sent`].
     NotKnown,
 }

@@ -11,6 +11,9 @@
 //!   of the states reads the trust in the contact too.
 //! - A copy whose finished record is gone proves nothing: beside a taken one it
 //!   makes the state not known, never "sent".
+//! - A message is "not delivered" only when no node can have had a copy
+//!   ([`never_left`]). A copy that ended in another way may have arrived (ADR 0021
+//!   section 2.6.2), so the message is unconfirmed.
 //! - A message is followed while a copy of it can still change. The runtime
 //!   holds its key and its state, no text. The outbox of the library takes a
 //!   limited number of copies that wait, to go out or to be confirmed, which
@@ -29,7 +32,7 @@ use super::account::Account;
 use super::session::{Shared, SharedState};
 use super::trust::trust_now;
 use crate::port::chat::{
-    AccountKey, ChatEvent, ContactLine, Delivery, NotDeliveredWhy, Rest, RowKey, Told, Trust,
+    AccountKey, ChatEvent, ContactLine, Delivery, EndedWhy, Rest, RowKey, Told, Trust,
 };
 
 /// Whether the copy was dropped because its device is no longer one of the
@@ -59,20 +62,32 @@ const fn is_held(copy: CopyOfRow, trust: Trust) -> bool {
     }
 }
 
+/// Whether the record of the lost copy proves that no node ever had it. Every
+/// other end can follow a copy that a node took, or a request to a node that got
+/// no answer.
+const fn never_left(copy: CopyOfRow) -> bool {
+    matches!(
+        copy,
+        CopyOfRow::State(DeliveryState::Dropped(
+            DroppedReason::OwnDeviceRemovedUnsent
+        ))
+    )
+}
+
 /// What the lost copies of a message have in common.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reason {
     /// No copy is lost.
     None,
     /// Every lost copy has this reason; `None` is one the app does not word.
-    One(Option<NotDeliveredWhy>),
+    One(Option<EndedWhy>),
     /// They have more than one.
     Many,
 }
 
 impl Reason {
     /// The reason of these copies and one more lost for `why`.
-    fn and(self, why: Option<NotDeliveredWhy>) -> Self {
+    fn and(self, why: Option<EndedWhy>) -> Self {
         match self {
             Self::None => Self::One(why),
             Self::One(held) if held == why => self,
@@ -81,7 +96,7 @@ impl Reason {
     }
 
     /// The reason to show.
-    const fn shown(self) -> Option<NotDeliveredWhy> {
+    const fn shown(self) -> Option<EndedWhy> {
         match self {
             Self::One(why) => why,
             Self::None | Self::Many => None,
@@ -102,6 +117,8 @@ pub(super) fn fold(devices: usize, copies: &[CopyOfRow], trust: Trust) -> Delive
     let held = copies.iter().any(|copy| is_held(*copy, trust));
     let (mut waits, mut taken, mut unanswered, mut gone) = (false, false, false, false);
     let mut lost = Reason::None;
+    // Whether a node can have had a copy, one that is left out below included.
+    let may_have_left = copies.iter().any(|copy| !never_left(*copy));
     for copy in copies {
         if is_held(*copy, trust) || (others && left_out(*copy)) {
             continue;
@@ -126,25 +143,22 @@ pub(super) fn fold(devices: usize, copies: &[CopyOfRow], trust: Trust) -> Delive
                 continue;
             }
             CopyOfRow::State(DeliveryState::Failed(FailedReason::Expired)) => {
-                Some(NotDeliveredWhy::Expired)
-            }
-            CopyOfRow::State(DeliveryState::Failed(FailedReason::Unacknowledged)) => {
-                Some(NotDeliveredWhy::Unacknowledged)
+                Some(EndedWhy::Expired)
             }
             CopyOfRow::State(DeliveryState::Dropped(DroppedReason::AccountSealed)) => {
-                Some(NotDeliveredWhy::AccountSealed)
+                Some(EndedWhy::AccountSealed)
             }
             CopyOfRow::State(DeliveryState::Dropped(DroppedReason::ContactGone)) => {
-                Some(NotDeliveredWhy::ContactGone)
+                Some(EndedWhy::ContactGone)
             }
             CopyOfRow::State(DeliveryState::Dropped(DroppedReason::HistoryGone)) => {
-                Some(NotDeliveredWhy::HistoryGone)
+                Some(EndedWhy::HistoryGone)
             }
-            // No words: the first and the last say no more than the line
+            // No words: the two failures and the last say no more than the line
             // itself, and the others would tell about the devices of the
             // contact.
             CopyOfRow::State(
-                DeliveryState::Failed(FailedReason::Unreachable)
+                DeliveryState::Failed(FailedReason::Unreachable | FailedReason::Unacknowledged)
                 | DeliveryState::Dropped(
                     DroppedReason::Revoked
                     | DroppedReason::DeviceNotActive
@@ -167,7 +181,8 @@ pub(super) fn fold(devices: usize, copies: &[CopyOfRow], trust: Trust) -> Delive
     match (waits, taken, unanswered, lost != Reason::None, gone) {
         (true, false, false, _, _) => Delivery::Waiting,
         (true, _, _, _, _) => Delivery::Partly(Rest::Waiting),
-        (false, false, false, true, false) => Delivery::NotDelivered(lost.shown()),
+        (false, false, false, true, false) if may_have_left => Delivery::Unconfirmed(lost.shown()),
+        (false, false, false, true, false) => Delivery::NotDelivered,
         (false, _, _, true, _) => Delivery::Partly(Rest::Lost),
         (false, false, true, false, false) => Delivery::NoAnswer,
         (false, _, true, false, _) => Delivery::Partly(Rest::NoAnswer),

@@ -77,7 +77,7 @@ pub struct DeviceViews {
 /// `offsets` gives for its instant.
 #[must_use]
 pub fn views_of(chat: &Conversation, offsets: &dyn LocalOffset) -> DeviceViews {
-    let devices: &ContactDevices = &chat.contact_devices;
+    let devices: &ContactDevices = chat.contact_devices();
     let trouble_of = |kind| {
         let (trouble, sentence) = devices.trouble()?;
         let said = match trouble {
@@ -294,7 +294,7 @@ pub(super) fn use_over_page(
     let drawn = try_use_context::<OverThisPage>().map(|page| *page.0.read());
     let is_new = |drawn: &OverPage| {
         let shell = shell.peek();
-        !shell.locking && shell.over_page != *drawn
+        !shell.is_locking() && shell.over_page != *drawn
     };
     let Some(drawn) = drawn.filter(is_new) else {
         return;

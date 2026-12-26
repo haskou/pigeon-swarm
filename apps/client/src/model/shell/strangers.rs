@@ -68,18 +68,18 @@ impl Shell {
         self
     }
 
-    /// This shell and `effect`, or the read of the setting when it is due, a page
-    /// that speaks of it is open and nothing else is asked for.
-    pub(super) fn with_due_strangers(mut self, effect: ShellEffect) -> (Self, ShellEffect) {
-        let shown = require_page(&self, Page::Privacy).is_ok() || self.requests_pane().is_some();
-        let wanted = shown && self.strangers.due && self.strangers.running.is_none();
-        if effect != ShellEffect::None || !wanted {
-            return (self, effect);
+    /// The read of the setting when it is due, none runs and a page that speaks of
+    /// it is open: this shell with it running, and its call.
+    pub(super) fn due_strangers(&self) -> Option<(Self, ShellEffect)> {
+        let shown = require_page(self, Page::Privacy).is_ok() || self.requests_pane().is_some();
+        if !shown || !self.strangers.due || self.strangers.running.is_some() {
+            return None;
         }
-        let op = self.take_op();
-        self.strangers.due = false;
-        self.strangers.running = Some(op);
-        (self, ShellEffect::ReadStrangers { op })
+        let mut next = self.clone();
+        let op = next.take_op();
+        next.strangers.due = false;
+        next.strangers.running = Some(op);
+        Some((next, ShellEffect::ReadStrangers { op }))
     }
 }
 

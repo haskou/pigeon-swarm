@@ -5,6 +5,7 @@
 //! `xdg-dbus-proxy`. Where they fail it ends the program with no window or, in a container, goes on
 //! with no sandbox. So the client looks first, with the arguments of WebKitGTK's own trial run.
 
+#[cfg(any(test, target_os = "linux"))]
 use std::process::ExitStatus;
 
 /// The sandbox of the webview cannot run on this system.

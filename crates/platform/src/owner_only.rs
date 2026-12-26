@@ -7,9 +7,14 @@
 //! cannot be read is refused. Linux keeps the mode bits: a POSIX ACL caps every named entry by
 //! its mask, which `st_mode` reports as the group bits. The macOS reads, the clear and the
 //! judge of the folder of a new file live in `macos`; the sites call them after their mode
-//! checks.
+//! checks. [`AclRefusal`] carries the reason to every error and holds the one text of a refusal.
+
+use std::fmt::Display;
+#[cfg(any(test, target_os = "macos"))]
+use std::path::PathBuf;
 
 /// What the extended ACL of one file or folder holds, as the leaf `pigeon-macos` read it.
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExtendedAcl {
     /// No extended ACL, or one without entries.
@@ -22,17 +27,55 @@ pub(crate) enum ExtendedAcl {
     Unreadable,
 }
 
-/// Why [`judge_extended_acl`] refused.
+/// Why the extended ACL of a file or folder was refused; only macOS has one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AclRefusal {
+pub enum AclRefusal {
     /// An allow entry grants some principal access whatever the mode bits say.
     GrantsAccess,
     /// The ACL could not be read, so nothing proves the object owner-only.
     Unreadable,
 }
 
+impl AclRefusal {
+    /// The refusal of `object` as every error text says it: the object, the reason and what the
+    /// person can do. It names no command that removes the list: the object can be a shared
+    /// folder above the chosen one, whose rules protect other people.
+    #[must_use]
+    pub fn refusal_of(self, object: impl Display) -> String {
+        let refused = match self {
+            Self::GrantsAccess => format!(
+                "{object} has an access list (extended ACL) that may give access to others, \
+                 whatever its mode says"
+            ),
+            Self::Unreadable => format!(
+                "the access list (extended ACL) of {object} could not be read, so nothing shows \
+                 that others have no access"
+            ),
+        };
+        format!(
+            "{refused}; use a private folder of your own, or ask the administrator of this computer"
+        )
+    }
+}
+
+/// Why a new owner-only file was not made: the extended ACL of its folder, whose entries the file
+/// would inherit, was refused.
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "no private file can be made here: {}",
+    .reason.refusal_of(format_args!("the folder {}", .folder.display()))
+)]
+pub(crate) struct NewFileFolderRefused {
+    /// The resolved folder.
+    pub(crate) folder: PathBuf,
+    /// Why its extended ACL was refused.
+    pub(crate) reason: AclRefusal,
+}
+
 /// Whether an extended ACL leaves a file or folder owner-only: no ACL and deny entries only
 /// pass, an allow entry and an unreadable ACL are refused.
+#[cfg(any(test, target_os = "macos"))]
 #[deny(clippy::wildcard_enum_match_arm)]
 pub(crate) fn judge_extended_acl(acl: ExtendedAcl) -> Result<(), AclRefusal> {
     match acl {

@@ -85,17 +85,16 @@ impl Shell {
         }
     }
 
-    /// This shell and `effect`, or the mark that waits when none runs and
-    /// nothing else is asked for.
-    pub(super) fn with_due_mark(mut self, effect: ShellEffect) -> (Self, ShellEffect) {
-        if effect != ShellEffect::None || self.marks.running.is_some() {
-            return (self, effect);
+    /// The mark that waits, when none runs: this shell with it running, and its
+    /// call.
+    pub(super) fn due_mark(&self) -> Option<(Self, ShellEffect)> {
+        if self.marks.running.is_some() || self.marks.waiting.is_empty() {
+            return None;
         }
-        let Some((with, row)) = self.marks.waiting.pop_first() else {
-            return (self, effect);
-        };
-        self.marks.running = Some((with, row));
-        (self, ShellEffect::MarkShown { with, row })
+        let mut next = self.clone();
+        let (with, row) = next.marks.waiting.pop_first()?;
+        next.marks.running = Some((with, row));
+        Some((next, ShellEffect::MarkShown { with, row }))
     }
 }
 
@@ -129,8 +128,8 @@ pub(super) fn answered(
                 .filter(|chat| chat.with == with && !newer_waits && chat.news.unknown != Some(row));
             if let Some(chat) = chat {
                 chat.news.unknown = Some(row);
-                chat.loading_newest = true;
-                return Ok((next, ShellEffect::LoadPage { with, older: None }));
+                let effect = next.ask_page(None);
+                return Ok((next, effect));
             }
         }
         Err(ShownFault::Unclassified) => {}

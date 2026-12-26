@@ -5,7 +5,7 @@
 //! cause of a removal that is not finished the page holds.
 
 use super::conversation::{chatting, listed};
-use super::{moved, port, refused, user};
+use super::{moved, page_comes, port, refused, user};
 use crate::model::shell::devices::{RemoveOffer, first_wait, protection_of, remove_offer};
 use crate::model::shell::{DevicesPage, Op, Page, PortAnswer, Refusal, Shell, ShellEffect};
 use crate::model::shell::{ShellEvent, UserEvent};
@@ -305,14 +305,7 @@ fn one_line() -> HistorySlice {
 /// read of the devices that follows it.
 fn opened_chat(mut shell: Shell, byte: u8) -> (Shell, Op) {
     moved(&mut shell, user(UserEvent::ChatPressed(key(byte))));
-    let effect = moved(
-        &mut shell,
-        port(PortAnswer::PageLoaded {
-            with: key(byte),
-            older: None,
-            answer: Ok(one_line()),
-        }),
-    );
+    let effect = page_comes(&mut shell, None, Ok(one_line()));
     (shell, op_of(&effect))
 }
 
@@ -338,14 +331,7 @@ fn a_conversation_that_opens_reads_the_devices_once_after_its_first_page() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
-    let effect = moved(
-        &mut shell,
-        port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(one_line()),
-        }),
-    );
+    let effect = page_comes(&mut shell, None, Ok(one_line()));
     assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
 }
 

@@ -67,7 +67,7 @@ pub enum Beside {
 #[must_use]
 pub const fn offers_again(state: Delivery) -> bool {
     match state {
-        Delivery::NotDelivered(_) | Delivery::NoAnswer => true,
+        Delivery::NotDelivered | Delivery::Unconfirmed(_) | Delivery::NoAnswer => true,
         Delivery::Waiting
         | Delivery::Paused
         | Delivery::Sent
@@ -127,10 +127,15 @@ fn marks_of(lines: &[&Line]) -> BTreeMap<HistoryPosition, Mark> {
     marks
 }
 
-/// The places of the own messages of `lines`, oldest first, that a second send
-/// can be about while an own message below them has the same text: a later one of
-/// `lines`, or one of `below`, the texts of the own rows after them.
-fn with_a_copy_below<'a>(
+/// The places of the own messages of `lines`, oldest first, in a state of
+/// [`offers_again`] that have an own message with the same text below them: a later
+/// one of `lines`, whatever its state, or one of `below`, the texts of the own rows
+/// after them that wait or were refused.
+///
+/// Hide retry when a later outgoing message has identical text, even if it was
+/// sent independently. This comparison does not establish that the earlier
+/// message was retried.
+fn rows_with_same_text_below<'a>(
     lines: &[&Line],
     below: impl Iterator<Item = &'a MessageText>,
 ) -> HashSet<HistoryPosition> {
@@ -158,7 +163,7 @@ pub(in crate::model) fn drawn_of<'a, 'b>(
     no_retry: impl Fn(&Line) -> bool,
 ) -> Vec<Drawn<'a>> {
     let marks = marks_of(&lines);
-    let copied = with_a_copy_below(&lines, below);
+    let same_text_below = rows_with_same_text_below(&lines, below);
     let waits =
         |line: &&&Line| line.direction == Direction::Sent && state_of(line) == Delivery::Waiting;
     let newest_waiting = lines
@@ -174,8 +179,8 @@ pub(in crate::model) fn drawn_of<'a, 'b>(
             line,
             mark: marks.get(&line.at).copied(),
             no_retry: line.direction == Direction::Sent
-                && (copied.contains(&line.at) || no_retry(line)),
-            beside: if copied.contains(&line.at) {
+                && (same_text_below.contains(&line.at) || no_retry(line)),
+            beside: if same_text_below.contains(&line.at) {
                 Beside::SameTextBelow
             } else if newest_waiting == Some(line.at) {
                 Beside::UntilAnswer
@@ -193,16 +198,21 @@ pub(in crate::model) fn drawn_of<'a, 'b>(
 
 impl Shell {
     /// This shell without the marks of the messages to `with` that were sent again
-    /// and whose second message came with a page: its text says it from now on.
+    /// in this run and have a read message with the same text below: from now on
+    /// that text hides their button.
+    ///
+    /// Hide retry when a later outgoing message has identical text, even if it was
+    /// sent independently. This comparison does not establish that the earlier
+    /// message was retried.
     pub(super) fn without_shown_copies(mut self, with: AccountKey) -> Self {
         let Some(chat) = self.chat().filter(|chat| chat.with == with) else {
             return self;
         };
         let lines: Vec<&Line> = chat.lines.values().collect();
-        let copied = with_a_copy_below(&lines, std::iter::empty());
+        let same_text_below = rows_with_same_text_below(&lines, std::iter::empty());
         let shown: HashSet<RowKey> = lines
             .iter()
-            .filter(|line| copied.contains(&line.at))
+            .filter(|line| same_text_below.contains(&line.at))
             .map(|line| line.row)
             .collect();
         if let Some(rows) = self.sent_again.get_mut(&with) {
@@ -266,7 +276,7 @@ impl Shell {
 /// "Try again" under the message `row`: a new send of the text it is drawn
 /// with, pending last. The text is in the history already, so nothing is stored
 /// before the send. The message keeps its state; the composer is not
-/// touched. Refused for a message in any state but the two of [`offers_again`],
+/// touched. Refused for a message in any state but the ones of [`offers_again`],
 /// and for one that was sent again already or whose text stands below.
 pub(super) fn retry(shell: &Shell, row: RowKey) -> Step {
     let (chat, _) = writable(shell)?;
@@ -325,7 +335,7 @@ fn stored(
     }
     // A read of the profile before the message was stored can still name it.
     next.forget_unsent(to, outcome.row);
-    let Some(mut chat) = next.chat().filter(|chat| chat.with == to).cloned() else {
+    let Some(chat) = next.chat_mut().filter(|chat| chat.with == to) else {
         return (next, ShellEffect::None);
     };
     chat.cuts
@@ -342,16 +352,12 @@ fn stored(
         // The chat holds the message just stored, so it is not empty.
         chat.read = Stored::Reading;
     }
-    let effect = if !drawn && !chat.loading_newest {
-        chat.loading_newest = true;
-        ShellEffect::LoadPage {
-            with: to,
-            older: None,
-        }
-    } else {
+    let effect = if drawn || chat.reads_newest() {
         read_of(to, open)
+    } else {
+        next.ask_page(None)
     };
-    (next.with_chat(chat).without_shown_copies(to), effect)
+    (next.without_shown_copies(to), effect)
 }
 
 /// The send of `ticket` to `to` was refused with `fault`.
@@ -425,15 +431,19 @@ pub(super) fn read_of(with: AccountKey, rows: Vec<RowKey>) -> ShellEffect {
 /// The own messages `rows` to `with` are now as told. A message that is not
 /// in view needs nothing: its page brings its state.
 fn told(shell: &Shell, with: AccountKey, rows: &[(RowKey, Told)]) -> Shell {
-    let Some(mut chat) = shell.chat().filter(|chat| chat.with == with).cloned() else {
-        return shell.clone();
-    };
-    for line in chat.lines.values_mut() {
-        if let Some((_, now)) = rows.iter().find(|(row, _)| *row == line.row) {
-            line.delivery = Some(line.delivery.map_or(*now, |last| last.newest(*now)));
+    let mut next = shell.clone();
+    let now_of = |line: &Line| rows.iter().find(|(row, _)| *row == line.row);
+    let chat = next
+        .chat_mut()
+        .filter(|chat| chat.with == with && chat.lines.values().any(|line| now_of(line).is_some()));
+    if let Some(chat) = chat {
+        for line in chat.lines_mut().values_mut() {
+            if let Some((_, now)) = now_of(line) {
+                line.delivery = Some(line.delivery.map_or(*now, |last| last.newest(*now)));
+            }
         }
     }
-    shell.with_chat(chat)
+    next
 }
 
 /// The own message `row` to `with` changed its state. It can be the newest one
@@ -460,14 +470,13 @@ pub(super) fn read(
     with: AccountKey,
     rows: &[(RowKey, Told)],
 ) -> (Shell, ShellEffect) {
-    let next = told(shell, with, rows);
-    let Some(mut chat) = next
-        .chat()
+    let mut next = told(shell, with, rows);
+    let Some(chat) = next
+        .chat_mut()
         .filter(|chat| chat.with == with && chat.owed == Owed::Devices)
-        .cloned()
     else {
         return (next, ShellEffect::None);
     };
     chat.owed = Owed::Nothing;
-    devices::ask(next.with_chat(chat))
+    devices::ask(next)
 }

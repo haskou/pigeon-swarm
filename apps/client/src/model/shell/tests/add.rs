@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The add flow: one test per row of its table, one per refusal.
 
-use super::{moved, op, refused, reload, report, user};
+use super::{moved, op, page_asked, refused, reload, report, user};
 use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Check, Main, OwnCard, PortAnswer, Qr, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent, Way,
@@ -523,13 +523,7 @@ fn a_store_error_after_the_account_was_kept_opens_the_chat() {
     let kept = known_as(6, "Ana", AddedBy::Card, HasWritten::NoneStored);
     for mut shell in both_ways() {
         let effect = moved(&mut shell, ended(Ok(AddAnswer::Kept(kept.clone()))));
-        assert_eq!(
-            effect,
-            ShellEffect::LoadPage {
-                with: key(6),
-                older: None
-            }
-        );
+        assert_eq!(page_asked(&effect), (key(6), None));
         assert_eq!(shell.add, None);
         assert!(matches!(&shell.main, Main::Conversation(chat) if chat.with == key(6)));
         assert_eq!(shell.row(key(6)), Some(&kept));

@@ -9,9 +9,7 @@ use super::conversation::{ada, chatting, read};
 use super::stream::region;
 use super::{Run, held, say, sheet};
 use crate::components::icon::IconName;
-use crate::model::shell::{
-    Main, PortAnswer, SPOKEN_EVERY, SendTicket, Shell, ShellEvent, UserEvent,
-};
+use crate::model::shell::{PortAnswer, SPOKEN_EVERY, SendTicket, Shell, ShellEvent, UserEvent};
 use crate::port::chat::{
     ChatEvent, ChatPage, ChatRowLine, ContactLine, ContactName, Direction, HistoryFault, Line,
     MessageText, NotSavedWhy, ShownFault, Trust,
@@ -53,13 +51,10 @@ fn open(unread: u64) -> Shell {
     shell
 }
 
-/// The answer of the page of the messages from `first` to `last`.
-fn page(first: u64, last: u64) -> ShellEvent {
-    ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(lines(first, last))),
-    })
+/// The page of the messages from `first` to `last` came to the open chat of `run`.
+#[track_caller]
+fn page(run: &mut Run, first: u64, last: u64) -> Vec<Mutation> {
+    run.page_comes(None, Ok(slice(lines(first, last))))
 }
 
 /// The chat with Ada opened by a press, with `unread` new messages, and its page
@@ -67,20 +62,15 @@ fn page(first: u64, last: u64) -> ShellEvent {
 fn opened(unread: u64, first: u64, last: u64) -> Shell {
     let mut shell = super::open_with_two();
     shell.chats.rows = vec![listed(1, "Ada", unread, last)];
-    for event in [
-        ShellEvent::User(UserEvent::ChatPressed(key(1))),
-        page(first, last),
-    ] {
-        shell.apply(event);
-    }
+    shell.apply(ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    let page = shell.page_answer(None, Ok(slice(lines(first, last))));
+    shell.apply(page);
     shell
 }
 
 /// `shell` after the page said that the end of the chat is out of view.
 fn away(mut shell: Shell) -> Shell {
-    let Main::Conversation(chat) = &shell.main else {
-        panic!("a conversation");
-    };
+    let chat = shell.chat().expect("a conversation");
     let place = chat.end_place().expect("an end mark");
     shell.apply(ShellEvent::End {
         place,
@@ -91,7 +81,8 @@ fn away(mut shell: Shell) -> Shell {
 
 /// `shell` after a message came to the open chat.
 fn heard(mut shell: Shell) -> Shell {
-    shell.apply(page(4, 4));
+    let event = shell.page_answer(None, Ok(slice(lines(4, 4))));
+    shell.apply(event);
     shell
 }
 
@@ -348,9 +339,8 @@ fn without_a_message_box_the_text_in_its_place_takes_the_focus() {
     paused.contacts.rows[0].trust = Trust::KeysChangedVerified;
     paused.chats.rows[0].contact.trust = Trust::KeysChangedVerified;
     let mut off = away(open(0));
-    if let Main::Conversation(chat) = &mut off.main {
-        chat.fault = Some(HistoryFault::Damaged);
-    }
+    let damaged = off.page_answer(None, Err(HistoryFault::Damaged));
+    off.apply(damaged);
     for (shell, class) in [(paused, "hold-words"), (off, "composer off")] {
         let mut run = Run::at(shell);
         assert!(run.press(ShellControl::Newest));
@@ -369,7 +359,7 @@ fn without_a_message_box_the_text_in_its_place_takes_the_focus() {
 #[test]
 fn a_send_from_the_middle_of_the_chat_draws_a_new_list_and_a_message_that_comes_does_not() {
     let mut run = Run::at(away(open(0)));
-    let edits = run.apply(page(4, 4));
+    let edits = page(&mut run, 4, 4);
     assert_eq!(boxes(&edits), 0, "{edits:?}");
     assert!(!run.html().contains("m4."), "it waits");
     let edits = run.apply(ShellEvent::User(UserEvent::SendSubmitted {
@@ -448,7 +438,7 @@ fn a_message_that_comes_is_spoken_of_at_most_once_in_the_time_the_port_waits() {
     for language in LANGUAGES {
         let mut run = Run::speaking(open(0), language);
         assert_eq!(region(&run.html()), "");
-        run.apply(page(4, 4));
+        page(&mut run, 4, 4);
         idle(&mut run);
         assert_eq!(region(&run.html()), spoken_new(language));
         let pauses = |run: &Run| {
@@ -457,7 +447,7 @@ fn a_message_that_comes_is_spoken_of_at_most_once_in_the_time_the_port_waits() {
             calls.iter().filter(is_pause).count()
         };
         assert_eq!(pauses(&run), 1);
-        let edits = run.apply(page(5, 5));
+        let edits = page(&mut run, 5, 5);
         let makes_it = |edits: &[Mutation]| {
             let words = words_of(language).plain(text::SPOKEN_NEW).to_string();
             edits.iter().any(
@@ -472,7 +462,7 @@ fn a_message_that_comes_is_spoken_of_at_most_once_in_the_time_the_port_waits() {
         run.chat.end_the_pause();
         idle(&mut run);
         assert_eq!(pauses(&run), 2, "nothing came");
-        let edits = run.apply(page(6, 6));
+        let edits = page(&mut run, 6, 6);
         assert!(makes_it(&edits), "a new element: {edits:?}");
     }
 }

@@ -14,11 +14,12 @@ use std::sync::Arc;
 
 use crate::model::shell::delivery::drawn_of;
 use crate::model::shell::{
-    Chats, Column, Contacts, Conversation, Drawn, LeftUnsent, Mark, MessageKey, Names, Refusal,
+    Chats, Column, Contacts, Conversation, Drawn, LeftUnsent, Mark, MessageKey, Names, Op,
+    PageRead, Refusal,
 };
 use crate::port::chat::{
     AccountKey, ChatPage, ContactLine, ContactPage, ContactsCursor, Delivery, HistoryFault,
-    HistoryPosition, HistorySlice, KnownNames, ListFault, Me, Rest, StoredRequests,
+    HistorySlice, KnownNames, ListFault, Me, Rest, StoredRequests,
 };
 
 pub mod deletion;
@@ -45,12 +46,15 @@ pub struct Removed {
     /// The first page of both lists was read.
     pub listed: bool,
     /// The open chat.
-    pub chat: Option<Conversation>,
+    chat: Option<Conversation>,
+    /// The number the next read of a page takes. A chat that opens takes the one of
+    /// its first read as the number of its opening.
+    next_read: u64,
     /// Whether message requests are stored on this device.
     pub requests: StoredRequests,
     /// The account is being locked: nothing of it is held, and only the answer
     /// of the lock is taken.
-    pub locking: bool,
+    locking: bool,
     /// Where the deletion of the account data stands.
     pub deletion: Deletion,
 }
@@ -115,12 +119,10 @@ pub enum RemovedEvent {
     ContactsLoaded(Result<ContactPage, ListFault>),
     /// The page after the contacts was read.
     MoreLoaded(Result<ContactPage, ListFault>),
-    /// A page of the chat with `with`, asked with `older`, was read.
+    /// A page of a chat was read.
     PageLoaded {
-        /// The contact.
-        with: AccountKey,
-        /// The place the page was asked to end before; `None` for the newest.
-        older: Option<HistoryPosition>,
+        /// The read that asked.
+        read: PageRead,
         /// The page, or why not.
         answer: Result<HistorySlice, HistoryFault>,
     },
@@ -174,13 +176,8 @@ pub enum RemovedEffect {
     },
     /// Read the page of contacts after the cursor.
     LoadMore(ContactsCursor),
-    /// Read a page of the history.
-    LoadPage {
-        /// The contact.
-        with: AccountKey,
-        /// The place the page ends before; `None` for the newest.
-        older: Option<HistoryPosition>,
-    },
+    /// Read a page of the history. The answer comes back with the read.
+    LoadPage(PageRead),
     /// Close the account.
     Lock,
     /// The account is closed: the window reads the folder again, as after a
@@ -220,7 +217,8 @@ const fn never_sent(state: Delivery) -> Delivery {
         | Delivery::Partly(Rest::NoAnswer | Rest::Lost)
         | Delivery::NoAnswer
         | Delivery::NotKnown
-        | Delivery::NotDelivered(_) => state,
+        | Delivery::Unconfirmed(_)
+        | Delivery::NotDelivered => state,
     }
 }
 
@@ -228,6 +226,18 @@ const fn never_sent(state: Delivery) -> Delivery {
 type Step = Result<(Removed, RemovedEffect), Refusal>;
 
 impl Removed {
+    /// The open chat.
+    #[must_use]
+    pub const fn chat(&self) -> Option<&Conversation> {
+        self.chat.as_ref()
+    }
+
+    /// Whether the account is being locked.
+    #[must_use]
+    pub const fn is_locking(&self) -> bool {
+        self.locking
+    }
+
     /// The app as the window first shows it: the screen that says that the
     /// device was removed. Nothing was read.
     #[must_use]
@@ -240,6 +250,7 @@ impl Removed {
             contacts: Contacts::empty(),
             listed: false,
             chat: None,
+            next_read: 0,
             requests: StoredRequests::None,
             locking: false,
             deletion: Deletion::Idle,
@@ -370,16 +381,16 @@ impl Removed {
             )),
             RemovedEvent::ChatPressed(account) => self.open(account),
             RemovedEvent::OlderPressed => {
-                let chat = self.chat.as_ref().ok_or(Refusal::Unexpected)?;
-                let (next, older) = chat.asking_older()?;
-                let effect = RemovedEffect::LoadPage {
-                    with: chat.with,
-                    older: Some(older),
-                };
-                Ok((self.with_chat(next), effect))
+                let mut next = self.clone();
+                let number = next.take_read();
+                let chat = next.chat.as_mut().ok_or(Refusal::Unexpected)?;
+                let older = chat.next_older()?;
+                let read = chat.asks(Op::new(number), Some(older));
+                Ok((next, RemovedEffect::LoadPage(read)))
             }
             RemovedEvent::MoreTextPressed(message) => {
-                let mut chat = self.chat.clone().ok_or(Refusal::Unexpected)?;
+                let mut next = self.clone();
+                let chat = next.chat.as_mut().ok_or(Refusal::Unexpected)?;
                 let text = match message {
                     MessageKey::Stored(row) => chat.line(row).map(|line| &line.text),
                     MessageKey::Unsent(row) => chat.unsent_text(row),
@@ -389,7 +400,7 @@ impl Removed {
                 };
                 let text = text.ok_or(Refusal::Unexpected)?.clone();
                 chat.cuts.more(message, text.as_text())?;
-                Ok((self.with_chat(chat), RemovedEffect::None))
+                Ok((next, RemovedEffect::None))
             }
             RemovedEvent::MorePressed => self.more(),
             RemovedEvent::LockPressed => Ok((
@@ -424,19 +435,12 @@ impl Removed {
                 RemovedEffect::None,
             )),
             RemovedEvent::MoreLoaded(answer) => Ok(self.more_loaded(answer)),
-            RemovedEvent::PageLoaded {
-                with,
-                older,
-                answer,
-            } => {
-                let chat = self
-                    .chat
-                    .as_ref()
-                    .filter(|chat| chat.with == with)
-                    .ok_or(Refusal::Unexpected)?;
+            RemovedEvent::PageLoaded { read, answer } => {
+                let mut next = self.clone();
+                let chat = next.chat.as_mut().ok_or(Refusal::Unexpected)?;
                 // No message is followed: no node is asked, so its state stays as it was read.
-                let (next, _) = chat.answered(older, answer)?;
-                Ok((self.with_chat(next), RemovedEffect::None))
+                chat.answered(read, answer)?;
+                Ok((next, RemovedEffect::None))
             }
             RemovedEvent::Locked | RemovedEvent::Deletion(_) => Err(Refusal::Unexpected),
         }
@@ -506,13 +510,22 @@ impl Removed {
         {
             return Ok((self.clone(), RemovedEffect::None));
         }
-        Ok((
-            self.with_chat(Conversation::new(account)),
-            RemovedEffect::LoadPage {
-                with: account,
-                older: None,
-            },
-        ))
+        let mut next = self.clone();
+        let number = next.take_read();
+        let mut chat = Conversation {
+            opening: number,
+            ..Conversation::new(account)
+        };
+        let read = chat.asks(Op::new(number), None);
+        next.chat = Some(chat);
+        Ok((next, RemovedEffect::LoadPage(read)))
+    }
+
+    /// The number of the next read of a page, which it takes.
+    const fn take_read(&mut self) -> u64 {
+        let number = self.next_read;
+        self.next_read = number.wrapping_add(1);
+        number
     }
 
     /// The contacts after a read of the first page.
@@ -582,14 +595,6 @@ impl Removed {
     fn with_contacts(&self, contacts: Contacts) -> Self {
         Self {
             contacts,
-            ..self.clone()
-        }
-    }
-
-    /// This state with `chat` open.
-    fn with_chat(&self, chat: Conversation) -> Self {
-        Self {
-            chat: Some(chat),
             ..self.clone()
         }
     }

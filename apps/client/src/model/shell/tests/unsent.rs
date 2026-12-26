@@ -6,14 +6,15 @@
 use super::composer::{submit, text, with_ada};
 use super::conversation::{chatting, conversation, listed};
 use super::delivery::{FAILED, again, with_states};
-use super::{enter, moved, port, refused, unsent, user};
+use super::{enter, moved, page_asked, page_comes, port, refused, unsent, user};
 use crate::model::shell::{
-    Beside, ComposerPhase, Full, MessageKey, Names, Outgoing, PortAnswer, Refusal, SendTicket,
-    Shell, ShellEffect, ShellEvent, UnsentDeletion, UserEvent,
+    Beside, ComposerPhase, Ends, Full, MessageKey, Names, Outgoing, PortAnswer, Refusal,
+    SendTicket, Shell, ShellEffect, ShellEvent, UnsentDeletion, UserEvent,
 };
 use crate::port::chat::{
-    ChatEvent, ChatPage, ContactPage, DeleteUnsentFault, Delivery, Direction, HistorySlice, Line,
-    LinkState, SendFault, SendOutcome, StoreFault, Trust, UnsentText, UnsentTexts,
+    AccountKey, ChatEvent, ChatPage, ContactPage, DeleteUnsentFault, Delivery, Direction,
+    HistoryPosition, HistorySlice, Line, LinkState, SendFault, SendOutcome, StoreFault, Trust,
+    UnsentText, UnsentTexts,
 };
 use crate::port::doubles::chat::{
     chat_row, contact, key, line, names_of, own_line, row, sent_at, slice, told,
@@ -53,20 +54,14 @@ pub(super) fn holds(lines: Vec<Line>, texts: &[(u64, &str)]) -> HistorySlice {
     }
 }
 
-/// The answer of the newest page of Ada, `page`.
-pub(super) fn read(page: HistorySlice) -> ShellEvent {
-    port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(page),
-    })
+/// The newest page of Ada, `page`, came.
+#[track_caller]
+pub(super) fn read(shell: &mut Shell, page: HistorySlice) {
+    page_comes(shell, None, Ok(page));
 }
 
-/// The read of the newest page of Ada.
-const READ: ShellEffect = ShellEffect::LoadPage {
-    with: key(1),
-    older: None,
-};
+/// The newest page of Ada, as [`page_asked`] says it.
+const NEWEST: (AccountKey, Option<HistoryPosition>) = (key(1), None);
 
 /// The ticket and what is sent, of `effect`.
 #[track_caller]
@@ -203,12 +198,13 @@ fn an_unsent_message_is_never_sent_without_a_press() {
     let (ticket, _) = send_of(&enter(&mut shell, submit("dos")));
     moved(&mut shell, sent(ticket, Err(SendFault::Unreachable)));
     for _ in 0..3 {
+        let page = shell.page_answer(None, Ok(left_over()));
         for event in [
             port(PortAnswer::ChatsLoaded(Ok(ChatPage {
                 unsent: vec![contact(1, "Ada")],
                 ..ChatPage::default()
             }))),
-            read(left_over()),
+            page,
             ShellEvent::Runtime(ChatEvent::Link(LinkState::Unreachable)),
             ShellEvent::Runtime(ChatEvent::Link(LinkState::Connected)),
             ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
@@ -293,7 +289,7 @@ fn a_replaced_text_that_was_sent_meanwhile_is_read_again_and_says_nothing() {
     moved(&mut shell, sent(first, Err(SendFault::HistoryFull)));
     let (second, _) = send_of(&moved(&mut shell, submit("hola")));
     let effect = moved(&mut shell, stored(second, Err(StoreFault::NotThere)));
-    assert_eq!(effect, READ);
+    assert_eq!(page_asked(&effect), NEWEST);
     let composer = shell.composer(key(1));
     assert_eq!(composer.phase, ComposerPhase::Ready);
     assert_eq!(
@@ -323,14 +319,11 @@ fn a_send_with_no_known_end_is_shown_from_what_the_profile_holds() {
         let (ticket, _) = send_of(&enter(&mut shell, submit("hola")));
         let place = 700 + ticket.value();
         let effect = moved(&mut shell, sent(ticket, Err(fault)));
-        assert_eq!(effect, READ, "{fault:?}");
+        assert_eq!(page_asked(&effect), NEWEST, "{fault:?}");
         assert_eq!(pending(&shell), [("hola", Some(fault))]);
         // It is there still: it was not sent, and can be.
         let mut unsent_still = shell.clone();
-        moved(
-            &mut unsent_still,
-            read(holds(Vec::new(), &[(place, "hola")])),
-        );
+        read(&mut unsent_still, holds(Vec::new(), &[(place, "hola")]));
         assert_eq!(
             pending(&unsent_still),
             [("hola", Some(SendFault::Unclassified))]
@@ -340,7 +333,7 @@ fn a_send_with_no_known_end_is_shown_from_what_the_profile_holds() {
         send_of(&moved(&mut unsent_still, press));
         // It is a message of the history: its row stands for it.
         let line = own_line(place, "hola", told(1, Delivery::Waiting));
-        moved(&mut shell, read(holds(vec![line], &[])));
+        read(&mut shell, holds(vec![line], &[]));
         assert_eq!((left(&shell), pending(&shell)), (vec![], vec![]));
         assert_eq!(conversation(&shell).lines.len(), 1);
     }
@@ -350,17 +343,27 @@ fn a_send_with_no_known_end_is_shown_from_what_the_profile_holds() {
 fn a_page_older_than_a_send_with_no_known_end_does_not_decide_it_for_good() {
     for fault in [SendFault::Closed, SendFault::NotSaved] {
         let mut shell = with_ada();
+        // Asked for before the send began, answered after it ended.
+        let received = ShellEvent::Runtime(ChatEvent::Received { from: key(1) });
+        let ShellEffect::LoadPage(before) = moved(&mut shell, received) else {
+            panic!("no read of a page");
+        };
         let (ticket, _) = send_of(&enter(&mut shell, submit("hola")));
         let place = 700 + ticket.value();
         moved(&mut shell, sent(ticket, Err(fault)));
-        // Asked for before the send began, answered after it ended.
-        moved(&mut shell, read(holds(Vec::new(), &[(place, "hola")])));
+        let page = PortAnswer::PageLoaded {
+            read: before,
+            answer: Ok(holds(Vec::new(), &[(place, "hola")])),
+        };
+        moved(&mut shell, port(page));
         assert_eq!(pending(&shell).len(), 1, "{fault:?}");
+        assert_eq!(conversation(&shell).ends, Ends::AfterThePage);
         // The page that the refusal asked for: it is a message of the history.
         let line = own_line(place, "hola", told(1, Delivery::Waiting));
-        moved(&mut shell, read(holds(vec![line], &[])));
+        read(&mut shell, holds(vec![line], &[]));
         assert_eq!((left(&shell), pending(&shell)), (vec![], vec![]));
         assert_eq!(conversation(&shell).lines.len(), 1, "{fault:?}");
+        assert_eq!(conversation(&shell).ends, Ends::Known);
     }
 }
 
@@ -368,7 +371,7 @@ fn a_page_older_than_a_send_with_no_known_end_does_not_decide_it_for_good() {
 fn a_page_read_while_a_send_runs_leaves_its_row_as_it_is() {
     let mut shell = with_ada();
     enter(&mut shell, submit("hola"));
-    moved(&mut shell, read(holds(Vec::new(), &[])));
+    read(&mut shell, holds(Vec::new(), &[]));
     assert_eq!(pending(&shell), [("hola", None)]);
 }
 
@@ -378,7 +381,7 @@ fn a_text_that_is_not_there_any_more_is_read_again_and_says_nothing() {
     let press = user(UserEvent::RetryUnsentPressed(row(4)));
     let (ticket, _) = send_of(&moved(&mut shell, press));
     let effect = moved(&mut shell, sent(ticket, Err(SendFault::NotThere)));
-    assert_eq!(effect, READ);
+    assert_eq!(page_asked(&effect), NEWEST);
     assert_eq!((left(&shell), pending(&shell)), (vec![], vec![]));
 }
 
@@ -391,13 +394,13 @@ fn a_text_in_the_field_is_not_drawn_as_not_sent_too() {
     moved(&mut shell, user(UserEvent::ChatPressed(key(2))));
     moved(&mut shell, user(UserEvent::ChatPressed(key(1))));
     let place = 700 + ticket.value();
-    moved(&mut shell, read(holds(Vec::new(), &[(place, "hola")])));
+    read(&mut shell, holds(Vec::new(), &[(place, "hola")]));
     assert_eq!(shell.composer(key(1)).refill, Some(text("hola")));
     assert_eq!(left(&shell), Vec::<&str>::new());
     // The control: another text that was not sent is drawn.
-    moved(
+    read(
         &mut shell,
-        read(holds(Vec::new(), &[(place, "hola"), (1, "uno")])),
+        holds(Vec::new(), &[(place, "hola"), (1, "uno")]),
     );
     assert_eq!(left(&shell), ["uno"]);
 }
@@ -444,7 +447,7 @@ fn delete_message_removes_an_unsent_text() {
     // One that is a message already is read again.
     moved(&mut shell, press(5));
     let effect = moved(&mut shell, answer(5, Err(DeleteUnsentFault::NotThere)));
-    assert_eq!(effect, READ);
+    assert_eq!(page_asked(&effect), NEWEST);
     assert_eq!(left(&shell), Vec::<&str>::new());
     // Nothing else is deleted: no message that is not there, none that runs.
     assert_eq!(refused(&mut shell, press(9)), Refusal::Unexpected);

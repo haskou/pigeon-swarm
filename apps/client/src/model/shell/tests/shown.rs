@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use super::conversation::{chatting, conversation, listed};
 use super::requests::{DONE, accepted, accepting};
-use super::{moved, port, refused, user};
+use super::{moved, page_asked, page_comes, port, refused, user};
 use crate::model::shell::{
     EndPlace, FreshLine, FreshWords, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
@@ -85,14 +85,7 @@ fn receives(shell: &mut Shell, byte: u8, place: u64) -> ShellEffect {
         shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(byte) }),
     );
-    moved(
-        shell,
-        port(PortAnswer::PageLoaded {
-            with: key(byte),
-            older: None,
-            answer: Ok(page(place)),
-        }),
-    )
+    page_comes(shell, None, Ok(page(place)))
 }
 
 /// The numbers the rows of Ada and Bruno draw.
@@ -362,20 +355,11 @@ fn a_mark_that_did_not_work_leaves_the_number() {
 fn an_unknown_message_reads_the_page_again_once_for_each_message() {
     let mut shell = open(with_unread(3, 0), 1);
     let unknown = Err(ShownFault::UnknownMessage);
-    let again = ShellEffect::LoadPage {
-        with: key(1),
-        older: None,
-    };
+    let newest = (key(1), None);
     end(&mut shell, true);
-    assert_eq!(moved(&mut shell, marked(1, 7, unknown)), again);
-    moved(
-        &mut shell,
-        port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(page(7)),
-        }),
-    );
+    let effect = moved(&mut shell, marked(1, 7, unknown));
+    assert_eq!(page_asked(&effect), newest);
+    page_comes(&mut shell, None, Ok(page(7)));
     end(&mut shell, false);
     assert_eq!(end(&mut shell, true), mark(1, 7));
     let effect = moved(&mut shell, marked(1, 7, unknown));
@@ -383,7 +367,8 @@ fn an_unknown_message_reads_the_page_again_once_for_each_message() {
     receives(&mut shell, 1, 8);
     moved(&mut shell, chats(1, 0));
     assert_eq!(end(&mut shell, true), mark(1, 8));
-    assert_eq!(moved(&mut shell, marked(1, 8, unknown)), again);
+    let effect = moved(&mut shell, marked(1, 8, unknown));
+    assert_eq!(page_asked(&effect), newest);
 }
 
 #[test]
@@ -456,14 +441,7 @@ fn marks_at_the_retention(size: u64, kept: u64) -> (HistoryPosition, HistoryPosi
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
-    moved(
-        &mut shell,
-        port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(page_of(size, kept, 501)),
-        }),
-    );
+    page_comes(&mut shell, None, Ok(page_of(size, kept, 501)));
     let second = conversation(&shell).end_place().expect("an end mark").at;
     let effect = end(&mut shell, true);
     (first, second, effect)

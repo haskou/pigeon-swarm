@@ -244,6 +244,7 @@ fn a_folder_others_can_reach_names_the_object_to_correct() {
             DataDirError::ExtendedAcl {
                 path: folder(),
                 object: PathBuf::from("/home"),
+                reason: pigeon_platform::AclRefusal::GrantsAccess,
             },
             "/home",
         ),
@@ -259,6 +260,16 @@ fn a_folder_others_can_reach_names_the_object_to_correct() {
     ] {
         assert_window(&judged(refused), RefusalNotice::NotPrivate, object);
     }
+}
+
+#[test]
+fn an_access_list_that_could_not_be_read_names_its_object_and_blames_no_other_user() {
+    let refusal = judged(DataDirError::ExtendedAcl {
+        path: folder(),
+        object: PathBuf::from("/home"),
+        reason: pigeon_platform::AclRefusal::Unreadable,
+    });
+    assert_window(&refusal, RefusalNotice::AccessNotChecked, "/home");
 }
 
 #[test]

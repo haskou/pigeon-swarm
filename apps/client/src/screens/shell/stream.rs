@@ -27,7 +27,12 @@ use crate::text::shell::chat as text;
 
 /// The key of the box of `chat`. It never reaches the page.
 fn stream_key(chat: &Conversation) -> String {
-    format!("{:?}-{}-{}", chat.with.bytes(), chat.opening, chat.starts())
+    format!(
+        "{:?}-{}-{}",
+        chat.with().bytes(),
+        chat.opening(),
+        chat.starts()
+    )
 }
 
 /// The scroll box of `chat` around `children`, and its status region unless a
@@ -52,7 +57,7 @@ pub fn ChatStream(
             }
         }
         if speaks {
-            Status { last: chat.cuts.last(), said: chat.news.spoken.said() }
+            Status { last: chat.cuts().last(), said: chat.said() }
         }
     }
 }

@@ -74,7 +74,10 @@ pub(crate) enum AncestorRefusal {
     /// On macOS: an ancestor has an extended ACL that grants access or cannot
     /// be read.
     #[cfg(target_os = "macos")]
-    ExtendedAcl { ancestor: PathBuf },
+    ExtendedAcl {
+        ancestor: PathBuf,
+        reason: crate::AclRefusal,
+    },
 }
 
 /// Walks `/` down to the parent of `resolved` with `lstat` and refuses the
@@ -99,9 +102,10 @@ pub(crate) fn check_ancestors(resolved: &Path, user: u32) -> Result<(), Ancestor
             });
         }
         #[cfg(target_os = "macos")]
-        crate::owner_only::judge_path_no_follow(ancestor).map_err(|_refusal| {
+        crate::owner_only::judge_path_no_follow(ancestor).map_err(|reason| {
             AncestorRefusal::ExtendedAcl {
                 ancestor: ancestor.to_owned(),
+                reason,
             }
         })?;
     }

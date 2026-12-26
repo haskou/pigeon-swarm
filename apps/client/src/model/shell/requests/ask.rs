@@ -20,12 +20,18 @@ use crate::port::chat::{
     RequestsDeleted, TextsFault,
 };
 
-/// Whether a deletion can be tried again after one that failed with `fault`.
+/// Whether a deletion can be tried again after one that failed with `fault`: not
+/// after a record that does not read back, which a second press meets again, and
+/// not once the account is closed.
 #[must_use]
 pub const fn may_delete(fault: Option<RequestDeleteFault>) -> bool {
     !matches!(
         fault,
-        Some(RequestDeleteFault::Unreadable | RequestDeleteFault::Closed)
+        Some(
+            RequestDeleteFault::Unreadable
+                | RequestDeleteFault::HistoryUnreadable
+                | RequestDeleteFault::Closed
+        )
     )
 }
 
@@ -332,6 +338,7 @@ pub(in crate::model::shell) fn deleted(
         Err(RequestDeleteFault::Accepted) => ended(closed.saying(Said::Gone), with, true),
         Err(
             fault @ (RequestDeleteFault::Unreadable
+            | RequestDeleteFault::HistoryUnreadable
             | RequestDeleteFault::Store
             | RequestDeleteFault::Closed
             | RequestDeleteFault::Unclassified),

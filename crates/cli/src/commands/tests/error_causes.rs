@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Every command error that wraps another error names only its own level in its
 //! `Display` and keeps the wrapped error as its `source`, so the chain printer
-//! shows the cause once (`docs/guide/cli.md`, "Exit codes").
+//! shows the cause once (`docs/guide/cli.md`, "Exit codes"). A refused password
+//! file is told with its reason.
 
 use std::{error::Error as _, io};
 
 use pigeon_crypto::error::SeedError;
+use pigeon_platform::{AclRefusal, key_files::NotOwnerOnly};
 use pigeon_sdk::{LinkingError, RecoveryError, error::SdkError, linking::StepFourError};
 
 use crate::commands::{CommandError, linking::LinkingFailure};
@@ -136,5 +138,43 @@ fn a_code_that_may_be_live_names_itself_and_leaves_the_end_that_caused_it_to_the
         cause.source().map(ToString::to_string),
         Some(LinkingError::Ended.to_string()),
         "the end's own cause follows it, once"
+    );
+}
+
+/// The text for a password file refused for `reason`.
+fn password_file_text(reason: NotOwnerOnly) -> String {
+    CommandError::PasswordFileNotPrivate {
+        path: "/srv/shared/password".to_owned(),
+        reason,
+    }
+    .to_string()
+}
+
+#[test]
+fn a_password_file_whose_mode_lets_others_in_is_told_with_the_mode_that_closes_it() {
+    assert_eq!(
+        password_file_text(NotOwnerOnly::OpenToOthers),
+        "the password file /srv/shared/password can be read by other users; restrict it to its \
+         owner (chmod 600) and try again"
+    );
+}
+
+#[test]
+fn a_password_file_whose_access_list_grants_access_is_told_with_that_reason() {
+    assert_eq!(
+        password_file_text(NotOwnerOnly::ExtendedAcl(AclRefusal::GrantsAccess)),
+        "the password file /srv/shared/password has an access list (extended ACL) that may give \
+         access to others, whatever its mode says; use a private folder of your own, or ask the \
+         administrator of this computer"
+    );
+}
+
+#[test]
+fn a_password_file_whose_access_list_cannot_be_read_is_told_with_that_reason() {
+    assert_eq!(
+        password_file_text(NotOwnerOnly::ExtendedAcl(AclRefusal::Unreadable)),
+        "the access list (extended ACL) of the password file /srv/shared/password could not be \
+         read, so nothing shows that others have no access; use a private folder of your own, or \
+         ask the administrator of this computer"
     );
 }

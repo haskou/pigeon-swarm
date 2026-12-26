@@ -135,6 +135,7 @@ requests-delete-rest-text =
     }
 requests-delete-failed-title = Nothing was deleted.
 requests-delete-failed-unreadable = This device cannot read this request.
+requests-delete-failed-history = The history stored on this device could not be checked.
 requests-delete-failed-other = Try again. If this keeps happening, close Pigeon Swarm and start it again.
 
 ## The setting that refuses strangers, on the privacy page

@@ -8,21 +8,20 @@ use std::time::{Duration, SystemTime};
 
 use pigeon_platform::utc_offset::{LocalOffset, UtcOffset};
 
-use super::variants::{
-    DELIVERY_STATES, HISTORY_FAULTS, NOT_DELIVERED_REASONS, SEND_FAULTS, TRUSTS,
-};
-use super::{Run, open_with, said_clock, said_day, say, sheet};
+use super::dialogs::after;
+use super::variants::{DELIVERY_STATES, ENDED_REASONS, HISTORY_FAULTS, SEND_FAULTS, TRUSTS};
+use super::{Run, changed, open_with, said_clock, said_day, say, sheet};
 use crate::components::icon::IconName;
 use crate::model::shell::strings::chat as chat_strings;
 use crate::model::shell::strings::trust as trust_strings;
 use crate::model::shell::{
     Check, Composer, ComposerPhase, Conversation, Excess, LeftUnsent, Link, LocalLine, Main, Mark,
     MessageKey, Number, Outcome, Pending, PortAnswer, SendTicket, Shell, ShellEffect, ShellEvent,
-    Stored, TextOf, UserEvent,
+    TextOf, UserEvent,
 };
 use crate::port::chat::{
-    AddedBy, ContactLine, ContactName, Delivery, Direction, HasWritten, HistoryFault, Line,
-    LinkState, MAX_MESSAGE_BYTES, MessageText, NotDeliveredWhy, Rest, SendFault, StartFault,
+    AddedBy, ContactLine, ContactName, Delivery, Direction, HasWritten, HistoryFault, HistorySlice,
+    Line, LinkState, MAX_MESSAGE_BYTES, MessageText, Rest, SendFault, SendOutcome, StartFault,
     StoreFault, Trust,
 };
 use crate::port::devices::DeviceState;
@@ -82,32 +81,81 @@ pub(super) fn ada(trust: Trust) -> ContactLine {
 
 /// The conversation with key 1, its newest page read, holding `lines`.
 pub(super) fn read(lines: Vec<Line>) -> Conversation {
-    let mut chat = Conversation::new(key(1));
-    chat.loading_newest = false;
-    chat.read = Stored::Read;
-    for one in lines {
-        chat.lines.insert(one.at, one);
+    read_page(slice(lines))
+}
+
+/// The conversation with key 1 after `page`, its newest one, came.
+pub(super) fn read_page(page: HistorySlice) -> Conversation {
+    let mut shell = chatting(ada(Trust::NotVerified), Conversation::new(key(1)));
+    let page = shell.page_answer(None, Ok(page));
+    let outcome = shell.apply(page);
+    if let Outcome::Moved(ShellEffect::ReadDelivery { with, .. }) = outcome {
+        let rows = Vec::new();
+        shell.apply(ShellEvent::Port(PortAnswer::DeliveryRead { with, rows }));
     }
-    chat
+    shell.chat().expect("the chat is open").clone()
+}
+
+/// The chat with Ada after a read of its newest page that failed with `fault`.
+pub(super) fn faulty(fault: HistoryFault) -> Shell {
+    let mut shell = chatting(ada(Trust::NotVerified), read(Vec::new()));
+    let failed = shell.page_answer(None, Err(fault));
+    shell.apply(failed);
+    shell
+}
+
+/// The conversation with key 1 after a send that went ahead to keys that changed.
+/// It holds no message.
+fn warned() -> Conversation {
+    let (to, ticket) = (key(1), SendTicket::new(0));
+    let mut shell = chatting(ada(Trust::NotVerified), read(Vec::new()));
+    let outcome = SendOutcome {
+        warned: true,
+        slice: slice(Vec::new()),
+        ..sent_at(0, "Hi Ada")
+    };
+    let text = MessageText::new("Hi Ada".to_owned());
+    for event in [
+        ShellEvent::User(UserEvent::SendSubmitted { to, text }),
+        ShellEvent::Port(PortAnswer::TextStored {
+            to,
+            ticket,
+            answer: Ok(row(0)),
+        }),
+        ShellEvent::Port(PortAnswer::Sent {
+            to,
+            ticket,
+            answer: Ok(outcome),
+        }),
+    ] {
+        let taken = shell.apply(event);
+        assert!(matches!(taken, Outcome::Moved(_)), "{taken:?}");
+    }
+    // The page that follows the send does not bring the message, so the chat
+    // still holds none and has its first lines.
+    let page = shell.page_answer(None, Ok(slice(Vec::new())));
+    shell.apply(page);
+    shell.chat().expect("the chat is open").clone()
 }
 
 /// The account of "Sam Rivera" with `row`, in the conversation `chat`.
 pub(super) fn chatting(row: ContactLine, chat: Conversation) -> Shell {
-    Shell {
-        main: Main::Conversation(chat),
-        ..open_with(me("Sam Rivera", "sam"), vec![row], 0)
-    }
+    changed(open_with(me("Sam Rivera", "sam"), vec![row], 0), |shell| {
+        *shell.main_mut() = Main::Conversation(chat);
+    })
+}
+
+/// One message of each side.
+fn talk() -> Vec<Line> {
+    vec![
+        line(0, Direction::Received, "Hi Sam", NOV_12_0905),
+        line(1, Direction::Sent, "Hi Ada", NOV_13_1830),
+    ]
 }
 
 /// A conversation with "Ada" with one message of each side.
 pub(super) fn talking() -> Shell {
-    chatting(
-        ada(Trust::NotVerified),
-        read(vec![
-            line(0, Direction::Received, "Hi Sam", NOV_12_0905),
-            line(1, Direction::Sent, "Hi Ada", NOV_13_1830),
-        ]),
-    )
+    chatting(ada(Trust::NotVerified), read(talk()))
 }
 
 /// The conversation with "Ada", who is `row`, with one own message for each of
@@ -128,11 +176,7 @@ pub(super) fn own_messages(row: ContactLine, states: &[Delivery]) -> Shell {
 pub(super) fn three_sends() -> Shell {
     own_messages(
         ada(Trust::NotVerified),
-        &[
-            Delivery::Waiting,
-            Delivery::NotDelivered(Some(NotDeliveredWhy::Unacknowledged)),
-            Delivery::Sent,
-        ],
+        &[Delivery::Waiting, Delivery::NotDelivered, Delivery::Sent],
     )
 }
 
@@ -171,10 +215,9 @@ pub(super) fn pending(
     failed: Option<SendFault>,
 ) -> Shell {
     // Sent after every message the open chat shows.
-    let after = match &shell.main {
-        Main::Conversation(chat) => chat.lines.keys().next_back().copied(),
-        Main::Home | Main::Contact(_) | Main::Requests(_) => None,
-    };
+    let after = shell
+        .chat()
+        .and_then(|chat| Some(shell.drawn(chat).last()?.line.at));
     shell.pending.entry(key(1)).or_default().push(Pending {
         after,
         ..pending_row(number, text, failed)
@@ -199,12 +242,7 @@ fn type_and_send(run: &mut Run, text: &str) -> bool {
 fn states_of_every_variant() -> Vec<(String, Shell)> {
     let mut states = Vec::new();
     for &fault in HISTORY_FAULTS {
-        let mut chat = read(Vec::new());
-        chat.fault = Some(fault);
-        states.push((
-            format!("{fault:?}"),
-            chatting(ada(Trust::NotVerified), chat),
-        ));
+        states.push((format!("{fault:?}"), faulty(fault)));
     }
     for &fault in SEND_FAULTS {
         states.push((
@@ -219,13 +257,10 @@ fn states_of_every_variant() -> Vec<(String, Shell)> {
             pending(talking(), 0, "fourth", Some(fault)),
         ));
     }
-    for &why in NOT_DELIVERED_REASONS {
+    for &why in ENDED_REASONS {
         states.push((
-            format!("not delivered {why:?}"),
-            own_messages(
-                ada(Trust::NotVerified),
-                &[Delivery::NotDelivered(Some(why))],
-            ),
+            format!("unconfirmed {why:?}"),
+            own_messages(ada(Trust::NotVerified), &[Delivery::Unconfirmed(Some(why))]),
         ));
     }
     for &state in DELIVERY_STATES {
@@ -253,19 +288,9 @@ fn on_devices(states: &[DeviceState]) -> Shell {
         .zip(states)
         .map(|(digit, state)| device(digit, *state, digit == 1))
         .collect();
-    let mut shell = talking();
-    let Main::Conversation(chat) = &mut shell.main else {
-        panic!("a conversation");
-    };
-    let lines = std::mem::take(&mut chat.lines).into_values().collect();
-    chat.loading_newest = true;
-    let page = PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(lines)),
-    };
-    let Outcome::Moved(ShellEffect::LoadDevices { op }) = shell.apply(ShellEvent::Port(page))
-    else {
+    let mut shell = chatting(ada(Trust::NotVerified), Conversation::new(key(1)));
+    let page = shell.page_answer(None, Ok(slice(talk())));
+    let Outcome::Moved(ShellEffect::LoadDevices { op }) = shell.apply(page) else {
         panic!("the devices are not read");
     };
     let loaded = PortAnswer::DevicesLoaded {
@@ -364,15 +389,14 @@ fn chat_states() -> Vec<(String, Shell)> {
             chatting(ada(Trust::Verified), read(Vec::new())),
         ),
     ];
-    let mut older = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
-    states.push((
-        "older".to_owned(),
-        chatting(ada(Trust::NotVerified), older.clone()),
-    ));
-    older.loading_older = true;
+    let older = chatting(
+        ada(Trust::NotVerified),
+        read(vec![line(5, Direction::Received, "late", NOV_12_0905)]),
+    );
+    states.push(("older".to_owned(), older.clone()));
     states.push((
         "loading older".to_owned(),
-        chatting(ada(Trust::NotVerified), older),
+        after(older, UserEvent::OlderPressed),
     ));
     let local = vec![
         LocalLine {
@@ -388,11 +412,9 @@ fn chat_states() -> Vec<(String, Shell)> {
         "not saved".to_owned(),
         with_local(chatting(ada(Trust::NotVerified), read(Vec::new())), local),
     ));
-    let mut warned = read(Vec::new());
-    warned.warned = true;
     states.push((
         "warned".to_owned(),
-        chatting(ada(Trust::NotVerified), warned),
+        chatting(ada(Trust::NotVerified), warned()),
     ));
     states
 }
@@ -402,7 +424,7 @@ fn chat_details_opens_the_details_of_the_contact_and_reads_only_its_profile() {
     let mut run = Run::at(talking());
     assert!(run.press(ShellControl::ChatDetails));
     assert_eq!(
-        run.model().main,
+        *run.model().main(),
         Main::Contact(crate::model::shell::Details {
             profile: crate::model::shell::ContactProfile::None,
             ..crate::model::shell::Details::of(key(1))
@@ -526,11 +548,7 @@ fn each_name_over_a_message_and_each_avatar_take_the_colour_of_the_account() {
 
 #[test]
 fn an_own_message_before_the_own_account_is_known_keeps_the_colours_of_the_style_sheet() {
-    let html = Run::at(Shell {
-        me: None,
-        ..talking()
-    })
-    .html();
+    let html = Run::at(changed(talking(), |shell| shell.me = None)).html();
     assert!(
         html.contains("<span class=\"message-name\"><bdi>You</bdi></span>"),
         "{html}"
@@ -570,9 +588,12 @@ fn show_older_messages_reads_the_page_before_the_oldest_message_read() {
         !html.contains(&say(chat::SHOW_OLDER)),
         "the start of the history: {html}"
     );
-    let mut busy = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
-    busy.loading_older = true;
-    let html = Run::at(chatting(ada(Trust::NotVerified), busy)).html();
+    let late = read(vec![line(5, Direction::Received, "late", NOV_12_0905)]);
+    let busy = after(
+        chatting(ada(Trust::NotVerified), late),
+        UserEvent::OlderPressed,
+    );
+    let html = Run::at(busy).html();
     assert!(html.contains(&say(chat::LOADING_OLDER)), "{html}");
     assert!(!html.contains(&say(chat::SHOW_OLDER)), "{html}");
 }
@@ -636,10 +657,7 @@ const WAITING: [(Language, [&str; 2], [&str; 2]); 2] = [
 #[test]
 fn a_waiting_message_says_that_the_app_keeps_trying_only_while_it_does() {
     let states = [Delivery::Waiting, Delivery::Partly(Rest::Waiting)];
-    let with = |trust, link| Shell {
-        link,
-        ..own_messages(ada(trust), &states)
-    };
+    let with = |trust, link| changed(own_messages(ada(trust), &states), |shell| shell.link = link);
     let open = Link::Open(LinkState::Connected);
     let tried = [
         with(Trust::NotVerified, open),
@@ -720,7 +738,7 @@ fn a_message_partly_lost_warns_and_offers_no_button() {
     let paused = Run::at(own_messages(ada(Trust::KeysChangedVerified), &[lost])).html();
     assert!(paused.contains(&escaped(&say(more))), "{paused}");
     // The control: a message no device is known to have offers it.
-    let none = Delivery::NotDelivered(None);
+    let none = Delivery::NotDelivered;
     let run = Run::at(own_messages(ada(Trust::NotVerified), &[none]));
     assert!(run.page.shows_id(&retry_form(at(0))), "{}", run.html());
 }
@@ -915,8 +933,8 @@ fn a_paused_conversation_shows_the_hold_bar_and_no_composer() {
     );
     assert!(!html.contains("<input"), "{html}");
     assert!(run.press(ShellControl::Compare));
-    let Main::Contact(details) = run.model().main else {
-        panic!("the details: {:?}", run.model().main);
+    let Main::Contact(details) = run.model().main().clone() else {
+        panic!("the details: {:?}", run.model().main());
     };
     assert_eq!(details.account, key(1));
     assert_eq!(details.check, Check::Typing);
@@ -1000,11 +1018,6 @@ fn an_unknown_origin_makes_no_claim() {
 
 #[test]
 fn nothing_says_who_can_read_a_chat_whose_keys_are_marked_as_changed() {
-    let sent_to_changed_keys = || {
-        let mut chat = read(Vec::new());
-        chat.warned = true;
-        chat
-    };
     let held = |trust| ContactLine {
         trust,
         ..by_username(1, "Ada")
@@ -1013,7 +1026,7 @@ fn nothing_says_who_can_read_a_chat_whose_keys_are_marked_as_changed() {
         (ada(Trust::KeysChangedVerified), read(Vec::new())),
         (ada(Trust::KeysChangedNotVerified), read(Vec::new())),
         (held(Trust::KeysChangedNotVerified), read(Vec::new())),
-        (ada(Trust::NotVerified), sent_to_changed_keys()),
+        (ada(Trust::NotVerified), warned()),
     ] {
         let html = Run::at(chatting(row, chat)).html();
         assert!(html.contains("class=\"intro-name\""), "{html}");
@@ -1170,18 +1183,14 @@ fn a_held_contact_that_could_not_be_written_to_shows_the_usual_lines_and_try_aga
 
 #[test]
 fn a_history_that_cannot_be_read_says_so_and_sending_is_off() {
-    let mut damaged = read(Vec::new());
-    damaged.fault = Some(HistoryFault::Damaged);
-    let run = Run::at(chatting(ada(Trust::NotVerified), damaged));
+    let run = Run::at(faulty(HistoryFault::Damaged));
     let html = run.html();
     assert!(html.contains(&say(chat_strings::DAMAGED.title)), "{html}");
     assert!(
         !run.page.shows_id(FieldForm::Message(key(1)).form()),
         "{html}"
     );
-    let mut store = read(Vec::new());
-    store.fault = Some(HistoryFault::Store);
-    let run = Run::at(chatting(ada(Trust::NotVerified), store));
+    let run = Run::at(faulty(HistoryFault::Store));
     assert!(
         run.html().contains("The messages could not be read"),
         "{}",
@@ -1219,8 +1228,8 @@ fn the_warning_on_changed_keys_has_the_button_that_opens_the_comparison() {
         assert!(html.contains("class=\"button neutral small\""), "{html}");
         assert!(run.page.shows_id(FieldForm::Message(key(1)).form()));
         assert!(run.press(ShellControl::Compare));
-        let Main::Contact(details) = run.model().main else {
-            panic!("the details: {:?}", run.model().main);
+        let Main::Contact(details) = run.model().main().clone() else {
+            panic!("the details: {:?}", run.model().main());
         };
         assert_eq!((details.account, details.check), (key(1), Check::Typing));
     }
@@ -1795,9 +1804,7 @@ fn the_composer_is_the_box_and_the_round_send_button_of_the_design() {
     assert!(off.contains("background: var(--bg-field)"), "{off}");
     assert!(off.contains("color: var(--text-3)"), "{off}");
     // The off composer draws Send off, as a picture with no control.
-    let mut damaged = read(Vec::new());
-    damaged.fault = Some(HistoryFault::Damaged);
-    let held = Run::at(chatting(ada(Trust::NotVerified), damaged)).html();
+    let held = Run::at(faulty(HistoryFault::Damaged)).html();
     assert!(
         held.contains("<span class=\"send-button\" aria-hidden=\"true\">"),
         "{held}"

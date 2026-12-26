@@ -4,7 +4,7 @@
 //! and the notice of the development build that the settings keep showing.
 
 use super::history::{loaded, settings_page, space};
-use super::{Run, open_with_two, say};
+use super::{Run, changed, open_with_two, say};
 use crate::model::shell::{KeepPage, Page, Shell};
 use crate::port::chat::{Findable, Me};
 use crate::port::doubles::account_number;
@@ -23,11 +23,10 @@ fn account_page(person: Option<Me>, number: Option<&str>) -> Shell {
         page: Page::Account,
         ..loaded(space(40, None))
     };
-    Shell {
-        me: person,
-        account_number: number.map(account_number),
-        ..settings_page(settings)
-    }
+    changed(settings_page(settings), |shell| {
+        shell.me = person;
+        shell.account_number = number.map(account_number);
+    })
 }
 
 /// The person of the tests with the username `username`, found as `findable`

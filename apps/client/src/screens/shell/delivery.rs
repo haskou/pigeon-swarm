@@ -21,7 +21,7 @@ use crate::components::icon::{Icon, IconName, IconSize};
 use crate::components::note::NoticeBox;
 use crate::components::texts::texts;
 use crate::model::shell::strings::chat::{
-    Loudness, UNSENT, delivery_words, second_line, send_fault,
+    Loudness, UNSENT, delivery_words, lines_below, send_fault,
 };
 use crate::model::shell::{Beside, offers_again};
 use crate::port::chat::{Delivery, HistoryPosition, Rest, RowKey};
@@ -58,7 +58,9 @@ pub fn DeliveryLine(
 ) -> Element {
     let words = delivery_words(state, app_retries, newest_paused);
     let retry = retry.filter(|_| offers_again(state));
-    let more = second_line(state, words, beside, retry.is_some())
+    let below = lines_below(state, words, beside, retry.is_some())
+        .into_iter()
+        .flatten()
         .filter(|_| sends || state != Delivery::Partly(Rest::Lost));
     let icon = icon_of(state, words.loudness);
     let class = match words.loudness {
@@ -71,7 +73,7 @@ pub fn DeliveryLine(
             Icon { name: icon, size: if words.loudness == Loudness::Quiet { IconSize::Px13 } else { IconSize::Px14 } }
             div { class: "delivery-words",
                 p { class: "delivery-line", "{texts().plain(words.line)}" }
-                if let Some(line) = more {
+                for line in below {
                     p { class: "delivery-why", "{texts().plain(line)}" }
                 }
             }

@@ -6,10 +6,12 @@
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::add::flow;
-use super::{Run, held, open_with, say};
+use super::{Run, changed, held, open_with, say};
 use crate::components::icon::IconName;
 use crate::model::shell::strings;
-use crate::model::shell::{AddFlow, AddPhase, Check, Details, Main, Number, Op, Shell, Way};
+use crate::model::shell::{
+    AddFlow, AddPhase, Check, Conversation, Details, Main, Number, Op, Shell, Way,
+};
 use crate::port::chat::{ContactLine, ContactName, NumberFault, Trust, TypedNumber};
 use crate::port::doubles::chat::{
     ChatCall, account_number, added, by_username, contact, hex, key, me, number,
@@ -31,15 +33,14 @@ fn ada(trust: Trust) -> ContactLine {
 
 /// The details of "Ada" with `trust`, `number` and `check`.
 pub(super) fn details(trust: Trust, number: Number, check: Check) -> Shell {
-    Shell {
-        main: Main::Contact(Details {
+    changed(open_with(me("Sam", "sam"), vec![ada(trust)], 0), |shell| {
+        *shell.main_mut() = Main::Contact(Details {
             account: key(1),
             number,
             check,
             ..Details::of(key(1))
-        }),
-        ..open_with(me("Sam", "sam"), vec![ada(trust)], 0)
-    }
+        });
+    })
 }
 
 #[test]
@@ -148,10 +149,7 @@ fn the_row_of_a_block_is_marked_as_not_built_and_says_what_a_deletion_does_not_d
 fn send_a_message_opens_the_conversation_and_reads_its_newest_page() {
     let mut run = Run::at(details(Trust::NotVerified, Number::Hidden, Check::Idle));
     assert!(run.press(ShellControl::SendMessage));
-    let Main::Conversation(chat) = run.model().main else {
-        panic!("a conversation: {:?}", run.model().main);
-    };
-    assert_eq!(chat.with, key(1));
+    assert_eq!(run.model().chat().map(Conversation::with), Some(key(1)));
     assert_eq!(
         run.chat.calls(),
         [
@@ -297,7 +295,7 @@ fn the_details_show_the_whole_id_of_an_unnamed_contact_and_the_list_its_number()
     let number = "<bdi>0101 0101 0101 0101</bdi>";
     let list = Run::at(shell.clone()).html();
     assert!(list.contains(number) && !list.contains(&hex), "{list}");
-    shell.main = Main::Contact(Details::of(key(1)));
+    *shell.main_mut() = Main::Contact(Details::of(key(1)));
     let html = Run::at(shell).html();
     assert_eq!(html.matches(&format!("<bdi>{hex}</bdi>")).count(), 1);
     // The account number stands under it, as under any name.
@@ -315,7 +313,7 @@ fn the_details_show_the_whole_id_of_an_unnamed_contact_that_has_an_alias() {
     let mut shell = open_with(me("Sam", "sam"), vec![row], 0);
     let list = Run::at(shell.clone()).html();
     assert!(!list.contains(&hex), "{list}");
-    shell.main = Main::Contact(Details::of(key(1)));
+    *shell.main_mut() = Main::Contact(Details::of(key(1)));
     let html = Run::at(shell).html();
     assert!(html.contains("<bdi>Mum</bdi></h2>"), "{html}");
     assert_eq!(
@@ -330,7 +328,7 @@ fn two_contacts_with_the_same_username_have_details_with_different_account_numbe
     let rows = vec![contact(1, "ana"), contact(2, "ana")];
     let mut shell = open_with(me("Sam", "sam"), rows, 0);
     let mut number_of = |byte| {
-        shell.main = Main::Contact(Details::of(key(byte)));
+        *shell.main_mut() = Main::Contact(Details::of(key(byte)));
         let html = Run::at(shell.clone()).html();
         // The rows of the two contacts, which stand before it, have a mark.
         let (_, page) = html.split_once("class=\"details\"").expect("the page");
@@ -351,10 +349,7 @@ fn two_contacts_with_the_same_username_have_details_with_different_account_numbe
     );
 
     // Under the add flow only the head is drawn.
-    let covered = Shell {
-        add: opened_add(),
-        ..shell
-    };
+    let covered = changed(shell, |shell| shell.add = opened_add());
     let html = Run::at(covered).html();
     assert_eq!(html.matches("class=\"account-line\"").count(), 2, "{html}");
     assert!(!html.contains(account_number(2).text()), "{html}");

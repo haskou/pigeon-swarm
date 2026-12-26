@@ -458,7 +458,7 @@ fn the_window_says_nothing_on_the_page_of_the_change_after_done_and_from_the_fir
     assert_eq!(window_says(&run).0, 0, "{}", run.html());
     locked.apply(ShellEvent::User(UserEvent::LockPressed));
     locked.page.redraw();
-    assert!(locked.model().locking);
+    assert!(locked.model().is_locking());
     assert_eq!(window_says(&locked).0, 0, "{}", locked.html());
 }
 
@@ -648,7 +648,7 @@ fn a_lock_during_the_hand_over_drops_the_passwords() {
     for (locks, forms) in [(false, vec![sent]), (true, vec![sent, lock])] {
         let mut run = form_over(Ok(PasswordChanged::Confirmed), Waits::Lock);
         run.page.submit_in_a_row(&forms);
-        assert_eq!(run.model().locking, locks);
+        assert_eq!(run.model().is_locking(), locks);
         // The control: with no lock the port is handed the two texts.
         assert_eq!(changes(&run), usize::from(!locks));
         assert_eq!(run.chat.typed_passwords().len(), usize::from(!locks));

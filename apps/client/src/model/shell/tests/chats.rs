@@ -2,7 +2,7 @@
 //! The chats of the side column: their order, the contacts with no message
 //! after them, and what makes the shell read them again.
 
-use super::{enter, moved, op, port, refused, report, user};
+use super::{enter, moved, op, page_asked, page_comes, port, refused, report, user};
 use crate::model::shell::{
     Gate, Main, PortAnswer, Refusal, Shell, ShellEffect, ShellEvent, UserEvent,
 };
@@ -135,25 +135,15 @@ fn a_contact_with_no_message_is_still_listed() {
     );
     // A press opens the chat, which is empty.
     assert_eq!(
-        moved(&mut shell, user(UserEvent::ChatPressed(key(2)))),
-        ShellEffect::LoadPage {
-            with: key(2),
-            older: None
-        }
+        page_asked(&moved(&mut shell, user(UserEvent::ChatPressed(key(2))))),
+        (key(2), None)
     );
-    moved(
-        &mut shell,
-        port(PortAnswer::PageLoaded {
-            with: key(2),
-            older: None,
-            answer: Ok(slice(Vec::new())),
-        }),
-    );
+    page_comes(&mut shell, None, Ok(slice(Vec::new())));
     let Main::Conversation(chat) = &shell.main else {
         panic!("no chat: {:?}", shell.main);
     };
     assert_eq!(chat.with, key(2));
-    assert!(chat.lines.is_empty() && !chat.loading_newest);
+    assert!(chat.lines.is_empty() && !chat.reads_newest());
 }
 
 #[test]
@@ -172,24 +162,12 @@ fn a_received_message_moves_its_chat_to_the_top() {
 fn a_message_of_the_open_chat_reads_its_page_and_then_the_chats() {
     let mut shell = opened(Ok(page(vec![heard(1, "old")])));
     moved(&mut shell, user(UserEvent::ChatPressed(key(1))));
-    let answer = |lines| {
-        port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(lines)),
-        })
-    };
     let old = line(0, Direction::Received, "old", 1);
-    moved(&mut shell, answer(vec![old.clone()]));
-    assert_eq!(
-        moved(&mut shell, received(1)),
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: None
-        }
-    );
+    page_comes(&mut shell, None, Ok(slice(vec![old.clone()])));
+    assert_eq!(page_asked(&moved(&mut shell, received(1))), (key(1), None));
     let new = line(1, Direction::Received, "new", 2);
-    assert_eq!(moved(&mut shell, answer(vec![old, new])), READ_ALL);
+    let effect = page_comes(&mut shell, None, Ok(slice(vec![old, new])));
+    assert_eq!(effect, READ_ALL);
     assert!(shell.chats.loading && !shell.chats.due);
 }
 
@@ -197,14 +175,7 @@ fn a_message_of_the_open_chat_reads_its_page_and_then_the_chats() {
 fn a_sent_message_reads_the_chats_again() {
     let mut shell = opened(Ok(page(Vec::new())));
     moved(&mut shell, user(UserEvent::ChatPressed(key(2))));
-    moved(
-        &mut shell,
-        port(PortAnswer::PageLoaded {
-            with: key(2),
-            older: None,
-            answer: Ok(slice(Vec::new())),
-        }),
-    );
+    page_comes(&mut shell, None, Ok(slice(Vec::new())));
     let effect = enter(
         &mut shell,
         user(UserEvent::SendSubmitted {
@@ -415,25 +386,12 @@ fn an_erased_history_leaves_the_contact_in_the_list_with_no_message() {
     let mut shell = opened(Ok(page(vec![heard(4, "secret"), heard(1, "hi")])));
     shell.contacts.more = Some(ContactsCursor::new(2));
     moved(&mut shell, user(UserEvent::ChatPressed(key(4))));
-    let empty = || {
-        port(PortAnswer::PageLoaded {
-            with: key(4),
-            older: None,
-            answer: Ok(slice(Vec::new())),
-        })
-    };
-    moved(&mut shell, empty());
-    assert_eq!(
-        erased(&mut shell, 4, Ok(())),
-        ShellEffect::LoadPage {
-            with: key(4),
-            older: None
-        }
-    );
+    page_comes(&mut shell, None, Ok(slice(Vec::new())));
+    assert_eq!(page_asked(&erased(&mut shell, 4, Ok(()))), (key(4), None));
     // The deleted text leaves the column with the answer, before any read.
     assert!(!shows(&shell, "secret") && shows(&shell, "hi"));
     // The calls of the opened chat end before the chats are read.
-    let mut effect = moved(&mut shell, empty());
+    let mut effect = page_comes(&mut shell, None, Ok(slice(Vec::new())));
     if let ShellEffect::LoadDevices { op } = effect {
         let answer = Ok(own_devices(Vec::new()));
         effect = moved(&mut shell, port(PortAnswer::DevicesLoaded { op, answer }));
@@ -493,14 +451,7 @@ fn a_changed_key_read_with_the_contacts_shows_in_the_chat_when_the_chats_cannot_
     for later in [false, true] {
         let mut shell = opened(Ok(page(vec![heard(1, "hi")])));
         moved(&mut shell, user(UserEvent::ChatPressed(key(1))));
-        moved(
-            &mut shell,
-            port(PortAnswer::PageLoaded {
-                with: key(1),
-                older: None,
-                answer: Ok(slice(Vec::new())),
-            }),
-        );
+        page_comes(&mut shell, None, Ok(slice(Vec::new())));
         let gate = |shell: &Shell| {
             let Main::Conversation(chat) = &shell.main else {
                 panic!("no chat: {:?}", shell.main);
@@ -577,7 +528,16 @@ fn a_shell_that_is_being_locked_reads_no_chats() {
 }
 
 #[test]
-fn a_chat_with_a_send_of_unknown_place_does_not_say_that_its_message_was_not_delivered() {
+fn a_chat_with_a_send_of_unknown_place_does_not_say_that_its_message_may_be_lost() {
+    for lost in [Delivery::NotDelivered, Delivery::Unconfirmed(None)] {
+        says_that_it_waits_while_the_send_runs(lost);
+    }
+}
+
+/// Checks that the chat whose newest message is `failed` says that it waits while
+/// a send of unknown place runs, and `failed` before and after it.
+#[track_caller]
+fn says_that_it_waits_while_the_send_runs(failed: Delivery) {
     let stored = |state| {
         let mut row = wrote(1, "hola");
         row.last.delivery = Some(state);
@@ -587,7 +547,6 @@ fn a_chat_with_a_send_of_unknown_place_does_not_say_that_its_message_was_not_del
         let last = shell.column().rows[0].last.clone();
         last.and_then(|last| last.delivery)
     };
-    let failed = Delivery::NotDelivered(None);
     let mut shell = opened(Ok(stored(failed)));
     // The control: no send runs.
     assert_eq!(said(&shell), Some(failed));

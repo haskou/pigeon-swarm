@@ -3,7 +3,7 @@
 //! nothing, and the rows of the sends that wait.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{enter, moved, op, refused};
+use super::{enter, moved, op, page_comes, refused};
 use crate::model::shell::{
     Check, Composer, ComposerPhase, Details, Excess, Gate, Main, Number, Outgoing, PortAnswer,
     Refusal, SendTicket, Shell, ShellEffect, ShellEvent, UserEvent,
@@ -269,14 +269,7 @@ fn a_paused_contact_send_asks_for_no_effect() {
 #[test]
 fn a_damaged_history_send_asks_for_no_effect() {
     let mut shell = with_ada();
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Err(HistoryFault::Damaged),
-        }),
-    );
+    page_comes(&mut shell, None, Err(HistoryFault::Damaged));
     let row = contact(1, "Ada");
     assert_eq!(conversation(&shell).gate(&row), Gate::Off);
     assert_eq!(refused(&mut shell, submit("hola")), Refusal::Off);
@@ -304,14 +297,7 @@ fn a_paused_contact_wins_over_every_other_gate() {
     let mut row = by_username(1, "Ada");
     row.trust = Trust::KeysChangedVerified;
     let mut shell = with_ada();
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Err(HistoryFault::Damaged),
-        }),
-    );
+    page_comes(&mut shell, None, Err(HistoryFault::Damaged));
     assert_eq!(conversation(&shell).gate(&row), Gate::Paused);
 }
 
@@ -396,13 +382,13 @@ fn a_refused_send_keeps_the_typed_text() {
 
 #[test]
 fn compare_number_in_a_paused_chat_opens_the_comparison_in_the_details() {
-    // The operation before it read the own devices for the conversation.
+    // The operations before it read the page and the own devices for the conversation.
     let mut shell = ada_row(with_ada(), |row| row.trust = Trust::KeysChangedVerified);
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::ComparePressed));
     assert_eq!(
         effect,
         ShellEffect::LoadNumber {
-            op: op(1),
+            op: op(2),
             account: key(1)
         }
     );
@@ -410,7 +396,7 @@ fn compare_number_in_a_paused_chat_opens_the_comparison_in_the_details() {
         shell.main,
         Main::Contact(Details {
             account: key(1),
-            number: Number::Loading(op(1)),
+            number: Number::Loading(op(2)),
             check: Check::Typing,
             ..Details::of(key(1))
         })

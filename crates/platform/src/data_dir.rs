@@ -23,6 +23,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::AclRefusal;
+
 mod locked;
 mod profile_folder;
 #[cfg(test)]
@@ -151,20 +153,17 @@ pub enum DataDirError {
         /// The permission bits of the directory.
         mode: u32,
     },
-    /// On macOS: the directory, an ancestor or an entry has an extended ACL
-    /// with an allow entry, which macOS checks before the mode bits, or one
-    /// that cannot be read.
-    #[error(
-        "data directory {}: {} has an extended ACL that grants access whatever its mode says, or one that cannot be read; remove it with chmod -N {}",
-        .path.display(),
-        .object.display(),
-        .object.display()
-    )]
+    /// On macOS: the extended ACL of the directory, an ancestor or an entry
+    /// has an allow entry, which macOS checks before the mode bits, or cannot
+    /// be read.
+    #[error("data directory {}: {}", .path.display(), .reason.refusal_of(.object.display()))]
     ExtendedAcl {
         /// The configured path.
         path: PathBuf,
         /// The directory, ancestor or entry whose ACL was refused.
         object: PathBuf,
+        /// Why it was refused.
+        reason: AclRefusal,
     },
     /// An entry of the directory belongs to a user other than root and the node.
     #[error(

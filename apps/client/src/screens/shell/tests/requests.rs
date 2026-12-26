@@ -6,7 +6,9 @@ use pigeon_platform::utc_offset::UtcOffset;
 
 use super::stream::region;
 use super::variants::{ACCEPT_FAULTS, LIST_FAULTS, NUMBER_FAULTS, REQUEST_DELETE_FAULTS};
-use super::{NOW_MS, Run, held, notice_said, open_with_two, said_clock, said_day, say, sheet};
+use super::{
+    NOW_MS, Run, changed, held, notice_said, open_with_two, said_clock, said_day, say, sheet,
+};
 use crate::model::shell::requests::First;
 use crate::model::shell::strings::UNNAMED;
 use crate::model::shell::strings::{history, requests as strings};
@@ -102,7 +104,7 @@ pub(super) fn holding(mut shell: Shell, texts: Texts) -> Shell {
         read: Setting::Known(false),
         ..Strangers::unread()
     };
-    let Main::Requests(pane) = &mut shell.main else {
+    let Main::Requests(pane) = shell.main_mut() else {
         panic!("not on the requests");
     };
     pane.reading = None;
@@ -116,7 +118,7 @@ pub(super) fn holding(mut shell: Shell, texts: Texts) -> Shell {
 /// `check` over the number `number`.
 fn comparing(number: Number, check: Check) -> Shell {
     let mut shell = chosen(RequestTrust::KeysChanged);
-    let Main::Requests(pane) = &mut shell.main else {
+    let Main::Requests(pane) = shell.main_mut() else {
         panic!("not on the requests");
     };
     let chosen = pane.chosen.as_mut().expect("a request is chosen");
@@ -128,7 +130,7 @@ fn comparing(number: Number, check: Check) -> Shell {
 /// The page that says `said`.
 fn saying(said: Said) -> Shell {
     let mut shell = page(vec![]);
-    let Main::Requests(pane) = &mut shell.main else {
+    let Main::Requests(pane) = shell.main_mut() else {
         panic!("not on the requests");
     };
     pane.said = Some(said);
@@ -236,7 +238,7 @@ pub(super) fn matched(name: &str) -> Shell {
     };
     let shell = pressed(page(vec![line]), UserEvent::RequestPressed(key(11)));
     let mut shell = holding(shell, Texts::Held(RequestTexts::default()));
-    let Main::Requests(pane) = &mut shell.main else {
+    let Main::Requests(pane) = shell.main_mut() else {
         panic!("not on the requests");
     };
     pane.chosen.as_mut().expect("a request is chosen").check = Check::Done;
@@ -251,10 +253,9 @@ pub(super) fn matched_states() -> Vec<(String, Shell)> {
             card: card_found(5),
             step,
         };
-        Shell {
-            add: super::add::flow(Way::Card, card).add,
-            ..matched(NAME)
-        }
+        changed(matched(NAME), |shell| {
+            shell.add = super::add::flow(Way::Card, card).add;
+        })
     };
     vec![
         ("matched".to_owned(), matched(NAME)),
@@ -280,10 +281,8 @@ pub(super) fn accept_stages(name: &str) -> [Shell; 3] {
         line: line.clone(),
         op: Op::new(0),
     };
-    [accept(None), runs, accept(Some(AcceptFault::Refused))].map(|ask| Shell {
-        request_ask: Some(ask),
-        ..shell.clone()
-    })
+    [accept(None), runs, accept(Some(AcceptFault::Refused))]
+        .map(|ask| changed(shell.clone(), |shell| shell.request_ask = Some(ask)))
 }
 
 /// Every state of the page, the panel and the questions.
@@ -445,7 +444,7 @@ fn texts_states() -> Vec<(String, Shell)> {
         }
     }
     let mut first = chosen(RequestTrust::NotCompared);
-    let Main::Requests(pane) = &mut first.main else {
+    let Main::Requests(pane) = first.main_mut() else {
         panic!("not on the requests");
     };
     pane.full = true;
@@ -537,7 +536,7 @@ fn the_entry_is_off_until_the_requests_are_read_and_opens_the_page() {
     let mut run = Run::at(shell);
     assert!(!entry_of(&run.html()).contains("disabled"));
     assert!(run.press(ShellControl::Requests));
-    assert!(matches!(run.model().main, Main::Requests(_)));
+    assert!(matches!(run.model().main(), Main::Requests(_)));
     assert!(entry_of(&run.html()).contains("chat-row open"));
 }
 
@@ -694,7 +693,7 @@ fn a_new_request_is_a_row_and_a_count_and_nothing_else_moves() {
     let mut run = over(start, runtime);
     run.page.redraw();
     let html = run.html();
-    assert_eq!(run.model().main, Main::Home);
+    assert_eq!(*run.model().main(), Main::Home);
     assert!(entry_of(&html).contains("1 waiting"), "{html}");
     assert!(!html.contains(NAME), "{html}");
     assert!(!html.contains("role=\"status\""), "{html}");
@@ -913,7 +912,7 @@ fn an_accept_without_room_offers_the_list_of_chats_and_stays_on_the_request() {
     assert!(run.press(ShellControl::EraseConfirm));
     assert!(run.chat.calls().contains(&ChatCall::DeleteHistory(key(2))));
     run.page.redraw();
-    let Main::Requests(pane) = run.model().main else {
+    let Main::Requests(pane) = run.model().main().clone() else {
         panic!("the page of the requests is open");
     };
     let open = pane.chosen.expect("the request is open");
@@ -1272,7 +1271,7 @@ fn a_message_of_a_request_shows_a_payload_as_text_in_the_row_and_the_panel() {
     });
     assert_line_shows_text(|text| {
         let mut shell = chosen(RequestTrust::NotCompared);
-        let Main::Requests(pane) = &mut shell.main else {
+        let Main::Requests(pane) = shell.main_mut() else {
             panic!("not on the requests");
         };
         pane.chosen = None;
@@ -1292,7 +1291,7 @@ fn a_text_of_a_stranger_is_never_in_a_button_a_title_or_a_status() {
         RequestTrust::NotCompared,
         Texts::Held(request_texts(&[(SEEN_MS, planted), (SEEN_MS, planted)])),
     );
-    let Main::Requests(pane) = &mut shell.main else {
+    let Main::Requests(pane) = shell.main_mut() else {
         panic!("not on the requests");
     };
     pane.firsts = vec![First {
@@ -1662,6 +1661,47 @@ fn a_refused_deletion_stays_in_the_question_with_its_reason() {
             "{fault:?}"
         );
         assert!(!html.contains(&say(delete::DELETED)), "{fault:?}");
+    }
+}
+
+#[test]
+fn a_deletion_over_a_damaged_history_says_so_and_advises_no_restart() {
+    let said = [
+        (
+            Language::ENGLISH,
+            "Nothing was deleted.",
+            "The history stored on this device could not be checked.",
+            "start it again",
+        ),
+        (
+            Language::SPANISH,
+            "No se ha eliminado nada.",
+            "No hemos podido comprobar el historial guardado en este dispositivo.",
+            "vuelve a abrirlo",
+        ),
+    ];
+    let trust = RequestTrust::NotCompared;
+    for (language, title, text, restart) in said {
+        for (fault, damaged) in [
+            (RequestDeleteFault::HistoryUnreadable, true),
+            // The control: another error of the store keeps its advice.
+            (RequestDeleteFault::Store, false),
+        ] {
+            let fault = Some(fault);
+            let one = asked(trust, |line| RequestAsk::Delete { line, fault });
+            let many = asked(trust, |_| RequestAsk::DeleteMany {
+                requests: sets(2)[0].clone(),
+                fault,
+            });
+            for shell in [one, many] {
+                let html = Run::speaking(shell, language).html();
+                assert!(html.contains(title), "{fault:?}: {html}");
+                assert_eq!(html.contains(text), damaged, "{fault:?}: {html}");
+                assert_eq!(html.contains(restart), !damaged, "{fault:?}: {html}");
+                let confirm = button_of(&html, ShellControl::RequestConfirm);
+                assert_eq!(confirm.contains("disabled"), damaged, "{fault:?}");
+            }
+        }
     }
 }
 

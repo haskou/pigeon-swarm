@@ -7,44 +7,25 @@
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::{AsFd as _, BorrowedFd};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pigeon_macos::acl::{
     AclError, AclVerdict, clear_extended_acl_of_descriptor, extended_acl_of_descriptor,
     extended_acl_of_path_no_follow,
 };
 
-use super::{AclRefusal, ExtendedAcl, judge_extended_acl};
+use super::{AclRefusal, ExtendedAcl, NewFileFolderRefused, judge_extended_acl};
 
-/// Why an owner-only file was not made or not made owner-only, because of an extended ACL.
+/// Why a file was not made owner-only again, because of its extended ACL.
 #[derive(Debug, thiserror::Error)]
-enum AclFileError {
-    /// The folder of a new file has an allow entry, which the file would inherit or which
-    /// lets another user reach it.
-    #[error(
-        "the folder {} of a new owner-only file has an extended ACL that grants access; remove it with chmod -N {}",
-        .folder.display(),
-        .folder.display()
-    )]
-    FolderGrantsAccess {
-        /// The resolved folder.
-        folder: PathBuf,
-    },
-    /// The extended ACL of the folder of a new file could not be read.
-    #[error(
-        "the extended ACL of the folder {} of a new owner-only file cannot be read; remove it with chmod -N {}",
-        .folder.display(),
-        .folder.display()
-    )]
-    FolderUnreadable {
-        /// The resolved folder.
-        folder: PathBuf,
-    },
+enum AclResetError {
     /// The answer of the leaf was not an `errno`, so no `io::Error` names it.
     #[error("the extended ACL of the file cannot be read")]
     Unreadable,
-    /// After the reset the file is still open to other users.
-    #[error("the file is still open to other users after its mode and its extended ACL were reset")]
+    /// After the reset nothing shows that the file is closed to other users.
+    #[error(
+        "the file may still be open to other users after its mode and its extended ACL were reset"
+    )]
     StillOpen,
 }
 
@@ -80,20 +61,20 @@ pub(crate) fn judge_path_no_follow(path: &Path) -> Result<(), AclRefusal> {
 /// # Errors
 ///
 /// The folder cannot be resolved, or [`io::ErrorKind::PermissionDenied`] for its ACL.
-#[deny(clippy::wildcard_enum_match_arm)]
 pub(crate) fn require_no_grant_on_folder_of(new_file: &Path) -> io::Result<()> {
     let folder = new_file
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let resolved = fs::canonicalize(folder)?;
-    judge_path_no_follow(&resolved).map_err(|refusal| {
-        let folder = resolved.clone();
-        let error = match refusal {
-            AclRefusal::GrantsAccess => AclFileError::FolderGrantsAccess { folder },
-            AclRefusal::Unreadable => AclFileError::FolderUnreadable { folder },
-        };
-        io::Error::new(io::ErrorKind::PermissionDenied, error)
+    judge_path_no_follow(&resolved).map_err(|reason| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            NewFileFolderRefused {
+                folder: resolved,
+                reason,
+            },
+        )
     })
 }
 
@@ -103,16 +84,17 @@ pub(crate) fn require_no_grant_on_folder_of(new_file: &Path) -> io::Result<()> {
 ///
 /// # Errors
 ///
-/// The open, the reset or the check failed, or the file is still open to other users.
+/// The open, the reset or the check failed, or nothing shows that the file is closed to
+/// other users.
 pub(crate) fn reset_extended_acl(path: &Path) -> io::Result<()> {
     let file = File::open(path)?;
     clear_extended_acl_of_descriptor(file.as_fd()).map_err(io_error_of)?;
-    if crate::key_files::file_is_owner_only(&file)? {
+    if crate::key_files::owner_only_refusal(&file)?.is_none() {
         Ok(())
     } else {
         Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            AclFileError::StillOpen,
+            AclResetError::StillOpen,
         ))
     }
 }
@@ -123,7 +105,7 @@ fn io_error_of(error: AclError) -> io::Error {
     match error {
         AclError::Os(errno) => io::Error::from_raw_os_error(errno),
         AclError::UnknownTag(_) | AclError::TooManyEntries | AclError::PathHasNul => {
-            io::Error::other(AclFileError::Unreadable)
+            io::Error::other(AclResetError::Unreadable)
         }
     }
 }

@@ -15,8 +15,8 @@ use crate::model::first_run::strings::{PASSWORD_ONLY_BANNER, UNKNOWN_PROTECTION_
 use crate::model::shell::MessageKey;
 use crate::port::chat::{
     ChatBackend, ChatPage, ContactLine, ContactName, ContactPage, ContactsCursor, Delivery,
-    Direction, HistoryFault, HistorySlice, ListFault, MessageText, NotDeliveredWhy, Rest,
-    StoredRequests, Trust, UnsentText, UnsentTexts,
+    Direction, EndedWhy, HistoryFault, HistorySlice, ListFault, MessageText, Rest, StoredRequests,
+    Trust, UnsentText, UnsentTexts,
 };
 use crate::port::doubles::chat::{
     ChatCall, ChatDouble, ChatScript, Waits, chat_row, contact, key, line, me, own_line, row,
@@ -266,7 +266,7 @@ fn long_form() -> String {
 /// Every delivery state, and its line in English and Spanish as the page has it.
 /// Nobody knows of one that waits whether a node has a copy, and this device
 /// never sends it.
-const DELIVERY_LINES: [(Delivery, &str, &str); 10] = [
+const DELIVERY_LINES: [(Delivery, &str, &str); 11] = [
     (
         Delivery::Waiting,
         "It is not known whether it arrived.",
@@ -309,9 +309,14 @@ const DELIVERY_LINES: [(Delivery, &str, &str); 10] = [
         "No se sabe si llegó.",
     ),
     (
-        Delivery::NotDelivered(None),
+        Delivery::NotDelivered,
         "Not delivered. This person may not have it.",
         "No entregado. Puede que esta persona no lo tenga.",
+    ),
+    (
+        Delivery::Unconfirmed(None),
+        "No confirmation so far. This person may have it.",
+        "Sin confirmación por ahora. Puede que esta persona lo tenga.",
     ),
 ];
 
@@ -362,7 +367,7 @@ fn every_state() -> Vec<(&'static str, Run)> {
         ),
         (
             "a message not delivered",
-            Run::in_chat(with_own_message(Delivery::NotDelivered(None)), 0),
+            Run::in_chat(with_own_message(Delivery::NotDelivered), 0),
         ),
     ]
 }
@@ -485,11 +490,14 @@ fn an_own_message_shows_where_it_is_and_promises_no_sending() {
 }
 
 #[test]
-fn a_message_not_delivered_says_why_when_the_profile_knows_it() {
-    let state = Delivery::NotDelivered(Some(NotDeliveredWhy::Expired));
+fn a_message_given_up_says_why_when_the_profile_knows_it() {
+    let state = Delivery::Unconfirmed(Some(EndedWhy::Expired));
     let html = Run::in_chat(with_own_message(state), 0).html();
     assert!(html.contains(&say(chat_text::WHY_EXPIRED)), "{html}");
-    assert!(html.contains("class=\"delivery failed\""), "{html}");
+    assert!(html.contains("class=\"delivery warn\""), "{html}");
+    // Nothing can be sent again from here, so nothing is said of it.
+    let twice = say(chat_text::PARTLY_LOST_MORE);
+    assert!(!html.contains(&twice), "{html}");
 }
 
 #[test]

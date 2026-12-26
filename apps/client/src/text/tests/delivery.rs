@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use crate::model::shell::Beside;
-use crate::model::shell::strings::chat::{Loudness, delivery_words, second_line, short_words};
-use crate::port::chat::{Delivery, Rest};
+use crate::model::shell::strings::chat::{Loudness, delivery_words, lines_below, short_words};
+use crate::port::chat::{Delivery, EndedWhy, Rest};
 use crate::text::catalogue::Catalogue;
 use crate::text::shell::chat;
 use crate::text::{Language, Texts, all_keys, load};
@@ -54,7 +54,7 @@ fn no_partial_state_names_a_number_or_a_device() {
             Delivery::Partly(Rest::Lost),
             Delivery::NoAnswer,
             Delivery::NotKnown,
-            Delivery::NotDelivered(None),
+            Delivery::NotDelivered,
         ] {
             let words = delivery_words(state, true, true);
             let short = delivery_words(state, false, true).line;
@@ -127,7 +127,9 @@ fn the_line_of_an_answer_that_did_not_come_blames_nobody() {
             .zip(said)
         {
             let words = delivery_words(Delivery::Waiting, true, false);
-            let line = second_line(Delivery::Waiting, words, beside, false).expect("a line");
+            let [Some(line), None] = lines_below(Delivery::Waiting, words, beside, false) else {
+                panic!("not one line: {beside:?}");
+            };
             let line = texts.plain(line).to_string();
             assert_eq!(line, said);
             let line = line.to_lowercase();
@@ -141,17 +143,34 @@ fn the_line_of_an_answer_that_did_not_come_blames_nobody() {
 
 #[test]
 fn a_message_nobody_confirmed_may_arrive_twice_only_where_it_can_be_sent_again() {
-    let line = |state, again| {
+    let below = |state, beside, again| {
         let words = delivery_words(state, true, false);
-        second_line(state, words, Beside::Nothing, again)
+        lines_below(state, words, beside, again)
     };
-    assert_eq!(line(Delivery::NoAnswer, true), Some(chat::PARTLY_LOST_MORE));
-    assert_eq!(line(Delivery::NoAnswer, false), None);
-    // The line stays quiet, and no other state takes the words from its button.
-    let words = delivery_words(Delivery::NoAnswer, true, false);
-    assert_eq!(words.loudness, Loudness::Quiet);
-    let failed = Delivery::NotDelivered(None);
-    assert_eq!(line(failed, true), line(failed, false));
+    let lines = |state, again| below(state, Beside::Nothing, again);
+    let twice = Some(chat::PARTLY_LOST_MORE);
+    for (state, loudness) in [
+        (Delivery::NoAnswer, Loudness::Quiet),
+        // It may be lost: the same words, and louder.
+        (Delivery::Unconfirmed(None), Loudness::Warn),
+    ] {
+        assert_eq!(lines(state, true), [None, twice], "{state:?}");
+        assert_eq!(lines(state, false), [None, None], "{state:?}");
+        let words = delivery_words(state, true, false);
+        assert_eq!((words.line, words.loudness), (chat::NO_ANSWER, loudness));
+        assert_eq!(short_words(state), (chat::NO_ANSWER_SHORT, loudness));
+    }
+    // A known reason stands before what a second send does.
+    let expired = Delivery::Unconfirmed(Some(EndedWhy::Expired));
+    let why = Some(chat::WHY_EXPIRED);
+    assert_eq!(lines(expired, true), [why, twice]);
+    assert_eq!(lines(expired, false), [why, None]);
+    // Neither stands where the chat points to the same text below.
+    let same = [Some(chat::SAME_TEXT_BELOW), None];
+    assert_eq!(below(expired, Beside::SameTextBelow, false), same);
+    // A message that surely did not arrive cannot arrive twice.
+    assert_eq!(lines(Delivery::NotDelivered, true), [None, None]);
+    assert_eq!(lines(Delivery::NotDelivered, false), [None, None]);
 }
 
 #[test]

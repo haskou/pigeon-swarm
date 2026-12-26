@@ -15,12 +15,15 @@
 //! (measured: WebKitGTK of Debian does), so no place in `main` is early enough for such a write:
 //! the process starts itself again with the variables set, as `malloc_scribble` does on macOS.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
+#[cfg(any(test, target_os = "linux"))]
+use std::ffi::OsString;
 
 /// The switch of the sandbox and the value that turns it on.
 const SANDBOX: (&str, &str) = ("WEBKIT_FORCE_SANDBOX", "1");
 
 /// The switch of the renderer and the value that turns it off.
+#[cfg(any(test, target_os = "linux"))]
 const NO_DMABUF: (&str, &str) = ("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
 
 /// The variables that do not hold their value yet. `lookup` reads the environment; `device` is

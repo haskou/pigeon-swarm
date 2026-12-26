@@ -3,14 +3,15 @@
 //! and Spanish, what its buttons ask of the port, and that the text of one is
 //! drawn as text.
 
-use super::conversation::{ada, chatting, composing, pending, read, talking};
+use super::conversation::{ada, chatting, composing, pending, read_page, talking};
 use super::variants::STORE_FAULTS;
 use super::{Run, held, open_with, say};
 use crate::model::first_run::strings::Tone;
 use crate::model::shell::strings::chat::{UNSENT, send_fault, store_fault};
 use crate::model::shell::{ComposerPhase, Conversation, SendTicket, Shell, UnsentDeletion};
 use crate::port::chat::{
-    DeleteUnsentFault, MessageText, SendFault, StoreFault, Trust, UnsentText, UnsentTexts,
+    DeleteUnsentFault, HistorySlice, MessageText, SendFault, StoreFault, Trust, UnsentText,
+    UnsentTexts,
 };
 use crate::port::doubles::chat::{ChatCall, ChatScript, Waits, contact, key, me, row};
 use crate::screens::shell::handlers::{
@@ -28,36 +29,39 @@ fn words(key: Key<NoArgs>, language: Language) -> String {
     escaped(&texts.plain(key).to_string())
 }
 
-/// The chat `chat` with the messages `texts`, which were not sent, and with
+/// The chat with the messages `texts`, which were not sent, and with
 /// `unreadable` more that cannot be read.
-fn unsent(mut chat: Conversation, texts: &[&str], unreadable: usize) -> Conversation {
+fn unsent(texts: &[&str], unreadable: usize) -> Conversation {
     let texts = (10..).zip(texts).map(|(place, text)| UnsentText {
         row: row(place),
         text: MessageText::new((*text).to_owned()),
     });
-    chat.unsent = UnsentTexts {
+    let unsent = UnsentTexts {
         texts: texts.collect(),
         unreadable,
     };
-    chat
+    read_page(HistorySlice {
+        unsent: Some(unsent),
+        ..HistorySlice::default()
+    })
 }
 
 /// The chat with Ada, whose messages `texts` of an earlier run were not sent.
 pub(super) fn left_with(texts: &[&str]) -> Shell {
-    chatting(ada(Trust::NotVerified), unsent(read(Vec::new()), texts, 0))
+    chatting(ada(Trust::NotVerified), unsent(texts, 0))
 }
 
 /// The chat with Ada, whose messages "uno" and "dos" of an earlier run were not
 /// sent.
 fn left(trust: Trust) -> Shell {
-    chatting(ada(trust), unsent(read(Vec::new()), &["uno", "dos"], 0))
+    chatting(ada(trust), unsent(&["uno", "dos"], 0))
 }
 
 /// The states of a message that was not sent, by name.
 pub(super) fn states() -> Vec<(String, Shell)> {
     let mut failed = left(Trust::NotVerified);
     failed.not_deleted.insert(row(10), UnsentDeletion::Failed);
-    let unreadable = chatting(ada(Trust::NotVerified), unsent(read(Vec::new()), &[], 2));
+    let unreadable = chatting(ada(Trust::NotVerified), unsent(&[], 2));
     let mut states = vec![
         ("left unsent".to_owned(), left(Trust::NotVerified)),
         ("left paused".to_owned(), left(Trust::KeysChangedVerified)),
@@ -204,7 +208,7 @@ fn messages_that_cannot_be_read_are_counted_with_no_button() {
             "3 mensajes que no se enviaron no se pueden leer en este dispositivo",
         ),
     ] {
-        let chat = unsent(read(Vec::new()), &["uno"], count);
+        let chat = unsent(&["uno"], count);
         let run = Run::speaking(chatting(ada(Trust::NotVerified), chat), language);
         let html = run.html();
         // Counted texts isolate their number.
@@ -313,14 +317,14 @@ fn the_list_says_not_sent_in_the_place_of_the_newest_message() {
 #[test]
 fn an_unsent_message_shows_a_payload_as_text() {
     assert_slot_shows_text(|text| {
-        let chat = unsent(read(Vec::new()), &[text], 0);
+        let chat = unsent(&[text], 0);
         Run::at(chatting(ada(Trust::NotVerified), chat)).html()
     });
 }
 
 #[test]
 fn a_message_that_was_not_sent_prints_no_text() {
-    let chat = unsent(read(Vec::new()), &["planted secret"], 0);
+    let chat = unsent(&["planted secret"], 0);
     assert!(!format!("{chat:?}").contains("secret"));
 }
 

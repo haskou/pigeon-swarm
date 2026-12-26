@@ -6,7 +6,7 @@
 
 use crate::model::shell::Full;
 use crate::port::chat::{
-    AddFault, CardFault, Delivery, FindFault, HistoryFault, LinkState, ListFault, NotDeliveredWhy,
+    AddFault, CardFault, Delivery, EndedWhy, FindFault, HistoryFault, LinkState, ListFault,
     NumberFault, PasteFault, Rest, SendFault, StartFault, StoreFault, Trust,
 };
 use crate::port::devices::{DevicesFault, RemovalWait};
@@ -86,18 +86,17 @@ const _: fn(StoreFault) = |fault| match fault {
     StoreFault::Full | StoreFault::NotWritten | StoreFault::NotThere | StoreFault::Refused(_) => {}
 };
 
-every_variant!(pub(super) NOT_DELIVERED_REASONS: NotDeliveredWhy = [
-    NotDeliveredWhy::Expired,
-    NotDeliveredWhy::AccountSealed,
-    NotDeliveredWhy::ContactGone,
-    NotDeliveredWhy::Unacknowledged,
-    NotDeliveredWhy::HistoryGone,
+every_variant!(pub(super) ENDED_REASONS: EndedWhy = [
+    EndedWhy::Expired,
+    EndedWhy::AccountSealed,
+    EndedWhy::ContactGone,
+    EndedWhy::HistoryGone,
 ]);
 
 every_variant!(pub(super) RESTS: Rest = [Rest::Waiting, Rest::NoAnswer, Rest::Lost, Rest::Paused]);
 
-/// Every state of an own message; the reasons of a message not delivered are
-/// in [`NOT_DELIVERED_REASONS`], and what is behind in [`RESTS`].
+/// Every state of an own message; the reasons of a message given up are
+/// in [`ENDED_REASONS`], and what is behind in [`RESTS`].
 pub(super) const DELIVERY_STATES: &[Delivery] = &[
     Delivery::Waiting,
     Delivery::Sent,
@@ -107,7 +106,8 @@ pub(super) const DELIVERY_STATES: &[Delivery] = &[
     Delivery::Partly(RESTS[3]),
     Delivery::Paused,
     Delivery::NoAnswer,
-    Delivery::NotDelivered(None),
+    Delivery::Unconfirmed(None),
+    Delivery::NotDelivered,
     Delivery::NotKnown,
 ];
 
@@ -253,7 +253,7 @@ fn every_list_has_each_variant_once() {
     distinct(HISTORY_FAULTS);
     distinct(SEND_FAULTS);
     distinct(STORE_FAULTS);
-    distinct(NOT_DELIVERED_REASONS);
+    distinct(ENDED_REASONS);
     distinct(RESTS);
     distinct(DELIVERY_STATES);
     distinct(FIND_FAULTS);

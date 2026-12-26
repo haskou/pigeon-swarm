@@ -11,8 +11,9 @@ use super::{id, single_network_id, single_node, with_profile};
 /// The help of `--password-file`: the owner-only rule per platform.
 const OWNER_ONLY_RULE: &str = "the file must be readable and writable only by its owner (mode \
                                600 on Unix); Windows builds refuse to start for now; on macOS \
-                               the file must also have no extended ACL allow entry (remove one \
-                               with chmod -N <file>)";
+                               a file whose access list (extended ACL) may give access to others, \
+                               or cannot be read, is refused: use a file in a private folder of \
+                               your own, or ask the administrator of this computer";
 
 pub(super) fn link_device() -> Command {
     with_profile(Command::new("link-device"))

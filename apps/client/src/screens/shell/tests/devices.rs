@@ -7,7 +7,7 @@
 use super::history::{loaded, settings_page, space};
 use super::variants::{DEVICES_FAULTS, REMOVAL_WAITS};
 use super::wiring::assert_does_nothing;
-use super::{Run, held, open_with_two};
+use super::{Run, changed, held, open_with_two};
 use crate::model::shell::{DevicesPage, KeepPage, Op, Page, Shell, ShellEvent};
 use crate::port::chat::ChatEvent;
 use crate::port::devices::{DeviceRow, DeviceState, DevicesFault, OwnDevices, RemovalWait};
@@ -42,10 +42,7 @@ fn at(devices: DevicesPage) -> Shell {
         page: Page::Devices,
         ..loaded(space(40, None))
     };
-    Shell {
-        devices,
-        ..settings_page(settings)
-    }
+    changed(settings_page(settings), |shell| shell.devices = devices)
 }
 
 /// The page that shows `rows` while no removal waits.

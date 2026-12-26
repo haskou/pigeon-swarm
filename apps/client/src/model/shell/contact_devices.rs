@@ -440,7 +440,7 @@ impl Shell {
                 unsent: (self.left_unsent(chat), chat.unsent.unreadable),
                 fresh: chat.news.fresh.as_ref(),
                 presses: (chat.starts(), chat.cuts.presses()),
-                reading: (chat.is_reading(), chat.loading_older),
+                reading: (chat.is_reading(), chat.reads_older()),
                 fault: chat.fault,
             },
             around: self.around(chat),
@@ -505,31 +505,27 @@ impl Shell {
         self
     }
 
-    /// This shell and `effect`, or the list that is due when nothing else is
-    /// asked for. One call about the lines runs at a time, and none before the
-    /// messages of the chat were read.
-    pub(super) fn with_due_devices(mut self, effect: ShellEffect) -> (Self, ShellEffect) {
-        let runs_now = effect == ShellEffect::None
-            && self.chat().is_some_and(|chat| {
-                let devices = &*chat.contact_devices;
-                let due = match devices.due {
-                    Due::No => false,
-                    Due::AtTheEnd => !chat.end_is_away(),
-                    Due::Now => true,
-                };
-                due && devices.runs == Runs::Nothing && !chat.is_reading()
-            });
-        if !runs_now {
-            return (self, effect);
-        }
-        let op = self.take_op();
-        let Some(chat) = self.chat_mut() else {
-            return (self, effect);
+    /// The list that is due: this shell with it running, and its call. One call
+    /// about the lines runs at a time, and none before the messages of the chat
+    /// were read.
+    pub(super) fn due_devices(&self) -> Option<(Self, ShellEffect)> {
+        let chat = self.chat()?;
+        let devices = &*chat.contact_devices;
+        let due = match devices.due {
+            Due::No => false,
+            Due::AtTheEnd => !chat.end_is_away(),
+            Due::Now => true,
         };
+        if !due || devices.runs != Runs::Nothing || chat.is_reading() {
+            return None;
+        }
+        let mut next = self.clone();
+        let op = next.take_op();
+        let chat = next.chat_mut()?;
         chat.contact_devices.due = Due::No;
         chat.contact_devices.runs = Runs::List(op);
         let with = chat.with;
-        (self, ShellEffect::ListContactDevices { op, with })
+        Some((next, ShellEffect::ListContactDevices { op, with }))
     }
 }
 

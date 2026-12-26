@@ -3,7 +3,7 @@
 //! names the contact, and what shows after the call.
 
 use super::details::details;
-use super::{Run, held, say};
+use super::{Run, changed, held, say};
 use crate::model::shell::strings::delete::delete_fault;
 use crate::model::shell::{Check, Main, Number, Op, Removal, Shell, Subject};
 use crate::port::chat::{DeleteFault, Trust};
@@ -52,10 +52,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
     dialogs
         .into_iter()
         .map(|(name, removal)| {
-            let shell = Shell {
-                removal: Some(removal),
-                ..on_ada()
-            };
+            let shell = changed(on_ada(), |shell| shell.removal = Some(removal));
             (name, shell)
         })
         .collect()
@@ -165,7 +162,7 @@ fn the_confirmation_deletes_that_contact_and_the_home_shows_without_it() {
     assert!(run.chat.calls().contains(&ChatCall::DeleteContact(key(1))));
     let model = run.model();
     assert_eq!(model.removal, None);
-    assert_eq!(model.main, Main::Home);
+    assert_eq!(*model.main(), Main::Home);
     assert!(!model.holds(key(1)));
     let html = run.html();
     assert!(!html.contains("role=\"dialog\""), "{html}");

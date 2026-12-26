@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::composer::{answered, submit};
-use super::{enter, moved, refused, reload, unsent};
+use super::{enter, moved, page_asked, page_comes, refused, reload, unsent};
 use crate::model::shell::{
     AddFlow, AddPhase, Check, Composer, ComposerPhase, ContactDevices, ContactProfile,
     Conversation, Details, LocalLine, Main, Pending, PortAnswer, Refusal, SendTicket, Shell,
@@ -37,14 +37,7 @@ pub(super) fn chatting(mut shell: Shell, byte: u8, lines: HistorySlice) -> Shell
         &mut shell,
         ShellEvent::User(UserEvent::ChatPressed(key(byte))),
     );
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(byte),
-            older: None,
-            answer: Ok(lines),
-        }),
-    );
+    page_comes(&mut shell, None, Ok(lines));
     if let Main::Conversation(chat) = &mut shell.main {
         *chat.contact_devices = ContactDevices::new();
     }
@@ -99,33 +92,27 @@ pub(super) fn holding(mut shell: Shell, byte: u8) -> Shell {
     shell
 }
 
-/// The page answer for `byte`.
-fn page(byte: u8, older: Option<u64>, lines: HistorySlice) -> ShellEvent {
-    ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(byte),
-        older: older.map(at),
-        answer: Ok(lines),
-    })
+/// The page `lines` of the open chat came, asked with `older`.
+#[track_caller]
+fn page(shell: &mut Shell, older: Option<u64>, lines: HistorySlice) {
+    page_comes(shell, older.map(at), Ok(lines));
 }
 
 #[test]
 fn a_chat_row_opens_its_conversation_and_reads_the_newest_page() {
     let mut shell = listed();
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: None
-        }
-    );
+    let ShellEffect::LoadPage(read) = effect else {
+        panic!("no read of a page: {effect:?}");
+    };
+    assert_eq!((read.with, read.opening, read.older), (key(1), 1, None));
     let first = Conversation {
         opening: 1,
+        newest_read: Some(read.op),
         contact_devices: Box::new(ContactDevices::of_an_opening()),
         ..Conversation::new(key(1))
     };
     assert_eq!(conversation(&shell), &first);
-    assert!(conversation(&shell).loading_newest);
 }
 
 #[test]
@@ -183,13 +170,7 @@ fn send_a_message_on_the_card_just_added_closes_the_flow_and_opens_the_chat() {
         compared: false,
     });
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::SendMessagePressed));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(5),
-            older: None
-        }
-    );
+    assert_eq!(page_asked(&effect), (key(5), None));
     assert_eq!(shell.add, None);
     assert_eq!(conversation(&shell).with, key(5));
     // The list read after the add may not be back yet: the contact the port
@@ -205,13 +186,7 @@ fn send_a_message_in_the_details_opens_the_chat_of_that_contact() {
         ShellEvent::User(UserEvent::ContactPressed(key(2))),
     );
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::SendMessagePressed));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(2),
-            older: None
-        }
-    );
+    assert_eq!(page_asked(&effect), (key(2), None));
     assert_eq!(conversation(&shell).with, key(2));
 }
 
@@ -235,7 +210,7 @@ fn a_page_fills_the_lines_by_place_oldest_first() {
         ]),
     );
     let chat = conversation(&shell);
-    assert!(!chat.loading_newest);
+    assert!(!chat.reads_newest());
     let places: Vec<u64> = chat.lines.keys().map(|place| place.value()).collect();
     assert_eq!(places, [4, 5]);
     assert_eq!(chat.older(), Some(at(4)));
@@ -248,16 +223,13 @@ fn a_re_read_page_shows_each_position_once() {
         1,
         slice(vec![line(0, Direction::Received, "hola", 10)]),
     );
-    moved(
+    page(
         &mut shell,
-        page(
-            1,
-            None,
-            slice(vec![
-                line(0, Direction::Received, "hola", 10),
-                line(1, Direction::Received, "otra vez", 11),
-            ]),
-        ),
+        None,
+        slice(vec![
+            line(0, Direction::Received, "hola", 10),
+            line(1, Direction::Received, "otra vez", 11),
+        ]),
     );
     let chat = conversation(&shell);
     assert_eq!(chat.lines.len(), 2);
@@ -280,7 +252,7 @@ fn a_reset_slice_replaces_the_lines() {
         contact: None,
         unsent: None,
     };
-    moved(&mut shell, page(1, None, reset));
+    page(&mut shell, None, reset);
     let places: Vec<u64> = conversation(&shell)
         .lines
         .keys()
@@ -297,29 +269,20 @@ fn older_reads_the_page_before_the_oldest_message() {
         slice(vec![line(50, Direction::Received, "x", 1)]),
     );
     let effect = moved(&mut shell, ShellEvent::User(UserEvent::OlderPressed));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: Some(at(50))
-        }
-    );
-    assert!(conversation(&shell).loading_older);
+    assert_eq!(page_asked(&effect), (key(1), Some(at(50))));
+    assert!(conversation(&shell).reads_older());
     // A second press waits for the first.
     assert_eq!(
         refused(&mut shell, ShellEvent::User(UserEvent::OlderPressed)),
         Refusal::Busy
     );
-    moved(
+    page(
         &mut shell,
-        page(
-            1,
-            Some(50),
-            slice(vec![line(49, Direction::Sent, "antes", 0)]),
-        ),
+        Some(50),
+        slice(vec![line(49, Direction::Sent, "antes", 0)]),
     );
     let chat = conversation(&shell);
-    assert!(!chat.loading_older);
+    assert!(!chat.reads_older());
     assert_eq!(chat.older(), Some(at(49)));
 }
 
@@ -327,23 +290,19 @@ fn older_reads_the_page_before_the_oldest_message() {
 fn an_older_page_of_the_opening_before_says_nothing_about_this_one() {
     let newest = slice(vec![line(50, Direction::Received, "x", 1)]);
     let mut shell = chatting(listed(), 1, newest);
-    for event in [
-        UserEvent::OlderPressed,
-        UserEvent::ChatPressed(key(2)),
-        UserEvent::ChatPressed(key(1)),
-    ] {
-        moved(&mut shell, ShellEvent::User(event));
+    let effect = moved(&mut shell, ShellEvent::User(UserEvent::OlderPressed));
+    let ShellEffect::LoadPage(read) = effect else {
+        panic!("no read of a page: {effect:?}");
+    };
+    for with in [key(2), key(1)] {
+        moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(with)));
     }
     for answer in [
         Ok(slice(vec![line(49, Direction::Received, "antes", 0)])),
         Ok(slice(Vec::new())),
         Err(HistoryFault::Store),
     ] {
-        let late = ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: Some(at(50)),
-            answer,
-        });
+        let late = ShellEvent::Port(PortAnswer::PageLoaded { read, answer });
         assert_eq!(refused(&mut shell, late), Refusal::Unexpected);
         let chat = conversation(&shell);
         assert!(chat.is_reading());
@@ -394,13 +353,14 @@ fn the_answer_of_the_newest_page_leaves_an_older_read_running() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
-    moved(
+    page(
         &mut shell,
-        page(1, None, slice(vec![line(51, Direction::Received, "y", 2)])),
+        None,
+        slice(vec![line(51, Direction::Received, "y", 2)]),
     );
     let chat = conversation(&shell);
-    assert!(chat.loading_older);
-    assert!(!chat.loading_newest);
+    assert!(chat.reads_older());
+    assert!(!chat.reads_newest());
 }
 
 #[test]
@@ -410,32 +370,23 @@ fn a_page_that_was_not_read_keeps_its_fault_and_its_lines() {
         1,
         slice(vec![line(0, Direction::Received, "x", 1)]),
     );
-    moved(
-        &mut shell,
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Err(HistoryFault::Damaged),
-        }),
-    );
+    page_comes(&mut shell, None, Err(HistoryFault::Damaged));
     let chat = conversation(&shell);
     assert_eq!(chat.fault, Some(HistoryFault::Damaged));
     assert_eq!(chat.lines.len(), 1);
-    assert!(!chat.loading_newest);
+    assert!(!chat.reads_newest());
 }
 
 #[test]
 fn an_answer_for_another_conversation_is_refused() {
-    let mut shell = chatting(listed(), 1, slice(vec![]));
-    assert_eq!(
-        refused(&mut shell, page(2, None, slice(vec![]))),
-        Refusal::Unexpected
-    );
     let mut home = listed();
-    assert_eq!(
-        refused(&mut home, page(1, None, slice(vec![]))),
-        Refusal::Unexpected
-    );
+    let mut shell = home.clone();
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
+    let answer = shell.page_answer(None, Ok(slice(vec![])));
+    moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
+    for shell in [&mut shell, &mut home] {
+        assert_eq!(refused(shell, answer.clone()), Refusal::Unexpected);
+    }
 }
 
 #[test]
@@ -445,14 +396,8 @@ fn a_message_of_the_open_chat_reads_the_newest_page() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: None
-        }
-    );
-    assert!(conversation(&shell).loading_newest);
+    assert_eq!(page_asked(&effect), (key(1), None));
+    assert!(conversation(&shell).reads_newest());
 }
 
 #[test]
@@ -487,9 +432,10 @@ fn a_received_message_does_not_rebuild_the_composer() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
-    moved(
+    page(
         &mut shell,
-        page(1, None, slice(vec![line(0, Direction::Received, "x", 1)])),
+        None,
+        slice(vec![line(0, Direction::Received, "x", 1)]),
     );
     moved(
         &mut shell,
@@ -618,18 +564,16 @@ fn a_contact_added_by_card_or_by_username_has_the_note_until_a_message_of_it_sho
         let mut shell = known_chat(added_by, HasWritten::NoneStored, Vec::new());
         assert!(shell.awaits_answer(), "{added_by:?}");
         // An own message is none of the contact, on this page or an older one.
-        moved(
+        page(
             &mut shell,
-            page(1, None, slice(vec![line(50, Direction::Sent, "hola", 10)])),
+            None,
+            slice(vec![line(50, Direction::Sent, "hola", 10)]),
         );
         assert!(shell.awaits_answer(), "{added_by:?}");
-        moved(
+        page(
             &mut shell,
-            page(
-                1,
-                None,
-                slice(vec![line(51, Direction::Received, "hi", 11)]),
-            ),
+            None,
+            slice(vec![line(51, Direction::Received, "hi", 11)]),
         );
         assert!(!shell.awaits_answer(), "{added_by:?}");
     }
@@ -681,7 +625,7 @@ fn with_history_deleted(mut shell: Shell) -> Shell {
         &mut shell,
         ShellEvent::Port(PortAnswer::HistoryDeleted { op, with, answer }),
     );
-    moved(&mut shell, page(1, None, slice(Vec::new())));
+    page(&mut shell, None, slice(Vec::new()));
     assert!(conversation(&shell).lines.is_empty());
     shell
 }
@@ -696,7 +640,7 @@ fn a_deleted_history_does_not_bring_back_the_note() {
             &mut shell,
             ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
         );
-        moved(&mut shell, page(1, None, slice(vec![hi.clone()])));
+        page(&mut shell, None, slice(vec![hi.clone()]));
         if read_again {
             shell.contacts.rows[0] = known_as(1, "Ada", AddedBy::Card, HasWritten::Yes);
         }
@@ -824,7 +768,7 @@ fn a_contact_read_before_a_message_of_it_came_never_says_that_none_did() {
     moved(&mut shell, received);
     assert_eq!(shell.facts(key(9)).has_written, HasWritten::NotKnown);
     // The page asked before the message brings the old answer.
-    moved(&mut shell, page(9, None, old()));
+    page(&mut shell, None, old());
     assert_eq!(shell.facts(key(9)).has_written, HasWritten::NotKnown);
     assert_eq!(shell.facts(key(9)).added_by, AddedBy::Card);
     assert!(!shell.awaits_answer());
@@ -840,7 +784,7 @@ fn an_older_page_says_nothing_of_the_contact_and_changes_nothing() {
     let mut shell = chatting(past_the_page(), 9, newest);
     moved(&mut shell, ShellEvent::User(UserEvent::OlderPressed));
     let older = slice(vec![line(49, Direction::Sent, "uno", 9)]);
-    moved(&mut shell, page(9, Some(50), older));
+    page(&mut shell, Some(50), older);
     assert_eq!(shell.facts(key(9)), facts);
     assert!(shell.awaits_answer());
 }
@@ -851,7 +795,7 @@ fn the_note_waits_for_the_first_page_and_for_an_open_chat() {
     shell.contacts.rows[0] = by_username(1, "Ada");
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
     assert!(!shell.awaits_answer(), "the first page is still read");
-    moved(&mut shell, page(1, None, slice(Vec::new())));
+    page(&mut shell, None, slice(Vec::new()));
     assert!(shell.awaits_answer());
     moved(&mut shell, ShellEvent::User(UserEvent::HomePressed));
     assert!(!shell.awaits_answer());
@@ -866,7 +810,7 @@ fn a_message_read_at_another_place_is_held_once() {
         ..line(place, Direction::Received, "x", 0)
     };
     let mut shell = chatting(listed(), 1, slice(vec![received(4, 4), received(5, 5)]));
-    moved(&mut shell, page(1, None, slice(vec![received(6, 4)])));
+    page(&mut shell, None, slice(vec![received(6, 4)]));
     let rows: Vec<(u64, _)> = conversation(&shell)
         .lines
         .iter()

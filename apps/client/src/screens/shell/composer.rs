@@ -45,7 +45,7 @@ impl MessageBox {
     /// The one of `chat`.
     #[must_use]
     pub const fn of(chat: &Conversation) -> Self {
-        Self(chat.opening)
+        Self(chat.opening())
     }
 
     /// The id of the element.
@@ -75,7 +75,7 @@ impl KeysGoTo {
             Gate::Paused | Gate::Off => Self::InItsPlace,
             Gate::Open
                 if composer.refill.is_none()
-                    && chat.field.is_filled(composer.form) != Some(true) =>
+                    && chat.field().is_filled(composer.form) != Some(true) =>
             {
                 Self::Field
             }
@@ -102,7 +102,7 @@ pub(super) fn ComposerArea(
     // After a press on the button over the end of the chat, and on the last "Got
     // it" of a chat, the focus goes to the message box, or to what stands in its
     // place.
-    let focus = chat.takes_focus() || chat.contact_devices.focuses_the_message_box();
+    let focus = chat.takes_focus() || chat.contact_devices().focuses_the_message_box();
     let message_box = MessageBox::of(&chat);
     let keys = KeysGoTo::of(&chat, &composer, gate);
     match gate {
@@ -181,7 +181,7 @@ pub(super) fn ComposerArea(
                 if emptied {
                     DoneLine { line: texts().plain(erase::DELETED) }
                 }
-                ComposerForm { with: chat.with, composer, message_box, keys, focus }
+                ComposerForm { with: chat.with(), composer, message_box, keys, focus }
             }
         },
     }

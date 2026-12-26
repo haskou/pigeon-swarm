@@ -530,6 +530,63 @@ async fn deleting_what_is_no_request_or_not_readable_is_refused_with_a_typed_err
     .await;
 }
 
+/// A profile with the requests of B and C, a contact D whose history counter does not read back,
+/// and the names of both requests, read before the damage.
+async fn home_with_a_damaged_counter_of_a_contact() -> (Home, AccountId, Vec<MessageRequestName>) {
+    let (mut request, mut contact) = (None, None);
+    let home = home_with(|profile| {
+        request = Some(requested(profile, mothers::provisioning_b(), 1));
+        requested(profile, mothers::provisioning_c(), 2);
+        contact = Some(added(profile, mothers::provisioning_d()));
+    });
+    let (earlier, _script) = running(&home).await;
+    let named = listed_names(&earlier).await;
+    assert_eq!(named.len(), 2);
+    earlier.close().await.unwrap();
+    home.reopened()
+        .await
+        .damage_history_counter_for_a_test(&contact.unwrap().account_id());
+    (home, of(&request.unwrap()), named)
+}
+
+#[tokio::test]
+async fn a_damaged_history_counter_of_a_contact_refuses_the_delete_of_one_by_name_and_keeps_all() {
+    within(async {
+        let (home, account, _named) = home_with_a_damaged_counter_of_a_contact().await;
+        let before = home.reopened().await.rows_for_a_test();
+        let (handle, _script) = running(&home).await;
+
+        let one = handle.delete_message_request(&account).await;
+
+        assert!(
+            refused_as(&one, &DeleteRequestError::HistoryUnreadable),
+            "{one:?}"
+        );
+        handle.close().await.unwrap();
+        assert_eq!(home.reopened().await.rows_for_a_test(), before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_damaged_history_counter_of_a_contact_refuses_the_delete_of_many_by_name_and_keeps_all() {
+    within(async {
+        let (home, _account, named) = home_with_a_damaged_counter_of_a_contact().await;
+        let before = home.reopened().await.rows_for_a_test();
+        let (handle, _script) = running(&home).await;
+
+        let many = handle.delete_message_requests(&named).await;
+
+        assert!(
+            refused_as(&many, &DeleteRequestError::HistoryUnreadable),
+            "{many:?}"
+        );
+        handle.close().await.unwrap();
+        assert_eq!(home.reopened().await.rows_for_a_test(), before);
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn naming_every_request_removes_all_keeps_the_contacts_and_a_second_call_finds_none() {
     within(async {

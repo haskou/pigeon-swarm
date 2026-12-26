@@ -35,11 +35,11 @@ use crate::port::chat::{
     AcceptFault, Accepted, AccountKey, AddAnswer, AddFault, AliasFault, CardFault, CardFound,
     CardText, ChatEvent, ChatPage, ContactLine, ContactPage, ContactsCursor, DeleteFault,
     DeleteUnsentFault, DeviceLine, DeviceLineId, DeviceLinesFault, FindFault, Findable, Found,
-    HistoryFault, HistoryPosition, HistorySlice, KnownNames, ListFault, LocalNameText, Me,
-    MessageText, NotEnded, NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey,
-    RequestList, RequestSet, RequestTexts, RequestsDeleted, RowKey, SafetyNumber, SearchText,
-    SendFault, SendOutcome, ShownFault, StartFault, StartReport, StoreFault, StrangersFault,
-    TextsFault, Told, Trust, TypedNumber,
+    HistoryFault, HistorySlice, KnownNames, ListFault, LocalNameText, Me, MessageText, NotEnded,
+    NumberFault, PasteFault, PastedCard, RequestDeleteFault, RequestKey, RequestList, RequestSet,
+    RequestTexts, RequestsDeleted, RowKey, SafetyNumber, SearchText, SendFault, SendOutcome,
+    ShownFault, StartFault, StartReport, StoreFault, StrangersFault, TextsFault, Told, Trust,
+    TypedNumber,
 };
 use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{
@@ -112,7 +112,7 @@ pub use card::OwnCard;
 pub use chats::{Chats, Column, ColumnRow};
 pub use contact_devices::{ContactDevices, DrawnLine, SETTLED_AFTER};
 pub use contacts::{Contacts, REQUEST_CAP};
-pub use conversation::{ContactRead, Conversation, Ends, Gate, LocalLine, News, Owed};
+pub use conversation::{ContactRead, Conversation, Ends, Gate, LocalLine, News, Owed, PageRead};
 pub use cut::{Cuts, MessageKey, Opened};
 pub use delivery::{Beside, Drawn, Mark, PausedPlace, offers_again};
 pub use details::{ContactProfile, Details, Number};
@@ -159,7 +159,10 @@ pub const UNNAMED_KEPT: usize = 20;
 /// for each contact: the newest.
 pub const LOCAL_KEPT: usize = 50;
 
-/// The state of the shell.
+/// The state of the shell. The main pane with the open chat, the number of the
+/// last opening, and the three fields of a running lock (that it runs, what it
+/// dropped, and whether this device was removed) are private: only the shell and
+/// its modules write them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shell {
     /// The link to the node.
@@ -183,7 +186,7 @@ pub struct Shell {
     /// The message requests, apart from the contacts.
     pub requests: Requests,
     /// What the main pane shows.
-    pub main: Main,
+    main: Main,
     /// The add flow, when it is open over the main pane.
     pub add: Option<AddFlow>,
     /// The own contact card, once asked for.
@@ -214,12 +217,12 @@ pub struct Shell {
     /// The number the next message kept for this session only takes.
     pub next_local: u64,
     /// The number of the last opening of a chat.
-    pub openings: u64,
+    openings: u64,
     /// The ticket the next send takes.
     pub next_ticket: u64,
     /// The number the next operation takes. Every call whose answer must find
     /// the state that asked for it has one: on the contacts and the requests, on
-    /// the settings pages, on a node and on the devices.
+    /// the pages of a chat, on the settings pages, on a node and on the devices.
     pub next_op: u64,
     /// The deletion of the history of a chat, as a dialog over the shell.
     pub erase: Option<Erase>,
@@ -270,13 +273,14 @@ pub struct Shell {
     /// The account number the first run gave this shell, for the Account page:
     /// `None` when the first run kept none.
     pub account_number: Option<AccountNumber>,
-    /// The account is being locked: the shell holds nothing of it, and takes
-    /// only the answer of the lock.
-    pub locking: bool,
+    /// The account is being locked: the shell holds nothing of it. While locking,
+    /// accept the lock result and record the first device removal for the unlock
+    /// screen. Ignore other late replies and runtime events.
+    locking: bool,
     /// While the account is being locked: the messages the lock dropped.
-    pub dropped: Dropped,
+    dropped: Dropped,
     /// While the account is being locked: this device was removed from it.
-    pub removed: bool,
+    removed: bool,
 }
 
 /// What the main pane shows.
@@ -616,12 +620,10 @@ pub enum PortAnswer {
         /// The trust the account library stores now, or why not.
         answer: Result<Trust, NumberFault>,
     },
-    /// The answer of `page` for the contact `with`, asked with `older`.
+    /// The answer of `page`.
     PageLoaded {
-        /// The contact.
-        with: AccountKey,
-        /// The place the page was asked to end before; `None` for the newest.
-        older: Option<HistoryPosition>,
+        /// The read that asked.
+        read: PageRead,
         /// The page, or why not.
         answer: Result<HistorySlice, HistoryFault>,
     },
@@ -1009,13 +1011,9 @@ pub enum ShellEffect {
         /// The number as typed.
         typed: TypedNumber,
     },
-    /// Read a page of the history: the port call `page`.
-    LoadPage {
-        /// The contact.
-        with: AccountKey,
-        /// The place the page ends before; `None` for the newest.
-        older: Option<HistoryPosition>,
-    },
+    /// Read a page of the history: the port call `page`. The answer comes back
+    /// with the read.
+    LoadPage(PageRead),
     /// Send a text: the port call `send`, `send_unsent` or `send_again`. The first
     /// answers twice, once the text is stored and once it was sent.
     Send {
@@ -1408,6 +1406,18 @@ impl Shell {
         ShellEffect::ReadStored
     }
 
+    /// What the main pane shows.
+    #[must_use]
+    pub const fn main(&self) -> &Main {
+        &self.main
+    }
+
+    /// Whether the account is being locked: the shell holds nothing of it.
+    #[must_use]
+    pub const fn is_locking(&self) -> bool {
+        self.locking
+    }
+
     /// Takes an event. The only way the state changes. On
     /// [`Outcome::Refused`] the state is as before.
     pub fn apply(&mut self, event: ShellEvent) -> Outcome {
@@ -1417,17 +1427,29 @@ impl Shell {
                     .with_news_spoken(self)
                     .with_name_note()
                     .with_devices_settled(self);
-                let (next, effect) = next.with_due_mark(effect);
-                let (next, effect) = next.with_due_read(effect);
-                let (next, effect) = next.with_due_strangers(effect);
-                let (next, effect) = next.with_due_texts(effect);
-                let (mut next, effect) = next.with_due_devices(effect);
+                let (mut next, effect) = next.with_next_task(effect);
                 next.drop_stale_node_copy();
                 *self = next;
                 Outcome::Moved(effect)
             }
             Err(refusal) => Outcome::Refused(refusal),
         }
+    }
+
+    /// This shell and `effect`, or the one background task to start when the event
+    /// asked for nothing. The order here is the order of the tasks: the first that
+    /// is due starts, and the others stay due for the next event. When a task is
+    /// due is a rule of its module.
+    fn with_next_task(self, effect: ShellEffect) -> (Self, ShellEffect) {
+        if effect != ShellEffect::None {
+            return (self, effect);
+        }
+        self.due_mark()
+            .or_else(|| self.due_chats())
+            .or_else(|| self.due_strangers())
+            .or_else(|| self.due_request_texts())
+            .or_else(|| self.due_devices())
+            .unwrap_or((self, effect))
     }
 
     /// The next state for `event`, or why the event is refused.
@@ -1599,11 +1621,9 @@ impl Shell {
                 account,
                 answer,
             } => verify::answered(self, op, account, answer),
-            PortAnswer::PageLoaded {
-                with,
-                older,
-                answer,
-            } => conversation::page_loaded(self, with, older, answer),
+            PortAnswer::PageLoaded { read, answer } => {
+                conversation::page_loaded(self, read, answer)
+            }
             PortAnswer::TextStored { to, ticket, answer } => {
                 pending::text_stored(self, to, ticket, answer)
             }

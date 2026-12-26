@@ -7,11 +7,12 @@ use pigeon_platform::utc_offset::UtcOffset;
 use super::add::{flow, typed};
 use super::details::details;
 use super::variants::{ADD_FAULTS, CARD_FAULTS, FIND_FAULTS, NUMBER_FAULTS, PASTE_FAULTS, TRUSTS};
-use super::{Run, conversation, held, open, open_with, render, requests};
+use super::{Run, changed, conversation, held, open, open_with, render, requests};
 use crate::model::shell::{
-    AddPhase, AddStep, Check, Details, Main, Number, Op, OwnCard, Qr, Shell, Way,
+    AddPhase, AddStep, Check, Details, Main, Number, Op, OwnCard, Qr, Shell, ShellEvent, UserEvent,
+    Way,
 };
-use crate::port::chat::{Added, CardText, NodesChange, Trust};
+use crate::port::chat::{Added, CardText, ChatEvent, LinkState, NodesChange, Trust};
 use crate::port::doubles::chat::{ChatScript, Waits};
 use crate::port::doubles::chat::{added, by_username, card_found, found, key, me, number};
 use crate::port::first_run::Tier;
@@ -158,14 +159,18 @@ fn details_states() -> Vec<(String, Shell)> {
 /// The details of a contact that is held and not yet confirmed: the row that
 /// confirms it, and the label of its profile.
 fn held_details_states() -> Vec<(String, Shell)> {
-    let held_details = |number: Number, check: Check| Shell {
-        main: Main::Contact(Details {
-            account: key(1),
-            number,
-            check,
-            ..Details::of(key(1))
-        }),
-        ..open_with(me("Sam", "sam"), vec![by_username(1, "Ada")], 0)
+    let held_details = |number: Number, check: Check| {
+        changed(
+            open_with(me("Sam", "sam"), vec![by_username(1, "Ada")], 0),
+            |shell| {
+                *shell.main_mut() = Main::Contact(Details {
+                    account: key(1),
+                    number,
+                    check,
+                    ..Details::of(key(1))
+                });
+            },
+        )
     };
     vec![
         (
@@ -223,14 +228,14 @@ pub(super) fn every_state() -> Vec<(String, Shell)> {
 /// Every state of the shell and the page while the account closes, which takes
 /// the place of the shell, by name.
 pub(super) fn every_page() -> Vec<(String, Shell)> {
-    let locking = Shell {
-        locking: true,
-        ..Shell::new()
-    };
-    let removed = Shell {
-        removed: true,
-        ..locking.clone()
-    };
+    let lock = ShellEvent::User(UserEvent::LockPressed);
+    let locking = changed(Shell::new(), |shell| {
+        shell.apply(lock);
+    });
+    let gone = ShellEvent::Runtime(ChatEvent::Link(LinkState::DeviceRemoved));
+    let removed = changed(locking.clone(), |shell| {
+        shell.apply(gone);
+    });
     let mut pages = every_state();
     pages.push(("locking".to_owned(), locking));
     pages.push(("locking, removed".to_owned(), removed));

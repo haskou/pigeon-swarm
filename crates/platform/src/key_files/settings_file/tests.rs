@@ -16,6 +16,7 @@ use super::{
     SETTINGS_FILE_MAX_LEN, SETTINGS_FILE_NAME, SettingsFileError, SettingsUpdateError, read_as,
     read_settings_file, update_settings_file,
 };
+use crate::AclRefusal;
 use crate::data_dir::{DataDirError, set_permission_bits};
 use crate::key_files::test_places::{
     Places, make_fifo, names, places, plant, returns_without_blocking,
@@ -480,6 +481,32 @@ fn the_errors_hold_no_bytes_of_the_file() {
     assert!(!update.contains("SECRET-WORD"), "{update}");
 }
 
+#[test]
+fn a_settings_file_whose_access_list_grants_access_is_told_with_that_reason() {
+    let refused = SettingsFileError::ExtendedAcl {
+        reason: AclRefusal::GrantsAccess,
+    };
+    assert_eq!(
+        refused.to_string(),
+        "the settings file has an access list (extended ACL) that may give access to others, \
+         whatever its mode says; use a private folder of your own, or ask the administrator of \
+         this computer"
+    );
+}
+
+#[test]
+fn a_settings_file_whose_access_list_cannot_be_read_is_told_with_that_reason() {
+    let refused = SettingsFileError::ExtendedAcl {
+        reason: AclRefusal::Unreadable,
+    };
+    assert_eq!(
+        refused.to_string(),
+        "the access list (extended ACL) of the settings file could not be read, so nothing shows \
+         that others have no access; use a private folder of your own, or ask the administrator \
+         of this computer"
+    );
+}
+
 /// The read judges the extended ACL on the descriptor it opened as well, so an allow entry that
 /// came after the folder check is refused all the same (real ACLs: run on the Mac with
 /// `--run-ignored only`).
@@ -505,7 +532,12 @@ fn a_settings_file_with_an_allow_entry_is_refused_on_its_open_descriptor() {
     let refused = read_as(&path, effective_user());
     let _cleared = files::command("/bin/chmod").arg("-N").arg(&path).status();
     assert!(
-        matches!(refused, Err(SettingsFileError::ExtendedAcl)),
+        matches!(
+            refused,
+            Err(SettingsFileError::ExtendedAcl {
+                reason: AclRefusal::GrantsAccess
+            })
+        ),
         "{refused:?}"
     );
 }

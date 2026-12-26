@@ -6,12 +6,12 @@ SEC-67 of `design/client/nest/NOTES.md`."""
 
 from delete_waiting import under
 from kit import F, IC, LINE, T, X
-from msgreq_copy import MESSAGE_STATES, PAUSED
+from msgreq_copy import CAUSES_REUSED, MESSAGE_STATES, PAUSED
 from new_messages import TODAY, alice, me, stream
 from screens import ALICE, BRUNO_PIC, CHEN, DANA, compare_button, day, desktop, empty_main, mac_composer, mac_header, note, rows_of, state_row, with_first_rows
 
 ENGLISH, SPANISH = 0, 1
-TEXTS = {**PAUSED, **MESSAGE_STATES}
+TEXTS = {**CAUSES_REUSED, **PAUSED, **MESSAGE_STATES}
 
 
 def newest(line, cause):
@@ -42,7 +42,7 @@ def frames(lang=ENGLISH):
                              state_row("Alice Martin", ALICE, w("shell-chats-paused"), "alert", "orange", preview="See you there", time="17:56"),
                              state_row("Bruno", BRUNO_PIC, w("shell-chats-partly-paused"), "alert", "orange", preview="Thanks, see you there", time="17:40", stacked=True),
                              state_row("Chen Wei", CHEN, w("shell-chats-waiting"), "clock", preview="Got it, thank you", time="16:12", stacked=True),
-                             state_row("Dana", DANA, w("shell-chats-not-delivered"), "alert", "danger", preview="Talk soon", time="15:30", stacked=True))
+                             state_row("Dana", DANA, w("shell-chats-no-answer"), "alert", "orange", preview="Talk soon", time="15:30", stacked=True))
     return [verified, not_verified, listed]
 
 

@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::run;
-use crate::model::shell::{ComposerPhase, Full, Main, Outcome, Shell, ShellEvent, UserEvent};
+use crate::model::shell::{ComposerPhase, Full, Outcome, Shell, ShellEvent, UserEvent};
 use crate::port::chat::{ChatBackend, MessageText};
 use crate::port::doubles::chat::{ChatDouble, contact, key};
 use crate::port::doubles::{ScriptedBackend, block_on};
@@ -78,21 +78,16 @@ impl Session {
     /// The notice of a message that was not stored in the chat with Ada.
     fn unsaved_notice(&self) -> Option<Full> {
         let shell = self.shell.borrow();
-        match &shell.main {
-            Main::Conversation(chat) => shell.unsaved_notice(chat),
-            other => panic!("no conversation: {other:?}"),
-        }
+        shell.unsaved_notice(shell.chat().expect("a conversation"))
     }
 
     /// The texts of the chat with Ada the shell shows, oldest first.
     fn shown(&self) -> Vec<String> {
         let shell = self.shell.borrow();
-        let Main::Conversation(chat) = &shell.main else {
-            panic!("no conversation: {:?}", shell.main);
-        };
-        chat.lines
-            .values()
-            .map(|line| line.text.as_text().to_owned())
+        let stored = shell.drawn(shell.chat().expect("a conversation"));
+        stored
+            .iter()
+            .map(|drawn| drawn.line.text.as_text().to_owned())
             .collect()
     }
 }

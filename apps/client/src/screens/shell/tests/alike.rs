@@ -422,7 +422,7 @@ fn no_text_of_the_marks_holds_a_name_in_any_language() {
     for language in [Language::ENGLISH, Language::SPANISH] {
         let mut shell = chatting(ada(Trust::NotVerified), read(Vec::new()));
         shell.contacts.rows = two_adas();
-        assert!(matches!(shell.main, Main::Conversation(_)));
+        assert!(matches!(shell.main(), Main::Conversation(_)));
         let html = Run::speaking(shell, language).html();
         let area = part(&html, "class=\"composer-area\"", "<form");
         assert!(area.contains("role=\"note\""), "{area}");

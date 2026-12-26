@@ -9,7 +9,7 @@ use dioxus::prelude::Key as Pressed;
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::nodes::{at, form, inside_inert, keeping, listed, question, run_over, scripted};
-use super::{Run, held, open_with_two, say, sheet};
+use super::{Run, changed, held, open_with_two, say, sheet};
 use crate::components::checkbox::TICKED;
 use crate::model::account_at::{Without, first_sentence};
 use crate::model::first_run::NodePhase;
@@ -95,10 +95,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
         ),
         (
             "node closed to new accounts".to_owned(),
-            Shell {
-                link: closed(),
-                ..open_with_two()
-            },
+            changed(open_with_two(), |shell| shell.link = closed()),
         ),
     ];
     for why in REASONS {
@@ -407,10 +404,9 @@ fn the_notice_has_one_button_to_the_nodes_page_which_that_page_does_not_have() {
 
 #[test]
 fn a_node_that_serves_a_part_and_lacks_the_account_has_one_notice() {
-    let shell = Shell {
-        link: Link::Open(LinkState::Partly),
-        ..open_with_two()
-    };
+    let shell = changed(open_with_two(), |shell| {
+        shell.link = Link::Open(LinkState::Partly);
+    });
     let partly = say(notice::PARTLY_TITLE);
     assert!(Run::at(shell.clone()).html().contains(&partly));
     let html = Run::at(lacking(shell)).html();
@@ -419,10 +415,7 @@ fn a_node_that_serves_a_part_and_lacks_the_account_has_one_notice() {
 
 #[test]
 fn a_closed_node_has_its_own_notice_with_both_ways_and_no_other() {
-    let shell = lacking(Shell {
-        link: closed(),
-        ..open_with_two()
-    });
+    let shell = lacking(changed(open_with_two(), |shell| shell.link = closed()));
     let mut run = Run::at(shell);
     let html = run.html();
     for words in [key::CLOSED_TITLE, key::CLOSED_TEXT] {

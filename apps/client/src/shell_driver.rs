@@ -459,10 +459,9 @@ async fn talk_answer(backend: &dyn ChatBackend, effect: ShellEffect) -> Option<P
             op,
             answer: backend.add_card(account).await,
         },
-        ShellEffect::LoadPage { with, older } => PortAnswer::PageLoaded {
-            with,
-            older,
-            answer: backend.page(with, older).await,
+        ShellEffect::LoadPage(read) => PortAnswer::PageLoaded {
+            read,
+            answer: backend.page(read.with, read.older).await,
         },
         ShellEffect::DeleteUnsent { with, row } => PortAnswer::UnsentDeleted {
             with,

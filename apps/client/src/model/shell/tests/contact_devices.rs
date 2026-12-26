@@ -5,7 +5,7 @@
 use super::conversation::{conversation, listed};
 use super::nodes::STORED;
 use super::unsent::{holds, send_of};
-use super::{moved, op, port, refused, user};
+use super::{moved, op, page_comes, port, refused, user};
 use crate::model::first_run::notices::{ANSWER_WAIT, OverPage};
 use crate::model::shell::contact_devices::{Buttons, Element, Trouble};
 use crate::model::shell::{
@@ -37,13 +37,10 @@ fn page(first: u64, last: u64) -> HistorySlice {
     slice((first..=last).map(message).collect())
 }
 
-/// The answer of a page of the chat with Ada.
-fn paged(older: Option<u64>, lines: HistorySlice) -> ShellEvent {
-    port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: older.map(at),
-        answer: Ok(lines),
-    })
+/// The page `lines` of the chat with Ada came, asked with `older`.
+#[track_caller]
+fn paged(shell: &mut Shell, older: Option<u64>, lines: HistorySlice) -> ShellEffect {
+    page_comes(shell, older.map(at), Ok(lines))
 }
 
 /// The operation of the list that `effect` asks for, of the devices of Ada.
@@ -67,7 +64,7 @@ fn opens(shell: &mut Shell) -> Op {
 #[track_caller]
 fn opens_with(shell: &mut Shell, read: HistorySlice) -> Op {
     moved(shell, user(UserEvent::ChatPressed(key(1))));
-    let ShellEffect::LoadDevices { op } = moved(shell, paged(None, read)) else {
+    let ShellEffect::LoadDevices { op } = paged(shell, None, read) else {
         panic!("the own devices are read first");
     };
     let answer = Ok(own_devices(Vec::new()));
@@ -271,7 +268,6 @@ fn what_moves_the_buttons_or_changes_a_number_begins_the_wait_again() {
         assert_waits_again(shell, what);
     }
     for (what, event) in [
-        ("a message", paged(None, page(8, 8))),
         ("a message of this session", lost()),
         ("an own message", user(sent)),
         ("more of a message", user(UserEvent::MorePressed(more))),
@@ -280,6 +276,9 @@ fn what_moves_the_buttons_or_changes_a_number_begins_the_wait_again() {
         moved(&mut shell, event);
         assert_waits_again(shell, what);
     }
+    let mut shell = ready();
+    paged(&mut shell, None, page(8, 8));
+    assert_waits_again(shell, "a message");
 }
 
 /// A message of Ada that could not be saved.
@@ -330,12 +329,13 @@ fn the_note_over_the_message_box_begins_the_wait_again_when_a_message_that_is_no
 
 /// The newest page of Ada, read again with the messages `texts` that were not
 /// sent, and `unreadable` more that cannot be read.
-fn unsent(texts: &[(u64, &str)], unreadable: usize) -> ShellEvent {
+#[track_caller]
+fn unsent(shell: &mut Shell, texts: &[(u64, &str)], unreadable: usize) {
     let mut read = holds(page(5, 7).lines, texts);
     if let Some(unsent) = &mut read.unsent {
         unsent.unreadable = unreadable;
     }
-    paged(None, read)
+    paged(shell, None, read);
 }
 
 #[test]
@@ -350,11 +350,11 @@ fn what_is_drawn_of_the_messages_that_were_not_sent_begins_the_wait_again() {
         ("the text goes", &[], 0),
         ("the text comes back", one, 0),
     ] {
-        moved(&mut shell, unsent(texts, unreadable));
+        unsent(&mut shell, texts, unreadable);
         assert_waits_again(shell.clone(), what);
         shell = rested(shell);
         // The control: the same page again moves nothing.
-        moved(&mut shell, unsent(texts, unreadable));
+        unsent(&mut shell, texts, unreadable);
         assert_eq!(devices(&shell).buttons(), Buttons::Ready, "{what}");
     }
     // The line that a deletion failed. While it runs nothing is drawn of it.
@@ -394,16 +394,16 @@ fn the_second_line_under_a_message_begins_the_wait_again_when_it_comes_and_when_
         (2, Delivery::Waiting, Beside::UntilAnswer),
         (3, Delivery::Sent, Beside::Nothing),
     ] {
-        moved(&mut shell, paged(None, slice(vec![own(change, state)])));
+        paged(&mut shell, None, slice(vec![own(change, state)]));
         assert_eq!(beside(&shell), said);
         assert_waits_again(shell.clone(), "the line about an answer");
         shell = rested(shell);
     }
     // The same text is sent once more below: the older one says so.
     let lost = own(4, Delivery::NoAnswer);
-    moved(&mut shell, paged(None, slice(vec![lost.clone()])));
+    paged(&mut shell, None, slice(vec![lost.clone()]));
     let mut shell = rested(shell);
-    moved(&mut shell, paged(None, holds(vec![lost], &[(9, "x")])));
+    paged(&mut shell, None, holds(vec![lost], &[(9, "x")]));
     assert_eq!(beside(&shell), Beside::SameTextBelow);
     assert_waits_again(shell, "the line about the same text below");
 }
@@ -512,7 +512,7 @@ fn an_older_page_over_the_lines_begins_the_wait_again() {
     moved(&mut shell, user(UserEvent::OlderPressed));
     assert_eq!(devices(&shell).buttons(), Buttons::NotReady);
     let mut shell = rested(shell);
-    moved(&mut shell, paged(Some(5), page(1, 4)));
+    paged(&mut shell, Some(5), page(1, 4));
     assert_eq!(devices(&shell).buttons(), Buttons::NotReady);
 }
 
@@ -530,7 +530,7 @@ fn a_list_that_says_the_same_keeps_the_button_ready_and_takes_its_new_number() {
 fn the_end_of_an_older_wait_does_not_end_the_one_that_runs() {
     let mut shell = with(vec![removed(1, 1)]);
     let old = shell.devices_wait().expect("a wait");
-    moved(&mut shell, paged(None, page(8, 8)));
+    paged(&mut shell, None, page(8, 8));
     let over = port(PortAnswer::DevicesSettled { op: old });
     assert_eq!(refused(&mut shell, over), Refusal::Unexpected);
     assert_eq!(devices(&shell).buttons(), Buttons::NotReady);
@@ -552,9 +552,10 @@ fn ends_nothing(shell: &Shell, event: ShellEvent) -> Shell {
 
 #[test]
 fn drawing_scrolling_and_the_end_of_a_wait_end_no_line() {
-    let shell = with(vec![removed(1, 1)]);
+    let mut shell = with(vec![removed(1, 1)]);
     let place = conversation(&shell).end_place().expect("an end mark");
     let op = shell.devices_wait().expect("a wait");
+    let message = shell.page_answer(None, Ok(page(8, 8)));
     for event in [
         ShellEvent::End {
             place,
@@ -566,7 +567,7 @@ fn drawing_scrolling_and_the_end_of_a_wait_end_no_line() {
         },
         port(PortAnswer::DevicesSettled { op }),
         wake(),
-        paged(None, page(8, 8)),
+        message,
     ] {
         let next = ends_nothing(&shell, event);
         assert_eq!(drawn(&next), [(Removed, 1)]);
@@ -784,7 +785,7 @@ fn a_wake_a_changed_number_and_a_message_ask_for_no_focus() {
     assert!(!asks_for_the_focus(&shell));
     moved(&mut shell, list(op, Ok(vec![removed(2, 2), added(3)])));
     assert!(!asks_for_the_focus(&shell));
-    moved(&mut shell, paged(None, page(8, 8)));
+    paged(&mut shell, None, page(8, 8));
     assert!(!asks_for_the_focus(&shell));
     rested(shell);
 }
@@ -866,7 +867,7 @@ fn an_answer_that_comes_after_the_chat_was_left_changes_nothing() {
 #[test]
 fn a_line_stands_after_the_messages_that_were_drawn_when_it_came() {
     let mut shell = with(vec![removed(1, 1)]);
-    moved(&mut shell, paged(None, page(8, 9)));
+    paged(&mut shell, None, page(8, 9));
     let line = devices(&shell).lines()[0];
     for (place, under) in [(5, true), (7, true), (8, false), (9, false)] {
         let stored = MessageKey::Stored(row(place));

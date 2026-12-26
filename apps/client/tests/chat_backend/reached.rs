@@ -130,7 +130,10 @@ fn eight_texts_to_a_person_who_has_not_answered_wait_and_all_arrive_in_order_aft
         assert_eq!(states.len(), texts.len());
         for (_, state) in &states {
             assert!(
-                !matches!(state, Some(Delivery::NotDelivered(_))),
+                !matches!(
+                    state,
+                    Some(Delivery::NotDelivered | Delivery::Unconfirmed(_))
+                ),
                 "{states:?}"
             );
         }

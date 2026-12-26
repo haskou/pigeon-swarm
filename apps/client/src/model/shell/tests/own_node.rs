@@ -243,7 +243,7 @@ fn a_message_its_node_never_took_shows_no_banner() {
         ShellEvent::Runtime(ChatEvent::Delivery {
             with: key(1),
             row: row(0),
-            told: told(1, Delivery::NotDelivered(None)),
+            told: told(1, Delivery::NotDelivered),
         }),
     );
     assert_eq!(shell.own_node.banner(), None);

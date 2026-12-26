@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use pigeon_macos::acl::{AclVerdict, extended_acl_of_descriptor};
 
-use crate::key_files::file_is_owner_only;
+use crate::key_files::owner_only_refusal;
 
 #[test]
 #[ignore = "reads the extended ACL of a real pipe; run on the Mac only"]
@@ -27,7 +27,9 @@ fn a_pipe_has_no_extended_acl_so_only_its_mode_decides() {
         .permissions()
         .mode();
     assert_eq!(
-        file_is_owner_only(&reader).expect("the mode reads"),
+        owner_only_refusal(&reader)
+            .expect("the mode reads")
+            .is_none(),
         // No group or other bit: the low six bits of the mode are clear.
         mode.trailing_zeros() >= 6,
         "mode {mode:o}"

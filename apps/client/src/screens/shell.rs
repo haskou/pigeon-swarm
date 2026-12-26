@@ -256,7 +256,7 @@ fn perform(
     }
     let (backend, nodes) = (Rc::clone(backend), Rc::clone(nodes));
     spawn(async move {
-        if asked.carries() && shell.peek().locking {
+        if asked.carries() && shell.peek().is_locking() {
             return;
         }
         shell_driver::run(applier(shell, locks), backend, nodes, asked).await;
@@ -461,7 +461,7 @@ pub fn ShellView(
 
     let state = shell.read().clone();
     password::use_password_news(state.unsure_unseen());
-    if state.locking {
+    if state.is_locking() {
         // A removal found while the account closes is told to the model too: the
         // unlock screen says it, and this page does not.
         return rsx! {
@@ -475,9 +475,9 @@ pub fn ShellView(
     let today = side::day_of(&*offsets, now);
     let held = state.held();
     let empty = held.is_empty() && state.lists_known();
-    let open_row = match &state.main {
+    let open_row = match state.main() {
         Main::Contact(details) => Some(details.account),
-        Main::Conversation(chat) => Some(chat.with),
+        Main::Conversation(chat) => Some(chat.with()),
         Main::Home | Main::Requests(_) => None,
     };
     let details_row = open_row.and_then(|account| state.row(account).cloned());
@@ -500,7 +500,7 @@ pub fn ShellView(
         .as_ref()
         .is_some_and(|settings| settings.page == Page::Nodes);
     let flush = matches!(
-        (&state.main, &details_row),
+        (state.main(), &details_row),
         (Main::Conversation(_), Some(_)) | (Main::Requests(_), _)
     );
     let words = texts();
@@ -555,7 +555,7 @@ pub fn ShellView(
                 Rail {
                     form: ShellControl::Home.form().unwrap_or_default(),
                     label: words.plain(bar::HOME),
-                    selected: state.main == Main::Home,
+                    selected: *state.main() == Main::Home,
                 }
                 Fixed { control: ShellControl::Home }
                 side::Side {
@@ -567,7 +567,7 @@ pub fn ShellView(
                     entry: rsx! {
                         requests::Entry {
                             requests: state.requests.clone(),
-                            open: matches!(state.main, Main::Requests(_)),
+                            open: matches!(state.main(), Main::Requests(_)),
                         }
                     },
                 }
@@ -577,7 +577,7 @@ pub fn ShellView(
                     notices::LinkNotice { link: state.link, lacks }
                     password::UnsureNotice { change: state.password.state.clone() }
                     notices::UnnamedNotice { messages: state.unnamed.clone(), cuts: state.cuts.clone() }
-                    match (state.main.clone(), details_row) {
+                    match (state.main().clone(), details_row) {
                         (Main::Contact(details), Some(row)) => rsx! {
                             details::DetailsView {
                                 details,
@@ -596,17 +596,17 @@ pub fn ShellView(
                                     offsets.as_ref(),
                                     state.drawn_local(&chat),
                                     &state.left_unsent(&chat),
-                                    state.pending_of(chat.with),
+                                    state.pending_of(chat.with()),
                                     &chat,
                                 ),
                                 devices: contact_devices::views_of(&chat, offsets.as_ref()),
                                 me: side::name_or_you(state.me.as_ref()),
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
-                                composer: state.composer(chat.with),
-                                unread: state.unread(chat.with),
+                                composer: state.composer(chat.with()),
+                                unread: state.unread(chat.with()),
                                 unsaved: state.unsaved_notice(&chat),
-                                emptied: state.deleted == Some(chat.with),
-                                added_by: state.facts(chat.with).added_by,
+                                emptied: state.deleted == Some(chat.with()),
+                                added_by: state.facts(chat.with()).added_by,
                                 awaiting: state.awaits_answer(),
                                 app_retries: state.app_retries(&row),
                                 several_devices: state.active_devices.several(),

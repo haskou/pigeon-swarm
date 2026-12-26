@@ -7,7 +7,7 @@
 use super::conversation::{chatting, read};
 use super::details::details;
 use super::dialogs::after;
-use super::{Run, open_with, open_with_two, say, sheet};
+use super::{Run, changed, open_with, open_with_two, say, sheet};
 use crate::model::shell::strings::trust::chip;
 use crate::model::shell::{
     AddPhase, AddStep, Alias, Check, Details, Erase, Main, Number, Op, Removal, RequestAsk, Shell,
@@ -58,7 +58,7 @@ fn opened(name: &str) -> Shell {
 /// The details of the contact `row`, of the account 1.
 pub(super) fn details_of(row: &ContactLine) -> Shell {
     let mut shell = open_with(me("Sam", "sam"), vec![row.clone()], 0);
-    shell.main = Main::Contact(Details::of(key(1)));
+    *shell.main_mut() = Main::Contact(Details::of(key(1)));
     shell
 }
 
@@ -70,54 +70,48 @@ pub(super) fn questions(row: &ContactLine) -> Vec<(&'static str, Shell)> {
     vec![
         (
             "delete",
-            Shell {
-                removal: Some(Removal::Asking {
+            changed(details_of(row), |shell| {
+                shell.removal = Some(Removal::Asking {
                     with: with(),
                     fault: None,
-                }),
-                ..details_of(row)
-            },
+                });
+            }),
         ),
         (
             "deleting",
-            Shell {
-                removal: Some(Removal::Deleting { with: with(), op }),
-                ..details_of(row)
-            },
+            changed(details_of(row), |shell| {
+                shell.removal = Some(Removal::Deleting { with: with(), op });
+            }),
         ),
         (
             "alias",
-            Shell {
-                alias: Some(Alias::Asking {
+            changed(details_of(row), |shell| {
+                shell.alias = Some(Alias::Asking {
                     with: with(),
                     fault: None,
-                }),
-                ..details_of(row)
-            },
+                });
+            }),
         ),
         (
             "saving an alias",
-            Shell {
-                alias: Some(Alias::Saving { with: with(), op }),
-                ..details_of(row)
-            },
+            changed(details_of(row), |shell| {
+                shell.alias = Some(Alias::Saving { with: with(), op });
+            }),
         ),
         (
             "erase",
-            Shell {
-                erase: Some(Erase::Asking {
+            changed(chat.clone(), |shell| {
+                shell.erase = Some(Erase::Asking {
                     with: with(),
                     fault: None,
-                }),
-                ..chat.clone()
-            },
+                });
+            }),
         ),
         (
             "erasing",
-            Shell {
-                erase: Some(Erase::Deleting { with: with(), op }),
-                ..chat
-            },
+            changed(chat, |shell| {
+                shell.erase = Some(Erase::Deleting { with: with(), op });
+            }),
         ),
     ]
 }

@@ -4,7 +4,7 @@
 
 use super::conversation::{ada, chatting, read, talking};
 use super::variants::{CLEAR_FAULTS, FULLS, KEEP_FAULTS};
-use super::{Run, held, open_with_two, say};
+use super::{Run, changed, held, open_with_two, say};
 use crate::model::shell::strings::history as strings;
 use crate::model::shell::{
     Choice, Composer, ComposerPhase, Erase, Form, Full, KeepPage, LanguageNote, Main, Op, Page,
@@ -53,10 +53,7 @@ fn full_chat(phase: ComposerPhase, refill: Option<&str>) -> Shell {
 
 /// The settings page at `settings` over the open account.
 pub(super) fn settings_page(settings: KeepPage) -> Shell {
-    Shell {
-        settings: Some(settings),
-        ..open_with_two()
-    }
+    changed(open_with_two(), |shell| shell.settings = Some(settings))
 }
 
 /// A page whose space was read.
@@ -128,7 +125,7 @@ fn notice_states() -> Vec<(String, Shell)> {
     emptied.deleted = Some(key(1));
     states.push(("emptied".to_owned(), emptied));
     let mut gone = super::alias::on_ada();
-    if let Main::Contact(details) = &mut gone.main {
+    if let Main::Contact(details) = gone.main_mut() {
         details.erased = true;
     }
     states.push(("details, history deleted".to_owned(), gone));

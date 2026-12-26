@@ -3,7 +3,7 @@
 //! and when there is none.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{moved, port, user};
+use super::{moved, page_comes, port, user};
 use crate::model::shell::{
     FreshLine, FreshWords, PortAnswer, Shell, ShellEffect, ShellEvent, UserEvent,
 };
@@ -50,13 +50,10 @@ fn over(place: u64, words: FreshWords) -> FreshLine {
     }
 }
 
-/// The answer of the page of the messages at `places`, asked with `older`.
-fn answer(older: Option<u64>, places: std::ops::RangeInclusive<u64>) -> ShellEvent {
-    port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: older.map(at),
-        answer: Ok(page(places, &[])),
-    })
+/// The page of the messages at `places` came, asked with `older`.
+#[track_caller]
+fn answer(shell: &mut Shell, older: Option<u64>, places: std::ops::RangeInclusive<u64>) {
+    page_comes(shell, older.map(at), Ok(page(places, &[])));
 }
 
 /// The end mark of the page says that it is in view, and the chat is marked.
@@ -104,7 +101,7 @@ fn the_line_stays_after_the_mark_and_a_later_message_does_not_move_it() {
         &mut shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
-    moved(&mut shell, answer(None, 2..=10));
+    answer(&mut shell, None, 2..=10);
     // Its form follows the messages under it.
     assert_eq!(the_line(&shell), Some(over(9, FreshWords::Here(2))));
 }
@@ -126,7 +123,7 @@ fn with_more_new_messages_than_the_page_holds_the_line_says_how_many_until_the_f
     is_shown(&mut shell);
     assert_eq!(the_line(&shell), Some(over(150, FreshWords::Many(80))));
     moved(&mut shell, user(UserEvent::OlderPressed));
-    moved(&mut shell, answer(Some(150), 100..=149));
+    answer(&mut shell, Some(150), 100..=149);
     assert_eq!(the_line(&shell), Some(over(120, FreshWords::Here(80))));
 }
 

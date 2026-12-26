@@ -957,6 +957,10 @@ folder without one.
     window, or with the plain message, ends the process with code 1. After a refusal window is closed the code is 0, as after the window of the
     app, so a script reads the line on standard error and not the code.
 
+    A path that another user may reach has one sentence, and a path whose access list could not be read (macOS) has
+    another, which claims no access by anyone. Both advise a private folder of the person, or whoever manages the
+    computer. Neither says to remove an access: the path can be a shared folder above the profile.
+
     **Why:** two accounts on one machine must not share files, and a folder that another local user can reach or swap
     for a link would let that user plant the files the profile opens. A person who starts the app from the desktop
     sees no standard error, and another folder opened in silence would look like a lost account.
@@ -1062,12 +1066,12 @@ can leave no notice. The saved node (rule 19) is read only when the list says th
 
 No text says who removed the device, whether messages were read, or that the account was deleted: the device does not
 know. When message requests are stored, or cannot be counted, a line says that they may be on this device and are not
-shown. An own message shows where it is, as the profile has it. One that a node took shows as sent. One that was
-never sealed shows as not delivered. One that was queued shows that it is not known whether it arrived, because a node
-may have taken it, and so does one that the profile still has as waiting or paused. One that was kept for some places
-only shows that it may not have arrived in every place, with no word about sending it again. No message offers a second
-send. An app that is open when the removal arrives locks once it has read it; rule 34b says which calls that read waits
-for.
+shown. An own message shows where it is, as the profile has it. One that a node took shows as sent. One that was still
+not sealed when the device was removed shows as not delivered, and one that the app had given up before shows that
+nobody confirmed it. One that was queued shows that it is not known whether it arrived, because a node may have taken
+it, and so does one that the profile still has as waiting or paused. One that was kept for some places only shows that
+it may not have arrived in every place, with no word about sending it again. No message offers a second send. An app
+that is open when the removal arrives locks once it has read it; rule 34b says which calls that read waits for.
 
 **Why:** a removed device that starts tells its node when it is used, and a state that opens as normal when it cannot
 be read hides a removal.
@@ -2033,11 +2037,17 @@ and in `apps/client/tests/sdk_backend.rs`
     (`apps/client/tests/chat_backend/away.rs`) and, beside it,
     `after_an_outage_an_app_on_a_slow_line_is_connected_again_and_receives_in_less_than_a_minute`.
 
-35e. **An own message can be sent again only when no device of the contact is known to have it.** "Try again" stands under
-    a message that was not delivered, and under one that nobody confirmed after both of its rounds. The second one keeps
-    its own line, "No confirmation so far. This person may have it.", never shows as not delivered, and says that it may
-    arrive twice. No other state has the button: not one that waits, is paused, was sent, went out in part or is not known.
-    A device that was removed from its account offers none (rule 23b).
+35e. **An own message can be sent again only when no device of the contact is known to have it.** "Try again" stands
+    under a message that the app gave up with no confirmation: nobody confirmed either of its rounds, it waited too
+    long, every node refused it, every device it was for left the account of the contact, the account of the contact is
+    closed, or the contact or the text is gone. A node can have had a copy, so its line is "No confirmation so far. This
+    person may have it.", with the reason below it when it is known (for example "It waited too long."), and then that
+    it may arrive twice. The line is quiet only when the wait for an answer to a message request is over
+    (`Failed(Unanswered)`). It is a warning in every other case, also when a message to a contact who never accepted
+    this account waited too long, because the message may be lost. "Not delivered" stands only under a message that no
+    node can have had, which is one that was never sealed when this device was removed from its account. No other state
+    has the button: not one that waits, is paused, was sent, went out in part or is not known. A device that was removed
+    from its account offers none (rule 23b).
 
     A second send is a new message for the library, so both stand in the chat. When a later own message of the chat, or
     one below it that was not sent, has the same text, the older one says that the same text is in a message below, and
@@ -2064,6 +2074,7 @@ and in `apps/client/tests/sdk_backend.rs`
     `only_a_message_no_device_is_known_to_have_is_sent_again` (`apps/client/src/model/shell/tests/delivery.rs`),
     `a_message_sent_again_offers_no_button_after_a_restart_either` (`apps/client/src/model/shell/tests/unsent.rs`),
     `a_removed_device_says_that_a_text_is_below_and_offers_no_second_send` (`apps/client/src/model/removed/tests.rs`),
+    `only_a_message_no_node_can_have_had_is_called_not_delivered` (`apps/client/src/backend/chat/delivery/tests.rs`),
     `the_line_of_an_answer_that_did_not_come_blames_nobody` and
     `a_message_nobody_confirmed_may_arrive_twice_only_where_it_can_be_sent_again`
     (`apps/client/src/text/tests/delivery.rs`), the tests of `apps/client/src/screens/shell/tests/second_send.rs`, and on a

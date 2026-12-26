@@ -5,7 +5,8 @@
 //! accepted account is never deleted. A request with a damaged head is deleted as a contact is, and
 //! one with a damaged list of seen base keys is deleted without the rows the list named; one whose
 //! contact does not read back is refused or skipped. A malformed history counter is a fault of the
-//! whole profile: every delete that removes another account fails with the error of the store.
+//! whole profile: every delete that removes another account fails with
+//! [`DeleteRequestError::HistoryUnreadable`].
 //! The delete of many takes the requests the list named and no other (`RequestName`).
 //! A close of the handle ends the delete of many before its next head: the transaction rolls
 //! back, so every request stays, and nothing is forgotten.
@@ -20,7 +21,7 @@ use std::collections::BTreeSet;
 
 use pigeon_crypto::account::AccountId;
 use pigeon_store::{
-    error::{MessageRequestError, StoreError},
+    error::{HistoryError, MessageRequestError, StoreError},
     message_requests::{self, DeleteAllError, DeletedRequests, RequestName, RequestPage},
 };
 
@@ -32,20 +33,17 @@ use crate::error::{DeleteRequestError, SdkError};
 use crate::identifiers::AccountId as SdkAccountId;
 use crate::messenger::MessageRequestTexts;
 
-/// The refusal of a delete as the caller sees it: the three typed refusals, and anything else as the
-/// error of the database.
-fn delete_error(error: StoreError) -> DeleteRequestError {
-    match error {
-        StoreError::MessageRequest(MessageRequestError::NotARequest) => {
-            DeleteRequestError::NotARequest
+impl DeleteRequestError {
+    /// The refusal of a delete as the caller sees it: the typed refusals, and anything else as the
+    /// error of the database.
+    pub(crate) fn from_store(error: StoreError) -> Self {
+        match error {
+            StoreError::MessageRequest(MessageRequestError::NotARequest) => Self::NotARequest,
+            StoreError::MessageRequest(MessageRequestError::RequestAccepted) => Self::Accepted,
+            StoreError::MessageRequest(MessageRequestError::RequestUnreadable) => Self::Unreadable,
+            StoreError::History(HistoryError::HistoryMalformed) => Self::HistoryUnreadable,
+            other => Self::Sdk(SdkError::from(other)),
         }
-        StoreError::MessageRequest(MessageRequestError::RequestAccepted) => {
-            DeleteRequestError::Accepted
-        }
-        StoreError::MessageRequest(MessageRequestError::RequestUnreadable) => {
-            DeleteRequestError::Unreadable
-        }
-        other => DeleteRequestError::Sdk(SdkError::from(other)),
     }
 }
 
@@ -86,8 +84,9 @@ impl Profile {
     /// [`DeleteRequestError::NotARequest`] for an account with no request head,
     /// [`DeleteRequestError::Accepted`] for an accepted correspondent,
     /// [`DeleteRequestError::Unreadable`] for a request whose contact or history counter does not
-    /// read back, and [`DeleteRequestError::Sdk`] for a failure of the database or a malformed
-    /// history counter of another conversation. No row is changed then.
+    /// read back, [`DeleteRequestError::HistoryUnreadable`] for a malformed history counter of
+    /// another conversation, and [`DeleteRequestError::Sdk`] for a failure of the database. No row
+    /// is changed then.
     pub(crate) fn delete_message_request(
         &self,
         account: &AccountId,
@@ -99,7 +98,7 @@ impl Profile {
             fault_hook::fail_when_armed()?;
             Ok(())
         })
-        .map_err(delete_error)?;
+        .map_err(DeleteRequestError::from_store)?;
         self.forget_deleted(std::slice::from_ref(account));
         Ok(())
     }
@@ -112,8 +111,9 @@ impl Profile {
     /// # Errors
     /// [`DeleteAllError::Stopped`] when the handle closes before the last stored head is reached.
     /// [`DeleteAllError::Store`] for a failure of the database, and for a malformed history
-    /// counter of any conversation when another request is to be removed. No request is deleted in
-    /// any of these, and nothing is forgotten.
+    /// counter of any conversation when another request is to be removed (the handle names that one
+    /// [`DeleteRequestError::HistoryUnreadable`]). No request is deleted in any of these, and
+    /// nothing is forgotten.
     pub(crate) fn delete_message_requests(
         &self,
         named: &BTreeSet<RequestName>,
@@ -249,6 +249,15 @@ impl Profile {
             .expect("the record holds the document");
         record[start..start + document.len()].copy_from_slice(&forged);
         pigeon_store::contacts::plant_bytes_for_a_test(&self.database, &name, &record).unwrap();
+    }
+
+    /// Writes bytes that are not a counter as the history counter of `account`.
+    pub(crate) fn damage_history_counter_for_a_test(&self, account: &AccountId) {
+        let name = format!(
+            "history.v1.n.{}",
+            crate::text_display::lowercase_hex(account.as_bytes())
+        );
+        pigeon_store::sessions::plant_row_for_a_test(&self.database, &name, &[0xFF; 3]).unwrap();
     }
 
     /// Overwrites the head of the request of `account` with bytes that are not a head.

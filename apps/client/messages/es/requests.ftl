@@ -136,6 +136,7 @@ requests-delete-rest-text =
     }
 requests-delete-failed-title = No se ha eliminado nada.
 requests-delete-failed-unreadable = Este dispositivo no puede leer esta solicitud.
+requests-delete-failed-history = No hemos podido comprobar el historial guardado en este dispositivo.
 requests-delete-failed-other = Inténtalo de nuevo. Si sigue pasando, cierra Pigeon Swarm y vuelve a abrirlo.
 
 ## El ajuste que rechaza a desconocidos, en la página de privacidad

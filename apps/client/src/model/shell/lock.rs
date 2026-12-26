@@ -5,9 +5,10 @@
 //! then on: no contact, no draft, no message text, no card and no name. Only
 //! what the unlock screen has to say about it is decided there and kept
 //! ([`Dropped`]). Then the chat port stops every call in flight and closes the
-//! account. While that runs every press, every late answer and every event of
-//! the runtime is refused; the answer of the lock tells the window to go back
-//! to the unlock screen.
+//! account. While locking, accept the lock result and record the first device
+//! removal for the unlock screen. Ignore other late replies and runtime events.
+//! The full rule stands at `closing`. The answer of the lock tells the window
+//! to go back to the unlock screen.
 //!
 //! The page keeps the text typed in a composer and says only whether the box
 //! of the open chat is empty ([`FieldWord`](super::FieldWord)): a filled box is
@@ -49,11 +50,13 @@ impl Dropped {
     };
 }
 
-/// "Lock" was pressed.
-pub(super) fn press(shell: &Shell) -> (Shell, ShellEffect) {
+/// The one way a lock starts: everything of the account goes, and what the unlock
+/// screen says is kept. `removed` says that this device was removed from it.
+fn start(shell: &Shell, removed: bool) -> (Shell, ShellEffect) {
     (
         Shell {
             locking: true,
+            removed,
             dropped: Dropped {
                 draft: shell.holds_a_draft(),
                 unanswered: shell.waits_for_a_send(),
@@ -65,17 +68,15 @@ pub(super) fn press(shell: &Shell) -> (Shell, ShellEffect) {
     )
 }
 
+/// "Lock" was pressed.
+pub(super) fn press(shell: &Shell) -> (Shell, ShellEffect) {
+    start(shell, false)
+}
+
 /// This device was removed from the account: the app locks as at a press, and
 /// the unlock screen says why. A removal told during a lock is of [`closing`].
 pub(super) fn removed(shell: &Shell) -> (Shell, ShellEffect) {
-    let (shell, effect) = press(shell);
-    (
-        Shell {
-            removed: true,
-            ..shell
-        },
-        effect,
-    )
+    start(shell, true)
 }
 
 impl Shell {
@@ -110,9 +111,11 @@ impl Shell {
     }
 }
 
-/// An event while the account closes: only the answer of the lock is taken, and
-/// that this device was removed. The lock that runs goes on, and the unlock
-/// screen says the removal.
+/// An event while the account closes. Two are taken: the answer of the lock, which
+/// ends it, and the first word that this device was removed from the account, from
+/// the link, the opening or the start. After that word the lock goes on, and the
+/// unlock screen says the removal. A press is refused as busy, and every other
+/// late reply and event, a second removal too, as unexpected.
 pub(super) fn closing(shell: &Shell, event: &ShellEvent) -> Step {
     match event {
         ShellEvent::Port(PortAnswer::Locked) => Ok((

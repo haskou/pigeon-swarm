@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 
 use super::conversation::{Conversation, Ends};
 use super::pending::{ComposerPhase, Outgoing, Pending, TextOf, writable};
-use super::{MessageKey, Refusal, Shell, ShellEffect, Step};
+use super::{Main, MessageKey, Refusal, Shell, ShellEffect, Step};
 use crate::port::chat::{
     AccountKey, DeleteUnsentFault, MessageText, RowKey, SendFault, UnsentText,
 };
@@ -123,19 +123,22 @@ impl Shell {
         let Some(chat) = self.chat_mut().filter(|chat| chat.with == with) else {
             return (self, ShellEffect::None);
         };
-        chat.loading_newest = true;
         chat.ends = Ends::AfterThePage;
-        (self, ShellEffect::LoadPage { with, older: None })
+        let effect = self.ask_page(None);
+        (self, effect)
     }
 
-    /// This shell once the profile said which messages to `with` were not sent,
-    /// `rows`. A pending row whose send ended in a way that does not say whether
-    /// it went out is one of them and can be sent again, or it goes: its message
-    /// is in the history, or was deleted. A page can be older than the end of the
-    /// send, so every later one decides again ([`Pending::doubt`]).
-    pub(super) fn with_ends_known(mut self, with: AccountKey, rows: &[UnsentText]) -> Self {
-        let Some(pending) = self.pending.get_mut(&with) else {
-            return self;
+    /// Settles the pending rows of the open chat whose send ended without saying
+    /// whether it went out: one is now a message that was not sent, or it goes. A
+    /// page can be older than the end of the send, so every later page decides
+    /// again ([`Pending::doubt`]).
+    pub(super) fn know_ends(&mut self) {
+        let Main::Conversation(chat) = &self.main else {
+            return;
+        };
+        let rows = &chat.unsent.texts;
+        let Some(pending) = self.pending.get_mut(&chat.with) else {
+            return;
         };
         pending.retain_mut(|one| {
             let Some(row) = one.unsent().filter(|_| one.doubt) else {
@@ -145,9 +148,8 @@ impl Shell {
             rows.iter().any(|unsent| unsent.row == row)
         });
         if pending.is_empty() {
-            self.pending.remove(&with);
+            self.pending.remove(&chat.with);
         }
-        self
     }
 
     /// Lets go of the message `row` to `with`, which is not among the ones that

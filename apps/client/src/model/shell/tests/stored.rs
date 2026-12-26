@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use super::link::started;
-use super::{moved, port, refused, reload, report, user};
+use super::{moved, page_asked, port, refused, reload, report, user};
 use crate::model::shell::{
     Kept, Link, Main, PortAnswer, Refusal, Removal, Shell, ShellEffect, ShellEvent, Stored,
     Subject, UserEvent,
@@ -78,13 +78,7 @@ fn an_open_that_finds_no_node_keeps_the_person_and_the_chats() {
     assert_eq!(shell.contacts.rows.len(), 2);
     let ada = contact(1, "Ada").account;
     let effect = moved(&mut shell, user(UserEvent::ChatPressed(ada)));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: ada,
-            older: None
-        }
-    );
+    assert_eq!(page_asked(&effect), (ada, None));
 }
 
 #[test]
@@ -118,8 +112,8 @@ fn the_runtime_that_opened_the_account_by_itself_connects_the_shell_as_it_stands
     moved(&mut shell, user(UserEvent::ChatPressed(ada)));
     let before = shell.clone();
     let effect = moved(&mut shell, opened(Ok(())));
-    // Only the message requests are read again.
-    assert_eq!(effect, ShellEffect::LoadRequests { op: super::op(0) });
+    // Only the message requests are read again, after the page of the chat.
+    assert_eq!(effect, ShellEffect::LoadRequests { op: super::op(1) });
     let (connected, _) = Shell {
         link: Link::Open(LinkState::Connected),
         ..before

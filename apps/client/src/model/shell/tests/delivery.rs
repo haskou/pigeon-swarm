@@ -4,19 +4,19 @@
 
 use super::composer::{ada_row, answer, answered, composer, submit, text, ticket, with_ada};
 use super::conversation::{chatting, conversation, listed};
-use super::{enter, moved, refused, reload};
+use super::{enter, moved, page_asked, page_comes, refused, reload};
 use crate::model::shell::{
     ComposerPhase, Link, Mark, Outgoing, PausedPlace, PortAnswer, Refusal, Shell, ShellEffect,
     ShellEvent, UserEvent,
 };
 use crate::port::chat::{
-    ChatEvent, ContactLine, Delivery, Direction, HistoryFault, HistorySlice, Line, LinkState,
-    NotDeliveredWhy, Rest, SendFault, SendOutcome, StartFault, Told, Trust,
+    ChatEvent, ContactLine, Delivery, Direction, EndedWhy, HistoryFault, HistorySlice, Line,
+    LinkState, Rest, SendFault, SendOutcome, StartFault, Told, Trust,
 };
 use crate::port::doubles::chat::{at, contact, key, line, own_line, row, sent_at, slice, told};
 
 /// A message no device is known to have.
-pub(super) const FAILED: Delivery = Delivery::NotDelivered(None);
+pub(super) const FAILED: Delivery = Delivery::NotDelivered;
 
 /// `state` with `number`, which can still change.
 const fn open(number: u64, state: Delivery) -> Told {
@@ -41,13 +41,14 @@ fn lines_of(states: &[Delivery]) -> Vec<Line> {
         .collect()
 }
 
-/// The answer of a page of the chat with Ada.
-fn page(older: Option<u64>, answer: Result<HistorySlice, HistoryFault>) -> ShellEvent {
-    ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: older.map(at),
-        answer,
-    })
+/// The page of the chat with Ada that was asked with `older` came to `answer`.
+#[track_caller]
+fn page(
+    shell: &mut Shell,
+    older: Option<u64>,
+    answer: Result<HistorySlice, HistoryFault>,
+) -> ShellEffect {
+    page_comes(shell, older.map(at), answer)
 }
 
 /// The event that the message at `place` to `byte` is now `now`.
@@ -148,22 +149,17 @@ fn a_failed_page_after_a_send_leaves_the_state_of_the_older_message() {
     };
     // The page that came with the answer was not read: it is asked for again.
     let effect = answered(&mut shell, 1, Ok(outcome));
-    assert_eq!(
-        effect,
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: None
-        }
-    );
+    assert_eq!(page_asked(&effect), (key(1), None));
     // The new message takes nothing from the older one, neither now, nor when
     // that page fails too, nor when it comes.
     let failed = [(0, Some(Mark::Under(FAILED)))];
     assert_eq!(marks(&shell), failed);
-    moved(&mut shell, page(None, Err(HistoryFault::Store)));
+    page(&mut shell, None, Err(HistoryFault::Store));
     assert_eq!(marks(&shell), failed);
-    moved(
+    page(
         &mut shell,
-        page(None, Ok(slice(lines_of(&[FAILED, Delivery::Sent])))),
+        None,
+        Ok(slice(lines_of(&[FAILED, Delivery::Sent]))),
     );
     assert_eq!(
         marks(&shell),
@@ -193,18 +189,18 @@ fn two_equal_texts_keep_their_own_states() {
 fn a_state_with_a_lower_number_changes_nothing() {
     let mut shell = with_ada();
     let first = own_line(0, "hola", open(4, Delivery::Waiting));
-    moved(&mut shell, page(None, Ok(slice(vec![first.clone()]))));
+    page(&mut shell, None, Ok(slice(vec![first.clone()])));
     moved(&mut shell, changed(1, 0, open(6, Delivery::Sent)));
     // An event and a page that were given out before that one come late.
     moved(&mut shell, changed(1, 0, open(5, Delivery::NotKnown)));
     assert_eq!(state_at(&shell, 0), Some(Delivery::Sent));
-    moved(&mut shell, page(None, Ok(slice(vec![first]))));
+    page(&mut shell, None, Ok(slice(vec![first])));
     assert_eq!(state_at(&shell, 0), Some(Delivery::Sent));
     // The control: a later one is taken, from an event and from a page.
     moved(&mut shell, changed(1, 0, open(7, Delivery::NoAnswer)));
     assert_eq!(state_at(&shell, 0), Some(Delivery::NoAnswer));
     let later = own_line(0, "hola", open(8, FAILED));
-    moved(&mut shell, page(None, Ok(slice(vec![later]))));
+    page(&mut shell, None, Ok(slice(vec![later])));
     assert_eq!(state_at(&shell, 0), Some(FAILED));
 }
 
@@ -213,7 +209,7 @@ fn a_message_that_could_not_be_read_keeps_the_state_its_line_has() {
     let mut shell = with_states(&[FAILED]);
     moved(&mut shell, changed(1, 0, Told::NOT_READ));
     let unread = own_line(0, "text 0", Told::NOT_READ);
-    moved(&mut shell, page(None, Ok(slice(vec![unread.clone()]))));
+    page(&mut shell, None, Ok(slice(vec![unread.clone()])));
     assert_eq!(marks(&shell), [(0, Some(Mark::Under(FAILED)))]);
     // "Try again" is still there.
     let effect = moved(&mut shell, again(0));
@@ -227,7 +223,7 @@ fn a_message_that_could_not_be_read_keeps_the_state_its_line_has() {
 fn a_reset_page_keeps_the_newer_state_of_a_message_it_still_holds() {
     let mut shell = with_ada();
     let held = own_line(3, "hola", open(4, Delivery::Waiting));
-    moved(&mut shell, page(None, Ok(slice(vec![held.clone()]))));
+    page(&mut shell, None, Ok(slice(vec![held.clone()])));
     moved(&mut shell, changed(1, 3, open(6, Delivery::Sent)));
     // The history became shorter: the same message has another place now.
     let reset = HistorySlice {
@@ -236,7 +232,7 @@ fn a_reset_page_keeps_the_newer_state_of_a_message_it_still_holds() {
         contact: None,
         unsent: None,
     };
-    moved(&mut shell, page(None, Ok(reset)));
+    page(&mut shell, None, Ok(reset));
     assert_eq!(state_at(&shell, 0), Some(Delivery::Sent));
 }
 
@@ -281,7 +277,7 @@ fn an_open_state_that_came_into_view_is_read_once_more() {
     assert_eq!(effect, ShellEffect::LoadChats { keep: 0 });
     assert_eq!(state_at(&shell, 0), Some(Delivery::Sent));
     // It is in view now, so a page that brings it again asks for nothing.
-    let effect = moved(&mut shell, page(None, Ok(outcome.slice)));
+    let effect = page(&mut shell, None, Ok(outcome.slice));
     assert_eq!(effect, ShellEffect::None);
 }
 
@@ -290,7 +286,7 @@ fn the_first_page_reads_its_open_states_and_then_the_devices() {
     let mut shell = listed();
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
     let waits = own_line(0, "hola", open(1, Delivery::Waiting));
-    let effect = moved(&mut shell, page(None, Ok(slice(vec![waits]))));
+    let effect = page(&mut shell, None, Ok(slice(vec![waits])));
     assert!(
         matches!(&effect, ShellEffect::ReadDelivery { rows, .. } if *rows == [row(0)]),
         "{effect:?}"
@@ -334,7 +330,7 @@ fn every_state_but_sent_shows_under_its_own_message() {
         Delivery::Partly(Rest::Lost),
         Delivery::NoAnswer,
         FAILED,
-        Delivery::NotDelivered(Some(NotDeliveredWhy::Expired)),
+        Delivery::Unconfirmed(Some(EndedWhy::Expired)),
     ] {
         let shell = with_states(&[state, Delivery::Sent]);
         assert_eq!(marks(&shell)[0], (0, Some(Mark::Under(state))));
@@ -460,7 +456,7 @@ fn older_messages_that_load_move_the_line_of_the_stretch() {
     assert_eq!(marks(&shell)[1], (2, Some(Mark::NotKnownAbove)));
     // A sent message over them: the line would now speak for it too.
     moved(&mut shell, ShellEvent::User(UserEvent::OlderPressed));
-    moved(&mut shell, page(Some(1), Ok(slice(lines[..1].to_vec()))));
+    page(&mut shell, Some(1), Ok(slice(lines[..1].to_vec())));
     assert_eq!(
         marks(&shell),
         [
@@ -524,9 +520,10 @@ fn try_again_is_off_once_the_new_send_is_stored() {
     assert_eq!(state_at(&shell, 0), Some(FAILED));
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(2))));
     moved(&mut shell, ShellEvent::User(UserEvent::ChatPressed(key(1))));
-    moved(
+    page(
         &mut shell,
-        page(None, Ok(slice(lines_of(&[FAILED, FAILED, Delivery::Sent])))),
+        None,
+        Ok(slice(lines_of(&[FAILED, FAILED, Delivery::Sent]))),
     );
     assert_eq!(offers(&shell), [false, true, true]);
 }
@@ -550,8 +547,8 @@ fn only_a_message_no_device_is_known_to_have_is_sent_again() {
             "{state:?}"
         );
     }
-    // The controls: the two states that offer it.
-    for state in [FAILED, Delivery::NoAnswer] {
+    // The controls: the states that offer it.
+    for state in [FAILED, Delivery::Unconfirmed(None), Delivery::NoAnswer] {
         let mut shell = with_states(&[state]);
         assert_eq!(refused(&mut shell, again(7)), Refusal::Unexpected);
         let effect = moved(&mut shell, again(0));

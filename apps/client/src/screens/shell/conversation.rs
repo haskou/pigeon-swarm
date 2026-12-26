@@ -171,7 +171,7 @@ pub fn ConversationView(
     let colour = UserColour::of(row.account.bytes());
     let retry = gate == Gate::Open;
     let readers = readers_of(added_by).filter(|_| !chat.keys_marked(row.trust));
-    let unreadable_count = chat.unsent.unreadable;
+    let unreadable_count = chat.unreadable_unsent();
     let empty = shown.is_empty() && unreadable_count == 0 && chat.is_known();
     let cannot_wait = shown.iter().any(|one| {
         matches!(
@@ -197,7 +197,7 @@ pub fn ConversationView(
             ChatStream { chat: chat.clone(), speaks,
                 if chat.is_reading() {
                     p { class: "chat-older", "{words.plain(text::LOADING)}" }
-                } else if chat.loading_older {
+                } else if chat.reads_older() {
                     p { class: "chat-older", "{words.plain(text::LOADING_OLDER)}" }
                 } else if older.is_some() {
                     div { class: "chat-older",
@@ -209,7 +209,7 @@ pub fn ConversationView(
                         Fixed { control: ShellControl::Older }
                     }
                 }
-                if let Some(fault) = chat.fault {
+                if let Some(fault) = chat.fault() {
                     NoticeBox { notice: history_fault(fault) }
                 }
                 if empty {
@@ -457,7 +457,7 @@ pub fn shown_of(
     pending: &[Pending],
     chat: &Conversation,
 ) -> Vec<Shown> {
-    let cuts = &chat.cuts;
+    let cuts = chat.cuts();
     let unplaced = pending.iter().any(Pending::is_unplaced);
     let growth = |key, at| {
         chat.hold()

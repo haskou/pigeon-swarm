@@ -254,7 +254,7 @@ fn a_chat_opened_again_over_itself_still_knows_that_its_field_is_filled() {
     // new of its field.
     let mut shell = with_ada();
     moved(&mut shell, field(0, false));
-    let (same, _) = shell.opening(key(1));
+    let (same, _) = shell.clone().opening(key(1));
     assert!(same.field_is_filled(key(1)));
     let (other, _) = shell.opening(key(2));
     assert!(!other.field_is_filled(key(2)));

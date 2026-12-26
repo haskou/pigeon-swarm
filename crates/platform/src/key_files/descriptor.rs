@@ -28,10 +28,9 @@ pub(super) enum DescriptorRefusal {
     /// The file has `links` names: another name for it may sit in a directory
     /// that the node does not guard.
     HardLinked { links: u64 },
-    /// On macOS: the extended ACL of the file grants access, which macOS checks
-    /// before the mode bits, or cannot be read.
+    /// On macOS: the extended ACL of the file was refused, for this reason.
     #[cfg(target_os = "macos")]
-    ExtendedAcl,
+    ExtendedAcl(crate::AclRefusal),
 }
 
 /// Judges a key file from the facts of its open descriptor, in the order of
@@ -70,7 +69,7 @@ pub(super) fn judge_opened(
     judge_descriptor(facts, user)?;
     #[cfg(target_os = "macos")]
     crate::owner_only::judge_descriptor(std::os::fd::AsFd::as_fd(opened))
-        .map_err(|_refusal| DescriptorRefusal::ExtendedAcl)?;
+        .map_err(DescriptorRefusal::ExtendedAcl)?;
     Ok(())
 }
 

@@ -10,10 +10,10 @@ use super::{
     CLOCK_MS, NOW_MS, Run, held, open, open_with, open_with_two, said_clock, said_day, say,
 };
 use crate::components::icon::IconName;
-use crate::model::shell::{Main, Pending, SendTicket, Shell, TextOf};
+use crate::model::shell::{Conversation, Pending, SendTicket, Shell, TextOf};
 use crate::port::chat::{
-    ChatEvent, ChatPage, ChatRowLine, ContactsCursor, Delivery, Direction, ListFault, MessageText,
-    NotDeliveredWhy, Rest,
+    ChatEvent, ChatPage, ChatRowLine, ContactsCursor, Delivery, Direction, EndedWhy, ListFault,
+    MessageText, Rest,
 };
 use crate::port::doubles::chat::{ChatCall, ChatScript, chat_row, contact, key, me, row};
 use crate::port::first_run::Tier;
@@ -120,7 +120,13 @@ fn every_delivery() -> Vec<(Delivery, Key<NoArgs>, IconName, &'static str)> {
             quiet,
         ),
         (
-            Delivery::NotDelivered(Some(NotDeliveredWhy::Expired)),
+            Delivery::Unconfirmed(Some(EndedWhy::Expired)),
+            chat::NO_ANSWER_SHORT,
+            IconName::Alert,
+            "chat-row-state warn",
+        ),
+        (
+            Delivery::NotDelivered,
             chat::NOT_DELIVERED_SHORT,
             IconName::Alert,
             "chat-row-state failed",
@@ -256,7 +262,7 @@ fn an_own_message_shows_where_it_is_before_its_text_and_after_the_name() {
 
 #[test]
 fn a_row_says_that_its_message_waits_while_a_send_of_unknown_place_runs() {
-    let failed = Delivery::NotDelivered(None);
+    let failed = Delivery::NotDelivered;
     let row_of = |known| {
         let mut shell = with_chats(vec![wrote(failed)]);
         shell.pending.entry(key(2)).or_default().push(Pending {
@@ -340,9 +346,11 @@ fn a_press_of_a_chat_and_of_a_contact_with_no_message_opens_its_conversation() {
         let mut run = Run::at(with_chats(vec![heard("Hi")]));
         assert!(run.page.submit(&row_form(place), &[]));
         assert!(
-            matches!(run.model().main, Main::Conversation(ref chat) if chat.with == account),
+            run.model()
+                .chat()
+                .is_some_and(|chat| chat.with() == account),
             "{place}: {:?}",
-            run.model().main
+            run.model().main()
         );
         assert!(run.chat.calls().contains(&ChatCall::Page(account, None)));
     }
@@ -434,10 +442,7 @@ fn two_contacts_with_the_same_username_are_two_rows() {
     }
     // The row says which account opens, and never the username.
     assert!(run.page.submit(&row_form(1), &[]));
-    let Main::Conversation(open) = run.model().main else {
-        panic!("no conversation: {:?}", run.model().main);
-    };
-    assert_eq!(open.with, key(2));
+    assert_eq!(run.model().chat().map(Conversation::with), Some(key(2)));
 }
 
 #[test]

@@ -565,6 +565,10 @@ pub enum DeleteRequestError {
     /// its history counter.
     #[error("the message request does not read back")]
     Unreadable,
+    /// The history counter of another conversation does not read back, and every removal reads all
+    /// of them: the stored history is damaged, and the same call fails until that is repaired.
+    #[error("the stored history of the profile does not read back")]
+    HistoryUnreadable,
     /// The database failed.
     #[error(transparent)]
     Sdk(#[from] SdkError),

@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 
 use super::{Run, held, open, open_with, open_with_two, report, say, unpublished, with_more};
 use crate::model::shell::strings;
-use crate::model::shell::{Link, Main, Shell};
+use crate::model::shell::{Conversation, Link, Main, Shell};
 use crate::port::chat::{
     ChatEvent, ContactPage, ContactsCursor, LinkState, MessageText, StartFault,
 };
@@ -75,7 +75,7 @@ fn the_contacts_the_open_read_are_rows_at_once() {
 fn home_shows_the_home() {
     let mut run = Run::at(open());
     assert!(run.press(ShellControl::Home));
-    assert_eq!(run.model().main, Main::Home);
+    assert_eq!(*run.model().main(), Main::Home);
     assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
 }
 
@@ -142,10 +142,8 @@ fn a_chat_row_opens_the_conversation_of_its_contact_and_reads_its_newest_page() 
     let mut run = Run::at(open_with_two());
     for (place, byte) in [(0, 1), (1, 2)] {
         assert!(run.page.submit(&row_form(place), &[]));
-        let Main::Conversation(chat) = run.model().main else {
-            panic!("a conversation: {:?}", run.model().main);
-        };
-        assert_eq!(chat.with, crate::port::doubles::chat::key(byte));
+        let with = run.model().chat().map(Conversation::with);
+        assert_eq!(with, Some(crate::port::doubles::chat::key(byte)));
     }
     assert_eq!(
         run.chat.calls(),

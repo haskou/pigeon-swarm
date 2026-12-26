@@ -125,6 +125,7 @@ pub mod delete {
         REST_TEXT(Counted) = "requests-delete-rest-text";
         FAILED_TITLE = "requests-delete-failed-title";
         FAILED_UNREADABLE = "requests-delete-failed-unreadable";
+        FAILED_HISTORY = "requests-delete-failed-history";
         FAILED_OTHER = "requests-delete-failed-other";
     }
 }

@@ -26,6 +26,7 @@ every_variant!(pub(crate) REQUEST_DELETE_FAULTS: RequestDeleteFault = [
     RequestDeleteFault::NotARequest,
     RequestDeleteFault::Accepted,
     RequestDeleteFault::Unreadable,
+    RequestDeleteFault::HistoryUnreadable,
     RequestDeleteFault::Store,
     RequestDeleteFault::Closed,
     RequestDeleteFault::Unclassified,

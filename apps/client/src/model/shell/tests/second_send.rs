@@ -12,13 +12,13 @@ use crate::model::shell::{
     Beside, Composer, Link, PortAnswer, Refusal, Shell, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
-    AddedBy, ChatEvent, DeleteUnsentFault, Delivery, Direction, HasWritten, Line, LinkState,
-    NotDeliveredWhy, Rest, SendFault, Trust, UnsentTexts,
+    AddedBy, ChatEvent, DeleteUnsentFault, Delivery, Direction, EndedWhy, HasWritten, Line,
+    LinkState, Rest, SendFault, Trust, UnsentTexts,
 };
 use crate::port::doubles::chat::{key, line, own_line, row, sent_at, slice, told};
 
-/// The two states of a message that can be sent again.
-const LOST: [Delivery; 2] = [FAILED, Delivery::NoAnswer];
+/// The states of a message that can be sent again.
+const LOST: [Delivery; 3] = [FAILED, Delivery::Unconfirmed(None), Delivery::NoAnswer];
 
 /// Whether the message at `place` offers "Try again", and what is said beside it.
 fn under(shell: &Shell, place: u64) -> (bool, Beside) {
@@ -79,7 +79,7 @@ fn a_message_whose_text_is_in_a_later_own_message_offers_no_second_send() {
             Delivery::NotKnown,
             Delivery::NoAnswer,
             FAILED,
-            Delivery::NotDelivered(Some(NotDeliveredWhy::Expired)),
+            Delivery::Unconfirmed(Some(EndedWhy::Expired)),
         ] {
             let shell = opened(vec![hola(0, lost), hola(1, state)], &[]);
             assert_under(&shell, 0, BELOW, "stored below");
@@ -154,9 +154,9 @@ fn a_message_sent_again_offers_nothing_before_the_page_shows_the_second() {
     outcome.slice = slice(vec![hola(0, FAILED)]);
     answered(&mut shell, 1, Ok(outcome));
     assert_under(&shell, 0, (false, Beside::Nothing), "no page yet");
-    moved(
+    read(
         &mut shell,
-        read(holds(vec![hola(0, FAILED), hola(1, Delivery::Sent)], &[])),
+        holds(vec![hola(0, FAILED), hola(1, Delivery::Sent)], &[]),
     );
     assert_under(&shell, 0, BELOW, "the page came");
 }
@@ -198,12 +198,12 @@ fn a_second_text_that_is_deleted_gives_the_button_back() {
         moved(&mut shell, answer(9, Err(DeleteUnsentFault::NotThere)));
         assert_under(&shell, 0, (false, Beside::Nothing), "not there");
         let mut sent = shell.clone();
-        moved(
+        read(
             &mut sent,
-            read(holds(vec![hola(0, lost), hola(1, Delivery::Sent)], &[])),
+            holds(vec![hola(0, lost), hola(1, Delivery::Sent)], &[]),
         );
         assert_under(&sent, 0, BELOW, "it was sent");
-        moved(&mut shell, read(holds(vec![hola(0, lost)], &[])));
+        read(&mut shell, holds(vec![hola(0, lost)], &[]));
         assert_under(&shell, 0, OFFERED, "it was deleted elsewhere");
     }
 }

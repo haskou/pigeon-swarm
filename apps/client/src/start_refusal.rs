@@ -16,6 +16,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use dioxus_desktop::SandboxUnavailable;
+use pigeon_platform::AclRefusal;
 use pigeon_platform::data_dir::DataDirError;
 use pigeon_platform::default_dir::DefaultDirError;
 use pigeon_platform::target_gate::TargetRefused;
@@ -122,6 +123,8 @@ pub enum RefusalNotice {
     LockBroken(UserText),
     /// Another user may reach this folder, parent or entry.
     NotPrivate(UserText),
+    /// Nobody could check who may reach this folder, parent or entry.
+    AccessNotChecked(UserText),
     /// This file of the folder has a second name, and nobody knows whose.
     SecondName(UserText),
     /// This temporary file of an earlier setup cannot be removed.
@@ -192,7 +195,16 @@ pub fn form(refusal: &StartRefusal) -> RefusalForm {
             }
             | DataDirError::NotOwned { path: object, .. }
             | DataDirError::OpenToOthers { path: object, .. }
-            | DataDirError::ExtendedAcl { object, .. } => RefusalNotice::NotPrivate(shown(object)),
+            | DataDirError::ExtendedAcl {
+                object,
+                reason: AclRefusal::GrantsAccess,
+                ..
+            } => RefusalNotice::NotPrivate(shown(object)),
+            DataDirError::ExtendedAcl {
+                object,
+                reason: AclRefusal::Unreadable,
+                ..
+            } => RefusalNotice::AccessNotChecked(shown(object)),
             DataDirError::ForeignEntry { path, entry, .. } => {
                 RefusalNotice::NotPrivate(shown(&path.join(entry)))
             }

@@ -277,7 +277,7 @@ pub fn RemovedView(
     });
 
     let state = removed.read().clone();
-    if state.locking {
+    if state.is_locking() {
         return rsx! { LockingPage {} };
     }
     rsx! {

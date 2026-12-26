@@ -405,11 +405,7 @@ fn a_list_that_was_not_read_is_one_line_at_the_end_with_no_button() {
 #[test]
 fn a_line_stands_under_the_messages_that_were_there_when_it_came() {
     let mut run = Run::at(chat(vec![removed(1, 1)]));
-    run.apply(ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(lines(4, 4))),
-    }));
+    run.page_comes(None, Ok(slice(lines(4, 4))));
     let html = run.html();
     let place = |one: &str| html.find(one).unwrap_or_else(|| panic!("{one}: {html}"));
     let order = ["m3.", "chat-device", "m4."].map(place);
@@ -654,11 +650,7 @@ fn a_wake_and_a_new_message_move_no_focus_and_the_wake_is_not_read_aloud() {
     assert_eq!(focused(&run.html()), []);
     assert_eq!(region(&run.html()), "");
     let mut run = Run::at(rested(chat(vec![removed(5, 1)])));
-    run.apply(ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(lines(4, 4))),
-    }));
+    run.page_comes(None, Ok(slice(lines(4, 4))));
     assert!(run.html().contains("m4."), "{}", run.html());
     assert_eq!(focused(&run.html()), []);
 }

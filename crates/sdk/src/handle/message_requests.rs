@@ -416,13 +416,15 @@ impl Handle {
     /// for an account that has no request, [`DeleteRequestError::Accepted`] for an accepted
     /// account (a contact is deleted by [`Handle::delete_contact`]),
     /// [`DeleteRequestError::Unreadable`] for a request whose contact record or history counter
-    /// does not read back (a damaged head or list of base keys does not stop the delete), and
-    /// [`DeleteRequestError::Sdk`] when the database fails or the history counter of another
-    /// conversation does not read back. No row is changed in any of them.
+    /// does not read back (a damaged head or list of base keys does not stop the delete),
+    /// [`DeleteRequestError::HistoryUnreadable`] when the history counter of another conversation
+    /// does not read back, and [`DeleteRequestError::Sdk`] when the database fails. No row is
+    /// changed in any of them.
     ///
     /// [`DeleteRequestError::NotARequest`]: crate::error::DeleteRequestError::NotARequest
     /// [`DeleteRequestError::Accepted`]: crate::error::DeleteRequestError::Accepted
     /// [`DeleteRequestError::Unreadable`]: crate::error::DeleteRequestError::Unreadable
+    /// [`DeleteRequestError::HistoryUnreadable`]: crate::error::DeleteRequestError::HistoryUnreadable
     /// [`DeleteRequestError::Sdk`]: crate::error::DeleteRequestError::Sdk
     pub fn delete_message_request(
         &self,
@@ -448,10 +450,13 @@ impl Handle {
     /// twice counts once. Nothing is sent.
     ///
     /// # Errors
-    /// The future gives [`HandleError::Sdk`] when the database fails, and when a request is to be
-    /// deleted while the history counter of any other conversation does not read back; no request
-    /// is deleted then. [`HandleError::Closed`] when a close came before the last stored request
-    /// was reached: no request is deleted then either.
+    /// The future gives [`HandleError::Sdk`] when the database fails, and
+    /// [`HandleError::DeleteRequest`] with [`DeleteRequestError::HistoryUnreadable`] when a request
+    /// is to be deleted while the history counter of any other conversation does not read back; no
+    /// request is deleted then. [`HandleError::Closed`] when a close came before the last stored
+    /// request was reached: no request is deleted then either.
+    ///
+    /// [`DeleteRequestError::HistoryUnreadable`]: crate::error::DeleteRequestError::HistoryUnreadable
     pub fn delete_message_requests(
         &self,
         requests: &[MessageRequestName],

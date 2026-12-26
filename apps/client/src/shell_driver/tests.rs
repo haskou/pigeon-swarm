@@ -11,7 +11,7 @@ use super::{copy_node_id, end_the_hold, end_the_settling, end_the_wait, pump, ru
 use crate::model::first_run::PasswordDoubt;
 use crate::model::node_copy::NodeBox;
 use crate::model::shell::{
-    HELD_FOR, Op, Outcome, Page, PortAnswer, Refusal, SETTLED_AFTER, SPOKEN_EVERY, Shell,
+    HELD_FOR, Op, Outcome, Page, PageRead, PortAnswer, Refusal, SETTLED_AFTER, SPOKEN_EVERY, Shell,
     ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::account_at::{AccountAt, Elsewhere};
@@ -572,22 +572,24 @@ fn load_page_calls_the_port_once_and_names_the_page_it_asked_for() {
     let double = Rc::new(ChatDouble::opened());
     let page = slice(vec![line(3, Direction::Received, "hola", 5)]);
     double.rewrite(|script| script.page = Ok(page.clone()));
+    let read = |older| PageRead {
+        with: key(1),
+        opening: 3,
+        op: Op::new(7),
+        older,
+    };
     let seen = RefCell::new(Vec::new());
     block_on(run(
         scripted(&seen, vec![]),
         port(&double),
         nodes(),
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: Some(at(4)),
-        },
+        ShellEffect::LoadPage(read(Some(at(4)))),
     ));
     assert_eq!(double.calls(), [ChatCall::Page(key(1), Some(at(4)))]);
     assert_eq!(
         seen.into_inner(),
         [ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: Some(at(4)),
+            read: read(Some(at(4))),
             answer: Ok(page),
         })]
     );
@@ -598,16 +600,12 @@ fn load_page_calls_the_port_once_and_names_the_page_it_asked_for() {
         scripted(&seen, vec![]),
         port(&double),
         nodes(),
-        ShellEffect::LoadPage {
-            with: key(1),
-            older: None,
-        },
+        ShellEffect::LoadPage(read(None)),
     ));
     assert_eq!(
         seen.into_inner(),
         [ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
+            read: read(None),
             answer: Err(HistoryFault::Damaged),
         })]
     );
@@ -1076,7 +1074,7 @@ fn two_ids_over_a_conversation() -> RefCell<Shell> {
     report.contacts.rows = vec![contact(1, "Ada")];
     moved(&shell, ShellEvent::Port(PortAnswer::Started(Ok(report))));
     moved(&shell, user(UserEvent::ChatPressed(key(1))));
-    moved(&shell, page_of_ada());
+    page_of_ada(&shell);
     moved(&shell, user(UserEvent::SettingsPressed));
     let read = moved(&shell, user(UserEvent::SettingsPagePressed(Page::Nodes)));
     let ShellEffect::ReadNode { op } = read else {
@@ -1103,13 +1101,12 @@ fn two_ids_over_a_conversation() -> RefCell<Shell> {
     shell
 }
 
-/// The answer of a read of the newest messages with the contact of `key(1)`.
-fn page_of_ada() -> ShellEvent {
-    ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(crate::port::doubles::chat::slice(Vec::new())),
-    })
+/// Hands `shell` an empty newest page for the open chat.
+#[track_caller]
+fn page_of_ada(shell: &RefCell<Shell>) {
+    let none = Ok(crate::port::doubles::chat::slice(Vec::new()));
+    let page = shell.borrow_mut().page_answer(None, none);
+    moved(shell, page);
 }
 
 #[test]
@@ -1134,7 +1131,7 @@ fn a_read_of_the_chats_that_the_answer_of_a_copy_starts_is_performed() {
     // so the read of the chats is still due when the write ends.
     let received = ShellEvent::Runtime(ChatEvent::Received { from: key(1) });
     let effect = moved(&shell, received);
-    assert!(matches!(effect, ShellEffect::LoadPage { .. }), "{effect:?}");
+    assert!(matches!(effect, ShellEffect::LoadPage(_)), "{effect:?}");
     assert!(shell.borrow().chats.due && !shell.borrow().chats.loading);
     pasteboard.answer(Ok(()));
     block_on(waits);

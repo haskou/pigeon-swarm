@@ -646,12 +646,12 @@ with text previews, and a user panel whose settings button opens a menu.
   person, comparing numbers, accepting a request and publishing a username.
   Every typed refusal has its own words and says what to do next.
 - `Chat`: conversation (text only, links as plain text), older messages
-  loading, delivery states (waiting to send, sent, not delivered
+  loading, delivery states (waiting to send, sent, no confirmation
   with Try again), empty conversation, chat details, keys changed (verified
   contact: sending paused; unverified contact: a warning with "Compare number"
   under it, and the composer stays on), unreadable contact (sending refused, composer off).
 - `Chat`, a contact held by username (see "Writing to a contact held by
-  username"): nothing sent yet, delivery states, not delivered, send refused,
+  username"): nothing sent yet, delivery states, may be lost, send refused,
   records did not check, answered, details. The `Contacts` frame "first message"
   is drawn by the same rule.
 
@@ -725,13 +725,14 @@ What the conversation shows:
   any contact), Set alias, Delete. Confirm Alice and Profile carry the
   not-built-yet marker; Block keeps its own.
 
-Send states. A held contact gets exactly the lines every contact gets. A
-request nobody answers says "Sent" first and, once the wait for an answer is
-over, "No confirmation so far. This person may have it.": never as delivered and
-never as failed, and the sender is not told that it was ignored. "Not delivered" for a held contact comes only from a
-reason the client can produce (it waited too long, the node could not be
-reached, a device removed, an account closed), never from the lack of an
-answer.
+Send states. A held contact gets exactly the lines every contact gets. A request
+nobody answers says "Sent" first and, once the wait for an answer is over, "No
+confirmation so far. This person may have it.": never as delivered and never as
+failed, and the sender is not told that it was ignored. A message that the app
+gave up for a reason of its own (it waited too long, no node could be reached,
+an account closed) has the same line in orange: a node can have had a copy. "Not
+delivered" stands only under a message that no node can have had: this device
+was removed from its account before the message was sealed.
 
 | State | Line under the message | String |
 | --- | --- | --- |
@@ -739,7 +740,8 @@ answer.
 | No node took it yet | Waiting to send. Pigeon Swarm keeps trying while it is open and unlocked. / under the newest one: Until this person answers you, only a few messages can go out. The others wait. | `WAITING`, `shell-chat-waiting-answer` |
 | A node took it | Sent | `SENT` (never Delivered, read or accepted) |
 | An unanswered request | Sent; once the wait is over: No confirmation so far. This person may have it. / If you send it again, it may arrive twice. + Try again. The standing note stays above the composer | `SENT`, `NO_ANSWER`, `shell-chat-partly-lost-more`, `TRY_AGAIN`, `HELD_NOTE` |
-| It will not go out | Not delivered. This person may not have it. / the reason line of a normal contact (for example "It waited too long.") + Try again | `NOT_DELIVERED`, `not_delivered_why`, `TRY_AGAIN` |
+| The app gave it up | No confirmation so far. This person may have it. / the reason when it is known (for example "It waited too long.") / If you send it again, it may arrive twice. + Try again; where the button does not stand, the first two only | `NO_ANSWER`, `ended_why`, `shell-chat-partly-lost-more`, `TRY_AGAIN` |
+| No node can have had it | Not delivered. This person may not have it. | `NOT_DELIVERED` |
 
 Failures that stop a send before it is stored use the notes above the
 composer that every contact gets (`send_fault`): Not sent (node unreachable or
@@ -777,7 +779,7 @@ On the page `Chat`, drawn by `_nest/delete_waiting.py`. Only an own message that
 
 | Frame | What it shows |
 | --- | --- |
-| `Chat / waiting message, delete` | The line "Waiting to send..." and beside it the small button Delete, in the place where "Try again" stands under a message that was not delivered. |
+| `Chat / waiting message, delete` | The line "Waiting to send..." and beside it the small button Delete, in the place where "Try again" stands under a message that nobody confirmed. |
 | `Chat / waiting message, delete it?` | The question. It shows the text of the message. "Keep the message" is first and has the focus. |
 | `Chat / waiting message, deleted and not sent` | The text is gone and a quiet line stands in its place: the message was not sent. |
 | `Chat / waiting message, deleted and may arrive` | The same place, with the alert icon: it will not be sent again, but it may have arrived or may still arrive. |
@@ -829,14 +831,14 @@ in `Chat / keys changed, not verified`.
 | --- | --- |
 | `Chat / paused messages, verified contact` | Three paused messages and the bar "Sending is paused", which has "Compare number". Only the newest paused message is orange. |
 | `Chat / paused messages, contact not verified` | The warning over the composer, with "Compare number" under it. The newest message is paused for some of the places only. |
-| `Chat / paused messages, in the list of chats` | The four states side by side: paused, paused for some places, waiting, and may not have arrived. |
+| `Chat / paused messages, in the list of chats` | The four states side by side: paused, paused for some places, waiting, and no confirmation so far. |
 
 Rules:
 
 - **Loud once in a chat.** The newest paused message has the alert icon, the orange line and under it what to do. Every older one keeps its
   first line, quiet, with the clock. A line never goes away, because a message with no line reads as sent. "Paused" and "paused for some of
   the places" count together: one orange line in a chat, not one for each. A message in another state changes nothing.
-- **Orange, not red.** A pause needs a look. Red stays for "Not delivered", which is an end.
+- **Orange, not red.** A pause needs a look. Red stays for "Not delivered", which is an end. A message that may be lost is orange too, because it may also have arrived.
 - **One way out.** A paused message has no "Try again" and no button to compare. "Compare number" is over the composer: in the bar for a
   verified contact, and under the warning for one who is not verified. There it is small and neutral, at the left, because Send is the main
   action. It is drawn whenever the warning is drawn, with or without a paused message.
@@ -856,7 +858,6 @@ The Spanish text is in `design/client/_nest/msgreq_copy.py`. The build prints th
 | `shell-chat-send-paused-text` | The keys of this contact changed. Compare the number first. |
 | `shell-chats-paused` | Paused |
 | `shell-chats-partly-paused` | Paused for some places |
-| `shell-chats-not-delivered` | May not have arrived |
 | `shell-trust-keys-changed-title` | This person’s key may have been stolen or broken |
 | `shell-trust-keys-changed-not-verified-text` | You can still write, but do not trust this chat until you have talked to this person outside Pigeon Swarm. |
 | `shell-trust-hold-bar-text` | Sending is paused. Talk to this person outside Pigeon Swarm, for example on a call you trust, before you trust this chat. |
@@ -869,7 +870,7 @@ On the pages `Chat` and `Contacts`, drawn by `_nest/real_cause.py`. The app says
 | Frame | What it shows |
 | --- | --- |
 | `Chat / waiting until this person answers`, `…, smallest window` | Nobody answered yet. Two messages wait. The newest one has a second line: only a few messages can go out until the person answers. |
-| `Chat / sent again, the older one points to it` | The older message keeps its line, "Not delivered", says that the same text is in a message below, and has no button. |
+| `Chat / sent again, the older one points to it` | The older message keeps its line, "No confirmation so far. This person may have it.", says that the same text is in a message below, and has no button. |
 | `Chat / not sent in an earlier run, below the same text` | The app was locked or closed before the message below was sent. That one has no time, says "Not sent." and has "Try again" and "Delete message". The older one says that the same text is in a message below, and has no button. |
 | `Chat / no confirmation so far, try again`, `Chat / no confirmation so far, smallest window` | The wait is over and nobody confirmed. The line is quiet. Under it: a second send may arrive twice, and "Try again". |
 | `Chat / no confirmation so far, sent again`, `…, smallest window` | The older message says that the same text is in a message below and has no button. The message below waits. |
@@ -885,8 +886,10 @@ Rules for a message:
   added, as the note over the message box. The app cannot know why one message waits: a node that is away looks the same as a full queue.
 - **Once in a chat.** Only the newest waiting message has the second line. Every older one keeps its first line, as with paused messages. In the
   smallest window the two lines take four rows in Spanish, and under every message they would hide the messages.
-- **"Try again" stands under two states only:** a message that was not delivered, and one that nobody confirmed. The second is never red and never says
-  "Not delivered". A device that was removed from the account has no such button.
+- **"Try again" stands only under a message with no confirmation** that the app does not send again by itself. The words are the same for all of them. A
+  request whose wait for an answer is over is quiet, because nothing says that it is lost; any other one is orange, also one to a person who
+  never answered that waited too long, because it may be lost. None is red and
+  none says "Not delivered". A device that was removed from the account has no such button.
 - **Of equal texts only the last one can be sent again.** When a later own message of the chat, or one below it that was not sent, has the same text,
   the older one says that the same text is in a message below, and has no button. The app reads this from the messages, so it is the same after a restart.
 - **The button is under the words,** never beside them, so the words keep the whole width.
@@ -1009,6 +1012,7 @@ What each frame shows:
 | `Requests / one request with several messages` | A request with 3 messages: the label says how many and that the oldest is first, and the texts scroll in a box of fixed height. A request keeps at most 61 texts. |
 | `Requests / delete one` | The confirmation. It says what is removed and that the person is not told. |
 | `Requests / delete all` | The confirmation, with the count in the title. |
+| `Requests / delete one, history damaged` | The deletion was refused because the history of another chat does not read back. Nothing was deleted. The button is off, and no text advises a restart, because neither repairs the history. The question about many requests says the same. |
 | `Requests / request without a message` | A small frame: the panel of a request that has no message. It shows REQ_NO_TEXT where the message would be; the list row shows the same words in its first line, in grey. |
 | `Requests / request with messages not kept` | A small frame: the panel of a request where the device kept some of the messages, not all (the sdk says only yes or no, never how many). REQ_NOT_KEPT shows under the text. |
 | `Requests / delete all, one not deleted` | What the user sees when a request cannot be read and delete all leaves it. |

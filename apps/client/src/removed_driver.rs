@@ -85,10 +85,9 @@ async fn plain_answer(chats: &StoredChats, effect: RemovedEffect) -> Option<Remo
         RemovedEffect::LoadMore(cursor) => {
             RemovedEvent::MoreLoaded(chats.contacts(Some(cursor), 0).await)
         }
-        RemovedEffect::LoadPage { with, older } => RemovedEvent::PageLoaded {
-            with,
-            older,
-            answer: chats.page(with, older).await,
+        RemovedEffect::LoadPage(read) => RemovedEvent::PageLoaded {
+            read,
+            answer: chats.page(read.with, read.older).await,
         },
         RemovedEffect::Lock => {
             chats.lock().await;

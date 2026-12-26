@@ -5,7 +5,7 @@
 
 use super::history::{loaded, settings_page, space};
 use super::variants::{NODE_FAULTS, STANDINGS};
-use super::{Run, held, open_with, say, sheet};
+use super::{Run, changed, held, open_with, say, sheet};
 use crate::model::shell::username::{Change, Ended, NameForm, Stopped};
 use crate::model::shell::{KeepPage, NameEdit, NameRead, Op, Page, Shell, UsernamePage};
 use crate::port::chat::{ChatEvent, Findable, Me};
@@ -27,16 +27,15 @@ fn at(read: NameRead, edit: NameEdit) -> Shell {
         page: Page::Account,
         ..loaded(space(40, None))
     };
-    Shell {
-        username: UsernamePage {
+    changed(settings_page(settings), |shell| {
+        shell.username = UsernamePage {
             open: true,
             read,
             edit,
             asked: None,
             offered: None,
-        },
-        ..settings_page(settings)
-    }
+        };
+    })
 }
 
 /// The form with nothing sent, or refused for `problem`.
@@ -574,10 +573,9 @@ fn a_first_publication_that_expired_leaves_a_page_that_offers_to_publish() {
 
 #[test]
 fn the_page_opens_from_the_account_page_and_from_the_form_of_the_profile() {
-    let mut run = Run::at(Shell {
-        username: UsernamePage::closed(),
-        ..sam(Findable::ByName)
-    });
+    let mut run = Run::at(changed(sam(Findable::ByName), |shell| {
+        shell.username = UsernamePage::closed();
+    }));
     assert!(run.press(ShellControl::ChangeUsername));
     assert!(run.model().username.open);
     assert!(run.html().contains("Your full username"), "{}", run.html());

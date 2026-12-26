@@ -7,8 +7,8 @@ use std::sync::Arc;
 use super::{DeletionEvent, Outcome, Page, Pane, Removed, RemovedEffect, RemovedEvent};
 use crate::model::shell::{Beside, Conversation, Drawn, Mark, MessageKey, Refusal, Shell};
 use crate::port::chat::{
-    ChatPage, ContactPage, ContactsCursor, Delivery, Direction, HistoryFault, ListFault,
-    NotDeliveredWhy, Rest, StoredRequests,
+    AccountKey, ChatPage, ContactPage, ContactsCursor, Delivery, Direction, EndedWhy, HistoryFault,
+    HistoryPosition, HistorySlice, ListFault, Rest, StoredRequests,
 };
 use crate::port::doubles::chat::{
     at, chat_row, contact, key, line, me, own_line, row, slice, told,
@@ -37,6 +37,24 @@ fn refused(app: &mut Removed, event: RemovedEvent) -> Refusal {
         }
         Outcome::Moved(effect) => panic!("taken: {effect:?}"),
     }
+}
+
+/// The answer `answer` of the read of a page that `effect` asked for.
+#[track_caller]
+fn answer_to(effect: &RemovedEffect, answer: Result<HistorySlice, HistoryFault>) -> RemovedEvent {
+    let RemovedEffect::LoadPage(read) = *effect else {
+        panic!("no read of a page: {effect:?}");
+    };
+    RemovedEvent::PageLoaded { read, answer }
+}
+
+/// The page that `effect` asks for: of whose chat, and before which place.
+#[track_caller]
+fn page_asked(effect: &RemovedEffect) -> (AccountKey, Option<HistoryPosition>) {
+    let RemovedEffect::LoadPage(read) = effect else {
+        panic!("no read of a page: {effect:?}");
+    };
+    (read.with, read.older)
 }
 
 /// The page of the contacts Ada (1) and Bruno (2), and what follows it.
@@ -134,35 +152,22 @@ fn only_a_whole_empty_list_says_that_there_is_no_chat() {
 #[test]
 fn a_chat_opens_on_its_newest_page_and_older_pages_follow() {
     let mut app = reading(Ok(two(None)));
-    let newest = RemovedEffect::LoadPage {
-        with: key(1),
-        older: None,
-    };
-    assert_eq!(moved(&mut app, RemovedEvent::ChatPressed(key(1))), newest);
+    let newest = moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    assert_eq!(page_asked(&newest), (key(1), None));
     let lines = vec![line(4, Direction::Received, "hola", 1_000)];
-    let page = |older, lines| RemovedEvent::PageLoaded {
-        with: key(1),
-        older,
-        answer: Ok(slice(lines)),
-    };
-    moved(&mut app, page(None, lines));
+    moved(&mut app, answer_to(&newest, Ok(slice(lines))));
     // The chat that is open is not read again.
     assert_eq!(
         moved(&mut app, RemovedEvent::ChatPressed(key(1))),
         RemovedEffect::None
     );
-    assert_eq!(
-        moved(&mut app, RemovedEvent::OlderPressed),
-        RemovedEffect::LoadPage {
-            with: key(1),
-            older: Some(at(4)),
-        }
-    );
+    let older = moved(&mut app, RemovedEvent::OlderPressed);
+    assert_eq!(page_asked(&older), (key(1), Some(at(4))));
     assert_eq!(refused(&mut app, RemovedEvent::OlderPressed), Refusal::Busy);
     let earlier = (0..4)
         .map(|place| line(place, Direction::Sent, "antes", 500))
         .collect();
-    moved(&mut app, page(Some(at(4)), earlier));
+    moved(&mut app, answer_to(&older, Ok(slice(earlier))));
     let Pane::Chat(chat, row) = app.pane() else {
         panic!("no chat is open")
     };
@@ -173,19 +178,14 @@ fn a_chat_opens_on_its_newest_page_and_older_pages_follow() {
 #[test]
 fn an_older_page_of_the_opening_before_says_nothing_about_this_one() {
     let mut app = reading(Ok(two(None)));
-    let page = |older, answer| RemovedEvent::PageLoaded {
-        with: key(1),
-        older,
-        answer,
-    };
     let line = |place| slice(vec![line(place, Direction::Received, "hola", 1_000)]);
-    moved(&mut app, RemovedEvent::ChatPressed(key(1)));
-    moved(&mut app, page(None, Ok(line(4))));
-    moved(&mut app, RemovedEvent::OlderPressed);
+    let newest = moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    moved(&mut app, answer_to(&newest, Ok(line(4))));
+    let older = moved(&mut app, RemovedEvent::OlderPressed);
     moved(&mut app, RemovedEvent::ChatPressed(key(2)));
     moved(&mut app, RemovedEvent::ChatPressed(key(1)));
     for answer in [Ok(line(3)), Ok(slice(Vec::new())), Err(HistoryFault::Store)] {
-        let late = page(Some(at(4)), answer);
+        let late = answer_to(&older, answer);
         assert_eq!(refused(&mut app, late), Refusal::Unexpected);
         let chat = app.chat.as_ref().expect("a chat is open");
         assert!(chat.is_reading());
@@ -197,32 +197,19 @@ fn an_older_page_of_the_opening_before_says_nothing_about_this_one() {
 #[test]
 fn a_chat_that_could_not_be_read_is_read_again_by_its_row() {
     let mut app = reading(Ok(two(None)));
-    moved(&mut app, RemovedEvent::ChatPressed(key(1)));
-    let fault = RemovedEvent::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Err(HistoryFault::Store),
-    };
-    moved(&mut app, fault);
-    assert_eq!(
-        moved(&mut app, RemovedEvent::ChatPressed(key(1))),
-        RemovedEffect::LoadPage {
-            with: key(1),
-            older: None,
-        }
-    );
+    let read = moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    moved(&mut app, answer_to(&read, Err(HistoryFault::Store)));
+    let again = moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    assert_eq!(page_asked(&again), (key(1), None));
 }
 
 #[test]
 fn a_page_of_a_chat_that_is_not_open_and_an_unknown_contact_change_nothing() {
     let mut app = reading(Ok(two(None)));
-    moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    let read = moved(&mut app, RemovedEvent::ChatPressed(key(1)));
     moved(&mut app, RemovedEvent::ChatPressed(key(2)));
-    let late = RemovedEvent::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(vec![line(0, Direction::Received, "tarde", 0)])),
-    };
+    let lines = vec![line(0, Direction::Received, "tarde", 0)];
+    let late = answer_to(&read, Ok(slice(lines)));
     assert_eq!(refused(&mut app, late), Refusal::Unexpected);
     assert_eq!(
         refused(&mut app, RemovedEvent::ChatPressed(key(9))),
@@ -316,14 +303,10 @@ fn lock_refuses_every_press_until_the_account_is_closed_and_keeps_nothing() {
 #[test]
 fn a_long_message_grows_by_a_piece_and_another_press_ends_what_was_said() {
     let mut app = reading(Ok(two(None)));
-    moved(&mut app, RemovedEvent::ChatPressed(key(1)));
+    let read = moved(&mut app, RemovedEvent::ChatPressed(key(1)));
     let text = vec!["a line"; LINES_PER_PIECE * 2].join("\n");
-    let page = RemovedEvent::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(vec![line(3, Direction::Received, &text, 1)])),
-    };
-    moved(&mut app, page);
+    let lines = vec![line(3, Direction::Received, &text, 1)];
+    moved(&mut app, answer_to(&read, Ok(slice(lines))));
     let long = MessageKey::Stored(row(3));
     let more = RemovedEvent::MoreTextPressed(long);
     assert_eq!(moved(&mut app, more.clone()), RemovedEffect::None);
@@ -432,7 +415,7 @@ fn chats_that_could_not_be_read_claim_no_empty_device_and_are_read_again() {
 
 #[test]
 fn an_own_message_says_what_a_device_that_never_sends_knows_of_it() {
-    let failed = Delivery::NotDelivered(Some(NotDeliveredWhy::Expired));
+    let unconfirmed = Delivery::Unconfirmed(Some(EndedWhy::Expired));
     for (stored, said) in [
         // Nobody can say whether a node has a copy of one that still waits.
         (Delivery::Waiting, Delivery::NotKnown),
@@ -450,8 +433,8 @@ fn an_own_message_says_what_a_device_that_never_sends_knows_of_it() {
         (Delivery::Partly(Rest::Lost), Delivery::Partly(Rest::Lost)),
         (Delivery::NoAnswer, Delivery::NoAnswer),
         (Delivery::NotKnown, Delivery::NotKnown),
-        (Delivery::NotDelivered(None), Delivery::NotDelivered(None)),
-        (failed, failed),
+        (Delivery::NotDelivered, Delivery::NotDelivered),
+        (unconfirmed, unconfirmed),
     ] {
         let mut page = chats(&[1], None);
         page.rows[0].last.delivery = Some(stored);
@@ -462,7 +445,7 @@ fn an_own_message_says_what_a_device_that_never_sends_knows_of_it() {
         // The same message in the chat, and on a device that sends.
         let line = own_line(0, "hola", told(1, stored));
         let mut chat = Conversation::new(key(1));
-        chat.lines.insert(line.at, line);
+        chat.lines_mut().insert(line.at, line);
         app.chat = Some(chat.clone());
         let mark = |drawn: Vec<Drawn<'_>>| drawn[0].mark;
         assert_eq!(mark(app.drawn()), Some(Mark::Under(said)), "{stored:?}");
@@ -477,7 +460,11 @@ fn an_own_message_says_what_a_device_that_never_sends_knows_of_it() {
 
 #[test]
 fn a_removed_device_says_that_a_text_is_below_and_offers_no_second_send() {
-    for lost in [Delivery::NotDelivered(None), Delivery::NoAnswer] {
+    for lost in [
+        Delivery::NotDelivered,
+        Delivery::Unconfirmed(None),
+        Delivery::NoAnswer,
+    ] {
         let mut app = reading_with(Ok(chats(&[1], None)), Ok(two(None)));
         let mut chat = Conversation::new(key(1));
         for line in [
@@ -485,12 +472,45 @@ fn a_removed_device_says_that_a_text_is_below_and_offers_no_second_send() {
             own_line(1, "hola", told(1, lost)),
             own_line(2, "adiós", told(1, Delivery::Waiting)),
         ] {
-            chat.lines.insert(line.at, line);
+            chat.lines_mut().insert(line.at, line);
         }
         app.chat = Some(chat);
         let said: Vec<_> = app.drawn().iter().map(|one| one.beside).collect();
         let expected = [Beside::SameTextBelow, Beside::Nothing, Beside::Nothing];
         assert_eq!(said, expected, "{lost:?}");
         assert!(app.drawn().iter().all(|one| one.no_retry), "{lost:?}");
+    }
+}
+
+#[test]
+fn a_late_page_of_the_opening_before_leaves_the_second_read_waiting() {
+    let page = |place| slice(vec![line(place, Direction::Received, "hola", 1_000)]);
+    // The newest page of the chat opened again waits, or an older one.
+    for older in [false, true] {
+        for late in [Ok(page(3)), Err(HistoryFault::Damaged)] {
+            let mut app = reading(Ok(two(None)));
+            let read = |app: &mut Removed| {
+                let newest = moved(app, RemovedEvent::ChatPressed(key(1)));
+                if !older {
+                    return newest;
+                }
+                moved(app, answer_to(&newest, Ok(page(4))));
+                moved(app, RemovedEvent::OlderPressed)
+            };
+            let first = read(&mut app);
+            moved(&mut app, RemovedEvent::ChatPressed(key(2)));
+            let second = read(&mut app);
+            let refusal = refused(&mut app, answer_to(&first, late));
+            assert_eq!(refusal, Refusal::Unexpected);
+            let chat = app.chat.as_ref().expect("a chat is open");
+            assert_eq!((chat.reads_newest(), chat.reads_older()), (!older, older));
+            assert_eq!(chat.fault, None);
+            assert_eq!(chat.lines.len(), usize::from(older));
+
+            moved(&mut app, answer_to(&second, Ok(page(2))));
+            let chat = app.chat.as_ref().expect("a chat is open");
+            assert!(!chat.reads_newest() && !chat.reads_older());
+            assert_eq!(chat.lines.len(), 1 + usize::from(older));
+        }
     }
 }

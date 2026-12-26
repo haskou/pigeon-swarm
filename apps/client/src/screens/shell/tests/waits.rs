@@ -7,14 +7,14 @@ use std::collections::BTreeSet;
 use super::alias::{on_ada, over_ada};
 use super::conversation::{ada, chatting, pending, read};
 use super::stream::{region, regions};
-use super::{Run, requests, say, username};
+use super::{Run, changed, requests, say, username};
 use crate::model::shell::{
     AddPhase, AddStep, Alias, ChangeState, Conversation, Erase, Main, Op, PortAnswer, SecurityPage,
     SendTicket, Shell, ShellEvent, Subject, Way,
 };
 use crate::port::chat::{
-    AcceptFault, Accepted, AddFault, AliasFault, ChatEvent, Delivery, HistoryFault, HistorySlice,
-    SendOutcome, Trust,
+    AcceptFault, Accepted, AddFault, AliasFault, ChatEvent, Delivery, HistoryFault, SendOutcome,
+    Trust,
 };
 use crate::port::doubles::chat::{card_found, contact, found, key, own_line, row, slice, told};
 use crate::port::space::ClearFault;
@@ -47,15 +47,6 @@ fn opening() -> Shell {
     chatting(ada(Trust::NotVerified), Conversation::new(key(1)))
 }
 
-/// The answer `answer` of the newest page of Ada.
-fn page(answer: Result<HistorySlice, HistoryFault>) -> ShellEvent {
-    ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer,
-    })
-}
-
 #[test]
 fn a_chat_that_is_not_read_yet_says_so_in_its_frame_and_looks_empty_only_once_it_is() {
     for language in [Language::ENGLISH, Language::SPANISH] {
@@ -70,7 +61,7 @@ fn a_chat_that_is_not_read_yet_says_so_in_its_frame_and_looks_empty_only_once_it
         // The opening of a chat announces nothing.
         assert_eq!(region(&html), "");
 
-        run.apply(page(Ok(slice(Vec::new()))));
+        run.page_comes(None, Ok(slice(Vec::new())));
         let html = run.html();
         assert!(!html.contains(&loading), "{html}");
         assert_eq!(starts(&html), 1, "{html}");
@@ -107,7 +98,7 @@ fn a_chat_whose_first_message_was_stored_and_is_not_drawn_yet_is_read_and_not_em
         assert_eq!(starts(&html), 0, "{html}");
 
         let stored = own_line(0, "first of all", told(0, Delivery::Sent));
-        run.apply(page(Ok(slice(vec![stored]))));
+        run.page_comes(None, Ok(slice(vec![stored])));
         let html = run.html();
         assert!(!html.contains(&loading), "{html}");
         assert_eq!(starts(&html), 0, "{html}");
@@ -118,7 +109,7 @@ fn a_chat_whose_first_message_was_stored_and_is_not_drawn_yet_is_read_and_not_em
 #[test]
 fn a_first_page_that_was_not_read_says_why_and_neither_that_it_is_read_nor_that_it_is_empty() {
     let mut run = Run::at(opening());
-    run.apply(page(Err(HistoryFault::Damaged)));
+    run.page_comes(None, Err(HistoryFault::Damaged));
     let html = run.html();
     assert!(!html.contains(&say(chat::LOADING)), "{html}");
     assert_eq!(starts(&html), 0, "{html}");
@@ -145,19 +136,19 @@ fn adding_a_card(step: AddStep) -> Shell {
 
 /// The add dialog at `phase` on `way`, over the chat with Ada.
 fn over_a_chat(way: Way, phase: AddPhase) -> Shell {
-    Shell {
-        add: super::add::flow(way, phase).add,
-        ..chatting(ada(Trust::NotVerified), read(Vec::new()))
-    }
+    changed(
+        chatting(ada(Trust::NotVerified), read(Vec::new())),
+        |shell| shell.add = super::add::flow(way, phase).add,
+    )
 }
 
 /// The alias dialog of Ada in the state `alias`, over a chat: no press opens it
 /// there, and the chat still leaves the region to it.
 fn naming_over_a_chat(alias: Alias) -> Shell {
-    Shell {
-        alias: Some(alias),
-        ..chatting(ada(Trust::NotVerified), read(Vec::new()))
-    }
+    changed(
+        chatting(ada(Trust::NotVerified), read(Vec::new())),
+        |shell| shell.alias = Some(alias),
+    )
 }
 
 /// The save of the alias of the contact of `name` that runs.
@@ -180,10 +171,8 @@ fn erase_stages(behind: &Shell, name: &str) -> [Shell; 3] {
         with: with.clone(),
         op: Op::new(0),
     };
-    [asking(None), runs, asking(Some(ClearFault::Store))].map(|erase| Shell {
-        erase: Some(erase),
-        ..behind.clone()
-    })
+    [asking(None), runs, asking(Some(ClearFault::Store))]
+        .map(|erase| changed(behind.clone(), |shell| shell.erase = Some(erase)))
 }
 
 /// The chat with a contact of `name` that holds no message.
@@ -316,7 +305,7 @@ fn assert_the_title_takes_the_focus(html: &str, language: Language) {
 fn in_doubt(shell: &Shell) -> bool {
     matches!(shell.password.state, ChangeState::Unsure { .. })
         && shell.security != SecurityPage::Password
-        && !shell.locking
+        && !shell.is_locking()
 }
 
 /// What the region of the window holds over `shell`, where a change of the
@@ -371,7 +360,7 @@ fn assert_one_region_of_the_closed_list(language: Language) {
         let (lines, all) = (parts.copy_lines, parts.others);
         assert!(all.len() <= usize::from(lines.is_empty()), "{name}: {html}");
         assert!(all.iter().all(|(kind, _)| *kind != Region::Unlock));
-        if shell.locking {
+        if shell.is_locking() {
             assert!(all.is_empty() && lines.is_empty(), "{name}: {html}");
             assert_the_title_takes_the_focus(&html, language);
         }
@@ -427,14 +416,10 @@ fn a_name_that_is_markup_changes_nothing_in_the_region_of_a_dialog_or_a_request(
         let [_, accepting, _] = requests::accept_stages(name);
         let [_, deleting, _] = erase_stages(&with_a_chat(name), name);
         [
-            Shell {
-                add: super::add::flow(Way::Username, phase).add,
-                ..with_a_chat(name)
-            },
-            Shell {
-                alias: Some(saving(name)),
-                ..with_a_chat(name)
-            },
+            changed(with_a_chat(name), |shell| {
+                shell.add = super::add::flow(Way::Username, phase).add;
+            }),
+            changed(with_a_chat(name), |shell| shell.alias = Some(saving(name))),
             requests::matched(name),
             accepting,
             deleting,
@@ -506,7 +491,7 @@ fn after_a_deletion_the_page_it_was_asked_on_says_that_it_was_done() {
     for language in [Language::ENGLISH, Language::SPANISH] {
         let [deleting, deleted] = [erase::DELETING, erase::DELETED].map(|key| words(key, language));
         for behind in [with_a_chat("Ada"), on_ada()] {
-            let on_the_chat = matches!(behind.main, Main::Conversation(_));
+            let on_the_chat = matches!(behind.main(), Main::Conversation(_));
             for (answer, done) in [(Ok(()), 1), (Err(ClearFault::Store), 0)] {
                 let [_, runs, _] = erase_stages(&behind, "Ada");
                 let mut run = Run::speaking(runs, language);
@@ -520,7 +505,7 @@ fn after_a_deletion_the_page_it_was_asked_on_says_that_it_was_done() {
                 }));
                 if on_the_chat && done == 1 {
                     // The chat shows it once its empty page is read again.
-                    run.apply(page(Ok(slice(Vec::new()))));
+                    run.page_comes(None, Ok(slice(Vec::new())));
                 }
                 let html = run.html();
                 assert!(!html.contains(&deleting), "{html}");

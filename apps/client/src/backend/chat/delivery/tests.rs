@@ -8,9 +8,11 @@ use pigeon_sdk::handle::MAX_HISTORY_PAGE_SIZE;
 use pigeon_sdk::{CopyOfRow, DeliveryState, DroppedReason, FailedReason, HandleError, RowDelivery};
 
 use super::{Follow, Seen, answers, copies_of, fold, seen};
-use crate::port::chat::{AccountKey, Delivery, NotDeliveredWhy, Rest, RowKey, Told, Trust};
+use crate::model::shell::strings::chat::{Loudness, delivery_words};
+use crate::port::chat::{AccountKey, Delivery, EndedWhy, Rest, RowKey, Told, Trust};
 use crate::port::doubles::block_on;
 use crate::port::doubles::chat::{key, row};
+use crate::test_probes::{english, spanish};
 
 /// A copy of a text that is not sealed yet.
 const KEPT: CopyOfRow = CopyOfRow::State(DeliveryState::Pending);
@@ -21,6 +23,10 @@ const TAKEN: CopyOfRow = CopyOfRow::State(DeliveryState::Sent);
 const UNANSWERED: CopyOfRow = CopyOfRow::State(DeliveryState::Failed(FailedReason::Unanswered));
 const LOST: CopyOfRow = CopyOfRow::State(DeliveryState::Failed(FailedReason::Expired));
 const GONE: CopyOfRow = CopyOfRow::Gone;
+
+/// A copy that a node took and nobody confirmed, for a contact who accepted once.
+const UNACKNOWLEDGED: CopyOfRow =
+    CopyOfRow::State(DeliveryState::Failed(FailedReason::Unacknowledged));
 
 /// A copy dropped because its device left the contact.
 const REVOKED: CopyOfRow = CopyOfRow::State(DeliveryState::Dropped(DroppedReason::Revoked));
@@ -81,7 +87,7 @@ fn a_waiting_copy_beside_a_lost_or_a_forgotten_one_is_waiting() {
 }
 
 #[test]
-fn a_lost_copy_beside_a_forgotten_one_is_not_called_not_delivered() {
+fn a_lost_copy_beside_a_forgotten_one_is_partly_lost() {
     assert_eq!(of(&[LOST, GONE]), Delivery::Partly(Rest::Lost));
 }
 
@@ -91,52 +97,95 @@ fn a_device_with_no_copy_makes_the_message_partly_lost() {
         fold(2, &[TAKEN], Trust::NotVerified),
         Delivery::Partly(Rest::Lost)
     );
-    // With every copy there is lost too, nothing arrived; the reason of one
+    // With every copy there is lost too, nobody confirmed it; the reason of one
     // copy is not the reason of the device that has none.
     assert_eq!(
         fold(2, &[LOST], Trust::NotVerified),
-        Delivery::NotDelivered(None)
+        Delivery::Unconfirmed(None)
+    );
+    // No node had the one copy, and nothing was made for the other device.
+    assert_eq!(
+        fold(2, &[REMOVED_KEPT], Trust::NotVerified),
+        Delivery::NotDelivered
     );
 }
 
 #[test]
-fn every_copy_lost_is_not_delivered_and_a_reason_shows_only_when_all_share_it() {
+fn a_lost_copy_a_node_can_have_had_is_unconfirmed_and_a_reason_shows_only_when_all_share_it() {
     use DeliveryState::{Dropped, Failed};
     for (state, why) in [
-        (
-            Failed(FailedReason::Expired),
-            Some(NotDeliveredWhy::Expired),
-        ),
-        (
-            Failed(FailedReason::Unacknowledged),
-            Some(NotDeliveredWhy::Unacknowledged),
-        ),
+        (Failed(FailedReason::Expired), Some(EndedWhy::Expired)),
+        (Failed(FailedReason::Unacknowledged), None),
         (Failed(FailedReason::Unreachable), None),
         (
             Dropped(DroppedReason::AccountSealed),
-            Some(NotDeliveredWhy::AccountSealed),
+            Some(EndedWhy::AccountSealed),
         ),
         (
             Dropped(DroppedReason::ContactGone),
-            Some(NotDeliveredWhy::ContactGone),
+            Some(EndedWhy::ContactGone),
         ),
         (
             Dropped(DroppedReason::HistoryGone),
-            Some(NotDeliveredWhy::HistoryGone),
+            Some(EndedWhy::HistoryGone),
         ),
         (Dropped(DroppedReason::Revoked), None),
         (Dropped(DroppedReason::DeviceNotActive), None),
     ] {
         let copy = CopyOfRow::State(state);
-        assert_eq!(of(&[copy]), Delivery::NotDelivered(why), "{state:?}");
-        assert_eq!(of(&[copy, copy]), Delivery::NotDelivered(why), "{state:?}");
+        assert_eq!(of(&[copy]), Delivery::Unconfirmed(why), "{state:?}");
+        assert_eq!(of(&[copy, copy]), Delivery::Unconfirmed(why), "{state:?}");
     }
-    let other = CopyOfRow::State(Failed(FailedReason::Unacknowledged));
-    assert_eq!(of(&[LOST, other]), Delivery::NotDelivered(None));
+    let other = CopyOfRow::State(Dropped(DroppedReason::ContactGone));
+    assert_eq!(of(&[LOST, other]), Delivery::Unconfirmed(None));
     // One with no words of its own beside one that has them, in both orders.
-    let wordless = CopyOfRow::State(Failed(FailedReason::Unreachable));
-    assert_eq!(of(&[LOST, wordless]), Delivery::NotDelivered(None));
-    assert_eq!(of(&[wordless, LOST]), Delivery::NotDelivered(None));
+    assert_eq!(of(&[LOST, UNACKNOWLEDGED]), Delivery::Unconfirmed(None));
+    assert_eq!(of(&[UNACKNOWLEDGED, LOST]), Delivery::Unconfirmed(None));
+}
+
+#[test]
+fn only_a_message_no_node_can_have_had_is_called_not_delivered() {
+    const NO_CONFIRMATION: [&str; 2] = [
+        "No confirmation so far. This person may have it.",
+        "Sin confirmación por ahora. Puede que esta persona lo tenga.",
+    ];
+    const NOT_DELIVERED: [&str; 2] = [
+        "Not delivered. This person may not have it.",
+        "No entregado. Puede que esta persona no lo tenga.",
+    ];
+    for (copies, said, loudness) in [
+        // Nobody confirmed it.
+        (&[UNACKNOWLEDGED][..], NO_CONFIRMATION, Loudness::Warn),
+        // It ended before anything was sent.
+        (&[REMOVED_KEPT], NOT_DELIVERED, Loudness::Danger),
+        (
+            &[REMOVED_KEPT, REMOVED_KEPT],
+            NOT_DELIVERED,
+            Loudness::Danger,
+        ),
+        // The two together, in both orders: one copy can have arrived.
+        (
+            &[UNACKNOWLEDGED, REMOVED_KEPT],
+            NO_CONFIRMATION,
+            Loudness::Warn,
+        ),
+        (
+            &[REMOVED_KEPT, UNACKNOWLEDGED],
+            NO_CONFIRMATION,
+            Loudness::Warn,
+        ),
+        // Neither is a copy for a device that left the contact forgotten.
+        (&[REVOKED, REMOVED_KEPT], NO_CONFIRMATION, Loudness::Warn),
+        (&[NOT_ACTIVE, REMOVED_KEPT], NO_CONFIRMATION, Loudness::Warn),
+        // The same words for a contact who never answered, and quiet.
+        (&[UNANSWERED], NO_CONFIRMATION, Loudness::Quiet),
+    ] {
+        let words = delivery_words(of(copies), true, false);
+        assert_eq!(words.loudness, loudness, "{copies:?}");
+        for (texts, said) in [english(), spanish()].iter().zip(said) {
+            assert_eq!(texts.plain(words.line).to_string(), said, "{copies:?}");
+        }
+    }
 }
 
 #[test]
@@ -176,7 +225,7 @@ fn every_combination_of_copy_classes_has_exactly_one_state() {
     const PARTLY_WAITING: Delivery = Delivery::Partly(Rest::Waiting);
     const PARTLY_LOST: Delivery = Delivery::Partly(Rest::Lost);
     const PARTLY_NO_ANSWER: Delivery = Delivery::Partly(Rest::NoAnswer);
-    const NOT_DELIVERED: Delivery = Delivery::NotDelivered(Some(NotDeliveredWhy::Expired));
+    const UNCONFIRMED: Delivery = Delivery::Unconfirmed(Some(EndedWhy::Expired));
     let table: [(&str, Delivery); 32] = [
         ("", Delivery::NotKnown),
         ("W", Delivery::Waiting),
@@ -186,7 +235,7 @@ fn every_combination_of_copy_classes_has_exactly_one_state() {
         ("WU", PARTLY_WAITING),
         ("TU", PARTLY_NO_ANSWER),
         ("WTU", PARTLY_WAITING),
-        ("F", NOT_DELIVERED),
+        ("F", UNCONFIRMED),
         ("WF", Delivery::Waiting),
         ("TF", PARTLY_LOST),
         ("WTF", PARTLY_WAITING),
@@ -257,7 +306,7 @@ fn a_removed_device_is_left_out_beside_another_copy() {
             (TAKEN, Delivery::Sent),
             (WAITS, Delivery::Waiting),
             (UNANSWERED, Delivery::NoAnswer),
-            (LOST, Delivery::NotDelivered(Some(NotDeliveredWhy::Expired))),
+            (LOST, Delivery::Unconfirmed(Some(EndedWhy::Expired))),
             (GONE, Delivery::NotKnown),
         ] {
             assert_eq!(of(&[removed, other]), state, "{removed:?} {other:?}");
@@ -273,7 +322,7 @@ fn a_removed_device_is_left_out_beside_another_copy() {
 #[test]
 fn two_removed_devices_do_not_leave_each_other_out() {
     for copies in [[REVOKED, REVOKED], [REVOKED, NOT_ACTIVE]] {
-        assert_eq!(of(&copies), Delivery::NotDelivered(None), "{copies:?}");
+        assert_eq!(of(&copies), Delivery::Unconfirmed(None), "{copies:?}");
     }
 }
 
@@ -289,7 +338,7 @@ fn a_message_one_device_confirmed_is_sent_after_the_contact_removed_another() {
 #[test]
 fn after_this_device_was_removed_a_message_says_what_is_known_of_each_copy() {
     for (copies, state) in [
-        (&[REMOVED_KEPT][..], Delivery::NotDelivered(None)),
+        (&[REMOVED_KEPT][..], Delivery::NotDelivered),
         (&[REMOVED_QUEUED], Delivery::NotKnown),
         (&[TAKEN, REMOVED_KEPT], Delivery::Partly(Rest::Lost)),
         (&[TAKEN, REMOVED_QUEUED], Delivery::NotKnown),

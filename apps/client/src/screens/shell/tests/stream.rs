@@ -10,7 +10,7 @@ use super::conversation::{ada, chatting, read};
 use super::{Run, held, say, sheet};
 use crate::components::hold::Added;
 use crate::model::shell::{
-    Conversation, LocalLine, Main, MessageKey, PortAnswer, SendTicket, Shell, ShellEvent, UserEvent,
+    LocalLine, MessageKey, PortAnswer, SendTicket, Shell, ShellEvent, UserEvent,
 };
 use crate::port::chat::{
     ChatEvent, ContactLine, ContactName, Direction, HistoryPosition, Line, MAX_MESSAGE_BYTES,
@@ -222,17 +222,9 @@ fn texts_made(edits: &[Mutation]) -> Vec<String> {
 fn an_older_page_and_a_new_message_make_only_their_own_elements() {
     let mut run = Run::at(chat(numbered(PAGE..2 * PAGE)));
     run.apply(ShellEvent::User(UserEvent::OlderPressed));
-    let edits = run.apply(ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: Some(at(PAGE)),
-        answer: Ok(slice(numbered(PAGE - 2..PAGE))),
-    }));
+    let edits = run.page_comes(Some(at(PAGE)), Ok(slice(numbered(PAGE - 2..PAGE))));
     assert_eq!(texts_made(&edits), ["m48.", "m49."]);
-    let edits = run.apply(ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(numbered(2 * PAGE..2 * PAGE + 1))),
-    }));
+    let edits = run.page_comes(None, Ok(slice(numbered(2 * PAGE..2 * PAGE + 1))));
     assert_eq!(texts_made(&edits), ["m100."]);
 }
 
@@ -242,15 +234,6 @@ fn made_hearing(edits: &[Mutation], kind: &str) -> usize {
         .iter()
         .filter(|edit| matches!(edit, Mutation::NewEventListener { name, .. } if name == kind))
         .count()
-}
-
-/// The chat that `run` shows.
-#[track_caller]
-fn open_chat(run: &Run) -> Conversation {
-    match run.model().main {
-        Main::Conversation(chat) => chat,
-        Main::Home | Main::Contact(_) | Main::Requests(_) => panic!("no chat is open"),
-    }
 }
 
 /// How often `edits` wrote the class of the scroll box on a new element.
@@ -272,23 +255,21 @@ fn each_opening_of_a_chat_has_a_new_box_and_a_new_message_does_not() {
     let mut shell = chat(numbered(0..3));
     shell.contacts.rows.push(contact(2, "Bruno"));
     let mut run = Run::at(shell);
-    let page = |with| PortAnswer::PageLoaded {
-        with,
-        older: None,
-        answer: Ok(slice(numbered(3..4))),
-    };
-    let edits = run.apply(ShellEvent::Port(page(key(1))));
+    let page = || Ok(slice(numbered(3..4)));
+    let edits = run.page_comes(None, page());
     assert_eq!(boxes_made(&edits), 0, "{edits:?}");
     for with in [key(2), key(1)] {
         let edits = run.apply(ShellEvent::User(UserEvent::ChatPressed(with)));
         assert_eq!(boxes_made(&edits), 1, "{edits:?}");
-        run.apply(ShellEvent::Port(page(with)));
+        run.page_comes(None, page());
     }
     // The same contact opened again, with no other chat drawn between the two.
-    let mut chat = open_chat(&run);
-    chat.opening += 1;
     let mut again = run.model();
-    again.main = Main::Conversation(chat);
+    for with in [key(2), key(1)] {
+        again.apply(ShellEvent::User(UserEvent::ChatPressed(with)));
+    }
+    let page = again.page_answer(None, page());
+    again.apply(page);
     let mut shell = run.shell.get().expect("the page was drawn");
     let edits = run.page.change(move || shell.set(again));
     assert_eq!(boxes_made(&edits), 1, "{edits:?}");
@@ -297,23 +278,22 @@ fn each_opening_of_a_chat_has_a_new_box_and_a_new_message_does_not() {
 #[test]
 fn each_new_newest_message_press_and_release_has_a_new_end_mark() {
     let mut run = Run::at(long(3));
-    let receive = |place| {
-        ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer: Ok(slice(numbered(place..place + 1))),
-        })
+    let receive =
+        |run: &mut Run, place| run.page_comes(None, Ok(slice(numbered(place..place + 1))));
+    let press = |run: &mut Run| {
+        let more = UserEvent::MorePressed(MessageKey::Stored(row(0)));
+        run.apply(ShellEvent::User(more))
     };
-    let press = ShellEvent::User(UserEvent::MorePressed(MessageKey::Stored(row(0))));
-    for event in [receive(1), press, receive(2)] {
-        let edits = run.apply(event);
+    for edits in [receive(&mut run, 1), press(&mut run), receive(&mut run, 2)] {
         assert_eq!(made_hearing(&edits, "visible"), 1, "{edits:?}");
     }
     run.page.send_last_unnamed("visible", visible(false));
-    let edits = run.apply(receive(3));
+    let edits = receive(&mut run, 3);
     assert_eq!(made_hearing(&edits, "visible"), 0, "it waits: {edits:?}");
+    let model = run.model();
+    let chat = model.chat().expect("a chat is open");
     let edits = run.apply(ShellEvent::End {
-        place: open_chat(&run).end_place().expect("an end mark"),
+        place: chat.end_place().expect("an end mark"),
         in_view: true,
     });
     assert_eq!(made_hearing(&edits, "visible"), 1, "{edits:?}");
@@ -323,11 +303,7 @@ fn each_new_newest_message_press_and_release_has_a_new_end_mark() {
 fn a_message_waits_while_the_end_mark_is_out_of_view_and_is_drawn_when_it_is_back() {
     let mut run = Run::at(chat(numbered(0..3)));
     run.page.send_last_unnamed("visible", visible(false));
-    run.apply(ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(numbered(3..4))),
-    }));
+    run.page_comes(None, Ok(slice(numbered(3..4))));
     assert!(!run.html().contains("m3."), "{}", run.html());
     run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
@@ -500,11 +476,7 @@ fn messages_that_waited_are_measured_from_the_first_to_the_last_over_a_refused_o
             line(place, Direction::Received, &text, 90_000_000)
         })
         .collect();
-    run.apply(ShellEvent::Port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: None,
-        answer: Ok(slice(waiting)),
-    }));
+    run.page_comes(None, Ok(slice(waiting)));
     run.page.send_last_unnamed("visible", visible(true));
     run.page.redraw();
     let html = run.html();

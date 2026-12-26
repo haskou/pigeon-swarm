@@ -32,7 +32,6 @@ pub mod log_caps;
 pub mod maybe_send;
 pub mod memory;
 pub mod monotonic;
-#[cfg(any(test, target_os = "macos"))]
 mod owner_only;
 #[cfg(any(test, feature = "pasteboard"))]
 pub mod pasted_secret;
@@ -50,4 +49,5 @@ pub mod utc_offset;
 pub use hardening::denying;
 pub use hardening::{HardenError, Hardening, harden_process};
 pub use key_log::{KEY_LOG_ENV, KeyLogEnvSet, refuse_key_log_env};
+pub use owner_only::AclRefusal;
 pub use startup::{StartupError, secure_process};

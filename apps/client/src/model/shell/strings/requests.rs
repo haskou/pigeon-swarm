@@ -131,6 +131,9 @@ pub const fn delete_fault(fault: RequestDeleteFault) -> Notice {
         RequestDeleteFault::Unreadable => {
             Notice::danger(delete::FAILED_TITLE, delete::FAILED_UNREADABLE)
         }
+        RequestDeleteFault::HistoryUnreadable => {
+            Notice::danger(delete::FAILED_TITLE, delete::FAILED_HISTORY)
+        }
         RequestDeleteFault::Store | RequestDeleteFault::Unclassified => {
             Notice::danger(delete::FAILED_TITLE, delete::FAILED_OTHER)
         }

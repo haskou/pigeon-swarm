@@ -1982,3 +1982,30 @@ fn a_variable_that_is_not_a_truth_value_is_refused_for_every_command() {
         "{lines:?}"
     );
 }
+
+/// The help of the argument `id` of the command `name`.
+fn help_of(name: &str, id: &str) -> String {
+    let cli = Cli::command();
+    let command = cli.find_subcommand(name).expect("the command is there");
+    let argument = command
+        .get_arguments()
+        .find(|argument| argument.get_id() == id)
+        .expect("the argument is there");
+    argument.get_help().expect("it has a help").to_string()
+}
+
+#[test]
+fn the_linking_commands_say_which_access_lists_are_refused_and_where_to_put_the_file() {
+    for name in ["link-device", "approve-link"] {
+        let help = help_of(name, "password_file");
+        for part in [
+            "on macOS a file whose access list (extended ACL) may give access to others, or cannot \
+             be read, is refused",
+            "a private folder of your own",
+            "the administrator of this computer",
+        ] {
+            assert!(help.contains(part), "{name}: {help}");
+        }
+        assert!(!help.contains("chmod"), "{name}: {help}");
+    }
+}

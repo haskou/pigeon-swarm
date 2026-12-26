@@ -11,7 +11,7 @@ use pigeon_platform::data_dir::private_tempdir;
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::history::{loaded, settings_page, space};
-use super::{Run, held, open_with_two};
+use super::{Run, changed, held, open_with_two};
 use crate::backend::settings;
 use crate::model::settings::Language as Chosen;
 use crate::model::shell::{KeepPage, LanguageNote, Page, Shell};
@@ -281,10 +281,9 @@ fn the_shell_without_a_store_in_its_context_keeps_the_choice_for_the_run() {
 #[test]
 fn a_page_opened_on_the_account_with_two_contacts_keeps_the_side_column_in_the_new_language() {
     // The side column is drawn by the same shell: the switch reaches every part.
-    let mut run = Run::at(Shell {
-        settings: language_page(LanguageNote::None).settings,
-        ..open_with_two()
-    });
+    let mut run = Run::at(changed(open_with_two(), |shell| {
+        shell.settings = language_page(LanguageNote::None).settings;
+    }));
     assert!(run.press(ShellControl::ChooseSpanish));
     assert!(run.html().contains("Volver a los chats"));
 }

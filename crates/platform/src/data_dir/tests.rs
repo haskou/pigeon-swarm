@@ -27,7 +27,7 @@ use super::{
     unix::EntryRefusal, unix::LeafRefusal, unix::judge_entry, unix::judge_leaf, unix::prepare_as,
     unix::require_entries_of_trusted_owners,
 };
-use crate::place_check::effective_user;
+use crate::{AclRefusal, place_check::effective_user};
 
 /// The permission, set-id and sticky bits of `path`.
 fn mode_of(path: &Path) -> u32 {
@@ -522,17 +522,45 @@ fn judge_leaf_refuses_what_is_not_a_directory_and_accepts_an_owner_only_director
     assert_eq!(judge_leaf(USER, 0o700, true, USER), Ok(()));
 }
 
+// ---- the texts of a refused access list ----
+
+/// The refusal texts for the access list of the directory itself, of a folder above it and of an
+/// entry in it, each with the object it is about.
+fn access_list_refusals(reason: AclRefusal) -> [(&'static str, String); 3] {
+    ["/srv/pigeon/data", "/srv", "/srv/pigeon/data/node.addr"].map(|object| {
+        let error = DataDirError::ExtendedAcl {
+            path: PathBuf::from("/srv/pigeon/data"),
+            object: PathBuf::from(object),
+            reason,
+        };
+        (object, error.to_string())
+    })
+}
+
 #[test]
-fn an_extended_acl_refusal_names_the_object_and_the_chmod_that_removes_it() {
-    let error = DataDirError::ExtendedAcl {
-        path: PathBuf::from("/srv/pigeon/data"),
-        object: PathBuf::from("/srv/shared"),
-    };
-    let shown = error.to_string();
-    assert!(shown.contains("data directory /srv/pigeon/data"), "{shown}");
-    assert!(shown.contains("/srv/shared has an extended ACL"), "{shown}");
-    assert!(shown.contains("chmod -N /srv/shared"), "{shown}");
-    let settings = crate::key_files::SettingsFileError::ExtendedAcl.to_string();
-    assert!(settings.contains("extended ACL"), "{settings}");
-    assert!(settings.contains("chmod -N"), "{settings}");
+fn an_access_list_that_grants_access_is_told_with_the_object_that_has_it() {
+    for (object, shown) in access_list_refusals(AclRefusal::GrantsAccess) {
+        assert_eq!(
+            shown,
+            format!(
+                "data directory /srv/pigeon/data: {object} has an access list (extended ACL) that \
+                 may give access to others, whatever its mode says; use a private folder of your \
+                 own, or ask the administrator of this computer"
+            )
+        );
+    }
+}
+
+#[test]
+fn an_access_list_that_cannot_be_read_is_told_with_the_object_that_has_it() {
+    for (object, shown) in access_list_refusals(AclRefusal::Unreadable) {
+        assert_eq!(
+            shown,
+            format!(
+                "data directory /srv/pigeon/data: the access list (extended ACL) of {object} \
+                 could not be read, so nothing shows that others have no access; use a private \
+                 folder of your own, or ask the administrator of this computer"
+            )
+        );
+    }
 }

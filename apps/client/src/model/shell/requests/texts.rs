@@ -111,20 +111,13 @@ impl Shell {
             .find(|key| !pane.firsts.iter().any(|first| first.key == *key))
     }
 
-    /// This shell and `effect`, or the read of the texts that is due when
-    /// nothing else is asked for.
-    pub(in crate::model::shell) fn with_due_texts(
-        mut self,
-        effect: ShellEffect,
-    ) -> (Self, ShellEffect) {
-        if effect != ShellEffect::None {
-            return (self, effect);
-        }
-        let Some(request) = self.due_texts() else {
-            return (self, effect);
-        };
-        let op = self.take_op();
-        self.change_pane(|pane| {
+    /// The read of the texts that is due: this shell with it running, and its
+    /// call.
+    pub(in crate::model::shell) fn due_request_texts(&self) -> Option<(Self, ShellEffect)> {
+        let request = self.due_texts()?;
+        let mut next = self.clone();
+        let op = next.take_op();
+        next.change_pane(|pane| {
             pane.reading = Some((op, request));
             if let Some(chosen) = &mut pane.chosen
                 && chosen.line.key() == request
@@ -132,7 +125,7 @@ impl Shell {
                 chosen.due = false;
             }
         });
-        (self, ShellEffect::LoadRequestTexts { op, request })
+        Some((next, ShellEffect::LoadRequestTexts { op, request }))
     }
 }
 

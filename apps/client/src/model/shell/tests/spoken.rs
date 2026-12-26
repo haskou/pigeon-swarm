@@ -3,7 +3,7 @@
 //! often, and what says nothing.
 
 use super::conversation::{chatting, conversation, listed};
-use super::{enter, moved, port, refused, user};
+use super::{enter, moved, page_comes, port, refused, user};
 use crate::model::shell::{Op, PortAnswer, Refusal, SPOKEN_EVERY, Shell, ShellEvent, UserEvent};
 use crate::port::chat::{ChatEvent, Delivery, Direction, HistorySlice, MessageText, NotSavedWhy};
 use crate::port::doubles::chat::{at, key, line, row, sent_at, slice, told};
@@ -23,12 +23,9 @@ fn open() -> Shell {
 }
 
 /// A page of Ada was read for `older`.
-fn read(older: Option<u64>, lines: HistorySlice) -> ShellEvent {
-    port(PortAnswer::PageLoaded {
-        with: key(1),
-        older: older.map(at),
-        answer: Ok(lines),
-    })
+#[track_caller]
+fn read(shell: &mut Shell, older: Option<u64>, lines: HistorySlice) {
+    page_comes(shell, older.map(at), Ok(lines));
 }
 
 /// A message of Ada, stored at `place`, and the page that brings it.
@@ -37,7 +34,7 @@ fn receives(shell: &mut Shell, place: u64) {
         shell,
         ShellEvent::Runtime(ChatEvent::Received { from: key(1) }),
     );
-    moved(shell, read(None, page(place)));
+    read(shell, None, page(place));
 }
 
 /// The number of the text in the region.
@@ -145,7 +142,7 @@ fn an_older_page_says_nothing() {
     let mut shell = open();
     moved(&mut shell, user(UserEvent::OlderPressed));
     let older = slice(vec![line(4, Direction::Received, "x", 4)]);
-    moved(&mut shell, read(Some(5), older));
+    read(&mut shell, Some(5), older);
     assert_eq!(said(&shell), None);
 }
 

@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use pigeon_platform::key_files::NotOwnerOnly;
 use pigeon_sdk::{
     AnswerError, ContactDeviceChangeError, OutgoingTextError, OwnExitError, ProfileError,
     RecoveryError,
@@ -454,15 +455,28 @@ pub enum CommandError {
          written"
     )]
     ForgetAttemptsFailed(#[source] ProfileError),
-    /// The password file can be read by other users.
-    #[error(
-        "the password file {path} can be read by other users; \
-         restrict it to its owner (chmod 600; on macOS also chmod -N {path}) and try again"
-    )]
+    /// The password file is not private to its owner.
+    #[error("{}", password_file_not_private(.path, *.reason))]
     PasswordFileNotPrivate {
         /// The file.
         path: String,
+        /// What lets other users in, or that nothing shows that they are kept out.
+        reason: NotOwnerOnly,
     },
+}
+
+/// The text of a password file that is not private: a mode is corrected by the
+/// person, an access list is not (it can hold rules that protect others).
+fn password_file_not_private(path: &str, reason: NotOwnerOnly) -> String {
+    match reason {
+        NotOwnerOnly::OpenToOthers => format!(
+            "the password file {path} can be read by other users; restrict it to its owner \
+             (chmod 600) and try again"
+        ),
+        NotOwnerOnly::ExtendedAcl(reason) => {
+            reason.refusal_of(format_args!("the password file {path}"))
+        }
+    }
 }
 
 /// The text of a sibling's revocation that no node confirmed (spec section

@@ -4,7 +4,8 @@
 
 start-refusal-in-use = Pigeon Swarm ya está en marcha con esta carpeta de perfil: { $name }. Usa la ventana que está abierta. Si no ves ninguna, espera un momento y vuelve a abrir la aplicación.
 start-refusal-lock-broken = Pigeon Swarm no pudo usar el archivo client.lock de { $name }. No se abrió ninguna cuenta. Comprueba que el disco no esté lleno ni sea de solo lectura y que el archivo sea tuyo.
-start-refusal-not-private = Pigeon Swarm no abrió la carpeta de perfil, porque otro usuario de este equipo podría leer o cambiar { $name }. No se abrió ninguna cuenta. Quita ese acceso y vuelve a abrir la aplicación.
+start-refusal-not-private = Pigeon Swarm no abrió la carpeta de perfil, porque otro usuario de este equipo podría leer o cambiar { $name }. No se abrió ninguna cuenta. Usa una carpeta privada tuya o pregunta a la persona que administra este equipo.
+start-refusal-access-not-checked = Pigeon Swarm no abrió la carpeta de perfil, porque no pudo comprobar quién tiene acceso a { $name }. No se abrió ninguna cuenta. Usa una carpeta privada tuya o pregunta a la persona que administra este equipo.
 start-refusal-second-name = Pigeon Swarm no abrió la carpeta de perfil, porque un archivo que hay en ella tiene un segundo nombre en este disco: { $name }. Puede crearlo un programa de copias, y también una persona que haya tenido acceso a la carpeta. No se abrió ninguna cuenta. No borres el archivo: tu cuenta puede necesitarlo. Cierra cualquier otro programa que use esta carpeta y vuelve a abrir la aplicación.
 start-refusal-leftover = Pigeon Swarm no pudo quitar un archivo temporal que una configuración anterior dejó en la carpeta de perfil: { $name }. No se abrió ninguna cuenta. Comprueba que el disco y la carpeta no sean de solo lectura y vuelve a abrir la aplicación.
 start-refusal-link-or-file = Hay un enlace o un archivo en el lugar de la carpeta de perfil: { $name }. Pigeon Swarm no lo sigue. No se abrió ninguna cuenta.

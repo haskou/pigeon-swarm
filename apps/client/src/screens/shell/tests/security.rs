@@ -6,7 +6,7 @@
 use dioxus::core::{AttributeValue, Mutation};
 
 use super::history::{loaded, settings_page, space};
-use super::{Run, held, say};
+use super::{Run, changed, held, say};
 use crate::model::first_run::strings::restore;
 use crate::model::shell::{KeepPage, NotRight, Op, Page, SecurityPage, Shell, ShellEvent};
 use crate::port::chat::{ChatEvent, LinkState};
@@ -60,11 +60,8 @@ pub(super) fn at(security: SecurityPage) -> Shell {
         page: Page::Security,
         ..loaded(space(40, None))
     };
-    Shell {
-        security,
-        ..settings_page(settings)
-    }
-    .with_account_number(Some(account_number(NUMBER)))
+    changed(settings_page(settings), |shell| shell.security = security)
+        .with_account_number(Some(account_number(NUMBER)))
 }
 
 /// The form before the first check.
@@ -607,7 +604,7 @@ fn a_lock_during_the_hand_over_drops_the_secret() {
         // The form is sent, and "Lock Pigeon Swarm" under the menu is pressed
         // before any task runs.
         run.page.submit_in_a_row(&forms);
-        assert_eq!(run.model().locking, locks);
+        assert_eq!(run.model().is_locking(), locks);
         assert_eq!(run.chat.calls().contains(&ChatCall::Lock), locks);
         // The control: with no lock the port is handed the text.
         assert_eq!(checks(&run), usize::from(!locks));
@@ -628,7 +625,7 @@ fn the_lock_of_the_settings_takes_the_field_away_and_hands_nothing_over() {
 
     run.page.toggle(&say(check::SHOW));
     assert!(run.press(ShellControl::Lock));
-    assert!(run.model().locking);
+    assert!(run.model().is_locking());
     assert_eq!(run.model().security, SecurityPage::Overview);
     assert!(!run.html().contains("recovery-seed"));
     assert_eq!(run.chat.typed_seeds(), Vec::<String>::new());
@@ -642,7 +639,7 @@ fn a_lock_while_the_check_runs_leaves_nothing_of_it() {
         LinkState::DeviceRemoved,
     )));
     let locking = run.model();
-    assert!(locking.locking);
+    assert!(locking.is_locking());
     run.chat.end_the_check(Ok(PaperCopy::Match));
     run.page.redraw();
     assert_eq!(run.model(), locking);

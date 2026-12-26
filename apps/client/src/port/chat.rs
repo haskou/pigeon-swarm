@@ -43,7 +43,7 @@ pub use contact_devices::{
     ContactDevicesPort, DeviceLine, DeviceLineId, DeviceLineKind, DeviceLinesFault, NotEnded,
 };
 pub use contacts::ContactsPort;
-pub use delivery::{Delivery, NotDeliveredWhy, Rest, RowKey, Told};
+pub use delivery::{Delivery, EndedWhy, Rest, RowKey, Told};
 pub use history::HistoryPort;
 pub use names::{KnownNames, NameTexts, NamedAccount};
 pub use requests::{

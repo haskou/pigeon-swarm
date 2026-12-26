@@ -7,9 +7,7 @@
 
 use crate::model::first_run::strings::Notice;
 use crate::model::shell::Beside;
-use crate::port::chat::{
-    AddedBy, Delivery, HistoryFault, NotDeliveredWhy, Rest, SendFault, StoreFault,
-};
+use crate::port::chat::{AddedBy, Delivery, EndedWhy, HistoryFault, Rest, SendFault, StoreFault};
 use crate::text::history::full;
 use crate::text::shell::{chat, notice, trust};
 use crate::text::{Key, NoArgs};
@@ -30,7 +28,7 @@ pub enum Loudness {
 pub struct DeliveryWords {
     /// The state.
     pub line: Key<NoArgs>,
-    /// What more there is to say, on a second line.
+    /// What more there is to say, on a line of its own.
     pub more: Option<Key<NoArgs>>,
     /// How loud both are.
     pub loudness: Loudness,
@@ -61,24 +59,27 @@ impl DeliveryWords {
     }
 }
 
-/// The second line under an own message in `state`, whose words are `words`:
-/// `beside` is what the chat says of its place, and `again` whether "Try again"
-/// stands under it. A second send of a message that nobody confirmed can arrive
-/// twice, which is said only where it can be made.
+/// The lines below the first one under an own message in `state`, whose words are
+/// `words`: `beside` is what the chat says of its place, and `again` whether "Try
+/// again" stands under it. A second send of a message that nobody confirmed can
+/// arrive twice, which is said only where it can be made, and after why the app
+/// gave the message up, when that is known.
 #[must_use]
-pub const fn second_line(
+pub const fn lines_below(
     state: Delivery,
     words: DeliveryWords,
     beside: Beside,
     again: bool,
-) -> Option<Key<NoArgs>> {
+) -> [Option<Key<NoArgs>>; 2] {
     match beside {
-        Beside::SameTextBelow => Some(chat::SAME_TEXT_BELOW),
-        Beside::UntilAnswer => Some(chat::WAITING_ANSWER),
-        Beside::Nothing if again && matches!(state, Delivery::NoAnswer) => {
-            Some(chat::PARTLY_LOST_MORE)
+        Beside::SameTextBelow => [Some(chat::SAME_TEXT_BELOW), None],
+        Beside::UntilAnswer => [Some(chat::WAITING_ANSWER), None],
+        Beside::Nothing
+            if again && matches!(state, Delivery::NoAnswer | Delivery::Unconfirmed(_)) =>
+        {
+            [words.more, Some(chat::PARTLY_LOST_MORE)]
         }
-        Beside::Nothing => words.more,
+        Beside::Nothing => [words.more, None],
     }
 }
 
@@ -86,7 +87,8 @@ pub const fn second_line(
 /// or what the contact did. A copy that waits says that the app keeps trying
 /// only when it does (`app_retries`, see `Shell::app_retries`). A paused one never
 /// says that it goes out by itself, nor that it was not sent; `newest_paused` says
-/// that it is the newest one of the chat.
+/// that it is the newest one of the chat. An unconfirmed message has the line of
+/// one without an answer and is louder: it may be lost.
 #[must_use]
 pub const fn delivery_words(
     state: Delivery,
@@ -111,12 +113,17 @@ pub const fn delivery_words(
         },
         Delivery::NoAnswer => DeliveryWords::quiet(chat::NO_ANSWER),
         Delivery::NotKnown => DeliveryWords::quiet(chat::NOT_KNOWN),
-        Delivery::NotDelivered(why) => DeliveryWords {
-            line: chat::NOT_DELIVERED,
+        Delivery::Unconfirmed(why) => DeliveryWords {
+            line: chat::NO_ANSWER,
             more: match why {
-                Some(why) => Some(not_delivered_why(why)),
+                Some(why) => Some(ended_why(why)),
                 None => None,
             },
+            loudness: Loudness::Warn,
+        },
+        Delivery::NotDelivered => DeliveryWords {
+            line: chat::NOT_DELIVERED,
+            more: None,
             loudness: Loudness::Danger,
         },
     }
@@ -136,18 +143,18 @@ pub const fn short_words(state: Delivery) -> (Key<NoArgs>, Loudness) {
         Delivery::Partly(Rest::Lost) => (chat::PARTLY_LOST_SHORT, Loudness::Warn),
         Delivery::NoAnswer => (chat::NO_ANSWER_SHORT, Loudness::Quiet),
         Delivery::NotKnown => (chat::NOT_KNOWN_SHORT, Loudness::Quiet),
-        Delivery::NotDelivered(_) => (chat::NOT_DELIVERED_SHORT, Loudness::Danger),
+        Delivery::Unconfirmed(_) => (chat::NO_ANSWER_SHORT, Loudness::Warn),
+        Delivery::NotDelivered => (chat::NOT_DELIVERED_SHORT, Loudness::Danger),
     }
 }
 
-/// Why a message will not go out.
-const fn not_delivered_why(why: NotDeliveredWhy) -> Key<NoArgs> {
+/// Why the app gave a message up.
+const fn ended_why(why: EndedWhy) -> Key<NoArgs> {
     match why {
-        NotDeliveredWhy::Expired => chat::WHY_EXPIRED,
-        NotDeliveredWhy::ContactGone => chat::WHY_CONTACT_GONE,
-        NotDeliveredWhy::AccountSealed => chat::WHY_ACCOUNT_SEALED,
-        NotDeliveredWhy::Unacknowledged => chat::WHY_UNACKNOWLEDGED,
-        NotDeliveredWhy::HistoryGone => chat::WHY_HISTORY_GONE,
+        EndedWhy::Expired => chat::WHY_EXPIRED,
+        EndedWhy::ContactGone => chat::WHY_CONTACT_GONE,
+        EndedWhy::AccountSealed => chat::WHY_ACCOUNT_SEALED,
+        EndedWhy::HistoryGone => chat::WHY_HISTORY_GONE,
     }
 }
 

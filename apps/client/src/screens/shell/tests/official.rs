@@ -6,7 +6,7 @@ use super::add::flow;
 use super::conversation::{chatting, read};
 use super::dialogs::after;
 use super::who::{asked, details_of, part, questions};
-use super::{Run, open_with, sheet};
+use super::{Run, changed, open_with, sheet};
 use crate::model::shell::{
     AddFlow, AddPhase, AddStep, Check, Erase, Number, RequestAsk, Shell, UserEvent, Way,
 };
@@ -153,10 +153,7 @@ fn of_a_contact(row: &ContactLine) -> Vec<(String, Shell, &'static str, &'static
         ),
         (
             "history to delete".to_owned(),
-            Shell {
-                erase: Some(Erase::Choosing),
-                ..chat()
-            },
+            changed(chat(), |shell| shell.erase = Some(Erase::Choosing)),
             "class=\"found-row\"",
             "</button>",
         ),

@@ -19,8 +19,8 @@ use crate::backend::chat::mapping::{not_kept, not_sent};
 use crate::backend::chat::session::{ChatSession, Shared, SharedState, key_of};
 use crate::backend::chat::talk::{Typed, send, send_from_the_inbox, send_or_keep};
 use crate::model::shell::{
-    Composer, ComposerPhase, Full, Main, Outcome, Outgoing, PortAnswer, SendTicket, Shell,
-    ShellEffect, ShellEvent, UserEvent,
+    Composer, ComposerPhase, Full, Outcome, Outgoing, PortAnswer, SendTicket, Shell, ShellEffect,
+    ShellEvent, UserEvent,
 };
 use crate::port::chat::{
     Direction, HistorySlice, MessageText, RowKey, SendFault, SendOutcome, StartFault, UnsentText,
@@ -346,11 +346,8 @@ impl Chat {
 
     fn page_is_read(&mut self) {
         let answer = Ok(self.page());
-        self.moved(ShellEvent::Port(PortAnswer::PageLoaded {
-            with: key(1),
-            older: None,
-            answer,
-        }));
+        let event = self.shell.page_answer(None, answer);
+        self.moved(event);
     }
 
     /// Serves `effect`, a send, to its end; gives what the chat asks for then.
@@ -416,9 +413,7 @@ impl Chat {
     /// The texts drawn as not sent: the ones refused in this run, each with why, and
     /// how many more of the profile.
     fn not_sent(&self) -> (Vec<Option<SendFault>>, usize) {
-        let Main::Conversation(chat) = &self.shell.main else {
-            panic!("no chat is open");
-        };
+        let chat = self.shell.chat().expect("a chat is open");
         let rows = self.shell.pending_of(key(1));
         let refused = rows.iter().map(|row| row.failed).collect();
         (refused, self.shell.left_unsent(chat).texts.len())
@@ -426,10 +421,8 @@ impl Chat {
 
     /// How many messages of the history are drawn.
     fn messages(&self) -> usize {
-        match &self.shell.main {
-            Main::Conversation(chat) => chat.lines.len(),
-            _ => panic!("no chat is open"),
-        }
+        let chat = self.shell.chat().expect("a chat is open");
+        self.shell.drawn(chat).len()
     }
 
     /// The calls that store, keep and send a text, in order.
@@ -580,10 +573,6 @@ fn every_other_refusal_of_a_keep_leaves_the_text_in_the_chat_with_its_cause() {
 
 #[test]
 fn a_keep_with_no_known_end_is_read_from_the_profile_and_never_made_again() {
-    let read = ShellEffect::LoadPage {
-        with: key(1),
-        older: None,
-    };
     for error in [
         || HandleError::Closed,
         || HandleError::ActorPanicked,
@@ -595,7 +584,10 @@ fn a_keep_with_no_known_end_is_read_from_the_profile_and_never_made_again() {
                 let says_nothing = matches!(error(), HandleError::Sdk(_));
                 let mut chat = Chat::away();
                 chat.double.fail_next_keeps(vec![error()]);
-                assert_eq!(chat.press().await, read, "{shown}");
+                let ShellEffect::LoadPage(read) = chat.press().await else {
+                    panic!("{shown}: no read of a page");
+                };
+                assert_eq!((read.with, read.older), (key(1), None), "{shown}");
                 let refused = chat.not_sent().0;
                 let doubt = (!says_nothing).then_some(Some(SendFault::Closed));
                 assert_eq!(refused, Vec::from_iter(doubt), "{shown}");

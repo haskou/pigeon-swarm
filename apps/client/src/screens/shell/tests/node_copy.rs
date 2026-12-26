@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 use pigeon_platform::utc_offset::UtcOffset;
 
 use super::nodes::{OTHER, at_question, at_reached, at_two_ids, inside_inert};
-use super::{Run, held};
+use super::{Run, changed, held};
 use crate::model::node_copy::{NodeBox, NodeCopy};
 use crate::model::shell::{Op, Shell};
 use crate::port::chat::ChatBackend;
@@ -55,10 +55,9 @@ pub(super) fn answered() -> Vec<(String, Shell)> {
             for answer in [Ok(()), Err(NotCopied)] {
                 let id = NodeId::new(shown.id.to_owned());
                 let copy = NodeCopy::pressed(shown.place, id, Op::new(0));
-                let shell = Shell {
-                    node_copy: copy.answered(Op::new(0), answer),
-                    ..shell.clone()
-                };
+                let shell = changed(shell.clone(), |shell| {
+                    shell.node_copy = copy.answered(Op::new(0), answer);
+                });
                 states.push((format!("{name} {:?} {answer:?}", shown.place), shell));
             }
         }

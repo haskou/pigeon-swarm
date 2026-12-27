@@ -240,6 +240,8 @@ hidden gets a host of its own.
   from a backup of the whole folder and start again.
 - **The empty folder.** `networks/none/` holds no row, ever. The node refuses to start
   when it does.
+- **The start.** The node checks every file of its private networks before it listens, so
+  full networks make a start longer (see [How long a start takes](#how-long-a-start-takes)).
 
 ### The members of a private network
 
@@ -1252,6 +1254,40 @@ also applies the data directory rule of the start (see [The data directory](#the
 anything: a directory the node would refuse, or a missing one, is unhealthy
 with that reason, even when a fresh status file is in it.
 It takes no lock on the data directory, so it runs beside a serving node.
+
+### How long a start takes
+
+A node listens when every private network is open or closed. Until then no network
+answers, the public one included, and `health` exits 1. A client gets no connection and
+tries again.
+
+At each start the node reads every file of every private network whole and checks it, the
+networks beside each other. With 3 full networks (28 672 accounts of 3 devices each, 6 GB
+of files) that took:
+
+| Where the files are | Time to the first `LISTEN` line |
+| --- | --- |
+| in the page cache, as after a restart of the node alone | 7 s |
+| on an NVMe disk, as after a restart of the host | 10 to 12 s |
+| on the same disk, with 2.25 GiB of memory for the node | 50 s |
+
+Three things make a start long: large files, a slow disk, and too little memory to hold
+the files while the node checks them, because it then reads parts of them more than
+once. The networks of this table have 3 devices for each account and no mailboxes. More
+devices make the files larger, and so do mailboxes: with `--private-max-mailboxes` a
+network can hold up to 1/8 of `--max-total-bytes` more. A hard disk or a network volume
+can take longer than this table (not measured). The very first start also makes the
+proof of work of the node key (see [The node key](#the-node-key)).
+
+The health check of the container image has a start period of 120 s: a check that fails
+in it does not count. After that, 3 failed checks 10 s apart mark the container
+unhealthy. So a node that hangs in its start is marked after about 140 s; one that
+refuses to start exits at once. The check runs every second during the start, so a node
+that is ready sooner is healthy sooner. A container with a start period of its own needs
+the same 120 s: the option of `docker run` for it, `start_period` in a compose file, or
+a `startupProbe` in Kubernetes. Give it more when your node takes longer than a minute
+to print `LISTEN`. A supervisor that restarts an unhealthy container during the start
+only makes the node begin again.
 
 ## Stopping and exit codes
 

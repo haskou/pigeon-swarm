@@ -291,8 +291,21 @@ fn require_database(path: &Path) -> Result<(), FolderError> {
     }
 }
 
+/// Reads the file once from its start to its end and gives the number of its
+/// bytes. The integrity check asks for the pages in the order of the tables,
+/// which a disk answers far slower than one read in the order of the file (ADR
+/// 0039 section 2.4). After this read it finds them in memory, as far as that
+/// holds them.
+fn read_through(path: &Path) -> io::Result<u64> {
+    io::copy(&mut fs::File::open(path)?, &mut io::sink())
+}
+
 fn check_file(path: &Path, fresh: &Connection) -> Result<(), FolderError> {
     require_database(path)?;
+    // It only saves time. A read that fails refuses nothing: the check below
+    // reads every page again, and its answer alone says whether the file is
+    // whole.
+    drop(read_through(path));
     let read = || {
         let found = open(path)?;
         let whole: String = found.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
@@ -345,5 +358,7 @@ fn rows(database: &Connection) -> rusqlite::Result<i64> {
     Ok(held)
 }
 
+#[cfg(test)]
+mod read_through_tests;
 #[cfg(test)]
 mod tests;

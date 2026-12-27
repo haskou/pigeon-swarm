@@ -232,11 +232,37 @@ beside other work, load 4 to 23:
 | from the open networks to the listener | under 0.04 s | under 0.04 s |
 
 With 3 devices for each account the members add 4.3 to 6.5 s; accounts with more devices take longer (not measured).
-The rest is the integrity check of ADR 0038 section 2.5, which reads the whole file page by page: its time grows with the file and depends on the disk. It is there with and without the members in memory. The
-networks open one after the other, before the node listens in any network, so the times add up. The image marks a container unhealthy
-after about 50 s without an answer (`HEALTHCHECK`: a start period of 20 s, then 3 failed checks 10 s apart), so two or
-more full networks read from the disk can be marked unhealthy while the node still reads its files. A supervisor that
-restarts an unhealthy container then stops a sound node, the public network with it.
+The rest is the integrity check of ADR 0038 section 2.5, which reads the whole file: its time grows with the file and
+depends on the disk. It is there with and without the members in memory.
+
+The table above was measured without the read that comes before the check. The check asks for the pages in the order of
+the tables, and a disk answers that far slower than one read from the start of the file to its end. So the node reads
+each file through once and then checks it. That read decides nothing: when it fails, the check still runs, and its
+answer alone opens or closes the network.
+
+The private networks open beside each other, each in a thread of its own, after the empty set and before the node
+listens in any network. So their times do not add up: the start waits for the slowest one, and the networks share the
+disk. **Measured** (in the night from 2026-12-26 to 2026-12-27, release image in a container, AMD Ryzen 7 7800X3D with 8
+cores, 32 GB of memory, NVMe disk, no build and no test beside it, load 0.3 to 3): from the start of the process to its
+first `LISTEN` line, with 3 private networks of 28 672 accounts of 3 devices, 3 runs of each, the middle one / the
+longest. The second and third runs from the page cache came a quarter of an hour after the others.
+
+| How the 3 networks open | Documents and lists, 0.40 GB for each network: disk | page cache | With a bundle and 100 one-time prekeys for each device, 2.03 GB for each: disk | page cache |
+|---|---|---|---|---|
+| one after the other | 30.9 / 37.3 s | 13.0 / 13.9 s | 118.1 / 139.9 s | 18.3 / 18.7 s |
+| beside each other | 12.8 / 12.9 s | 4.4 / 4.5 s | 34.7 / 48.9 s | 6.2 / 6.3 s |
+| **beside each other, each file read through before its check** | **5.5 / 5.5 s** | 4.5 / 4.5 s | **10.5 / 11.5 s** | 6.5 / 6.6 s |
+
+With 2.25 GiB of memory for the node the larger files take 50 s from the disk, with and without the read before the
+check (1 run each): 6 GB of files do not fit in that memory, so parts of them are read more than once, 17 GB in all with
+that read and 11 GB without it. On a slow disk with little memory the read can therefore cost time (not measured).
+
+The image gives a start 120 s (`HEALTHCHECK`, the start period), more than twice those 50 s, the longest start of the
+node as it is. A failed check counts only after that; then 3 of them, 10 s apart, mark the container unhealthy. A
+supervisor that restarts an unhealthy container would otherwise stop a sound node that still reads its files, the public
+network with it. The price: a node that hangs in its start is marked after about 140 s and not after about 40 s. One
+that refuses to start ends at once. A slower disk or larger files than the measured ones can need a longer period, which
+the owner of the node sets ([the node guide](../guide/node.md#how-long-a-start-takes)).
 
 Refused ways:
 

@@ -5,11 +5,15 @@
 
 use std::{
     collections::HashMap,
+    io,
+    panic::resume_unwind,
     path::Path,
     sync::{Arc, Mutex},
+    thread::{self, ScopedJoinHandle},
 };
 
 use pigeon_platform::error_chain::chain_text;
+use pigeon_proto::identity_records::NetworkId;
 
 use super::{
     files::{self, EMPTY_SET_FOLDER, FolderError, FreshTables},
@@ -50,6 +54,9 @@ pub enum NetworksError {
         #[source]
         reason: StoreError,
     },
+    /// The system gives no thread to open a network in.
+    #[error("cannot start a thread for the stores of a network")]
+    Thread(#[source] io::Error),
 }
 
 /// Why a set could not be opened.
@@ -75,15 +82,31 @@ struct Opening<'node> {
     shared: &'node NodeShared,
     public: &'node DirectoryStores,
     root: &'node Path,
+}
+
+/// A private network that is to be opened, with what its thread needs.
+struct Wanted<'node> {
+    network: &'node PrivateNetwork,
+    limits: SetLimits,
     tables: FreshTables,
 }
 
-/// Opens the empty set and the set of each of `networks`, the ones whose key files
-/// opened. A network whose files are missing or damaged is left out, with one error
-/// in the log that names the path.
+impl Wanted<'_> {
+    fn name(&self) -> &str {
+        self.network.instance_name().as_str()
+    }
+}
+
+/// Opens the empty set, and then the set of each of `networks`, the ones whose
+/// key files opened. A network whose files are missing or damaged is left out,
+/// with one error in the log that names the path. It returns when every network
+/// is open or closed.
 ///
 /// # Errors
-/// [`NetworksError`]: the empty set cannot be used, or a limit is refused.
+/// [`NetworksError`]: the folder of the sets or the empty set cannot be used, a
+/// limit is refused, a thread cannot be started, or the mailboxes of a network
+/// do not fit its share. Of several such networks it names the first one of
+/// `networks`.
 pub fn open_networks(
     config: &Config,
     shared: &NodeShared,
@@ -96,14 +119,75 @@ pub fn open_networks(
         shared,
         public,
         root: &root,
-        tables: FreshTables::make().map_err(NetworksError::Tables)?,
     };
     let empty = opening.empty_set(&config.empty_limits()?)?;
+    let private = private_sets(config, networks, |one| opening.private_set(one))?;
+    Ok(ClientNetworks { empty, private })
+}
+
+/// The sets of `networks` that are served, each one opened by `open`.
+fn private_sets(
+    config: &Config,
+    networks: &[&PrivateNetwork],
+    open: impl Fn(&Wanted<'_>) -> Result<NetworkSet, SetError> + Sync,
+) -> Result<HashMap<NetworkId, NetworkSet>, NetworksError> {
+    let opened = beside_each_other(wanted(config, networks)?, open)?;
+    served(networks, opened)
+}
+
+fn fresh_tables() -> Result<FreshTables, NetworksError> {
+    FreshTables::make().map_err(NetworksError::Tables)
+}
+
+/// What the threads need, made before the first one starts: a refused limit
+/// stops the start and no file was read for it.
+fn wanted<'node>(
+    config: &Config,
+    networks: &[&'node PrivateNetwork],
+) -> Result<Vec<Wanted<'node>>, NetworksError> {
+    let one = |network: &&'node PrivateNetwork| {
+        Ok(Wanted {
+            network,
+            limits: config.private_limits(network)?,
+            tables: fresh_tables()?,
+        })
+    };
+    networks.iter().map(one).collect()
+}
+
+/// What `open` gives for each of `wanted`, in their order. Each has a thread of
+/// its own, so the start waits for the slowest network and not for all of them
+/// in turn. It returns when the last thread ended.
+fn beside_each_other(
+    wanted: Vec<Wanted<'_>>,
+    open: impl Fn(&Wanted<'_>) -> Result<NetworkSet, SetError> + Sync,
+) -> Result<Vec<Result<NetworkSet, SetError>>, NetworksError> {
+    let open = &open;
+    thread::scope(|scope| {
+        let start = |one| thread::Builder::new().spawn_scoped(scope, move || open(&one));
+        let threads: Vec<_> = wanted
+            .into_iter()
+            .map(start)
+            .collect::<Result<_, _>>()
+            .map_err(NetworksError::Thread)?;
+        let opened = |thread: ScopedJoinHandle<'_, _>| {
+            thread.join().unwrap_or_else(|panic| resume_unwind(panic))
+        };
+        Ok(threads.into_iter().map(opened).collect())
+    })
+}
+
+/// The sets of `networks` that are served, from what the open of each one gave.
+/// The errors are logged, and the one that stops the start is chosen, in the
+/// order of `networks` and never in that of the threads.
+fn served(
+    networks: &[&PrivateNetwork],
+    opened: Vec<Result<NetworkSet, SetError>>,
+) -> Result<HashMap<NetworkId, NetworkSet>, NetworksError> {
     let mut private = HashMap::new();
-    for network in networks {
-        let limits = config.private_limits(network)?;
+    for (network, opened) in networks.iter().zip(opened) {
         let name = network.instance_name().as_str();
-        match opening.private_set(name, &limits) {
+        match opened {
             Ok(set) => {
                 private.insert(network.id().clone(), set);
             }
@@ -122,22 +206,23 @@ pub fn open_networks(
             }
         }
     }
-    Ok(ClientNetworks { empty, private })
+    Ok(private)
 }
 
 impl Opening<'_> {
     fn empty_set(&self, limits: &SetLimits) -> Result<NetworkSet, NetworksError> {
-        self.tables
+        let tables = fresh_tables()?;
+        tables
             .folder(self.root, EMPTY_SET_FOLDER, limits.blobs)
-            .and_then(|folder| self.tables.require_empty(&folder).map(|()| folder))
+            .and_then(|folder| tables.require_empty(&folder).map(|()| folder))
             .map_err(SetError::from)
             .and_then(|folder| self.open(&folder, EMPTY_SET_FOLDER, limits))
             .map_err(NetworksError::EmptySet)
     }
 
-    fn private_set(&self, name: &str, limits: &SetLimits) -> Result<NetworkSet, SetError> {
-        let folder = self.tables.folder(self.root, name, limits.blobs)?;
-        self.open(&folder, name, limits)
+    fn private_set(&self, one: &Wanted<'_>) -> Result<NetworkSet, SetError> {
+        let folder = one.tables.folder(self.root, one.name(), one.limits.blobs)?;
+        self.open(&folder, one.name(), &one.limits)
     }
 
     /// The set over the files of `folder`: the one function that opens every set.
@@ -178,5 +263,7 @@ impl Opening<'_> {
     }
 }
 
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod tests;

@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! What the start of a node with one full private network costs, part by part (ADR 0039
-//! section 2.4). A measurement and no check: it prints, and no time makes it red.
+//! What the start of a node with full private networks costs (ADR 0039 section
+//! 2.4): one network part by part, and the files of three for a node that is
+//! started on them. Measurements and no checks: they print, and no time makes
+//! them red.
 
 use std::{fs, path::Path, process::Command, time::Instant};
 
+use pigeon_crypto::node_keys::seal_network_key_for_tests;
+use pigeon_node_charter::NodeCharter;
+use pigeon_platform::{data_dir, key_files::NodeKeyFile, locked_memory::LockedBytes};
 use pigeon_proto::identity_records::ACCOUNT_ID_BYTES;
 use rusqlite::{Connection, params};
 use tokio::sync::mpsc;
 
 use super::*;
 use crate::{
+    config::operator_key,
     directory::test_support::{Account, Device},
     identity::test_node_identity,
     intro::wiring::INTRO_DB_FILE,
-    networks::test_support::{ONE, Scene, id},
+    networks::test_support::{ONE, Scene, THREE, THREE_NETWORKS, TWO, id},
     node::{Node, NodeEvent},
     records::MemberLimits,
 };
@@ -21,9 +27,11 @@ use crate::{
 /// The id of an account, its document, its list and its join, and their two formats.
 type Row = (Vec<u8>, [Vec<u8>; 3], i64, i64);
 
-/// Copies the one account of `file` until `count` accounts have its document and its
-/// list, each under an id of its own. The copies are signed by nobody: a start reads the
-/// stored rows and checks no signature.
+/// Copies the one account of `file` until `count` accounts have its document
+/// and its list, each under an id of its own. The copies are signed by nobody:
+/// a start reads the stored rows and checks no signature. The ids come in no
+/// order, as those of real accounts do, so the pages of the file lie as in the
+/// file of a node that ran.
 fn copy_the_account(file: &mut Connection, count: usize) {
     let row = "SELECT i.account_id, i.record, l.record, l.join_state, i.format, l.format
                FROM identity_docs i JOIN device_lists l USING (account_id)";
@@ -36,7 +44,10 @@ fn copy_the_account(file: &mut Connection, count: usize) {
     let transaction = file.transaction().unwrap();
     for number in 1..count {
         let mut copy = [0xff; ACCOUNT_ID_BYTES];
-        copy[..8].copy_from_slice(&u64::try_from(number).unwrap().to_be_bytes());
+        let scattered = u64::try_from(number)
+            .unwrap()
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        copy[..8].copy_from_slice(&scattered.to_be_bytes());
         let [document, record, join] = blobs.each_ref().map(|blob| {
             let at = blob.windows(id.len()).position(|bytes| bytes == id);
             let mut blob = blob.clone();
@@ -54,6 +65,9 @@ fn copy_the_account(file: &mut Connection, count: usize) {
         transaction.execute(sql, values).unwrap();
     }
     transaction.commit().unwrap();
+    // The rows lie in the file itself, as after a node that stopped.
+    let whole = file.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    whole.unwrap();
 }
 
 /// The bytes that this process has read from the disk, and not from the page cache.
@@ -84,13 +98,100 @@ fn out_of_the_cache(file: &Path) {
     assert!(dropped.status.success(), "{dropped:?}");
 }
 
+/// Fills `network` of `scene` to the most accounts that a node takes, of 3
+/// devices each.
+fn fill(scene: &Scene, network: &str) {
+    let devices = [1, 2, 3].map(Device::new);
+    scene.bring_in_with(network, &Account::alice(), &devices.each_ref());
+    copy_the_account(&mut scene.raw(network), MemberLimits::NODE.accounts);
+}
+
+/// Writes a key for each private network of `config` where a node reads it,
+/// sealed under the operator key that this makes.
+fn make_key_files(config: &Config) {
+    let charter = NodeCharter::mint();
+    operator_key::create(config, &charter).unwrap();
+    let operator = operator_key::load(config, &charter).unwrap();
+    for network in config.private_networks().unwrap() {
+        let mut key = LockedBytes::<32>::zeroed();
+        key.bytes_mut().fill(7);
+        let sealed = seal_network_key_for_tests(&charter, &operator, network.id(), key).unwrap();
+        let file = NodeKeyFile::Pnet(network.instance_name().clone()).file_name();
+        let path = config.data_dir.join(file);
+        fs::write(&path, sealed.as_bytes()).unwrap();
+        assert!(data_dir::set_permission_bits(&path, 0o600).unwrap());
+    }
+}
+
+/// Gives each device in `file` what it publishes for first messages, at the
+/// caps of ADR 0014: a bundle of 1 913 bytes and 100 one-time prekeys. The
+/// devices come in no order, and random bytes stand for the keys: a start
+/// decodes none of these rows.
+fn publish_for_every_device(file: &Connection) {
+    file.execute_batch(
+        "PRAGMA cache_size = -1800000;
+         BEGIN;
+         INSERT INTO device_bundles (account_id, device_id, writer_key, record)
+             SELECT account_id, column1, randomblob(33), randomblob(1913)
+             FROM admitted_identities, (VALUES (1), (2), (3)) ORDER BY random();
+         INSERT INTO prekey_pools (account_id, device_id, writer_key, body_digest, rejected)
+             SELECT account_id, device_id, writer_key, randomblob(32), 0
+             FROM device_bundles ORDER BY random();
+         WITH devices AS MATERIALIZED
+             (SELECT account_id, device_id FROM prekey_pools ORDER BY random()),
+             numbers (number) AS
+             (SELECT 0 UNION ALL SELECT number + 1 FROM numbers WHERE number < 99)
+         INSERT INTO one_time_prekeys (account_id, device_id, prekey_id, public_key)
+             SELECT account_id, device_id, number * 167772 + abs(random() % 167772),
+                 randomblob(33)
+             FROM devices CROSS JOIN numbers;
+         COMMIT;
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    )
+    .unwrap();
+}
+
+/// Three networks of the most accounts in the folder that
+/// `PIGEON_FULL_NETWORKS` names, each file with what `more` adds. They stay
+/// there: `data` is the data directory and `operator.key` the operator key of a
+/// node that is started on them with `--private-network
+/// 6f6e65,74776f,7468726565`.
+fn three_networks_that_stay(more: impl Fn(&Connection)) {
+    let place = std::env::var_os("PIGEON_FULL_NETWORKS").expect("the folder to fill");
+    let place = Path::new(&place);
+    let (data, key) = (place.join("data"), place.join("operator.key"));
+    data_dir::prepare(&data).unwrap();
+    let key = key.to_str().unwrap();
+    let scene = Scene::in_folder(
+        &data,
+        &[&THREE_NETWORKS[..], &["--operator-key-file", key]].concat(),
+    );
+    make_key_files(&scene.config);
+    for network in [ONE, TWO, THREE] {
+        fill(&scene, network);
+        more(&scene.raw(network));
+        let bytes = fs::metadata(scene.file(network)).unwrap().len();
+        println!("{network}: {DIRECTORY_DB_FILE} has {bytes} bytes");
+    }
+}
+
+#[ignore = "fills a folder for a measurement; run on demand in release"]
+#[test]
+fn three_networks_full_of_accounts() {
+    three_networks_that_stay(|_| {});
+}
+
+#[ignore = "fills a folder for a measurement; run on demand in release"]
+#[test]
+fn three_networks_full_of_accounts_with_the_keys_of_their_devices() {
+    three_networks_that_stay(publish_for_every_device);
+}
+
 #[ignore = "a measurement; run on demand in release"]
 #[tokio::test]
 async fn the_parts_of_the_start_of_a_full_network() {
     let scene = Scene::new();
-    let devices = [1, 2, 3].map(Device::new);
-    scene.bring_in_with(ONE, &Account::alice(), &devices.each_ref());
-    copy_the_account(&mut scene.raw(ONE), MemberLimits::NODE.accounts);
+    fill(&scene, ONE);
 
     let networks = scene.config.private_networks().unwrap();
     let network = networks.iter().find(|one| one.id() == &id(ONE)).unwrap();
@@ -101,7 +202,6 @@ async fn the_parts_of_the_start_of_a_full_network() {
         shared: &scene.shared,
         public: &scene.public,
         root: &root,
-        tables: FreshTables::make().unwrap(),
     };
     let folder = root.join(name);
     let directory = folder.join(DIRECTORY_DB_FILE);

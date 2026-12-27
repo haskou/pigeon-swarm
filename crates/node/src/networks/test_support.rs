@@ -4,7 +4,7 @@
 
 use std::{
     num::{NonZeroU64, NonZeroUsize},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -17,7 +17,7 @@ use pigeon_proto::{
     identity_records::NetworkId,
 };
 
-use super::{ClientNetworks, open_networks};
+use super::{ClientNetworks, NETWORKS_FOLDER, open_networks};
 use crate::{
     config::Config,
     directory::{
@@ -36,6 +36,11 @@ use crate::{
 
 pub(crate) const ONE: &str = "one";
 pub(crate) const TWO: &str = "two";
+/// A third one, of a node with the flags [`THREE_NETWORKS`].
+pub(super) const THREE: &str = "three";
+/// The flags of a node with the networks [`ONE`], [`TWO`] and [`THREE`], in
+/// this order.
+pub(super) const THREE_NETWORKS: [&str; 2] = ["--private-network", "6f6e65,74776f,7468726565"];
 /// A network that the node does not have.
 pub(crate) const ABSENT: &str = "absent";
 
@@ -49,20 +54,25 @@ pub(crate) struct Scene {
     pub(super) shared: NodeShared,
     pub(super) public: DirectoryStores,
     peer: PeerId,
-    folder: tempfile::TempDir,
+    /// Deleted with the scene; none for files that stay.
+    _folder: Option<tempfile::TempDir>,
 }
 
 impl Scene {
     pub(crate) fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let config = Config::try_parse_from([
-            "pigeon-node",
-            "--private-network",
-            "6f6e65,74776f",
-            "--data-dir",
-            folder.path().to_str().unwrap(),
-        ])
-        .unwrap();
+        let scene = Self::in_folder(folder.path(), &["--private-network", "6f6e65,74776f"]);
+        Self {
+            _folder: Some(folder),
+            ..scene
+        }
+    }
+
+    /// A node with `flags` on the files in the data directory `data`, which
+    /// stay.
+    pub(super) fn in_folder(data: &Path, flags: &[&str]) -> Self {
+        let place = ["pigeon-node", "--data-dir", data.to_str().unwrap()];
+        let config = Config::try_parse_from([&place, flags].concat()).unwrap();
         let peer = PeerId::random();
         let clock: Arc<dyn Clock> = Arc::new(ManualClock::at_unix_secs(1_800_000_000));
         let shared = NodeShared::new(&config, &peer, &clock, test_source()).unwrap();
@@ -72,7 +82,7 @@ impl Scene {
             shared,
             public,
             peer,
-            folder,
+            _folder: None,
         };
         drop(scene.open());
         scene
@@ -84,12 +94,19 @@ impl Scene {
         open_networks(&self.config, &self.shared, &self.public, &networks).unwrap()
     }
 
-    pub(crate) fn file(&self, network: &str) -> PathBuf {
+    /// The folder of the files of `network`.
+    pub(super) fn set_folder(&self, network: &str) -> PathBuf {
         let networks = self.config.private_networks().unwrap();
         let found = networks.iter().find(|one| one.id() == &id(network));
         let name = found.unwrap().instance_name().clone();
-        let networks = self.folder.path().join("networks");
-        networks.join(name.as_str()).join(DIRECTORY_DB_FILE)
+        self.config
+            .data_dir
+            .join(NETWORKS_FOLDER)
+            .join(name.as_str())
+    }
+
+    pub(crate) fn file(&self, network: &str) -> PathBuf {
+        self.set_folder(network).join(DIRECTORY_DB_FILE)
     }
 
     /// Brings `account` with `device` into `network`, as the owner of the node does.

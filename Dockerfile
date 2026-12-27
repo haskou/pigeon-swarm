@@ -121,7 +121,11 @@ VOLUME ["/data"]
 # HEALTHCHECK is the node binary itself in exec form: `pigeon-node health`
 # exits 0 only when the node is listening and its store is writable
 # (crates/node/src/health.rs). It reads PIGEON_DATA_DIR from the environment.
-HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --start-interval=1s --retries=3 \
+# The start period is more than twice the longest measured start with 3 full
+# private networks: 50 s, read from the disk with 2.25 GiB of memory (ADR 0039
+# section 2.4). A node that listens sooner is healthy sooner: until then the check
+# runs every second.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --start-interval=1s --retries=3 \
   CMD ["/usr/local/bin/pigeon-node","health"]
 
 ENTRYPOINT ["/usr/local/bin/pigeon-node"]

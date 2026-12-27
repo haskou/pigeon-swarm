@@ -20,7 +20,7 @@ Facts established by S2 and re-read at libsignal commit `b2a5c30f3245c1bcad04b27
 
 ## 2. Decision
 
-Each section 2.1 to 2.11 says why its group of rules has its form, and the rules with every value are in the sub-sections 2.x.y below it; 2.2 has none (its values are in 2.1.2), the derivation and labels of 2.3 are in 2.4.1 (2.3.1 holds the registry only), 2.12 and 2.13 hold the reasoning of two `crates/platform` modules for the invariants of 2.7.2, and 2.14 holds the dated decision rows. The numbers 2.1 to 2.14 and the rule numbers of 2.7 are cited elsewhere and stay stable.
+Each section 2.1 to 2.11 says why its group of rules has its form, and the rules with every value are in the sub-sections 2.x.y below it; 2.2 has none (its values are in 2.1.2), the derivation and labels of 2.3 are in 2.4.1 (2.3.1 holds the registry only), 2.12 and 2.13 hold the reasoning of two `crates/platform` modules for the invariants of 2.7.2, 2.14 holds the dated decision rows, and 2.15 holds the self-test at start. The numbers 2.1 to 2.15 and the rule numbers of 2.7 are cited elsewhere and stay stable.
 
 ### 2.1 The seed is 64 ASCII bytes of `[0-9a-z]`
 
@@ -1373,6 +1373,31 @@ The decisions about the secret exits, the seed, the check letters, the `AccountI
 | Seed exposure: a guidance screen, not a migration (decision of 2026-10-24) | A move signed only with the old account cannot be stronger than the stolen seed: the thief can sign a competing move to an account of its own, and contacts cannot tell which is real. So v1 does not move an account. |
 | `AccountId` commits to the ML-DSA-87 identity key (nested form) | `AccountId` = `SHA-256("pigeon.account-id.v2" || identity_public_key (33 bytes) || 0x87 || pq_key_hash (32 bytes))` over a fixed 86-byte input, with `pq_key_hash` = `SHA-256("pigeon.identity-pq-key-hash.v1" || 0x87 || ml_dsa_87_public_key (2 592 bytes))` over 2 623 bytes (section 2.9.1); `0x87` is the kind byte `K_MLDSA87`, a value outside every libsignal key type byte. **Why:** the v1 `AccountId` did not cover the post-quantum key, so an attacker who had derived the classical identity key of a victim could sign a dual-signed `IdentityDoc` for the victim's `AccountId` with an ML-DSA key of its own at every first sight anchored by an `AccountId` (full handle, link, QR code, invitation, contact card, node first store, governance list), and the contact pinned the attacker's key; now such a record hashes to another account and is refused at the `AccountId` step, before any signature. **What it gives:** the identity root is post-quantum; the account number and the 60-digit safety number cover the post-quantum key; node first pins and swarm churn are closed; a later post-quantum session design needs no new account. **What it does not give:** libsignal sessions and device authentication keys stay classical, so an active attacker with a quantum computer still impersonates a listed device (ADR 0012 §2.6, R3; threat model §2.12) until the per-device ML-DSA-87 signature of ADR 0012 R3 is built (planned for milestone M2), and the community credentials (the communities work, milestone M6) stay classical. **Consequences:** one classical key now maps to many `AccountId`s, so no code trusts "the key hashes to the address" and every check looks up the verified keys of the account (section 2.1.1); `IdentityDoc` grows by nothing, the key was already in it; the temporary identity of device linking keeps its own type and the v1 formula and is never an `AccountId` (ADR 0025 section 10); `HandleEntry` carries the ML-DSA-87 key and both signatures, and its size cap is the exact maximum of its encoding, 7 646 bytes of fields plus the encoding overhead, derived and not a literal (ADR 0030 section 1); the refusal order of a record is fixed (ADR 0012 section 10.6) |
 | ML-DSA-87 parameter rationale (decision of 2026-11-12) | The dual signature of ADR 0012 section 10.6 uses ML-DSA-87 of FIPS 204 (`ml_dsa::MlDsa87` of the same `ml-dsa` `=0.1.1`, no new dependency): public key 2 592 bytes, signature 4 627 bytes, seed label `pigeon.identity-pq.v2`; the label `pigeon.identity-pq.v1` is withdrawn and never derived again (section 2.3.1). The key is the non-rotatable identity root that `AccountId` commits to and the only post-quantum authenticator of v1, so it takes the larger margin: NIST category 5, equal to the ML-KEM-1024 of the prekey, against category 3 for ML-DSA-65. Cost: +640 bytes per key and +1 318 bytes per signature, and a session-starting message with more than about 1 KB of payload moves from the 16 KiB to the 64 KiB bucket; the sizes that follow from the two lengths are in the sections that hold them. HKDF and HMAC stay SHA-256 and the identifiers stay SHA-256, with the justification of ADR 0012 §2.11 (every output is 32 bytes or less; second preimage 2^256 classical; truncated displays bounded by their length; M3 governance entry ids use SHA-384 if a non-admin ever chooses the bytes of an entry). The prekey KEM is ML-KEM-1024, key type `0x0A` (ADR 0012) |
+
+### 2.15 Cryptographic self-test at start
+
+Every native program checks its cryptography once per process, before it reads its command line. The SDK makes the same check before it opens or creates a profile and before it makes the keys of a new linked device, so a program that embeds the SDK is covered too. The check computes six fixed answers and compares them with published or independently computed values:
+
+| Check | Algorithms | Source of the expected value |
+| --- | --- | --- |
+| History object | HKDF-SHA256, AES-256-GCM | ADR 0019, vector C (OpenSSL) |
+| Classical signature | XEdDSA over Curve25519, SHA-512 | libsignal's own test vector |
+| Key agreement | X25519 | RFC 7748, section 6.1 |
+| Post-quantum decapsulation | ML-KEM-1024 | NIST ACVP |
+| Post-quantum signature | ML-DSA-87, key derivation from a seed | OpenSSL |
+| Password key | Argon2id at 1 MiB | ADR 0002, section 2.9.1, vector A |
+
+The history, signature and decapsulation checks also change one bit and require that the changed input is not accepted.
+
+**Why.** Several of these libraries choose their code at run time from the features of the processor. A test on the build machine does not show that the code chosen on another machine is correct. A wrong result could write data that no other device can read.
+
+**On failure** the program prints `the cryptographic self-test failed` after its name and exits with code 1. The SDK returns a typed error before the database is opened. The message names no check and shows no value. No option, environment variable or build feature skips the check.
+
+**What it does not do.** It finds faults, not attacks: whoever can change the program can change the check. It runs once, so it does not see a fault that starts later. It does not cover the code inside libsignal sessions that has no published vector, the TLS and QUIC libraries, or SQLCipher, which refuses a page whose authentication code is wrong.
+
+**The Argon2id check and the memory floor.** The check runs at 1 MiB, below the floor of ADR 0002 section 2.3. It is one function without arguments that uses published inputs. It cannot receive a password or a profile's parameters, so the floor for real passwords is unchanged.
+
+**Cost.** The limit is 10 ms per process in a release build on a Ryzen 7 7800X3D; 20 runs took a median of 3.2 ms and at most 4.4 ms.
 
 ## 3. Consequences
 

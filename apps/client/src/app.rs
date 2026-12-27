@@ -18,7 +18,9 @@
 //!   data directory.
 
 use dioxus::prelude::*;
-use dioxus_desktop::{Config, EmbeddedAsset, LogicalSize, WindowBuilder};
+use dioxus_desktop::{
+    Config, DesktopContext, EmbeddedAsset, LogicalSize, MenuTexts, WindowBuilder,
+};
 use pigeon_platform::utc_offset::SystemLocalOffset;
 
 use std::rc::Rc;
@@ -26,7 +28,7 @@ use std::sync::Arc;
 
 use crate::backend::Backends;
 use crate::components::logo::LOGO_PATH;
-use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts};
+use crate::components::texts::{CatalogueHandle, StartLanguage, provide_texts, texts};
 use crate::model::first_run::{Event, FirstRun, LockNote, NoticesEvent};
 use crate::screens::first_run::node_list::{SavedNodesHandle, use_node_list};
 use crate::screens::first_run::{self, BackendHandle, FirstRunFlow};
@@ -38,7 +40,7 @@ use crate::screens::shell::card_column::CopyKeys;
 use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScreen};
 use crate::screens::start_refusal::StartRefusalView;
 use crate::start_refusal::RefusalNotice;
-use crate::text::common::window as window_key;
+use crate::text::common::{menu as menu_key, window as window_key};
 use crate::text::first_run::start_line::StartLine;
 use crate::text::{Catalogue, Language, Texts};
 
@@ -123,13 +125,39 @@ pub fn window(texts: &Texts) -> WindowBuilder {
         .with_content_protection(true)
 }
 
-/// The configuration the window is launched with, titled in the language of
-/// `texts`.
+/// The words of the menu bar of macOS in the language of `texts`. The items and
+/// their shortcuts are fixed in the runtime copy.
+#[must_use]
+pub fn menu_texts(texts: &Texts) -> MenuTexts {
+    let word = |key| texts.plain(key).as_str().to_owned();
+    MenuTexts {
+        window: word(menu_key::WINDOW),
+        edit: word(menu_key::EDIT),
+        fullscreen: word(menu_key::FULLSCREEN),
+        hide: word(menu_key::HIDE),
+        hide_others: word(menu_key::HIDE_OTHERS),
+        show_all: word(menu_key::SHOW_ALL),
+        maximize: word(menu_key::ZOOM),
+        minimize: word(menu_key::MINIMIZE),
+        close_window: word(menu_key::CLOSE_WINDOW),
+        quit: word(menu_key::QUIT),
+        undo: word(menu_key::UNDO),
+        redo: word(menu_key::REDO),
+        cut: word(menu_key::CUT),
+        copy: word(menu_key::COPY),
+        paste: word(menu_key::PASTE),
+        select_all: word(menu_key::SELECT_ALL),
+    }
+}
+
+/// The configuration the window is launched with, its title and its menu bar in
+/// the language of `texts`.
 #[must_use]
 pub fn config(texts: &Texts) -> Config {
     // `with_window` replaces the builder `Config::new` made.
     Config::new()
         .with_window(window(texts))
+        .with_menu_texts(menu_texts(texts))
         .with_embedded_assets(ASSETS)
         .with_background_color(WINDOW_BACKGROUND)
 }
@@ -256,6 +284,13 @@ pub fn StyleSheets() -> Element {
 pub fn Root() -> Element {
     let catalogue = use_context::<CatalogueHandle>().0;
     let language = provide_texts(catalogue).language();
+    // The menu bar follows the page when the person chooses another language.
+    use_effect(|| {
+        let words = menu_texts(&texts());
+        if let Some(window) = try_consume_context::<DesktopContext>() {
+            window.set_menu_texts(&words);
+        }
+    });
     let model = use_signal(FirstRun::new);
     let backend = use_context::<BackendHandle>().0;
     // Once, at the launch: a folder that holds an account opens on its

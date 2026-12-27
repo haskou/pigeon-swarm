@@ -30,7 +30,7 @@ path = "src/lib.rs"
 [dependencies]
 # Exact pins: the run and the parity check name these versions (docs/security/fuzzing.md, "Pins").
 libfuzzer-sys = "=0.4.13"
-zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"] }
+zbus = { version = "=6.9.0", default-features = false, features = ["default-rt"] }
 pigeon-platform = { path = "../crates/platform" }
 # `net` sends descriptors with SCM_RIGHTS from the fake bus, `fs` checks that the profile folder of the
 # create chain is on tmpfs. Both are modules of the one `rustix` the product already resolves.
@@ -62,11 +62,12 @@ prost = "0.14.4"
 # the type `StoredRowReader::record` takes (the product's own version).
 zeroize = "1.9.1"
 
-# The product patches of `yamux` and `libp2p-tls` (root `Cargo.toml`, `PIGEON-PATCH.md` of each copy):
-# `pigeon-net` and `pigeon-sdk` reach both, so the harness builds the same patched copies as the product.
+# The product patches of `yamux`, `libp2p-tls` and `libp2p-quic` (root `Cargo.toml`, `PIGEON-PATCH.md` of
+# each copy): `pigeon-net` and `pigeon-sdk` reach all three, so the harness builds the same patched copies as the product.
 [patch.crates-io]
 yamux = { path = "../vendor/yamux" }
 libp2p-tls = { path = "../vendor/libp2p-tls" }
+libp2p-quic = { path = "../vendor/libp2p-quic" }
 
 # The dev profile of the harness tests, as in the product workspace (root `Cargo.toml`): every
 # dependency is optimized, because the `opened_payload` tests seal and open thousands of inputs on real

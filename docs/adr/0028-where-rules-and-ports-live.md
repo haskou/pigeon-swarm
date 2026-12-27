@@ -970,7 +970,7 @@ code is compared against: the folders are the output of `ls -d crates/sdk/src/pr
 
 **The open chain.** `Profile::open_or_create` (ADR 0002 section 2.1.1; ADR 0002; ADR 0008) runs four steps in this order
 (`open/from.rs`; steps 1 and 2 are `pigeon_key_protection::open::unlock_or_create`, which returns a `RootKeyHandle`, and
-step 3 is an operation of that handle):
+step 3 is an operation of that handle), after the cryptographic self-test of the process (ADR 0001 section 2.15):
 
 1. No `<db>.rootkey` yet: a new root key is made under the password, hedged with the account's seed (ADR 0013 row 3), at
    the tier of the first-run selection (ADR 0008 section 2.3 rule 3, `pigeon-key-protection`): T1 through the attempt list and

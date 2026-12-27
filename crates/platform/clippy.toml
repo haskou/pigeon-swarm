@@ -50,14 +50,16 @@ disallowed-methods = [
   { path = "zbus::address::Address::session", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
   { path = "zbus::address::Address::system", reason = "the Secret Service adapter connects only through the checked stream of `pigeon-secret-bus` (ADR 0008 section 2.3 rule 5)" },
   # ---- end of Secret Service ----
-  # ---- Peer credentials: no read of the peer credentials that builds a
+  # ---- Peer credentials: no second read of them through zbus, and no read that builds a
   # rustix `Pid`, neither through `SO_PEERCRED` nor through an `SCM_CREDENTIALS` message, which the kernel sends
-  # only to a receiver with `SO_PASSCRED` set (zbus drains it on every read of the bus socket). No site may
+  # only to a receiver with `SO_PASSCRED` set. No site may
   # suppress these; tools/dev/secret-service/ban-control.sh proves each row fires. ----
   { path = "rustix::net::sockopt::socket_peercred", reason = "builds a non-zero `Pid` from the pid 0 the kernel reports for a peer in another pid namespace: undefined behaviour (rustix issue 1698); read the peer uid as `pigeon-secret-bus` does, through `nix` `PeerCredentials` (ADR 0008 section 2.7)" },
-  { path = "zbus::connection::Connection::peer_creds", reason = "calls `rustix::net::sockopt::socket_peercred`, undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); read the peer uid as `pigeon-secret-bus` does (ADR 0008 section 2.7)" },
-  { path = "rustix::net::sockopt::set_socket_passcred", reason = "turns `SO_PASSCRED` on, so the kernel sends `SCM_CREDENTIALS`, which rustix and zbus read into a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698; ADR 0008 section 2.7)" },
-  { path = "nix::sys::socket::setsockopt", reason = "can turn `SO_PASSCRED` on (`sockopt::PassCred`), so the kernel sends `SCM_CREDENTIALS`, which zbus reads into a rustix `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads socket options with `getsockopt` only (ADR 0008 section 2.7)" },
+  { path = "zbus::connection::Connection::peer_creds", reason = "reads the credentials of the peer a second time; `pigeon-secret-bus` checks the peer uid once, before the first byte, and that is the only verdict on the peer (ADR 0008 section 2.7)" },
+  { path = "zbus::fdo::ConnectionCredentials::from_socket", reason = "reads the credentials of the peer a second time; `pigeon-secret-bus` checks the peer uid once, before the first byte, and that is the only verdict on the peer (ADR 0008 section 2.7)" },
+  { path = "zbus::fdo::ConnectionCredentials::of_peer", reason = "reads the credentials of the peer a second time; `pigeon-secret-bus` checks the peer uid once, before the first byte, and that is the only verdict on the peer (ADR 0008 section 2.7)" },
+  { path = "rustix::net::sockopt::set_socket_passcred", reason = "turns `SO_PASSCRED` on, so the kernel sends `SCM_CREDENTIALS`, which rustix reads into a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698; ADR 0008 section 2.7)" },
+  { path = "nix::sys::socket::setsockopt", reason = "can turn `SO_PASSCRED` on (`sockopt::PassCred`), so the kernel sends `SCM_CREDENTIALS`, which rustix reads into a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads socket options with `getsockopt` only (ADR 0008 section 2.7)" },
   { path = "rustix::net::recvmsg", reason = "reads ancillary data, and an `SCM_CREDENTIALS` message becomes a `UCred` with a non-zero `Pid`: undefined behaviour on the pid 0 of a peer in another pid namespace (rustix issue 1698); this crate reads no ancillary data (ADR 0008 section 2.7)" },
   # ---- end of peer credentials ----
   # ---- durability barrier file bans: begin (hand-written; tools/guards/tests/clippy_bans.rs reads this block; the barrier, the

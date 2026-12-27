@@ -4,8 +4,6 @@
 //! stamped retired pair and the seen base keys of that pair go by the late
 //! rule, 60 days after the stamp and a day after the attempt that noted it.
 
-use pigeon_core::registration::resign::SignedFloor;
-
 use super::{
     BundleNode, DAY, Device, GRACE, PUBLIC, ROTATED, assert_rotated,
     planted::{late_note, plant_seen_row, seen_rows},
@@ -76,7 +74,7 @@ fn static_prekey_rotation_signs_nothing_for_a_removed_device() {
     let rotate = |device: &Device| {
         let profile = &device.profile;
         let held = profile.held_static_pair().unwrap().unwrap();
-        let floor = StoredFloor::read(profile, SignedFloor::NOTHING).unwrap();
+        let floor = StoredFloor::read(profile).unwrap();
         profile.rotate_and_keep(held, &floor)
     };
     let removed = Device::published();

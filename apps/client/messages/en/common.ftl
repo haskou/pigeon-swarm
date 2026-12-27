@@ -24,3 +24,22 @@ common-dev-build-notice = Development build, test accounts only
 ## Window
 
 common-window-title = Pigeon Swarm
+
+## Menu bar of macOS
+
+common-menu-window = Window
+common-menu-fullscreen = Toggle Full Screen
+common-menu-hide = Hide Pigeon Swarm
+common-menu-hide-others = Hide Others
+common-menu-show-all = Show All
+common-menu-zoom = Zoom
+common-menu-minimize = Minimize
+common-menu-close-window = Close Window
+common-menu-quit = Quit Pigeon Swarm
+common-menu-edit = Edit
+common-menu-undo = Undo
+common-menu-redo = Redo
+common-menu-cut = Cut
+common-menu-copy = Copy
+common-menu-paste = Paste
+common-menu-select-all = Select All

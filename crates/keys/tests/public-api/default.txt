@@ -270,6 +270,9 @@ pub fn pigeon_keys::message::SignalPreKeyMessage::base_key(&self) -> core::resul
 pub fn pigeon_keys::message::SignalPreKeyMessage::identity_key(&self) -> core::result::Result<pigeon_keys::curve::CurvePublicKey, pigeon_keys::error::PublicKeyError>
 pub fn pigeon_keys::message::SignalPreKeyMessage::of(pigeon_keys::message::SignalCiphertext) -> core::option::Option<Self>
 pub fn pigeon_keys::message::SignalPreKeyMessage::pre_key_id(&self) -> core::option::Option<u32>
+pub mod pigeon_keys::self_test
+pub fn pigeon_keys::self_test::agreement() -> core::option::Option<([u8; 33], [u8; 32])>
+pub fn pigeon_keys::self_test::decapsulation() -> core::option::Option<[[u8; 32]; 2]>
 pub mod pigeon_keys::session_cipher
 pub fn pigeon_keys::session_cipher::encrypt(&[u8], &mut pigeon_keys::session_store::SessionStores<'_>, std::time::SystemTime) -> core::result::Result<pigeon_keys::message::SignalCiphertext, pigeon_keys::error::KeysError>
 pub fn pigeon_keys::session_cipher::start_from_bundle(&mut pigeon_keys::session_store::SessionStores<'_>, &pigeon_keys::bundle::SignalPreKeyBundle, std::time::SystemTime) -> core::result::Result<(), pigeon_keys::error::KeysError>

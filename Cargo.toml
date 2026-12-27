@@ -53,6 +53,11 @@ exclude = ["spikes", "tools", "vendor"]
 # exchange group, no key log is installed and no session is kept to resume (ADR 0004
 # section 6 item 8): see `vendor/libp2p-tls/PIGEON-PATCH.md`. TCP and QUIC share it.
 #
+# `libp2p-quic` 0.14.0 is vendored with settings that the release lacks (congestion
+# controller, Retry, `max_incoming`, greasing of the fixed bit) and the expected
+# `PeerId` of each dial (ADR 0003 F10, F11 and section 3.3.1, E2): see
+# `vendor/libp2p-quic/PIGEON-PATCH.md`.
+#
 # `dioxus-desktop` 0.7.10 is vendored with code removed and its page closed (no
 # socket for the UI, own-page checks, a content security policy, a closed list of
 # files, no data on disk): see `vendor/dioxus-desktop/PIGEON-PATCH.md` and ADR
@@ -69,6 +74,7 @@ exclude = ["spikes", "tools", "vendor"]
 [patch.crates-io]
 yamux = { path = "vendor/yamux" }
 libp2p-tls = { path = "vendor/libp2p-tls" }
+libp2p-quic = { path = "vendor/libp2p-quic" }
 dioxus-desktop = { path = "vendor/dioxus-desktop" }
 dioxus-interpreter-js = { path = "vendor/dioxus-interpreter-js" }
 muda = { path = "vendor/muda" }
@@ -175,7 +181,7 @@ zeroize = "1.9.1"
 # no default features, `default-rt` alone. No `tracing`, `proxy`, `tokio`, `p2p`, `unixexec` or
 # `ibus`. A bump goes through the pin row of `zbus` and `zruntime` in
 # tools/guards/src/lockfile/pins.rs and a new read of the reachable paths.
-zbus = { version = "=6.2.1", default-features = false, features = ["default-rt"] }
+zbus = { version = "=6.9.0", default-features = false, features = ["default-rt"] }
 
 # Cryptographic dependencies of `pigeon-crypto`, `pigeon-keys` and `pigeon-crypto-primitives` only (the
 # architecture guard rejects them in any other crate); the three libsignal

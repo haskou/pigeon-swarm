@@ -272,6 +272,9 @@ pub fn pigeon_keys::message::SignalPreKeyMessage::of(pigeon_keys::message::Signa
 pub fn pigeon_keys::message::SignalPreKeyMessage::pre_key_id(&self) -> core::option::Option<u32>
 pub fn pigeon_keys::message::SignalPreKeyMessage::registration_id(&self) -> u32
 pub fn pigeon_keys::message::SignalPreKeyMessage::wire_base_key(&self) -> alloc::vec::Vec<u8>
+pub mod pigeon_keys::self_test
+pub fn pigeon_keys::self_test::agreement() -> core::option::Option<([u8; 33], [u8; 32])>
+pub fn pigeon_keys::self_test::decapsulation() -> core::option::Option<[[u8; 32]; 2]>
 pub mod pigeon_keys::session_cipher
 pub fn pigeon_keys::session_cipher::encrypt(&[u8], &mut pigeon_keys::session_store::SessionStores<'_>, std::time::SystemTime) -> core::result::Result<pigeon_keys::message::SignalCiphertext, pigeon_keys::error::KeysError>
 pub fn pigeon_keys::session_cipher::start_from_bundle(&mut pigeon_keys::session_store::SessionStores<'_>, &pigeon_keys::bundle::SignalPreKeyBundle, std::time::SystemTime) -> core::result::Result<(), pigeon_keys::error::KeysError>

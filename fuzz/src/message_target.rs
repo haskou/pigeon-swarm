@@ -44,8 +44,9 @@ pub fn run(bytes: &[u8]) {
 
 /// Replays one input the way the product's socket reader hands its frame bytes to the parser: the
 /// bytes after byte 0 are cut into frames at the length each primary header declares
-/// ([`frame::split_frames`], the cut of `zbus` 6.2.1 `read_primary_header`), each frame is parsed in the
-/// byte order it names itself, and each frame that parses goes through O1; returns how many did.
+/// ([`frame::split_frames`], the cut of `zbus` 6.9.0 `PrimaryHeader::parse_with_len`), each frame is
+/// parsed in the byte order it names itself, and each frame that parses goes through O1; returns how
+/// many did.
 ///
 /// This is the reachability step of the crash rule (`docs/security/fuzzing.md`, "Crash rule"): an abort
 /// of [`run`] on frame bytes whose length is not their [`frame::frame_length`] is ranked by its class

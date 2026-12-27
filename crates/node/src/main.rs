@@ -80,7 +80,10 @@ struct StaleStatusError(#[source] std::io::Error);
 /// Not `#[tokio::main]`: the process guards run before the runtime starts its
 /// worker threads (see [`secure_process`]).
 fn main() -> ExitCode {
-    let hardening = match secure_process(pigeon_crypto::random::check_generator) {
+    let hardening = match secure_process(
+        pigeon_crypto::random::check_generator,
+        pigeon_crypto::self_test::run,
+    ) {
         Ok(hardening) => hardening,
         Err(err) => {
             eprintln!("pigeon-node: {}", chain_text(&err));

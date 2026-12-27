@@ -278,8 +278,9 @@ class Tables(unittest.TestCase):
 
     def test_the_vendored_table_is_well_formed(self):
         for row in m.VENDORED_PACKAGES:
+            self.assertRegex(row["sums"], "^[0-9a-f]{64}$")
             paths = []
-            for line in row["files"].strip().splitlines():
+            for line in (Path(m.__file__).parents[2] / row["directory"] / "SHA256SUMS").read_text().splitlines():
                 digest, separator, path = line.partition("  ")
                 self.assertEqual((len(digest), separator), (64, "  "), line)
                 int(digest, 16)
@@ -295,13 +296,14 @@ class Tables(unittest.TestCase):
 
 
 class Vendored(Fresh):
-    """The reviewed copy of a registry crate (the yamux row): every file pinned, nothing else accepted."""
+    """The reviewed copy of a registry crate (the yamux row): `SHA256SUMS` pins every file and the row pins `SHA256SUMS`."""
 
     def tree(self, files):
         for name, text in files.items():
             self.write(f"vendor/crate/{name}", text)
-        listing = "\n".join(f"{hashlib.sha256(text.encode()).hexdigest()}  {name}" for name, text in sorted(files.items()))
-        return {"name": "crate", "version": "1.0.0", "directory": "vendor/crate", "files": listing}
+        listing = "".join(f"{hashlib.sha256(text.encode()).hexdigest()}  {name}\n" for name, text in sorted(files.items()))
+        self.write("vendor/crate/SHA256SUMS", listing)
+        return {"name": "crate", "version": "1.0.0", "directory": "vendor/crate", "sums": hashlib.sha256(listing.encode()).hexdigest()}
 
     def metadata(self, version="1.0.0", folder="vendor/crate", source=None):
         return {"packages": [{"name": "crate", "version": version, "source": source, "manifest_path": str(self.root / folder / "Cargo.toml")}]}
@@ -325,6 +327,31 @@ class Vendored(Fresh):
         problems = self.problems(row, self.metadata())
         self.assertEqual(len(problems), 2, problems)  # the new digest and the missing old one
         self.assertTrue(all("src/lib.rs" in line for line in problems))
+
+    def test_a_changed_line_of_the_list_is_a_problem_also_when_it_fits_the_tree(self):
+        row = self.tree(self.FILES)
+        self.tree({**self.FILES, "src/lib.rs": "// lib!\n"})  # the file and its line change together, the row does not
+        problems = self.problems(row, self.metadata())
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("SHA256SUMS has the sha256", problems[0])
+
+    def test_a_changed_digest_in_the_row_is_a_problem(self):
+        problems = self.problems({**self.tree(self.FILES), "sums": "0" * 64}, self.metadata())
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("not the reviewed 000", problems[0])
+
+    def test_only_the_list_at_the_root_of_the_copy_is_left_out_of_the_tree(self):
+        row = self.tree(self.FILES)
+        for name in ("src/SHA256SUMS", "x  SHA256SUMS"):
+            path = self.write(f"vendor/crate/{name}", "")
+            self.assertEqual(len(self.problems(row, self.metadata())), 1, name)
+            path.unlink()
+
+    def test_a_copy_without_its_list_is_an_error(self):
+        row = self.tree(self.FILES)
+        (self.root / "vendor/crate/SHA256SUMS").unlink()
+        with self.assertRaises(m.Bad):
+            self.problems(row, self.metadata())
 
     def test_a_file_that_is_not_listed_is_a_problem(self):
         row = self.tree(self.FILES)

@@ -131,6 +131,11 @@ TLS handshake after any `role_override` (a DCUtR hole-punch dial arrives with `L
 streams of the public instance run only on node-class connections; a `/p2p-circuit` connection is a connection of its
 own and makes its own exchange.
 
+**The second place, not built yet.** A forwarded path
+([ADR 0040 §2.4](0040-member-node-forwarding.md#24-d-the-wire-format)) is no connection, so its two ends send
+the same 9 bytes in the opening frame of their end-to-end channel and check them in the order below; the node in the
+middle vouches for neither.
+
 **Classes of a connection** (decided per connection, before any other stream; the class is never taken from anything the
 peer sends):
 

@@ -16,7 +16,7 @@ read before `SQLCipher` opens; they are described in "Decoder targets" below.
 | Toolchain | stable 1.99.1 (the product toolchain), no nightly |
 | `cargo-fuzz` | 0.13.2, `cargo install --locked` in `tools/dev/fuzz/Dockerfile` |
 | `libfuzzer-sys` | `=0.4.13`, licence `(MIT OR Apache-2.0) AND NCSA`, allowed in `fuzz/deny.toml` only |
-| `zbus` | `=6.2.1`, `default-features = false`, `default-rt`, the closure equal to the product lock |
+| `zbus` | `=6.9.0`, `default-features = false`, `default-rt`, the closure equal to the product lock |
 | `pigeon-platform` | by path, no feature of its own: the product build of the adapter; `pigeon-sdk` enables `tokio-timer` on it, as in the product build |
 | `pigeon-key-protection-charter` | by path, feature `mint`: the harness makes the charter that the key protection callees take, as `pigeon-key-protection` does in the product build (the one normal edge with `mint`) |
 | Build flags | `--sanitizer none --debug-assertions` |
@@ -46,7 +46,7 @@ of its closure also needs the known-panic rows measured again, and the run is re
 
 ## Targets
 
-`zbus_message` gives the bytes of one frame to `Message::from_bytes`, the public form of the call the
+`zbus_message` gives the bytes of one frame to `Message::from_bytes`, which makes the checks the
 adapter's socket reader makes on every frame it receives (`zbus` `runtime/io/reader.rs`). Byte 0 picks the
 byte order the parser is told; the rest is the frame. A frame that parses goes through oracle O1 on its
 header and on its body, decoded by every reply type of the adapter.
@@ -54,10 +54,11 @@ header and on its body, decoded by every reply type of the adapter.
 `from_bytes` does not check the bytes against the length their primary header declares: it accepts a frame
 whose body is cut short (the body then fails to deserialize), and it does not cut bytes past that end
 either. The product's reader never hands it such bytes: it waits for the declared length and cuts each frame there
-(`zbus` 6.2.1 `connection/socket/mod.rs`, `read_primary_header`, then `runtime/io/reader.rs`,
-`receive_message`), so bytes past the end are the start of the next frame. `frame_length` and
+(`zbus` 6.9.0 `runtime/io/reader.rs`, `receive_message`, with the length of `message/header.rs`,
+`PrimaryHeader::parse_with_len`), so bytes past the end are the start of the next frame. `frame_length` and
 `split_frames` (`fuzz/src/frame.rs`) make the same cut, and are no stricter than it: the same two byte-order
-bytes, the same 16-byte minimum, the same padding, the same 128 MiB limit. The target still feeds the raw
+bytes, the same 16-byte minimum, the same padding, the same 128 MiB limit
+(`zbus` also refuses header fields over 64 MiB, which they accept). The target still feeds the raw
 bytes, so the parser is fuzzed on more inputs than a peer can send, and an abort on bytes of another length
 goes through the reachability step of the crash rule.
 
@@ -68,7 +69,7 @@ and `gnome-keyring` up to one step, then sends the fuzzer's bytes.
 - Byte 0, bits 0-2: the operation (0 `available`, 1 `prepare_locator`, 2 `create`, 3 `raw_output`, 4
   `remove`; 5 to 7 return at once). Bit 3: the injected bytes go out with two descriptors (`SCM_RIGHTS`).
 - Byte 1 modulo 11: the step. Step 0 replaces the answer to the SASL lines (the bytes after them are the
-  start of the message stream only when `zbus` 6.2.1 completes its handshake on them, `fuzz/src/sasl.rs`;
+  start of the message stream only when `zbus` 6.9.0 completes its handshake on them, `fuzz/src/sasl.rs`;
   otherwise the client reads no frame and none is paired with a call); step `k` replaces the reply to
   client message `k` of the connection (`Hello` is 1, the first Secret Service call 2, the calls pinned to
   its owner 3 and later). The longest honest sequence is 9 messages (a read or a removal that proves an
@@ -81,8 +82,10 @@ and `gnome-keyring` up to one step, then sends the fuzzer's bytes.
   section 3.15.5, The witness of a name).
 - The rest: the injected bytes. Every `5E A1 5E A1` (either byte order) is replaced by the serial of the
   call it answers: the client numbers its calls from a counter of the whole process. After the injection
-  the fake bus shuts its write side, then reads and records every further client frame until the client
-  closes, so a call sent after an injected reply is still judged.
+  the fake bus reads and records every further client frame until the client closes, so a call sent after
+  an injected reply is still judged. It shuts its write side at the first call the injected bytes do not
+  answer (at once when they hold no whole frame), because `zbus` 6.9.0 sends no call once it
+  read the end of the stream.
 - A connection that comes to the fake bus with no plan is a stray: closed and counted. After each port
   call the harness opens a fence connection of its own and waits for its answer and until the bus closed
   its side; the bus accepts connections in the order they came, so every stray opened before the call
@@ -109,7 +112,7 @@ types, never a seam of the adapter. A reply that does not decode proves nothing.
 | --- | --- |
 | O1 | Every header string (path, interface, member, error name, destination, sender) passes its checked constructor and is UTF-8; every path of a directly typed reply passes `ObjectPath::try_from`; every string carried in a `Variant` is UTF-8. |
 | O2 | Every client frame is a call of the closed list of its operation, in its order: the sent sequence is a prefix of one of the sequences of the operation, with the argument rules (the one unlocked match, the `ReadAlias` collection, the `OpenSession` path, `replace = false`, the listed collections and marks). `Hello` first, `Prompt` never. The mark window (spec section 3.15.5, The bus): a read and a removal send the exact search of the mark of the name first, a create sends it after the empty name search and right before `CreateItem`; nothing follows a mark search that does not decode or lists the mark only locked; the same mark search closes the operation; nothing follows the closing mark search. The witness of a name (spec section 3.15.5): a create sends the `CreateItem` of the witness (same collection and session, exactly the witness attributes of the name, an empty secret, no replace) only after the item `CreateItem` decoded an item other than `/` and the prompt `/`, and the closing mark search only after the witness `CreateItem` decoded the same way. After a proven absence a read sends the witness search only when the opening mark search found the mark unlocked, and the closing mark search only when the witness search lists one unlocked witness; with no mark nothing follows the proof. A removal after a proven absence sends the witness search when the opening mark search found the mark, then the closing mark search when it lists nothing or one unlocked witness; with no mark the closing mark search follows the proof. A removal of a present item sends, after the `Delete` of the item answered `/` (or `UnknownMethod`, then the name search again listing nothing), the witness search; one unlocked witness allows its `Delete` on that path and, once it answered `/`, the closing mark search; an empty listing allows the closing mark search; anything else stops. After the search of every mark, `prepare` follows the rule of the product (`marks_to_read`): only an empty listing allows `OpenSession`, `ReadAlias` and the `CreateItem` of a mark with a canonical store tag; a listing with an unlocked mark allows the `Get` of the first 3 unlocked marks at most, in order, each after the previous one decoded with a canonical tag, however many marks it lists; an undecodable listing or locked marks only allow nothing. |
-| O3 | The first Secret Service call goes to `org.freedesktop.secrets`; only its reply, when it is a method return, pins the owner, and every later call goes byte for byte to that sender, never to `org.freedesktop.secrets` again. A pinnable sender is a unique name, or the bus daemon name `org.freedesktop.DBus` that `zbus` 6.2.1 parses as unique (no connection can own it). After a first reply without a sender, or an error, no call follows, and a reply without a sender ends the operation as `Temporary(Unclassified)`. |
+| O3 | The first Secret Service call goes to `org.freedesktop.secrets`; only its reply, when it is a method return, pins the owner, and every later call goes byte for byte to that sender, never to `org.freedesktop.secrets` again. A pinnable sender is a unique name, or the bus daemon name `org.freedesktop.DBus` that `zbus` 6.9.0 parses as unique (no connection can own it). After a first reply without a sender, or an error, no call follows, and a reply without a sender ends the operation as `Temporary(Unclassified)`. |
 | O4 | `Absent` only from `ServiceUnknown` or `NameHasNoOwner` at step 1 or 2; the same names at step 3 or later (an owner that left) are `Temporary(ServiceInterrupted)` in every operation. |
 | O5 | Key loss only on a read, only as `KeyMissing`, only with a name search that found nothing, a default collection, at least one collection, every collection unlocked, the unlocked mark of the name here, a witness search after the proof that lists one unlocked witness and nothing locked, and no error reply. |
 | O6 | A removal retires the record only on `Deleted` (one unlocked match, `Delete` answered `/`, or answered `UnknownMethod` with a name search after it that lists nothing; then a decoded witness search that lists nothing, or one unlocked witness whose `Delete` answered `/`) or `AbsentFinal` (a name of another boot, the facts of O5, the witness included); a name of this boot never gets `AbsentFinal`, and any other result that `retires_the_record` lets retire is itself a breach (an exhaustive match). |
@@ -150,19 +153,19 @@ a row on the adapter's worker thread (unnamed, and not the fuzzing thread) unwin
 join; every other panic aborts. A bump of `zbus` leaves every row stale, so each panic aborts again until the
 rows are measured anew.
 
-| Row | zbus | File | Line | Reproducing input | Class |
-| --- | --- | --- | --- | --- | --- |
-| F1 | 6.2.1 | `src/connection/handshake/common.rs` | 120 | `03 00 00 0a` (read, step 0, a line feed) | LOW |
+The table has no row: no input is known to panic in `zbus` 6.9.0, so every panic aborts.
 
 ## Findings
 
-- F1, LOW. A first handshake answer that starts with a line feed indexes `recv_buffer[lf_index - 1]` with
-  `lf_index` zero: an overflow under debug assertions, an index out of bounds without them. Exploit: a
-  process of the same user that owns the socket sends one line feed; the adapter's worker panics, the
-  scope join answers `Temporary(Unclassified)`, and stderr shows the panic text, no value. The same user can
-  already read the item. Fix: none under the exact pin; the row and its test pin it. The product unwinds
-  (no panic abort in any manifest, checked by the parity); a product profile that aborts would make this
-  one byte a process abort, which is why the parity refuses one.
+- F1, LOW, fixed in `zbus` 6.9.0. A first handshake answer that starts with a line feed indexed
+  `recv_buffer[lf_index - 1]` with `lf_index` zero (`connection/handshake/common.rs`, `read_commands`): an
+  overflow under debug assertions, an index out of bounds without them. Exploit: a process of the same user
+  that owned the socket sent one line feed; the adapter's worker panicked, the scope join answered
+  `Temporary(Unclassified)`, and stderr showed the panic text, no value. The same user could already read the
+  item. `zbus` now refuses the handshake, and the test
+  `a_newline_first_handshake_is_temporary_without_a_panic` (`fuzz/tests/reply.rs`) fails when the panic comes
+  back. The product unwinds (no panic abort in any manifest, checked by the parity), so a panic of a
+  dependency on the worker stays an error and never ends the process.
 - D1, LOW, fixed (decoder target `directory_wire`, first 30-second run). `DirectoryResponse::decode`
   (`crates/proto/src/directory/response.rs`) read an error response with an unknown code as `UNSPECIFIED`,
   which encodes to other bytes: one response value has many encodings (oracle C1; artifact `07 32 02 08 40`,

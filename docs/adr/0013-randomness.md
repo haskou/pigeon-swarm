@@ -472,9 +472,10 @@ The rules of the health check are below. What it is not: it catches a stuck or z
   with no prefix of the node or the client. There is no second, returning path:
   the call has no result to swallow.
 - **Who calls it at start.** The CLI, the node and the desktop client call `pigeon_platform::secure_process`
-  as the first call of `main`, and pass the check as its `fn()` argument, so `pigeon-platform` stays a leaf
+  as the first call of `main`, and pass the check and the cryptographic self-test of
+  [ADR 0001 section 2.15](0001-seed-and-identity-derivation.md) as its two function arguments, so `pigeon-platform` stays a leaf
   (ADR 0004 section 2 rule 1) and the order is written once: `harden_process` (which draws nothing, and a refusal is an
-  abort, so core dumps must already be off), then the check, then the `SSLKEYLOGFILE` guard. All three call it before
+  abort, so core dumps must already be off), then the check, then the `SSLKEYLOGFILE` guard, then the self-test. All three call it before
   the command-line parser, the logger, the runtime and any read of standard input; the node also before the data
   directory, the store, the node key files (rows 39 and 40) and the listen. The desktop client prints one fixed line to
   standard error when the platform cannot disable core dumps and continues. `pigeon-crypto` also runs the check before its

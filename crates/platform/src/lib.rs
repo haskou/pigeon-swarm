@@ -4,8 +4,9 @@
 //! test-support helpers: ADR 0004 decision 1.
 //!
 //! Start-up hardens the process ([`harden_process`], ADR 0001 section 2.7.2
-//! item 4), checks the random generator and refuses `SSLKEYLOGFILE`
-//! ([`refuse_key_log_env`]), in this order, through [`secure_process`].
+//! item 4), checks the random generator, refuses `SSLKEYLOGFILE`
+//! ([`refuse_key_log_env`]) and runs the cryptographic self-test it is given,
+//! in this order, through [`secure_process`].
 //!
 //! Every native target but Linux and macOS is refused before any profile file
 //! is created or read ([`target_gate`]).
@@ -50,4 +51,4 @@ pub use hardening::denying;
 pub use hardening::{HardenError, Hardening, harden_process};
 pub use key_log::{KEY_LOG_ENV, KeyLogEnvSet, refuse_key_log_env};
 pub use owner_only::AclRefusal;
-pub use startup::{StartupError, secure_process};
+pub use startup::{SelfTestFailed, StartupError, secure_process};

@@ -1,3 +1,4 @@
+use crate::config::MenuBuilderState;
 use crate::file_upload::{DesktopFileData, DesktopFileDragEvent};
 use crate::menubar::DioxusMenu;
 use crate::PendingDesktopContext;
@@ -845,8 +846,10 @@ impl WebviewInstance {
             });
         }
 
+        // Only the default menu bar takes other words later: a menu of the caller is the caller's.
+        let has_default_menu = matches!(cfg.menu, MenuBuilderState::Unset);
         let menu = if cfg!(not(any(target_os = "android", target_os = "ios"))) {
-            let menu_option = cfg.menu.into();
+            let menu_option = cfg.menu.into_menu(&cfg.menu_texts);
             if let Some(menu) = &menu_option {
                 crate::menubar::init_menu_bar(menu, &window);
             }
@@ -904,6 +907,7 @@ impl WebviewInstance {
             asset_handlers,
             file_hover,
             cfg.window_close_behavior,
+            menu.clone().filter(|_| has_default_menu),
         ));
 
         // Provide the desktop context to the virtual dom and edit handler

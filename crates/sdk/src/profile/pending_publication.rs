@@ -50,7 +50,8 @@ pub(crate) use exits::{DeviceNotListed, ForAnotherNode, Reached, kept_for_this_n
 pub(crate) use first_keep::{FirstKeep, kept_publication_failure};
 pub use first_state::FirstPublication;
 pub(crate) use new_batch::draw_claimed;
-use pigeon_core::registration::resign::SignedFloor;
+#[cfg(test)]
+use pigeon_core::registration::{FIRST_VERSION, resign::SignedFloor};
 pub(crate) use record::PendingPublication;
 pub(crate) use refill::Refill;
 #[cfg(test)]
@@ -85,15 +86,20 @@ pub(in crate::profile) struct PendingWrite {
 
 impl PendingWrite {
     /// Reads what the write of `pending` replaces. Errors: `StoredRecordMalformed`
-    /// for a `pending` that does not encode or a damaged counter, the store's.
+    /// for a `pending` that does not encode or a damaged counter, `RecordMissing`
+    /// for a stored publication record with no counter, the store's.
     pub(in crate::profile) fn read(
         profile: &Profile,
         pending: &PendingPublication,
     ) -> Result<Self, ProfileError> {
+        let record = pending.encode()?;
+        let stored = profile.database.get(RECORD_NAME)?;
+        let replaced = stored.as_deref().map(Vec::as_slice);
+        let floor = StoredFloor::read_for_keep(profile, replaced)?;
         Ok(Self {
-            record: pending.encode()?,
-            stored: profile.database.get(RECORD_NAME)?,
-            floor: StoredFloor::read(profile, SignedFloor::NOTHING)?,
+            record,
+            stored,
+            floor,
         })
     }
 
@@ -169,8 +175,8 @@ impl Profile {
     /// Writes `pending`, replacing a stale record, raises the signed counter
     /// (`publication.signed.v1`) and clears the first refusal in one
     /// transaction, so a signed value is never kept above the counter. Errors:
-    /// `StoredRecordMalformed`, `PublicationChanged` when another write won,
-    /// the store's.
+    /// those of [`PendingWrite::read`], `PublicationChanged` when another write
+    /// won.
     fn write_pending_publication(&self, pending: &PendingPublication) -> Result<(), ProfileError> {
         let write = PendingWrite::read(self, pending)?;
         self.database
@@ -205,6 +211,20 @@ impl Profile {
             .database
             .get(signed_floor::SIGNED_FLOOR_RECORD_NAME)?
             .map(|bytes| bytes.to_vec()))
+    }
+
+    /// Writes the signed counter of a first bundle and batch when the profile
+    /// has none, for a fixture that seals keys without keeping a publication:
+    /// the product never holds the one without the other. Errors: the store's.
+    #[cfg(test)]
+    pub(in crate::profile) fn plant_first_counter(&self) -> Result<(), StoreError> {
+        let first = SignedFloor {
+            bundle_version: FIRST_VERSION,
+            batch_sequence: FIRST_VERSION,
+        };
+        self.database
+            .put_if_absent(signed_floor::SIGNED_FLOOR_RECORD_NAME, &first.encode())?;
+        Ok(())
     }
 }
 

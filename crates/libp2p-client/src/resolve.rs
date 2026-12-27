@@ -273,6 +273,9 @@ pub(crate) fn dial_failure(error: DialError) -> TransportError {
         DialError::Transport(attempts) if all_refused(&attempts) => {
             return TransportError::connect(ConnectFailure::ConnectionRefused);
         }
+        DialError::Transport(attempts) if attempts.iter().any(another_node_answered) => {
+            return TransportError::connect(ConnectFailure::NodeIdChanged);
+        }
         DialError::Transport(attempts) if attempts.iter().any(failed_in_the_handshake) => {
             UnnamedDialFailure::Handshake
         }
@@ -299,6 +302,21 @@ fn all_refused(attempts: &[Attempt]) -> bool {
         })
 }
 
+/// The error of a QUIC dial at which another node answered than the one it named: the refusal of
+/// the certificate by this end. The verifier of libp2p uses this kind for nothing else, and the
+/// same refusal by the other end starts with `aborted by peer: `.
+const ANOTHER_NODE_OVER_QUIC: &str = "the cryptographic handshake failed: error 49: \
+     invalid peer certificate: ApplicationVerificationFailure";
+
+/// Whether another node than the dialled one answered at the address of this attempt. Over TCP
+/// the swarm compares the ids after the handshake ([`DialError::WrongPeerId`]); over QUIC the
+/// handshake itself fails, and only its text tells why. The whole text is compared, because the
+/// other end chooses a part of the texts that report its own refusals.
+fn another_node_answered((_, attempt): &Attempt) -> bool {
+    matches!(attempt, LibTransportError::Other(cause)
+        if cause.to_string() == ANOTHER_NODE_OVER_QUIC)
+}
+
 /// Whether a connection was made at the address of this attempt and its handshake failed. The
 /// error type is as unreachable as the one of [`refused_by_the_system`], so the two texts of
 /// `libp2p_core::UpgradeError` tell it. A text that changes only makes the kind less exact.
@@ -322,10 +340,21 @@ fn refused_by_the_system(cause: &io::Error) -> bool {
 mod tests {
     use libp2p::{
         PeerId,
-        swarm::{ConnectionDenied, dial_opts::PeerCondition},
+        futures::StreamExt as _,
+        swarm::{
+            ConnectionDenied, SwarmEvent,
+            dial_opts::{DialOpts, PeerCondition},
+        },
     };
+    use pigeon_crypto::clock::timeout;
+    use pigeon_net::mailbox_v1::MailboxV1ClientCodec;
+    use pigeon_platform::timer::TokioTimer;
 
     use super::*;
+    use crate::{
+        offer::mailbox_offer,
+        transport::{OPERATION_TIMEOUT, build_swarm},
+    };
 
     fn address(text: &str) -> Multiaddr {
         text.parse().unwrap()
@@ -774,6 +803,62 @@ mod tests {
         assert_eq!(state(&failure), ConnectFailure::NodeIdChanged);
         let shown = format!("{failure:?} {failure}");
         assert!(!shown.contains("127.0.0.1"), "{shown}");
+    }
+
+    /// The error of a real dial of a random node id at an address of `transport` where another
+    /// node listens.
+    async fn dial_that_another_node_answers(transport: &str) -> DialError {
+        let offer = mailbox_offer(1).unwrap();
+        let mut node = build_swarm::<MailboxV1ClientCodec>(&offer).unwrap();
+        let mut client = build_swarm::<MailboxV1ClientCodec>(&offer).unwrap();
+        node.listen_on(address(transport)).unwrap();
+        let at = loop {
+            if let SwarmEvent::NewListenAddr { address, .. } = node.select_next_some().await {
+                break address;
+            }
+        };
+        let dial = DialOpts::peer_id(PeerId::random()).addresses(vec![at]);
+        client.dial(dial.build()).unwrap();
+        loop {
+            tokio::select! {
+                _ = node.select_next_some() => {}
+                event = client.select_next_some() => {
+                    if let SwarmEvent::OutgoingConnectionError { error, .. } = event {
+                        return error;
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn another_node_at_the_address_is_the_same_state_over_tcp_and_over_quic() {
+        for transport in ["/ip4/127.0.0.1/tcp/0", "/ip4/127.0.0.1/udp/0/quic-v1"] {
+            let dial = dial_that_another_node_answers(transport);
+            let error = timeout(&TokioTimer, OPERATION_TIMEOUT, dial).await.unwrap();
+            let shown = format!("{transport}: {error:?}");
+            assert_eq!(
+                ConnectFailure::of(&dial_failure(error)),
+                Some(ConnectFailure::NodeIdChanged),
+                "{shown}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_node_at_one_address_is_a_changed_node_id_whatever_the_other_addresses_did() {
+        for other in [refused_attempt(1), failed_attempt("Handshake failed")] {
+            let attempts = vec![other, failed_attempt(ANOTHER_NODE_OVER_QUIC)];
+            let failure = dial_failure(DialError::Transport(attempts));
+            assert_eq!(state(&failure), ConnectFailure::NodeIdChanged);
+        }
+    }
+
+    #[test]
+    fn a_text_that_the_other_end_chose_is_no_changed_node_id() {
+        let told = format!("aborted by peer: {ANOTHER_NODE_OVER_QUIC}");
+        let failure = dial_failure(DialError::Transport(vec![failed_attempt(&told)]));
+        assert_eq!(kind(&failure), Some(UnnamedDialFailure::Transport));
     }
 
     /// The kind of a dial failure that has no state, `None` for any other cause.

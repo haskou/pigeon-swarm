@@ -24,6 +24,7 @@ mod forbidden {
     use zbus::connection::Builder;
     use zbus::connection::Builder as RenamedBuilder;
     use zbus::connection::socket::BoxedSplit;
+    use zbus::fdo::ConnectionCredentials;
     use zbus::{Connection, Message};
 
     type AliasedBuilder<'a> = Builder<'a>;
@@ -32,7 +33,7 @@ mod forbidden {
     pub fn every_entry(
         stream: UnixStream,
         sockets: [BoxedSplit; 2],
-        tcp: TcpStream,
+        (tcp, tcp_peer): (TcpStream, &TcpStream),
         connection: &Connection,
         message: &Message,
     ) {
@@ -42,10 +43,7 @@ mod forbidden {
         drop(Builder::address("unix:path=/x"));
         drop(Builder::tcp_stream(tcp));
         drop(Builder::socket(first));
-        drop(Builder::authenticated_socket(
-            second,
-            "00000000000000000000000000000000",
-        ));
+        drop(Builder::authenticated_socket(second, "a guid"));
         drop(socket_peercred(&stream));
         drop(Builder::unix_stream(stream));
         drop(Connection::session());
@@ -56,6 +54,8 @@ mod forbidden {
         drop(Address::session());
         drop(Address::system());
         drop(connection.peer_creds());
+        drop(ConnectionCredentials::from_socket(tcp_peer));
+        drop(ConnectionCredentials::of_peer(tcp_peer));
     }
 
     /// One plain call per entry that turns `SCM_CREDENTIALS` on or reads it.

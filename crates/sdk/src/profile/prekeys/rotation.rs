@@ -19,7 +19,7 @@
 //! request leaves; the seed is opened there only, and only when the rotation is
 //! due. A held pair is checked against the record without the seed (`kept`).
 
-use pigeon_core::registration::{resign::FIRST_SIGNED, rotation_record::RotationRecord};
+use pigeon_core::registration::rotation_record::RotationRecord;
 use pigeon_platform::error_chain::chain_text;
 use pigeon_store::private_prekeys::HeldPrekeys;
 
@@ -98,7 +98,7 @@ impl Profile {
         let Some(held) = self.held_static_pair()? else {
             return Ok(None);
         };
-        let floor = StoredFloor::read(self, FIRST_SIGNED)?;
+        let floor = StoredFloor::read(self)?;
         let ahead_has_lasted = self.ahead_has_lasted()?;
         let made_ahead = ahead_has_lasted
             && held.prekeys.retired_prekey_ids().is_none()

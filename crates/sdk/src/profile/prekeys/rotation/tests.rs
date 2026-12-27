@@ -303,9 +303,7 @@ fn record_of(profile: &Profile) -> Option<Vec<u8>> {
 }
 
 fn signed_floor_of(profile: &Profile) -> SignedFloor {
-    StoredFloor::read(profile, SignedFloor::NOTHING)
-        .unwrap()
-        .floor
+    StoredFloor::read(profile).unwrap().floor
 }
 
 /// The records the step writes, as stored: equal snapshots mean nothing was
@@ -681,21 +679,39 @@ async fn a_signed_counter_with_no_successor_signs_writes_and_sends_nothing() {
 }
 
 #[tokio::test]
-async fn a_created_identity_with_no_signed_counter_rotates_at_version_two() {
-    // The creation of an identity writes no counter: the first bundle and
-    // batch are at version 1 (the bootstrap of the refill, `FIRST_SIGNED`).
-    let device = Device::published();
-    device
-        .profile
-        .database
-        .delete(SIGNED_FLOOR_RECORD_NAME)
-        .unwrap();
-    let old = device.current();
-    device.at(ROTATED);
+async fn a_device_with_no_signed_counter_rotates_and_sends_nothing() {
+    let due = Device::published();
+    due.at(ROTATED);
+    let holding_a_retired_pair = Device::published();
+    holding_a_retired_pair.at(ROTATED);
+    let (_, node) = holding_a_retired_pair
+        .step(BundleNode::answering(Answer::TimedOut))
+        .await;
+    assert_eq!(node.bundles.len(), 1, "it rotated and no node confirmed it");
 
-    let (_, node) = device.step(BundleNode::confirming()).await;
+    for (name, device) in [
+        ("a due pair", due),
+        ("a held retired pair", holding_a_retired_pair),
+    ] {
+        device
+            .profile
+            .database
+            .delete(SIGNED_FLOOR_RECORD_NAME)
+            .unwrap();
+        let before = device.snapshot();
 
-    assert_rotated(&device, old, 2, ROTATED, &node);
+        let (result, node) = device.step(BundleNode::confirming()).await;
+
+        assert!(
+            matches!(
+                result,
+                Err(RotationError::Profile(ProfileError::RecordMissing))
+            ),
+            "{name}: {result:?}"
+        );
+        assert!(node.saw_nothing(), "{name}");
+        assert_eq!(device.snapshot(), before, "{name}");
+    }
 }
 
 // ---- P1: one transaction before the request -----------------------------------

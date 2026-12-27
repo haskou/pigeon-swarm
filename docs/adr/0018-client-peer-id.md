@@ -46,9 +46,10 @@ Every libp2p connection is authenticated with a key pair on each side, and the `
 key. The client authenticates the node by the `PeerId` in the address it dials (`pigeon://<peer-id>@host:port`, not built yet). This ADR fixes the **client's own** `PeerId`. The node sees it on every connection (it is
 sent inside the encrypted part of the handshake, so a passive observer of the wire does not see it: TLS 1.3 sends the
 client certificate under the handshake keys, over TCP and QUIC, RFC 8446 §2 and §4.4; the party that
-reads it is whoever answers at the address). The client finishes the TLS handshake and sends its certificate before the
+reads it is whoever answers at the address). Over TCP the client finishes the TLS handshake and sends its certificate before the
 swarm compares the `PeerId` of the other end with the expected one, so someone on the path who answers with a key of
-its own reads the client's `PeerId` and gets no further. For a client that shows nothing: the key is fresh for each
+its own reads the client's `PeerId` and gets no further. Over QUIC a dial of an address with `/p2p` compares them
+in the handshake, before that certificate is sent (`vendor/libp2p-quic/PIGEON-PATCH.md`, change Q-P). For a client that shows nothing: the key is fresh for each
 connection (section 1.1). A node that dials shows its stable `PeerId` ([ADR 0003](0003-private-network-transport.md), F11).
 
 The client endpoint admits any `PeerId`. A client is not a network member and never holds the `pnet` key, so the

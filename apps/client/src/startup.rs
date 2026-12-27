@@ -3,8 +3,9 @@
 //!
 //! [`secure_start`] is the first call of `main`: core dumps are disabled
 //! before any thread or secret exists, the random generator is checked before
-//! a seed can be drawn from it, and `SSLKEYLOGFILE` is refused before a
-//! transport or TLS configuration is built (spec section 3.4.4).
+//! a seed can be drawn from it, `SSLKEYLOGFILE` is refused before a transport
+//! or TLS configuration is built (spec section 3.4.4), and the cryptographic
+//! self-test passes before a key is handled (ADR 0001 section 2.15).
 //!
 //! [`install_panic_hook`] is the second: from there on a panic of any thread
 //! prints one fixed line. The message of a panic is text of whatever panicked,
@@ -27,7 +28,8 @@ use crate::webview_env::{WebviewSwitchSet, refuse_switches};
 #[derive(Debug, Error)]
 pub enum StartupError {
     /// A process guard of `pigeon-platform` failed: the platform is not
-    /// admitted, core dumps could not be disabled, or `SSLKEYLOGFILE` is set.
+    /// admitted, core dumps could not be disabled, `SSLKEYLOGFILE` is set, or
+    /// the cryptographic self-test failed.
     #[error(transparent)]
     Process(#[from] pigeon_platform::StartupError),
     /// A switch of the webview that weakens its sandbox or opens an inspector is set.
@@ -36,8 +38,8 @@ pub enum StartupError {
 }
 
 /// The process guards of `pigeon-platform` in the order of ADR 0013 section
-/// 3.7, with the generator check of `pigeon-sdk`, then the refusal of the
-/// webview switches of [`crate::webview_env::REFUSED`].
+/// 3.7, with the generator check and the self-test of `pigeon-sdk`, then the
+/// refusal of the webview switches of [`crate::webview_env::REFUSED`].
 ///
 /// The client makes a seed, so the generator is checked before anything can
 /// draw from it. A refused generator is not an error value: the check ends
@@ -50,7 +52,8 @@ pub enum StartupError {
 /// [`StartupError`] when a guard other than the generator check fails; the
 /// process must exit.
 pub fn secure_start() -> Result<Hardening, StartupError> {
-    let hardening = pigeon_platform::secure_process(pigeon_sdk::check_generator)?;
+    let hardening =
+        pigeon_platform::secure_process(pigeon_sdk::check_generator, pigeon_sdk::self_test)?;
     refuse_switches(|name| std::env::var_os(name))?;
     Ok(hardening)
 }

@@ -9,8 +9,9 @@ points `[patch.crates-io]` at this folder.
 The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791`: every
 line that differs from the release, as text; nothing was run in that reading. Its content then had the git
 tree hash `333f5e77b5e1a3bc5f3a89096414c82839b8e3fb` (`git rev-parse <commit>:vendor/muda`
-prints it). Changed after that reading: this file, and nothing else. `tools/guards/metadata_check.py`
-holds the reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
+prints it). Changed after that reading: this file, and `SHA256SUMS`, which was added and holds the
+sha256 of every other file as it is now. `tools/guards/metadata_check.py` holds the reviewed sha256 of
+`SHA256SUMS`; a changed file fails `just guards-scan`.
 
 ## Pristine source
 
@@ -49,7 +50,8 @@ No exported macro:
   in the client or in `dioxus-desktop` uses it, and a macro exported from a vendored package
   has no place in the macro census.
 
-No other file of the release changed. `PIGEON-PATCH.md`, this file, is the only added one.
+No other file of the release changed. `PIGEON-PATCH.md`, this file, and `SHA256SUMS`
+are the only added ones.
 
 ## What the patch does not cover
 

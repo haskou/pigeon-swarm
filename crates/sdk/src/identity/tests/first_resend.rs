@@ -933,6 +933,7 @@ async fn a_first_keep_that_fails_keeps_none_of_its_records() {
         if let Some(private) = planted.lock().unwrap().take() {
             let other = reopened_profile_at(&path, &seed).unwrap();
             other.keep_private_prekeys(&private).unwrap();
+            other.forget_record("publication.signed.v1");
         }
     };
     let mut created = created;

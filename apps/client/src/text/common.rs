@@ -45,6 +45,36 @@ pub mod window {
     }
 }
 
+/// The menu bar of macOS: the two titles and the items. The words only: which
+/// items there are is fixed in the runtime copy.
+pub mod menu {
+    use crate::text::key::group;
+
+    group! {
+        WINDOW = "common-menu-window";
+        FULLSCREEN = "common-menu-fullscreen";
+        HIDE = "common-menu-hide";
+        HIDE_OTHERS = "common-menu-hide-others";
+        SHOW_ALL = "common-menu-show-all";
+        ZOOM = "common-menu-zoom";
+        MINIMIZE = "common-menu-minimize";
+        CLOSE_WINDOW = "common-menu-close-window";
+        QUIT = "common-menu-quit";
+        EDIT = "common-menu-edit";
+        UNDO = "common-menu-undo";
+        REDO = "common-menu-redo";
+        CUT = "common-menu-cut";
+        COPY = "common-menu-copy";
+        PASTE = "common-menu-paste";
+        SELECT_ALL = "common-menu-select-all";
+    }
+}
+
 /// The keys of every group of this file.
-pub const GROUPS: &[&[crate::text::KeyInfo]] =
-    &[words::ALL, controls::ALL, marker::ALL, window::ALL];
+pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
+    words::ALL,
+    controls::ALL,
+    marker::ALL,
+    window::ALL,
+    menu::ALL,
+];

@@ -234,7 +234,7 @@ Versions of the crates.io API on 2026-10-22; each row says whether it was compil
 
 | Use | Crate | Note |
 |---|---|---|
-| T1 store, Linux | `zbus` **=6.2.1**, `default-features = false`, features exactly `default-rt`, `target_os = "linux"` only; `zruntime` 0.2.2 below it | compiled and run against `dbus-daemon` 1.14.10 and `gnome-keyring` 42.1. Tracing off, plain session (accepted residual, ADR 0008 §2.3 rule 7 (b)). No `dbus-secret-service`, `libdbus` or store crate. The lockfile gains `endi` 1.1.1, `memoffset` 0.9.1, `ordered-stream` 0.2.0, `serde_repr` 0.1.21, `uds_windows` 1.2.1, `zbus_macros` 6.2.1, `zbus_utils` 6.1.0 and `zcheapstr` 1.2.0; no build script runs in a unit of ours. The exact versions of `zbus` and `zruntime` are rows of the pin table of `Rule::ClippyBans` |
+| T1 store, Linux | `zbus` **=6.9.0**, `default-features = false`, features exactly `default-rt`, `target_os = "linux"` only; `zruntime` 0.2.5 and `zocket` 0.2.1 below it | compiled and run against `dbus-daemon` 1.14.10 and `gnome-keyring` 42.1. Tracing off, plain session (accepted residual, ADR 0008 §2.3 rule 7 (b)). No `dbus-secret-service`, `libdbus` or store crate. The lockfile gains `endi` 1.1.1, `memoffset` 0.9.1, `ordered-stream` 0.2.0, `serde_repr` 0.1.21, `uds_windows` 1.2.1, `windows-link` 0.101.0 and `windows-sys` 0.101.0 (Windows only, no build of ours compiles them), `zbus_macros` 6.9.0, `zbus_utils` 6.2.0, `zcheapstr` 1.3.0 and `zocket`; no build script runs in a unit of ours. 6.9.0 is the first version that ignores a header field with an unknown code instead of ending the connection ([RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)). The exact versions of `zbus` and `zruntime` are rows of the pin table of `Rule::ClippyBans` |
 | Peer point (`crypto`) | `p256` **=0.14.0**, `default-features = false`, features `arithmetic`, `group-digest` | compiled and run (ADR 0008 §2.11); see below |
 
 Each is added when it is validated, with an exact pin. The platform binding crates (the T1 store row above, and the
@@ -369,13 +369,16 @@ same. A read or a removal that an unlocked keychain refuses is a temporary failu
   bus the same way (`BusError::PeerUncheckable`). Only the uid is compared and the pid is never read: a
   peer in another pid namespace (Flatpak, bubblewrap, firejail, a container without a shared pid namespace) has pid 0
   in `SO_PEERCRED` and the same uid, and is accepted on the uid alone. The credentials are read through `nix`
-  `PeerCredentials`, whose `ucred` holds a plain `pid_t`; `rustix` 1.1.5 `socket_peercred` and `zbus`
-  `Connection::peer_creds`, which build a non-zero `Pid` from that 0 (undefined behaviour,
-  [rustix issue 1698](https://github.com/bytecodealliance/rustix/issues/1698)), are banned in the crate's
-  `clippy.toml`. The same `Pid` is built from an `SCM_CREDENTIALS`
-  message, which the kernel sends only to a receiver with `SO_PASSCRED` set and which `zbus` drains on every read of
-  the bus socket: the setters of that option (`rustix` `set_socket_passcred`, `nix` `setsockopt`; the crate reads
-  socket options with `getsockopt` only) and `rustix` `recvmsg` are banned too. `tools/dev/secret-service/cross-ns.sh` runs the adapter
+  `PeerCredentials`, whose `ucred` holds a plain `pid_t`; `rustix` 1.1.6 `socket_peercred`, which builds a non-zero
+  `Pid` from that 0 (undefined behaviour,
+  [rustix issue 1698](https://github.com/bytecodealliance/rustix/issues/1698)), is banned in the crate's
+  `clippy.toml`. The same `Pid` is built by `rustix` `recvmsg` from an `SCM_CREDENTIALS`
+  message, which the kernel sends only to a receiver with `SO_PASSCRED` set: `recvmsg` and the setters of that option
+  (`rustix` `set_socket_passcred`, `nix` `setsockopt`; the crate reads socket options with `getsockopt` only) are
+  banned too. `zbus` 6.9.0 reads both through `zocket`, where pid 0 is no pid, so its own reads are sound. Its
+  public readers of the peer credentials (`Connection::peer_creds`, `ConnectionCredentials::from_socket` and
+  `ConnectionCredentials::of_peer`) are banned all the same: the check before the first byte is the only verdict on
+  the peer. `tools/dev/secret-service/cross-ns.sh` runs the adapter
   against a bus in another container with its own pid namespace. The first call of an operation goes to
   `org.freedesktop.secrets`; every later call goes to the unique name in the sender header of the first reply (set by
   the bus daemon, no extra call), never to the well-known name again. Without it
@@ -390,7 +393,7 @@ same. A read or a removal that an unlocked keychain refuses is a temporary failu
   a first call that failed, sends nothing more (`Temporary(Unclassified)`), except for the first-call race answer of
   `SearchItems` (Create, below): while a repeat is left, that error reply pins nothing and its repeat goes to
   `org.freedesktop.secrets` again as a first call; the first reply that is not a race answer pins its sender. Nothing
-  of the race answer is used, and `zbus` 6.2.1 keeps no sender of an `UnknownMethod` reply. A repeat that finds no
+  of the race answer is used, and `zbus` 6.9.0 keeps no sender of an `UnknownMethod` reply. A repeat that finds no
   owner is `OwnerLeft`. The pin does not tell one backing database from another: `gnome-keyring` 42.1 loads a
   replaced database file under the same unique name, at its next request once file and folder carry a new whole
   second (measured; a second replacement within the same second is not seen). So `raw_output`, `remove` and
@@ -1646,8 +1649,8 @@ handshake, over a non-blocking socket whose peer uid is checked before the first
   stale bus address gets no byte. It compares the uid alone and never reads the pid:
   a peer in another pid namespace (Flatpak, bubblewrap, a container) reports pid 0,
   which `rustix` `socket_peercred` turns into a non-zero `Pid` (undefined behaviour),
-  so `clippy.toml` bans it and `zbus::Connection::peer_creds`; the credentials are read
-  through `nix`, whose `ucred` holds a plain `pid_t`.
+  so `clippy.toml` bans it; the credentials are read through `nix`, whose `ucred` holds
+  a plain `pid_t`. The readers of `zbus` are banned too: this check is the only one.
   A client that runs as the kernel overflow uid refuses every peer: an unmapped peer
   reads as that uid, so a uid match would prove nothing. The overflow uid file is read
   once per port call, before any socket, at most 16 bytes; a file that cannot be read
@@ -1686,7 +1689,7 @@ the call can be sent again once the idle has run.
   map of a search).
 - At most `RACE_REPEATS` repeats, each after `RACE_PAUSE`, under the unchanged
   call bound and operation deadline of the bus.
-- `zbus` 6.2.1 keeps no sender of an `UnknownMethod` error reply, so the race error of
+- `zbus` 6.9.0 keeps no sender of an `UnknownMethod` error reply, so the race error of
   `SearchItems` pins nothing; its repeat goes to the well-known name again, and the
   first reply that is not a race answer pins its sender. Nothing of a race answer is
   ever used.
@@ -2240,4 +2243,4 @@ The no-password mode is not offered where presence is unavailable (Linux: a TPM 
 
 **Linux T1 over `zbus`, plain session (residual accepted on 2026-11-04)**
 
-The Linux T1 adapter of `pigeon-platform` speaks the Secret Service protocol through `zbus` =6.2.1 directly, in a plain session, on a unix-socket bus whose peer uid is checked before the first byte; no `libdbus` and no store crate. Each bus call waits at most **2 s** and each port operation at most **10 s**, and no prompt is ever opened (section 2.7). The accepted residual is verbatim in ADR 0008 §2.3 rule 7 (b) and in the threat model, section 2.3.
+The Linux T1 adapter of `pigeon-platform` speaks the Secret Service protocol through `zbus` =6.9.0 directly, in a plain session, on a unix-socket bus whose peer uid is checked before the first byte; no `libdbus` and no store crate. Each bus call waits at most **2 s** and each port operation at most **10 s**, and no prompt is ever opened (section 2.7). The accepted residual is verbatim in ADR 0008 §2.3 rule 7 (b) and in the threat model, section 2.3.

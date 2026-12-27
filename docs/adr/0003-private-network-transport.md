@@ -208,8 +208,9 @@ and during PSK rotation (3.4); the DoS enforcement points (3.3.1).
 ### 3.3.1 Denial of service on QUIC
 
 The gate cannot limit the cost of rejecting a non-member: by the time any `NetworkBehaviour` runs, the node has
-done ECDHE and a signature (F10). Limits apply only at three points. None is built yet (milestone M2); their design is
-not published yet.
+done ECDHE and a signature (F10). Limits apply only at three points. None of them bounds the cost of a QUIC
+handshake in the node yet (milestone M2): the settings of E2 and E3 are in the vendored libp2p-quic, turned off, and E1 is
+not built.
 
 - **E1, the host.** A per-source-address UDP rate limit on the QUIC port of a network, in front of the process (a packet
   filter that the node image documents), matching QUIC Initial packets only (ADR 0009 section 2.5, row f). It stops
@@ -317,10 +318,12 @@ Negative / accepted:
 - The web client depends on an alpha crate tied to webrtc-rs 0.17, a line upstream no longer recommends.
 
 As built (checked in the code). `libp2p` is pinned with the `tcp`, `quic`, `tls` and `yamux` features and no WebRTC
-(root `Cargo.toml`); `pigeon-node` alone adds `pnet`. Of the crates of `libp2p`, `[patch.crates-io]` holds `yamux` and
-`libp2p-tls`. libp2p-pnet is used unmodified. Not built, with the milestone that closes each gap:
+(root `Cargo.toml`); `pigeon-node` alone adds `pnet`. Of the crates of `libp2p`, `[patch.crates-io]` holds `yamux`,
+`libp2p-tls` and `libp2p-quic`. libp2p-pnet is used unmodified. The copy of libp2p-quic (`vendor/libp2p-quic`) checks the
+PeerId of a dialled address in the handshake (F11) and has the settings of E2 and E3; the node sets none of them, so what
+3.3.1 says of a QUIC listener stays true. Not built, with the milestone that closes each gap:
 - the certificate half of the membership gate: M3, after governance;
-- the vendored libp2p-quic patch and its upstream PR, and E1 on Initials: M2;
+- Retry and `max_incoming` turned on in the node, and E1 on Initials: M2; the upstream PR of libp2p-quic is prepared, not sent;
 - the WebRTC-direct endpoint and its browser test: M4;
 - the `SSLKEYLOGFILE` refusal (rule 10) is built in `pigeon-node` and `pigeon-cli`
   (`pigeon_platform::refuse_key_log_env`, empty value included); the native client and `sdk-node` come in M4.
@@ -418,7 +421,7 @@ Open points for other work:
   (3.4). Not in v1; the security review judges a design that announces the new PeerId in the log first.
 - Recovery of a node that missed a PSK rotation when QUIC is off: out-of-band key delivery to the
   owner identity or re-admission (governance work, milestone M3).
-- The vendored libp2p-quic patch, its Retry defect, and the upstream PR and its adoption (3.3.1,
+- The Retry defect of the vendored libp2p-quic patch, and the upstream PR of that patch and its adoption (3.3.1,
   E2); until then, E1 is the only bound.
 - Hole punching TCP vs QUIC in the e2e harness (S7 has no NAT topology; follow-up).
 - Browser data plane throughput over WebRTC data channels (criteria still to be set; the browser test or a

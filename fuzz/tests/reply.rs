@@ -14,15 +14,16 @@ use std::io::{Read, Write};
 use std::num::NonZeroU32;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
-use std::thread;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use std::{panic, thread};
 
 use pigeon_fuzz::breach::{Breach, Severity};
 use pigeon_fuzz::closed_list::{self, Expected, SECRET_SERVICE_NAME, is_pinnable_owner};
 use pigeon_fuzz::environment::{self, SESSION_BUS_VARIABLE};
 use pigeon_fuzz::fake_bus;
-use pigeon_fuzz::frame::SERIAL_MARKER;
-use pigeon_fuzz::known_panics::{self, KNOWN_PANICS, known_row};
+use pigeon_fuzz::frame::{self, SERIAL_MARKER};
+use pigeon_fuzz::known_panics::{self, KNOWN_PANICS, KnownPanic};
 use pigeon_fuzz::outcome_oracle::{
     self, BOOT_TAG_LENGTH, Exec, LOCATOR_PREFIX, Outcome, STORE_TAG_LENGTH,
 };
@@ -346,17 +347,28 @@ fn a_variant_path_zbus_left_unchecked_is_temporary() {
 }
 
 #[test]
-fn a_newline_first_handshake_is_temporary() {
+fn a_newline_first_handshake_is_temporary_without_a_panic() {
+    static PANICS: AtomicUsize = AtomicUsize::new(0);
+    // Installed before the hook of the harness, which passes every panic of an unknown place on to it.
+    panic::set_hook(Box::new(|_| {
+        PANICS.fetch_add(1, Ordering::SeqCst);
+    }));
     for operation in OPERATIONS {
-        let before = known_panics::hits()[0];
         let executed = exec(&input(operation, 0, 0, b"\n"));
         assert_eq!(
             error_of(&executed),
             Some(temporary(TemporaryReason::Unclassified)),
             "operation {operation}"
         );
-        assert_eq!(known_panics::hits()[0], before + 1, "row F1 unwound once");
     }
+    assert_eq!(
+        PANICS.load(Ordering::SeqCst),
+        0,
+        "the adapter's worker panicked"
+    );
+    // The counter sees a panic of an unnamed thread, which the adapter's worker is.
+    assert!(thread::spawn(|| panic!("planted")).join().is_err());
+    assert_eq!(PANICS.load(Ordering::SeqCst), 1, "the planted panic");
 }
 
 fn header_claiming(body_length: u32) -> Vec<u8> {
@@ -408,8 +420,35 @@ const END_OF_STREAM_WAIT: Duration = Duration::from_secs(5);
 // adapter (the client reads the injected bytes, then an end of stream).
 #[test]
 fn the_bus_shuts_its_write_side_right_after_the_injected_bytes() {
-    let bus = fake_bus::the_bus();
     let injected = b"OK 0123456789abcdef0123456789abcdef\r\nl\x02".to_vec();
+    assert_eq!(
+        received_up_to_the_end_of_stream(0, &injected, &[]),
+        injected
+    );
+}
+
+// The injected frame answers the first call and not the second, whose arrival ends the stream.
+#[test]
+fn the_bus_shuts_its_write_side_at_the_first_call_the_injected_bytes_do_not_answer() {
+    // Two calls with a serial of their own each.
+    let call = || {
+        let call = Message::method_call(path("/org/freedesktop/DBus"), "Hello").build(&());
+        call.expect("a call").data().to_vec()
+    };
+    let answer = reply(&());
+    let received = received_up_to_the_end_of_stream(1, &answer, &[call(), call()].concat());
+    assert!(received.starts_with(b"OK "), "the honest handshake");
+    // The bus rewrites the serial of the answer, never its length.
+    assert_eq!(
+        frame::split_frames(&received[received.len() - answer.len()..]).len(),
+        1
+    );
+}
+
+/// What a raw client reads up to the end of stream when the bus injects `injected` at `step` and the
+/// client sends `calls` behind its SASL lines.
+fn received_up_to_the_end_of_stream(step: u8, injected: &[u8], calls: &[u8]) -> Vec<u8> {
+    let bus = fake_bus::the_bus();
     bus.expect(fake_bus::Plan {
         script: Script {
             operation: Operation::Available,
@@ -417,8 +456,8 @@ fn the_bus_shuts_its_write_side_right_after_the_injected_bytes() {
             start_up_name: None,
         },
         injection: Some(fake_bus::Injection {
-            step: 0,
-            bytes: injected.clone(),
+            step,
+            bytes: injected.to_vec(),
             pass_descriptors: false,
         }),
     });
@@ -429,21 +468,21 @@ fn the_bus_shuts_its_write_side_right_after_the_injected_bytes() {
         .set_read_timeout(Some(END_OF_STREAM_WAIT))
         .expect("a read timeout");
     client
-        .write_all(b"\0AUTH EXTERNAL 30\r\nBEGIN\r\n")
-        .expect("the SASL lines go out");
+        .write_all(&[&b"\0AUTH EXTERNAL 30\r\nBEGIN\r\n"[..], calls].concat())
+        .expect("the SASL lines and the calls go out");
     let mut received = Vec::new();
     let read = client.read_to_end(&mut received);
     assert!(
         read.is_ok(),
         "no end of stream within {END_OF_STREAM_WAIT:?} after the injected bytes: {read:?}"
     );
-    assert_eq!(received, injected);
     drop(client);
     let transcript = bus
         .finish()
         .expect("the connection ends")
         .expect("the planned connection");
-    assert_eq!(transcript.injected_at, Some(0));
+    assert_eq!(transcript.injected_at, Some(step));
+    received
 }
 
 fn open_descriptors() -> usize {
@@ -488,7 +527,7 @@ fn this_thread_id() -> String {
 /// Whether `task` lives as long as the test process: the main thread of the process (named after the
 /// test binary), the thread that runs the test (named after the test) or the thread of the fake bus.
 ///
-/// Inside the container (zbus 6.2.1, zruntime 0.2.2) these are the only threads up between two execs.
+/// Inside the container (zbus 6.9.0, zruntime 0.2.5) these are the only threads up between two execs.
 /// The worker the adapter starts for each operation (`run_on_bus`, `secret_service/bus.rs`) has no
 /// name, so it carries the name of the thread that started it, the test thread: it is told apart by
 /// its id, never by its name. The runtime of zbus starts threads only for work that outlives a call
@@ -678,13 +717,21 @@ fn the_value_goes_out_only_in_create_item() {
 
 #[test]
 fn an_unknown_panic_site_is_not_known() {
+    let row = KnownPanic {
+        finding: "a planted row",
+        zbus_version: "6.9.0",
+        file: "src/connection/handshake/common.rs",
+        line: 120,
+        reproducing_input: &[],
+        hits: AtomicUsize::new(0),
+    };
     let root =
-        "/usr/local/cargo/registry/src/index.crates.io-0/zbus-6.2.1/src/connection/handshake/";
-    assert!(known_row(&format!("{root}common.rs"), 120).is_some());
-    assert!(known_row(&format!("{root}common.rs"), 121).is_none());
-    assert!(known_row(&format!("{root}client.rs"), 120).is_none());
-    assert!(known_row("/r/zbus-6.2.2/src/connection/handshake/common.rs", 120).is_none());
-    assert!(known_row("/r/xzbus-6.2.1/src/connection/handshake/common.rs", 120).is_none());
+        "/usr/local/cargo/registry/src/index.crates.io-0/zbus-6.9.0/src/connection/handshake/";
+    assert!(row.matches(&format!("{root}common.rs"), 120));
+    assert!(!row.matches(&format!("{root}common.rs"), 121));
+    assert!(!row.matches(&format!("{root}client.rs"), 120));
+    assert!(!row.matches("/r/zbus-6.9.1/src/connection/handshake/common.rs", 120));
+    assert!(!row.matches("/r/xzbus-6.9.0/src/connection/handshake/common.rs", 120));
 }
 
 #[test]
@@ -1316,7 +1363,7 @@ fn only_a_unique_name_or_the_bus_daemon_name_byte_for_byte_is_pinnable() {
 
 const GUID: &str = "0123456789abcdef0123456789abcdef";
 
-/// The SASL answers of case 58, each with whether zbus 6.2.1 completes its handshake on them when it
+/// The SASL answers of case 58, each with whether zbus 6.9.0 completes its handshake on them when it
 /// asked for descriptors.
 fn sasl_rows() -> Vec<(&'static str, Vec<u8>, bool)> {
     let line = |text: String| text.into_bytes();

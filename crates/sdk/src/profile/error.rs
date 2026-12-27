@@ -13,7 +13,7 @@ use pigeon_key_protection::{
     error::KeyProtectionError,
     held_lock::{FileLock, HeldLock},
 };
-use pigeon_platform::target_gate::TargetRefused;
+use pigeon_platform::{SelfTestFailed, target_gate::TargetRefused};
 use pigeon_store::error::StoreError;
 
 use super::key_protection::SetUpRefusal;
@@ -126,10 +126,11 @@ pub enum ProfileError {
     /// and never its bytes.
     #[error("{0} is malformed")]
     StoredRecordMalformed(StoredRecord),
-    /// A record that every profile holds from its creation is missing: the
-    /// account binding with the sealed seed, or the device id. The profile is
-    /// damaged, never repaired by an open: nothing was written. The error names
-    /// no record, path or key.
+    /// A record that the profile must hold is missing: the account binding with
+    /// the sealed seed or the device id, which every profile holds from its
+    /// creation, or the signed counter of a profile that published. The profile
+    /// is damaged: an open repairs and writes nothing, and nothing new is
+    /// signed. The error names no record, path or key.
     #[error("the profile is damaged: a record every profile holds is missing")]
     RecordMissing,
     /// The removal of a never-signed profile was asked for a profile whose state is another one:
@@ -142,6 +143,10 @@ pub enum ProfileError {
     /// is not the first one. Nothing was removed (ADR 0014 section 2.9.1). It names no record.
     #[error("nothing was removed: this profile is not exactly what a creation writes")]
     NotOnlyACreation,
+    /// The cryptographic self-test of the process gave a wrong answer (ADR 0001
+    /// section 2.15). No key file and no database was read or written.
+    #[error(transparent)]
+    SelfTestFailed(#[from] SelfTestFailed),
 }
 
 from_lower!(ProfileError {

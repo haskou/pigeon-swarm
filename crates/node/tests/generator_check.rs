@@ -13,6 +13,10 @@
 //! `pigeon-crypto` (ADR 0013 section 3.6): `SIGABRT` (shell status 134) and
 //! exactly one line on standard error, with no prefix of the node, no `LISTEN`
 //! line on standard output, and nothing written to disk.
+//!
+//! The cryptographic self-test (ADR 0001 section 2.15) is the last guard before
+//! the command line and is proved the same way, with a planted fault that makes
+//! its Argon2id check fail: one line on standard error and exit code 1.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup
@@ -39,7 +43,39 @@ const SIGABRT: i32 = 6;
 /// `include_str!` outside the crate directory.
 const PLANTED_GENERATOR: &str = include_str!("generator_check/planted_generator.rs");
 
-/// The planted generator, built into a directory that lives as long as this.
+/// The planted Argon2id fault. A copy of the source in
+/// `crates/test-support/src/argon2_fault.rs`: this crate has no edge to that one.
+const PLANTED_ARGON2_FAULT: &str = r#"//! Refuses the one allocation of the Argon2id check of the start-up self-test:
+//! 1 MiB aligned to 64 bytes. Every other request goes to `memalign`.
+use std::ffi::{c_int, c_void};
+
+const ENOMEM: c_int = 12;
+
+unsafe extern "C" {
+    fn memalign(alignment: usize, size: usize) -> *mut c_void;
+}
+
+/// Replaces `posix_memalign`, which the Rust allocator calls for an alignment
+/// above 16 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn posix_memalign(
+    out: *mut *mut c_void,
+    alignment: usize,
+    size: usize,
+) -> c_int {
+    if (alignment, size) == (64, 1_048_576) {
+        return ENOMEM;
+    }
+    let block = unsafe { memalign(alignment, size) };
+    if block.is_null() {
+        return ENOMEM;
+    }
+    unsafe { out.write(block) };
+    0
+}
+"#;
+
+/// A planted library, built into a directory that lives as long as this.
 struct Plant {
     directory: TempDir,
     library: PathBuf,
@@ -55,15 +91,20 @@ fn runs_here() -> bool {
     false
 }
 
-/// Compiles the plant, reading its source from standard input of `rustc`, so
-/// the test writes no source file. A missing or failing `rustc` is a test
-/// failure, never a skip.
+/// The planted generator.
 fn build_plant() -> Plant {
+    build(PLANTED_GENERATOR)
+}
+
+/// Compiles `source`, reading it from standard input of `rustc`, so the test
+/// writes no source file. A missing or failing `rustc` is a test failure, never
+/// a skip.
+fn build(source: &str) -> Plant {
     let directory = tempfile::tempdir().unwrap();
-    let library = directory.path().join("libplanted_generator.so");
+    let library = directory.path().join("libplanted.so");
     let mut rustc = Command::new("rustc")
         .args(["--edition", "2024", "--crate-type", "cdylib"])
-        .args(["--crate-name", "planted_generator", "-C", "panic=abort"])
+        .args(["--crate-name", "planted", "-C", "panic=abort"])
         .arg("-o")
         .arg(&library)
         .arg("-")
@@ -76,12 +117,12 @@ fn build_plant() -> Plant {
         .stdin
         .take()
         .unwrap()
-        .write_all(PLANTED_GENERATOR.as_bytes())
+        .write_all(source.as_bytes())
         .unwrap();
     let output = rustc.wait_with_output().unwrap();
     assert!(
         output.status.success(),
-        "the planted generator did not build: {}",
+        "the plant did not build: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     Plant { directory, library }
@@ -268,4 +309,47 @@ fn a_generator_with_distinct_output_reaches_the_command_line() {
     assert!(stderr.contains("Usage"), "{stderr}");
     assert!(!stderr.contains(FIXED_LINE.trim_end()), "{stderr}");
     assert_nothing_written(&workspace, &data_dir, "counter");
+}
+
+#[test]
+fn a_failed_self_test_stops_the_node_and_its_health_command_and_writes_nothing() {
+    if !runs_here() {
+        return;
+    }
+    let plant = build(PLANTED_ARGON2_FAULT);
+    // The flag is invalid on purpose, as above; `health` is a valid command.
+    for argument in ["--no-such-flag", "health"] {
+        let (workspace, data_dir) = workspace();
+        let mut command = node(&plant, "", &data_dir);
+        command.arg(argument);
+
+        let output = run(command);
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{argument}: {stderr}");
+        assert_eq!(
+            stderr, "pigeon-node: the cryptographic self-test failed\n",
+            "{argument}"
+        );
+        assert!(output.stdout.is_empty(), "{argument}: no LISTEN line");
+        assert_nothing_written(&workspace, &data_dir, argument);
+    }
+}
+
+#[test]
+fn without_the_fault_the_same_command_reaches_the_command_line() {
+    if !runs_here() {
+        return;
+    }
+    let plant = build(PLANTED_ARGON2_FAULT);
+    let (workspace, data_dir) = workspace();
+    let mut command = node(&plant, "", &data_dir);
+    command.env_remove("LD_PRELOAD").arg("--no-such-flag");
+
+    let output = run(command);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("--no-such-flag"), "{stderr}");
+    assert_nothing_written(&workspace, &data_dir, "no fault");
 }

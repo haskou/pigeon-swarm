@@ -51,7 +51,9 @@ impl Profile {
     /// the one the profile keeps (spec section 3.13.10, A27); only a caller's
     /// seed can create a profile. `lock` is the profile lock of
     /// `database_path`, taken or handed over (ADR 0025 section 2.8.5) before
-    /// any file is read; the profile keeps it.
+    /// any file is read; the profile keeps it. The cryptographic self-test comes
+    /// first (ADR 0001 section 2.15), so a program that never ran the start-up
+    /// guards reads and writes no key with faulty code.
     pub(in crate::profile) fn open_from(
         mut lock: Box<dyn FileLock>,
         database_path: &Path,
@@ -61,6 +63,7 @@ impl Profile {
         file_system: &dyn FileSystem,
         environment: &Environment,
     ) -> Result<Self, ProfileError> {
+        pigeon_crypto::self_test::run()?;
         let typed = password_text(password)?;
         let files = KeyFiles::with_kdf_cost(database_path, file_system, environment.kdf_cost())?;
         let unlocked = unlock_or_create(
@@ -254,3 +257,6 @@ const fn created_by(mode: OpenMode) -> CreatedBy {
         | OpenMode::OpenUnconfirmed => CreatedBy::Open,
     }
 }
+
+#[cfg(test)]
+mod self_test_tests;

@@ -9,8 +9,10 @@
 //! section 9), so no product build contains it. [`child_test`] runs one test
 //! of the calling binary again in a child process; [`trybuild`] holds the
 //! error-code rule of the compile-fail harnesses; [`login_keychain`] holds the
-//! rule that keeps a test out of the login keychain of a person.
+//! rule that keeps a test out of the login keychain of a person;
+//! [`argon2_fault`] builds the planted fault of the start-up self-test.
 
+pub mod argon2_fault;
 pub mod child_test;
 pub mod files;
 pub mod login_keychain;

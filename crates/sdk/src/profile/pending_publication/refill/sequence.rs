@@ -7,9 +7,10 @@
 //! batch, re-sign or move). A malformed record of the node is replaced by a
 //! number above the signed counter; a `STALE` floor only applies its window
 //! above that counter (ADR 0014 section 2.6.2, "Recovery of a malformed
-//! record").
+//! record"). Without a valid counter no number is taken or recorded, whatever
+//! the record of the node (same section, "A missing or malformed counter").
 
-use pigeon_core::registration::resign::{FIRST_SIGNED, SignedFloor, after_stale, successor};
+use pigeon_core::registration::resign::{after_stale, successor};
 use pigeon_store::{
     batch_sequence,
     error::{BatchSequenceError, StoreError},
@@ -62,8 +63,7 @@ pub(super) enum Start {
 /// Takes the sequence for `node_peer_id` from `start` and records it, reading
 /// again when another handle recorded one first. Errors: `NoBatchSequence`,
 /// `NodeFault` for an unanswered `STALE` floor, `SequenceContended` after
-/// [`SWAP_ROUNDS`] lost races, the counter-read errors, and
-/// `BatchSequenceMalformed` for a malformed record with no counter.
+/// [`SWAP_ROUNDS`] lost races, and those of [`StoredFloor::read`].
 pub(super) fn reserve(
     profile: &Profile,
     node_peer_id: &[u8],
@@ -92,7 +92,7 @@ fn reserve_above(
     start: Start,
     highest_sent: Option<u64>,
 ) -> Result<Option<Reserved>, RefillError> {
-    let floor = StoredFloor::read(profile, FIRST_SIGNED)?;
+    let floor = StoredFloor::read(profile)?;
     let own = own_sequence(highest_sent, floor.floor.batch_sequence);
     let sequence = number_from(start, own)?;
     between_read_and_record();
@@ -111,8 +111,7 @@ fn reserve_above(
 
 /// Replaces the malformed record of `node_peer_id` by the number `start` gives
 /// above the signed counter, which is at or above every sequence this device
-/// signed; `None` when another handle wrote the record meanwhile. A device with
-/// no counter cannot know what it signed, so nothing is guessed or written.
+/// signed; `None` when another handle wrote the record meanwhile.
 fn recover(
     profile: &Profile,
     node_peer_id: &[u8],
@@ -121,11 +120,7 @@ fn recover(
     let Some(malformed) = batch_sequence::malformed_record(&profile.database, node_peer_id)? else {
         return Ok(None);
     };
-    let floor = StoredFloor::read(profile, SignedFloor::NOTHING)?;
-    // A stored counter is at least 1, so nothing signed means no record.
-    if floor.floor.batch_sequence == SignedFloor::NOTHING.batch_sequence {
-        return Err(StoreError::BatchSequence(BatchSequenceError::BatchSequenceMalformed).into());
-    }
+    let floor = StoredFloor::read(profile)?;
     let sequence = number_from(start, floor.floor.batch_sequence)?;
     between_read_and_record();
     match batch_sequence::replace_malformed(&profile.database, &malformed, sequence) {

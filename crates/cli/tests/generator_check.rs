@@ -11,6 +11,10 @@
 //! (ADR 0013 section 3.6): `SIGABRT` (shell status 134) and exactly one line on
 //! standard error, with no prefix of the CLI. The check precedes the parser, so
 //! every command line, also `--help`, stops at it.
+//!
+//! The cryptographic self-test (ADR 0001 section 2.15) is the last guard before
+//! the parser and is proved the same way, with a planted fault that makes its
+//! Argon2id check fail.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup is a
@@ -18,7 +22,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pigeon_crypto::log_forms::{self, Watched};
-use pigeon_test_support::files;
+use pigeon_test_support::argon2_fault;
 use std::{
     fs,
     io::Write as _,
@@ -58,26 +62,10 @@ fn runs_here() -> bool {
 /// failure, never a skip.
 fn build_plant() -> Plant {
     let directory = tempfile::tempdir().unwrap();
-    let library = directory.path().join("libplanted_generator.so");
-    // Embedded and written out, so the test reads no file of the repository.
-    let source = directory.path().join("planted_generator.rs");
-    files::write(
-        &source,
+    let library = argon2_fault::compile_plant(
+        "planted_generator",
         include_str!("generator_check/planted_generator.rs"),
-    )
-    .unwrap();
-    let output = Command::new("rustc")
-        .args(["--edition", "2024", "--crate-type", "cdylib"])
-        .args(["-C", "panic=abort"])
-        .arg("-o")
-        .arg(&library)
-        .arg(source)
-        .output()
-        .expect("cannot start rustc");
-    assert!(
-        output.status.success(),
-        "the planted generator did not build: {}",
-        String::from_utf8_lossy(&output.stderr)
+        directory.path(),
     );
     Plant { directory, library }
 }
@@ -263,4 +251,55 @@ fn a_generator_with_distinct_output_reaches_the_parser() {
     assert!(!output.status.success(), "{stderr}");
     assert!(stderr.contains("Usage"), "{stderr}");
     assert!(!stderr.contains(FIXED_LINE.trim_end()), "{stderr}");
+}
+
+/// `create-identity` on `workspace` with a flag that does not exist, and with
+/// the Argon2id fault planted in the folder `fault` when it is given.
+fn create_identity(workspace: &TempDir, fault: Option<&TempDir>) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pigeon-cli"));
+    command
+        .env_remove("SSLKEYLOGFILE")
+        .env_remove("LD_PRELOAD")
+        .env("NO_COLOR", "1")
+        .args(["create-identity", "--profile"])
+        .arg(workspace.path().join("profile.db"))
+        .args(["--node", NODE_ADDRESS, "--network", "7075626c6963"])
+        .arg("--no-such-flag");
+    if let Some(fault) = fault {
+        let library = argon2_fault::build(fault.path()).expect("the caller checked the system");
+        command.env("LD_PRELOAD", library);
+    }
+    command
+}
+
+#[test]
+fn a_failed_self_test_stops_the_cli_before_the_parser_and_makes_no_profile() {
+    if !runs_here() {
+        return;
+    }
+    let (workspace, fault) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+
+    let output = run(create_identity(&workspace, Some(&fault)), b"");
+
+    // The flag is invalid on purpose: a parser that ran first would answer
+    // with its usage text and exit code 2.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(stderr, "pigeon-cli: the cryptographic self-test failed\n");
+    assert!(output.stdout.is_empty(), "nothing on standard output");
+    assert_eq!(fs::read_dir(workspace.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn without_the_fault_the_same_command_reaches_the_parser() {
+    if !runs_here() {
+        return;
+    }
+    let workspace = tempfile::tempdir().unwrap();
+
+    let output = run(create_identity(&workspace, None), b"");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("--no-such-flag"), "{stderr}");
 }

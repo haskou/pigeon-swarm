@@ -63,6 +63,15 @@ precedence = "closest"
 SPDX-FileCopyrightText = ["Parity Technologies (UK) Ltd.", "Protocol Labs", "Pigeon Swarm contributors"]
 SPDX-License-Identifier = "MIT"
 
+# Vendored third-party crate: `vendor/libp2p-quic` is libp2p-quic 0.14.0, licensed MIT by
+# its authors; its files carry prose licence notices, not SPDX tags. The change Pigeon
+# Swarm made (listed in `vendor/libp2p-quic/PIGEON-PATCH.md`) keeps the crate's licence.
+[[annotations]]
+path = ["vendor/libp2p-quic/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = ["Parity Technologies (UK) Ltd.", "Protocol Labs", "Pigeon Swarm contributors"]
+SPDX-License-Identifier = "MIT"
+
 # Vendored third-party crates: `vendor/dioxus-desktop` and
 # `vendor/dioxus-interpreter-js` are dioxus-desktop and dioxus-interpreter-js
 # 0.7.10, licensed MIT OR Apache-2.0 by Jonathan Kelley and the Dioxus authors;
@@ -153,6 +162,14 @@ path = [
     "LICENSE",
     ".gitignore",
 ]
+precedence = "override"
+SPDX-FileCopyrightText = "Pigeon Swarm contributors"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+# The digest list of each vendored crate is a file of Pigeon Swarm, not of the release;
+# `sha256sum -c` takes no comment, so it has no header of its own.
+[[annotations]]
+path = "vendor/*/SHA256SUMS"
 precedence = "override"
 SPDX-FileCopyrightText = "Pigeon Swarm contributors"
 SPDX-License-Identifier = "AGPL-3.0-only"

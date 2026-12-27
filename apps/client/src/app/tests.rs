@@ -34,7 +34,7 @@ use crate::start_refusal::RefusalNotice;
 use crate::test_probes::{
     Page, catalogue, classes_of, english, has_rule_for, regions_of, render, without_comments,
 };
-use crate::text::{Key, Language, NoArgs};
+use crate::text::{Key, Language, NoArgs, Texts};
 
 mod saved_nodes;
 
@@ -138,6 +138,82 @@ fn the_launch_configuration_opens_that_window() {
     assert_eq!(attributes.title, "Pigeon Swarm");
     assert!(!attributes.always_on_top);
     assert_eq!(attributes.inner_size, window(&english()).window.inner_size);
+}
+
+/// The words of the menu bar in `language`, as the launch configuration holds
+/// them: the two titles, then the items from the top.
+fn menu_words(language: Language) -> Vec<String> {
+    let catalogue = Rc::new(crate::text::load().expect("the messages parse"));
+    let launched = config(&Texts::new(catalogue, language));
+    let words = launched.menu_texts().clone();
+    vec![
+        words.window,
+        words.edit,
+        words.fullscreen,
+        words.hide,
+        words.hide_others,
+        words.show_all,
+        words.maximize,
+        words.minimize,
+        words.close_window,
+        words.quit,
+        words.undo,
+        words.redo,
+        words.cut,
+        words.copy,
+        words.paste,
+        words.select_all,
+    ]
+}
+
+#[test]
+fn the_menu_bar_is_in_english_when_the_app_is() {
+    assert_eq!(
+        menu_words(Language::DEFAULT),
+        [
+            "Window",
+            "Edit",
+            "Toggle Full Screen",
+            "Hide Pigeon Swarm",
+            "Hide Others",
+            "Show All",
+            "Zoom",
+            "Minimize",
+            "Close Window",
+            "Quit Pigeon Swarm",
+            "Undo",
+            "Redo",
+            "Cut",
+            "Copy",
+            "Paste",
+            "Select All",
+        ]
+    );
+}
+
+#[test]
+fn the_menu_bar_is_in_spanish_when_the_app_is() {
+    assert_eq!(
+        menu_words(Language::SPANISH),
+        [
+            "Ventana",
+            "Edición",
+            "Pantalla completa",
+            "Ocultar Pigeon Swarm",
+            "Ocultar otros",
+            "Mostrar todo",
+            "Zoom",
+            "Minimizar",
+            "Cerrar ventana",
+            "Salir de Pigeon Swarm",
+            "Deshacer",
+            "Rehacer",
+            "Cortar",
+            "Copiar",
+            "Pegar",
+            "Seleccionar todo",
+        ]
+    );
 }
 
 #[test]

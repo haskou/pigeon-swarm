@@ -163,7 +163,7 @@ Values: 2.4.1 (steps, `Proceed` rules, the ban list).
 
 #### 2.4.1 The derivation sequence
 
-All Argon2 calls in the product go through one function of the primitive layer, `password::pw_key` of `crates/crypto-primitives` (`crates/crypto-primitives/src/password.rs`), which `crates/crypto` calls from `kdf::pw_key` (`crates/crypto/src/kdf/derivation.rs`) after steps 1 and 2. In this order:
+Every Argon2 call of the product that sees a password goes through one function of the primitive layer, `password::pw_key` of `crates/crypto-primitives` (`crates/crypto-primitives/src/password.rs`), which `crates/crypto` calls from `kdf::pw_key` (`crates/crypto/src/kdf/derivation.rs`) after steps 1 and 2. One other function reaches the same core: `password::known_answer`, the fixed known answer of the start-up self-test ([ADR 0001 section 2.15](0001-seed-and-identity-derivation.md)). It takes no argument, uses published inputs at 1 MiB and never sees a user's password or a profile's salt. In this order:
 
 1. **Validate the header** (section 2.3.1). Any error stops here.
 2. **Free-RAM check, advisory at unlock.** `MemoryProbe` gives `Option<MemInfo { available, total }>`. With the policy `RamPolicy::Checked` (the default), if the probe is known and `available < m_kib·1024 + 256 MiB`, return `NotEnoughMemory { needed, available }` without allocating. The error is advisory and retryable (`KdfError::is_retryable`), never a final refusal: the UI offers **Retry** (probe again) and **Try anyway**, which calls the same function with `RamPolicy::Proceed`. `Proceed` ignores the probe reading, and only the fallible allocation of step 3 can still fail (`AllocFailed`, also retryable). Rules of `Proceed`:

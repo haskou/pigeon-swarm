@@ -2229,7 +2229,7 @@ TMPDIR=/tmp-tests CARGO_INCREMENTAL=1 \
   docker-free self-test `tools/dev/prebuilt-node-selftest.sh` run by `ci-selftest`) comes after the sweep and before cargo-mutants. It removes
   `/target/prebuilt` (`rm -rfv`) and then decides, from `cargo tree --locked --offline -p pigeon-node -e normal,build --all-features
   --target all --prefix none --format '{p}'` read from the swept tree (today the local part of the closure is `pigeon-crypto`, `pigeon-net`,
-  `pigeon-node`, `pigeon-platform`, `pigeon-proto`, `pigeon-win32`, `vendor/libp2p-tls` and `vendor/yamux`):
+  `pigeon-node`, `pigeon-platform`, `pigeon-proto`, `pigeon-win32`, `vendor/libp2p-quic`, `vendor/libp2p-tls` and `vendor/yamux`):
   the scope KEEPS a node only when both hold, else it has none. (a) The mutated package, never a test package, is not a package of the closure
   (exact name, so a `pigeon-cli`, `pigeon-sdk`, `pigeon-core` or `pigeon-store` scope passes). (b) No file of the scope diff (`+++ b/<path>`)
   is in the dependency information cargo wrote for the node just built (`/target/debug/pigeon-node.d`): a `#[path]` or `include!` in a closure

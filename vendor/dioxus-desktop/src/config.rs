@@ -10,7 +10,7 @@ use wry::http::{Request as HttpRequest, Response as HttpResponse};
 use wry::{RequestAsyncResponder, WebViewId};
 
 use crate::ipc::UserWindowEvent;
-use crate::menubar::{default_menu_bar, DioxusMenu};
+use crate::menubar::{default_menu_bar, DioxusMenu, MenuTexts};
 
 type CustomEventHandler = Box<
     dyn 'static
@@ -42,11 +42,14 @@ pub(crate) enum MenuBuilderState {
     Set(Option<DioxusMenu>),
 }
 
-impl From<MenuBuilderState> for Option<DioxusMenu> {
-    fn from(val: MenuBuilderState) -> Self {
-        match val {
+impl MenuBuilderState {
+    /// The menu bar of the window; the default one has the words of `texts`.
+    pub(crate) fn into_menu(self, texts: &MenuTexts) -> Option<DioxusMenu> {
+        match self {
             // Pigeon Swarm patch: no item of the default menu bar does anything on Linux.
-            MenuBuilderState::Unset => (!cfg!(target_os = "linux")).then(default_menu_bar),
+            MenuBuilderState::Unset => {
+                (!cfg!(target_os = "linux")).then(|| default_menu_bar(texts))
+            }
             MenuBuilderState::Set(menu) => menu,
         }
     }
@@ -69,6 +72,7 @@ pub struct Config {
     pub(crate) window: WindowBuilder,
     pub(crate) as_child_window: bool,
     pub(crate) menu: MenuBuilderState,
+    pub(crate) menu_texts: MenuTexts,
     pub(crate) protocols: Vec<WryProtocol>,
     pub(crate) asynchronous_protocols: Vec<AsyncWryProtocol>,
     pub(crate) pre_rendered: Option<String>,
@@ -116,6 +120,7 @@ impl Config {
             as_child_window: false,
             event_loop: None,
             menu: MenuBuilderState::Unset,
+            menu_texts: MenuTexts::default(),
             protocols: Vec::new(),
             asynchronous_protocols: Vec::new(),
             pre_rendered: None,
@@ -334,6 +339,17 @@ impl Config {
         self
     }
 
+    /// Sets the words of the default menu bar. The items and their shortcuts stay as they are.
+    pub fn with_menu_texts(mut self, texts: MenuTexts) -> Self {
+        self.menu_texts = texts;
+        self
+    }
+
+    /// The words of the default menu bar, to read them.
+    pub fn menu_texts(&self) -> &MenuTexts {
+        &self.menu_texts
+    }
+
     /// Sets the menu the window will use. This will override the default menu bar.
     ///
     /// > Note: Menu will be hidden if
@@ -432,5 +448,15 @@ mod tests {
         let window = Config::new().window.window;
         assert_eq!(window.title, "Dioxus App");
         assert!(!window.always_on_top);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_window_on_linux_has_no_menu_bar_whatever_its_words_are() {
+        let config = Config::new().with_menu_texts(MenuTexts {
+            edit: "Edición".to_owned(),
+            ..MenuTexts::default()
+        });
+        assert!(config.menu.into_menu(&config.menu_texts).is_none());
     }
 }

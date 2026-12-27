@@ -10,8 +10,9 @@ The root manifest points `[patch.crates-io]` at this folder.
 The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791`: every
 line that differs from the release, as text; nothing was run in that reading. Its content then had the git
 tree hash `f0c2cde814ab1232f7d2c0bb84da87a5881a3803` (`git rev-parse <commit>:vendor/dioxus-interpreter-js`
-prints it). Changed after that reading: this file, and nothing else. `tools/guards/metadata_check.py`
-holds the reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
+prints it). Changed after that reading: this file, and `SHA256SUMS`, which was added and holds the
+sha256 of every other file as it is now. `tools/guards/metadata_check.py` holds the reviewed sha256 of
+`SHA256SUMS`; a changed file fails `just guards-scan`.
 
 ## Pristine source
 
@@ -122,8 +123,8 @@ get the focus, and Escape was not heard. The page script gives the focus itself:
   view does not scroll (`preventScroll`).
 - `src/js/native.js`, the same step written by hand in the minified form. The build tool is not run
   and `src/js/hash.txt` is not changed, as for "Key events".
-- Held by the reviewed sha256 of `src/ts/native.ts` and `src/js/native.js` in
-  `tools/guards/metadata_check.py`: a change of one letter in either file fails `just guards-scan`.
+- Held by the reviewed sha256 of `src/ts/native.ts` and `src/js/native.js` in `SHA256SUMS`, which
+  `tools/guards/metadata_check.py` pins: a change of one letter in either file fails `just guards-scan`.
 
 ## What the patch does not cover
 

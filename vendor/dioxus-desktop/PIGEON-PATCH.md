@@ -20,9 +20,11 @@ dependency), the refused press on a link, the script against a held Enter key, `
 feature `x11`, the removed option `with_disable_dma_buf_on_wayland`, the words on the stored state of
 AppKit (`src/input_defaults.rs`, comments and one test name), tests that build the webview attributes
 without a context, and the removal of `.cargo-ok` and `.vscode/settings.json`.
-Changed after the later reading: this file, and nothing else.
-`tools/guards/metadata_check.py` holds the reviewed sha256 of each file as it is now; a changed
-file fails `just guards-scan`.
+Changed after the later reading, and read on its own: the default menu bar takes its words from the
+client (`src/menubar.rs`, `src/config.rs`, `src/desktop_context.rs`, `src/webview.rs`, `src/lib.rs`),
+this file, and `SHA256SUMS`, which was added and holds the sha256 of every other file as it is now.
+`tools/guards/metadata_check.py` holds the reviewed sha256 of `SHA256SUMS`; a changed file fails
+`just guards-scan`.
 
 ## Pristine source
 
@@ -159,10 +161,18 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
 - Removed the type alias `DioxusMenuIcon` (`muda::Icon`); only `default_icon.rs` used it.
 - Removed the debug-only Help menu with "Float on Top". The default menu bar is Window and Edit
   in every profile; Linux has none (see "`src/config.rs`").
+- Added `MenuTexts`: the two titles and one word for each item of the default menu bar. The items,
+  their order and what they do are a fixed list in this file; the caller gives words only, and the
+  shortcuts stay those of `muda`. `default_menu_bar` takes the words and is `pub(crate)`. A unit
+  test compares the list and the place of each word on every system.
+- Added `rename_default_menu_bar`: it sets the words of the existing items and adds, removes or
+  replaces none. Two unit tests on Linux build the items and rename them.
 
 ### `src/desktop_context.rs`
 
 - Removed `DesktopService::create_shortcut`, `remove_shortcut`, `remove_all_shortcuts`.
+- Added `DesktopService::set_menu_texts`, which gives the default menu bar other words while the
+  window is open (the app can change its language). A menu of `Config::with_menu` is not touched.
 - Removed `DesktopService::devtool` (opened the web inspector in debug builds).
 - The field `DesktopService::webview` (the `wry` webview) is `pub(crate)`: a lint ban cannot name
   a field, so the client cannot reach the webview at all.
@@ -179,11 +189,14 @@ dependency subtree the client never uses, and none is behind a Cargo feature ups
   `DIOXUS_APP_TITLE` or `DIOXUS_ALWAYS_ON_TOP` (`dioxus_cli_config`), no always-on-top in debug.
 - Added `Config::window_attributes` (read-only view of the window the configuration opens), for
   the client's wiring test.
+- Added `Config::with_menu_texts` and the read-only `Config::menu_texts`: the words of the default
+  menu bar. Without them the words are the English ones of `muda`, but "Hide" and "Quit" do not
+  name the app.
 - Removed the field `disable_dma_buf_on_wayland` and `with_disable_dma_buf_on_wayland`.
 - A window on Linux has no default menu bar. There `muda` shows only Cut, Copy, Paste and Select
   All of the default items, and those four worked only through `libxdo` (see "`Cargo.toml`"); what
   is left is two menus with nothing but lines. The page itself handles Ctrl+C, Ctrl+X, Ctrl+V and
-  Ctrl+A. The menu bar of macOS is unchanged.
+  Ctrl+A. The items of the menu bar of macOS are unchanged.
 
 ### `src/file_upload.rs`
 

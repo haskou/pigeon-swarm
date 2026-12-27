@@ -489,11 +489,12 @@ Source: `pigeon-sdk` `handle` (`Handle`, `Command`, `Handle::spawn`, `HandleErro
 Every native binary starts the same way, before it reads its command line: it refuses to start
 on a native target other than Linux and macOS, disables core dumps (on Linux a core limit of 1,
 at which the kernel starts no dump program, an empty dump filter and `PR_SET_DUMPABLE=0`), checks
-the operating-system random generator once and aborts the process if the check fails, and refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
-can reach a file.
+the operating-system random generator once and aborts the process if the check fails, refuses to start when `SSLKEYLOGFILE` is set, so no TLS secret
+can reach a file, and refuses to start when the cryptographic self-test gives a wrong answer.
 
 Source: `pigeon-platform` `target_gate`, `hardening`, `startup` (`secure_process`, called by
-`pigeon-cli`, `pigeon-node` and `pigeon-client`); [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7.
+`pigeon-cli`, `pigeon-node` and `pigeon-client`); [ADR 0013](../adr/0013-randomness.md) sections 3.6 and 3.7;
+`pigeon-crypto` `self_test`; [ADR 0001](../adr/0001-seed-and-identity-derivation.md) section 2.15.
 
 The client and the node speak two request-response protocols over one authenticated `libp2p`
 connection:
@@ -1702,7 +1703,7 @@ Source: `pigeon-sdk` `node_address::{ConnectFailure, ReachError, NodeEndpoint}`,
 
 ```mermaid
 flowchart TD
-    A["Refuse a target other than Linux and macOS, disable core dumps, check the random generator, refuse SSLKEYLOGFILE"] --> B["Parse flags and PIGEON_ variables"]
+    A["Refuse a target other than Linux and macOS, disable core dumps, check the random generator, refuse SSLKEYLOGFILE, run the cryptographic self-test"] --> B["Parse flags and PIGEON_ variables"]
     B --> C["Install the log filter"]
     C --> D["Runtime with a fixed blocking-thread cap"]
     D --> E["Validate every setting, else exit 1"]

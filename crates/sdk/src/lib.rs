@@ -164,6 +164,7 @@ pub use node_roles::NodeRoles;
 pub use own_devices::{OwnDeviceRow, OwnDeviceState, refuse_signing_unless_allowed};
 pub use own_recheck::{NetworkNodes, OwnListRecheck, RecheckSettings};
 pub use pigeon_crypto::random::check_generator;
+pub use pigeon_crypto::self_test::run as self_test;
 pub use profile::{
     AuthorizationError, AuthorizationMethod, ContactTrust, InboxError, InboxOutcome,
     MAX_RETENTION_ROWS, MIN_RETENTION_ROWS, MessageSender, NetworkUse, NetworkUseEnded,

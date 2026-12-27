@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Why not a standard tool: clippy has no check that each entry of a `disallowed-*` list fires; this lints a fixture and compares both ways.
-# The negative control of the zbus, rustix and nix bans of crates/platform/clippy.toml (every read of the peer
-# credentials that builds a rustix `Pid`, through `SO_PEERCRED` or `SCM_CREDENTIALS`;
-# every_secret_service_ban_fires_once): each entry fires on forbidden_zbus_calls.rs exactly as often as that file
+# The negative control of the zbus, rustix and nix bans of crates/platform/clippy.toml
+# (every_secret_service_ban_fires_once): each entry fires on forbidden_zbus_calls.rs exactly as often as that file
 # names it, and the entries of the table and of clippy.toml are the same, both ways. The file is linted in a crate of
 # its own under a throwaway directory, with a copy of clippy.toml, the root Cargo.lock, the root pins of zbus and nix
-# and the root version of rustix with `net`: no member gains a feature that compiles code which must never build, and
-# a negative control neither writes the target folder of the tree nor reads the compiler
-# cache. No site of crates/platform suppresses an entry: the two calls it bans for itself (`Builder::unix_stream`,
+# and the root version of rustix with `net`: no member gains a feature that compiles code which must never build, and a
+# negative control neither writes the target folder of the tree nor reads the compiler cache. No site of crates/platform suppresses an entry: the two calls it bans for itself (`Builder::unix_stream`,
 # `Connection::call_method`) are made only in `pigeon-secret-bus`, whose clippy.toml leaves those two out.
 #
 # Sourced by run.sh and selftest.sh. Exit codes: 0 every ban fires, 1 a finding.
@@ -35,6 +33,8 @@ SS_BAN_ENTRIES=(
     zbus::connection::Connection::send_all:1
     zbus::connection::Connection::session:1
     zbus::connection::Connection::system:1
+    zbus::fdo::ConnectionCredentials::from_socket:1
+    zbus::fdo::ConnectionCredentials::of_peer:1
 )
 
 # ss_ban_table_matches_config <clippy.toml>: the zbus, rustix and nix entries of the file equal the table, both ways.

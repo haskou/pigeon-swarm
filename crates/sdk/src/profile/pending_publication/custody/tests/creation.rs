@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The ledger entry of the first batch of a new identity: written before the
-//! keys are sealed and confirmed by the node's answer. A real creation and a
-//! real profile on disk; the directory is the double of the identity tests.
+//! keys are sealed and confirmed by the node's answer; and the first refill of
+//! that identity over a damaged sequence record. A real creation and a real
+//! profile on disk; the directory is the double of the identity tests.
 
-use pigeon_crypto::creation::GROUP_LEN;
+use pigeon_crypto::{creation::GROUP_LEN, hex};
 use pigeon_platform::clock::ManualClock;
 use pigeon_proto::directory::{DirectoryResponse, ErrorCode};
-use pigeon_store::error::{PrekeyError, StoreError};
+use pigeon_store::{
+    batch_sequence,
+    error::{PrekeyError, StoreError},
+};
 
 use pigeon_core::registration::custody::Ledger;
 
@@ -18,7 +22,7 @@ use crate::{
     error::{SdkError, StoreCause},
     identity::{Confirmation, DeviceIdentity, begin_identity},
     profile::Profile,
-    scripted::{MemoryDirectory, ScriptedNode},
+    scripted::{MemoryDirectory, ScriptedNode, batch_in, counter_record},
 };
 
 const PASSWORD: &[u8] = b"custody creation test password";
@@ -65,17 +69,22 @@ fn created_identity() -> Created {
     }
 }
 
-/// The held keys and the ledger of the profile of `created`, read through
-/// another handle on its file.
-fn held_and_ledger(created: &Created) -> (Vec<u32>, Ledger) {
-    let profile = Profile::sharing_the_file(|| {
+/// Another handle on the profile file of `created`.
+fn other_handle(created: &Created) -> Profile {
+    Profile::sharing_the_file(|| {
         Profile::open_or_create(
             &created.directory.path().join("profile.db"),
             PASSWORD,
             created.seed.as_bytes(),
         )
     })
-    .unwrap();
+    .unwrap()
+}
+
+/// The held keys and the ledger of the profile of `created`, read through
+/// another handle on its file.
+fn held_and_ledger(created: &Created) -> (Vec<u32>, Ledger) {
+    let profile = other_handle(created);
     let held = sorted(profile.held_one_time_prekey_ids().unwrap());
     let ledger = StoredLedger::read(&profile.database, &held).unwrap().ledger;
     (held, ledger)
@@ -147,14 +156,7 @@ async fn a_batch_the_node_refused_is_in_the_ledger_unconfirmed() {
 #[tokio::test]
 async fn a_creation_over_a_damaged_ledger_fails_typed_and_holds_no_key() {
     let mut created = created_identity();
-    let other_handle = Profile::sharing_the_file(|| {
-        Profile::open_or_create(
-            &created.directory.path().join("profile.db"),
-            PASSWORD,
-            created.seed.as_bytes(),
-        )
-    })
-    .unwrap();
+    let other_handle = other_handle(&created);
     other_handle
         .database
         .put(LEDGER_RECORD_NAME, &[1, 0, 1])
@@ -177,14 +179,7 @@ async fn a_creation_over_a_damaged_ledger_fails_typed_and_holds_no_key() {
 #[tokio::test]
 async fn a_creation_beside_a_held_set_fails_with_the_store_error_and_writes_no_ledger() {
     let mut created = created_identity();
-    let other_handle = Profile::sharing_the_file(|| {
-        Profile::open_or_create(
-            &created.directory.path().join("profile.db"),
-            PASSWORD,
-            created.seed.as_bytes(),
-        )
-    })
-    .unwrap();
+    let other_handle = other_handle(&created);
     let (_, held) = publication(&other_handle);
     other_handle.keep_private_prekeys(&held).unwrap();
     let mut directory = DirectoryClient::new(MemoryDirectory::default());
@@ -214,5 +209,50 @@ async fn a_creation_beside_a_held_set_fails_with_the_store_error_and_writes_no_l
             .get(LEDGER_RECORD_NAME)
             .unwrap()
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_created_identity_that_never_refilled_recovers_a_malformed_record_above_its_counter() {
+    let mut created = created_identity();
+    let mut directory = DirectoryClient::new(MemoryDirectory::default());
+    created
+        .identity
+        .publish_through(
+            &mut directory,
+            &publish_request(25),
+            &ManualClock::at_unix_secs(PUBLISHED_AT),
+        )
+        .await
+        .unwrap();
+    let profile = other_handle(&created);
+    assert_eq!(
+        profile.stored_signed_floor_record().unwrap(),
+        Some(counter_record(1, 1)),
+        "the creation wrote the counter"
+    );
+    let record_name = format!("batch.sequence.v1.{}", hex::encode(MEMORY_NODE));
+    profile.database.put(&record_name, b"damaged").unwrap();
+    let node = ScriptedNode::answering(vec![DirectoryResponse::PublishPrekeys {
+        stored: 100,
+        rejected: 0,
+    }]);
+    let mut directory = DirectoryClient::new(node.named(MEMORY_NODE));
+
+    let attempt = profile
+        .refill_for_tests(&crate::test_network::network(b"public"), &mut directory)
+        .await;
+
+    attempt.result.unwrap();
+    let requests = directory.into_node().requests;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(batch_in(&requests[0]).sequence, 2);
+    assert_eq!(
+        batch_sequence::highest_sent(&profile.database, MEMORY_NODE).unwrap(),
+        Some(2)
+    );
+    assert_eq!(
+        profile.stored_signed_floor_record().unwrap(),
+        Some(counter_record(1, 2))
     );
 }

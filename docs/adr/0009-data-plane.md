@@ -107,13 +107,14 @@ follows. The choice of winner does not change.
    a measurement of it is needed (not built yet).
 2. Enable QUIC per network by policy, as ADR 0003 section 3.6 already allows (accepted 2026-10-23, ADR 0003 section 6,
    question 1). The switch is **not offered in the UI, CLI or SDK until the precondition of ADR 0003 section 3.6 is met**:
-   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (none is built yet).
+   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (the patch is built, the other two are open).
 3. Revisit the default after the upstream pull request and the Retry defect (2.5 b and c), through a new
    decision row of ADR 0003. Until then the default is off (decided 2026-10-23, with ADR 0003 section 6, question 3).
 
 ### 2.5 Required work, in order (the conditions of the S7 verdict)
 
-Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. None is built yet.
+Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. Row b is built: the
+patch is in the product with its settings off, and its pull request is prepared, not sent.
 
 | # | Finding | Condition |
 |---|---|---|

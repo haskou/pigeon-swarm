@@ -20,6 +20,7 @@ mod leftovers;
 mod moved_database;
 mod publish;
 mod root_key_hedge;
+mod self_test;
 mod staged_creation;
 mod vault;
 

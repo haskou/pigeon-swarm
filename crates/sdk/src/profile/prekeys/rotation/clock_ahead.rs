@@ -14,7 +14,6 @@ use pigeon_core::{
     registration::{
         clock_ahead::{AheadStep, ahead_step},
         noted_time::NotedTime,
-        resign::FIRST_SIGNED,
     },
     time::seconds_of,
 };
@@ -102,7 +101,7 @@ impl Profile {
         if !had_no_stamp {
             return Ok(false);
         }
-        let floor = StoredFloor::read(self, FIRST_SIGNED)?;
+        let floor = StoredFloor::read(self)?;
         let record = self.kept_record(&prekeys, &floor)?;
         Ok(record.rotated_at() > seconds_of(now))
     }

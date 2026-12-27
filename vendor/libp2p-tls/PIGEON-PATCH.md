@@ -9,8 +9,9 @@
 The folder was read for security at commit `94289df713bbb81096d344caab0cc116b87f2791`: every
 line that differs from the release, as text; nothing was run in that reading. Its content then had the git
 tree hash `13707a19720b61275998f2061dd800512284f9d4` (`git rev-parse <commit>:vendor/libp2p-tls`
-prints it). Changed after that reading: this file, and nothing else. `tools/guards/metadata_check.py`
-holds the reviewed sha256 of each file as it is now; a changed file fails `just guards-scan`.
+prints it). Changed after that reading: this file, and `SHA256SUMS`, which was added and holds the
+sha256 of every other file as it is now. `tools/guards/metadata_check.py` holds the reviewed sha256 of
+`SHA256SUMS`; a changed file fails `just guards-scan`.
 
 ## Pristine source
 
@@ -22,7 +23,7 @@ holds the reviewed sha256 of each file as it is now; a changed file fails `just 
   the patched file keeps it.
 - To read only the changed lines, unpack the `.crate` beside this folder and run
   `diff -ru libp2p-tls-0.7.0 vendor/libp2p-tls`. Each change carries a comment
-  `pigeon: G|K|R, <reason>`; `PIGEON-PATCH.md` is the only added file.
+  `pigeon: G|K|R, <reason>`; `PIGEON-PATCH.md` and `SHA256SUMS` are the added files.
 
 ## Change G: one key exchange group
 
@@ -66,8 +67,8 @@ ADR 0021 section 2.14. Nothing uses resumption: a client connection is a new swa
 - `crates/libp2p-client/tests/it/transport_group.rs`: the group that the client negotiates.
 - The `cfg(test)` tests and `tests/smoke.rs` of the release do not run here: a patched dependency
   is no workspace member. The one unit test of `src/lib.rs` still holds with the three changes.
-- `VENDORED_PACKAGES` in `tools/guards/metadata_check.py` pins the sha256 of every file of this
-  folder, so an edit that no review saw fails `just guards-scan`.
+- `VENDORED_PACKAGES` in `tools/guards/metadata_check.py` pins the sha256 of `SHA256SUMS`, which pins
+  every other file of this folder, so an edit that no review saw fails `just guards-scan`.
 
 ## Upstream status and removal condition
 

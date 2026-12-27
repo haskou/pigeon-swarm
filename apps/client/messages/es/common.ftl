@@ -24,3 +24,22 @@ common-dev-build-notice = Versión de desarrollo, solo cuentas de prueba
 ## Ventana
 
 common-window-title = Pigeon Swarm
+
+## Barra de menús de macOS
+
+common-menu-window = Ventana
+common-menu-fullscreen = Pantalla completa
+common-menu-hide = Ocultar Pigeon Swarm
+common-menu-hide-others = Ocultar otros
+common-menu-show-all = Mostrar todo
+common-menu-zoom = Zoom
+common-menu-minimize = Minimizar
+common-menu-close-window = Cerrar ventana
+common-menu-quit = Salir de Pigeon Swarm
+common-menu-edit = Edición
+common-menu-undo = Deshacer
+common-menu-redo = Rehacer
+common-menu-cut = Cortar
+common-menu-copy = Copiar
+common-menu-paste = Pegar
+common-menu-select-all = Seleccionar todo

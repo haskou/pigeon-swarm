@@ -3,6 +3,7 @@ use crate::{
     assets::AssetHandlerRegistry,
     file_upload::NativeFileHover,
     ipc::UserWindowEvent,
+    menubar::{rename_default_menu_bar, DioxusMenu, MenuTexts},
     query::QueryEngine,
     webview::PendingWebview,
     AssetRequest, Config, WindowCloseBehaviour, WryEventHandler,
@@ -68,6 +69,8 @@ pub struct DesktopService {
     pub(crate) asset_handlers: AssetHandlerRegistry,
     pub(crate) file_hover: NativeFileHover,
     pub(crate) close_behaviour: Rc<Cell<WindowCloseBehaviour>>,
+    /// The default menu bar of the window; `None` when it has none or one of the caller.
+    default_menu: Option<DioxusMenu>,
 
     #[cfg(target_os = "ios")]
     pub(crate) views: Rc<std::cell::RefCell<Vec<*mut objc::runtime::Object>>>,
@@ -90,6 +93,7 @@ impl DesktopService {
         asset_handlers: AssetHandlerRegistry,
         file_hover: NativeFileHover,
         close_behaviour: WindowCloseBehaviour,
+        default_menu: Option<DioxusMenu>,
     ) -> Self {
         Self {
             window,
@@ -98,9 +102,18 @@ impl DesktopService {
             asset_handlers,
             file_hover,
             close_behaviour: Rc::new(Cell::new(close_behaviour)),
+            default_menu,
             query: Default::default(),
             #[cfg(target_os = "ios")]
             views: Default::default(),
+        }
+    }
+
+    /// Gives the default menu bar the words of `texts`, while the window is open. No item is
+    /// added, removed or replaced; a window without that menu bar stays as it is.
+    pub fn set_menu_texts(&self, texts: &MenuTexts) {
+        if let Some(menu) = &self.default_menu {
+            rename_default_menu_bar(menu, texts);
         }
     }
 

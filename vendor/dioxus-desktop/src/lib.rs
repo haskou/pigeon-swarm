@@ -51,6 +51,7 @@ pub use muda;
 // Public exports
 pub use assets::AssetRequest;
 pub use config::{Config, EmbeddedAsset, WindowCloseBehaviour};
+pub use menubar::MenuTexts;
 pub use protocol::DEFAULT_CONTENT_SECURITY_POLICY;
 pub use desktop_context::{
     window, DesktopContext, DesktopService, PendingDesktopContext, WeakDesktopContext,

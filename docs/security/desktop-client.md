@@ -1482,20 +1482,31 @@ and in `apps/client/tests/sdk_backend.rs`
     recovery seed and the contact card
     ([ADR 0004 section 7](../adr/0004-crate-graph.md#7-the-image-codec-crate-pigeon-image)). The client keeps the
     default menu bar of the runtime (Window and Edit; `default_menu_bar` in `src/menubar.rs` of the copy) or builds
-    one with the same Edit items. On Linux the window has no menu bar: the webview handles the shortcuts itself, and
-    rule 28 covers them. Cut and Copy exist for ordinary text; on a secret field and on the seed view they
-    copy nothing (rule 28), and Undo restores no cleared secret (rule 15). The menu has no icon and no item that
-    opens an inspector, another window or a file. The menu at run time holds the reviewed items and no other.
+    one with the same Edit items. The client gives that menu bar its words, in the language of the app, also when the
+    person changes the language while the app runs (`Config::with_menu_texts`, `DesktopService::set_menu_texts`). It
+    gives words only: the items, their order and their shortcuts are fixed in the copy. On Linux the window has no
+    menu bar: the webview handles the shortcuts itself, and rule 28 covers them. Cut and Copy exist for ordinary
+    text; on a secret field and on the seed view they copy nothing (rule 28), and Undo restores no cleared secret
+    (rule 15). The menu has no icon and no item that opens an inspector, another window or a file. The menu at run
+    time holds the reviewed items and no other.
     Measured: AppKit added AutoFill, Start Dictation and Emoji & Symbols to the Edit menu; the copy pins the user
     defaults that take them out in the argument domain at start (`src/input_defaults.rs`), and the menu at run time
     then holds Undo, Redo, Cut, Copy, Paste and Select All only, also with a stored default that asks for
-    Dictation. Writing Tools was not in the menu on this machine before or after (pinned, not observed).
+    Dictation. Writing Tools was not in the menu on this machine before or after (pinned, not observed). That was
+    measured with the English title "Edit"; with a Spanish title, and after a change of the language while the app
+    runs, the menu has not been read on a Mac yet.
 
     **Why:** without the menu a user cannot paste a seed and would type its 16 groups by hand or give up on recovery.
 
-    **Held by:** a wiring test that the menu the client installs holds the paste item and only the reviewed items; a
-    manual step on macOS on the release build: read the Edit menu of the running app and compare it with the
-    reviewed list, then paste into the seed field and into the contact-card field.
+    **Held by:** three unit tests of the copy: the menu bar holds the reviewed items, the paste item among them, and
+    no other, each with its own word (`the_menu_bar_holds_the_reviewed_rows_and_each_word_names_its_own_item`); each
+    item does what its row says (`each_row_builds_the_item_of_its_own_action`); other words rename the same items and
+    add none (`other_words_rename_the_same_items_and_add_none`, on Linux, where no window shows the menu). Two tests
+    of the client hold the words in each language (`the_menu_bar_is_in_english_when_the_app_is`,
+    `the_menu_bar_is_in_spanish_when_the_app_is`). No test runs the page's own call when the language changes. A
+    manual step on macOS on the release build: read both menus of the running app in both languages, change the
+    language while it runs and read them again, compare them with the reviewed list, then paste into the seed field
+    and into the contact-card field.
 
 ### 2.9 Closing the window and quitting
 

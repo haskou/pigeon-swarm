@@ -301,11 +301,13 @@ The node does not listen on QUIC unless you ask for it. The default `--listen`
 is TCP only, and it stays so until a distributed DoS run in milestone M5 shows
 that the node holds up under a flood of QUIC Initials ([ADR 0003 section
 6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)).
-Planned work (a patched QUIC transport that can answer an Initial with a Retry,
-and a limit of Initials per source) lowers the cost for an owner who turns QUIC
-on; it does not change the default.
+The QUIC transport of the node can answer an Initial from an unknown source with
+a Retry and can cap the attempts that wait, but the node turns on neither of them
+yet. That, and a limit of Initials per source, is planned work that lowers the
+cost for an owner who turns QUIC on; it does not change the default.
 Dialling out over QUIC (`--peer` with a `quic-v1` address) is not affected: a
-node with no QUIC listener answers no QUIC handshake.
+node with no QUIC listener answers no QUIC handshake. When another node answers
+at the address of a peer, the dial fails before your node has shown its ID.
 
 To turn it on, pass a QUIC address to `--listen`, for example
 `--listen /ip4/0.0.0.0/tcp/4001 --listen /ip4/0.0.0.0/udp/4001/quic-v1` (in the
@@ -1303,7 +1305,8 @@ second hard link, so check every file in it and remove what you did not create,
 or recreate the directory. Exit code 2 means the command line itself was refused before anything
 ran: an unknown flag, a value that is not a number, or `0` for
 `--requests-per-second` or `--request-burst`. Like `pigeon-cli`, the node disables core dumps and refuses to start
-when `SSLKEYLOGFILE` is set.
+when `SSLKEYLOGFILE` is set or when its cryptographic self-test gives a wrong
+answer.
 
 ## Not implemented yet
 

@@ -6,8 +6,10 @@
 //! one injection. Step 0 replaces the answer to the SASL lines; step `k >= 1` replaces the reply to
 //! the `k`-th client message of the connection (`Hello` is 1, the first Secret Service call 2). The
 //! injected bytes get every [`frame::SERIAL_MARKER`] replaced by the serial of the call they answer,
-//! then the write side is shut down and every later client frame is drained and recorded until the
-//! client closes, so a call sent after an injected reply is still judged.
+//! then every later client frame is drained and recorded until the client closes, so a call sent after
+//! an injected reply is still judged. The write side is shut down at the first call the injected bytes
+//! do not answer (at once when they hold no whole frame), and no earlier: `zbus` sends no call once its
+//! reader met the end of the stream, so an end right behind an answer would race with the next call.
 //!
 //! The bus runs on its own named thread (the known-panic hook never lets a panic of a named thread
 //! unwind), writes with `MSG_NOSIGNAL` only (a client that closed early answers `EPIPE`, never a
@@ -310,19 +312,15 @@ fn serve_frames(
         };
         number += 1;
         let call = ClientCall::decode(raw);
-        if transcript.injected_at.is_some() {
-            let reply = reply_to_call_in(&transcript.injected_frames, &call, number);
-            transcript.exchanges.push(Exchange {
-                call,
-                reply,
-                injected: true,
-            });
-            continue;
-        }
         if let Some(injection) = injection.filter(|injection| usize::from(injection.step) == number)
         {
             inject(stream, injection, Injected::Reply(&call), transcript);
+        }
+        if transcript.injected_at.is_some() {
             let reply = reply_to_call_in(&transcript.injected_frames, &call, number);
+            if reply.is_none() {
+                drop(stream.shutdown(Shutdown::Write));
+            }
             transcript.exchanges.push(Exchange {
                 call,
                 reply,
@@ -353,11 +351,12 @@ enum Injected<'a> {
     Reply(&'a ClientCall),
 }
 
-/// Sends the injection (after the serial rewrite when it answers a call), then shuts the write side,
-/// so the client reads the bytes and then an end of stream. The frames recorded are the ones the
-/// client's reader takes: from the start of its message stream, up to the first frame that does not
-/// parse, where the socket reader of zbus stops (`connection/socket_reader.rs`). SASL answers zbus
-/// refuses start no message stream: no frame is recorded, so none is paired with a call.
+/// Sends the injection (after the serial rewrite when it answers a call). [`serve_frames`] ends the
+/// stream at the first call it does not answer; bytes that hold no whole frame answer none, so the
+/// stream ends right behind them. The frames recorded are the ones the client's reader takes: from the
+/// start of its message stream, up to the first frame that does not parse, where the socket reader of
+/// zbus stops (`connection/socket_reader.rs`). SASL answers zbus refuses start no message stream: no
+/// frame is recorded, so none is paired with a call.
 fn inject(
     stream: &UnixStream,
     injection: &Injection,
@@ -392,7 +391,9 @@ fn inject(
     } else {
         send_all(stream, &bytes);
     }
-    drop(stream.shutdown(Shutdown::Write));
+    if transcript.injected_frames.is_empty() {
+        drop(stream.shutdown(Shutdown::Write));
+    }
 }
 
 /// The SASL lines up to and with `BEGIN`, and the bytes the client sent after them; `None` when the

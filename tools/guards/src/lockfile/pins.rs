@@ -53,12 +53,12 @@ pub const REVIEWED_PINS: &[PinRow] = &[
     // `crates/platform/clippy.toml` were read at these versions.
     PinRow {
         package: "zbus",
-        versions: &["6.2.1"],
+        versions: &["6.9.0"],
         source: PinSource::CratesIo,
     },
     PinRow {
         package: "zruntime",
-        versions: &["0.2.2"],
+        versions: &["0.2.5"],
         source: PinSource::CratesIo,
     },
     PinRow {

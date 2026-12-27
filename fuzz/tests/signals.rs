@@ -47,7 +47,7 @@ impl Read for InterruptedBeforeEveryChunk {
     }
 }
 
-/// The SASL lines `zbus` 6.2.1 sends at once (`connection/handshake/client.rs`, `send_commands`), then
+/// The SASL lines `zbus` 6.9.0 sends at once (`connection/handshake/client.rs`, `send_commands`), then
 /// the start of its `Hello`.
 const CLIENT_LINES: &[u8] = b"\0AUTH EXTERNAL 31303030\r\nNEGOTIATE_UNIX_FD\r\nBEGIN\r\n";
 const AFTER_THE_LINES: &[u8] = b"l\x01\x00\x01";

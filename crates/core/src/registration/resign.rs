@@ -13,7 +13,7 @@
 
 mod signed_floor;
 
-pub use signed_floor::{FIRST_SIGNED, SignedFloor, SignedFloorError};
+pub use signed_floor::{SignedFloor, SignedFloorError};
 
 /// How far above the highest number the device signed a node may report and
 /// still be believed (ADR 0014 section 8, decision row "Re-sign window

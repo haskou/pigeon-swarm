@@ -63,6 +63,7 @@ pub mod registration_id;
 pub mod safety_number;
 pub mod secret_payload;
 pub mod seed;
+pub mod self_test;
 pub mod session;
 pub mod signature_gate;
 pub mod version_window;

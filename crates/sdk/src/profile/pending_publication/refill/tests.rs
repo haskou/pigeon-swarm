@@ -12,10 +12,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use pigeon_core::registration::{
-    custody::Ledger,
-    resign::{FIRST_SIGNED, SignedFloor},
-};
+use pigeon_core::registration::{FIRST_VERSION, custody::Ledger, resign::SignedFloor};
 use pigeon_crypto::{
     error::CryptoError,
     prekey_batch::generate_one_time_prekeys,
@@ -215,9 +212,7 @@ impl Device {
     }
 
     fn signed_floor(&self) -> SignedFloor {
-        StoredFloor::read(&self.profile, SignedFloor::NOTHING)
-            .unwrap()
-            .floor
+        StoredFloor::read(&self.profile).unwrap().floor
     }
 
     /// The custody ledger, pruned to the held keys.
@@ -261,8 +256,9 @@ impl Device {
 }
 
 /// Signs a first batch of `count` keys for [`PEER`], keeps its private halves in
-/// `profile` and records the answer that the node did not add the last
-/// `rejected` keys; returns the ids in the order of the batch.
+/// `profile` with the signed counter of that batch, and records the answer that
+/// the node did not add the last `rejected` keys; returns the ids in the order
+/// of the batch.
 fn keep_published_batch(profile: &Profile, count: usize, rejected: usize) -> Vec<u32> {
     let identity = crate::test_support::seed::from_provisioning(seed_bytes())
         .unwrap()
@@ -278,11 +274,12 @@ fn keep_published_batch(profile: &Profile, count: usize, rejected: usize) -> Vec
     let first = BatchFor {
         node_peer_id: PEER,
         count,
-        sequence: FIRST_SIGNED.batch_sequence,
+        sequence: FIRST_VERSION,
     };
     let (batch, secrets) = signed_new_batch(profile, &first, 0).unwrap();
     private.add_one_time_prekeys(secrets).unwrap();
     profile.keep_first_keys(&private, PEER, &batch).unwrap();
+    profile.plant_first_counter().unwrap();
     let receipt = PrekeyReceipt {
         stored: u32::try_from(count - rejected).unwrap(),
         rejected: u32::try_from(rejected).unwrap(),
@@ -711,12 +708,12 @@ async fn the_first_refill_of_a_created_identity_signs_at_sequence_two() {
 
     let (_, node) = refill(&device.profile, PoolNode::holding(10)).await;
 
-    assert_eq!(node.batches[0].sequence, FIRST_SIGNED.batch_sequence + 1);
+    assert_eq!(node.batches[0].sequence, FIRST_VERSION + 1);
     assert_eq!(device.highest_sent(PEER), Some(2));
     assert_eq!(
         device.signed_floor(),
         SignedFloor {
-            bundle_version: FIRST_SIGNED.bundle_version,
+            bundle_version: FIRST_VERSION,
             batch_sequence: 2
         },
         "the signed counter follows the batch"
@@ -808,6 +805,7 @@ async fn a_sequence_another_handle_recorded_makes_a_re_read_and_a_new_number() {
 async fn a_node_whose_number_is_taken_every_time_signs_and_sends_nothing() {
     let device = Device::published(10);
     let before = device.held();
+    let counter = device.profile.stored_signed_floor_record().unwrap();
     let other = device.restarted();
     let mut taken = 10;
     let _hook = set_between_read_and_record(move || {
@@ -823,7 +821,11 @@ async fn a_node_whose_number_is_taken_every_time_signs_and_sends_nothing() {
     );
     assert_eq!(node.batches.len(), 0, "no request left");
     assert_eq!(device.held(), before, "the set is not touched");
-    assert_eq!(device.profile.stored_signed_floor_record().unwrap(), None);
+    assert_eq!(
+        device.profile.stored_signed_floor_record().unwrap(),
+        counter,
+        "the counter is not raised"
+    );
     assert!(device.kept_unconfirmed().is_none());
 }
 

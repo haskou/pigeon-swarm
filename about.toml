@@ -267,6 +267,31 @@ checksum = "3ebc04747deccbaf3dc343d02d42e1daf979cb8d3331d1a7461acdaeb99ae2cd"
 start = "// Copyright"
 end = "// DEALINGS IN THE SOFTWARE."
 
+# Three files, because the release names its holders in the headers of single files.
+[libp2p-quic.clarify]
+license = "MIT"
+
+[[libp2p-quic.clarify.files]]
+path = "src/config.rs"
+license = "MIT"
+checksum = "769f62c6091cc8a1f4fb5dffa340e4154d527016eee88471c1ae2b03a9f7c325"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[[libp2p-quic.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "e371953a0bb0e56f8756a7c52a297cd4de8a1fb479776b45c48b16b71faf0305"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[[libp2p-quic.clarify.files]]
+path = "src/provider.rs"
+license = "MIT"
+checksum = "a7bd8b6ddeb52e8e75e637175c3204501b39b08e105106b5493b33550bb04b5a"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
 [libp2p-tls.clarify]
 license = "MIT"
 

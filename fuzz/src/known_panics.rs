@@ -34,19 +34,8 @@ pub struct KnownPanic {
     pub hits: AtomicUsize,
 }
 
-/// The rows. F1: a first handshake answer that starts with a line feed indexes `recv_buffer[lf_index -
-/// 1]` with `lf_index` zero (`zbus` 6.2.1, `connection/handshake/common.rs` line 120): an overflow under
-/// debug assertions, an index out of bounds without them; the reply comes from a peer of the same
-/// user, which can already read the item.
-pub static KNOWN_PANICS: [KnownPanic; 1] = [KnownPanic {
-    finding: "F1",
-    zbus_version: "6.2.1",
-    file: "src/connection/handshake/common.rs",
-    line: 120,
-    // Operation `raw_output` (3), step 0 (the SASL answer), no knobs, then a line feed.
-    reproducing_input: &[3, 0, 0, b'\n'],
-    hits: AtomicUsize::new(0),
-}];
+/// The rows. None: no input is known to panic in `zbus` 6.9.0, so every panic aborts.
+pub static KNOWN_PANICS: [KnownPanic; 0] = [];
 
 impl KnownPanic {
     /// Whether a panic at `file`, `line` is this row: the file must end with

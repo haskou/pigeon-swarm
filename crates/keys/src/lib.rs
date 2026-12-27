@@ -33,6 +33,7 @@ pub mod kyber_store;
 pub mod message;
 mod ready;
 mod records;
+pub mod self_test;
 pub mod session_cipher;
 #[cfg(test)]
 mod session_pair;

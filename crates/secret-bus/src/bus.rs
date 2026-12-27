@@ -150,7 +150,7 @@ impl OwnerPin {
     }
 
     /// Whether `reply` is the race error of an armed first `SearchItems`: it carries
-    /// no sender (`zbus` 6.2.1 keeps none for `UnknownMethod`) and nothing of it is
+    /// no sender (`zbus` keeps none for `UnknownMethod`) and nothing of it is
     /// used, so it pins nothing and its repeat goes to the well-known name again.
     fn is_an_armed_race_error(&self, reply: &Result<Message, BusError>) -> bool {
         reply.is_err()

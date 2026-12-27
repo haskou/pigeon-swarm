@@ -4,9 +4,10 @@
 //!
 //! The first statement of `main` is [`secure_process`]: core dumps are
 //! disabled, the random generator is health-checked (a broken one aborts the
-//! process, ADR 0013 section 3.7) and `SSLKEYLOGFILE` is refused before
-//! the command line is parsed, before the runtime starts and before any
-//! transport exists (ADR 0003, `SSLKEYLOGFILE`). `tests/it/process_guards.rs` and
+//! process, ADR 0013 section 3.7), `SSLKEYLOGFILE` is refused and the
+//! cryptographic self-test passes (ADR 0001 section 2.15) before the command
+//! line is parsed, before the runtime starts and before any transport exists
+//! (ADR 0003, `SSLKEYLOGFILE`). `tests/it/process_guards.rs` and
 //! `tests/generator_check.rs` pin that order.
 
 // A release build of this binary is compiled through `clippy-driver`
@@ -68,7 +69,7 @@ fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironm
 }
 
 fn main() -> ExitCode {
-    let hardening = match secure_process(pigeon_sdk::check_generator) {
+    let hardening = match secure_process(pigeon_sdk::check_generator, pigeon_sdk::self_test) {
         Ok(hardening) => hardening,
         Err(err) => {
             eprintln!("pigeon-cli: {}", chain_text(&err));

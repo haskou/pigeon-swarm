@@ -61,7 +61,7 @@ fn empty_or_cut_frames_are_refused_without_panic() {
             // The socket reader of the product waits for the length the header declares; a cut frame
             // never reaches the parser.
             assert!(frame::split_frames(prefix).is_empty(), "prefix {length}");
-            // `zbus` 6.2.1 `from_bytes` does not check the body length (`frame.rs`, module doc): a
+            // `zbus` 6.9.0 `from_bytes` does not check the body length (`frame.rs`, module doc): a
             // prefix it accepts still goes through O1, with no panic and no breach.
             if let Ok(message) = frame::decode(prefix, endian) {
                 header_oracle::check_frame(&message).expect("a cut frame passes O1");
@@ -117,7 +117,7 @@ fn each_header_string_field_reaches_the_checked_constructor() {
 #[test]
 fn an_invalid_header_path_is_refused_by_the_decode() {
     // The builder does not check a path made unchecked; the frame carries `N/` where a path goes. The
-    // built message is never read (`zbus` 6.2.1 panics on reading its header): only its bytes are.
+    // header of the built message is never read: only its bytes are.
     let invalid = Message::method_call(ObjectPath::from_static_str_unchecked("N/"), "Probe")
         .build(&())
         .expect("a call");
@@ -143,7 +143,7 @@ fn valid_text_of(field: HeaderStringField) -> &'static str {
 #[test]
 #[should_panic(expected = "HIGH oracle O1")]
 fn an_invalid_header_string_fails_the_oracle() {
-    // No message of `zbus` 6.2.1 carries such a text (the decode refuses it, above), so the oracle is
+    // No message of `zbus` 6.9.0 carries such a text (the decode refuses it, above), so the oracle is
     // proved on the text itself, field by field.
     for field in HeaderStringField::ALL {
         header_oracle::check_header_string(field, valid_text_of(field)).expect("a valid text");
@@ -302,7 +302,7 @@ fn a_variant_path_stays_unchecked_by_zbus() {
     );
 }
 
-// Case 60: `zbus` 6.2.1 parses as a sender a unique name or the bus
+// Case 60: `zbus` 6.9.0 parses as a sender a unique name or the bus
 // daemon name, nothing else; a zbus bump that changes it fails here first (then review O3).
 #[test]
 fn only_a_peer_name_or_the_bus_daemon_parses_as_a_sender() {

@@ -657,6 +657,8 @@ fn every_local_protection_function_has_the_documented_signature() {
     let _: fn(&RootKey, &dyn Clock) -> Result<DeviceAuthKey, CryptoError> =
         DeviceAuthKey::generate_hedged;
     let _: fn() = pigeon_crypto::random::check_generator;
+    // self_test.rs (ADR 0001 section 2.15): no argument, no option.
+    let _: fn() -> Result<(), pigeon_platform::SelfTestFailed> = pigeon_crypto::self_test::run;
     // local_protection/database_key.rs (spec 3.3)
     let _: fn(&RootKey) -> Result<(DatabaseKey, WrappedDatabaseKey), LocalProtectionError> =
         create_database_key;

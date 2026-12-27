@@ -45,7 +45,7 @@ where
 {
     let _ = listed_device::<N, E>(directory, profile, keys).await?;
     require_unchanged(profile, kept)?;
-    let stored = StoredFloor::read(profile, kept.signed_floor())?;
+    let stored = StoredFloor::read(profile)?;
     let retired = StoredRetired::read(&profile.database)?;
     let sequence = successor(stored.floor.batch_sequence)
         .ok_or_else(|| node_fault(kept, NodeFaultCause::NoSuccessor))?;

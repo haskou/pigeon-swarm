@@ -617,6 +617,7 @@ fn the_parameter_rule_passes_the_purpose_inputs() {
         "fn seed::DeriveError::fmt(&self)->String",
         "fn password::pw_key(password:&[u8],salt:&[u8;SALT_LEN],cost:Cost)->Result<PwKey,PasswordKeyError>",
         "const fn password::Cost::product(memory_kib:u32)->Result<Self,CostError>",
+        "fn password::known_answer()->Option<[u8;32]>",
         "fn unlock::password_and_factor(pw_key:&PwKey,factor:&Factor)->Result<WrapKey,UnlockError>",
         "fn unlock::factor_only(factor:&Factor,salt:&[u8;SALT_LEN])->Result<WrapKey,UnlockError>",
         "fn unlock::password_only(pw_key:&PwKey)->Result<WrapKey,UnlockError>",

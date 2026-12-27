@@ -119,6 +119,7 @@ fn node_keys::OperatorKey::open_block_into(&self,aad:&[u8],body:&[u8;BODY_LEN],o
 fn node_keys::OperatorKey::open_node_secret(&self,aad:&[u8],body:&[u8;BODY_LEN])->Result<NodeSecret,OpenError>
 fn node_keys::OperatorKey::seal_new_identity_seed(&self,node_secret:&NodeSecret,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>
 fn node_keys::OperatorKey::seal_new_node_secret(&self,aad:&[u8],context:&[u8;PROCESS_CONTEXT_LEN],network_id:&[u8])->Result<[u8;BODY_LEN],ShapeError>
+fn password::known_answer()->Option<[u8;32]>
 fn password::pw_key(password:&[u8],salt:&[u8;SALT_LEN],cost:Cost)->Result<PwKey,PasswordKeyError>
 fn random::check_generator()
 fn random::fill(buffer:&mut[u8])

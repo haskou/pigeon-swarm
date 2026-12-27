@@ -5,23 +5,34 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    net::IpAddr,
     time::Duration,
 };
 
-use libp2p::{Multiaddr, PeerId, swarm::ConnectionId};
+use libp2p::{Multiaddr, PeerId, multiaddr::Protocol, swarm::ConnectionId};
 
-use self::prefix_counts::PrefixCounts;
-use super::source_prefix::{PrefixLengths, SourceKeys};
+use self::{listed_slots::ListedSlots, prefix_counts::PrefixCounts};
+use super::{
+    GateConfig,
+    listed_sources::ListedSources,
+    source_prefix::{PrefixLengths, SourceKeys},
+};
 
+mod listed_slots;
 mod prefix_counts;
 
 /// The connection limits of a node. They come from the validated node
 /// configuration; no value is fixed in code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GateLimits {
-    /// Most incoming connections that have not finished their handshake, over
-    /// all sources.
+    /// Most incoming TCP connections that have not finished their handshake,
+    /// over all sources. A private network keeps some of them for the addresses of
+    /// its listed peers ([`ListedSources`]); every other source gets the rest.
     pub max_pending_incoming: u32,
+    /// Most incoming QUIC connections that have not finished their handshake,
+    /// over all sources: slots of their own, so a flood of QUIC opening packets
+    /// takes none of the slots above.
+    pub max_pending_quic: u32,
     /// Most established incoming connections, over all sources.
     pub max_established_incoming: u32,
     /// Most established connections to one peer, in both directions.
@@ -30,14 +41,16 @@ pub struct GateLimits {
     /// prefix.
     pub max_incoming_per_prefix: u32,
     /// Most incoming connections still in their handshake from one source
-    /// prefix: a share of the handshake pool smaller than the combined share
-    /// above, so that no handful of prefixes can hold the whole pool.
+    /// prefix, for TCP and for QUIC each: a share of the slots smaller than the
+    /// combined share above, so that no handful of prefixes can hold them all.
     pub max_pending_per_prefix: u32,
-    /// Most incoming connections still in their handshake from one IPv6 `/48`.
+    /// Most incoming connections still in their handshake from one IPv6 `/48`, for
+    /// TCP and for QUIC each.
     pub max_pending_per_ipv6_48: u32,
     /// Most incoming connections (pending and established) from one IPv6 `/48`.
     pub max_incoming_per_ipv6_48: u32,
-    /// Most incoming connections still in their handshake from one IPv6 `/32`.
+    /// Most incoming connections still in their handshake from one IPv6 `/32`, for
+    /// TCP and for QUIC each.
     pub max_pending_per_ipv6_32: u32,
     /// Most incoming connections (pending and established) from one IPv6 `/32`.
     pub max_incoming_per_ipv6_32: u32,
@@ -92,9 +105,13 @@ impl GateLimits {
 /// address or a peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
-    /// Too many incoming connections are still in their handshake.
+    /// Too many incoming connections are still in their handshake: every slot that
+    /// is open to this source is taken, those kept for listed addresses left out.
     #[error("too many incoming connections are in their handshake")]
     PendingIncoming,
+    /// Too many incoming QUIC connections are still in their handshake.
+    #[error("too many incoming QUIC connections are in their handshake")]
+    PendingQuic,
     /// Too many incoming connections are established. Strangers are counted
     /// against the total less the reserve of the configured peers; a configured
     /// peer against the total.
@@ -131,6 +148,42 @@ pub enum Refusal {
     NotPending,
 }
 
+/// How an incoming connection reached the node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    /// TCP: a completed accept shows that the source receives at its address.
+    Tcp,
+    /// QUIC, whose source address is a claim until the handshake ends. Every other form
+    /// with an IP address counts as QUIC, so an unknown one never takes a TCP slot.
+    Quic,
+}
+
+impl Transport {
+    fn of(remote: &Multiaddr) -> Self {
+        match remote.iter().nth(1) {
+            Some(Protocol::Tcp(_)) => Self::Tcp,
+            _ => Self::Quic,
+        }
+    }
+}
+
+/// The slot that a handshake holds.
+#[derive(Clone, Copy)]
+enum Slot {
+    /// A TCP slot that is open to every source, charged to the shares of its prefix.
+    Open,
+    /// A TCP slot that is kept for this listed address, outside every share.
+    Listed(IpAddr),
+    /// A QUIC slot, charged to the QUIC shares of the prefix.
+    Quic,
+}
+
+/// An incoming connection in its handshake.
+struct Handshake {
+    keys: SourceKeys,
+    slot: Slot,
+}
+
 /// An established incoming connection: its source keys, and whether its
 /// authenticated peer is one of the configured peers.
 struct Inbound {
@@ -140,12 +193,15 @@ struct Inbound {
 
 /// The connections the gate knows of. Every connection id is in at most one
 /// of `pending` and `inbound`; `peer_of` holds every established connection;
-/// `prefixes` counts, per level, `pending` plus `inbound` and `pending` alone, and
-/// `strangers` counts the `inbound` connections whose peer is not configured.
+/// `pending_quic` counts the QUIC connections of `pending` and `listed` those in the slot of
+/// a listed address; `prefixes` counts the others of `pending`, and `inbound`, per level, and
+/// `strangers` the `inbound` connections whose peer is not configured.
 pub struct ConnectionLedger {
     limits: GateLimits,
     configured_peers: HashSet<PeerId>,
-    pending: HashMap<ConnectionId, SourceKeys>,
+    pending: HashMap<ConnectionId, Handshake>,
+    pending_quic: usize,
+    listed: ListedSlots,
     inbound: HashMap<ConnectionId, Inbound>,
     strangers: usize,
     peer_of: HashMap<ConnectionId, PeerId>,
@@ -154,17 +210,41 @@ pub struct ConnectionLedger {
 }
 
 impl ConnectionLedger {
-    /// An empty ledger under `limits`. `configured_peers` are the peer ids of
-    /// the operator's `--peer` list: they hold the reserve of established slots
-    /// (see [`GateLimits::peer_reserved_slots`]), by the peer id that their
-    /// handshake authenticated.
+    /// An empty ledger under `gate`: its limits, the peer ids that hold the reserve
+    /// of established slots, and the addresses that hold handshake slots.
+    #[must_use]
+    pub fn from_config(gate: GateConfig) -> Self {
+        // Every field by name, so that a new one cannot be left out in silence.
+        let GateConfig {
+            limits,
+            configured_peers,
+            listed_sources,
+            max_waiting_quic: _,
+        } = gate;
+        Self::with_listed(limits, configured_peers, listed_sources)
+    }
+
+    /// An empty ledger under `limits` that keeps no handshake slot for anyone.
+    /// `configured_peers` are the peer ids of the operator's `--peer` list: they hold
+    /// the reserve of established slots (see [`GateLimits::peer_reserved_slots`]), by
+    /// the peer id that their handshake authenticated.
     #[must_use]
     pub fn new(limits: GateLimits, configured_peers: HashSet<PeerId>) -> Self {
+        Self::with_listed(limits, configured_peers, ListedSources::default())
+    }
+
+    fn with_listed(
+        limits: GateLimits,
+        configured_peers: HashSet<PeerId>,
+        listed: ListedSources,
+    ) -> Self {
         Self {
             prefixes: PrefixCounts::new(&limits),
             limits,
             configured_peers,
             pending: HashMap::new(),
+            pending_quic: 0,
+            listed: ListedSlots::new(listed),
             inbound: HashMap::new(),
             strangers: 0,
             peer_of: HashMap::new(),
@@ -179,7 +259,9 @@ impl ConnectionLedger {
         self.limits.peer_reserved_slots.min(peers)
     }
 
-    /// Admits a new incoming connection, still in its handshake, from `remote`.
+    /// Admits a new incoming connection, still in its handshake, from `remote`. A
+    /// listed address takes its own slots first, which leaves the open ones to the
+    /// nodes that have none.
     ///
     /// # Errors
     /// The [`Refusal`] of the rule that is full; nothing is recorded then.
@@ -193,13 +275,60 @@ impl ConnectionLedger {
             .prefixes
             .keys_of_multiaddr(remote)
             .ok_or(Refusal::NoSourceAddress)?;
-        if !below(self.pending.len(), self.limits.max_pending_incoming) {
+        let slot = match Transport::of(remote) {
+            Transport::Tcp => match self.listed.take(remote) {
+                Some(address) => Slot::Listed(address),
+                None => self.take_open(keys)?,
+            },
+            // The source of a QUIC connection is a claim, so it never asks the list.
+            Transport::Quic => self.take_quic(keys)?,
+        };
+        self.pending.insert(connection, Handshake { keys, slot });
+        Ok(())
+    }
+
+    /// Takes a TCP slot that is open to every source, and a part of the shares of `keys`.
+    fn take_open(&mut self, keys: SourceKeys) -> Result<Slot, Refusal> {
+        let held = self.pending_incoming().saturating_sub(self.listed.in_use());
+        let open = self
+            .limits
+            .max_pending_incoming
+            .saturating_sub(self.listed.reserve());
+        if !below(held, open) {
             return Err(Refusal::PendingIncoming);
         }
-        self.prefixes.check(keys)?;
-        self.pending.insert(connection, keys);
-        self.prefixes.charge(keys);
-        Ok(())
+        self.prefixes.check_handshake(keys, Transport::Tcp)?;
+        self.prefixes.charge_handshake(keys, Transport::Tcp);
+        Ok(Slot::Open)
+    }
+
+    /// Takes a QUIC slot, and a part of the QUIC shares of `keys`.
+    fn take_quic(&mut self, keys: SourceKeys) -> Result<Slot, Refusal> {
+        if !below(self.pending_quic, self.limits.max_pending_quic) {
+            return Err(Refusal::PendingQuic);
+        }
+        self.prefixes.check_handshake(keys, Transport::Quic)?;
+        self.prefixes.charge_handshake(keys, Transport::Quic);
+        self.pending_quic += 1;
+        Ok(Slot::Quic)
+    }
+
+    /// Takes `connection` out of the handshakes and gives back all that it held there.
+    /// The handshake that ended, or `None` when it was in none.
+    fn end_handshake(&mut self, connection: ConnectionId) -> Option<Handshake> {
+        let handshake = self.pending.remove(&connection)?;
+        match handshake.slot {
+            Slot::Open => self
+                .prefixes
+                .release_handshake(handshake.keys, Transport::Tcp),
+            Slot::Listed(address) => self.listed.give_back(address),
+            Slot::Quic => {
+                self.pending_quic = self.pending_quic.saturating_sub(1);
+                self.prefixes
+                    .release_handshake(handshake.keys, Transport::Quic);
+            }
+        }
+        Some(handshake)
     }
 
     /// Admits an incoming connection that finished its handshake with `peer`.
@@ -212,14 +341,15 @@ impl ConnectionLedger {
         connection: ConnectionId,
         peer: PeerId,
     ) -> Result<(), Refusal> {
-        let Some(keys) = self.pending.remove(&connection) else {
-            return Err(Refusal::NotPending);
-        };
-        self.prefixes.release_pending(keys);
-        if let Err(refusal) = self.check_established_inbound(&peer) {
-            self.prefixes.release_combined(keys);
-            return Err(refusal);
+        let Handshake { keys, slot } = self.end_handshake(connection).ok_or(Refusal::NotPending)?;
+        match slot {
+            // An open slot was counted in the share from its start, so only a listed
+            // address that finished in between can have taken its place.
+            Slot::Open | Slot::Quic => self.prefixes.check_combined(keys)?,
+            Slot::Listed(_) => self.prefixes.check_finished(keys)?,
         }
+        self.check_established_inbound(&peer)?;
+        self.prefixes.charge_combined(keys);
         let configured = self.configured_peers.contains(&peer);
         if !configured {
             self.strangers += 1;
@@ -283,10 +413,7 @@ impl ConnectionLedger {
     /// Forgets `connection` wherever it is: it closed, failed its handshake or
     /// was refused by another rule. Safe to call more than once.
     pub fn forget(&mut self, connection: ConnectionId) {
-        if let Some(keys) = self.pending.remove(&connection) {
-            self.prefixes.release_pending(keys);
-            self.prefixes.release_combined(keys);
-        }
+        self.end_handshake(connection);
         if let Some(inbound) = self.inbound.remove(&connection) {
             if !inbound.configured {
                 self.strangers = self.strangers.saturating_sub(1);
@@ -303,10 +430,17 @@ impl ConnectionLedger {
         }
     }
 
-    /// Incoming connections still in their handshake.
+    /// Incoming TCP connections still in their handshake, those in the slots of listed
+    /// addresses included.
     #[must_use]
     pub fn pending_incoming(&self) -> usize {
-        self.pending.len()
+        self.pending.len().saturating_sub(self.pending_quic)
+    }
+
+    /// Incoming QUIC connections still in their handshake.
+    #[must_use]
+    pub fn pending_quic(&self) -> usize {
+        self.pending_quic
     }
 
     /// Established incoming connections.
@@ -320,12 +454,13 @@ impl ConnectionLedger {
     pub fn is_empty(&self) -> bool {
         let held = [
             self.pending.len(),
+            self.pending_quic,
             self.inbound.len(),
             self.peer_of.len(),
             self.per_peer.len(),
             self.strangers,
         ];
-        held.iter().all(|count| *count == 0) && self.prefixes.is_empty()
+        held.iter().all(|count| *count == 0) && self.listed.is_empty() && self.prefixes.is_empty()
     }
 }
 
@@ -337,6 +472,10 @@ fn below(held: usize, limit: u32) -> bool {
 #[cfg(test)]
 mod ipv6_tests;
 #[cfg(test)]
+mod listed_tests;
+#[cfg(test)]
+mod quic_tests;
+#[cfg(test)]
 mod reserve_tests;
 
 #[cfg(test)]
@@ -345,6 +484,7 @@ mod tests {
 
     const LIMITS: GateLimits = GateLimits {
         max_pending_incoming: 3,
+        max_pending_quic: 3,
         max_established_incoming: 2,
         max_established_per_peer: 2,
         max_incoming_per_prefix: 2,
@@ -367,6 +507,7 @@ mod tests {
     fn limits_within_a_smaller_total_have_no_share_above_it() {
         let node = GateLimits {
             max_pending_incoming: 128,
+            max_pending_quic: 256,
             max_established_incoming: 118,
             max_established_per_peer: 8,
             max_incoming_per_prefix: 16,
@@ -602,6 +743,18 @@ mod tests {
             assert!(ledger.admit_pending(id(1), &here()).is_err());
             assert!(ledger.is_empty());
         }
+        let mut ledger = ConnectionLedger::new(
+            GateLimits {
+                max_pending_quic: 0,
+                ..LIMITS
+            },
+            HashSet::new(),
+        );
+        assert_eq!(
+            ledger.admit_pending(id(1), &from("/ip4/203.0.113.7/udp/40000/quic-v1")),
+            Err(Refusal::PendingQuic)
+        );
+        assert!(ledger.is_empty());
         let mut ledger = ConnectionLedger::new(
             GateLimits {
                 max_established_per_peer: 0,

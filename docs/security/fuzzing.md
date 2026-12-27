@@ -41,8 +41,8 @@ harness resolves fails, an unlisted product-only pair fails (a product member th
 which lifts a parser bound would leave the fuzzed parser stricter than the shipped one), a listed pair
 that no longer differs fails as stale, and a package resolved twice fails; no manifest or cargo
 configuration sets a panic abort. It runs before every fuzz run and in `just ci-selftest`. A bump of
-any package the product crates of the harness reach fails it until the fuzz lock follows; a bump of zbus or
-of its closure also needs the known-panic rows measured again, and the run is repeated.
+any package the product crates of the harness reach fails it until the fuzz lock follows; after a bump of
+zbus or of its closure the run is repeated.
 
 ## Targets
 
@@ -128,7 +128,7 @@ types, never a seam of the adapter. A reply that does not decode proves nothing.
 | --- | --- | --- |
 | HIGH | an abort by an unsafe precondition, a signal or a stack overflow; O1; O5; O6; `Absent` outside O4; a prepare or create `Ok` outside O7 or O8; a wrong length or value outside O9; a call outside the closed list or to a wrong destination (O2, O3), a second connection inside one operation included (O10); an answer outside the mark window (O11) | stops the work until fixed, no merge; the artifact and its stack go on the finding |
 | MEDIUM | a hang past the operation deadline or the libFuzzer `-timeout=30`; a panic outside the adapter's worker; an out-of-memory over 2048 MB | stops the work until fixed, no merge |
-| LOW | a panic caught by the adapter's scope join with a `Temporary` answer | does not stop: a finding, a new known-panic row, a reproducing case, a new run |
+| LOW | a panic caught by the adapter's scope join with a `Temporary` answer | does not stop: the steps of "A new panic" below |
 | LOW | an abort of `zbus_message` on frame bytes whose length is not their `frame_length` that does not reproduce through the reachability step below | does not stop: a finding with the artifact, a test in `fuzz/tests/parser.rs` that replays the artifact through `run_through_reader` and pins that it does not abort, and a new replay on every bump of `zbus` (its reader may change) |
 
 Reachability step (`zbus_message` only). An abort of `zbus_message` on frame bytes (the input after byte 0)
@@ -146,14 +146,16 @@ libFuzzer aborts and writes the artifact. Debug assertions are on, so std's chec
 (`get_unchecked`, `from_raw_parts`, `new_unchecked`), overflows and zbus' own `debug_assert` abort too. There
 is no `catch_unwind` in the harness.
 
-## Known panics
+## A new panic
 
-A row is one exact place in `zbus`: its version, the file and the line, with a reproducing input. A panic at
-a row on the adapter's worker thread (unnamed, and not the fuzzing thread) unwinds to the adapter's scope
-join; every other panic aborts. A bump of `zbus` leaves every row stale, so each panic aborts again until the
-rows are measured anew.
-
-The table has no row: no input is known to panic in `zbus` 6.9.0, so every panic aborts.
+No input is known to panic in `zbus` 6.9.0, and no list lets a panic pass: every panic, on the adapter's
+worker thread too, aborts the run and writes its artifact. Only `secret_service_reply` starts that worker: a
+panic there is replayed from its artifact in a test of `fuzz/tests/reply.rs`, where a panic unwinds as it does
+in the product. When the adapter's scope join catches it and the answer is `Temporary`, it is the LOW row of
+the crash rule; any other end, and a panic of any other target, is ranked by the other rows. A LOW panic
+becomes a finding below, the test stays and pins the answer, and the target runs again once the panic is gone
+(a fixed `zbus`). Until then a run that meets the panic again ends there and counts as failed, and the inputs
+behind the panic are not fuzzed.
 
 ## Findings
 
@@ -219,7 +221,7 @@ harness is fixed, the input is kept as a seed, and the run is repeated.
 ## Controls
 
 - `just fuzz-run 30 canary` must fail and name its artifact: the canary target panics on the prefix
-  `canary`, and no row can hide it. It matches the prefix one byte at a time, each byte behind its own
+  `canary`. It matches the prefix one byte at a time, each byte behind its own
   branch, so every matched byte is a coverage feature and its seed `canar` stays in the corpus, one byte
   from the panic. A whole-prefix comparison does not work as a control: the compiler turns it into one wide
   compare (two loads, xor with the constant, compare with zero), which gives libFuzzer no edge per byte and
@@ -260,7 +262,7 @@ every input on a real libsignal session: no fake crypto.
 | `directory_wire` | F2, `/pigeon/directory/0` | `DirectoryRequest` (strict and keep-unreadable), `DirectoryResponse`, `DeviceBundle`, `PrekeyBatch`, the node codec with a large and a 256-byte budget, the client codec |
 | `identity_records` | F3, spec sections 3.1 and 3.6.4 | `Signed<IdentityDoc>`, `Signed<DeviceList>`, `Signed<Profile>` decode; the handle record: `SignedHandleEntry::decode`, then `PendingHandleEntry::check` (steps 1 to 8, no signature) under a fixed clock, network and reserved list and under the full-handle and the name key of the seed name; a record passes under the key it is signed for and is refused under the other |
 | `message_layers` | F4, inbox blob and plaintext | `Envelope`, the three unpadders, `FrameLayout::locate` with the frame binding, `EnvelopeLayout::locate` |
-| `grants_and_proofs` | F5, fixed layouts of `pigeon-crypto` | `WriteGrant` (strict and prefix), the four public keys, the 64-byte proofs and signatures, `BlobDigest`, `IdentityPqPublicKey`, `HistoryHeader`, the prekey bundle |
+| `grants_and_proofs` | F5, fixed layouts of `pigeon-crypto` | `WriteGrant` (strict and prefix), the four public keys, the 64-byte proofs and signatures, `BlobDigest`, `IdentityPqPublicKey`, `HistoryHeader`, the prekey bundle, the object manifest with the first block of its object |
 | `linking` | F6, device linking | `LinkingBundle`, `LinkingFingerprint`, `LinkingCode`, the provisioning payload, the reply and the padded reply |
 | `contact_card` | F7 | `ContactCard::decode` |
 | `webp_image` | F8 | `validate_received` and `decode_rgb` of `pigeon-image` under every received-image role |
@@ -459,7 +461,7 @@ repeated. The table of the run goes under "Results".
 ## Results
 
 The first runs (one hour per target) are recorded here when they have run: executions per second per
-operation, coverage and features at 50 and 60 minutes, the number of known-panic hits, and any finding.
+operation, coverage and features at 50 and 60 minutes, and any finding.
 Each run starts from an empty output folder on the volume `pigeon-fuzz-out` (`<target>/corpus`,
 `<target>/artifacts`, `<target>/run.log`), so a row is one fresh run from the generated seeds.
 
@@ -510,7 +512,7 @@ outside the repository. The status lines of libFuzzer carry no clock, so the
 50 and 60 minute columns use the last status line whose executions over its average rate stay under 3000 s
 and 3600 s; the corpus is the `corp:` count of the last status line; the largest input is the `max_len`
 libFuzzer reports at start (`-max_len` is not set; it is the largest seed, each family's over-cap seed, or
-the libFuzzer default of 4096). Known-panic hits: none (no `panicked` line in any counted run; the one of
+the libFuzzer default of 4096). Panics: none (no `panicked` line in any counted run; the one of
 the first call set is harness fault H1). Findings: none; D1 and F1 to F2 above are from earlier runs. The
 `create` rate is now about a third of the `raw_output` rate: the cost of the create chain (R1), the honest
 prepare and two atomic writes on tmpfs per exec, shows in this run, where four fuzzers shared the host.

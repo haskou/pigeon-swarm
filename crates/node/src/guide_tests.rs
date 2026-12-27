@@ -740,7 +740,7 @@ fn a_guide_without_the_floor_or_a_named_fix_is_reported() {
 /// the two documents that hold it must read the same word for word; a change
 /// here is a change of the signed text. The signature marker and its date stand
 /// outside it, in the surrounding text.
-const SIGNED_QUIC_RESIDUAL: &str = "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 16 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured";
+const SIGNED_QUIC_RESIDUAL: &str = "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, the node starts a handshake for every Initial before it knows whether the source address is real, and a whole opening message makes it pay an X25519 key agreement, an ML-KEM-768 encapsulation and a P-256 signature; the node does not cap that cost, the firewall rule of the node guide does, at 50 Initials a second (burst 100) from one IPv4 address or IPv6 /56 and 2 000 a second in all; without the rule, 10 000 spoofed Initials a second cut a running transfer from 943 to 900 Mbit/s and made 36 of 36 QUIC connects fail, as it does with the rule; with the rule the transfer kept 937 Mbit/s; QUIC handshakes have 256 slots of their own, 8 for each source, each held for up to 5 s, so about 52 spoofed Initials a second (about 62 KB/s) from 32 or more addresses refuse nearly every new QUIC connection, with or without the rule, and 8 every 5 s that carry the address of one client refuse the new QUIC connections of that client; no spoofed Initial takes a TCP slot or a TCP share, so new TCP connections are still accepted, more slowly when the flood uses up the processor; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood; limit numbers are the defaults, the 52 a second, the 32 addresses and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured";
 
 /// The documents that hold [`SIGNED_QUIC_RESIDUAL`] verbatim, by path from the
 /// repository root.
@@ -792,6 +792,71 @@ fn a_changed_or_repeated_signed_text_is_reported() {
     );
     assert_eq!(occurrences_of(signed, &changed), 0);
     assert_eq!(occurrences_of(signed, ""), 0);
+}
+
+/// The firewall rule of the guide for a QUIC listener, word for word, as
+/// `nft -f` loads it. `e2e/harness/quic_filter.sh` cuts the rule out of the guide
+/// and shows what it stops, so a change here needs a run of that script.
+const QUIC_FILTER: &str = r"define quic_port = 4001
+
+table inet pigeon_quic {
+  set sources_v4 { type ipv4_addr; size 65536; flags dynamic,timeout; timeout 5s; }
+  set sources_v6 { type ipv6_addr; size 65536; flags dynamic,timeout; timeout 5s; }
+
+  counter fragments { }
+  counter initials { }
+  counter over_source_rate { }
+  counter over_port_rate { }
+
+  chain initials_in {
+    counter name initials
+    update @sources_v4 { ip saddr limit rate over 50/second burst 100 packets } counter name over_source_rate drop
+    update @sources_v6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over 50/second burst 100 packets } counter name over_source_rate drop
+    limit rate over 2000/second burst 2000 packets counter name over_port_rate drop
+  }
+
+  chain prerouting {
+    type filter hook prerouting priority raw; policy accept;
+    udp dport $quic_port ip frag-off & 0x2000 != 0 counter name fragments drop
+    udp dport $quic_port frag more-fragments 1 counter name fragments drop
+    udp dport $quic_port @th,64,8 & 0xb0 == 0x80 goto initials_in
+  }
+}
+";
+
+/// What is wrong with the firewall rule in `guide`.
+fn quic_filter_problems(guide: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let tables = guide.matches("table inet pigeon_quic {").count();
+    if tables != 1 {
+        found.push(format!("the guide holds {tables} firewall rules, not 1"));
+    }
+    if !guide.contains(&format!("\n```\n{QUIC_FILTER}```\n")) {
+        found.push("the firewall rule is not the one that was tested".to_owned());
+    }
+    found
+}
+
+#[test]
+fn the_guide_holds_the_tested_firewall_rule_for_quic_once() {
+    let found = quic_filter_problems(&real_guide());
+    assert!(found.is_empty(), "docs/guide/node.md: {found:#?}");
+}
+
+#[test]
+fn a_firewall_rule_that_is_repeated_or_lacks_any_line_is_reported() {
+    let lines: Vec<&str> = QUIC_FILTER.split_inclusive('\n').collect();
+    for left_out in 0..lines.len() {
+        let mut kept = lines.clone();
+        let line = kept.remove(left_out);
+        let found = quic_filter_problems(&edited(QUIC_FILTER, &kept.concat()));
+        assert!(!found.is_empty(), "nothing reports the lack of `{line}`");
+    }
+    let twice = edited(QUIC_FILTER, &format!("{QUIC_FILTER}{QUIC_FILTER}"));
+    assert!(has_message(
+        &quic_filter_problems(&twice),
+        "2 firewall rules"
+    ));
 }
 
 /// The bullet of `adr` that starts with `marker`, white space collapsed: from

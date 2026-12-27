@@ -173,6 +173,13 @@ const fn network_access_proof::ProvenDevice::key(&self)->&DeviceAuthPublicKey
 const fn node_pow::NodeProof::to_bytes(self)->[u8;PROOF_LEN]
 const fn node_pow::PowDifficulty::bits(self)->u8
 const fn node_pow::PowDifficulty::new(bits:u8)->Result<Self,DifficultyOutOfRange>
+const fn object_blocks::VerifiedBlock<'block>::bytes(&self)->&'block[u8] in impl<'block>
+const fn object_blocks::VerifiedBlock<'block>::index(&self)->u64 in impl<'block>
+const fn object_blocks::VerifiedBlock<'block>::is_last(&self)->bool in impl<'block>
+const fn object_blocks::VerifiedBlock<'block>::leaf_hash(&self)->&[u8;OBJECT_HASH_BYTES] in impl<'block>
+const fn object_blocks::VerifiedManifest::manifest(&self)->&ObjectManifest
+const fn object_blocks::VerifiedManifest::object_root(&self)->&ObjectRoot
+const fn object_blocks::build::ObjectBuilder::new(block_size:BlockSize)->Self
 const fn prekey_batch::SignedPrekeyBatch::body_digest(&self)->&[u8;32]
 const fn prekey_batch::SignedPrekeyBatch::device(&self)->&RemoteDevice
 const fn prekey_batch::SignedPrekeyBatch::sequence(&self)->u64
@@ -383,6 +390,11 @@ derive Clone for node_pow::NodeProof
 derive Clone for node_pow::PowDifficulty
 derive Clone for node_pow::ProofRefusal
 derive Clone for node_pow::SolveRefusal
+derive Clone for object_blocks::BlockError
+derive Clone for object_blocks::RangeError
+derive Clone for object_blocks::VerifiedManifest
+derive Clone for object_blocks::build::BuildError
+derive Clone for object_blocks::build::LeavesError
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
@@ -492,6 +504,10 @@ derive Copy for node_pow::NodeProof
 derive Copy for node_pow::PowDifficulty
 derive Copy for node_pow::ProofRefusal
 derive Copy for node_pow::SolveRefusal
+derive Copy for object_blocks::BlockError
+derive Copy for object_blocks::RangeError
+derive Copy for object_blocks::build::BuildError
+derive Copy for object_blocks::build::LeavesError
 derive Copy for prekeys::StaticPrekeyIds
 derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
@@ -607,6 +623,12 @@ derive Debug for node_pow::NodeProof
 derive Debug for node_pow::PowDifficulty
 derive Debug for node_pow::ProofRefusal
 derive Debug for node_pow::SolveRefusal
+derive Debug for object_blocks::BlockError
+derive Debug for object_blocks::RangeError
+derive Debug for object_blocks::RangeVerifier
+derive Debug for object_blocks::VerifiedManifest
+derive Debug for object_blocks::build::BuildError
+derive Debug for object_blocks::build::LeavesError
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for prekeys::StaticPrekeyIds
@@ -740,6 +762,10 @@ derive Eq for node_pow::NodeProof
 derive Eq for node_pow::PowDifficulty
 derive Eq for node_pow::ProofRefusal
 derive Eq for node_pow::SolveRefusal
+derive Eq for object_blocks::BlockError
+derive Eq for object_blocks::RangeError
+derive Eq for object_blocks::build::BuildError
+derive Eq for object_blocks::build::LeavesError
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for prekeys::StaticPrekeyIds
@@ -791,6 +817,10 @@ derive Error for node_pow::DifficultyOutOfRange
 derive Error for node_pow::NodeKeyRefusal
 derive Error for node_pow::ProofRefusal
 derive Error for node_pow::SolveRefusal
+derive Error for object_blocks::BlockError
+derive Error for object_blocks::RangeError
+derive Error for object_blocks::build::BuildError
+derive Error for object_blocks::build::LeavesError
 derive Error for secret_payload::SecretPayloadError
 derive Error for session::binding::BindingError
 derive Error for session::linking::error::ProvisioningError
@@ -926,6 +956,10 @@ derive PartialEq for node_pow::NodeProof
 derive PartialEq for node_pow::PowDifficulty
 derive PartialEq for node_pow::ProofRefusal
 derive PartialEq for node_pow::SolveRefusal
+derive PartialEq for object_blocks::BlockError
+derive PartialEq for object_blocks::RangeError
+derive PartialEq for object_blocks::build::BuildError
+derive PartialEq for object_blocks::build::LeavesError
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for prekeys::StaticPrekeyIds
@@ -998,6 +1032,10 @@ enum node_keys::NodeKeyFileError
 enum node_pow::NodeKeyRefusal
 enum node_pow::ProofRefusal
 enum node_pow::SolveRefusal
+enum object_blocks::BlockError
+enum object_blocks::RangeError
+enum object_blocks::build::BuildError
+enum object_blocks::build::LeavesError
 enum random::uniform::UniformUse
 enum secret_payload::SecretPayloadError
 enum seed::paper_check::PaperCheck
@@ -1374,6 +1412,14 @@ fn node_keys::seal_new_node_secret(_charter:&NodeCharter,key:&OperatorKey,instan
 fn node_pow::check_node_key(key:&[u8;32])->Result<(),NodeKeyRefusal>
 fn node_pow::solve_node_proof(key:&[u8;32],difficulty:PowDifficulty)->Result<NodeProof,SolveRefusal>
 fn node_pow::verify_node_proof(key:&[u8;32],proof:&[u8],floor:PowDifficulty)->Result<NodeProof,ProofRefusal>
+fn object_blocks::RangeVerifier::accept<'block>(&mut self,proof:&[u8],ciphertext_block:&'block[u8])->Result<VerifiedBlock<'block>,BlockError>
+fn object_blocks::VerifiedManifest::open(object_root:&ObjectRoot,bytes:&[u8])->Result<Self,ManifestError>
+fn object_blocks::VerifiedManifest::open_described(object_root:&ObjectRoot,object_len:u64,bytes:&[u8])->Result<Self,ManifestError>
+fn object_blocks::VerifiedManifest::range(&self,first:u64,count:u64)->Result<RangeVerifier,RangeError>
+fn object_blocks::build::BlockTree::from_leaves(manifest:&VerifiedManifest,leaf_hashes:Vec<[u8;OBJECT_HASH_BYTES]>)->Result<Self,LeavesError>
+fn object_blocks::build::BlockTree::proof(&self,index:u64)->Option<Vec<u8>>
+fn object_blocks::build::ObjectBuilder::finish(mut self)->Result<(VerifiedManifest,BlockTree),BuildError>
+fn object_blocks::build::ObjectBuilder::push(&mut self,ciphertext_block:&[u8])->Result<(),BuildError>
 fn password::Password::for_set(typed:&str)->Result<Self,PasswordError>
 fn password::Password::for_unlock(typed:&str)->Result<Self,PasswordError>
 fn password::first_unassigned_position(typed:&str)->Option<NonZeroUsize>
@@ -1660,6 +1706,8 @@ mod mailbox_write_proof
 mod network_access_proof
 mod node_keys
 mod node_pow
+mod object_blocks
+mod object_blocks::build
 mod password
 mod prekey_batch
 mod prekeys
@@ -1814,6 +1862,11 @@ struct node_keys::SealedNodeFile
 struct node_pow::DifficultyOutOfRange
 struct node_pow::NodeProof
 struct node_pow::PowDifficulty
+struct object_blocks::RangeVerifier
+struct object_blocks::VerifiedBlock
+struct object_blocks::VerifiedManifest
+struct object_blocks::build::BlockTree
+struct object_blocks::build::ObjectBuilder
 struct password::Password
 struct prekey_batch::PrekeyBatchContent
 struct prekey_batch::SignedPrekeyBatch
@@ -2281,6 +2334,20 @@ variant node_pow::ProofRefusal::Length
 variant node_pow::ProofRefusal::UnknownVersion
 variant node_pow::SolveRefusal::Key(NodeKeyRefusal)
 variant node_pow::SolveRefusal::NoProof
+variant object_blocks::BlockError::BlockLength
+variant object_blocks::BlockError::HashMismatch
+variant object_blocks::BlockError::ProofLength
+variant object_blocks::BlockError::RangeFinished
+variant object_blocks::BlockError::RangeRefused
+variant object_blocks::RangeError::EmptyRange
+variant object_blocks::RangeError::OutOfRange
+variant object_blocks::build::BuildError::AfterShortBlock
+variant object_blocks::build::BuildError::BlockTooLong
+variant object_blocks::build::BuildError::EmptyBlock
+variant object_blocks::build::BuildError::NoBlocks
+variant object_blocks::build::BuildError::ObjectTooLong
+variant object_blocks::build::LeavesError::Count
+variant object_blocks::build::LeavesError::RootMismatch
 variant random::uniform::UniformUse::OutboxRetryJitter
 variant random::uniform::UniformUse::RecheckInterval
 variant random::uniform::UniformUse::RecheckNode

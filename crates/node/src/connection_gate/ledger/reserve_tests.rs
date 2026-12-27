@@ -14,6 +14,7 @@ use crate::connection_gate::source_prefix::PrefixLengths;
 /// slots, 16 connections and 8 handshakes per source prefix, a reserve of 15.
 const DEFAULTS: GateLimits = GateLimits {
     max_pending_incoming: 128,
+    max_pending_quic: 256,
     max_established_incoming: 128,
     max_established_per_peer: 4,
     max_incoming_per_prefix: 16,

@@ -11,11 +11,13 @@
 //! requester that went away cannot receive.
 //! [`budget`] is the one ledger of bytes in flight that both codecs of the node
 //! reserve from, [`notify`] the stream layer of the two notify protocols
-//! (ADR 0036), and [`transport`] the stream limit and the windows of a node
-//! connection and of a client connection (ADR 0021 section 2.14).
+//! (ADR 0036), [`bulk`] the stream layer of large transfers with its limits
+//! (ADR 0009 section 2.8), and [`transport`] the stream limit and the windows
+//! of a node connection and of a client connection (ADR 0021 section 2.14).
 
 pub mod answer;
 pub mod budget;
+pub mod bulk;
 pub mod dial_filter;
 pub mod directory;
 pub mod mailbox_v1;

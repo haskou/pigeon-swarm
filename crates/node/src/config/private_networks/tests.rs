@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Which flags describe private networks, and the share of the connections that
-//! the networks take.
+//! Which flags describe private networks, the share of the connections that the networks
+//! take, and the handshake slots that they keep for their listed peers.
 
 use std::net::Ipv6Addr;
 
@@ -8,6 +8,7 @@ use clap::Parser as _;
 use libp2p::swarm::ConnectionId;
 
 use super::*;
+use crate::config::test_support::private_peers;
 use crate::connection_gate::{ConnectionLedger, GateLimits, Refusal};
 
 /// Two valid peer ids.
@@ -437,4 +438,135 @@ fn no_share_of_a_source_is_above_the_share_of_the_network() {
     };
     // At the defaults only the caps of an IPv6 `/32`, 64 and 32, are above 16.
     assert_eq!(private, expected);
+}
+
+/// One connection of host number `host` of a range that no list names.
+fn stranger(host: u32) -> Multiaddr {
+    let address = u32::from(std::net::Ipv4Addr::new(198, 18, 0, 0)) + host;
+    Multiaddr::from(std::net::Ipv4Addr::from(address)).with(Protocol::Tcp(4001))
+}
+
+/// Opens handshakes until the pool of `ledger` refuses one, `share` from each address:
+/// how many slots they hold and how many addresses it took.
+fn fill_with_strangers(ledger: &mut ConnectionLedger, share: u32) -> (u32, u32) {
+    for held in 0..1_000 {
+        let id = ConnectionId::new_unchecked(usize::try_from(held).unwrap());
+        if let Err(refusal) = ledger.admit_pending(id, &stranger(held / share)) {
+            assert_eq!(refusal, Refusal::PendingIncoming, "after {held}");
+            return (held, held.div_ceil(share));
+        }
+    }
+    panic!("the pool never fills");
+}
+
+/// The ledger of the one private network of `arguments`, as the node builds it.
+fn private_ledger(arguments: &[&str]) -> ConnectionLedger {
+    let config = parsed(arguments);
+    config.validate().unwrap();
+    let networks = config.private_networks().unwrap();
+    ConnectionLedger::from_config(config.private_gate_config(&networks[0]).unwrap())
+}
+
+#[test]
+fn each_private_network_lists_the_addresses_of_its_own_peers_only() {
+    // Two peers of `0a` behind one address, and one peer of `0b`.
+    let peers = [
+        format!("0a=/ip4/192.0.2.1/tcp/1/p2p/{}", PeerId::random()),
+        format!("0a=/ip4/192.0.2.1/tcp/2/p2p/{}", PeerId::random()),
+        format!("0b=/ip4/192.0.2.2/tcp/1/p2p/{}", PeerId::random()),
+    ]
+    .join(",");
+    let config = parsed(&["--private-network", "0a,0b", "--private-peer", &peers]);
+    config.validate().unwrap();
+    let networks = config.private_networks().unwrap();
+    let kept: Vec<(bool, bool, u32)> = networks
+        .iter()
+        .map(|network| {
+            let listed = config.private_gate_config(network).unwrap().listed_sources;
+            let holds = |n: u8| {
+                let address = Multiaddr::from(std::net::Ipv4Addr::new(192, 0, 2, n));
+                listed.listed(&address).is_some()
+            };
+            (holds(1), holds(2), listed.reserve())
+        })
+        .collect();
+    assert_eq!(kept, [(true, false, 2), (false, true, 2)]);
+}
+
+#[test]
+fn the_public_instance_and_a_network_without_peers_keep_the_whole_pool() {
+    let private = private_peers("0b", MAX_PRIVATE_PEERS).join(",");
+    let peer = format!("/ip4/192.0.2.1/tcp/1/p2p/{}", PEERS[0]);
+    let config = parsed(&[
+        "--private-network",
+        "0a,0b",
+        "--private-peer",
+        &private,
+        "--peer",
+        &peer,
+    ]);
+    config.validate().unwrap();
+    let networks = config.private_networks().unwrap();
+    for gate in [
+        parsed(&[]).gate_config().unwrap(),
+        config.gate_config().unwrap(),
+        config.private_gate_config(&networks[0]).unwrap(),
+    ] {
+        let mut ledger = ConnectionLedger::from_config(gate);
+        assert_eq!(fill_with_strangers(&mut ledger, 8), (128, 16));
+    }
+}
+
+#[test]
+fn eight_prefixes_never_fill_the_slots_that_are_open_to_strangers() {
+    // The smallest pool and the largest share that the node accepts. 59 places leave the
+    // shares of a network as the flags give them.
+    for (pool, share, addresses) in [("11", 1, 1), ("25", 1, 8), ("128", 13, 8)] {
+        let peers = private_peers("0a", addresses).join(",");
+        let share_text = share.to_string();
+        let wide = if share == 1 { "8" } else { "32" };
+        let mut ledger = private_ledger(&[
+            "--private-network",
+            "0a",
+            "--private-peer",
+            &peers,
+            "--private-max-incoming-connections",
+            "59",
+            "--max-pending-incoming",
+            pool,
+            "--max-pending-per-prefix",
+            &share_text,
+            "--max-pending-per-ipv6-48",
+            &share_text,
+            "--max-pending-per-ipv6-32",
+            wide,
+        ]);
+        let case = format!("pool {pool}, share {share}, {addresses} addresses");
+        let (held, prefixes) = fill_with_strangers(&mut ledger, share);
+        let reserve = 2 * u32::try_from(addresses).unwrap();
+        assert_eq!(held, pool.parse::<u32>().unwrap() - reserve, "{case}");
+        assert!(
+            prefixes > 8,
+            "{case}: {prefixes} prefixes fill the open slots"
+        );
+        for n in 0..2 * addresses {
+            let host = u8::try_from(1 + n / 2).unwrap();
+            let listed = Multiaddr::from(std::net::Ipv4Addr::new(192, 0, 2, host))
+                .with(Protocol::Tcp(50_000));
+            let id = ConnectionId::new_unchecked(10_000 + n);
+            assert_eq!(ledger.admit_pending(id, &listed), Ok(()), "{case}");
+        }
+    }
+}
+
+#[test]
+fn the_open_slots_of_a_private_network_take_sixteen_to_fourteen_addresses() {
+    // Threat model 2.9: the open slots at the defaults, and the IPv4 addresses that fill
+    // them at 8 handshakes each.
+    for (listed, filled) in [(1, (126, 16)), (4, (120, 15)), (8, (112, 14))] {
+        let peers = private_peers("0a", listed).join(",");
+        let mut ledger = private_ledger(&["--private-network", "0a", "--private-peer", &peers]);
+        let held = fill_with_strangers(&mut ledger, 8);
+        assert_eq!(held, filled, "{listed} listed addresses");
+    }
 }

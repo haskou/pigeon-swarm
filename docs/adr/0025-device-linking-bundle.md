@@ -827,7 +827,9 @@ The record hooks are `#[inline(never)]` so their mangled path
   id, the account id, the intro queue key, the device address, the linking
   fingerprint, the device fingerprint, the profile image reference and the
   prekey batch digest), plus the SHA-512 rounds of the safety number
-  (`SafetyNumber::between`, ADR 0001 section 2.11).
+  (`SafetyNumber::between`, ADR 0001 section 2.11), plus the bytes fed to
+  BLAKE3 for a large object (`object_blocks`: the object root, each block, and
+  64 bytes for each join; ADR 0009 section 2.1).
 
 The counts cover Pigeon's own verifiers and hash sites only. The checks that
 libsignal makes inside session setup and message decryption (its own

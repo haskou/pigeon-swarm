@@ -46,6 +46,7 @@ async fn errors_with(rule: &Rule, case: &str) -> [SdkError; 2] {
     plan.set_rules([rule.clone()]);
     let resent = created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await
         .err()

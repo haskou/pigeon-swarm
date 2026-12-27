@@ -424,14 +424,16 @@ mod receive_rotation {
     };
 
     use pigeon_platform::clock::{ManualClock, SystemClock};
-    use pigeon_sdk::{Messenger, NetworkId, NetworkNodes, NodeRoles, Profile};
+    use pigeon_sdk::{Messenger, NetworkId, NodeRoles, Profile};
 
     use super::super::receive;
     use super::*;
     use crate::{
         args::{NetworkIdBytes, ReceiveArgs},
         input::read_input,
-        notice_support::{Fixture, account_with_a_second_device, observe_served_list, reopen},
+        notice_support::{
+            Fixture, account_with_a_second_device, observe_served_list, remove_at_the_node, reopen,
+        },
         notices::NoticeReporter,
     };
 
@@ -484,19 +486,7 @@ mod receive_rotation {
             drop(messenger.publish_inbox(&network(), &roles).await.unwrap());
         });
         observe_served_list(&first, &fixture.seed, &fixture.address);
-        let second = reopen(&fixture.second_profile, PASSWORD.as_bytes());
-        block_on(async {
-            let connector = crate::notice_support::connector();
-            let nodes = [NetworkNodes::new(
-                NetworkId::public(),
-                vec![fixture.address.clone()],
-            )];
-            let authorization = second.authorize(PASSWORD.as_bytes()).unwrap();
-            second
-                .revoke_own_key_in_networks(authorization, &connector, &nodes)
-                .await
-                .unwrap();
-        });
+        remove_at_the_node(&fixture.address, &fixture.second_profile);
         observe_served_list(&first, &fixture.seed, &fixture.address);
         let mailbox = first
             .mailbox_for_test(&network())

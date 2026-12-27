@@ -69,11 +69,10 @@ What the design already fixes, which this ADR keeps:
   ADR 0010 amendment line and section 2.3.1].
 - The node key of a network is an Ed25519 key. The only entry of `NODE_KEY_SIGNING_DOMAINS` today is the envelope
   domain `pigeon.rendezvous-envelope.v1` [S, `crates/proto/src/signing_domains/registry.rs`; ADR 0001 section 2.3.1].
-- The data plane splits objects into blocks "identified and verified with streaming BLAKE3", each block "verified on
-  arrival against the signed manifest" [S, design 4.3, decided by the verdict of ADR 0009]. The study cites this as
-  ADR 0009; ADR 0009 itself does not publish it. Not decided: the manifest format and the block size, a configuration
-  value (O3). Rule (c) needs only that a block is a byte string of the configured block size that the challenger can
-  hold whole.
+- The data plane splits objects into blocks that are identified and verified with BLAKE3, each block on arrival
+  against the manifest, authenticated by its root inside the end-to-end encrypted message [S, design 4.3, ADR 0009
+  section 2.1, which fixes the manifest and the range of the block size (O3)]. Rule (c) needs only that a block is a
+  byte string of the block size of its object that the challenger can hold whole.
 
 ## 2. Decision
 
@@ -645,8 +644,8 @@ weighs less, so it gets fewer objects and gains no power over placement; below `
 No integrity effect. *Closes it:* inherent.
 
 **T3. Placement bias by grinding node keys.** *Attacker:* generates node keys until its nodes score best for a chosen
-key, to hold all `k` copies of it and withhold it (a copy it altered fails the BLAKE3 check against the signed
-manifest on the reader, design 4.3). *Bound today:* the score is a hash of the node key and the key, so a key must be
+key, to hold all `k` copies of it and withhold it (a copy it altered fails the BLAKE3 check against the manifest,
+authenticated by its root inside the end-to-end encrypted message, on the reader, design 4.3). *Bound today:* the score is a hash of the node key and the key, so a key must be
 ground for each target; one node among `N` is a holder of a given key with probability about `k / N`, so a node costs
 about `N / k` candidates, and holding all `k` costs `k` identities each with its proof of work; the diversity filter
 counts several identities in one domain (certificate owner, observed prefix) as one, so the identities must also sit
@@ -782,8 +781,8 @@ node that no member can reach cannot hold data for the network.
   is deleted silently; the rule that releases them is not decided here. Closing: the repair work, M2.6b.
 - **O2. What a mailbox re-registration after total loss means** under "first writer wins". Closing: the mailbox
   renewal and re-register work, M2.7, with a security review.
-- **O3. The manifest format and the block size** are not decided here; blocks are BLAKE3 under a signed manifest
-  (section 1). Rule (c) assumes only a whole block of the configured size. Closing: the data-plane work, M2.3b.
+- **O3.** Decided in ADR 0009 section 2.1: a 42-byte manifest without a signature, and blocks of 64 KiB to 1 MiB. Rule
+  (c) assumes only a whole block.
 - **O4. The open rows of section 3:** NV 9 and NV 18 (M2.5b), NV 11 (the round cadence), NV 12, NV 19 and NV 21
   (M2.6b), and NV 14 (archive overflow stays off until it is decided).
 

@@ -520,6 +520,7 @@ async fn a_node_closed_to_new_accounts_refuses_the_first_publication_and_the_res
             plan.set_rules([rule]);
             let resent = created
                 .identity
+                .profile
                 .resend_first_publication(&connector, &node_at(1), &TestClock)
                 .await;
             assert_eq!(resent.err(), Some(SdkError::RegistrationClosed), "{op:?}");

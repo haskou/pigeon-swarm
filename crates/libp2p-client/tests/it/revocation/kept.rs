@@ -22,8 +22,7 @@ use pigeon_proto::directory::{
     DirectoryRequest, DirectoryResponse, ErrorCode, RecordKind as WireRecordKind,
 };
 use pigeon_sdk::{
-    OwnDeviceState, OwnExitError, Profile, ProfileError, ReconcileError, RecordKind,
-    RevocationError,
+    OwnDeviceState, OwnExitError, Profile, ReconcileError, RecordKind, RevocationError,
     error::{SdkError, TransportError},
 };
 
@@ -299,39 +298,6 @@ async fn a_reconcile_behind_another_profiles_authorization_signs_and_sends_nothi
     assert_eq!(plan.requests().len(), 0, "no request of any kind");
     assert_eq!(scene.kept_version(), 3, "the kept list is unchanged");
     scene.assert_served(2, &[&scene.key_b], &[]).await;
-}
-
-/// The `DeviceIdentity` receiver of the reconcile is gated as the
-/// `Profile` one is (one body, two receivers): behind the authorization of
-/// another profile it is refused for that cause before any request, and
-/// `DeviceIdentity::authorize` itself refuses a wrong password.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_identity_receiver_of_the_reconcile_is_gated_like_the_profile_one() {
-    let founded = Founded::new().await;
-    let (_folder, _other, foreign) = support::confirmed_profile_for_seed(mothers::provisioning_b());
-    let plan = FaultPlan::new([]);
-    let mut directory = through(&founded.address, &plan).await;
-
-    let result = founded
-        .identity
-        .reconcile_device_list(foreign, &mut directory, &[])
-        .await;
-
-    let error = error_of(result, "the authorization is for another account");
-    assert!(
-        matches!(error, ReconcileError::Authorization(_)),
-        "the cause is the authorization: {error:?}"
-    );
-    assert!(!error.kept(), "nothing was kept by this call");
-    assert_eq!(plan.requests().len(), 0, "no request of any kind");
-    let wrong = founded
-        .identity
-        .authorize(b"not the password of this device");
-    assert!(
-        matches!(wrong, Err(ProfileError::Protection(_))),
-        "a wrong password is a protection refusal and gives no authorization: {:?}",
-        wrong.err()
-    );
 }
 
 /// A device that revoked its own key and

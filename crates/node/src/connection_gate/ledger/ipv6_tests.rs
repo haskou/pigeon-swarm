@@ -14,6 +14,7 @@ use crate::connection_gate::source_prefix::PrefixLengths;
 /// 5 handshakes and 6 connections per `/32`.
 const LIMITS: GateLimits = GateLimits {
     max_pending_incoming: 100,
+    max_pending_quic: 100,
     max_established_incoming: 100,
     max_established_per_peer: 100,
     max_incoming_per_prefix: 2,

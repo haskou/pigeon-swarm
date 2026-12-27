@@ -50,16 +50,19 @@ use socket2::{Domain, Socket, Type};
 
 use crate::{
     ConnectError, Connecting, Connection, Error,
-    config::{Config, QuinnConfig},
+    config::{Config, ListenerSocket, QuinnConfig},
     hole_punching::hole_puncher,
     provider::Provider,
+    // pigeon: Q-R, see the module.
+    retry_socket::{RetrySender, RetrySocket},
 };
 
 // pigeon: Q-R, a flood fills the queue as fast as a loop empties it, and one task polls every
 // transport of the swarm, so the listener gives the task back after this many answers. The value
-// is `IO_LOOP_BOUND` of `quinn` 0.11.12 (`src/lib.rs`), its bound for the same reason.
-/// Most Retry packets that a listener sends in one poll.
-const MAX_RETRIES_PER_POLL: usize = 160;
+// is `IO_LOOP_BOUND` of `quinn` 0.11.12 (`src/lib.rs`), its bound for the same reason. As many
+// packets can wait for room, so a poll that finds the socket full loses none.
+/// Most new Retry packets that a listener makes in one poll, and most that wait for room.
+pub(crate) const MAX_RETRIES_PER_POLL: usize = 160;
 
 /// Implementation of the [`Transport`] trait for QUIC.
 ///
@@ -83,6 +86,9 @@ pub struct GenTransport<P: Provider> {
     // pigeon: Q-R, the setting for every listener of this transport.
     /// Whether listeners answer an unvalidated source with a Retry packet.
     retry_unvalidated_sources: bool,
+    // pigeon: Q-R, see the field of `Config`.
+    /// A layer under the socket of a listener that sends Retry packets; tests set it.
+    listener_socket: ListenerSocket,
     /// Streams of active [`Listener`]s.
     listeners: SelectAll<Listener<P>>,
     /// Dialer for each socket family if no matching listener exists.
@@ -101,6 +107,7 @@ impl<P: Provider> GenTransport<P> {
         let support_draft_29 = config.support_draft_29;
         // pigeon: Q-R, read before the config is taken apart, as the two above.
         let retry_unvalidated_sources = config.retry_unvalidated_sources;
+        let listener_socket = config.listener_socket.clone().into();
         let quinn_config = config.into();
         Self {
             listeners: SelectAll::new(),
@@ -109,10 +116,37 @@ impl<P: Provider> GenTransport<P> {
             dialer: HashMap::new(),
             waker: None,
             support_draft_29,
-            // pigeon: Q-R, see the field.
+            // pigeon: Q-R, see the fields.
             retry_unvalidated_sources,
+            listener_socket,
             hole_punch_attempts: Default::default(),
         }
+    }
+
+    // pigeon: Q-R, the endpoint of a listener that sends Retry packets keeps those that its socket
+    // refuses, and the sender gives them their turn in each poll of the listener.
+    fn new_retry_endpoint(
+        &self,
+        endpoint_config: quinn::EndpointConfig,
+        server_config: quinn::ServerConfig,
+        socket: UdpSocket,
+    ) -> Result<(quinn::Endpoint, RetrySender), Error> {
+        use crate::provider::Runtime;
+        let runtime: std::sync::Arc<dyn quinn::Runtime> = match P::runtime() {
+            #[cfg(feature = "tokio")]
+            Runtime::Tokio => std::sync::Arc::new(quinn::TokioRuntime),
+            Runtime::Dummy => return Err(Error::Io(io::Error::other("no async runtime found"))),
+        };
+        let socket = self.listener_socket.layer(runtime.wrap_udp_socket(socket)?);
+        let socket = std::sync::Arc::new(RetrySocket::new(socket));
+        let sender = RetrySender::new(std::sync::Arc::clone(&socket));
+        let endpoint = quinn::Endpoint::new_with_abstract_socket(
+            endpoint_config,
+            Some(server_config),
+            socket,
+            runtime,
+        )?;
+        Ok((endpoint, sender))
     }
 
     /// Create a new [`quinn::Endpoint`] with the given configs.
@@ -241,14 +275,22 @@ impl<P: Provider> Transport for GenTransport<P> {
         let socket = self.create_socket(socket_addr).map_err(Self::Error::from)?;
 
         let socket_c = socket.try_clone().map_err(Self::Error::from)?;
-        let endpoint = Self::new_endpoint(endpoint_config, Some(server_config), socket)?;
+        // pigeon: Q-R, a listener that sends no Retry has the socket of the release.
+        let (endpoint, retry_sender) = if self.retry_unvalidated_sources {
+            let (endpoint, sender) =
+                self.new_retry_endpoint(endpoint_config, server_config, socket)?;
+            (endpoint, Some(sender))
+        } else {
+            let endpoint = Self::new_endpoint(endpoint_config, Some(server_config), socket)?;
+            (endpoint, None)
+        };
         let listener = Listener::new(
             listener_id,
             socket_c,
             endpoint,
             self.handshake_timeout,
             // pigeon: Q-R, the listener answers the sources.
-            self.retry_unvalidated_sources,
+            retry_sender,
             version,
         )?;
         self.listeners.push(listener);
@@ -451,8 +493,8 @@ struct Listener<P: Provider> {
     /// Timeout for connection establishment on inbound connections.
     handshake_timeout: Duration,
     // pigeon: Q-R, the setting of the transport.
-    /// Whether an unvalidated source gets a Retry packet instead of a handshake.
-    retry_unvalidated_sources: bool,
+    /// Set when an unvalidated source gets a Retry packet instead of a handshake.
+    retry_sender: Option<RetrySender>,
 
     /// Watcher for network interface changes.
     ///
@@ -478,7 +520,7 @@ impl<P: Provider> Listener<P> {
         endpoint: quinn::Endpoint,
         handshake_timeout: Duration,
         // pigeon: Q-R, see the field.
-        retry_unvalidated_sources: bool,
+        retry_sender: Option<RetrySender>,
         version: ProtocolVersion,
     ) -> Result<Self, Error> {
         let if_watcher;
@@ -509,7 +551,7 @@ impl<P: Provider> Listener<P> {
             version,
             handshake_timeout,
             // pigeon: Q-R, see the field.
-            retry_unvalidated_sources,
+            retry_sender,
             if_watcher,
             is_closed: false,
             pending_event,
@@ -546,6 +588,14 @@ impl<P: Provider> Listener<P> {
         self.socket
             .local_addr()
             .expect("Cannot fail because the socket is bound")
+    }
+
+    // pigeon: Q-R, called before each `Poll::Pending`, or a flood that fills every poll would leave
+    // no turn to the packets that wait.
+    fn send_waiting_retries(&mut self, cx: &mut Context<'_>) {
+        if let Some(sender) = &mut self.retry_sender {
+            sender.poll_send(cx);
+        }
     }
 
     /// Poll for a next If Event.
@@ -620,11 +670,12 @@ impl<P: Provider> Stream for Listener<P> {
 
                     // pigeon: Q-R, a source that has not shown that it receives at its address
                     // gets a Retry, before `accept()` pays for a key exchange and a signature.
-                    if self.retry_unvalidated_sources && !incoming.remote_address_validated() {
+                    if self.retry_sender.is_some() && !incoming.remote_address_validated() {
                         // `quinn` allows a Retry to every address that is not validated.
                         let _ = incoming.retry();
                         retries += 1;
                         if retries == MAX_RETRIES_PER_POLL {
+                            self.send_waiting_retries(cx);
                             cx.waker().wake_by_ref();
                             return Poll::Pending;
                         }
@@ -659,6 +710,9 @@ impl<P: Provider> Stream for Listener<P> {
                 }
                 Poll::Pending => {}
             };
+
+            // pigeon: Q-R, the packets that the socket refused.
+            self.send_waiting_retries(cx);
 
             self.close_listener_waker = Some(cx.waker().clone());
 

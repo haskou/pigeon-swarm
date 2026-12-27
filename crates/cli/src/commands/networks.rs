@@ -2,9 +2,9 @@
 //! `list-networks` and `join-network`: the text of what the SDK says about the networks of the
 //! account. No rule is here.
 
-use std::io::Write;
+use std::{io::Write, path::Path};
 
-use pigeon_sdk::{NetworkAtNode, NetworkStanding, Profile, error::SdkError, lowercase_hex};
+use pigeon_sdk::{JoinedNetwork, NetworkAtNode, NetworkStanding, Profile, lowercase_hex};
 
 use super::{CommandError, connector, network, write_public_bytes};
 use crate::args::{JoinNetworkArgs, ListNetworksArgs};
@@ -74,17 +74,26 @@ pub async fn join_network(
     let joined = profile
         .join_network(&connector, &network, &args.node)
         .await?;
-    write_public_bytes(&args.member_file, &joined.member_file)?;
-    let records = profile
-        .published_records(&joined.account_id)?
-        .ok_or(SdkError::OwnRecordsNotPublished)?;
-    let list = records.device_list();
+    hand_over(&joined, &args.member_file, out)
+}
+
+/// Writes the file of `joined` at `member_file` and prints the numbers that go with it. It has no
+/// profile to read, so it prints no number of another list than the one in the file.
+///
+/// # Errors
+/// [`CommandError::File`] and [`CommandError::Output`].
+pub(super) fn hand_over(
+    joined: &JoinedNetwork,
+    member_file: &Path,
+    out: &mut impl Write,
+) -> Result<(), CommandError> {
+    write_public_bytes(member_file, &joined.member_file)?;
     writeln!(
         out,
         "account-id {}\ndevice-list-version {}\nactive-devices {}",
         lowercase_hex(joined.account_id.as_bytes()),
-        list.version(),
-        list.devices().active().len()
+        joined.device_list_version,
+        joined.active_devices
     )
     .map_err(CommandError::Output)
 }

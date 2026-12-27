@@ -17,7 +17,6 @@
 
 use std::{
     collections::HashSet,
-    future::Future,
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
@@ -36,17 +35,16 @@ use libp2p::{
     identity::Keypair,
     multiaddr::Protocol,
     request_response,
-    swarm::{ConnectionId, ListenError, NetworkBehaviour, Swarm, SwarmEvent},
+    swarm::{ConnectionId, NetworkBehaviour, Swarm, SwarmEvent},
     tcp, tls, yamux,
 };
 use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
-use pigeon_net::answer::CountingSender;
-use pigeon_net::mailbox_v1::{Answer, protocol as mailbox_v1_protocol};
+use pigeon_net::mailbox_v1::protocol as mailbox_v1_protocol;
 use pigeon_node::{
     config::Config,
     connection_gate::{ConnectionLedger, PrefixLengths, Refusal, SourcePrefix},
-    node::{BehaviourEvent, Node, NodeEvent, NodeSwarm},
-    node_proof::{GateEvent, NodeProofGate},
+    node::{Node, NodeEvent, NodeSwarm},
+    node_proof::NodeProofGate,
 };
 use pigeon_proto::mailbox_v1::{ErrorCode, Response};
 use tokio::{
@@ -57,6 +55,7 @@ use tokio::{
 use crate::common::{
     TestClient, WAIT,
     client_swarm::node_swarm,
+    driven_node::{Refused, drive, until_ledger, with_node},
     fixture::{NodeIdentity, next_node_identity},
     probe_request,
     proof_peer::{FAST_252, FastKey},
@@ -269,68 +268,6 @@ fn the_default_listen_address_has_no_ipv6_component() {
 
 // ----------------------------------------------------------------------- T1
 
-/// What the node under test saw while the test drove it.
-#[derive(Default)]
-struct Refused {
-    pending_pool: usize,
-    pending_share: usize,
-}
-
-/// Polls `node` until `until`, answering every mailbox request with an error
-/// response (the client of T1 only needs an answer) and counting the
-/// connections the gate refused, by rule.
-async fn drive(node: &mut NodeSwarm, until: Instant, refused: &mut Refused) {
-    let mut sender = CountingSender::new();
-    while let Some(left) = until.checked_duration_since(Instant::now()) {
-        let Ok(event) = tokio::time::timeout(left, node.select_next_some()).await else {
-            return;
-        };
-        match event {
-            SwarmEvent::IncomingConnectionError {
-                error: ListenError::Denied { cause },
-                ..
-            } => match cause.downcast_ref::<Refusal>() {
-                Some(Refusal::PendingIncoming) => refused.pending_pool += 1,
-                Some(Refusal::PendingPerPrefix) => refused.pending_share += 1,
-                _ => {}
-            },
-            SwarmEvent::Behaviour(GateEvent::Inner(BehaviourEvent::MailboxV1(
-                request_response::Event::Message {
-                    message: request_response::Message::Request { channel, .. },
-                    ..
-                },
-            ))) => {
-                // The swarm under test is a bare one with no service behind it,
-                // so this test answers for the service: the early client of the
-                // test must get an answer while the pool is full. A test answer
-                // has nothing to count, but the one send path of the type is
-                // the counting sender.
-                sender.send(
-                    &mut node.behaviour_mut().inner_mut().mailbox_v1,
-                    channel,
-                    Answer::inline(ErrorCode::Invalid),
-                );
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Polls `node` for as long as `work` takes, and returns its result.
-async fn with_node<T>(
-    node: &mut NodeSwarm,
-    refused: &mut Refused,
-    work: impl Future<Output = T>,
-) -> T {
-    tokio::pin!(work);
-    loop {
-        tokio::select! {
-            output = &mut work => return output,
-            () = drive(node, Instant::now() + Duration::from_millis(50), refused) => {}
-        }
-    }
-}
-
 /// A TCP connection from `127.0.0.<host>` to `node` that sends nothing.
 async fn silent_connection(host: u8, node: SocketAddr) -> TcpStream {
     let socket = TcpSocket::new_v4().unwrap();
@@ -390,21 +327,17 @@ async fn node_closes_at_once(
     closed && matches!(stream.try_read(&mut [0_u8; 1]), Ok(0) | Err(_))
 }
 
+/// Polls `node` until `pending` TCP handshakes are in their slots.
 async fn wait_for_pending(
     node: &mut NodeSwarm,
     refused: &mut Refused,
     pending: usize,
     within: Duration,
 ) {
-    let deadline = Instant::now() + within;
-    while node.behaviour().inner().gate.ledger().pending_incoming() != pending {
-        assert!(
-            Instant::now() < deadline,
-            "{} handshakes pending, not {pending}",
-            node.behaviour().inner().gate.ledger().pending_incoming()
-        );
-        drive(node, Instant::now() + Duration::from_millis(50), refused).await;
-    }
+    until_ledger(node, refused, within, |ledger| {
+        ledger.pending_incoming() == pending
+    })
+    .await;
 }
 
 /// Starts the swarm of `node_swarm` with the defaults of `Config` and a
@@ -458,8 +391,8 @@ async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_po
     let from_one_address = open_silent(1, 8, target, &mut node, &mut refused).await;
     wait_for_pending(&mut node, &mut refused, 8, WAIT).await;
     assert!(node_closes_at_once(1, target, &mut node, &mut refused).await);
-    assert_eq!(refused.pending_share, 1, "the 9th handshake of 127.0.0.1");
-    assert_eq!(refused.pending_pool, 0);
+    assert_eq!(refused.share, 1, "the 9th handshake of 127.0.0.1");
+    assert_eq!(refused.tcp_slots, 0);
     drop(from_one_address);
     wait_for_pending(&mut node, &mut refused, 0, Duration::from_secs(5)).await;
 
@@ -490,9 +423,9 @@ async fn sixteen_addresses_of_eight_silent_tcp_connections_fill_the_handshake_po
     );
 
     // A seventeenth address is refused for the pool, over TCP and over libp2p.
-    let before = refused.pending_pool;
+    let before = refused.tcp_slots;
     assert!(node_closes_at_once(18, target, &mut node, &mut refused).await);
-    assert!(refused.pending_pool > before);
+    assert!(refused.tcp_slots > before);
     let mut stranger = TestClient::new();
     let connected = with_node(&mut node, &mut refused, stranger.try_connect(&address)).await;
     assert!(!connected, "a stranger connected while the pool was full");

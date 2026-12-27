@@ -27,7 +27,7 @@ use super::{
     id, network_id, parse_peer_addr,
 };
 use crate::{
-    connection_gate::{GateConfig, PrefixLengthError},
+    connection_gate::{GateConfig, ListedSources, PrefixLengthError},
     listen_address::is_plain_tcp_listen,
     private_network::{AddressRefusal, check_tcp_address},
 };
@@ -164,6 +164,11 @@ impl PrivateNetwork {
         &self.peers
     }
 
+    /// The addresses of its peers, which hold handshake slots of its listener.
+    pub(super) fn listed_sources(&self) -> ListedSources {
+        ListedSources::from_addresses(self.peers.iter().map(|peer| &peer.addr))
+    }
+
     /// The most mailboxes of the network. `None` takes no mailbox: there is no
     /// default.
     #[must_use]
@@ -251,7 +256,8 @@ impl PrivateNetworkArgs {
                 "PIGEON_PRIVATE_PEERS",
                 "A peer that a private network dials, as `<network id>=/ip4/<address>/tcp/<port>/\
                  p2p/<peer-id>` or with `/ip6` (repeatable, or comma-separated in the env var). \
-                 At most 8 for each network",
+                 Two handshake slots of the network are kept for its IP address. At most 8 for \
+                 each network",
             )
             .action(ArgAction::Append)
             .value_delimiter(',')
@@ -447,7 +453,8 @@ impl Config {
 
     /// The limits of the connection gate of `network`. Each of its peers takes
     /// one connection of the share for the dial of this node, so the gate admits
-    /// the rest as incoming connections and holds no other reserve for them.
+    /// the rest as incoming connections and keeps no place for them. Their addresses
+    /// do hold handshake slots.
     ///
     /// # Errors
     /// [`PrefixLengthError`] when a prefix length is out of range;
@@ -464,6 +471,8 @@ impl Config {
         Ok(GateConfig {
             limits: self.node_gate_limits()?.within(incoming),
             configured_peers: HashSet::<PeerId>::new(),
+            listed_sources: network.listed_sources(),
+            max_waiting_quic: self.waiting_quic_cap(),
         })
     }
 }

@@ -12,8 +12,8 @@
 #   fuzzed code is the product build), and every
 #   other package both workspaces resolve has the same features in both, but for the reviewed
 #   product-only pairs of FUZZ_PRODUCT_ONLY_FEATURES (an unlisted or a stale pair fails);
-# - no manifest or cargo config of the repository sets a panic abort (the known-panic rows rely on the
-#   product unwinding to the adapter's scope join).
+# - no manifest or cargo config of the repository sets a panic abort (the product unwinds a panic of the
+#   adapter's worker to its scope join, an error and not the end of the process).
 # Run judgement (cases 31 to 34): a nonzero fuzzer exit, a log without final stats, fewer executed
 # units than seeds, or no seed at all fails the run.
 #
@@ -236,7 +236,7 @@ fuzz_no_panic_abort() {
         "panic[[:space:]]*=[[:space:]]*[\"']abort[\"']|panic=abort" "$root") || status=$?
     case $status in
     0)
-        fuzz_fail "parity: a manifest sets a panic abort, the known-panic rows no longer hold: $hits"
+        fuzz_fail "parity: a manifest sets a panic abort, a panic of the adapter's worker would end the process: $hits"
         return 1
         ;;
     1) echo "fuzz: parity: no manifest or cargo config sets a panic abort" ;;

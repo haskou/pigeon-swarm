@@ -64,6 +64,8 @@ mod config;
 mod connection;
 mod hole_punching;
 mod provider;
+// pigeon: Q-R, see the module.
+mod retry_socket;
 mod transport;
 
 use std::net::SocketAddr;
@@ -75,6 +77,10 @@ pub use provider::Provider;
 #[cfg(feature = "tokio")]
 pub use provider::tokio;
 pub use transport::GenTransport;
+
+// pigeon: Q-R, the types of the field `Config::listener_socket`, for the test that sets it.
+#[doc(hidden)]
+pub use quinn;
 
 /// Errors that may happen on the [`GenTransport`] or a single [`Connection`].
 #[derive(Debug, thiserror::Error)]

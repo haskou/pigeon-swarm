@@ -55,6 +55,13 @@ fn notice_fixture_environment() -> pigeon_sdk::new_device_draft::ProfileEnvironm
     pigeon_sdk::new_device_draft::ProfileEnvironment::for_open().without_key_store()
 }
 
+/// The device of the profile at `profile` removes itself at the node of `fixture`, while it holds one
+/// of the memory slots of the real Argon2id.
+fn remove_at_the_node(fixture: &Fixture, profile: &Path) {
+    let _slot = exclusive_memory_lock();
+    notice_support::remove_at_the_node(&fixture.address, profile);
+}
+
 /// The account of somebody else, for whom a served list of the account under
 /// test is the list of a contact: the way a test reads what a node serves.
 fn another_account() -> pigeon_sdk::directory::OwnAccount {

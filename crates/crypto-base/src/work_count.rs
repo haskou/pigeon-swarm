@@ -36,7 +36,8 @@ pub struct WorkCounts {
     pub post_quantum_signature_checks: u32,
     /// Curve public keys that went through the canonical-form check.
     pub canonical_key_checks: u32,
-    /// Bytes hashed with SHA-256 or, for the safety number, SHA-512.
+    /// Bytes hashed with SHA-256, with SHA-512 for the safety number, or with
+    /// BLAKE3 for a large object: its root, its blocks and their joins.
     pub hashed_bytes: usize,
 }
 
@@ -95,7 +96,8 @@ pub fn record_canonical_key_check() {
     });
 }
 
-/// `byte_count` bytes are about to be hashed with SHA-256 or, for the safety number, SHA-512.
+/// `byte_count` bytes are about to be hashed with one of the functions that
+/// [`WorkCounts::hashed_bytes`] names.
 #[inline(never)]
 pub fn record_hashed_bytes(byte_count: usize) {
     update(|counts| {

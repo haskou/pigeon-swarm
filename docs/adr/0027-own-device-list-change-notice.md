@@ -30,7 +30,7 @@ Facts this design starts from:
    (ADR 0011 section 2.2). It is signed with the identity key, which every device shares. No field says which device
    signed it, and a field added there would be signed by the same shared key, so any seed holder could write any value
    into it.
-2. **A device re-signs changes it did not make.** The reconcile operation (`DeviceIdentity::reconcile_device_list`,
+2. **A device re-signs changes it did not make.** The reconcile operation (`Profile::reconcile_device_list`,
    ADR 0014 §5 F6) joins every received list with the served one and the kept one and publishes the
    join as v+1. The linking step A9 and the recovery sign the join of the fetched list and their own entry (ADR 0025 section 9.9). So "this device signed the list" does not mean "this device made the change".
 3. **A list keeps every key it ever listed.** Each entry is a key with its device id and the flag listed or revoked,

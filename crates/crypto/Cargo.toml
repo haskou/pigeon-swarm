@@ -66,6 +66,9 @@ name = "work_count"
 required-features = ["test-support"]
 
 [dependencies]
+# The block tree and the object root of the data plane, only in the `object_blocks` module
+# (ADR 0009 section 2.1).
+blake3 = { workspace = true }
 # The browser has no system random source of its own: without these features the
 # three versions of `getrandom` in the wasm32 graph stop the build with a compile
 # error (ADR 0005 section 2.3; 0.2 is reached through `argon2` and

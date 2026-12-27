@@ -249,6 +249,25 @@ async fn the_file_carries_the_newer_list_that_the_node_serves() {
     assert_eq!(records_of(&joined).1, newer);
 }
 
+/// A version, a count of the entries and a count of the active devices that all differ.
+#[tokio::test]
+async fn the_version_and_the_active_devices_are_those_of_the_list_in_the_file() {
+    let alice = alice();
+    let node = Node::of(&alice);
+    let mut devices = devices_of(&alice, &kept(&alice).1);
+    let removed = new_key();
+    devices.add(device(2), new_key()).unwrap();
+    devices.add(device(3), removed).unwrap();
+    devices.revoke(&removed).unwrap();
+    let served = alice.list(5, &devices);
+    node.held().list = Some(served.clone());
+
+    let joined = join(&alice, &Nodes::of(&[(1, &node)]), 1).await.unwrap();
+
+    assert_eq!(records_of(&joined).1, served);
+    assert_eq!((joined.device_list_version, joined.active_devices), (5, 2));
+}
+
 #[tokio::test]
 async fn a_served_list_that_this_device_does_not_follow_ends_the_join_before_a_signature() {
     let alice = alice();

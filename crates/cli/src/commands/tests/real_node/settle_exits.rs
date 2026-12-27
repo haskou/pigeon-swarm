@@ -11,12 +11,11 @@ use std::path::{Path, PathBuf};
 
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    DeviceFingerprint, DeviceId, NetworkId, NetworkNodes, PublishRequest, error::TransportError,
-    port::DirectoryConnector,
+    DeviceFingerprint, DeviceId, PublishRequest, error::TransportError, port::DirectoryConnector,
 };
 
 use super::*;
-use crate::notice_support::observe_served_list;
+use crate::notice_support::{observe_served_list, public_node};
 
 /// The profile files of `from` (the database and its key file), copied to a
 /// folder of their own: a restored backup, a second holder of the same key.
@@ -84,14 +83,6 @@ fn unconfirmed_leftover(account: &OneDevice, profile: &Path) {
     assert!(profile.exists(), "the refused recovery keeps its profile");
 }
 
-/// The node of `account`, in the one network of the account.
-fn node_of(account: &OneDevice) -> [NetworkNodes; 1] {
-    [NetworkNodes::new(
-        NetworkId::public(),
-        vec![account.address.clone()],
-    )]
-}
-
 /// A profile whose publication is stuck: its listing is confirmed and its bundle
 /// is kept, and the node refuses the bundle because a restored copy of the key
 /// revoked it. Returns the folder of the profile and its path.
@@ -112,7 +103,7 @@ fn stuck_profile(account: &OneDevice) -> (tempfile::TempDir, PathBuf) {
             .revoke_own_key_in_networks(
                 authorization,
                 &crate::notice_support::connector(),
-                &node_of(account),
+                &public_node(&account.address),
             )
             .await
             .unwrap();
@@ -399,7 +390,7 @@ fn remove_from_the_first_device(account: &OneDevice, profile: &Path) {
     let reach = block_on(first.revoke_device_in_networks(
         authorization,
         &crate::notice_support::connector(),
-        &node_of(account),
+        &public_node(&account.address),
         &key,
     ))
     .unwrap();

@@ -20,8 +20,8 @@
 //! `receive` is run for real where nothing is pending, which proves that it ends
 //! and that it prints the stored rotation nowhere.
 //!
-//! The helpers are this module's own: the ones of `device_commands` are private
-//! to it.
+//! The helpers that run the binary are this module's own: the ones of
+//! `device_commands` are private to it.
 
 use crate::notice_support::{lower_key, sdk_key};
 use std::{
@@ -36,7 +36,7 @@ use pigeon_crypto::{
     log_forms::{self, Watched},
 };
 use pigeon_platform::clock::SystemClock;
-use pigeon_sdk::{DeviceFingerprint, Messenger, NetworkId, NetworkNodes, NodeRoles, Profile};
+use pigeon_sdk::{DeviceFingerprint, Messenger, NetworkId, NodeRoles, Profile};
 
 use crate::{
     kdf_slots::exclusive_memory_lock,
@@ -44,6 +44,7 @@ use crate::{
         Fixture, PASSWORD, account_with_a_second_device, observe_own_list, reopen, row, rows_of,
         runtime,
     },
+    remove_at_the_node,
 };
 
 /// The network the node serves and the first device keeps its mailbox in.
@@ -216,22 +217,6 @@ fn account_with_a_mailbox() -> (Fixture, Known) {
 /// The sibling is revoked through the binary, as a user does.
 fn revoke_the_sibling(fixture: &Fixture, known: &Known) {
     revoke(fixture, known.b_id).expect_code(0);
-}
-
-/// The device removes itself at the node, as its own `Profile` does through the
-/// `sdk`.
-fn remove_at_the_node(fixture: &Fixture, profile: &Path) {
-    let _slot = exclusive_memory_lock();
-    let device = reopen(profile, PASSWORD.as_bytes());
-    let authorization = device.authorize(PASSWORD.as_bytes()).unwrap();
-    let connector = crate::notice_support::connector();
-    let nodes = [NetworkNodes::new(
-        NetworkId::public(),
-        vec![fixture.address.clone()],
-    )];
-    runtime()
-        .block_on(device.revoke_own_key_in_networks(authorization, &connector, &nodes))
-        .unwrap();
 }
 
 /// The lines of `stdout` that tell of a rotation.

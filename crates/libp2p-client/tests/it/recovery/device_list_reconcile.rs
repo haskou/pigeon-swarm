@@ -30,7 +30,7 @@ use pigeon_proto::directory::RecordKind as WireRecordKind;
 use pigeon_proto::directory::{DirectoryRequest, DirectoryResponse, ErrorCode};
 use pigeon_sdk::RecordKind;
 use pigeon_sdk::{
-    DeviceIdentity, PublishRequest, ReconcileError, Reconciled, directory::DirectoryClient,
+    Profile, PublishRequest, ReconcileError, Reconciled, directory::DirectoryClient,
     port::DirectoryConnector, recovery::MAX_LISTING_ATTEMPTS,
 };
 
@@ -48,7 +48,7 @@ fn fresh_key() -> DeviceAuthPublicKey {
 /// The owner device: the first device of an account, created and published the
 /// way F01 does, with the account's keys at hand to play its other devices.
 struct Owner {
-    identity: DeviceIdentity,
+    profile: Profile,
     seed: String,
     account: Account,
     /// The `DeviceList` v1 the device published: the device itself, alone.
@@ -86,7 +86,7 @@ impl Owner {
         Self {
             first: lower_devices(records.kept_list(), &account),
             account,
-            identity,
+            profile: identity.into_profile_for_test(),
             seed,
             _directory: directory,
         }
@@ -203,9 +203,9 @@ async fn missing_tombstone_in_order(reversed: bool) {
     let plan = FaultPlan::default();
     let mut directory = through(&address, &plan).await;
     let outcome = owner
-        .identity
+        .profile
         .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            owner.profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
             &received,
         )
@@ -226,9 +226,9 @@ async fn missing_tombstone_in_order(reversed: bool) {
     );
     // Merged once: the next call finds the join served and sends nothing.
     let again = owner
-        .identity
+        .profile
         .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            owner.profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
             &received,
         )
@@ -264,9 +264,9 @@ async fn a_single_tombstone_the_served_list_lacks_is_published_alone_in_v_plus_1
     let plan = FaultPlan::default();
     let mut directory = through(&address, &plan).await;
     let outcome = owner
-        .identity
+        .profile
         .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            owner.profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
             &[&revoking_list],
         )
@@ -308,9 +308,9 @@ async fn a_stale_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_plu
     let mut directory = through(&address, &plan).await;
 
     let outcome = owner
-        .identity
+        .profile
         .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            owner.profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
             &[&revoking_list],
         )
@@ -351,9 +351,9 @@ async fn a_conflict_answer_to_the_list_of_the_owner_is_followed_by_one_merged_v_
     let mut directory = through(&address, &plan).await;
 
     let outcome = owner
-        .identity
+        .profile
         .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            owner.profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
             &[&relayed],
         )
@@ -398,9 +398,9 @@ async fn a_list_that_does_not_verify_teaches_nothing_and_publishes_nothing() {
     let plan = FaultPlan::default();
     let mut directory = through(&address, &plan).await;
     let outcome = owner
-        .identity
+        .profile
         .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            owner.profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
             &[&foreign, &damaged, &not_a_list],
         )
@@ -446,9 +446,9 @@ async fn a_second_owner_device_that_wins_every_race_stops_the_owner_after_the_bo
     let mut directory = through(&address, &plan).await;
 
     let error = owner
-        .identity
+        .profile
         .reconcile_device_list(
-            owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            owner.profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
             &[&relayed],
         )
@@ -501,9 +501,9 @@ async fn a_refusal_no_served_list_explains_ends_after_one_publication() {
         let mut directory = through(&address, &plan).await;
 
         let error = owner
-            .identity
+            .profile
             .reconcile_device_list(
-                owner.identity.authorize(PASSWORD.as_bytes()).unwrap(),
+                owner.profile.authorize(PASSWORD.as_bytes()).unwrap(),
                 &mut directory,
                 &[&revoking_list],
             )
@@ -520,19 +520,20 @@ async fn a_device_that_published_nothing_has_no_list_to_merge() {
     let (_node, address) = NodeProcess::identities();
     let (confirmed, _) = confirm_new_identity();
     let directory_path = tempfile::tempdir().unwrap();
-    let identity = confirmed
+    let profile = confirmed
         .open_profile_in(
             &directory_path.path().join("owner.db"),
             PASSWORD.as_bytes(),
             &super::support::test_cost_environment(),
         )
-        .unwrap();
+        .unwrap()
+        .into_profile_for_test();
 
     let plan = FaultPlan::default();
     let mut directory = through(&address, &plan).await;
-    let error = identity
+    let error = profile
         .reconcile_device_list(
-            identity.authorize(PASSWORD.as_bytes()).unwrap(),
+            profile.authorize(PASSWORD.as_bytes()).unwrap(),
             &mut directory,
             &[],
         )

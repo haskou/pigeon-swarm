@@ -266,6 +266,9 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     // ADR 0034 section 2.3: the hash label of the proof of work in the `PeerId`
     // of a node (`pigeon-crypto` `node_pow.rs`).
     (b"pigeon.node-peerid-pow.v1", Kind::HashPrefix),
+    // ADR 0009 section 2.1: the object root over the manifest of a large object
+    // of the data plane (`pigeon-crypto` `object_blocks.rs`).
+    (b"pigeon.object-manifest.v1", Kind::HashPrefix),
     // [A4] ADR 0025 §2.4: the fingerprint of a linking code.
     (b"pigeon.linking-fingerprint.v1", Kind::HashPrefix),
     (b"pigeon.rendezvous.name-key.v1", Kind::HkdfInfo),

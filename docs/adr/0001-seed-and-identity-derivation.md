@@ -193,6 +193,7 @@ The "Use" column says what a string is for and cites the section that owns its l
 | `pigeon.mailbox-id.v1` | 20 | hash prefix | SHA-256 of a mailbox public key (33 bytes, canonical) | `crates/crypto/src/mailbox_key.rs`, `MAILBOX_ID_PREFIX` | **[A21]** Mailbox id, computed only from a validated canonical key (ADR 0021 section 2.1.1) |
 | `pigeon.intro-queue-key.v1` | 25 | hash prefix | SHA-256 of an `AccountId` and a device id | `crates/crypto/src/intro_queue_key.rs`, `INTRO_QUEUE_KEY_PREFIX` (carrier type `IntroQueueKey` in `crates/proto/src/mailbox_v1/identifiers.rs`) | **[A21]** Intro queue key and challenge subject; also the temporary identity of linking (ADR 0021 section 2.7.1) |
 | `pigeon.node-peerid-pow.v1` | 25 | hash prefix | SHA-256 of a version byte, a node public key (32 bytes, canonical) and a nonce (8 bytes) | `crates/crypto/src/node_pow.rs`, `LABEL` | Proof of work in the `PeerId` of a node of the public network: the first `d` bits of the digest are zero (ADR 0034 sections 2.1 and 2.3); a hash label, not a signing domain |
+| `pigeon.object-manifest.v1` | 25 | hash prefix | BLAKE3-256 of an object manifest (42 bytes) | `crates/crypto/src/object_blocks.rs`, `OBJECT_MANIFEST_PREFIX` | Object root of the data plane (ADR 0009 section 2.1); a hash prefix, not a signing domain |
 | `pigeon.mailbox-keys.v1` | 22 | signing domain (mailbox key) | `XEdDSA` signature by the mailbox key `MK` | `crates/proto/src/mailbox_v1/domains.rs`, `MAILBOX_KEYS_DOMAIN` | **[A21]** Registration record: binds a mailbox id to its read key and its current write key, signed by `MK` (ADR 0021 section 2.3.1) |
 | `pigeon.mailbox-read.v1` | 22 | signing domain (mailbox key) | `XEdDSA` signature by the mailbox key `MK` | `crates/proto/src/mailbox_v1/domains.rs`, `MAILBOX_READ_DOMAIN` | **[A21]** Read proof of `Get` over a read challenge (ADR 0021 section 2.4.1) |
 | `pigeon.mailbox-confirm.v1` | 25 | signing domain (mailbox key) | `XEdDSA` signature by the mailbox key `MK`, not node-bound | `crates/proto/src/mailbox_v1/domains.rs`, `MAILBOX_CONFIRM_DOMAIN` | **[A32]** Confirm of processed mailbox blobs; self-certifying, no nonce (ADR 0021 section 2.8.1; fields built by `mailbox_confirm_signed_fields`) |
@@ -861,7 +862,7 @@ Module map (each module doc names its ADR): seed and identity (`seed`, `creation
 `intro_read_proof`, `intro_confirm_proof`, `intro_notify_proof`, `intro_queue_key`,
 `network_access_proof`,
 `write_grant`, `received_write_key`,
-`secret_payload`); history (`history`); local protection (`password`, `kdf`,
+`secret_payload`); history (`history`); large objects of the data plane (`object_blocks`); local protection (`password`, `kdf`,
 `factor`, `local_protection`); node keys at rest (`node_keys`); node identity proof of work (`node_pow`); shared (`clock`, `random`,
 `error`).
 
@@ -1393,7 +1394,7 @@ The history, signature and decapsulation checks also change one bit and require 
 
 **On failure** the program prints `the cryptographic self-test failed` after its name and exits with code 1. The SDK returns a typed error before the database is opened. The message names no check and shows no value. No option, environment variable or build feature skips the check.
 
-**What it does not do.** It finds faults, not attacks: whoever can change the program can change the check. It runs once, so it does not see a fault that starts later. It does not cover the code inside libsignal sessions that has no published vector, the TLS and QUIC libraries, or SQLCipher, which refuses a page whose authentication code is wrong.
+**What it does not do.** It finds faults, not attacks: whoever can change the program can change the check. It runs once, so it does not see a fault that starts later. It does not cover the code inside libsignal sessions that has no published vector, the TLS and QUIC libraries, or SQLCipher, which refuses a page whose authentication code is wrong. It does not cover BLAKE3, the block hash of the data plane (ADR 0009 section 2.1): no program computes it yet, and the change that adds the first caller adds its check here.
 
 **The Argon2id check and the memory floor.** The check runs at 1 MiB, below the floor of ADR 0002 section 2.3. It is one function without arguments that uses published inputs. It cannot receive a password or a profile's parameters, so the floor for real passwords is unchanged.
 

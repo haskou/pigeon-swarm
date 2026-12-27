@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! `canary`: the end-to-end control of `just fuzz-run` (`docs/security/fuzzing.md`, "Controls"). It
 //! panics on one prefix that libFuzzer finds within seconds from its one seed, and the run must fail
-//! and name the artifact; no known-panic row can hide it (the hook is not installed here).
+//! and name the artifact.
 //!
 //! The prefix is matched one byte at a time, each byte behind its own branch. A whole-prefix comparison
 //! (`starts_with`) compiles to one wide compare (a 4-byte and a 2-byte load, each xored with its part of

@@ -54,6 +54,7 @@ pub mod mailbox_write_proof;
 pub mod network_access_proof;
 pub mod node_keys;
 pub mod node_pow;
+pub mod object_blocks;
 pub mod password;
 pub mod prekey_batch;
 pub mod prekeys;

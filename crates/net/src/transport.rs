@@ -147,7 +147,10 @@ impl TransportWindows {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use crate::bulk::BulkLimits;
     use libp2p::identity::Keypair;
 
     #[test]
@@ -160,6 +163,21 @@ mod tests {
         assert_eq!(transport_stream_limit(1), 7);
         // Saturating, never wrapping: a value no validated cap reaches.
         assert_eq!(transport_stream_limit(usize::MAX), usize::MAX);
+    }
+
+    #[test]
+    fn bulk_and_identify_fit_the_transport_limit_at_every_cap() {
+        // A connection between two nodes carries `identify` and the bulk streams
+        // of both directions, and no request stream. At the most places a cap
+        // allows, one stream is left before `yamux` ends the connection.
+        for cap in 1..=99 {
+            let limits = BulkLimits::new(cap, 65_536, Duration::from_secs(30), cap).unwrap();
+            assert_eq!(
+                IDENTIFY_STREAMS + 2 * limits.per_connection() + 1,
+                transport_stream_limit(cap),
+                "cap {cap}"
+            );
+        }
     }
 
     #[test]

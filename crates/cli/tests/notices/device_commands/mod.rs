@@ -48,8 +48,7 @@ use pigeon_crypto::{
 };
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_sdk::{
-    DeviceFingerprint, NetworkId, NetworkNodes, Profile, directory::DirectoryClient,
-    port::DirectoryConnector,
+    DeviceFingerprint, Profile, directory::DirectoryClient, port::DirectoryConnector,
 };
 
 use super::{
@@ -58,6 +57,7 @@ use super::{
         Fixture, PASSWORD, account_with_a_second_device, observe_own_list, reopen, row, rows_of,
         runtime,
     },
+    remove_at_the_node,
 };
 
 /// A password that is not the one of the profiles; its marker must never be
@@ -373,20 +373,4 @@ fn assert_listed(fixture: &Fixture, key: &DeviceAuthPublicKey) {
         ),
         "the node serves the key as listed"
     );
-}
-
-/// The device removes itself at the node, as its own `Profile` does through the
-/// `sdk` (the one other way to make a list v+1 that the test has).
-fn remove_at_the_node(fixture: &Fixture, profile: &Path) {
-    let _slot = exclusive_memory_lock();
-    let device = reopen(profile, PASSWORD.as_bytes());
-    let authorization = device.authorize(PASSWORD.as_bytes()).unwrap();
-    let connector = crate::notice_support::connector();
-    let nodes = [NetworkNodes::new(
-        NetworkId::public(),
-        vec![fixture.address.clone()],
-    )];
-    runtime()
-        .block_on(device.revoke_own_key_in_networks(authorization, &connector, &nodes))
-        .unwrap();
 }

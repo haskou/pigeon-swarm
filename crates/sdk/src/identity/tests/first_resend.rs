@@ -146,6 +146,7 @@ async fn a_first_send_lost_after_signing_is_sent_again_byte_for_byte() {
 
     let published = created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await
         .unwrap();
@@ -212,6 +213,7 @@ async fn a_first_publication_lost_at_each_request_is_finished_by_the_same_bytes(
 
         created
             .identity
+            .profile
             .resend_first_publication(&connector, &node_at(1), &TestClock)
             .await
             .unwrap_or_else(|error| panic!("lost at {lost:?}: {error:?}"));
@@ -294,6 +296,7 @@ async fn a_profile_that_never_signed_or_is_confirmed_sends_nothing() {
 
     let never_signed = created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await;
     assert_eq!(never_signed.err(), Some(SdkError::FirstRecordsNotKept));
@@ -306,6 +309,7 @@ async fn a_profile_that_never_signed_or_is_confirmed_sends_nothing() {
     let requests = connector.requests();
     let confirmed = created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await;
     assert_eq!(confirmed.err(), Some(SdkError::FirstRecordsNotKept));
@@ -330,6 +334,7 @@ async fn an_address_of_another_peer_is_refused_before_any_connection() {
 
     let refused = created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(2), &TestClock)
         .await;
 
@@ -346,6 +351,7 @@ async fn an_address_that_names_no_node_is_refused_before_any_connection() {
 
     let refused = created
         .identity
+        .profile
         .resend_first_publication(&connector, "/ip4/10.0.0.1/tcp/4001", &TestClock)
         .await;
 
@@ -365,6 +371,7 @@ async fn another_address_of_the_same_node_is_served_and_kept() {
 
     created
         .identity
+        .profile
         .resend_first_publication(&connector, &other_host, &TestClock)
         .await
         .unwrap();
@@ -392,6 +399,7 @@ async fn a_resend_that_a_node_took_replaces_the_kept_node() {
 
     created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await
         .unwrap();
@@ -406,6 +414,7 @@ async fn a_resend_that_no_node_took_leaves_the_kept_node() {
 
     let refused = created
         .identity
+        .profile
         .resend_first_publication(
             &ScriptedDirectories::new(&[Dial::ProvesAnother]),
             &node_at(1),
@@ -426,6 +435,7 @@ async fn a_node_that_proves_another_peer_gets_no_request_and_the_state_stays() {
 
     let refused = created
         .identity
+        .profile
         .resend_first_publication(&impostor, &node_at(1), &TestClock)
         .await;
 
@@ -503,6 +513,7 @@ async fn assert_nothing_is_sent(created: Created, connector: &Connector, plan: &
 
     let refused = created
         .identity
+        .profile
         .resend_first_publication(connector, &node_at(1), &TestClock)
         .await;
 
@@ -572,6 +583,7 @@ async fn a_kept_batch_signed_for_another_node_sends_nothing_to_the_node_it_names
 
     let refused = created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(2), &TestClock)
         .await;
 
@@ -593,6 +605,7 @@ async fn the_kept_messages_put_back_by_the_same_construction_are_sent() {
 
     created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await
         .unwrap();
@@ -718,6 +731,7 @@ async fn a_first_list_that_holds_this_device_alone_is_sent() {
 
     created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await
         .unwrap();
@@ -782,6 +796,7 @@ async fn a_refused_resend_signs_nothing_and_keeps_the_state() {
 
         let refused = created
             .identity
+            .profile
             .resend_first_publication(&connector, &node_at(1), &TestClock)
             .await;
 
@@ -821,6 +836,7 @@ async fn a_lost_read_back_confirms_no_batch_and_stays_unconfirmed() {
 
     created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await
         .unwrap();
@@ -845,6 +861,7 @@ async fn an_unconfirmed_first_publication_refills_nothing_and_the_refill_runs_af
 
     created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await
         .unwrap();
@@ -870,6 +887,7 @@ async fn a_damaged_pending_record_is_an_error_of_the_open_read() {
     let read = created.identity.profile.first_publication();
     let resent = created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await;
 
@@ -901,6 +919,7 @@ async fn an_interrupted_recovery_or_linking_is_not_a_first_publication() {
         );
         let resent = created
             .identity
+            .profile
             .resend_first_publication(&connector, &node_at(1), &TestClock)
             .await;
         assert_eq!(
@@ -971,6 +990,7 @@ async fn a_removed_device_sends_no_kept_first_records() {
 
     let refused = created
         .identity
+        .profile
         .resend_first_publication(&connector, &node_at(1), &TestClock)
         .await;
 

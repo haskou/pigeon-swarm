@@ -30,8 +30,9 @@ use std::{
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, OwnDeviceEvents, Profile,
-    PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN, begin_identity,
+    Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, NetworkId, NetworkNodes,
+    OwnDeviceEvents, Profile, PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN,
+    begin_identity,
     new_device_draft::ProfileEnvironment,
     node_address::{ThirdPartyAddresses, TypedNodes},
     own_recheck::{UniformDraw, check_own_device_list},
@@ -460,7 +461,7 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
     let account =
         DeviceAccount::from_seed_bytes(seed_text.as_bytes(), RegistrationId::generate()).unwrap();
     let account_id = account.account_id().unwrap();
-    let public = pigeon_sdk::NetworkId::public();
+    let public = NetworkId::public();
     check_own_list_in(profile, &account_id, &public, address);
 }
 
@@ -469,7 +470,7 @@ pub fn observe_served_list(profile: &Profile, seed_text: &str, address: &str) {
 pub fn check_own_list_in(
     profile: &Profile,
     account_id: &pigeon_sdk::AccountId,
-    network: &pigeon_sdk::NetworkId,
+    network: &NetworkId,
     address: &str,
 ) {
     let records = profile.published_records(account_id).unwrap().unwrap();
@@ -482,6 +483,29 @@ pub fn check_own_list_in(
             &[address.to_owned()],
             account_id,
             records.identity_doc().keys(),
+        ))
+        .unwrap();
+}
+
+/// The node at `address` as the one node of the public network: what a revocation in every network
+/// of an account in that network alone takes.
+pub fn public_node(address: &str) -> [NetworkNodes; 1] {
+    [NetworkNodes::new(
+        NetworkId::public(),
+        vec![address.to_owned()],
+    )]
+}
+
+/// The device of the profile at `profile`, which is under [`PASSWORD`], removes itself from its
+/// account at the node at `address`.
+pub fn remove_at_the_node(address: &str, profile: &Path) {
+    let device = reopen(profile, PASSWORD.as_bytes());
+    let authorization = device.authorize(PASSWORD.as_bytes()).unwrap();
+    runtime()
+        .block_on(device.revoke_own_key_in_networks(
+            authorization,
+            &connector(),
+            &public_node(address),
         ))
         .unwrap();
 }

@@ -10,7 +10,7 @@ use libp2p::{
 };
 
 use super::*;
-use crate::{config::Config, identity::test_node_keypair};
+use crate::{config::Config, connection_gate::Refusal, identity::test_node_keypair};
 
 const TCP: &str = "/ip4/192.0.2.1/tcp/50000";
 const QUIC: &str = "/ip4/192.0.2.1/udp/50000/quic-v1";
@@ -72,4 +72,39 @@ fn a_denied_established_connection_takes_no_slot_in_either_direction() {
     );
     assert_eq!(behaviour.deny.denials(), 2);
     assert!(behaviour.limits.ledger().is_empty());
+}
+
+#[test]
+fn the_private_behaviour_keeps_the_slots_of_its_listed_peers() {
+    let peer = format!("0a=/ip4/192.0.2.1/tcp/4001/p2p/{}", peer());
+    let config = Config::try_parse_from([
+        "pigeon-node",
+        "--private-network",
+        "0a",
+        "--private-peer",
+        &peer,
+    ])
+    .unwrap();
+    config.validate().unwrap();
+    let network = config.private_networks().unwrap().remove(0);
+    let gate = config.private_gate_config(&network).unwrap();
+    let mut behaviour = PrivateBehaviour::new(test_node_keypair().for_swarm().public(), gate);
+    let mut refusal = |id, remote: &str| {
+        let id = ConnectionId::new_unchecked(id);
+        let pending =
+            behaviour.handle_pending_inbound_connection(id, &address(LOCAL), &address(remote));
+        pending
+            .err()
+            .map(|denied| denied.downcast::<Refusal>().unwrap())
+    };
+    let stranger = |n: usize| format!("/ip4/198.51.100.{}/tcp/4001", 1 + n / 8);
+    let held = (0..200)
+        .find(|n| refusal(*n, &stranger(*n)).is_some())
+        .unwrap();
+    assert_eq!(refusal(300, TCP), None);
+    assert_eq!(
+        refusal(301, &stranger(held)),
+        Some(Refusal::PendingIncoming)
+    );
+    assert_eq!(held, 126);
 }

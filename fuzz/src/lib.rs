@@ -14,8 +14,8 @@
 //! The harness opens no zbus connection of its own: the adapter is the only client. Every oracle reads
 //! what the fake bus sent and what the client sent back ([`transcript`]), never a seam of the adapter.
 //! A breached oracle panics on the fuzzing thread with its severity in the message ([`breach`]); the
-//! panic hook of libFuzzer turns it into an abort and an artifact. Only a panic at a row of
-//! [`known_panics`] on the adapter's worker thread unwinds to the adapter's own join.
+//! panic hook of libFuzzer turns it into an abort and an artifact, as it does every other panic of the
+//! process, one on the adapter's worker thread included.
 //!
 //! No value here is secret: the stored value is a fixed marker ([`script::MARKER_VALUE`]), the store is
 //! the fake bus and the profile folder is on tmpfs ([`environment`]).
@@ -33,7 +33,6 @@ pub mod fake_bus;
 pub mod frame;
 pub mod header_oracle;
 pub mod key_files;
-pub mod known_panics;
 pub mod message_target;
 pub mod operation_rates;
 pub mod outcome_oracle;

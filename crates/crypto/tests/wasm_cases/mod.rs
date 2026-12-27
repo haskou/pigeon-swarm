@@ -21,14 +21,17 @@ use pigeon_crypto::local_protection::{MonotonicClock, PasswordRule};
 use pigeon_crypto::mailbox_key::MailboxKey;
 use pigeon_crypto::mailbox_registration::{MailboxRegistration, RegistrationOutcome, VersionFloor};
 use pigeon_crypto::mailbox_write_key::MailboxWriteKey;
+use pigeon_crypto::object_blocks::VerifiedManifest;
+use pigeon_crypto::object_blocks::build::ObjectBuilder;
 use pigeon_crypto::prekeys::generate_prekeys_with_registration_id;
 use pigeon_crypto::registration_id::RegistrationId;
 use pigeon_platform::capability::{NoPasswordCapability, PlatformClass};
 use pigeon_platform::monotonic::{SuspendCountingClock, UNREADABLE_READING_STEP};
 use pigeon_proto::identity_records::{IdentityDoc, IdentityRecordFields};
+use pigeon_proto::object_manifest::{BlockSize, ObjectRoot};
 use wasm_bindgen_test::wasm_bindgen_test;
 
-use crate::support::{Peer, SEED_V1, SEED_V2, clock, hex, identity_of};
+use crate::support::{Peer, SEED_V1, SEED_V2, clock, from_hex, hex, identity_of};
 
 /// ADR 0001 section 2.4 vector 1: the identity public key of `SEED_V1`.
 const V1_IDENTITY_PUBLIC_KEY: &str =
@@ -182,4 +185,35 @@ fn an_ml_dsa_87_sign_and_verify_fits_the_wasm32_stack() {
         )
         .is_err()
     );
+}
+
+/// The frozen object of 102 400 bytes (`tests/vectors/object_manifest_v1.txt`): the portable
+/// BLAKE3 of this target makes the same manifest and root, and every block verifies.
+#[wasm_bindgen_test]
+fn every_block_of_a_frozen_object_verifies() {
+    const MANIFEST: &str =
+        "01100000000000019000bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085";
+    const ROOT: &str = "3f73804978029d3da8cf2b31bd25a6319445e8daab9a79a7e894dda0bbc734e8";
+    let object: Vec<u8> = (0..=250).cycle().take(102_400).collect();
+    let mut builder = ObjectBuilder::new(BlockSize::MIN);
+    for block in object.chunks(65_536) {
+        builder.push(block).expect("a block");
+    }
+    let (built, tree) = builder.finish().expect("an object");
+    let manifest = built.manifest().encode();
+    assert_eq!(hex(&manifest), MANIFEST);
+    assert_eq!(hex(built.object_root().as_bytes()), ROOT);
+
+    let root = ObjectRoot::new(from_hex(ROOT).try_into().expect("32 bytes"));
+    let opened = VerifiedManifest::open(&root, &manifest).expect("the frozen manifest");
+    let mut range = opened.range(0, 2).expect("both blocks");
+    for (index, block) in (0..).zip(object.chunks(65_536)) {
+        let proof = tree.proof(index).expect("a proof");
+        assert!(range.accept(&proof, block).is_ok(), "block {index}");
+    }
+    let mut corrupt = object[..65_536].to_vec();
+    corrupt[1] ^= 1;
+    let proof = tree.proof(0).expect("a proof");
+    let mut range = opened.range(0, 1).expect("the first block");
+    assert!(range.accept(&proof, &corrupt).is_err());
 }

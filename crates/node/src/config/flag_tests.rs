@@ -94,6 +94,10 @@ fn every_connection_limit_flag_sets_its_own_field() {
         "138",
         "--max-pending-incoming",
         "110",
+        "--max-pending-quic-incoming",
+        "144",
+        "--max-waiting-quic-incoming",
+        "145",
         "--max-connections-per-peer",
         "111",
         "--max-incoming-per-prefix",
@@ -124,6 +128,8 @@ fn every_connection_limit_flag_sets_its_own_field() {
     assert_eq!(config.max_incoming_connections, 109);
     assert_eq!(config.max_parked_request_buckets, 138);
     assert_eq!(config.max_pending_incoming, 110);
+    assert_eq!(config.max_pending_quic_incoming, 144);
+    assert_eq!(config.max_waiting_quic_incoming, 145);
     assert_eq!(config.max_connections_per_peer, 111);
     assert_eq!(config.max_incoming_per_prefix, 112);
     assert_eq!(config.max_pending_per_prefix, 117);

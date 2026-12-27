@@ -36,7 +36,7 @@ impl PrivateBehaviour {
     pub fn new(public_key: PublicKey, gate: GateConfig) -> Self {
         Self {
             deny: DenyGate::new(),
-            limits: ConnectionGate::new(gate.limits, gate.configured_peers),
+            limits: ConnectionGate::from_config(gate),
             identify: identify::Behaviour::new(
                 identify::Config::new(
                     crate::node::IDENTIFY_PROTOCOL_VERSION.to_owned(),

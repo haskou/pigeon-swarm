@@ -9,6 +9,7 @@ use std::{
 };
 
 use libp2p::{identify, multiaddr::Protocol, swarm::ListenError, tcp, yamux};
+use tokio::net::TcpSocket;
 
 use super::super::test_place::{Place, config, network};
 use super::*;
@@ -420,6 +421,76 @@ async fn a_full_network_refuses_while_another_network_of_the_node_admits() {
         gate.ledger().established_incoming()
     };
     assert_eq!((admitted(&first), admitted(&second)), (1, 1));
+}
+
+/// What the gate of `instance` says to the next incoming connection.
+async fn verdict(instance: &mut PrivateInstance) -> Result<(), Refusal> {
+    until(instance, |event| match event {
+        SwarmEvent::IncomingConnection { .. } => Some(Ok(())),
+        SwarmEvent::IncomingConnectionError {
+            error: ListenError::Denied { cause },
+            ..
+        } => Some(Err(*cause.downcast_ref::<Refusal>().unwrap())),
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_listed_peer_connects_while_silent_strangers_hold_every_open_slot() {
+    let (mut there, mut here) = (Place::new(), Place::new());
+    // The node lists 127.0.0.1 at a port where nobody listens, and never dials it.
+    let listed = format!("0a=/ip4/127.0.0.1/tcp/9/p2p/{}", PeerId::random());
+    let mut listener = member(
+        &mut there,
+        7,
+        &[
+            "--private-peer",
+            &listed,
+            "--max-pending-incoming",
+            "11",
+            "--max-pending-per-prefix",
+            "1",
+            "--max-pending-per-ipv6-48",
+            "1",
+            "--max-pending-per-ipv6-32",
+            "11",
+            "--handshake-timeout-secs",
+            "10",
+        ],
+    );
+    let to_listener = listening(&mut listener).await;
+    let node = socket(&to_listener);
+    let mut silent = Vec::new();
+    for host in 2..=20 {
+        let source = TcpSocket::new_v4().unwrap();
+        source
+            .bind(SocketAddr::from(([127, 0, 0, host], 0)))
+            .unwrap();
+        let stream = source.connect(node).await.unwrap();
+        if let Err(refusal) = verdict(&mut listener).await {
+            assert_eq!(refusal, Refusal::PendingIncoming);
+            break;
+        }
+        silent.push(stream);
+    }
+
+    let mut peer = member(&mut here, 7, &["--private-peer", &peer_flag(&to_listener)]);
+    peer.dial_missing_peers();
+    let served = async {
+        assert_eq!(verdict(&mut listener).await, Ok(()), "the listed address");
+        until(&mut listener, established).await
+    };
+    let (connected, _) = tokio::join!(served, until(&mut peer, established));
+
+    assert_eq!(connected, peer.local_peer_id());
+    let ledger = listener.swarm.behaviour().limits.ledger();
+    assert_eq!(
+        ledger.pending_incoming(),
+        silent.len(),
+        "a slot was given up"
+    );
+    assert_eq!(silent.len(), 9);
 }
 
 #[tokio::test]

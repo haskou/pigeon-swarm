@@ -18,7 +18,7 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 // DEALINGS IN THE SOFTWARE.
 
-use std::{sync::Arc, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 // pigeon: Q-P, the peer that a dial expects.
 use libp2p_identity::PeerId;
@@ -31,6 +31,38 @@ use quinn::{
 
 // pigeon: Q-P, the failure to build the configuration of one dial.
 use crate::Error;
+
+// pigeon: Q-R, see the field `listener_socket`.
+type SocketLayer =
+    Arc<dyn Fn(Arc<dyn quinn::AsyncUdpSocket>) -> Arc<dyn quinn::AsyncUdpSocket> + Send + Sync>;
+
+// pigeon: Q-R, the field in the transport, which has a `Debug` text.
+/// The setting [`Config::listener_socket`].
+pub(crate) struct ListenerSocket(Option<SocketLayer>);
+
+impl ListenerSocket {
+    pub(crate) fn layer(
+        &self,
+        socket: Arc<dyn quinn::AsyncUdpSocket>,
+    ) -> Arc<dyn quinn::AsyncUdpSocket> {
+        match &self.0 {
+            Some(layer) => layer(socket),
+            None => socket,
+        }
+    }
+}
+
+impl From<Option<SocketLayer>> for ListenerSocket {
+    fn from(layer: Option<SocketLayer>) -> Self {
+        Self(layer)
+    }
+}
+
+impl fmt::Debug for ListenerSocket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ListenerSocket").finish_non_exhaustive()
+    }
+}
 
 // pigeon: Q-C, the two controllers that a caller can choose between.
 /// The congestion controller of every connection of the transport.
@@ -91,10 +123,9 @@ pub struct Config {
     /// Most connection attempts of one listener that wait to be accepted, see
     /// [`quinn::ServerConfig::max_incoming`]. An Initial above it is dropped with no answer.
     pub max_incoming: Option<usize>,
-    // pigeon: Q-G, the greasing of quinn is a setting; `None` keeps the default of quinn.
-    /// Whether peers may clear the fixed bit of the packets they send to this endpoint, see
-    /// [`quinn::EndpointConfig::grease_quic_bit`].
-    pub grease_quic_bit: Option<bool>,
+    // pigeon: Q-R, a test puts a socket that refuses under the one that keeps Retry packets.
+    #[doc(hidden)]
+    pub listener_socket: Option<SocketLayer>,
 
     /// TLS client config for the inner [`quinn::ClientConfig`].
     client_tls_config: Arc<QuicClientConfig>,
@@ -127,11 +158,11 @@ impl Config {
             client_certificate,
             server_tls_config,
             support_draft_29: false,
-            // pigeon: Q-C, Q-R, Q-I, Q-G, the four settings start at the behaviour as released.
+            // pigeon: Q-C, Q-R, Q-I, the settings start at the behaviour as released.
             congestion_controller: CongestionController::Cubic,
             retry_unvalidated_sources: false,
             max_incoming: None,
-            grease_quic_bit: None,
+            listener_socket: None,
             handshake_timeout: Duration::from_secs(5),
             max_idle_timeout: 10 * 1000,
             max_concurrent_stream_limit: 256,
@@ -218,12 +249,12 @@ impl From<Config> for QuinnConfig {
             max_connection_data,
             max_stream_data,
             support_draft_29,
-            // pigeon: Q-C, Q-I, Q-G, three settings of `quinn`; Q-R belongs to the listener, which
-            // reads it as it does the handshake timeout.
+            // pigeon: Q-C, Q-I, two settings of `quinn`; Q-R belongs to the listener, which reads
+            // it as it does the handshake timeout.
             congestion_controller,
             max_incoming,
-            grease_quic_bit,
             retry_unvalidated_sources: _,
+            listener_socket: _,
             handshake_timeout: _,
             keypair,
             mtu_discovery_config,
@@ -272,10 +303,6 @@ impl From<Config> for QuinnConfig {
 
         if !support_draft_29 {
             endpoint_config.supported_versions(vec![1]);
-        }
-        // pigeon: Q-G, set only on request, so the default stays the one of `quinn`.
-        if let Some(grease_quic_bit) = grease_quic_bit {
-            endpoint_config.grease_quic_bit(grease_quic_bit);
         }
 
         QuinnConfig {

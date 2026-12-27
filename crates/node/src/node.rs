@@ -149,19 +149,18 @@ fn swarm_proof(
     })
 }
 
-/// Warns once for every listen address that is not plain TCP. A QUIC Initial
-/// costs the node an ECDHE and a signature before any limit, from any spoofed
-/// source (spec section 4.5), so an owner who turns it on is told. Called once
-/// at start, never per connection: no network input writes this line. The line
-/// holds the owner's own address and no secret.
+/// Warns once for every listen address that is not plain TCP: only a firewall rule of
+/// the host bounds what spoofed QUIC Initials cost the node, so an owner who turns QUIC on
+/// is told where the rule is. Called at start, never per connection: no network input
+/// writes this line, and it holds the owner's own address and no secret.
 fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
     for address in addresses
         .iter()
         .filter(|address| !is_plain_tcp_listen(address))
     {
         tracing::warn!(
-            "QUIC listener on {address}: every incoming QUIC handshake costs this node an ECDHE \
-             and a signature before any limit; see docs/guide/node.md, QUIC listener"
+            "QUIC listener on {address}: this node cannot limit what a flood of QUIC handshakes \
+             costs it; load the firewall rule of docs/guide/node.md, QUIC listener, on the host"
         );
     }
 }
@@ -610,27 +609,25 @@ mod tests {
 
     #[test]
     fn the_handshake_slot_time_is_five_seconds_on_every_transport() {
-        // The row of the threat model 2.9 ("Residual, QUIC listener turned on by
-        // its owner") computes its 26 spoofed Initials a second and its 16 source
-        // addresses from this timeout and the defaults of the gate. The default
-        // of the setting is the QUIC hold of the library, so the QUIC hold is the
-        // same as before and the TCP hold is halved.
+        // The threat model, section 2.9, computes from this timeout and the defaults of the
+        // gate how many handshakes a second, from how many addresses, keep the slots full:
+        // 26 from 16 on TCP ("Residual, half-open and established connections") and 52 from
+        // 32 on QUIC ("Residual, QUIC listener turned on by its owner").
         let library = libp2p::quic::Config::new(&test_keypair()).handshake_timeout;
         assert_eq!(library, Duration::from_secs(5));
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         let limits = config.gate_limits().unwrap();
         assert_eq!(limits.handshake_timeout, library);
-        assert_eq!(limits.max_pending_incoming, 128);
         assert_eq!(limits.max_pending_per_prefix, 8);
-        let timeout_ms = u32::try_from(limits.handshake_timeout.as_millis()).unwrap();
-        let per_second = (limits.max_pending_incoming * 1000 + timeout_ms / 2) / timeout_ms;
-        assert_eq!(per_second, 26);
-        assert_eq!(
-            limits
-                .max_pending_incoming
-                .div_ceil(limits.max_pending_per_prefix),
-            16
-        );
+        let seconds = u32::try_from(limits.handshake_timeout.as_secs()).unwrap();
+        for (slots, expected_slots, per_second, addresses) in [
+            (limits.max_pending_incoming, 128, 26, 16),
+            (limits.max_pending_quic, 256, 52, 32),
+        ] {
+            assert_eq!(slots, expected_slots);
+            assert_eq!(slots.div_ceil(seconds), per_second);
+            assert_eq!(slots.div_ceil(limits.max_pending_per_prefix), addresses);
+        }
     }
 
     #[tokio::test]

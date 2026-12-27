@@ -54,8 +54,8 @@ exclude = ["spikes", "tools", "vendor"]
 # section 6 item 8): see `vendor/libp2p-tls/PIGEON-PATCH.md`. TCP and QUIC share it.
 #
 # `libp2p-quic` 0.14.0 is vendored with settings that the release lacks (congestion
-# controller, Retry, `max_incoming`, greasing of the fixed bit) and the expected
-# `PeerId` of each dial (ADR 0003 F10, F11 and section 3.3.1, E2): see
+# controller, Retry, `max_incoming`), the expected `PeerId` of each dial (ADR 0003
+# F10, F11 and section 3.3.1, E2) and a socket that keeps a refused Retry: see
 # `vendor/libp2p-quic/PIGEON-PATCH.md`.
 #
 # `dioxus-desktop` 0.7.10 is vendored with code removed and its page closed (no
@@ -200,6 +200,10 @@ zbus = { version = "=6.9.0", default-features = false, features = ["default-rt"]
 # `lint-negative-controls` feature.
 argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"] }
 async-trait = "0.1.92"
+# ADR 0009 section 2.1: the block hash of the data plane, exact pin. No feature: `hazmat`, the part
+# that hashes a piece of the tree, needs none. No version below 1.8.9: older ones read out of
+# bounds in their AVX2 and AVX-512 code.
+blake3 = { version = "=1.8.9", default-features = false }
 hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }
 # ADR 0001 sections 2.6 and 2.8: `AccountEntropyPool::generate` makes new seeds

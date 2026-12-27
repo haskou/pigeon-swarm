@@ -2,7 +2,7 @@
 //! Family F5, the fixed layouts of `pigeon-crypto` that read bytes a peer or another device sent:
 //! the write grant record, the public keys (canonical X25519 form, ADR 0001 section 2.9), the
 //! 64-byte signatures and proofs, the blob digest, the ML-DSA-87 identity key, the history object
-//! header and the public prekey bundle.
+//! header, the public prekey bundle and the object manifest with the first block of its object.
 //!
 //! A write grant carries a private write key that has no exit from `pigeon-crypto` by design (its
 //! bytes leave only into a `SecretPayload`, which only a session encrypts). Its re-encode therefore
@@ -21,14 +21,20 @@ use pigeon_crypto::mailbox_key::{MailboxPublicKey, MailboxSignature};
 use pigeon_crypto::mailbox_read_proof::MailboxReadProof;
 use pigeon_crypto::mailbox_write_key::MailboxWritePublicKey;
 use pigeon_crypto::mailbox_write_proof::BlobDigest;
+use pigeon_crypto::object_blocks::VerifiedManifest;
+use pigeon_crypto::object_blocks::build::ObjectBuilder;
 use pigeon_crypto::prekeys::PublicBundle;
 use pigeon_crypto::session::binding::SessionBinding;
 use pigeon_crypto::write_grant::{ReceivedWriteGrant, WRITE_GRANT_VERSION, WriteGrant};
 
-use super::{Verdict, base_point, breach, disagreement, pick, same_bytes, seed};
+use pigeon_proto::object_manifest::{
+    BlockSize, OBJECT_HASH_BYTES, OBJECT_MANIFEST_BYTES, ObjectManifest, ObjectRoot,
+};
+
+use super::{Verdict, base_point, breach, disagreement, harness_fault, pick, same_bytes, seed};
 
 /// The decoders, in selector order.
-pub const DECODERS: [&str; 19] = [
+pub const DECODERS: [&str; 20] = [
     "write_grant::WriteGrant::parse",
     "write_grant::WriteGrant::parse_prefix",
     "identity::IdentityPublicKey::from_serialized",
@@ -48,6 +54,7 @@ pub const DECODERS: [&str; 19] = [
     "history::HistoryHeader::parse",
     "prekeys::PublicBundle::from_bytes",
     "write_grant::WriteGrant::parse_prefix of two records",
+    "object_blocks::VerifiedManifest::open + accept",
 ];
 
 /// Bytes of the mailbox id and the private key of a grant record.
@@ -122,10 +129,16 @@ pub fn run(bytes: &[u8]) -> Option<Verdict> {
             Ok(Err(_)) => breach("C1", decoder, "an accepted bundle does not encode"),
             Err(_) => None,
         },
-        _ => {
+        18 => {
             return Some(Verdict {
                 decoder,
                 accepted: two_records(decoder, input),
+            });
+        }
+        _ => {
+            return Some(Verdict {
+                decoder,
+                accepted: first_block(decoder, input),
             });
         }
     };
@@ -229,6 +242,46 @@ fn two_records(decoder: &'static str, input: &[u8]) -> bool {
     true
 }
 
+/// An object root, a manifest, the proof of block 0 and block 0, one after the other. No input
+/// finds the root of a changed manifest, so the fields of every manifest are read without it too.
+fn first_block(decoder: &'static str, input: &[u8]) -> bool {
+    let Some((root, rest)) = input.split_first_chunk::<OBJECT_HASH_BYTES>() else {
+        return false;
+    };
+    let (manifest, block_and_proof) = rest.split_at(rest.len().min(OBJECT_MANIFEST_BYTES));
+    if let Ok(fields) = ObjectManifest::decode(manifest) {
+        same_bytes(decoder, &fields.encode(), manifest);
+    }
+    let Ok(opened) = VerifiedManifest::open(&ObjectRoot::new(*root), manifest) else {
+        return false;
+    };
+    let Ok(mut range) = opened.range(0, 1) else {
+        breach("C1", decoder, "an opened manifest has no first block");
+    };
+    let proof_len = opened.manifest().proof_len(0);
+    let Some((proof, block)) = block_and_proof.split_at_checked(proof_len) else {
+        return false;
+    };
+    let Ok(verified) = range.accept(proof, block) else {
+        return false;
+    };
+    let encoded = opened.manifest().encode();
+    let parts = [&root[..], &encoded, proof, verified.bytes()];
+    same_bytes(decoder, &parts.concat(), input);
+    true
+}
+
+/// The input of [`first_block`] for an object of one block.
+fn one_block_object() -> Vec<u8> {
+    let block = [0x66; 100];
+    let mut builder = ObjectBuilder::new(BlockSize::MIN);
+    let Ok((built, _)) = builder.push(&block).and_then(|()| builder.finish()) else {
+        harness_fault("an object of one block is refused");
+    };
+    let manifest = built.manifest().encode();
+    [&built.object_root().as_bytes()[..], &manifest, &block].concat()
+}
+
 /// A write-grant record of version 1 for `network_id` (at most 255 bytes), in the layout of
 /// `pigeon-crypto`: mailbox id `0x31` x 32, private key `0x32` x 32, registration version 7, node
 /// `node-a`. The seed record of this family and of [`super::opened_payload`].
@@ -283,5 +336,6 @@ pub fn seeds() -> Vec<Vec<u8>> {
     seeds.push(seed(15, &[0x65; 2592]));
     seeds.push(seed(16, &history));
     seeds.push(seed(17, &bundle_bytes()));
+    seeds.push(seed(19, &one_block_object()));
     seeds
 }

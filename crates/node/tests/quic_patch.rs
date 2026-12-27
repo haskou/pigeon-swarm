@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings that the vendored `libp2p-quic` 0.14.0 adds (`vendor/libp2p-quic`,
 //! `PIGEON-PATCH.md`), each on real QUIC handshakes over loopback: Retry for unvalidated
-//! sources, `max_incoming`, the congestion controller, the greasing of the fixed bit, and the
-//! expected `PeerId` of a dial (ADR 0003 F10, F11 and section 3.3.1, E2). Each setting also has
-//! the test that leaving it alone keeps the behaviour of the release.
+//! sources, `max_incoming`, the congestion controller, and the expected `PeerId` of a dial (ADR
+//! 0003 F10, F11 and section 3.3.1, E2). Each setting also has the test that leaving it alone
+//! keeps the behaviour of the release.
 //!
-//! What a source sends and gets is read on the wire: the form, type and fixed bits of a QUIC
+//! What a source sends and gets is read on the wire: the form and type bits of a QUIC
 //! packet are never encrypted (RFC 9000 section 17, RFC 9001 section 5.4.1). A [`Relay`] stands
 //! between two transports; a "source that never echoes the token" is a socket that sends the
 //! first datagram of a real dial once. No test waits for something not to happen: a version
 //! negotiation answer ([`until_the_listener_read_everything`]) or a later source marks the end.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "quic_patch/retry_socket.rs"]
+mod retry_socket;
 
 use std::{
     fmt::Debug,
@@ -20,7 +23,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -181,7 +184,6 @@ enum PacketKind {
 #[derive(Debug, Clone, Copy)]
 struct Datagram {
     kind: PacketKind,
-    fixed_bit: bool,
     length: usize,
 }
 
@@ -197,7 +199,6 @@ impl Datagram {
         };
         Self {
             kind,
-            fixed_bit: bytes[0] & 0x40 != 0,
             length: bytes.len(),
         }
     }
@@ -210,7 +211,12 @@ async fn loopback_socket() -> UdpSocket {
 /// The first datagram of a real dial that nothing answers: an Initial with a connection id and
 /// a client hello of its own.
 async fn first_datagram_of_a_dial() -> Vec<u8> {
-    let silent = loopback_socket().await;
+    first_datagram_of_a_dial_to(&loopback_socket().await).await
+}
+
+/// The same for a dial to `silent`. The dial sends more to that port when it ends, so a test with
+/// many sources keeps the socket: a later one on a freed port would read those packets.
+async fn first_datagram_of_a_dial_to(silent: &UdpSocket) -> Vec<u8> {
     let address = quic_address(silent.local_addr().unwrap());
     let dialled = tokio::spawn(dial(&mut transport(DIALER_KEY, as_released), address));
     let mut bytes = vec![0_u8; DATAGRAM_LIMIT];
@@ -221,16 +227,24 @@ async fn first_datagram_of_a_dial() -> Vec<u8> {
     bytes
 }
 
-/// Returns when the listener has read every datagram that was sent to it before the call. The
-/// probe has a version that no endpoint speaks; the endpoint answers it from its receive loop,
-/// in order, and whether or not anything polls the listener.
-async fn until_the_listener_read_everything(listener: SocketAddr) {
-    let mut probe = vec![0_u8; SMALLEST_INITIAL];
+/// A packet of a version that no endpoint speaks.
+fn unknown_version_packet() -> Vec<u8> {
+    let mut packet = vec![0_u8; SMALLEST_INITIAL];
     // Long header, version 0x0a1a2a3a, then two connection ids of eight zero bytes.
-    probe[..6].copy_from_slice(&[0xc0, 0x0a, 0x1a, 0x2a, 0x3a, 8]);
-    probe[14] = 8;
+    packet[..6].copy_from_slice(&[0xc0, 0x0a, 0x1a, 0x2a, 0x3a, 8]);
+    packet[14] = 8;
+    packet
+}
+
+/// Returns when the listener has read every datagram that was sent to it before the call. The
+/// endpoint answers a packet of an unknown version from its receive loop, in order, and whether
+/// or not anything polls the listener.
+async fn until_the_listener_read_everything(listener: SocketAddr) {
     let socket = loopback_socket().await;
-    socket.send_to(&probe, listener).await.unwrap();
+    socket
+        .send_to(&unknown_version_packet(), listener)
+        .await
+        .unwrap();
     let mut answer = [0_u8; SMALLEST_INITIAL];
     let length = within(socket.recv(&mut answer)).await.unwrap();
     assert_eq!(
@@ -403,7 +417,15 @@ async fn with_retry_a_client_that_echoes_the_token_connects() {
 
 #[tokio::test]
 async fn without_the_setting_a_listener_sends_no_retry() {
-    let mut listener = Listener::start(LISTENER_KEY, as_released).await;
+    let sockets = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&sockets);
+    let mut listener = Listener::start(LISTENER_KEY, |config| {
+        config.listener_socket = Some(Arc::new(move |socket| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            socket
+        }));
+    })
+    .await;
     let relay = Relay::start(listener.address).await;
 
     let address = quic_address(relay.address);
@@ -417,6 +439,8 @@ async fn without_the_setting_a_listener_sends_no_retry() {
     assert_eq!(peer(&dialled).unwrap(), peer_id(LISTENER_KEY));
     assert_eq!(peer(&accepted).unwrap(), peer_id(DIALER_KEY));
     assert_eq!(relay.first_answer(), PacketKind::Initial);
+    // The listener has the socket of the release, and nothing keeps packets for it.
+    assert_eq!(sockets.load(Ordering::Relaxed), 0);
 }
 
 /// The most sources that one poll of the listener may answer with a Retry: the bound of the
@@ -670,7 +694,9 @@ async fn accepted_of_three_waiting_attempts(max_incoming: Option<usize>) -> Vec<
     .await;
     let mut sources = Vec::new();
     for _ in 0..4 {
-        sources.push((loopback_socket().await, first_datagram_of_a_dial().await));
+        let source = loopback_socket().await;
+        let initial = first_datagram_of_a_dial_to(&source).await;
+        sources.push((source, initial));
     }
     let addresses: Vec<_> = sources
         .iter()
@@ -791,58 +817,6 @@ async fn a_dial_that_names_its_peer_keeps_the_settings_of_the_transport() {
     );
 }
 
-// ---- The greasing of the fixed bit ----
-
-/// Packets in which a peer that may grease leaves the bit set every time once in 2^64 runs.
-const GREASE_SAMPLE: usize = 64;
-
-/// How many of the packets that a dialer sends after its handshake have the fixed bit cleared,
-/// with the setting on the listener: an endpoint greases only towards a peer that allows it.
-async fn cleared_fixed_bits(grease_quic_bit: Option<bool>) -> usize {
-    let mut listener = Listener::start(LISTENER_KEY, |config| {
-        config.grease_quic_bit = grease_quic_bit;
-    })
-    .await;
-    let relay = Relay::start(listener.address).await;
-    let (dialled, accepted) = connect(
-        &mut transport(DIALER_KEY, as_released),
-        &mut listener,
-        quic_address(relay.address),
-    )
-    .await;
-    let (_, mut connection) = dialled.unwrap();
-    let _accepted = accepted.unwrap();
-
-    let before = relay.to_listener.lock().unwrap().len();
-    let _stream = send_on_a_stream(&mut connection, 200_000).await;
-    let (sent, cleared) = relay
-        .measure(
-            WAIT_LIMIT,
-            |sent| {
-                let sent = &sent[before..];
-                let cleared = sent.iter().filter(|datagram| !datagram.fixed_bit).count();
-                (sent.len(), cleared)
-            },
-            |(sent, _)| *sent >= GREASE_SAMPLE,
-        )
-        .await;
-    assert!(
-        sent >= GREASE_SAMPLE,
-        "only {sent} datagrams left the dialer"
-    );
-    cleared
-}
-
-#[tokio::test]
-async fn with_greasing_off_no_peer_clears_the_fixed_bit() {
-    assert_eq!(cleared_fixed_bits(Some(false)).await, 0);
-}
-
-#[tokio::test]
-async fn without_the_setting_peers_grease_the_fixed_bit() {
-    assert_ne!(cleared_fixed_bits(None).await, 0);
-}
-
 // ---- The defaults ----
 
 #[test]
@@ -852,5 +826,5 @@ fn every_setting_starts_as_the_release_has_it() {
     assert_eq!(config.congestion_controller, CongestionController::Cubic);
     assert!(!config.retry_unvalidated_sources);
     assert_eq!(config.max_incoming, None);
-    assert_eq!(config.grease_quic_bit, None);
+    assert!(config.listener_socket.is_none());
 }

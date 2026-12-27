@@ -113,6 +113,10 @@ use pigeon_crypto::mailbox_registration::{
 };
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::mothers::doubles::{MemorySeen, MemorySessions};
+use pigeon_crypto::object_blocks::build::{BlockTree, BuildError, LeavesError, ObjectBuilder};
+use pigeon_crypto::object_blocks::{
+    BlockError, RangeError, RangeVerifier, VerifiedBlock, VerifiedManifest,
+};
 use pigeon_crypto::password::Password;
 use pigeon_crypto::prekey_batch::{
     PrekeyBatchContent, SignedPrekeyBatch, VerifiedPrekeyBatch, generate_one_time_prekeys,
@@ -160,6 +164,9 @@ use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes, MAILBOX_KEYS_DOMAIN};
+use pigeon_proto::object_manifest::{
+    BlockSize, ManifestError, OBJECT_HASH_BYTES, ObjectManifest, ObjectRoot,
+};
 use pigeon_proto::signing_domain::{self, DeviceAuth, Identity, SigningDomain};
 use pigeon_store_charter::StoreCharter;
 use zeroize::Zeroizing;
@@ -1635,4 +1642,32 @@ fn the_node_charter_is_named_only_by_the_first_argument_of_the_node_functions() 
         other.is_empty(),
         "public items that name the node charter outside the node functions: {other:#?}"
     );
+}
+
+/// ADR 0009 section 2.1: a verified manifest and a verified block have no
+/// constructor from parts, and the maker gives only what it computed.
+#[test]
+fn the_object_block_functions_have_the_documented_signatures() {
+    let _: fn(&ObjectRoot, &[u8]) -> Result<VerifiedManifest, ManifestError> =
+        VerifiedManifest::open;
+    let _: fn(&ObjectRoot, u64, &[u8]) -> Result<VerifiedManifest, ManifestError> =
+        VerifiedManifest::open_described;
+    let _: fn(&VerifiedManifest) -> &ObjectRoot = VerifiedManifest::object_root;
+    let _: fn(&VerifiedManifest) -> &ObjectManifest = VerifiedManifest::manifest;
+    let _: fn(&VerifiedManifest, u64, u64) -> Result<RangeVerifier, RangeError> =
+        VerifiedManifest::range;
+    let _: for<'block> fn(
+        &mut RangeVerifier,
+        &[u8],
+        &'block [u8],
+    ) -> Result<VerifiedBlock<'block>, BlockError> = RangeVerifier::accept;
+    let _: for<'a> fn(&'a VerifiedBlock<'static>) -> &'a [u8; OBJECT_HASH_BYTES] =
+        VerifiedBlock::leaf_hash;
+    let _: fn(BlockSize) -> ObjectBuilder = ObjectBuilder::new;
+    let _: fn(&mut ObjectBuilder, &[u8]) -> Result<(), BuildError> = ObjectBuilder::push;
+    let _: fn(ObjectBuilder) -> Result<(VerifiedManifest, BlockTree), BuildError> =
+        ObjectBuilder::finish;
+    let _: fn(&VerifiedManifest, Vec<[u8; OBJECT_HASH_BYTES]>) -> Result<BlockTree, LeavesError> =
+        BlockTree::from_leaves;
+    let _: fn(&BlockTree, u64) -> Option<Vec<u8>> = BlockTree::proof;
 }

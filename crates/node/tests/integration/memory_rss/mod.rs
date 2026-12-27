@@ -48,7 +48,7 @@ const STREAMS_PER_CONNECTION: usize = 16;
 fn stress_flags() -> Vec<String> {
     let connections = CONNECTIONS.to_string();
     let wave = WAVE.to_string();
-    // The pool must be above 8 times the handshake share of a prefix.
+    // Each pool must be above 8 times the handshake share of a prefix.
     let pool = (8 * WAVE + 1).to_string();
     [
         ("--max-incoming-connections", connections.clone()),
@@ -56,7 +56,8 @@ fn stress_flags() -> Vec<String> {
         ("--max-incoming-per-ipv6-48", connections.clone()),
         ("--max-incoming-per-ipv6-32", connections.clone()),
         ("--max-connections-per-peer", connections),
-        ("--max-pending-incoming", pool),
+        ("--max-pending-incoming", pool.clone()),
+        ("--max-pending-quic-incoming", pool),
         ("--max-pending-per-prefix", wave.clone()),
         ("--max-pending-per-ipv6-48", wave.clone()),
         ("--max-pending-per-ipv6-32", wave),

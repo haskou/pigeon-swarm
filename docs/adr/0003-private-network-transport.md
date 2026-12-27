@@ -208,30 +208,41 @@ and during PSK rotation (3.4); the DoS enforcement points (3.3.1).
 ### 3.3.1 Denial of service on QUIC
 
 The gate cannot limit the cost of rejecting a non-member: by the time any `NetworkBehaviour` runs, the node has
-done ECDHE and a signature (F10). Limits apply only at three points. None of them bounds the cost of a QUIC
-handshake in the node yet (milestone M2): the settings of E2 and E3 are in the vendored libp2p-quic, turned off, and E1 is
-not built.
+done its key exchange and a signature (F10). Limits apply only at three points. E1 and E3 are built for the public
+instance, the only one that can listen on QUIC. Of E2, Retry is in the vendored libp2p-quic, turned off, because connects
+fail with it (ADR 0009 section 2.5, row c).
 
-- **E1, the host.** A per-source-address UDP rate limit on the QUIC port of a network, in front of the process (a packet
-  filter that the node image documents), matching QUIC Initial packets only (ADR 0009 section 2.5, row f). It stops
-  floods from few real addresses. It does not stop spoofed sources or distributed floods. A global cap on the port bounds
-  the CPU but also blocks members during a flood.
+- **E1, the host.** The firewall rule of the node guide, "QUIC listener": an nftables table in front of the process that
+  matches QUIC Initial packets only (ADR 0009 section 2.5, row f) and lets through 50 a second with a burst of 100 from one
+  IPv4 address or IPv6 `/56`, and 2 000 a second in all.
+  - *The match* is the long header with type 0, whatever the fixed bit says (first byte 0x80 to 0x8f and 0xc0 to 0xcf),
+    because an Initial with that bit cleared is still an Initial. No packet of an open connection matches it.
+  - *Fragments* to the port are dropped: a first fragment can end before the byte that the rule reads, and QUIC never
+    fragments. A host that tracks connections (every Docker host) puts fragments together before the rule sees them: the
+    whole packet then matches as an Initial and meets the same limits.
+  - *The limit in all* bounds the CPU, and it also drops the Initials of members during a flood. It stands while Retry is
+    off: then a spoofed source has no other limit.
+  - The rule stops floods from few real addresses, not a distributed flood.
 - **E2, the transport.** QUIC address validation (Retry) or a filter on incoming connections, through the vendored,
   pinned patch of libp2p-quic and an upstream pull request. The same patch exposes quinn's `max_incoming` and passes the
   expected PeerId of a dial to the TLS client config (F11). It stops spoofed sources, which never receive the Retry
   token. It does not stop floods from real sources.
-- **E3, caps.** quinn's `max_incoming` (configurable only with the E2 patch) and the limits of
-  `libp2p-connection-limits`. They bound memory and task growth, not the crypto cost, because they act after it is paid.
+- **E3, caps.** quinn's `max_incoming` (`--max-waiting-quic-incoming`, 256) caps the attempts that wait for the node; the
+  connection gate caps the QUIC handshakes in progress (`--max-pending-quic-incoming`, 256, with a share for each source).
+  They bound memory and task growth, not the crypto cost: the node takes up an attempt, and pays, before the gate sees it.
+  QUIC handshakes take no slot and no share of TCP ([ADR 0021 section
+  2.0](0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules), "QUIC handshakes"),
+  because a source address is a claim until its handshake ends, and charging a claim lets anyone lock out its real owner.
 
 **Residual (accepted).** What stays unprotected in v1 until E2 is released upstream and adopted: a flood of
-spoofed-source Initials makes the node pay one ECDHE and one signature each, limited only by E1's global cap and
+spoofed-source Initials makes the node pay one key exchange and one signature each, limited only by E1's limit in all and
 the CPU, and the CPU is shared by every network of the process. A node that listens on QUIC for the public
 network exposes the same cost on that port (the baseline of S7 measurement M4, ADR 0009 section 1.2); since the default `--listen` is TCP only until
 the M5 distributed DoS run ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)), that exposure exists only where the owner
 turned the QUIC listener on. QUIC on a private network adds that exposure to a node that is private only. This is
-the main reason for the default in 3.6. TCP+pnet has no such path (option 1). Closers: the vendored patch
-and its upstream PR (documented until the patch is merged upstream), E1 on QUIC
-Initials only (E1 above), the distributed DoS run of M5; threat model section 3.1 states the risk.
+the main reason for the default in 3.6. TCP+pnet has no such path (option 1). Closers: Retry, once connects no longer fail
+with it, the upstream PR of the vendored patch, and the distributed DoS run of M5; threat model section 3.1 states the
+risk.
 
 ### 3.4 Dialing, fallback and stale governance
 
@@ -320,10 +331,10 @@ Negative / accepted:
 As built (checked in the code). `libp2p` is pinned with the `tcp`, `quic`, `tls` and `yamux` features and no WebRTC
 (root `Cargo.toml`); `pigeon-node` alone adds `pnet`. Of the crates of `libp2p`, `[patch.crates-io]` holds `yamux`,
 `libp2p-tls` and `libp2p-quic`. libp2p-pnet is used unmodified. The copy of libp2p-quic (`vendor/libp2p-quic`) checks the
-PeerId of a dialled address in the handshake (F11) and has the settings of E2 and E3; the node sets none of them, so what
-3.3.1 says of a QUIC listener stays true. Not built, with the milestone that closes each gap:
+PeerId of a dialled address in the handshake (F11) and has the settings of E2 and E3; the node sets `max_incoming` and
+leaves Retry off (3.3.1). Not built, with the milestone that closes each gap:
 - the certificate half of the membership gate: M3, after governance;
-- Retry and `max_incoming` turned on in the node, and E1 on Initials: M2; the upstream PR of libp2p-quic is prepared, not sent;
+- Retry turned on in the node: M2; the upstream PR of libp2p-quic is prepared, not sent;
 - the WebRTC-direct endpoint and its browser test: M4;
 - the `SSLKEYLOGFILE` refusal (rule 10) is built in `pigeon-node` and `pigeon-cli`
   (`pigeon_platform::refuse_key_log_env`, empty value included); the native client and `sdk-node` come in M4.
@@ -422,7 +433,7 @@ Open points for other work:
 - Recovery of a node that missed a PSK rotation when QUIC is off: out-of-band key delivery to the
   owner identity or re-admission (governance work, milestone M3).
 - The Retry defect of the vendored libp2p-quic patch, and the upstream PR of that patch and its adoption (3.3.1,
-  E2); until then, E1 is the only bound.
+  E2); until then, E1 is the only bound on the cost of a spoofed flood.
 - Hole punching TCP vs QUIC in the e2e harness (S7 has no NAT topology; follow-up).
 - Browser data plane throughput over WebRTC data channels (criteria still to be set; the browser test or a
   follow-up).

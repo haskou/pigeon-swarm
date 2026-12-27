@@ -36,6 +36,11 @@ pub struct JoinedNetwork {
     pub account_id: AccountId,
     /// The bytes of the file for `network-member add`.
     pub member_file: Vec<u8>,
+    /// The version of the device list in the file, which the owner compares: an older list is
+    /// signed as well as the newest one.
+    pub device_list_version: u64,
+    /// How many devices the device list in the file lists as active, to be compared too.
+    pub active_devices: usize,
 }
 
 /// Why [`Profile::join_network`] made no file.
@@ -120,9 +125,13 @@ impl Profile {
         }
         .to_file()
         .map_err(|_| SdkError::OwnRecordInvalid(RecordCause(RecordError::Internal)))?;
+        // Read here, not by the caller: a later read can find a newer list than the one in the file.
+        let list = records.device_list_crypto();
         Ok(JoinedNetwork {
             account_id: AccountId::from_crypto(*self.account_id()),
             member_file,
+            device_list_version: list.version(),
+            active_devices: list.devices().active().len(),
         })
     }
 

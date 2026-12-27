@@ -20,6 +20,7 @@ pub(super) fn arguments() -> Vec<Arg> {
     arguments.extend(challenge_arguments());
     arguments.extend(connection_arguments());
     arguments.extend(handshake_arguments());
+    arguments.extend(quic_arguments());
     arguments.extend(ipv6_arguments());
     arguments.extend(source_arguments());
     arguments.extend(rate_arguments());
@@ -40,9 +41,9 @@ fn address_arguments() -> [Arg; 4] {
         .action(ArgAction::Append)
         .value_delimiter(',')
         .value_parser(value_parser!(Multiaddr))
-        // TCP only: a QUIC listener costs an ECDHE and a signature per spoofed
-        // Initial before any limit, so an owner turns it on knowingly (threat
-        // model section 2.9, "Residual, QUIC listener turned on by its owner").
+        // TCP only: nothing in the node bounds what spoofed QUIC Initials cost it, so
+        // an owner turns the listener on knowingly (threat model section 2.9,
+        // "Residual, QUIC listener turned on by its owner").
         .default_values(["/ip4/0.0.0.0/tcp/0"]),
         option(
             id::PEERS,
@@ -222,7 +223,7 @@ fn connection_arguments() -> [Arg; 5] {
             "max-pending-incoming",
             "MAX_PENDING_INCOMING",
             "PIGEON_MAX_PENDING_INCOMING",
-            "Most incoming connections still in their handshake over all sources (ADR 0021 \
+            "Most incoming TCP connections still in their handshake over all sources (ADR 0021 \
              section 2.0)",
         )
         .value_parser(value_parser!(u32))
@@ -258,11 +259,11 @@ fn handshake_arguments() -> [Arg; 3] {
             "max-pending-per-prefix",
             "MAX_PENDING_PER_PREFIX",
             "PIGEON_MAX_PENDING_PER_PREFIX",
-            "Most incoming connections still in their handshake from one source prefix (ADR \
-             0021 section 2.0): a share of `--max-pending-incoming` that keeps fewer than 8 \
-             prefixes from holding it. 1 to the largest value that is at most \
-             `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` \
-             (15 at the defaults)",
+            "Most incoming connections still in their handshake from one source prefix, \
+             for TCP and for QUIC each (ADR 0021 section 2.0): a share of \
+             `--max-pending-incoming` that keeps fewer than 8 prefixes from holding it. 1 to the \
+             largest value that is at most `--max-incoming-per-prefix` and has 8 times it below \
+             `--max-pending-incoming` (15 at the defaults)",
         )
         .value_parser(value_parser!(u32))
         .default_value("8"),
@@ -293,6 +294,36 @@ fn handshake_arguments() -> [Arg; 3] {
     ]
 }
 
+/// The handshake slots of QUIC and the attempts that wait for them (ADR 0021
+/// section 2.0).
+fn quic_arguments() -> [Arg; 2] {
+    [
+        option(
+            id::MAX_PENDING_QUIC_INCOMING,
+            "max-pending-quic-incoming",
+            "MAX_PENDING_QUIC_INCOMING",
+            "PIGEON_MAX_PENDING_QUIC_INCOMING",
+            "Most incoming QUIC connections still in their handshake over all sources (ADR 0021 \
+             section 2.0): slots of their own, so a flood of QUIC opening packets takes none of \
+             `--max-pending-incoming`. Above 8 times `--max-pending-per-prefix` and 8 times \
+             `--max-pending-per-ipv6-48`, at least `--max-pending-per-ipv6-32`, at most 4096",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("256"),
+        option(
+            id::MAX_WAITING_QUIC_INCOMING,
+            "max-waiting-quic-incoming",
+            "MAX_WAITING_QUIC_INCOMING",
+            "PIGEON_MAX_WAITING_QUIC_INCOMING",
+            "Most QUIC connection attempts that wait for the node to accept them (ADR 0021 \
+             section 2.0). The transport drops an attempt beyond it with no answer, before any \
+             key exchange. 1 to 4096",
+        )
+        .value_parser(value_parser!(u32))
+        .default_value("256"),
+    ]
+}
+
 /// The caps of one IPv6 `/48` and one IPv6 `/32` (ADR 0021 section 2.0): a share of
 /// the handshake pool and a share of all incoming connections for each.
 fn ipv6_arguments() -> [Arg; 4] {
@@ -302,10 +333,10 @@ fn ipv6_arguments() -> [Arg; 4] {
             "max-pending-per-ipv6-48",
             "MAX_PENDING_PER_IPV6_48",
             "PIGEON_MAX_PENDING_PER_IPV6_48",
-            "Most incoming connections still in their handshake from one IPv6 /48 (ADR 0021 \
-             section 2.0). From `--max-pending-per-prefix` to the least of \
-             `--max-pending-per-ipv6-32`, `--max-incoming-per-ipv6-48` and the largest value \
-             that has 8 times it below `--max-pending-incoming` (15 at the defaults)",
+            "Most incoming connections still in their handshake from one IPv6 /48, for TCP \
+             and for QUIC each (ADR 0021 section 2.0). From `--max-pending-per-prefix` to the \
+             least of `--max-pending-per-ipv6-32`, `--max-incoming-per-ipv6-48` and the largest \
+             value that has 8 times it below `--max-pending-incoming` (15 at the defaults)",
         )
         .value_parser(value_parser!(u32))
         .default_value("8"),
@@ -324,9 +355,9 @@ fn ipv6_arguments() -> [Arg; 4] {
             "max-pending-per-ipv6-32",
             "MAX_PENDING_PER_IPV6_32",
             "PIGEON_MAX_PENDING_PER_IPV6_32",
-            "Most incoming connections still in their handshake from one IPv6 /32 (ADR 0021 \
-             section 2.0). From `--max-pending-per-prefix` to the least of \
-             `--max-pending-incoming` and `--max-incoming-per-ipv6-32`",
+            "Most incoming connections still in their handshake from one IPv6 /32, for TCP \
+             and for QUIC each (ADR 0021 section 2.0). From `--max-pending-per-prefix` to the \
+             least of `--max-pending-incoming` and `--max-incoming-per-ipv6-32`",
         )
         .value_parser(value_parser!(u32))
         .default_value("32"),

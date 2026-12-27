@@ -40,6 +40,7 @@ const WAIT: Duration = Duration::from_secs(20);
 fn limits() -> GateLimits {
     GateLimits {
         max_pending_incoming: 8,
+        max_pending_quic: 8,
         max_established_incoming: 8,
         max_established_per_peer: 8,
         max_incoming_per_prefix: 8,

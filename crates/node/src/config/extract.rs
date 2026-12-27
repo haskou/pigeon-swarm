@@ -80,6 +80,8 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         max_incoming_connections: required::<u32>(matches, id::MAX_INCOMING_CONNECTIONS)?,
         max_parked_request_buckets: required::<u32>(matches, id::MAX_PARKED_REQUEST_BUCKETS)?,
         max_pending_incoming: required::<u32>(matches, id::MAX_PENDING_INCOMING)?,
+        max_pending_quic_incoming: required::<u32>(matches, id::MAX_PENDING_QUIC_INCOMING)?,
+        max_waiting_quic_incoming: required::<u32>(matches, id::MAX_WAITING_QUIC_INCOMING)?,
         max_connections_per_peer: required::<u32>(matches, id::MAX_CONNECTIONS_PER_PEER)?,
         max_incoming_per_prefix: required::<u32>(matches, id::MAX_INCOMING_PER_PREFIX)?,
         max_pending_per_prefix: required::<u32>(matches, id::MAX_PENDING_PER_PREFIX)?,

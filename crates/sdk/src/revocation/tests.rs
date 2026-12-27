@@ -17,7 +17,7 @@ use crate::{
     linking::ListNode,
     profile::{
         AuthorizationError, ProfileError, UserAuthorization,
-        own_observation::tests::{Scene, device, new_key},
+        own_observation::tests::{Scene, device, key_larger_than, new_key},
         revocation_reach::tests::{Networks, PUBLIC, a_node_in, kept_list},
     },
 };
@@ -147,14 +147,13 @@ async fn a_revocation_with_the_authorization_of_another_device_publishes_nothing
 fn standby() -> (Scene, DeviceAuthPublicKey, Networks) {
     let scene = Scene::new();
     scene.baseline();
-    let (other, mut larger) = (new_key(), new_key());
-    while larger.serialize() <= scene.own_key().serialize() {
-        larger = new_key();
-    }
+    let other = new_key();
     let mut devices = scene.first_devices();
     devices.add(device(2), other).unwrap();
     let mut holder = DeviceSet::new();
-    holder.add(scene.own_id(), larger).unwrap();
+    holder
+        .add(scene.own_id(), key_larger_than(&scene.own_key()))
+        .unwrap();
     let devices = devices.merge(&holder).unwrap();
     let bytes = scene.list(2, &devices);
     scene.keep_plain(&bytes).unwrap();

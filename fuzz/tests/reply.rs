@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The reply half of the harness (cases 8 to 24, 41 to 51 and 55 to 60): the real adapter against
+//! The reply half of the harness (cases 8 to 22, 41 to 51 and 55 to 60): the real adapter against
 //! the fake bus. Each test runs in its own process under nextest, with its own abstract socket (the
 //! bus slot is shared by a process), and each test that drives the adapter starts with `init`; every
 //! exec is also judged by every oracle, so an honest or a planned case never breaches.
@@ -23,7 +23,6 @@ use pigeon_fuzz::closed_list::{self, Expected, SECRET_SERVICE_NAME, is_pinnable_
 use pigeon_fuzz::environment::{self, SESSION_BUS_VARIABLE};
 use pigeon_fuzz::fake_bus;
 use pigeon_fuzz::frame::{self, SERIAL_MARKER};
-use pigeon_fuzz::known_panics::{self, KNOWN_PANICS, KnownPanic};
 use pigeon_fuzz::outcome_oracle::{
     self, BOOT_TAG_LENGTH, Exec, LOCATOR_PREFIX, Outcome, STORE_TAG_LENGTH,
 };
@@ -349,7 +348,6 @@ fn a_variant_path_zbus_left_unchecked_is_temporary() {
 #[test]
 fn a_newline_first_handshake_is_temporary_without_a_panic() {
     static PANICS: AtomicUsize = AtomicUsize::new(0);
-    // Installed before the hook of the harness, which passes every panic of an unknown place on to it.
     panic::set_hook(Box::new(|_| {
         PANICS.fetch_add(1, Ordering::SeqCst);
     }));
@@ -713,48 +711,6 @@ fn the_value_goes_out_only_in_create_item() {
         .map(|exchange| exchange.call.member.as_str())
         .collect();
     assert_eq!(carrying, ["CreateItem"]);
-}
-
-#[test]
-fn an_unknown_panic_site_is_not_known() {
-    let row = KnownPanic {
-        finding: "a planted row",
-        zbus_version: "6.9.0",
-        file: "src/connection/handshake/common.rs",
-        line: 120,
-        reproducing_input: &[],
-        hits: AtomicUsize::new(0),
-    };
-    let root =
-        "/usr/local/cargo/registry/src/index.crates.io-0/zbus-6.9.0/src/connection/handshake/";
-    assert!(row.matches(&format!("{root}common.rs"), 120));
-    assert!(!row.matches(&format!("{root}common.rs"), 121));
-    assert!(!row.matches(&format!("{root}client.rs"), 120));
-    assert!(!row.matches("/r/zbus-6.9.1/src/connection/handshake/common.rs", 120));
-    assert!(!row.matches("/r/xzbus-6.9.0/src/connection/handshake/common.rs", 120));
-}
-
-#[test]
-fn every_known_panic_row_has_a_reproducing_input() {
-    for (index, row) in KNOWN_PANICS.iter().enumerate() {
-        let before = known_panics::hits()[index];
-        exec(row.reproducing_input);
-        assert_eq!(
-            known_panics::hits()[index],
-            before + 1,
-            "{} reproduces",
-            row.finding
-        );
-        let mut honest = row.reproducing_input.to_vec();
-        honest.truncate(3);
-        exec(&honest);
-        assert_eq!(
-            known_panics::hits()[index],
-            before + 1,
-            "{} needs its input",
-            row.finding
-        );
-    }
 }
 
 fn later_destinations(executed: &Executed) -> Vec<Option<String>> {

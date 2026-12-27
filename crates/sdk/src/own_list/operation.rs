@@ -134,8 +134,8 @@ pub(crate) enum OwnListOperation<'a> {
         /// The key to revoke.
         key: DeviceAuthPublicKey,
         /// The lists just fetched, the one of the node that takes the new list
-        /// first. A revocation always passes them; when there is none, the
-        /// publication fetches the list itself.
+        /// first. A revocation of the product always passes them; over an empty
+        /// slice, which only tests pass, the publication fetches the list itself.
         served: &'a [VerifiedOwnList],
     },
     /// Revokes this device's own key (the user removes this device).

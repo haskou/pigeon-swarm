@@ -7,13 +7,15 @@
 //! and the caps of one IPv6 `/48` and one IPv6 `/32` (`--max-pending-per-ipv6-48`,
 //! `--max-incoming-per-ipv6-48`, `--max-pending-per-ipv6-32`,
 //! `--max-incoming-per-ipv6-32`) with the order rules that tie them to the shares of
-//! a prefix and to the totals.
+//! a prefix and to the totals; and the two settings of QUIC
+//! (`--max-pending-quic-incoming`, `--max-waiting-quic-incoming`); and the pool that must
+//! hold the slots kept for the `--private-peer` list.
 
 use std::time::Duration;
 
 use libp2p::PeerId;
 
-use super::test_support::parse;
+use super::test_support::{parse, private_peers};
 
 /// The refusal of a configuration, or `None` when it is valid.
 fn refusal(flags: &[&str]) -> Option<String> {
@@ -236,6 +238,14 @@ fn the_flags_have_their_environment_variables() {
         ("handshake-timeout-secs", "PIGEON_HANDSHAKE_TIMEOUT_SECS"),
         ("max-pending-per-prefix", "PIGEON_MAX_PENDING_PER_PREFIX"),
         ("peer-reserved-slots", "PIGEON_PEER_RESERVED_SLOTS"),
+        (
+            "max-pending-quic-incoming",
+            "PIGEON_MAX_PENDING_QUIC_INCOMING",
+        ),
+        (
+            "max-waiting-quic-incoming",
+            "PIGEON_MAX_WAITING_QUIC_INCOMING",
+        ),
         ("max-pending-per-ipv6-48", "PIGEON_MAX_PENDING_PER_IPV6_48"),
         (
             "max-incoming-per-ipv6-48",
@@ -497,4 +507,158 @@ fn a_refused_ipv6_cap_names_no_address() {
             "{message}"
         );
     }
+}
+
+// ------------------------------------------------------- the settings of QUIC
+
+const PENDING_QUIC: &str = "--max-pending-quic-incoming";
+const WAITING_QUIC: &str = "--max-waiting-quic-incoming";
+
+#[test]
+fn the_quic_slots_and_the_waiting_attempts_default_to_256_and_reach_the_gate() {
+    let config = parse(&[]);
+    config.validate().unwrap();
+    let gate = config.gate_config().unwrap();
+    assert_eq!(
+        (gate.limits.max_pending_quic, gate.max_waiting_quic),
+        (256, 256)
+    );
+    // The defaults need no fewer sources than TCP does: 32 IPv4 addresses.
+    assert_eq!(
+        gate.limits
+            .max_pending_quic
+            .div_ceil(gate.limits.max_pending_per_prefix),
+        32
+    );
+}
+
+#[test]
+fn the_quic_settings_reach_the_gate_and_leave_the_tcp_slots_alone() {
+    let config = parse(&[PENDING_QUIC, "300", WAITING_QUIC, "70"]);
+    config.validate().unwrap();
+    let gate = config.gate_config().unwrap();
+    assert_eq!(
+        (gate.limits.max_pending_quic, gate.max_waiting_quic),
+        (300, 70)
+    );
+    assert_eq!(gate.limits.max_pending_incoming, 128);
+}
+
+#[test]
+fn quic_settings_of_zero_are_refused() {
+    for flag in [PENDING_QUIC, WAITING_QUIC] {
+        refused_naming(&[(flag, "0")], flag);
+    }
+}
+
+#[test]
+fn quic_settings_are_accepted_at_4096_and_refused_above() {
+    for flag in [PENDING_QUIC, WAITING_QUIC] {
+        starts(&[(flag, "4096")]);
+        for value in ["4097", "4294967295"] {
+            let message = refused_naming(&[(flag, value)], flag);
+            assert!(message.contains("4096"), "{flag} {value}: {message}");
+        }
+    }
+    starts(&[(WAITING_QUIC, "1")]);
+}
+
+#[test]
+fn the_quic_slots_are_above_eight_times_the_share_of_a_prefix_and_of_a_48() {
+    // At the defaults both shares are 8.
+    starts(&[(PENDING_QUIC, "65")]);
+    let message = refused_naming(&[(PENDING_QUIC, "64")], PENDING_QUIC);
+    assert!(message.contains("above 64"), "{message}");
+    // The share of a /48 binds alone, at 9.
+    starts(&[(PENDING_48, "9"), (PENDING_QUIC, "73")]);
+    let message = refused_naming(&[(PENDING_48, "9"), (PENDING_QUIC, "72")], PENDING_QUIC);
+    assert!(message.contains("above 72"), "{message}");
+    // A lower share of a prefix moves nothing while the share of a /48 stays.
+    refused_naming(
+        &[("--max-pending-per-prefix", "1"), (PENDING_QUIC, "64")],
+        PENDING_QUIC,
+    );
+}
+
+#[test]
+fn the_quic_slots_are_not_below_the_handshake_share_of_a_32() {
+    let with = |slots: &'static str| {
+        [
+            ("--max-pending-per-prefix", "1"),
+            (PENDING_48, "1"),
+            (PENDING_32, "40"),
+            (PENDING_QUIC, slots),
+        ]
+    };
+    starts(&with("40"));
+    let message = refused_naming(&with("39"), PENDING_QUIC);
+    assert!(message.contains(PENDING_32), "{message}");
+}
+
+// ------------------------------------- the slots kept for listed addresses
+
+#[test]
+fn the_pool_must_hold_the_reserve_beside_eight_shares() {
+    const POOL: &str = "--max-pending-incoming";
+    // The pool, the share of a prefix and of a /48, the listed addresses, and what the
+    // pool must be above when it is refused.
+    let rows = [
+        ("11", "1", 1, None),
+        ("10", "1", 1, Some(10)),
+        ("25", "1", 8, None),
+        ("24", "1", 8, Some(24)),
+        ("128", "15", 1, None),
+        ("128", "15", 3, None),
+        ("128", "15", 4, Some(128)),
+        ("128", "14", 4, None),
+        ("128", "14", 7, None),
+        ("128", "15", 7, Some(134)),
+        ("128", "13", 8, None),
+        ("128", "14", 8, Some(128)),
+        ("9", "1", 0, None),
+    ];
+    let mut wrong = Vec::new();
+    for (pool, share, addresses, above) in rows {
+        // The network with the most addresses decides, wherever it stands in the list.
+        let others = addresses.min(1);
+        for (first, second) in [(addresses, others), (others, addresses)] {
+            let mut flags = vec![
+                ("--private-network", "0a,0b"),
+                (POOL, pool),
+                ("--max-pending-per-prefix", share),
+                (PENDING_48, share),
+                (PENDING_32, if share == "1" { "8" } else { "32" }),
+            ];
+            let peers = [private_peers("0a", first), private_peers("0b", second)].concat();
+            flags.extend(peers.iter().map(|peer| ("--private-peer", peer.as_str())));
+            let expected = above.map(|above: u32| {
+                format!(
+                    "--max-pending-incoming must be above {above}: 8 times \
+                     --max-pending-per-ipv6-48, and 2 more for each address in the \
+                     --private-peer list of one network"
+                )
+            });
+            let refused = refusal_of(&flags);
+            if refused != expected {
+                wrong.push((pool, share, first, second, refused));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "pool, share, addresses of each network: {wrong:#?}"
+    );
+}
+
+#[test]
+fn the_share_of_a_48_decides_what_the_pool_must_hold() {
+    // A share of 1 for a prefix and of 15 for a /48: the larger one is the hard case.
+    let peers = private_peers("0a", 4);
+    let mut flags = vec![
+        ("--private-network", "0a"),
+        ("--max-pending-per-prefix", "1"),
+        (PENDING_48, "15"),
+    ];
+    flags.extend(peers.iter().map(|peer| ("--private-peer", peer.as_str())));
+    refused_naming(&flags, PENDING_48);
 }

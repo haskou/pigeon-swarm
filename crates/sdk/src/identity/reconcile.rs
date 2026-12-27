@@ -5,7 +5,7 @@
 //! says "fetch, merge and publish the next version". This module is that instruction.
 //!
 //! It signs, so it runs behind the gate of spec section 3.2 (ADR 0025 section 2.8.4): it takes the
-//! [`UserAuthorization`] by value. [`DeviceIdentity::reconcile_device_list`] joins the served list
+//! [`UserAuthorization`] by value. [`Profile::reconcile_device_list`] joins the served list
 //! with every received list and with the kept one (`Profile::next_list_base`) and publishes the
 //! join as v+1 unless nothing is left to sign (`offered::nothing_left_to_sign`).
 //!
@@ -15,10 +15,9 @@
 //! [`ReconcileError::ConflictNotResolved`]). Each list is kept before its request leaves: one
 //! version is never signed twice. Further reasoning: ADR 0014 section 2.13.
 
-use pigeon_core::{account::Account, own_list::VerifiedOwnList};
+use pigeon_core::own_list::VerifiedOwnList;
 use pigeon_crypto::identity_records::AccountKeys;
 
-use super::DeviceIdentity;
 use crate::{
     directory::DirectoryClient,
     error::{SdkError, TransportError},
@@ -30,7 +29,7 @@ use crate::{
     profile::{AuthorizationError, Profile, ProfileError, UserAuthorization},
 };
 
-/// What [`DeviceIdentity::reconcile_device_list`] did. Public data.
+/// What [`Profile::reconcile_device_list`] did. Public data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Reconciled {
@@ -44,7 +43,7 @@ pub struct Reconciled {
     pub ignored_lists: usize,
 }
 
-/// Why [`DeviceIdentity::reconcile_device_list`] stopped. Carries no key and no
+/// Why [`Profile::reconcile_device_list`] stopped. Carries no key and no
 /// record bytes.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -114,7 +113,7 @@ impl From<TransportError> for ReconcileError {
     }
 }
 
-impl DeviceIdentity {
+impl Profile {
     /// Publishes the merged `DeviceList` v+1 of the served list, the lists in
     /// `received` and the list this device kept, unless nothing is left to sign
     /// (module documentation), behind the password confirmation
@@ -133,7 +132,8 @@ impl DeviceIdentity {
     ///
     /// # Errors
     /// [`ReconcileError::Authorization`] for another account or device;
-    /// [`ReconcileError::Profile`] for an unconfirmed listing;
+    /// [`ReconcileError::Profile`] for an unconfirmed listing and when the seed
+    /// of the profile cannot be opened;
     /// [`ReconcileError::Sdk`] with `OwnKeyStandby` or `OwnDeviceRemoved` for
     /// the standing; [`ReconcileError::NoPublishedRecords`] before this device
     /// published; [`ReconcileError::StaleNotConfirmed`],
@@ -149,92 +149,51 @@ impl DeviceIdentity {
         directory: &mut DirectoryClient<N>,
         received: &[&[u8]],
     ) -> Result<Reconciled, ReconcileError> {
-        reconcile(
-            &self.account,
-            &self.profile,
-            authorization,
-            directory,
-            received,
-        )
-        .await
-    }
-}
-
-impl Profile {
-    /// Publishes the merged `DeviceList` unless nothing is left to sign (module
-    /// documentation), from an opened profile, behind the password confirmation
-    /// `authorization` (spec section 3.2, "A revocation that no node
-    /// confirmed"): the gated reconcile that finishes a kept list no node
-    /// serves. It runs the same body as
-    /// [`DeviceIdentity::reconcile_device_list`], so the checks and their order
-    /// are the same.
-    ///
-    /// # Errors
-    /// As [`DeviceIdentity::reconcile_device_list`], and
-    /// [`ReconcileError::Profile`] when the seed of the profile cannot be
-    /// opened.
-    pub async fn reconcile_device_list<N: DirectoryNode>(
-        &self,
-        authorization: UserAuthorization,
-        directory: &mut DirectoryClient<N>,
-        received: &[&[u8]],
-    ) -> Result<Reconciled, ReconcileError> {
         let account = self.stored_account()?;
-        reconcile(&account, self, authorization, directory, received).await
-    }
-}
-
-/// The shared body of the two receivers of the gated reconcile.
-async fn reconcile<N: DirectoryNode>(
-    account: &Account,
-    profile: &Profile,
-    authorization: UserAuthorization,
-    directory: &mut DirectoryClient<N>,
-    received: &[&[u8]],
-) -> Result<Reconciled, ReconcileError> {
-    let spent = authorization.spend_for(account)?;
-    profile.refuse_unconfirmed_listing()?;
-    let account_id = account.account_id().map_err(SdkError::from)?;
-    profile.refuse_linking_unless_active(&account_id, &[])?;
-    let kept = profile
-        .published_records_crypto(&account_id)?
-        .ok_or(ReconcileError::NoPublishedRecords)?;
-    let keys = kept.identity_doc_crypto().keys();
-    let identity_doc_bytes = kept.identity_doc_bytes();
-    // Every input and every served list is observed before it is joined or
-    // signed over (ADR 0027 section 2.2): a change another device made and
-    // this join would re-sign raises its notice here, once, and is never
-    // absorbed silently.
-    for bytes in received {
-        profile.observe_received_own_list(&account_id, keys, bytes)?;
-    }
-    let (verified, ignored_lists) = verify_received(received, keys);
-    let subject = OwnListSubject {
-        account,
-        account_id: &account_id,
-        keys,
-        identity_doc_bytes,
-    };
-    let operation = OwnListOperation::Reconcile {
-        spent,
-        received: &verified,
-    };
-    let outcome = publish_noting_the_keep(directory, profile, &subject, operation).await?;
-    match outcome {
-        OwnListOutcome::Published { version, .. } => Ok(Reconciled {
-            version,
-            published: true,
-            ignored_lists,
-        }),
-        OwnListOutcome::Settled { version }
-        | OwnListOutcome::Confirmed {
-            list_version: version,
-        } => Ok(Reconciled {
-            version,
-            published: false,
-            ignored_lists,
-        }),
-        OwnListOutcome::KeyRevoked => Err(SdkError::OwnDeviceRemoved.into()),
+        let spent = authorization.spend_for(&account)?;
+        self.refuse_unconfirmed_listing()?;
+        let account_id = account.account_id().map_err(SdkError::from)?;
+        self.refuse_linking_unless_active(&account_id, &[])?;
+        let kept = self
+            .published_records_crypto(&account_id)?
+            .ok_or(ReconcileError::NoPublishedRecords)?;
+        let keys = kept.identity_doc_crypto().keys();
+        let identity_doc_bytes = kept.identity_doc_bytes();
+        // Every input and every served list is observed before it is joined or
+        // signed over (ADR 0027 section 2.2): a change another device made and
+        // this join would re-sign raises its notice here, once, and is never
+        // absorbed silently.
+        for bytes in received {
+            self.observe_received_own_list(&account_id, keys, bytes)?;
+        }
+        let (verified, ignored_lists) = verify_received(received, keys);
+        let subject = OwnListSubject {
+            account: &account,
+            account_id: &account_id,
+            keys,
+            identity_doc_bytes,
+        };
+        let operation = OwnListOperation::Reconcile {
+            spent,
+            received: &verified,
+        };
+        let outcome = publish_noting_the_keep(directory, self, &subject, operation).await?;
+        match outcome {
+            OwnListOutcome::Published { version, .. } => Ok(Reconciled {
+                version,
+                published: true,
+                ignored_lists,
+            }),
+            OwnListOutcome::Settled { version }
+            | OwnListOutcome::Confirmed {
+                list_version: version,
+            } => Ok(Reconciled {
+                version,
+                published: false,
+                ignored_lists,
+            }),
+            OwnListOutcome::KeyRevoked => Err(SdkError::OwnDeviceRemoved.into()),
+        }
     }
 }
 

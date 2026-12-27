@@ -9,14 +9,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pigeon_sdk::Profile;
+use pigeon_platform::clock::SystemClock;
+use pigeon_sdk::{NetworkId, Profile};
 
 use crate::{
     args::{DialArgs, JoinNetworkArgs, ListNetworksArgs, NetworkIdBytes, ProfileArgs},
-    commands::{CommandError, join_network, list_networks, tests::block_on},
+    commands::{CommandError, join_network, list_networks, networks::hand_over, tests::block_on},
     notice_support::{
-        OneDevice, PASSWORD, account_with_one_device_at, identity_node_with,
-        node_process::PRIVATE_NETWORK, reopen,
+        OneDevice, PASSWORD, account_with_one_device_at, connector, identity_node_with,
+        node_process::PRIVATE_NETWORK, observe_served_list, recovery_of, reopen,
     },
 };
 
@@ -108,6 +109,39 @@ fn the_owner_of_a_node_lets_an_account_in_with_the_file_of_its_join() {
         assert!(added.elapsed() < TAKEN_WITHIN, "the member is not served");
         thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// Another device joins the account after the file was made, and this device keeps the list
+/// with it before the numbers are told: they are those of the list in the file, which the node
+/// of the owner reads there.
+#[test]
+fn the_numbers_told_are_those_of_the_file_when_the_list_changes_after_it() {
+    let account =
+        account_with_one_device_at(identity_node_with(&["--private-network", PRIVATE_NETWORK]));
+    let profile = reopen(&account.first_profile, PASSWORD.as_bytes());
+    let network = NetworkId::new(b"n1".to_vec()).unwrap();
+    let joined = block_on(profile.join_network(&connector(), &network, &account.address)).unwrap();
+    let second = account.directory.path().join("second.db");
+    block_on(async {
+        let candidate = recovery_of(&account.address, &account.seed).await;
+        candidate
+            .activate(&connector(), &second, PASSWORD.as_bytes(), 1, &SystemClock)
+            .await
+            .unwrap();
+    });
+    observe_served_list(&profile, &account.seed, &account.address);
+    let kept = profile.published_records(&joined.account_id);
+    assert_eq!(kept.unwrap().unwrap().device_list().version(), 2);
+    let file = account.directory.path().join("member");
+    let mut out = Vec::new();
+
+    hand_over(&joined, &file, &mut out).unwrap();
+
+    let told = String::from_utf8(out).unwrap();
+    let told = told.strip_prefix("account-id ").unwrap();
+    let (_, numbers) = told.split_once('\n').unwrap();
+    assert_eq!(numbers, "device-list-version 1\nactive-devices 1\n");
+    assert_eq!(account.node.add_member(&file), format!("added {told}"));
 }
 
 #[test]

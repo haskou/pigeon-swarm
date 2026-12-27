@@ -12,35 +12,17 @@
 use pigeon_crypto::clock::Clock;
 
 use super::{
-    DeviceIdentity, Published,
+    Published,
     first_publication::{connect_to_peer, send_kept_first_records},
     kept_first_records::KeptFirstRecords,
 };
 use crate::{error::SdkError, port::DirectoryConnector, profile::Profile};
 
-impl DeviceIdentity {
-    /// Sends the first records of this identity again to the node at `node_address`: one line
-    /// over [`Profile::resend_first_publication`], the same body.
-    ///
-    /// # Errors
-    /// As [`Profile::resend_first_publication`].
-    pub async fn resend_first_publication<C: DirectoryConnector>(
-        &self,
-        connector: &C,
-        node_address: &str,
-        clock: &dyn Clock,
-    ) -> Result<Published, SdkError> {
-        resend(&self.profile, connector, node_address, clock).await
-    }
-}
-
 impl Profile {
     /// Sends the first records that this profile kept and no node confirmed again, unchanged,
     /// to the node at `node_address`, which must have the peer id the kept batch is signed for
-    /// (another address of the same node is fine). It is the entry of a front end after the
-    /// unlock, which holds a `Profile` and no [`DeviceIdentity`]. It signs nothing and takes no
-    /// witness; no password is asked because no secret leaves. Read
-    /// [`Profile::first_publication`] first.
+    /// (another address of the same node is fine). It signs nothing and takes no witness; no
+    /// password is asked because no secret leaves. Read [`Profile::first_publication`] first.
     ///
     /// # Errors
     /// [`SdkError::OwnDeviceRemoved`] for a removed device; [`SdkError::FirstRecordsNotKept`]
@@ -59,22 +41,12 @@ impl Profile {
         node_address: &str,
         clock: &dyn Clock,
     ) -> Result<Published, SdkError> {
-        resend(self, connector, node_address, clock).await
+        let kept = KeptFirstRecords::load(self, node_address)?;
+        // The peer id of the address is the one of the batch (the load compared them); the
+        // connection that sends proves it again.
+        let mut directory = connect_to_peer(connector, node_address, &kept.node_peer_id).await?;
+        let published = send_kept_first_records(self, &mut directory, kept, clock).await?;
+        self.remember_node(node_address);
+        Ok(published)
     }
-}
-
-/// The one body of both entries.
-async fn resend<C: DirectoryConnector>(
-    profile: &Profile,
-    connector: &C,
-    node_address: &str,
-    clock: &dyn Clock,
-) -> Result<Published, SdkError> {
-    let kept = KeptFirstRecords::load(profile, node_address)?;
-    // The peer id of the address is the one of the batch (the load compared them); the
-    // connection that sends proves it again.
-    let mut directory = connect_to_peer(connector, node_address, &kept.node_peer_id).await?;
-    let published = send_kept_first_records(profile, &mut directory, kept, clock).await?;
-    profile.remember_node(node_address);
-    Ok(published)
 }

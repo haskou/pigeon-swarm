@@ -49,7 +49,7 @@ This ADR fixes these values:
 | 3 replicas under loss | QUIC 23.0 Mbit/s, TCP+pnet 11.1: replicas scale about 3x for every option |
 | Connection set-up at 50 ms RTT | QUIC about 55 ms to connected, 157 ms to first byte; TCP+pnet 271 ms and 429 ms (about 5 round trips) |
 | Gateability (the conditions of ADR 0003 section 3.5, not built yet) | All four candidates pass; a removed member loses its connection in 1 to 5 ms |
-| Cost of rejecting non-members under flood (S7-M4) | **Not bounded** on libp2p-quic 0.14.0 as released: spoofed Initials at 10 000 per second cut a running transfer from 947 to 267 to 815 Mbit/s over three passes and 13 of 36 member connects time out. With Retry (spike patch) the transfer stays at 942 to 949 Mbit/s up to 40 000 spoofed Initials per second at 0.03 to 0.25 cores, but member connects then fail 6 of 36 even without a flood (open defect, cause not found). TCP+pnet showed no cost in the narrow cases tested (not shown bounded) |
+| Cost of rejecting non-members under flood (S7-M4) | **Not bounded** on libp2p-quic 0.14.0 as released: spoofed Initials at 10 000 per second cut a running transfer from 947 to 267 to 815 Mbit/s over three passes and 13 of 36 member connects time out. With Retry (spike patch) the transfer stays at 942 to 949 Mbit/s up to 40 000 spoofed Initials per second at 0.03 to 0.25 cores, but member connects then fail 6 of 36 even without a flood (cause and fix: section 2.5, row c). TCP+pnet showed no cost in the narrow cases tested (not shown bounded) |
 | One node, 1 versus 3 private networks (S7-M6) | An idle extra network costs under 0.1 MiB; a transferring one about 15 MiB (QUIC) or 2 MiB (TCP+pnet); CPU per GiB does not grow. Nothing argues against one swarm per network |
 
 The public-network pass of the 2x criterion is **marginal**: with a baseline of 3.8 Mbit/s (the top of the iperf3
@@ -59,18 +59,51 @@ spread) Cubic QUIC would be 1.7x and only BBR would pass.
 
 ### 2.1 The protocol
 
-The winner is **our own block protocol on a libp2p stream** (the first candidate of section 1). Not built yet. The design
-of its request, response and verification of each block, and of the configuration S7 measured, is not published yet; the
-work is planned for milestone M2.
+The winner is **our own block protocol on a libp2p stream** (the first candidate of section 1). The verification
+of each block and the manifest are built (below). The request and response are not built yet and their design is not
+published yet; the work is planned for milestone M2.
 
 - It is an application protocol on a libp2p stream. Parallel download takes ranges from a shared queue over **one
-  connection per replica** with several streams each. The block size, the range size and the number of streams are
-  the configuration S7 measured, **not** decided values (not built yet).
+  connection per replica** with several streams each. The range size and the number of streams are the
+  configuration S7 measured, **not** decided values (not built yet); the block size has a fixed range (below).
 - It runs on whatever transport the network has (not built yet): QUIC where the node's QUIC listener is on, and
   TCP with TLS and Yamux otherwise, which is the default `--listen` until the distributed DoS run of
   milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); in private networks by default, TCP with `pnet`, TLS and Yamux. One stack, one
   node identity, and the membership gate (ADR 0003 section 3.3) covers it by construction because it runs inside the gated swarm.
 - The same protocol carries the mailbox blobs above 64 KiB (section 2.7).
+
+**Blocks, proofs and the manifest.** An object is stored and served as ciphertext, and everything here is computed
+over those bytes, never over the plaintext.
+
+- *Blocks.* An object is cut at fixed offsets from byte 0. The block size is a power of two from 64 KiB to 1 MiB,
+  fixed when the object is made. Every block has exactly that size except the last, which holds the rest and is never
+  empty.
+- *Tree.* The tree root is the plain BLAKE3-256 hash of the whole object. BLAKE3 hashes 1 KiB chunks in a binary tree,
+  so a block whose size is a power of two is a complete part of that tree, and its hash can be checked alone.
+- *Proof.* Each block travels with its own proof in front of it: the hashes of the neighbours on the way from the
+  block to the root, 32 bytes each, lowest first. The reader knows from the manifest and the block number how many
+  hashes there must be and on which side each one stands, so the proof carries neither. A block has at most 48 hashes
+  (1 536 bytes), and a range has at most that number for each of its blocks. A 100 GiB object with 256 KiB blocks has
+  19 hashes (608 bytes) a block, 0.23 % of the traffic.
+- *Order of the checks.* The reader checks the length of the proof and of the block, then hashes the block once. A
+  block that is corrupt, out of place, too long, too short or extra is refused when it arrives, and nothing more of
+  that range is accepted. Blocks are independent of each other, so ranges can come from several nodes at once and a
+  download can start again at any block.
+- *Making.* Whoever makes an object computes its manifest from the hashes of its blocks, 32 bytes a block, and whoever
+  kept those hashes makes every proof from them, after they gave the tree root of the manifest again.
+- *Manifest.* 42 bytes: version (1 byte, `0x01`), the base-2 logarithm of the block size (1 byte, 16 to 20), the
+  length of the object (8 bytes, big-endian, not 0) and the tree root (32 bytes). The number of blocks is computed and
+  not carried. Each manifest has one encoding.
+- *Object root.* `BLAKE3-256("pigeon.object-manifest.v1" || manifest)`. This one value names the object. It reaches
+  the reader inside an end-to-end encrypted message, which is what authenticates it; the manifest has no signature,
+  because a signature would prove to third parties who sent the content. The reader refuses a manifest longer than 64
+  bytes, then compares the root, and only then reads the fields.
+- *What it does not give.* Whoever knows the object root can fetch the ciphertext. A node can withhold a block, but it
+  cannot change one.
+- *Library.* The `blake3` crate, pinned to 1.8.9 with no optional feature. Its `hazmat` module hashes a part of the
+  tree and joins two parts; choosing the neighbours is our own code, tested against the official BLAKE3 vectors.
+  `bao-tree` 0.17.0 offers the same tree with seven more packages, an interface built on reading streams and recent
+  fixes in its decoder; `bao` 0.13.1 checks only 1 KiB pieces.
 
 ### 2.2 Transport per network
 
@@ -107,30 +140,32 @@ follows. The choice of winner does not change.
    a measurement of it is needed (not built yet).
 2. Enable QUIC per network by policy, as ADR 0003 section 3.6 already allows (accepted 2026-10-23, ADR 0003 section 6,
    question 1). The switch is **not offered in the UI, CLI or SDK until the precondition of ADR 0003 section 3.6 is met**:
-   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (the patch is built, the other two are open).
-3. Revisit the default after the upstream pull request and the Retry defect (2.5 b and c), through a new
+   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (all three are built, with Retry still off).
+3. Revisit the default after the upstream pull request and a run with Retry on (2.5 b and c), through a new
    decision row of ADR 0003. Until then the default is off (decided 2026-10-23, with ADR 0003 section 6, question 3).
 
 ### 2.5 Required work, in order (the conditions of the S7 verdict)
 
-Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. Row b is built: the
-patch is in the product with its settings off, and its pull request is prepared, not sent.
+Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. Rows b and f are
+built: the patch is in the product, its pull request is prepared, not sent, and the node sets `max_incoming`. The fix of
+row c is in that patch; the node does not turn Retry on yet.
 
 | # | Finding | Condition |
 |---|---|---|
-| a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7) | The product uses its own `ConnectionHandler` for the stream protocol, with a bounded queue and backpressure, and a test that floods inbound streams and loses none |
+| a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7) | The product uses its own `ConnectionHandler` for the stream protocol, with a bounded queue and backpressure, and a test that floods inbound streams and loses none. Built: section 2.8; the node does not use it yet |
 | b | libp2p-quic: Cubic is the released default and collapses on every loss event | A vendored, pinned patch of libp2p-quic (a selectable congestion controller such as BBR, Retry or an incoming-connection filter, `max_incoming`, the expected PeerId of a dial) with its own tests, and an upstream pull request prepared |
-| c | 6 of 36 member connects fail while a transfer keeps the server's egress queue full (hypothesis: a Retry or the retried Initial dropped by the full queue) | Find the cause of the Retry connect failures. Retry is not relied on until it is solved or shown to be a lab artefact |
+| c | 6 of 36 member connects fail while a transfer keeps the server's send buffer full. Cause: `quinn` offers a Retry to the socket once and drops it when the buffer is full, while the transfer waits for room and fills it again | The fix is built: a listener with Retry on keeps up to 160 refused Retry packets and sends one before each send of a connection and up to 20 in each of its own polls (`vendor/libp2p-quic/PIGEON-PATCH.md`, change Q-R). Retry is still off. It is not relied on until the member connects pass with it on beside a transfer |
 | d | Not tested in S7; measured on 2026-12-26 on the listener of a private network: the threat model, section 2.9, has the figures | Test TCP+pnet for a cap on pending connections, held-open connections, a stall after the `pnet` nonce and many sources |
 | e | Not measured (2.4, item 1); the CPU-bound cases come from a shared 4-vCPU VM (3) | Measure several TCP+pnet connections per peer under loss, and re-measure the CPU-bound cases on hardware without foreign load |
-| f | A per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit, so E1 matches Initials only; the values S7 proposes are not built yet | Document the E1 host rule in the node image, matching Initials only, with a positive and a negative control; sweep `max_incoming` and the pending-connection cap after the pull request |
+| f | A per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit, so E1 matches Initials only | Built: the E1 host rule in the [node guide](../guide/node.md#quic-listener), matching Initials only, with its positive and negative controls in `e2e/harness/quic_filter.sh`; `max_incoming` and the QUIC handshake slots at 256 each, measured in one run at that point (the threat model, section 2.9, "Residual, QUIC listener turned on by its owner", has the figures) |
 
 ### 2.6 Constraints for the implementation
 
 - The gate used in S7 is the allow-list behaviour (`libp2p-allow-block-list`), not the membership gate of ADR 0003
   section 3.3 (no governance log, canonical-form checks or generation counters); its decision cost was 19 to 25 ns,
   independent of the set size. The real gate is that membership gate (not built yet).
-- Block and range sizes, queue depths and stream counts are configuration values, never constants (not built yet).
+- Block and range sizes, queue depths and stream counts are configuration values, never constants. The number of bulk
+  streams is built (section 2.8); block and range sizes are not.
 - Docker's `--internal` networks drop packets whose source address is outside the subnet. A spoofed-flood lab on such
   a network needs the spoof space inside the subnet (S7 used 100.64.0.0/10 plus a static route).
 
@@ -146,6 +181,44 @@ These bullets state the built cap and its mailbox blob exception; checked in the
   bounded by the read and response byte budgets of the mailbox byte budgets (ADR 0021, `docs/guide/node.md`) and by the
   hard limit read before any decoding. That move closes the exception.
 
+### 2.8 Bulk streams: how many, and what a full node does
+
+Bulk data runs on streams of its own, beside the request protocols, and one connection handler of ours counts
+them.
+
+| Limit | Default | Range |
+|---|---|---|
+| Bulk streams that one connection holds, in each direction | 4, or `--max-streams-per-connection` if that is lower | 1 to 99, never above `--max-streams-per-connection` |
+| Bulk streams that one network of the node has accepted | the limit above x (the incoming connections of that network + 10), 512 on a node with the default settings and no private network | at least the limit of one connection, at most 65 536 |
+| Time without progress after which a stream is closed | 30 s | 10 to 120 s |
+
+A stream counts from the moment the node accepts it until it ends. Progress is a finished piece of work: a
+whole request, or a whole block. Single bytes do not count, so a peer that wants to hold a stream has to move
+at least one block every 30 seconds.
+
+**When the node is full,** a new stream is not refused. It waits, and the node reads nothing from it, so the
+sender can send at most 256 KiB before it has to stop. When a place is free, the next stream in line is
+served. A connection has at most as many turns in that line as it may hold streams, so one with many waiting
+streams does not hold up the others. A stream that waits for 30 seconds is closed without an answer, and the
+requester asks another node. On both transports a stream that the node closes can look like a normal end to
+the requester, also in the middle of an answer, so a bulk protocol has to state the length of an answer and
+the requester has to check it.
+
+**A sender keeps to the same limit.** `yamux` cannot tell a peer to wait with a new stream: one stream too
+many ends the whole connection. So a node opens at most four bulk streams on a connection and refuses a fifth
+itself, before anything is sent. A stream that it gave up without an answer keeps its place for 30 seconds,
+because the other end may still hold it.
+
+**Memory.** Bulk streams do not raise the number of streams that a connection may have (13 with the default
+settings). Between two nodes they use the places that clients use for their requests. The most memory that
+streams can take therefore stays the same (threat model, section 2.9).
+
+**Never through a relay.** On a connection that runs through a circuit relay the node neither offers nor opens
+a bulk stream, whichever side dialed.
+
+**Limits of this design.** One peer can fill its own connection and slow only itself. An attacker who holds
+all connections of a node can hold all bulk streams too; that costs no more than it does without them.
+
 ## 3. Consequences
 
 Positive:
@@ -160,10 +233,10 @@ Negative / accepted:
   (1 GiB in about 40 minutes on one connection). It is a known gap against the S7 criterion of section 1.
 - The public-network pass is marginal (2.0 to 2.1x with Cubic) and depends on the baseline of 1.1; BBR through the
   vendored patch is what gives a margin. **Which congestion controller is the default of the product is not decided
-  here**: the vendored patch makes it selectable (not built yet) and the choice is made with its measurements.
+  here**: the vendored patch makes it selectable (built; the node keeps the default, Cubic) and the choice is made with its measurements.
 - A vendored patch of libp2p-quic is a maintenance burden until an upstream release carries the hooks.
-- Our own `ConnectionHandler` is code we own (not built yet; 2.5 a).
-- The reject cost on QUIC is unbounded without E1 and Retry; E1 does not help against many or spoofed sources.
+- Our own `ConnectionHandler` is code we own (2.5 a).
+- The reject cost on QUIC is unbounded without E1 and Retry; against many or spoofed sources E1 has only its limit in all, which members meet too.
 - TCP+pnet needs about 5 round trips to be usable (271 ms at 50 ms RTT against 55 ms for QUIC).
 - CPU-bound results come from a shared 4-vCPU aarch64 VM; x86-64 servers would shift them.
 

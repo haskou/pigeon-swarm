@@ -230,9 +230,21 @@ pub struct Config {
     /// `--max-incoming-connections`, at most 262144.
     pub max_parked_request_buckets: u32,
 
-    /// Most incoming connections still in their handshake over all sources
+    /// Most incoming TCP connections still in their handshake over all sources
     /// (ADR 0021 section 2.0).
     pub max_pending_incoming: u32,
+
+    /// Most incoming QUIC connections still in their handshake over all sources
+    /// (ADR 0021 section 2.0): slots of their own, beside the ones of TCP. Above
+    /// 8 times `--max-pending-per-prefix` and 8 times
+    /// `--max-pending-per-ipv6-48`, at least `--max-pending-per-ipv6-32`, at most
+    /// 4096. Default 256.
+    pub max_pending_quic_incoming: u32,
+
+    /// Most QUIC connection attempts that wait for the node to accept them; the
+    /// QUIC transport drops one beyond it with no answer, before any key exchange
+    /// (ADR 0021 section 2.0). 1 to 4096. Default 256.
+    pub max_waiting_quic_incoming: u32,
 
     /// Most established connections to one peer, in both directions (ADR 0021 section
     /// 2.0). Must not exceed `--max-incoming-connections`.
@@ -244,15 +256,17 @@ pub struct Config {
     pub max_incoming_per_prefix: u32,
 
     /// Most incoming connections still in their handshake from one source
-    /// prefix (ADR 0021 section 2.0). Not above `--max-incoming-per-prefix`,
-    /// and 8 times it below `--max-pending-incoming`, so that no fewer than 8
-    /// source prefixes can hold the handshake pool. Default 8.
+    /// prefix, for TCP and for QUIC each (ADR 0021 section 2.0). Not above
+    /// `--max-incoming-per-prefix`, and 8 times it below `--max-pending-incoming`,
+    /// so that no fewer than 8 source prefixes can hold the handshake pool.
+    /// Default 8.
     pub max_pending_per_prefix: u32,
 
-    /// Most incoming connections still in their handshake from one IPv6 `/48`
-    /// (ADR 0021 section 2.0). From `--max-pending-per-prefix` up, at most
-    /// `--max-incoming-per-ipv6-48` and `--max-pending-per-ipv6-32`, and 8 times it
-    /// below `--max-pending-incoming`. Default 8.
+    /// Most incoming connections still in their handshake from one IPv6 `/48`,
+    /// for TCP and for QUIC each (ADR 0021 section 2.0). From
+    /// `--max-pending-per-prefix` up, at most `--max-incoming-per-ipv6-48` and
+    /// `--max-pending-per-ipv6-32`, and 8 times it below `--max-pending-incoming`.
+    /// Default 8.
     pub max_pending_per_ipv6_48: u32,
 
     /// Most incoming connections, pending and established, from one IPv6 `/48`
@@ -260,9 +274,10 @@ pub struct Config {
     /// `--max-incoming-per-ipv6-32`. Default 16.
     pub max_incoming_per_ipv6_48: u32,
 
-    /// Most incoming connections still in their handshake from one IPv6 `/32`
-    /// (ADR 0021 section 2.0). From `--max-pending-per-prefix` up, at most
-    /// `--max-pending-incoming` and `--max-incoming-per-ipv6-32`. Default 32.
+    /// Most incoming connections still in their handshake from one IPv6 `/32`,
+    /// for TCP and for QUIC each (ADR 0021 section 2.0). From
+    /// `--max-pending-per-prefix` up, at most `--max-pending-incoming` and
+    /// `--max-incoming-per-ipv6-32`. Default 32.
     pub max_pending_per_ipv6_32: u32,
 
     /// Most incoming connections, pending and established, from one IPv6 `/32`
@@ -480,6 +495,7 @@ impl Config {
             .private_networks()
             .map_err(|error| chain_text(&error))?;
         self.validate_connection_limits()?;
+        self.validate_listed_sources(&private_networks)?;
         self.mailbox_admission
             .validate()
             .map_err(|error| error.to_string())?;

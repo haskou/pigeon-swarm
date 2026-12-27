@@ -9,7 +9,6 @@
 use pigeon_platform::data_dir::private_tempdir;
 use std::{
     io::Read as _,
-    net::SocketAddr,
     num::NonZeroU64,
     path::Path,
     process::{Command, Stdio},
@@ -18,27 +17,31 @@ use std::{
 
 use clap::Parser as _;
 use libp2p::{
-    Multiaddr,
-    futures::StreamExt as _,
-    multiaddr::Protocol,
-    swarm::{ListenError, SwarmEvent},
+    Multiaddr, PeerId, futures::StreamExt as _, multiaddr::Protocol, quic, swarm::SwarmEvent,
 };
 use pigeon_node::{
     config::Config,
-    connection_gate::Refusal,
-    node::NodeSwarm,
+    connection_gate::{ConnectionLedger, GateConfig},
     registry::{AdmissionPolicy, MailboxRegistry as _},
     store::{MIN_MAILBOX_BYTES, SqliteMailboxStore, StoreLimits},
 };
-use tokio::net::{TcpSocket, UdpSocket};
+use tokio::{net::TcpSocket, task::JoinHandle};
 
 use crate::common::{
     NodeProcess, TestClient,
-    client_swarm::node_swarm,
-    fixture::{Fixture, next_node_identity, provision_if_fresh},
+    driven_node::{
+        Refused, drive, ipv4_socket_address, ledger, node_on_tcp_and_quic, silent_relay,
+        until_ledger, with_node,
+    },
+    fixture::{Fixture, provision_if_fresh},
     is_probe_answer,
     mailbox_owner::{Owner, seed_blob},
     probe_request,
+    quic_wire::{
+        QuicTransport, first_datagram_of_a_dial, loopback_socket,
+        until_the_listener_read_everything, within,
+    },
+    test_keypair,
 };
 
 /// How long a node that was told to refuse may take to exit before the test
@@ -324,6 +327,16 @@ const SETTINGS_THAT_STOP_THE_NODE: &[(&[&str], &str)] = &[
         &["--linking-publish-per-hour", "4"],
         "--linking-publish-burst must not exceed --linking-publish-per-hour",
     ),
+    // The slots of QUIC and the attempts that wait for them, checked with no QUIC
+    // address too.
+    (
+        &["--max-pending-quic-incoming", "64"],
+        "--max-pending-quic-incoming must be above 64",
+    ),
+    (
+        &["--max-waiting-quic-incoming", "0"],
+        "--max-waiting-quic-incoming must be 1 to 4096",
+    ),
     // An unknown flag is the parser's refusal, naming the flag.
     (
         &["--linking-publish-per-day", "5"],
@@ -480,98 +493,48 @@ async fn an_owner_quic_address_is_listened_on_served_and_warned_once() {
     );
 }
 
-// The shared handshake slots under silent QUIC Initials (the 26 a second and
-// the 5 s of the signed row). The sources are real libp2p QUIC dials, so the
-// node pays the real server handshake before the gate sees the connection.
+// The handshake slots under silent QUIC Initials (the 52 a second and the 5 s of
+// the signed row). The sources are real libp2p QUIC dials, so the node pays the
+// real server handshake before the gate sees the connection.
 
-/// The port of the first `/udp/` protocol of `address`.
-fn udp_port_of(address: &Multiaddr) -> u16 {
-    address
-        .iter()
-        .find_map(|protocol| match protocol {
-            Protocol::Udp(port) => Some(port),
-            _ => None,
-        })
-        .expect("a UDP address")
+/// The gate of a node started without flags.
+fn default_gate() -> GateConfig {
+    Config::try_parse_from(["pigeon-node"])
+        .unwrap()
+        .gate_config()
+        .unwrap()
 }
 
-/// Waits for the node to report one TCP and one QUIC listen address.
-async fn listen_addresses(node: &mut NodeSwarm) -> (Multiaddr, Multiaddr) {
-    let (mut tcp, mut quic) = (None, None);
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while tcp.is_none() || quic.is_none() {
-            if let SwarmEvent::NewListenAddr { address, .. } = node.select_next_some().await {
-                if address
-                    .iter()
-                    .any(|protocol| matches!(protocol, Protocol::Tcp(_)))
-                {
-                    tcp = Some(address);
-                } else {
-                    quic = Some(address);
-                }
-            }
+/// QUIC clients of `127.0.0.1` whose handshakes the node starts and never ends:
+/// one relay for each, so each Initial reaches the node from a port of its own.
+/// The dials end by their own handshake timeout, unanswered.
+struct SilentQuicClients {
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl SilentQuicClients {
+    async fn start(count: usize, node: PeerId, quic: &Multiaddr) -> Self {
+        let mut tasks = Vec::new();
+        for _ in 0..count {
+            let (port, relay) = silent_relay(ipv4_socket_address(quic)).await;
+            tasks.push(relay);
+            let address: Multiaddr = format!("/ip4/127.0.0.1/udp/{port}/quic-v1/p2p/{node}")
+                .parse()
+                .unwrap();
+            tasks.push(tokio::spawn(async move {
+                assert!(!TestClient::new().try_connect(&address).await);
+            }));
         }
-    })
-    .await
-    .expect("the node reported no listen addresses");
-    (tcp.unwrap(), quic.unwrap())
+        Self { tasks }
+    }
 }
 
-/// A relay on `127.0.0.1` that forwards every datagram it gets to `node` and
-/// drops every answer of the node (they come back to the relay's own port). A
-/// client that dials the relay port sends its Initial to the node from a source
-/// of its own and never sees the node's handshake flight, so its handshake never
-/// completes. Returns the relay port.
-async fn silent_relay(node: SocketAddr) -> (u16, tokio::task::JoinHandle<()>) {
-    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let port = socket.local_addr().unwrap().port();
-    let task = tokio::spawn(async move {
-        let mut datagram = vec![0_u8; 65_536];
-        while let Ok((length, from)) = socket.recv_from(&mut datagram).await {
-            if from != node {
-                let _ = socket.send_to(&datagram[..length], node).await;
-            }
-        }
-    });
-    (port, task)
-}
-
-/// Polls `node` until `until` has passed. Returns how many connections the gate
-/// refused for a full handshake pool in that time.
-async fn drive_until(node: &mut NodeSwarm, until: Instant) -> usize {
-    let mut refused_for_pending = 0;
-    while let Some(left) = until.checked_duration_since(Instant::now()) {
-        let Ok(event) = tokio::time::timeout(left, node.select_next_some()).await else {
-            break;
-        };
-        if let SwarmEvent::IncomingConnectionError {
-            error: ListenError::Denied { cause },
-            ..
-        } = event
-            && cause.downcast_ref::<Refusal>() == Some(&Refusal::PendingIncoming)
-        {
-            refused_for_pending += 1;
+impl Drop for SilentQuicClients {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
         }
     }
-    refused_for_pending
-}
-
-/// Connects over TCP from `127.0.0.2` (another source prefix than the QUIC
-/// sources, so the gate refuses it for the pool and not for its prefix) and
-/// reports whether the node closed the connection at once.
-async fn tcp_connection_is_closed_by_the_node(node: SocketAddr) -> bool {
-    let socket = TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
-    let stream = socket.connect(node).await.unwrap();
-    // A connection the node keeps waits for the TLS handshake and never
-    // becomes readable.
-    if tokio::time::timeout(Duration::from_secs(2), stream.readable())
-        .await
-        .is_err()
-    {
-        return false;
-    }
-    matches!(stream.try_read(&mut [0_u8; 1]), Ok(0) | Err(_))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -579,158 +542,186 @@ async fn the_handshake_timeout_ends_a_silent_tcp_connection_and_a_silent_quic_in
     // 2 s is the least the setting allows. Held at 1 s on both transports, and
     // both free by 4 s: with the library defaults, TCP would still hold its slot
     // for 10 s and QUIC for 5 s.
-    let mut gate = Config::try_parse_from(["pigeon-node"])
-        .unwrap()
-        .gate_config()
-        .unwrap();
+    let mut gate = default_gate();
     gate.limits.handshake_timeout = Duration::from_secs(2);
-    let mut node = node_swarm(
-        &next_node_identity(),
-        Duration::from_secs(30),
-        Duration::from_secs(60),
-        gate,
-        16,
-    );
-    node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
-        .unwrap();
-    node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap())
-        .unwrap();
-    let (tcp, quic) = listen_addresses(&mut node).await;
-    let node_id = *node.local_peer_id();
-    let node_udp = SocketAddr::from(([127, 0, 0, 1], udp_port_of(&quic)));
-    let tcp_socket = SocketAddr::from((
-        [127, 0, 0, 1],
-        match tcp.iter().nth(1) {
-            Some(Protocol::Tcp(port)) => port,
-            other => panic!("not a TCP address: {other:?}"),
-        },
-    ));
+    let (mut node, tcp, quic) = node_on_tcp_and_quic(gate).await;
+    let mut refused = Refused::default();
+    let both = |ledger: &ConnectionLedger| (ledger.pending_incoming(), ledger.pending_quic());
 
     let started = Instant::now();
     let silent_tcp = TcpSocket::new_v4().unwrap();
     silent_tcp.bind("127.0.0.2:0".parse().unwrap()).unwrap();
-    let _held = silent_tcp.connect(tcp_socket).await.unwrap();
-    let (port, relay) = silent_relay(node_udp).await;
-    let address: Multiaddr = format!("/ip4/127.0.0.1/udp/{port}/quic-v1/p2p/{node_id}")
-        .parse()
-        .unwrap();
-    let dial = tokio::spawn(async move {
-        assert!(!TestClient::new().try_connect(&address).await);
-    });
+    let _held = silent_tcp.connect(ipv4_socket_address(&tcp)).await.unwrap();
+    let _clients = SilentQuicClients::start(1, *node.local_peer_id(), &quic).await;
 
-    let full = Instant::now() + Duration::from_secs(1);
-    while node.behaviour().inner().gate.ledger().pending_incoming() < 2 {
-        assert!(Instant::now() < full, "the two handshakes did not start");
-        drive_until(&mut node, Instant::now() + Duration::from_millis(50)).await;
-    }
-    drive_until(&mut node, started + Duration::from_secs(1)).await;
+    until_ledger(&mut node, &mut refused, Duration::from_secs(1), |ledger| {
+        both(ledger) == (1, 1)
+    })
+    .await;
+    drive(&mut node, started + Duration::from_secs(1), &mut refused).await;
     assert_eq!(
-        node.behaviour().inner().gate.ledger().pending_incoming(),
-        2,
+        both(ledger(&node)),
+        (1, 1),
         "a handshake ended before the timeout of 2 s"
     );
-    drive_until(&mut node, started + Duration::from_secs(4)).await;
+    drive(&mut node, started + Duration::from_secs(4), &mut refused).await;
     assert_eq!(
-        node.behaviour().inner().gate.ledger().pending_incoming(),
-        0,
+        both(ledger(&node)),
+        (0, 0),
         "a handshake outlived the timeout of 2 s"
     );
-    relay.abort();
-    dial.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn silent_quic_initials_hold_shared_handshake_slots_for_five_seconds_and_refuse_tcp() {
+async fn silent_quic_initials_fill_the_quic_slots_for_five_seconds_and_tcp_still_connects() {
     const SLOTS: u32 = 16;
-    let mut gate = Config::try_parse_from(["pigeon-node"])
-        .unwrap()
-        .gate_config()
-        .unwrap();
+    let slots = usize::try_from(SLOTS).unwrap();
+    let mut gate = default_gate();
+    gate.limits.max_pending_quic = SLOTS;
+    // As many TCP slots: a flood that took them would leave none for the client.
     gate.limits.max_pending_incoming = SLOTS;
     // The pending share of one prefix is not what this test pins.
     gate.limits.max_pending_per_prefix = SLOTS;
-    let mut node = node_swarm(
-        &next_node_identity(),
-        Duration::from_secs(30),
-        Duration::from_secs(60),
-        gate,
-        16,
-    );
-    node.listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
-        .unwrap();
-    node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap())
-        .unwrap();
-    let (tcp, quic) = listen_addresses(&mut node).await;
+    let (mut node, tcp, quic) = node_on_tcp_and_quic(gate).await;
     let node_id = *node.local_peer_id();
-    let node_udp = SocketAddr::from(([127, 0, 0, 1], udp_port_of(&quic)));
-    let tcp_socket = SocketAddr::from((
-        [127, 0, 0, 1],
-        match tcp.iter().nth(1) {
-            Some(Protocol::Tcp(port)) => port,
-            other => panic!("not a TCP address: {other:?}"),
-        },
-    ));
+    let mut refused = Refused::default();
 
-    // One relay per client: each Initial reaches the node from its own port.
+    // Every Initial took a slot of QUIC.
     let started = Instant::now();
-    let mut tasks = Vec::new();
-    for _ in 0..SLOTS {
-        let (port, relay) = silent_relay(node_udp).await;
-        tasks.push(relay);
-        let address: Multiaddr = format!("/ip4/127.0.0.1/udp/{port}/quic-v1/p2p/{node_id}")
-            .parse()
-            .unwrap();
-        // The dial ends by its own handshake timeout, unanswered.
-        tasks.push(tokio::spawn(async move {
-            assert!(!TestClient::new().try_connect(&address).await);
-        }));
-    }
+    let _clients = SilentQuicClients::start(slots, node_id, &quic).await;
+    until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
+        ledger.pending_quic() == slots
+    })
+    .await;
 
-    // Every Initial took a slot of the pool.
-    let full = Instant::now() + Duration::from_secs(3);
-    while node.behaviour().inner().gate.ledger().pending_incoming() < SLOTS as usize {
-        assert!(Instant::now() < full, "the pool did not fill");
-        drive_until(&mut node, Instant::now() + Duration::from_millis(50)).await;
-    }
-    assert_eq!(
-        node.behaviour().inner().gate.ledger().pending_incoming(),
-        SLOTS as usize
+    // While they are full, a TCP client connects and a QUIC client is refused. Its own
+    // side of the handshake can end before the refusal reaches it, so the node decides.
+    let (tcp, quic) = (
+        tcp.with_p2p(node_id).unwrap(),
+        quic.with_p2p(node_id).unwrap(),
     );
-
-    // A TCP connection of another source is refused for the full pool.
-    let closed = tokio::spawn(tcp_connection_is_closed_by_the_node(tcp_socket));
-    let refused = drive_until(&mut node, Instant::now() + Duration::from_secs(1)).await;
-    assert!(closed.await.unwrap(), "the node kept the TCP connection");
-    assert!(refused >= 1, "the gate did not refuse it for the pool");
-    assert_eq!(
-        node.behaviour().inner().gate.ledger().pending_incoming(),
-        SLOTS as usize
-    );
+    let mut over_tcp = TestClient::new();
+    let connected = with_node(&mut node, &mut refused, over_tcp.try_connect(&tcp)).await;
+    assert!(connected, "full QUIC slots refused a TCP client");
+    let mut over_quic = TestClient::new();
+    with_node(&mut node, &mut refused, over_quic.try_connect(&quic)).await;
+    assert!(refused.quic_slots >= 1, "the gate did not refuse it");
+    until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
+        ledger.established_incoming() == 1
+    })
+    .await;
+    assert_eq!(refused.tcp_slots, 0, "the TCP slots were never full");
 
     // The slots are held for the handshake timeout of QUIC: still full at 4 s,
     // free by 7 s.
-    drive_until(&mut node, started + Duration::from_secs(4)).await;
+    assert!(started.elapsed() < Duration::from_secs(4), "a slow host");
+    drive(&mut node, started + Duration::from_secs(4), &mut refused).await;
     assert_eq!(
-        node.behaviour().inner().gate.ledger().pending_incoming(),
-        SLOTS as usize,
+        ledger(&node).pending_quic(),
+        slots,
         "the slots were freed before the 5 s handshake timeout"
     );
-    drive_until(&mut node, started + Duration::from_secs(7)).await;
+    drive(&mut node, started + Duration::from_secs(7), &mut refused).await;
     assert_eq!(
-        node.behaviour().inner().gate.ledger().pending_incoming(),
+        ledger(&node).pending_quic(),
         0,
         "the slots were still held after the 5 s handshake timeout"
     );
 
-    // And the node takes a real connection again.
+    // And the node takes a QUIC connection again.
+    drop(over_tcp);
+    until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
+        ledger.established_incoming() == 0
+    })
+    .await;
+    let mut again = TestClient::new();
+    let connected = with_node(&mut node, &mut refused, again.try_connect(&quic)).await;
+    assert!(connected, "the node refused a connection with free slots");
+    until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
+        ledger.established_incoming() == 1
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn quic_initials_from_the_address_of_a_tcp_client_do_not_stop_that_client() {
+    // The defaults: 8 handshakes of one source. All of this comes from 127.0.0.1.
+    let gate = default_gate();
+    let share = usize::try_from(gate.limits.max_pending_per_prefix).unwrap();
+    let (mut node, tcp, quic) = node_on_tcp_and_quic(gate).await;
+    let node_id = *node.local_peer_id();
+    let mut refused = Refused::default();
+
+    let _flood = SilentQuicClients::start(2 * share, node_id, &quic).await;
+    until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
+        ledger.pending_quic() == share
+    })
+    .await;
+
     let mut client = TestClient::new();
     let address = tcp.with_p2p(node_id).unwrap();
-    let (connected, _) = tokio::join!(
-        client.try_connect(&address),
-        drive_until(&mut node, Instant::now() + Duration::from_secs(3)),
-    );
-    assert!(connected, "the node refused a connection with free slots");
-    for task in tasks {
-        task.abort();
+    let connected = with_node(&mut node, &mut refused, client.try_connect(&address)).await;
+    assert!(connected, "the flood used up the TCP share of its address");
+    until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
+        ledger.established_incoming() == 1
+    })
+    .await;
+    assert!(refused.share >= 1, "the flood did not fill a share");
+}
+
+/// Sends the first datagram of three dials, from a source each, to a node that
+/// nothing polls, then polls it until it reports two connections, sends a fourth
+/// and polls until one more. Returns which source each connection came from.
+async fn connections_of_three_waiting_attempts(max_waiting_quic: usize) -> Vec<Option<usize>> {
+    let mut gate = default_gate();
+    gate.max_waiting_quic = max_waiting_quic;
+    let (mut node, _tcp, quic) = node_on_tcp_and_quic(gate).await;
+    let listener = ipv4_socket_address(&quic);
+    let mut attempts = Vec::new();
+    for _ in 0..4 {
+        let mut dialer = QuicTransport::new(quic::Config::new(&test_keypair()));
+        let initial = first_datagram_of_a_dial(&mut dialer).await;
+        attempts.push((loopback_socket().await, initial));
     }
+    let sources: Vec<_> = attempts
+        .iter()
+        .map(|(socket, _)| socket.local_addr().unwrap())
+        .collect();
+
+    for (socket, initial) in &attempts[..3] {
+        socket.send_to(initial, listener).await.unwrap();
+    }
+    until_the_listener_read_everything(listener).await;
+    let mut connections = Vec::new();
+    while connections.len() < 3 {
+        if connections.len() == 2 {
+            let (socket, initial) = &attempts[3];
+            socket.send_to(initial, listener).await.unwrap();
+        }
+        let source = within(async {
+            loop {
+                if let SwarmEvent::IncomingConnection { send_back_addr, .. } =
+                    node.select_next_some().await
+                {
+                    return ipv4_socket_address(&send_back_addr);
+                }
+            }
+        })
+        .await;
+        connections.push(sources.iter().position(|address| *address == source));
+    }
+    connections
+}
+
+#[tokio::test]
+async fn an_initial_beyond_the_waiting_cap_never_reaches_accept_in_the_node() {
+    assert_eq!(
+        connections_of_three_waiting_attempts(2).await,
+        [Some(0), Some(1), Some(3)]
+    );
+    // The same three attempts all wait where the cap has room for them.
+    assert_eq!(
+        connections_of_three_waiting_attempts(3).await,
+        [Some(0), Some(1), Some(2)]
+    );
 }

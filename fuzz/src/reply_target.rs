@@ -28,7 +28,6 @@ use crate::closed_list::{self, Expected};
 use crate::environment::{self, ProfileFolder};
 use crate::fake_bus::{self, Injection, Plan};
 use crate::header_oracle;
-use crate::known_panics;
 use crate::operation_rates;
 use crate::outcome_oracle::{
     self, BOOT_TAG_LENGTH, Exec, LOCATOR_PREFIX, Outcome, STORE_TAG_LENGTH,
@@ -95,7 +94,7 @@ impl Input {
     }
 }
 
-/// Sets the process up: the bus address, the panic hook, the fake bus, the tmpfs profile and its lock,
+/// Sets the process up: the bus address, the fake bus, the tmpfs profile and its lock,
 /// and the start-up item by an honest prepare and create. Call first on the fuzzing thread, before any
 /// other thread exists (the `init` of the target, the first line of a test); later calls change nothing.
 pub fn init() {
@@ -104,7 +103,6 @@ pub fn init() {
         return;
     }
     environment::point_the_adapter_at_the_fake_bus();
-    known_panics::install_hook();
     let _started: &fake_bus::FakeBus = fake_bus::the_bus();
     let profile = environment::profile_folder();
     let Ok(lock) = ProfileLock::acquire(&profile.database()) else {

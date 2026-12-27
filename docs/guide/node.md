@@ -196,6 +196,10 @@ do not connect to it: they use the `--listen` addresses of the node for every ne
   `--private-peer` of the other nodes. There is no QUIC.
 - **The peers.** The node dials the `--private-peer` addresses of each network again
   while they are down, every `--redial-secs`. It learns no other address.
+  It also keeps two handshake slots for the IP address of each peer in the list, so a
+  listed node can connect while someone floods the listener (see [Handshake slots and
+  the reserve for your peers](#handshake-slots-and-the-reserve-for-your-peers)). List
+  every node that must be able to connect, with the address it connects from.
 - **The connections.** Each network takes `--private-max-incoming-connections` out of
   `--max-incoming-connections`, one for each of its `--private-peer` addresses among
   them. The public network keeps the rest, and the node refuses to start when that is
@@ -301,10 +305,9 @@ The node does not listen on QUIC unless you ask for it. The default `--listen`
 is TCP only, and it stays so until a distributed DoS run in milestone M5 shows
 that the node holds up under a flood of QUIC Initials ([ADR 0003 section
 6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)).
-The QUIC transport of the node can answer an Initial from an unknown source with
-a Retry and can cap the attempts that wait, but the node turns on neither of them
-yet. That, and a limit of Initials per source, is planned work that lowers the
-cost for an owner who turns QUIC on; it does not change the default.
+A limit in the node cannot bound what a flood costs, because the node pays for a
+handshake before it knows whether the source address is real; a firewall rule on
+the host can. Load the one below before you turn QUIC on.
 Dialling out over QUIC (`--peer` with a `quic-v1` address) is not affected: a
 node with no QUIC listener answers no QUIC handshake. When another node answers
 at the address of a peer, the dial fails before your node has shown its ID.
@@ -316,10 +319,68 @@ and publish the UDP port yourself (`-p 4001:4001/udp` in Docker). The node
 prints one warning at start for each address that is not plain TCP.
 
 The cost you accept, as the threat model states this residual risk (section 2.9, "Residual, QUIC listener turned on by its owner"):
-"QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, every Initial costs the node one ECDHE and one signature before any limit, from any spoofed source, and the node caps neither their rate nor that cost: 10 000 spoofed Initials a second (about 12 MB/s) cut a running transfer from 947 to between 267 and 815 Mbit/s and timed out 13 of 36 member connects (ADR 0009 section 1.2, a Docker VM with 4 vCPUs); each Initial also takes one of the 128 shared handshake slots for up to 5 s, so about 26 spoofed Initials a second (about 31 KB/s) from 16 or more spoofed IPv4 addresses refuse every new incoming connection on TCP and QUIC while they last and up to 5 s after; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood, and a client idle 60 s is refused at its next connect; limit numbers are the defaults, the 26 a second and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
+"QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, the node starts a handshake for every Initial before it knows whether the source address is real, and a whole opening message makes it pay an X25519 key agreement, an ML-KEM-768 encapsulation and a P-256 signature; the node does not cap that cost, the firewall rule of the node guide does, at 50 Initials a second (burst 100) from one IPv4 address or IPv6 /56 and 2 000 a second in all; without the rule, 10 000 spoofed Initials a second cut a running transfer from 943 to 900 Mbit/s and made 36 of 36 QUIC connects fail, as it does with the rule; with the rule the transfer kept 937 Mbit/s; QUIC handshakes have 256 slots of their own, 8 for each source, each held for up to 5 s, so about 52 spoofed Initials a second (about 62 KB/s) from 32 or more addresses refuse nearly every new QUIC connection, with or without the rule, and 8 every 5 s that carry the address of one client refuse the new QUIC connections of that client; no spoofed Initial takes a TCP slot or a TCP share, so new TCP connections are still accepted, more slowly when the flood uses up the processor; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood; limit numbers are the defaults, the 52 a second, the 32 addresses and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
 
-Until the node limits Initials itself, only a rule of your host that limits UDP
-packets per source (a firewall rate limit on the QUIC port) limits it.
+Measured on a machine with 8 processor cores, over a 1 Gbit/s link, with the hybrid key exchange: the flood took 1.5 cores of the node without the rule and 0.5 with it, so a host with fewer cores loses more of the transfer than these figures show; with the rule 36 of 36 QUIC connects failed, and none of the 36 TCP connects of any case failed.
+
+**The firewall rule.** It limits QUIC Initials, the packets that open a connection,
+and nothing else: the packets of an open connection never match it. Save it as
+`pigeon-quic.nft`, set `quic_port` to the UDP port that the outside world uses, and
+load it on the host with `nft -f pigeon-quic.nft` (as root, at every start of the host).
+
+```
+define quic_port = 4001
+
+table inet pigeon_quic {
+  set sources_v4 { type ipv4_addr; size 65536; flags dynamic,timeout; timeout 5s; }
+  set sources_v6 { type ipv6_addr; size 65536; flags dynamic,timeout; timeout 5s; }
+
+  counter fragments { }
+  counter initials { }
+  counter over_source_rate { }
+  counter over_port_rate { }
+
+  chain initials_in {
+    counter name initials
+    update @sources_v4 { ip saddr limit rate over 50/second burst 100 packets } counter name over_source_rate drop
+    update @sources_v6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over 50/second burst 100 packets } counter name over_source_rate drop
+    limit rate over 2000/second burst 2000 packets counter name over_port_rate drop
+  }
+
+  chain prerouting {
+    type filter hook prerouting priority raw; policy accept;
+    udp dport $quic_port ip frag-off & 0x2000 != 0 counter name fragments drop
+    udp dport $quic_port frag more-fragments 1 counter name fragments drop
+    udp dport $quic_port @th,64,8 & 0xb0 == 0x80 goto initials_in
+  }
+}
+```
+
+- **Load it on the host, not in the container**, with the published port. The rule runs
+  before the port mapping of Docker.
+- **What it lets through:** 50 Initials a second with a burst of 100 from one IPv4 address
+  or one IPv6 `/56`, and 2 000 a second in all. A connect takes about 3 of them, so one
+  source can open about 30 connections at once and 16 a second, more than the node gives
+  one source. Fragments to the port are dropped, because QUIC never sends any. A host that
+  tracks connections (one that runs Docker does) puts fragments together before the rule
+  sees them; the whole packet then counts as the Initial it is.
+- **What it does not save.** During a flood nearly every new QUIC connection fails; a client
+  or a peer that also has a TCP address of the node connects over TCP. Give both.
+- **More than about 13 000 new sources a second** fill the list of sources (65 536 entries
+  of 5 s). A source that is not on the list then passes with no limit of its own, and only
+  the limit of 2 000 a second in all holds.
+- **Connection tracking.** On a host that tracks connections (one that runs Docker does)
+  each Initial that passes adds an entry for 30 s, so a flood adds about 60 000 entries
+  (computed, not measured). A full table drops new TCP connections too: raise
+  `net.netfilter.nf_conntrack_max` to well above that, or run the node on the host network
+  and exempt the port from tracking.
+- **To load it again**, for example with another port, first run
+  `nft delete table inet pigeon_quic`. A second load without that adds the rules a second
+  time: each Initial counts twice, and an old port stays limited.
+- **To see it work:** `nft list counters table inet pigeon_quic`.
+
+There is no pf rule: pf cannot match a byte of a UDP payload, and a limit on all packets would
+stop your own members. On a host that has only pf, leave QUIC off.
 
 ## Invitations
 
@@ -369,7 +430,7 @@ meaning and what validation refuses.
 | `--port-range-end <port>` | `PIGEON_PORT_RANGE_END` | 29998 | Last port that automatic allocation hands out. 1024 to 65535, not below `--port-range-start`. |
 | `--private-network <network id>` | `PIGEON_PRIVATE_NETWORKS` | none | A private network this node runs, as the lowercase hexadecimal of its id (1 to 255 bytes; repeatable, or comma-separated in the variable; a network twice is refused, and so is `7075626c6963`, the public network). At most 4. It runs only when its sealed key file is in the data directory (see [Private networks](#private-networks)). |
 | `--private-listen <network id>=<address>` | `PIGEON_PRIVATE_LISTEN` | none | The one listen address of a private network: `/ip4/<address>/tcp/<port>` or `/ip6/<address>/tcp/<port>`. A network without one listens on `/ip4/0.0.0.0/tcp/0`. Port 0 takes a port of the [port range](#port-range). |
-| `--private-peer <network id>=<address>` | `PIGEON_PRIVATE_PEERS` | none | A peer that a private network dials: `/ip4/<address>/tcp/<port>/p2p/<peer-id>`, or with `/ip6`. At most 8 for each network, each peer once. |
+| `--private-peer <network id>=<address>` | `PIGEON_PRIVATE_PEERS` | none | A peer that a private network dials: `/ip4/<address>/tcp/<port>/p2p/<peer-id>`, or with `/ip6`. Two handshake slots are kept for its IP address. At most 8 for each network, each peer once. |
 | `--private-max-mailboxes <network id>=<n>` | `PIGEON_PRIVATE_MAX_MAILBOXES` | none | Most mailboxes of a private network; each new one needs an admission token. Without it the network takes no mailbox. The share of the network, 1/8 of `--max-total-bytes`, divided by this value must be at least 1 MiB (see [The stores of a private network](#the-stores-of-a-private-network)). |
 | `--private-max-incoming-connections <n>` | `PIGEON_PRIVATE_MAX_INCOMING_CONNECTIONS` | 16 | Connections of each private network, taken from `--max-incoming-connections`, one for each of its peers among them. More than the number of `--private-peer` of any network, and low enough that the public network keeps at least half of the total. |
 | `--accepted-pow-difficulty <bits>` | `PIGEON_ACCEPTED_POW_DIFFICULTY` | 28 | Bits of proof of work the node will require in the `PeerId` of every peer (see [The node key](#the-node-key)); every peer that opens node protocols is checked against it (see [Connection classes](#connection-classes)), and it is validated at start. The protocol floor, 28, to the ceiling, 40: zero, a value below the floor and a value above the ceiling are refused at start. A value above the floor will only isolate this node from peers that hold less, and the node grinds its own proof at the larger of this value and the difficulty of its release. |
@@ -404,8 +465,10 @@ meaning and what validation refuses.
 | `--max-incoming-connections <n>` | `PIGEON_MAX_INCOMING_CONNECTIONS` | 118 | Most established incoming connections of the node over all sources (see [Memory a node needs](#memory-a-node-needs)). The private networks take their share of it. Greater than zero, and at most 262144: above that no `--max-parked-request-buckets` is valid (it must be at least this value and at most 262144), so the node refuses to start. |
 | `--max-notify-streams <n>` | `PIGEON_MAX_NOTIFY_STREAMS` | none | Most accepted new-message notice streams the node holds over all connections (see [New-message notice streams](#new-message-notice-streams)). 1 to `--max-incoming-connections` less the share of the private networks; unset, half of it (59 at the default). A client that gets no place polls as before. |
 | `--max-parked-request-buckets <n>` | `PIGEON_MAX_PARKED_REQUEST_BUCKETS` | 65536 | Most request buckets of closed connections kept over all source prefixes (see the paragraph after this table). At least `--max-incoming-connections`, at most 262144: raise it when you raise that one past 65536. |
-| `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming connections still in their handshake. Greater than zero, and above 8 (see `--max-pending-per-prefix`). |
-| `--max-pending-per-prefix <n>` | `PIGEON_MAX_PENDING_PER_PREFIX` | 8 | Most incoming connections still in their handshake from one source prefix, so that no fewer than 8 prefixes can fill `--max-pending-incoming`. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults); the node refuses to start with any other value. |
+| `--max-pending-incoming <n>` | `PIGEON_MAX_PENDING_INCOMING` | 128 | Most incoming TCP connections still in their handshake. Greater than zero, and above 8 (see `--max-pending-per-prefix`). With `--private-peer`, also above 8 times `--max-pending-per-ipv6-48` plus 2 for each address in the longest list. |
+| `--max-pending-quic-incoming <n>` | `PIGEON_MAX_PENDING_QUIC_INCOMING` | 256 | Most incoming QUIC connections still in their handshake: slots of their own, so a flood of QUIC Initials takes none of the TCP slots. Above 8 times `--max-pending-per-ipv6-48` (which is never below `--max-pending-per-prefix`), not below `--max-pending-per-ipv6-32`, and at most 4096. Checked with no QUIC address too. |
+| `--max-waiting-quic-incoming <n>` | `PIGEON_MAX_WAITING_QUIC_INCOMING` | 256 | Most QUIC connection attempts that wait for the node to take them up; it drops the ones above that with no answer, before any key exchange. 1 to 4096. |
+| `--max-pending-per-prefix <n>` | `PIGEON_MAX_PENDING_PER_PREFIX` | 8 | Most incoming connections still in their handshake from one source prefix, for TCP and for QUIC each, so that no fewer than 8 prefixes can fill `--max-pending-incoming`. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults); the node refuses to start with any other value. |
 | `--max-pending-per-ipv6-48 <n>` | `PIGEON_MAX_PENDING_PER_IPV6_48` | 8 | Most incoming connections still in their handshake from one IPv6 /48 (see [IPv6 sources](#ipv6-sources)). From `--max-pending-per-prefix` to the least of `--max-pending-per-ipv6-32`, `--max-incoming-per-ipv6-48` and the largest value that has 8 times it below `--max-pending-incoming` (15 at the defaults). |
 | `--max-incoming-per-ipv6-48 <n>` | `PIGEON_MAX_INCOMING_PER_IPV6_48` | 16 | Most incoming connections, in their handshake or established, from one IPv6 /48. From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32`. |
 | `--max-pending-per-ipv6-32 <n>` | `PIGEON_MAX_PENDING_PER_IPV6_32` | 32 | Most incoming connections still in their handshake from one IPv6 /32. From `--max-pending-per-prefix` to the least of `--max-pending-incoming` and `--max-incoming-per-ipv6-32`. |
@@ -453,7 +516,7 @@ meaning and what validation refuses.
 
 **Read challenges.** The node counts an open challenge under the source prefix of the connection that carried the request (the cut that the connection limits use, IPv4 /32 and IPv6 /56 by default, and one shared key for a connection with no IP address, which is never exempt), and also under the peer. Issuing a challenge neither scans the open ones nor depends on how many others hold. At `--max-challenges-per-prefix` the node drops the oldest challenge of that prefix; at the total limit it drops the oldest challenge of the prefix that holds the most (fair share; among prefixes with the same count, the one whose oldest challenge is oldest), not the oldest overall. `--max-challenges-per-peer` stays as a backstop, and a challenge can be used only by the peer it was issued to, never by another peer of the same prefix. **The real bound** (`C` = open-challenge limit, `T` = time to live): a reader with one open challenge is displaced before `T` only when all `C` open challenges belong to different source prefixes and its own is the oldest. That takes `C - 1` challenges from `C - 1` distinct source prefixes, all arriving inside the reader's own window between getting its challenge and using it (using it removes it); the window is at most `T` and normally one round trip, so the flood needs at least `(C - 1) / window` distinct source prefixes per second (about 2184 per second even for a whole `T` of 30 s, with the defaults), however many peer ids each prefix uses. The request rate per source prefix (see "Request buckets of closed connections" below, which states the bound of `k x (burst + rate x t)` requests that a prefix with `k` slots is served over `t`) bounds each prefix as well. **The cost for a shared prefix:** the 16 open challenges of a prefix are shared by everyone behind it (one NAT, one VPN exit), so a co-tenant that asks often evicts the others' oldest challenges, who ask again; and a prefix is scarcer than a peer id but not unforgeable (an IPv6 attacker holds many /56 prefixes), so the count raises the price of a flood and does not forbid it.
 
-**The connection gate** is the first behaviour of the swarm, so a refused connection costs no stream, buffer or task; it acts after the transport accepted the connection, so it does not bound QUIC Initial floods (see "QUIC listener").
+**The connection gate** is the first behaviour of the swarm, so a refused connection costs no stream, buffer or task; it acts after the transport accepted the connection, so it does not bound what a flood of QUIC Initials costs the processor; the firewall rule does (see [QUIC listener](#quic-listener)).
 
 **Configured peers.** The exemption works only on the node that lists the sender: if A replicates to B, B must list A, otherwise B limits A's replicas like any other connection. A configured peer stays bound by the connection limits (4 connections per peer by default).
 
@@ -724,11 +787,12 @@ stream end and retries when it chooses). Nothing is stored in part.
 
 The node counts an IPv6 source by its `/56` (`--ipv6-prefix-bits`) and, on top of that,
 by its `/48` (one end site) and its `/32` (the smallest allocation to a provider), each
-with a cap for connections in their handshake and a cap for all incoming connections:
+with a cap for connections in their handshake (for TCP and for QUIC each) and a cap for all
+incoming connections:
 the four IPv6 cap flags of the table above. A wider prefix holds the narrower ones, so each
 cap is at least the one below it and at most the one above it, and the node refuses to
 start with caps out of that order. At the defaults, 16 `/48`s in at least 4 `/32`s fill the
-handshake pool, and 8 `/48`s in at least 2 `/32`s hold the established slots that the
+TCP handshake slots, and 8 `/48`s in at least 2 `/32`s hold the established slots that the
 reserve leaves to other nodes.
 
 An IPv6 source that embeds an IPv4 address counts as that IPv4 address and gets no `/48`
@@ -740,11 +804,18 @@ to an IPv6-only node, use the well-known prefix.
 
 ### Handshake slots and the reserve for your peers
 
-A connection that has not finished its handshake holds one of the
-`--max-pending-incoming` slots until it does or until `--handshake-timeout-secs`
-passes, on TCP and on QUIC alike. One source prefix may hold
-`--max-pending-per-prefix` of them, so at the defaults it takes 16 prefixes to fill
-the 128 slots, and 128 / 5 = 25.6 new connections a second to keep them full.
+A connection that has not finished its handshake holds a slot until it does or until
+`--handshake-timeout-secs` passes. TCP and QUIC have slots of their own:
+
+| | Slots | Share of one source prefix | Prefixes that fill them | New connections a second that keep them full |
+| --- | --- | --- | --- | --- |
+| TCP | 128 (`--max-pending-incoming`) | 8 (`--max-pending-per-prefix`) | 16 | 128 / 5 = 25.6 |
+| QUIC | 256 (`--max-pending-quic-incoming`) | 8, counted apart from TCP | 32 | 256 / 5 = 51.2 |
+
+The address of a QUIC packet can be forged until its handshake ends. So a QUIC handshake takes
+no TCP slot and nothing of the TCP share of its address, and it counts against
+`--max-incoming-per-prefix` only when it is done. A TCP connection counts against it from its
+first packet.
 
 The established slots (`--max-incoming-connections`) are shared by everyone, so
 `--peer-reserved-slots` holds some back for the nodes you list with `--peer`. The
@@ -760,9 +831,32 @@ strangers still need 7 source prefixes to hold their 103 slots; beside 3 private
 networks they need 4 to hold 55.
 
 The reserve acts when the handshake is done: a listed node that dials in still needs
-a free handshake slot, so it cannot come in while the pending slots are full. The
+a free handshake slot of its transport, so it cannot come in while those are full. The
 node's own connections to its `--peer` list are not counted by the pending slots, which
 keeps a link between two nodes that list each other.
+
+A private network keeps handshake slots for its own list. For each distinct IP address
+in its `--private-peer` list, two of its `--max-pending-incoming` slots take handshakes
+from that address only, from any port. Everyone else shares the rest: 126 slots with one
+address in the list, 112 with eight. Without the network key, 16 addresses can hold
+those for as long as they like, and then a node that is not on the list cannot connect:
+254 of 258 attempts were refused in a test, and none of 204 from a listed address.
+
+So list every node that must be able to connect to this one. Three things to know:
+
+- The address must be the one the node connects from. If it changes, or if the node uses
+  temporary IPv6 addresses, the node is treated like any other host: give it a fixed
+  address and update the list, then restart this node.
+- Two nodes behind one address share the two slots of that address, and so does everyone
+  else behind it. A stranger behind the same router or the same carrier can hold both.
+  Give an important node an address of its own.
+- Behind a proxy that hides the address of the caller, no address matches, and no slot
+  is kept for anyone.
+
+`--max-pending-incoming` must stay above 8 times `--max-pending-per-ipv6-48` plus 2 for
+each address in the longest list, or the node refuses to start. The defaults allow every
+list. The slots are for the handshake only: they keep no place among the established
+connections of the network.
 
 ### Memory a node needs
 
@@ -770,7 +864,7 @@ At the defaults the limits of the node bound 1.74 GiB, 1.81 GiB with about 64 Mi
 code (computed from the terms of ADR 0021 section 2.14: the four byte budgets
 480 MiB, the decode copies 16 MiB, the receive windows 1.14 GiB, the frame bodies 118 MiB, one of up to 1 MiB per connection), 1.86 GiB with a
 QUIC listener on. The 480 MiB counts each read budget twice, because its read buffer grows by doubling: 2 x 128 + 128 MiB for the mailbox pair and 2 x 32 + 32 MiB for the directory pair. The bound leaves out the system itself, the connections still in their handshake, the connections the node dials to its
-`--peer` nodes and the node's bounded tables (read challenges, kept request buckets, caches): a host with **2 GiB of memory** and QUIC
+`--peer` nodes, the node's bounded tables (read challenges, kept request buckets, caches) and, with QUIC on, up to 100 MiB of packets of attempts that wait, which the QUIC library holds: a host with **2 GiB of memory** and QUIC
 off leaves about 198 MiB for them and is what the defaults are sized for; with QUIC on, 2 GiB leaves about 145 MiB, which is too
 little. Each private network adds 25 MiB, and the first one 25 MiB more, for the page caches of its stores, and up to
 11.66 MiB for its members, which the node keeps in memory: with 3 private
@@ -788,7 +882,7 @@ body 1 MiB for each connection at the default stream cap) and `--max-streams-per
 the figure grows with both, and the four byte budgets (`--mailbox-read-budget-mib`,
 `--mailbox-response-budget-mib`, `--directory-read-budget-mib`,
 `--directory-response-budget-mib`): lowering a read budget by X saves 2X of the bound, a response budget by X saves X. The two read budgets of the
-mailbox and the directory protocol are not reached by the 118 established slots at the defaults (all of them hold 123 811 264 B of the mailbox read budget and 30 932 992 B of the directory one); the established slots need 8 IPv4 addresses and the handshake slots 16.
+mailbox and the directory protocol are not reached by the 118 established slots at the defaults (all of them hold 123 811 264 B of the mailbox read budget and 30 932 992 B of the directory one); the established slots need 8 IPv4 addresses and the TCP handshake slots 16.
 
 **Why these defaults.** At 512 connections and 16 streams per protocol the receive windows alone would be 13.8 GiB, and a memory kill is a restart that gives every source prefix 256 KiB more intro allowance. At 118 connections and 4 streams (13 streams a connection with the notify stream) the node fits a 2 GiB host with QUIC off and no private network, and the SDK sends one request at a time per connection, so the extra streams bought nothing for the current client. The terms are in [ADR 0021 section 2.14.2](../adr/0021-mailbox-write-permission.md#2142-decision-row-defaults-sized-so-the-admitted-worst-case-fits-a-2-gib-host).
 

@@ -28,7 +28,7 @@ use pigeon_crypto::{
 use crate::{
     error::{SdkError, StoreCause},
     profile::{
-        Profile, ProfileError, Protection, UserAuthorization, environment::ProfileEnvironment,
+        Profile, ProfileError, Protection, environment::ProfileEnvironment,
         own_records::PublishedRecords,
     },
 };
@@ -277,15 +277,6 @@ impl DeviceIdentity {
     #[must_use]
     pub const fn can_sign_first_records(&self) -> bool {
         self.creation.is_some()
-    }
-
-    /// The [`UserAuthorization`] of the gated operations of this identity (spec
-    /// section 3.2): one line over [`Profile::authorize`].
-    ///
-    /// # Errors
-    /// As [`Profile::authorize`].
-    pub fn authorize(&self, password: &[u8]) -> Result<UserAuthorization, ProfileError> {
-        self.profile.authorize(password)
     }
 
     /// Where the publication of this device's keys stands: a publication in

@@ -108,11 +108,7 @@ impl PrefixLengths {
     /// we can group, and the caller refuses it).
     #[must_use]
     pub fn keys_of_multiaddr(self, remote: &Multiaddr) -> Option<SourceKeys> {
-        remote.iter().find_map(|part| match part {
-            Protocol::Ip4(v4) => Some(self.keys_of_ip(IpAddr::V4(v4))),
-            Protocol::Ip6(v6) => Some(self.keys_of_ip(IpAddr::V6(v6))),
-            _ => None,
-        })
+        source_ip(remote).map(|address| self.keys_of_ip(address))
     }
 
     /// The base prefix of the first IP component of `remote`, or `None` when the
@@ -121,6 +117,16 @@ impl PrefixLengths {
     pub fn of_multiaddr(self, remote: &Multiaddr) -> Option<SourcePrefix> {
         self.keys_of_multiaddr(remote).map(|keys| keys.base)
     }
+}
+
+/// The IP address that `remote` comes from: its first IP component, or `None` when it has
+/// none. The one place that reads it, for the prefixes and for the listed addresses.
+pub(super) fn source_ip(remote: &Multiaddr) -> Option<IpAddr> {
+    remote.iter().find_map(|part| match part {
+        Protocol::Ip4(v4) => Some(IpAddr::V4(v4)),
+        Protocol::Ip6(v6) => Some(IpAddr::V6(v6)),
+        _ => None,
+    })
 }
 
 /// `address` with all bits after the first `bits` cleared.

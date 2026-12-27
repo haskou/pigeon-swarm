@@ -80,18 +80,17 @@ async fn a_first_send_lost_after_signing_is_published_by_the_resend_and_a_contac
         Err(SdkError::Transport(TransportError::TimedOut))
     ));
     assert!(!identity.can_sign_first_records(), "the witness is spent");
+    let account_id = identity.account_id().unwrap();
+    let profile = identity.into_profile_for_test();
 
-    let published = identity
+    let published = profile
         .resend_first_publication(&connector, &address, &SystemClock)
         .await
         .unwrap();
 
     assert_eq!(published.one_time_prekeys_stored, 3);
     let mut contact = BundleDirectory::at(&address).await;
-    let fetched = contact
-        .fetch_bundle(identity.account_id().unwrap(), DEVICE)
-        .await
-        .unwrap();
+    let fetched = contact.fetch_bundle(account_id, DEVICE).await.unwrap();
     assert_eq!(fetched.bundle.device_id, DEVICE);
     assert!(
         fetched.one_time_prekey.is_some(),
@@ -130,8 +129,9 @@ async fn a_batch_taken_with_its_answer_lost_is_confirmed_by_the_resend_and_a_ser
         .one_time_prekey
         .expect("the node holds the batch")
         .id;
+    let profile = identity.into_profile_for_test();
 
-    identity
+    profile
         .resend_first_publication(&connector, &address, &SystemClock)
         .await
         .unwrap();
@@ -143,7 +143,7 @@ async fn a_batch_taken_with_its_answer_lost_is_confirmed_by_the_resend_and_a_ser
     );
     assert!(after.len() < KEYS, "{after:?}");
     assert_eq!(
-        identity.publication_status().unwrap().pending_at,
+        profile.publication_status().unwrap().pending_at,
         None,
         "the node confirmed the batch"
     );
@@ -170,7 +170,8 @@ async fn a_node_closed_to_new_accounts_refuses_the_first_publication_and_the_res
         .await
         .err()
         .expect("the node takes no new account");
-    let resent = identity
+    let profile = identity.into_profile_for_test();
+    let resent = profile
         .resend_first_publication(&connector, &address, &SystemClock)
         .await
         .err()
@@ -182,7 +183,7 @@ async fn a_node_closed_to_new_accounts_refuses_the_first_publication_and_the_res
         published.to_string().ends_with(": RegistrationClosed"),
         "the text names the refusal: {published}"
     );
-    drop(identity);
+    drop(profile);
     let profile = Profile::open_existing_in(
         &directory.path().join("profile.db"),
         PASSWORD,
@@ -228,7 +229,8 @@ async fn a_node_at_its_account_limit_refuses_the_next_first_publication_and_the_
         .await
         .err()
         .expect("the node has no room for a second account");
-    let resent = next
+    let profile = next.into_profile_for_test();
+    let resent = profile
         .resend_first_publication(&connector, &address, &SystemClock)
         .await
         .err()
@@ -236,7 +238,7 @@ async fn a_node_at_its_account_limit_refuses_the_next_first_publication_and_the_
 
     assert_eq!(published, SdkError::AccountLimitReached);
     assert_eq!(resent, SdkError::AccountLimitReached);
-    drop(next);
+    drop(profile);
     let profile = Profile::open_existing_in(
         &directory.path().join("next.db"),
         PASSWORD,

@@ -34,8 +34,8 @@ use pigeon_crypto::{
 };
 use pigeon_platform::monotonic::{ManualMonotonicClock, MonotonicClock, SuspendCountingClock};
 use pigeon_sdk::{
-    ContactCard, DeviceAccount, DeviceAuthPublicKey, DeviceIdentity, Messenger, NetworkId,
-    NodeRoles, Profile, Receiver, UserAuthorization,
+    ContactCard, DeviceAccount, DeviceAuthPublicKey, Messenger, NetworkId, NodeRoles, Profile,
+    Receiver, UserAuthorization,
     linking::{ExistingDevice, InboxOutcome, LinkingGuard, OwnLinking},
     own_recheck::NetworkNodes,
     port::{DirectoryConnector, IntroNode, NodeConnector, OwnMailboxNode},
@@ -137,14 +137,13 @@ async fn revokes<C: DirectoryConnector>(
         .await;
 }
 
-/// The opened profile revokes its own key with the same confirmation; an identity gives it too.
+/// The opened profile revokes its own key with the same confirmation.
 async fn revokes_the_own_key<C: DirectoryConnector>(
     profile: &Profile,
-    identity: &DeviceIdentity,
     connector: &C,
     nodes: &[NetworkNodes],
 ) {
-    let authorization: UserAuthorization = identity.authorize(b"password").unwrap();
+    let authorization: UserAuthorization = profile.authorize(b"password").unwrap();
     let _ = profile
         .revoke_own_key_in_networks(authorization, connector, nodes)
         .await;

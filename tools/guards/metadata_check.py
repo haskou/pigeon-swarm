@@ -94,7 +94,7 @@ WIN32_EXTRA_LINTS = [("clippy", "undocumented_unsafe_blocks"), ("clippy", "multi
 VENDORED_PACKAGES = [
     {"name": "dioxus-desktop", "version": "0.7.10", "directory": "vendor/dioxus-desktop", "sums": "ac25aa6d3dc5748bbe37c17f71da0dda0742b192592025ac5ab63e3322d907af"},
     {"name": "dioxus-interpreter-js", "version": "0.7.10", "directory": "vendor/dioxus-interpreter-js", "sums": "c3fd92ab98c8ec86da5ad381b0342d6e9d830dbee127e291f812f2678aeb7c2e"},
-    {"name": "libp2p-quic", "version": "0.14.0", "directory": "vendor/libp2p-quic", "sums": "5367d2c63927a05d0a9e8d3182bbdbd52a905d1bbf8de37e1713da04a07aa563"},
+    {"name": "libp2p-quic", "version": "0.14.0", "directory": "vendor/libp2p-quic", "sums": "cd32bc5a6d256315ef07119650b61274b6b44a61d300190ec872fc06ef87fd52"},
     {"name": "libp2p-tls", "version": "0.7.0", "directory": "vendor/libp2p-tls", "sums": "fed86e6fb9d3cfbc9c7fa6a99f517a3cbb2240f6f62cf9b5cb19684dc2fe0078"},
     {"name": "muda", "version": "0.17.2", "directory": "vendor/muda", "sums": "d8c1a29796d19492bf6039ec0e4334fb7c8f2630d8f8a874a935ba79e9087a5b"},
     {"name": "yamux", "version": "0.14.1", "directory": "vendor/yamux", "sums": "1e9a906c565b4943b26b3ee5fbcb7e79681550ac581eb6de175c195ec6d3375a"},

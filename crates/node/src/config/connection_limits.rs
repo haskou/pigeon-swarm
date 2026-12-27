@@ -5,9 +5,12 @@
 
 use std::{ops::RangeInclusive, time::Duration};
 
-use super::Config;
+use super::{Config, private_networks::PrivateNetwork};
 use crate::{
-    connection_gate::{GateConfig, GateLimits, PrefixLengthError, PrefixLengths},
+    connection_gate::{
+        GateConfig, GateLimits, HANDSHAKE_SLOTS_PER_LISTED_ADDRESS, ListedSources,
+        PrefixLengthError, PrefixLengths,
+    },
     flag_range::in_range,
     request_limiter::ParkingLimits,
 };
@@ -20,10 +23,16 @@ use crate::{
 pub const HANDSHAKE_TIMEOUT_SECS_RANGE: RangeInclusive<u32> = 2..=10;
 
 /// The least number of source prefixes that must be needed to fill the handshake
-/// pool: 8, the same as the 8 prefixes that hold the established slots at the
-/// defaults. `--max-pending-per-prefix` and `--max-pending-per-ipv6-48` times this
-/// must stay below `--max-pending-incoming` (ADR 0021 section 2.0).
+/// slots of a transport: 8, the same as the 8 prefixes that hold the established slots
+/// at the defaults. `--max-pending-per-prefix` and `--max-pending-per-ipv6-48` times this
+/// must stay below `--max-pending-incoming` and `--max-pending-quic-incoming` (ADR 0021
+/// section 2.0).
 pub const MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL: u32 = 8;
+
+/// Largest `--max-pending-quic-incoming` and `--max-waiting-quic-incoming`: 4096, the
+/// largest value considered. A larger one saves nothing from a flood and holds more memory
+/// (ADR 0021 section 2.0, "QUIC handshakes").
+pub const MAX_QUIC_ATTEMPTS_CAP: u32 = 4_096;
 
 /// Largest `--max-parked-request-buckets`: 262144, the ceiling of the read
 /// challenges (`--max-challenges`), so one bound limits the memory both
@@ -66,6 +75,7 @@ impl Config {
         }
         self.validate_handshake_limits()?;
         self.validate_ipv6_limits()?;
+        self.validate_quic_limits()?;
         self.validate_parked_request_buckets()?;
         self.validate_streams_per_connection()?;
         self.prefix_lengths()
@@ -80,17 +90,11 @@ impl Config {
     /// share of a prefix, so that the strangers still need 8 prefixes to hold
     /// their slots.
     fn validate_handshake_limits(&self) -> Result<(), String> {
-        in_range(
+        in_bounds(
             "--handshake-timeout-secs",
             self.handshake_timeout_secs,
             &HANDSHAKE_TIMEOUT_SECS_RANGE,
-        )
-        .map_err(|refused| {
-            format!(
-                "{} must be {} to {}",
-                refused.flag, refused.min, refused.max
-            )
-        })?;
+        )?;
         let largest = self.largest_pending_per_prefix();
         if !(1..=largest).contains(&self.max_pending_per_prefix) {
             return Err(if largest == 0 {
@@ -160,6 +164,64 @@ impl Config {
         )
     }
 
+    /// The QUIC handshake slots are above [`MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL`] times
+    /// the share of an IPv6 `/48`, hold the share of a `/32`, and both QUIC counts are at most
+    /// [`MAX_QUIC_ATTEMPTS_CAP`]. Checked with no QUIC address too. Call after the IPv6 caps:
+    /// their order puts the share of a prefix at or below that of a `/48`.
+    fn validate_quic_limits(&self) -> Result<(), String> {
+        in_bounds(
+            "--max-waiting-quic-incoming",
+            self.max_waiting_quic_incoming,
+            &(1..=MAX_QUIC_ATTEMPTS_CAP),
+        )?;
+        let slots = self.max_pending_quic_incoming;
+        let share = self.max_pending_per_ipv6_48;
+        if slots > MAX_QUIC_ATTEMPTS_CAP {
+            return Err(format!(
+                "--max-pending-quic-incoming must not exceed {MAX_QUIC_ATTEMPTS_CAP}"
+            ));
+        }
+        if share > largest_share_of_slots(slots) {
+            return Err(format!(
+                "--max-pending-quic-incoming must be above {}: \
+                 {MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL} times --max-pending-per-ipv6-48, \
+                 which is never below --max-pending-per-prefix",
+                share.saturating_mul(MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL)
+            ));
+        }
+        if slots < self.max_pending_per_ipv6_32 {
+            return Err(
+                "--max-pending-quic-incoming must not be below --max-pending-per-ipv6-32"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The handshake slots that each of `networks` leaves open to strangers are above
+    /// [`MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL`] times the share of an IPv6 `/48`, which
+    /// is never below that of a prefix. Call after [`Self::validate_connection_limits`].
+    pub(super) fn validate_listed_sources(
+        &self,
+        networks: &[PrivateNetwork],
+    ) -> Result<(), String> {
+        let reserves = networks.iter().map(|one| one.listed_sources().reserve());
+        let reserve = reserves.max().unwrap_or(0);
+        let share = self.max_pending_per_ipv6_48;
+        if share <= largest_share_of_slots(self.max_pending_incoming.saturating_sub(reserve)) {
+            return Ok(());
+        }
+        let filled = share
+            .saturating_mul(MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL)
+            .saturating_add(reserve);
+        Err(format!(
+            "--max-pending-incoming must be above {filled}: \
+             {MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL} times --max-pending-per-ipv6-48, and \
+             {HANDSHAKE_SLOTS_PER_LISTED_ADDRESS} more for each address in the --private-peer \
+             list of one network"
+        ))
+    }
+
     /// The largest valid `--max-pending-per-prefix` of this configuration: the
     /// largest value that is at most `--max-incoming-per-prefix` and has
     /// [`MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL`] times it below
@@ -173,9 +235,7 @@ impl Config {
     /// [`MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL`] times it below
     /// `--max-pending-incoming`.
     fn largest_pending_share(&self, combined_share: u32) -> u32 {
-        let by_pool =
-            self.max_pending_incoming.saturating_sub(1) / MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL;
-        by_pool.min(combined_share)
+        largest_share_of_slots(self.max_pending_incoming).min(combined_share)
     }
 
     /// The parked-bucket total must hold at least one bucket for every
@@ -212,6 +272,11 @@ impl Config {
         count_as_usize(self.max_streams_per_connection)
     }
 
+    /// The QUIC connection attempts that may wait, as the transport takes the count.
+    pub(super) fn waiting_quic_cap(&self) -> usize {
+        count_as_usize(self.max_waiting_quic_incoming)
+    }
+
     pub(super) fn prefix_lengths(&self) -> Result<PrefixLengths, PrefixLengthError> {
         PrefixLengths::new(self.ipv4_prefix_bits, self.ipv6_prefix_bits)
     }
@@ -243,6 +308,7 @@ impl Config {
     pub(super) fn node_gate_limits(&self) -> Result<GateLimits, PrefixLengthError> {
         Ok(GateLimits {
             max_pending_incoming: self.max_pending_incoming,
+            max_pending_quic: self.max_pending_quic_incoming,
             max_established_incoming: self.max_incoming_connections,
             max_established_per_peer: self.max_connections_per_peer,
             max_incoming_per_prefix: self.max_incoming_per_prefix,
@@ -267,8 +333,27 @@ impl Config {
         Ok(GateConfig {
             limits: self.gate_limits()?,
             configured_peers: self.peers.iter().map(|peer| peer.peer_id).collect(),
+            listed_sources: ListedSources::default(),
+            max_waiting_quic: self.waiting_quic_cap(),
         })
     }
+}
+
+/// The largest handshake share of a source that leaves
+/// [`MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL`] times it below `slots`, the handshake slots
+/// of one transport.
+fn largest_share_of_slots(slots: u32) -> u32 {
+    slots.saturating_sub(1) / MIN_PREFIXES_TO_FILL_THE_HANDSHAKE_POOL
+}
+
+/// `value` of `flag` is inside `range`; a refusal names the flag and both ends.
+fn in_bounds(flag: &'static str, value: u32, range: &RangeInclusive<u32>) -> Result<(), String> {
+    in_range(flag, value, range).map(drop).map_err(|refused| {
+        format!(
+            "{} must be {} to {}",
+            refused.flag, refused.min, refused.max
+        )
+    })
 }
 
 /// `value` of `flag` is inside `range`; a refusal names the flag, both ends and `rule`.

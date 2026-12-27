@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The per-prefix counters of the connection ledger: three levels (the configured base
-//! prefix, the IPv6 `/48` and the IPv6 `/32`), each with a handshake count and a
-//! combined (handshake plus established) count and its own cap for each.
+//! prefix, the IPv6 `/48` and the IPv6 `/32`), each with a handshake count for each
+//! transport and one combined count, and its own cap for each.
+//!
+//! A TCP handshake is in both counts from its start. A QUIC handshake is in the handshake
+//! count alone, because its source address is a claim until the handshake ends; the
+//! ledger checks and charges the combined count then. A handshake in the slot of a listed
+//! address is in neither count until it is done.
 //!
 //! The levels, their separate maps and the rule "check every level, then charge" are
 //! [`SourceLevels`] (`connection_gate::source_levels`), the one implementation that every
 //! limiter keyed on a source prefix uses; this module holds what the gate counts at each
 //! level and the refusal that names its caps (ADR 0021 section 2.0).
 
-use super::{GateLimits, Refusal};
+use super::{GateLimits, Refusal, Transport};
 use crate::connection_gate::source_levels::{Held, Level, SourceLevels};
 use crate::connection_gate::source_prefix::SourceKeys;
 
-/// The caps of one level and the refusals that name them.
+/// The caps of one level and the refusals that name them. The handshake cap holds for
+/// each transport.
 struct Caps {
     pending: u32,
     combined: u32,
@@ -21,12 +27,32 @@ struct Caps {
 }
 
 impl Caps {
-    /// The refusal for a level that already holds `counts`, or `Ok` when one more
-    /// connection fits both stages.
-    fn check(&self, counts: Counts) -> Result<(), Refusal> {
-        if !super::below(counts.pending, self.pending) {
+    /// Whether a level that holds `counts` takes one more handshake over `transport`.
+    fn check_handshake(&self, counts: Counts, transport: Transport) -> Result<(), Refusal> {
+        let pending = match transport {
+            Transport::Tcp => counts.pending_tcp,
+            Transport::Quic => counts.pending_quic,
+        };
+        if !super::below(pending, self.pending) {
             return Err(self.pending_refusal);
         }
+        match transport {
+            Transport::Tcp => self.check_combined(counts),
+            Transport::Quic => Ok(()),
+        }
+    }
+
+    /// Whether a level that holds `counts` takes one more finished connection, with the
+    /// TCP handshakes in progress left out of the count.
+    fn check_finished(&self, counts: Counts) -> Result<(), Refusal> {
+        self.check_combined(Counts {
+            combined: counts.combined.saturating_sub(counts.pending_tcp),
+            ..counts
+        })
+    }
+
+    /// Whether a level that holds `counts` takes one more connection.
+    fn check_combined(&self, counts: Counts) -> Result<(), Refusal> {
         if !super::below(counts.combined, self.combined) {
             return Err(self.combined_refusal);
         }
@@ -34,17 +60,19 @@ impl Caps {
     }
 }
 
-/// What one key holds at one level: the connections in their handshake and the
-/// connections in their handshake or established.
+/// What one key holds at one level: the handshakes of each transport, and the
+/// connections that count against its share: TCP in its handshake or established, QUIC
+/// established.
 #[derive(Clone, Copy, Default)]
 struct Counts {
-    pending: usize,
+    pending_tcp: usize,
+    pending_quic: usize,
     combined: usize,
 }
 
 impl Held for Counts {
     fn is_empty(&self) -> bool {
-        self.pending == 0 && self.combined == 0
+        self.pending_tcp == 0 && self.pending_quic == 0 && self.combined == 0
     }
 }
 
@@ -90,29 +118,67 @@ impl PrefixCounts {
         }
     }
 
-    /// Whether one more connection from `keys` fits every level and stage; the first
-    /// level that is full names the refusal. Nothing is charged.
-    pub(super) fn check(&self, keys: SourceKeys) -> Result<(), Refusal> {
-        self.levels
-            .check(Some(keys), |level, counts| self.caps(level).check(counts))
+    /// Whether one more handshake from `keys` over `transport` fits every level; the
+    /// first level that is full names the refusal. Nothing is charged.
+    pub(super) fn check_handshake(
+        &self,
+        keys: SourceKeys,
+        transport: Transport,
+    ) -> Result<(), Refusal> {
+        self.levels.check(Some(keys), |level, counts| {
+            self.caps(level).check_handshake(counts, transport)
+        })
     }
 
-    /// Counts a new connection in its handshake at every level.
-    pub(super) fn charge(&mut self, keys: SourceKeys) {
+    /// Counts a new handshake at every level.
+    pub(super) fn charge_handshake(&mut self, keys: SourceKeys, transport: Transport) {
+        self.levels.charge(Some(keys), |_, counts| match transport {
+            Transport::Tcp => {
+                counts.pending_tcp += 1;
+                counts.combined += 1;
+            }
+            Transport::Quic => counts.pending_quic += 1,
+        });
+    }
+
+    /// The handshake is over, however it ended: everything it was charged is given back.
+    pub(super) fn release_handshake(&mut self, keys: SourceKeys, transport: Transport) {
+        self.levels
+            .release(Some(keys), |_, counts| match transport {
+                Transport::Tcp => {
+                    counts.pending_tcp = counts.pending_tcp.saturating_sub(1);
+                    counts.combined = counts.combined.saturating_sub(1);
+                }
+                Transport::Quic => counts.pending_quic = counts.pending_quic.saturating_sub(1),
+            });
+    }
+
+    /// Whether one more connection from `keys` fits its share at every level; the first
+    /// level that is full names the refusal. Nothing is charged.
+    pub(super) fn check_combined(&self, keys: SourceKeys) -> Result<(), Refusal> {
+        self.levels.check(Some(keys), |level, counts| {
+            self.caps(level).check_combined(counts)
+        })
+    }
+
+    /// Whether one more connection from `keys` fits beside the finished ones of its prefix at
+    /// every level; the first level that is full names the refusal. Handshakes in progress
+    /// do not count: they prove nothing, so strangers could fill the share with them.
+    /// Nothing is charged.
+    pub(super) fn check_finished(&self, keys: SourceKeys) -> Result<(), Refusal> {
+        self.levels.check(Some(keys), |level, counts| {
+            self.caps(level).check_finished(counts)
+        })
+    }
+
+    /// Counts an established connection at every level.
+    pub(super) fn charge_combined(&mut self, keys: SourceKeys) {
         self.levels.charge(Some(keys), |_, counts| {
-            counts.pending += 1;
             counts.combined += 1;
         });
     }
 
-    /// The connection left its handshake: one handshake less at every level.
-    pub(super) fn release_pending(&mut self, keys: SourceKeys) {
-        self.levels.release(Some(keys), |_, counts| {
-            counts.pending = counts.pending.saturating_sub(1);
-        });
-    }
-
-    /// The connection is gone: one connection less at every level.
+    /// An established connection closed: one connection less at every level.
     pub(super) fn release_combined(&mut self, keys: SourceKeys) {
         self.levels.release(Some(keys), |_, counts| {
             counts.combined = counts.combined.saturating_sub(1);
@@ -131,6 +197,7 @@ mod tests {
 
     const LIMITS: GateLimits = GateLimits {
         max_pending_incoming: 100,
+        max_pending_quic: 100,
         max_established_incoming: 100,
         max_established_per_peer: 100,
         max_incoming_per_prefix: 100,
@@ -174,20 +241,11 @@ mod tests {
         }
     }
 
-    fn released(mut counts: PrefixCounts, keys: SourceKeys) -> PrefixCounts {
-        counts.release_pending(keys);
-        counts.release_combined(keys);
-        counts
-    }
-
     #[test]
     fn counters_with_only_combined_entries_are_not_empty() {
         let mut counts = PrefixCounts::new(&LIMITS);
         assert!(counts.is_empty());
-        counts.charge(keys(16));
-        assert!(!counts.is_empty());
-        // After the handshake only the combined counts are left.
-        counts.release_pending(keys(16));
+        counts.charge_combined(keys(16));
         assert!(!counts.is_empty());
         counts.release_combined(keys(16));
         assert!(counts.is_empty());
@@ -195,11 +253,16 @@ mod tests {
 
     #[test]
     fn counters_are_not_empty_while_any_one_level_holds_an_entry() {
-        for kept in ["base", "site", "allocation"] {
-            let mut counts = PrefixCounts::new(&LIMITS);
-            counts.charge(keys(16));
-            let counts = released(counts, all_but(keys(16), kept));
-            assert!(!counts.is_empty(), "{kept} still holds the connection");
+        for transport in [Transport::Tcp, Transport::Quic] {
+            for kept in ["base", "site", "allocation"] {
+                let mut counts = PrefixCounts::new(&LIMITS);
+                counts.charge_handshake(keys(16), transport);
+                counts.release_handshake(all_but(keys(16), kept), transport);
+                assert!(
+                    !counts.is_empty(),
+                    "{kept} still holds the {transport:?} handshake"
+                );
+            }
         }
     }
 }

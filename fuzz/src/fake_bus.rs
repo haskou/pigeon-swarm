@@ -11,10 +11,10 @@
 //! do not answer (at once when they hold no whole frame), and no earlier: `zbus` sends no call once its
 //! reader met the end of the stream, so an end right behind an answer would race with the next call.
 //!
-//! The bus runs on its own named thread (the known-panic hook never lets a panic of a named thread
-//! unwind), writes with `MSG_NOSIGNAL` only (a client that closed early answers `EPIPE`, never a
-//! signal), and bounds every read and write, so it cannot hold a run for ever. A call that a signal
-//! interrupts is made again ([`crate::signals`]): a signal is neither an input nor a reply.
+//! The bus runs on its own named thread ([`BUS_THREAD_NAME`]), writes with `MSG_NOSIGNAL` only (a
+//! client that closed early answers `EPIPE`, never a signal), and bounds every read and write, so it
+//! cannot hold a run for ever. A call that a signal interrupts is made again ([`crate::signals`]): a
+//! signal is neither an input nor a reply.
 //!
 //! Every connection that comes with no plan is a stray: the bus closes it and counts it, and the
 //! harness judges the count of each exec (O10, a reconnect inside one operation). The bus accepts

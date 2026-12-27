@@ -213,6 +213,7 @@ pub fn build_swarm_with_identity(
     let stream_limit = transport_stream_limit(max_streams_per_connection);
     let windows = TransportWindows::node(max_streams_per_connection);
     let handshake_timeout = gate.limits.handshake_timeout;
+    let max_waiting_quic = gate.max_waiting_quic;
     let swarm = SwarmBuilder::with_existing_identity(identity.for_swarm())
         .with_tokio()
         .with_tcp(tcp::Config::default(), tls::Config::new, move || {
@@ -221,15 +222,16 @@ pub fn build_swarm_with_identity(
         .map_err(NodeError::build)?
         .with_quic_config(move |config| {
             let mut config = windows.quic(config);
-            // One timeout for both transports: an attacker holds a handshake slot
-            // through the transport with the longest hold.
+            // One timeout for both transports: each has handshake slots, and a silent
+            // connection holds one of them for this long.
             config.handshake_timeout = handshake_timeout;
+            config.max_incoming = Some(max_waiting_quic);
             config
         })
         .with_behaviour(|key| {
             NodeProofGate::new(
                 Behaviour {
-                    gate: ConnectionGate::new(gate.limits, gate.configured_peers),
+                    gate: ConnectionGate::from_config(gate),
                     // `with_codec`, not `new`: the mailbox codec has no `Default`, so a
                     // swarm cannot be built that reads requests without a budget.
                     mailbox_v1: request_response::Behaviour::with_codec(

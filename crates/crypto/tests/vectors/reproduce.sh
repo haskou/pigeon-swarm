@@ -13,8 +13,9 @@
 # It also checks the username record vectors (handle_entry.txt) with their
 # oracle, handle_entry_oracle.py (host Python 3.14, whose unicodedata is
 # Unicode 16.0.0, the version of handle_fold.txt; host OpenSSL 3.5 or later; no
-# network).
-# Expected: four PASS lines and exit 0. Cold time: see ADR 0008 section 8.
+# network), and the frozen object manifests (object_manifest_v1.txt) with
+# object_manifest_oracle.py (host Python 3, no library, no network).
+# Expected: five PASS lines and exit 0. Cold time: see ADR 0008 section 8.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then
@@ -56,4 +57,5 @@ for oracle in rust noble; do
 done
 echo "PASS openssl: $(head -1 "$out/openssl.out")"
 python3 -I "$vectors/handle_entry_oracle.py" "$vectors/handle_entry.txt" || status=1
+python3 -I "$vectors/object_manifest_oracle.py" "$vectors/object_manifest_v1.txt" || status=1
 exit "$status"

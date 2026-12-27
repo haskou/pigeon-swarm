@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Connection limits of the node, as a `libp2p` behaviour: how many incoming connections
-//! may be in their handshake (over all sources and from one source prefix), be established
-//! (with a reserve for the configured `--peer` nodes), be held by one peer and by one
-//! source prefix. `libp2p-connection-limits` has no per-source limit, so one behaviour
-//! counts them in a pure [`ledger::ConnectionLedger`]. A refused connection is denied
-//! before any handler exists, so it costs no stream, buffer or task.
+//! may be in their handshake (for TCP and for QUIC apart, over all sources and from one
+//! source prefix), be established (with a reserve for the configured `--peer` nodes), be
+//! held by one peer and by one source prefix. `libp2p-connection-limits` has no per-source
+//! limit, so one behaviour counts them in a pure [`ledger::ConnectionLedger`]. A refused
+//! connection is denied before any handler exists.
+//! A private network keeps handshake slots for the addresses of its `--private-peer`
+//! list ([`ListedSources`]): two for each address, TCP only, outside the shares of a
+//! prefix (ADR 0021 section 2.0). Everyone else shares the slots that are left.
 //!
-//! Not bounded: the work before the swarm learns of a connection (a QUIC Initial pays the
-//! handshake crypto first, ADR 0003 F10, ADR 0009 section 2.5 f; the node has no QUIC
-//! listener unless its owner passes a QUIC address to `--listen`). The count holds for the
-//! established stage, because a spoofed source never completes a handshake and so never
-//! holds an established slot. It does not hold for the pending stage: a spoofed QUIC
-//! Initial takes a slot before its handshake, and silent TCP connections come from real addresses;
-//! both are held up to the handshake timeout (`--handshake-timeout-secs`, 5 s by
-//! default). The reserve acts at the established stage only: a configured peer that dials
-//! in still needs a handshake slot, and the node's own redial of its `--peer` list is not
-//! counted by the pending pool. Threat model 2.9, "Handshake pool and established slots"
-//! and "Residual, QUIC listener turned on by its owner"; ADR 0021 section 2.0.
+//! Not bounded here: what a QUIC Initial costs before the swarm learns of it (ADR 0003
+//! section 3.3.1; the firewall rule of `docs/guide/node.md` bounds that). A spoofed Initial
+//! takes a QUIC slot for up to `--handshake-timeout-secs`, never a TCP one nor a share of
+//! the address it claims. Threat model 2.9, "Residual, QUIC listener turned on by its
+//! owner"; ADR 0021 section 2.0.
 
 mod ledger;
+mod listed_sources;
 mod source_levels;
 mod source_prefix;
 
@@ -38,20 +36,31 @@ use libp2p::{
 };
 
 pub use ledger::{ConnectionLedger, GateLimits, Refusal};
+pub(crate) use listed_sources::HANDSHAKE_SLOTS_PER_LISTED_ADDRESS;
+pub use listed_sources::ListedSources;
 #[cfg(test)]
 pub(crate) use source_levels::test_support::native_source;
 pub(crate) use source_levels::{Level, LevelCaps, SourceLevels, has_key, prefix_at};
 pub(crate) use source_prefix::{IPV6_ALLOCATION_PREFIX_BITS, IPV6_SITE_PREFIX_BITS};
 pub use source_prefix::{PrefixLengthError, PrefixLengths, SourceKeys, SourcePrefix};
 
-/// What the gate is built from: the limits and the peer ids of the operator's
-/// `--peer` list, which hold the reserve of established slots.
+/// What the gate is built from: the limits, the peer ids of the operator's `--peer`
+/// list, which hold the reserve of established slots, and the addresses that hold
+/// handshake slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateConfig {
     /// The connection limits.
     pub limits: GateLimits,
     /// The peer ids of the `--peer` list.
     pub configured_peers: HashSet<PeerId>,
+    /// The addresses of the `--private-peer` list of one private network, which
+    /// hold handshake slots. Empty on the public instance.
+    pub listed_sources: ListedSources,
+    /// Most QUIC connection attempts that wait for the node to accept them. The
+    /// gate does not see them: the swarm builder hands the value to the QUIC
+    /// transport, which drops an attempt beyond it with no answer, before any key
+    /// exchange.
+    pub max_waiting_quic: usize,
 }
 
 /// Refuses connections beyond [`GateLimits`]. Compose it first in the behaviour
@@ -64,8 +73,17 @@ pub struct ConnectionGate {
 }
 
 impl ConnectionGate {
+    /// A gate with no connection yet, under `gate`. Every instance of the node uses
+    /// this one, so none can leave out the addresses that hold handshake slots.
+    #[must_use]
+    pub fn from_config(gate: GateConfig) -> Self {
+        Self {
+            ledger: ConnectionLedger::from_config(gate),
+        }
+    }
+
     /// A gate with no connection yet, under `limits`, with the reserve of
-    /// established slots for `configured_peers`.
+    /// established slots for `configured_peers` and no handshake slot kept for anyone.
     #[must_use]
     pub fn new(limits: GateLimits, configured_peers: HashSet<PeerId>) -> Self {
         Self {

@@ -28,7 +28,7 @@ use libp2p::{
     tcp, tls, yamux,
 };
 use pigeon_node::{
-    connection_gate::{GateConfig, GateLimits, PrefixLengths},
+    connection_gate::{GateConfig, GateLimits, ListedSources, PrefixLengths},
     private_network::{AddressRefusal, Denial, DenyGate, PrivateBehaviour, PrivateBehaviourEvent},
 };
 
@@ -283,6 +283,7 @@ fn private(key: PublicKey) -> PrivateBehaviour {
         GateConfig {
             limits: GateLimits {
                 max_pending_incoming: 8,
+                max_pending_quic: 8,
                 max_established_incoming: 8,
                 max_established_per_peer: 8,
                 max_incoming_per_prefix: 8,
@@ -296,6 +297,8 @@ fn private(key: PublicKey) -> PrivateBehaviour {
                 prefixes: PrefixLengths::new(24, 56).unwrap(),
             },
             configured_peers: HashSet::new(),
+            listed_sources: ListedSources::default(),
+            max_waiting_quic: 8,
         },
     )
 }

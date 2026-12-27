@@ -196,6 +196,35 @@ both digests. `E2E_ALLOW_STALE_IMAGES=1` turns the refusal into a warning. A
 digest and not a clock: a fully cached rebuild keeps its old creation time but
 gets the new label, and BSD and GNU `date` parse timestamps differently.
 
+## The firewall rule for QUIC (`harness/quic_filter.sh`)
+
+Shows on a real node that the nftables rule of `docs/guide/node.md`, "QUIC listener", does what
+the guide says. The script cuts the rule out of the guide, so it tests the text that an owner
+copies. It starts one node with a QUIC and a TCP address, and loads the rule in the network
+namespace of that node from a sidecar with `NET_ADMIN` (`e2e/nftables`); no rule of the host
+is read or changed.
+
+| Case | What it shows |
+| --- | --- |
+| E1 | one source that floods gets the burst of 100 and 50 Initials a second, no more |
+| E2 | an Initial with the fixed bit cleared is counted and dropped as well |
+| E3 | a client that sends thousands of packets over QUIC loses none to the rule; only its connects count as Initials |
+| E4 | a second source connects and sends over QUIC during the flood of E1 |
+| E5 | a first fragment that ends before the byte the rule reads is dropped (in a namespace of its own); in the namespace of the node, where the address translation of Docker puts fragments together before the rule sees them, the whole Initials meet the limit of their source |
+| E6 | 250 sources above 2 000 a second meet the limit in all, and a TCP client connects meanwhile |
+| E7 | the controls: a match that wants the fixed bit set counts none of the packets of E2, and without the fragment lines all of the fragmented Initials of E5 arrive |
+
+It needs Docker and Python 3, builds its images and then takes about ten minutes. No gate runs it:
+run it by hand after a change of the rule or of the script. The last line of each case is `PASS` or
+`FAIL`; the exit code is 0 when all passed, 1 when a case failed, 2 for a setup problem.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `E2E_QUIC_FILTER_PREFIX` | `pigeon-quic-filter` | name prefix of the containers, volumes and network |
+| `E2E_NFTABLES_IMAGE` | `pigeon-e2e-nftables:e2e` | tag of the sidecar image |
+
+The variables of F01 for the node and CLI images, the run id and the artifacts apply too.
+
 ## Topology (`compose.yml`)
 
 | Service | Image | Notes |

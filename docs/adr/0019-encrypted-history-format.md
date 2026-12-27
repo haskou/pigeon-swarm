@@ -449,7 +449,8 @@ by a model script, [V] verified):
   the network in full mode, up to 20 (`N ≤ 1.25 T`, `T = 16`) (ADR 0033 section 1) [S].
 - A control-plane message holds at most 64 KiB, and the mailbox blob exception does not cover history objects
   ([ADR 0009 section 2.7](0009-data-plane.md#27-the-control-plane-message-cap-and-the-mailbox-blob-exception-built))
-  [S]; the data plane carries history (ADR 0009 section 1) [S] and its block size is not decided yet (ADR 0033, O3) [S].
+  [S]; the data plane carries history (ADR 0009 section 1) [S], in blocks of 64 KiB to 1 MiB (ADR
+  0009 section 2.1) [S].
 
 Worst case: the largest ratio of stored bytes to payload over every write of at least 1 KiB [D]. Average: stored bytes
 over payload bytes, summed over the model, which is also the quota a write uses over its payload [M]. Forms: how many

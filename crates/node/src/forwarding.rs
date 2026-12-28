@@ -21,7 +21,7 @@ pub use crate::daily_bytes::DailyBytes;
 pub use admission::{ForwarderAdmission, Place};
 pub(crate) use arrivals::{ServesPaths, Target};
 pub(crate) use carrier::FirstHops;
-pub use carrier::{Forwarder, ForwardingCounts, LinkSource, SecondHop};
+pub use carrier::{Forwarder, ForwardingCounts, LinkSource, WantedHop};
 pub(crate) use ends::OwnEnd;
 pub use ends::{Ends, PrivateEnds, PublicEnds, offers_paths};
 pub use links::Links;

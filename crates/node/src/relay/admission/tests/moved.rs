@@ -109,7 +109,7 @@ fn a_connection_that_lost_its_place_to_a_newer_one_renews_nothing() {
 /// The forwarding between members reaches a guest on the connection that stays.
 #[test]
 fn a_guest_that_moved_is_shown_on_its_new_connection_only() {
-    let reserved = Reservations::default();
+    let reserved = GivenReservations::default();
     let mut relay = reservations(32);
     relay.admission = relay.admission.showing(reserved.clone());
     let (guest, other) = (PeerId::random(), PeerId::random());

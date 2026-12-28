@@ -592,6 +592,7 @@ What the build work has to respect:
 | The target: its links, its paths, the rate of deliveries (section 2.6) | `crates/node/src/forwarding/target.rs`; the task of a path, which serves the block protocol there, `arrivals.rs` |
 | When a pull goes through a forwarder, and through which (section 2.1) | `crates/node/src/objects/behind.rs`; its dials and streams, `objects/links.rs`; its round of DCUtR, `crates/node/src/relay/circuit_dials.rs` |
 | The gate of an end (section 2.10) | `crates/node/src/forwarding/ends.rs` |
+| The forwarder, the target, the pulls and the served objects of one instance, wired once for the public network and a private one | `crates/node/src/data_plane.rs` |
 
 How the text above is read where it leaves a choice:
 

@@ -20,7 +20,7 @@ use pigeon_node::{
     config::Config,
     node::{SwarmRelay, SwarmTimeouts},
     relay::{
-        admission::Reservations,
+        admission::GivenReservations,
         limits::{RelayLimits, RelaySettings},
         server::RelayServer,
     },
@@ -59,7 +59,7 @@ const SETTINGS: RelaySettings = RelaySettings {
 struct Relay {
     address: Multiaddr,
     relayed_bytes: Arc<AtomicU64>,
-    reserved: Reservations,
+    reserved: GivenReservations,
     /// Ends the connections to a peer.
     disconnect: tokio::sync::mpsc::UnboundedSender<libp2p::PeerId>,
     running: JoinHandle<()>,
@@ -76,7 +76,7 @@ impl Relay {
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
         let gate = config.gate_config().unwrap();
         let relayed_bytes = Arc::new(AtomicU64::new(0));
-        let reserved = Reservations::default();
+        let reserved = GivenReservations::default();
         let server = RelayServer {
             limits: RelayLimits::new(SETTINGS).unwrap(),
             prefixes: gate.limits.prefixes,
@@ -212,7 +212,7 @@ async fn the_connections_with_a_place_are_shown_until_they_end() {
     // A renewal is the same place.
     assert_eq!(within(first.reserve()).await.ok(), Some(OK));
     assert_eq!(reserved_by(&relay, 2).await, [first.id, second.id]);
-    assert_eq!(format!("{:?}", relay.reserved), "Reservations(2)");
+    assert_eq!(format!("{:?}", relay.reserved), "GivenReservations(2)");
 
     relay.disconnect.send(first.id).unwrap();
 

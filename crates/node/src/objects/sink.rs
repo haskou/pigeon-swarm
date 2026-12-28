@@ -6,10 +6,7 @@ use std::{fs::File, io, os::unix::fs::FileExt as _, sync::Arc};
 use pigeon_net::blocks::{BlockSink, ReceivedBlock};
 use pigeon_proto::object_manifest::ObjectManifest;
 
-use super::{
-    files::{self, PartialFiles},
-    serve::{ObjectPart, proof_at},
-};
+use super::files::{self, ObjectPart, PartialFiles, proof_at};
 
 /// The writes of a pull. Each call works on the disk, on a thread that may wait.
 pub(crate) trait PullDisk: Send + Sync + 'static {

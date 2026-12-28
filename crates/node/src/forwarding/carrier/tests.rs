@@ -63,7 +63,7 @@ fn only_a_direct_connection_of_a_node_that_is_still_up_is_a_hop() {
     let direct = ConnectionId::new_unchecked(1);
     let relayed = ConnectionId::new_unchecked(2);
     let dialed_over_a_relay = ConnectionId::new_unchecked(3);
-    let links = LinkSource::Reservations(Reservations::default());
+    let links = LinkSource::Reservations(GivenReservations::default());
     let (mut forwarder, mut bulk) = forwarder(PathNetwork::Public, links);
     for (connection, endpoint) in [
         (direct, listener("/ip4/192.0.2.1/tcp/4001")),

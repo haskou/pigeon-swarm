@@ -7,7 +7,7 @@
 //! are at most 128, and no count is kept that a missed event could falsify.
 
 use std::{
-    sync::{Arc, OnceLock, Weak},
+    sync::{Arc, OnceLock},
     time::Instant,
 };
 
@@ -17,12 +17,9 @@ use pigeon_proto::member_forwarding::{HopCode, HopFrame, HopKind};
 
 use super::{DailyBytes, Links};
 use crate::{
-    connection_gate::{LevelCaps, PrefixLengths, SourceKeys, below, source_fits},
-    registry::rate::{RegisterLimiter, RegisterRate},
-    relay::admission::TRACKED_PREFIXES,
+    connection_gate::{LevelCaps, Places, PrefixLengths, SourceKeys, below, source_fits},
+    registry::rate::{MINUTES_PER_HOUR, RegisterLimiter, RegisterRate, TRACKED_PREFIXES},
 };
-
-const MINUTES_PER_HOUR: u32 = 60;
 
 /// What the forwarder counts of a path.
 #[derive(Debug)]
@@ -57,7 +54,7 @@ pub struct ForwarderAdmission {
     /// The paths of one source to one target.
     of_a_source_to_a_target: LevelCaps,
     prefixes: PrefixLengths,
-    paths: Vec<Weak<Path>>,
+    paths: Places<Path>,
     /// The limiter takes every burst and rate that the checked limits have; without it
     /// no request would pass.
     requests: Option<RegisterLimiter>,
@@ -90,20 +87,13 @@ impl ForwarderAdmission {
                 Some(settings.paths_per_target.into()),
             ),
             prefixes,
-            paths: Vec::new(),
+            paths: Places::new(settings.max_paths),
             requests: rate
                 .ok()
                 .map(|rate| RegisterLimiter::new(rate, TRACKED_PREFIXES)),
             day: DailyBytes::new(limits.day_bytes(), limits.day_bytes_per_source(), now),
             refused: 0,
         }
-    }
-
-    /// The paths whose places still live. The others are forgotten.
-    fn held(&mut self) -> Vec<Arc<Path>> {
-        let held: Vec<_> = self.paths.iter().filter_map(Weak::upgrade).collect();
-        self.paths = held.iter().map(Arc::downgrade).collect();
-        held
     }
 
     /// A place for a stream that `requester` at `address` opened, before anything
@@ -123,10 +113,10 @@ impl ForwarderAdmission {
             return Err(HopCode::ForwardingOff);
         }
         let source = self.prefixes.keys_of_multiaddr(address);
-        let held = self.held();
+        let held = self.paths.held();
         let sources = held.iter().map(|path| path.source);
-        let has_room = source_fits(sources, source, &self.of_a_source)
-            && below(held.len(), self.settings.max_paths);
+        let has_room =
+            source_fits(sources, source, &self.of_a_source) && below(held.len(), self.paths.most());
         let mut is_in_the_rate = || {
             let requests = self.requests.as_mut();
             requests.is_some_and(|requests| requests.admit(source, now))
@@ -134,11 +124,10 @@ impl ForwarderAdmission {
         if !has_room || !is_in_the_rate() || !self.day.has_any(source, now) {
             return Err(HopCode::Busy);
         }
-        let path = Arc::new(Path {
+        let path = self.paths.give(Path {
             source,
             target: OnceLock::new(),
         });
-        self.paths.push(Arc::downgrade(&path));
         Ok(Place { requester, path })
     }
 
@@ -163,7 +152,7 @@ impl ForwarderAdmission {
             return Err(HopCode::NotAllowed);
         }
         let link = links.to(&target).ok_or(HopCode::TargetUnavailable)?;
-        let mut held = self.held();
+        let mut held = self.paths.held();
         held.retain(|path| path.target.get() == Some(&target));
         let sources = held.iter().map(|path| path.source);
         let has_room = below(held.len(), self.settings.paths_per_target)

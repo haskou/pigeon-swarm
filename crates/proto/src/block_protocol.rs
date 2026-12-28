@@ -13,9 +13,7 @@
 //! or the length of a block: the reader takes them from its checked
 //! [`ObjectManifest`]. The caps are part of the protocol, the same at every node.
 
-use crate::object_manifest::{
-    BlockSize, MAX_PROOF_BYTES, OBJECT_HASH_BYTES, ObjectManifest, ObjectRoot,
-};
+use crate::object_manifest::{OBJECT_HASH_BYTES, ObjectManifest, ObjectRoot};
 
 /// The protocol id. Any other layout, code or cap takes a new one (ADR 0012
 /// section 10.2 row V26).
@@ -32,14 +30,6 @@ pub const MAX_RANGE_BLOCKS: u8 = 64;
 
 /// The most bytes of blocks in one range, counted in whole block sizes.
 pub const MAX_RANGE_BYTES: u64 = 4 << 20;
-
-/// The most bytes of one block in an answer: its code, its proof and the block.
-pub const MAX_BLOCK_ANSWER_BYTES: usize = 1 + MAX_PROOF_BYTES + (1 << BlockSize::MAX.log2());
-
-/// The most bytes of the answer to a range: [`MAX_RANGE_BLOCKS`] of the smallest
-/// blocks, which are [`MAX_RANGE_BYTES`] together, with their codes and proofs.
-pub const MAX_RANGE_ANSWER_BYTES: usize =
-    MAX_RANGE_BLOCKS as usize * (1 + MAX_PROOF_BYTES + (1 << BlockSize::MIN.log2()));
 
 /// Why a range of blocks is no range of the protocol, or none of an object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

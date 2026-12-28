@@ -7,10 +7,7 @@ use std::{io, ops::Range, os::unix::fs::FileExt as _, sync::Arc};
 use pigeon_crypto::object_blocks::VerifiedManifest;
 use pigeon_proto::{block_protocol::MAX_RANGE_BYTES, object_manifest::BlockSize};
 
-use crate::objects::{
-    files::{self, PartialFiles},
-    serve::proof_at,
-};
+use crate::objects::files::{self, PartialFiles, proof_at};
 
 /// The blocks that one step looks at.
 fn blocks_of_a_step(block_size: BlockSize) -> u64 {

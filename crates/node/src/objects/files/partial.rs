@@ -11,8 +11,8 @@ use std::{
 use pigeon_platform::key_files::{NodeInstanceName, OwnerOnlyCreateError, create_owner_only_file};
 use pigeon_proto::object_manifest::{ObjectManifest, ObjectRoot};
 
-use super::{failed, folder_of, of_object, open_regular_with, prepare, sync_folder};
-use crate::objects::{ObjectStoreError, serve::proof_at};
+use super::{failed, folder_of, of_object, open_regular_with, prepare, proof_at, sync_folder};
+use crate::objects::ObjectStoreError;
 
 /// Both files, open to read and write. An error names the folder and never a file, whose name is
 /// the root.

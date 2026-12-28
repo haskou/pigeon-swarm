@@ -240,7 +240,7 @@ async fn while_serving<T>(instance: &mut PrivateInstance, scenario: impl Future<
                 event = instance.swarm.select_next_some() => {
                     assert!(instance.on_event(event).is_none(), "the instance ended");
                 }
-                Some(hop) = instance.forwarder.next_second_hop() => instance.open_second_hop(hop),
+                work = instance.plane.next_work() => instance.work_for_the_plane(work),
             }
         }
     };
@@ -632,7 +632,7 @@ async fn a_node_keeps_the_connections_that_it_dialed_until_the_other_end_leaves(
         until(&mut patient, established),
         until(&mut instance, established)
     );
-    let link = instance.target.links().next().expect("a link");
+    let link = instance.plane.target().links().next().expect("a link");
     tokio::select! {
         () = outlive_the_idle_time(&mut instance, &[]) => {}
         () = while_serving(&mut patient, std::future::pending()) => {}
@@ -644,7 +644,10 @@ async fn a_node_keeps_the_connections_that_it_dialed_until_the_other_end_leaves(
         .disconnect_peer_id(instance.local_peer_id())
         .unwrap();
     tokio::join!(until(&mut patient, closed), until(&mut instance, closed));
-    let refused = instance.target.arrive(link, std::time::Instant::now());
+    let refused = instance
+        .plane
+        .target()
+        .arrive(link, std::time::Instant::now());
     assert_eq!(refused.err(), Some(HopCode::TargetUnavailable));
 }
 

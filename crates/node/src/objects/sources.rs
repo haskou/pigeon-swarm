@@ -15,6 +15,8 @@ use pigeon_net::{
 };
 use tokio::sync::{mpsc, oneshot};
 
+use crate::connection_gate::ConnectionPath;
+
 /// What the swarm loop answers to a pull that asked for a stream.
 type Answer = oneshot::Sender<Result<BulkStream, OpenFailure>>;
 
@@ -57,7 +59,7 @@ impl PullSources {
         peer: PeerId,
         endpoint: &ConnectedPoint,
     ) {
-        if !endpoint.is_relayed() {
+        if ConnectionPath::at(endpoint) == ConnectionPath::Direct {
             self.connections.insert(connection, peer);
         }
     }

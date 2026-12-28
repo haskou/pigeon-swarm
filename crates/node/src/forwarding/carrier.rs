@@ -44,7 +44,7 @@ use super::{ForwarderAdmission, Forwarding, Links, Place, offers_paths};
 use crate::{
     connection_gate::{ConnectionPath, OpenedBy, PrefixLengths},
     node_proof::ConnectionClass,
-    relay::admission::Reservations,
+    relay::admission::GivenReservations,
 };
 
 /// What the forwarder of one instance did since the start, for the node status (ADR
@@ -83,7 +83,7 @@ impl ForwardingCounts {
 /// Where the links of an instance come from.
 pub enum LinkSource {
     /// The connections with a live reservation at the relay of this node.
-    Reservations(Reservations),
+    Reservations(GivenReservations),
     /// The connections that a peer dialed, those of the listed peers first.
     Dialed(HashSet<PeerId>),
 }
@@ -93,7 +93,7 @@ struct Shared {
     admission: ForwarderAdmission,
     links: Links,
     /// On the public network the links are read from here at each request.
-    reserved: Option<Reservations>,
+    reserved: Option<GivenReservations>,
 }
 
 impl Shared {
@@ -116,14 +116,14 @@ impl Shared {
 
 /// A path asks the loop for a stream: that of its second hop, or that of its first hop when
 /// this node is its requester.
-pub struct SecondHop {
+pub struct WantedHop {
     connection: ConnectionId,
     answer: oneshot::Sender<BulkStream>,
 }
 
-/// Opens the first hop of the paths of this node, in the queue of the second hops.
+/// Opens the first hop of the paths of this node, in the one queue of all hops.
 #[derive(Clone)]
-pub(crate) struct FirstHops(mpsc::Sender<SecondHop>);
+pub(crate) struct FirstHops(mpsc::Sender<WantedHop>);
 
 impl FirstHops {
     /// A stream for a path to the forwarder at the other end of `connection`.
@@ -136,11 +136,11 @@ impl FirstHops {
 
 /// Asks the loop for a stream on `connection`. `None` when it does not open.
 async fn ask_loop(
-    asking: &mpsc::Sender<SecondHop>,
+    asking: &mpsc::Sender<WantedHop>,
     connection: ConnectionId,
 ) -> Option<BulkStream> {
     let (answer, opened) = oneshot::channel();
-    let hop = SecondHop { connection, answer };
+    let hop = WantedHop { connection, answer };
     asking.send(hop).await.ok()?;
     opened.await.ok()
 }
@@ -162,8 +162,8 @@ pub struct Forwarder {
     hops: HashMap<ConnectionId, Hop>,
     /// The links that were told to stay open.
     kept: HashSet<ConnectionId>,
-    asking: mpsc::Sender<SecondHop>,
-    asked: mpsc::Receiver<SecondHop>,
+    asking: mpsc::Sender<WantedHop>,
+    asked: mpsc::Receiver<WantedHop>,
     /// The paths that wait for a stream on a connection, in the order they asked. A
     /// connection gives one answer to each, or ends.
     opening: HashMap<ConnectionId, VecDeque<oneshot::Sender<BulkStream>>>,
@@ -216,7 +216,7 @@ impl Forwarder {
 
     /// The reservations that this forwarder reads its links from.
     #[cfg(test)]
-    pub(crate) fn reserved(&self) -> Reservations {
+    pub(crate) fn reserved(&self) -> GivenReservations {
         let shared = lock(&self.shared);
         shared.reserved.clone().unwrap_or_default()
     }
@@ -261,17 +261,10 @@ impl Forwarder {
         endpoint: &ConnectedPoint,
         bulk: &mut BulkBehaviour,
     ) {
-        let (path, address) = match endpoint {
-            ConnectedPoint::Dialer { address, .. } => (ConnectionPath::outbound(address), address),
-            ConnectedPoint::Listener {
-                local_addr,
-                send_back_addr,
-            } => (ConnectionPath::inbound(local_addr), send_back_addr),
-        };
         let hop = Hop {
             peer,
-            path,
-            address: address.clone(),
+            path: ConnectionPath::at(endpoint),
+            address: endpoint.get_remote_address().clone(),
         };
         self.hops.insert(connection, hop);
         // A reservation is a link of its own and keeps its connection open by itself.
@@ -371,7 +364,7 @@ impl Forwarder {
     }
 
     /// The next path that asks for a hop. It waits for ever when there is none.
-    pub async fn next_second_hop(&mut self) -> Option<SecondHop> {
+    pub async fn next_hop(&mut self) -> Option<WantedHop> {
         self.asked.recv().await
     }
 
@@ -379,11 +372,11 @@ impl Forwarder {
     /// other. `class` is the class of that connection on the public network.
     pub fn open(
         &mut self,
-        hop: SecondHop,
+        hop: WantedHop,
         class: Option<ConnectionClass>,
         bulk: &mut BulkBehaviour,
     ) {
-        let SecondHop { connection, answer } = hop;
+        let WantedHop { connection, answer } = hop;
         if !self.is_hop(connection, class) {
             return;
         }
@@ -397,7 +390,7 @@ impl Forwarder {
     }
 }
 
-impl SecondHop {
+impl WantedHop {
     /// The connection that the stream opens on.
     #[must_use]
     pub const fn connection(&self) -> ConnectionId {
@@ -412,7 +405,7 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 /// What the task of a request needs of the forwarder.
 pub(crate) struct Carrier {
     shared: Arc<Mutex<Shared>>,
-    asking: mpsc::Sender<SecondHop>,
+    asking: mpsc::Sender<WantedHop>,
     forwarding: Forwarding,
     own: PeerId,
     counts: ForwardingCounts,
@@ -458,7 +451,7 @@ impl Carrier {
 /// One path, from its place to its end.
 struct Path {
     shared: Arc<Mutex<Shared>>,
-    asking: mpsc::Sender<SecondHop>,
+    asking: mpsc::Sender<WantedHop>,
     forwarding: Forwarding,
     own: PeerId,
     forwarded: Arc<AtomicU64>,

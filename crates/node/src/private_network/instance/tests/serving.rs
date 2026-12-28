@@ -2,7 +2,7 @@
 //! The objects of a private network between two instances over real sockets.
 
 use pigeon_net::{
-    blocks::{AnswerTimeouts, ask_manifest},
+    blocks::{AnswerTimeouts, ask_manifest, protocol as blocks_protocol},
     bulk::{BulkEvent, BulkStream},
 };
 use pigeon_proto::object_manifest::{BlockSize, ObjectManifest, ObjectRoot};

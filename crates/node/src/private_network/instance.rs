@@ -8,14 +8,14 @@
 //! and no other store.
 //!
 //! It passes data on between two members that cannot reach each other when its owner says so
-//! with `--member-forwarding` (ADR 0040, [`Forwarder`]). A member reaches such a target only
+//! with `--member-forwarding` (ADR 0040, [`crate::forwarding`]). A member reaches such a target only
 //! over a connection that the target dialed to this instance: nothing is dialed for a path,
 //! and 8 of those connections stay open while nothing runs on them. Every connection of the
 //! instance has passed the network key, so a peer without the key neither forwards here nor is
 //! forwarded to. The connections that this instance dialed stay open at its own end, whatever
 //! the option says, so that a forwarder can reach it: it serves the objects of the network on
-//! the paths that come there ([`Target`]). Its own pulls use the members with a connection as
-//! forwarders to a listed peer that it cannot dial.
+//! the paths that come there. Its own pulls use the members with a connection as forwarders to
+//! a listed peer that it cannot dial. All of that is the [`DataPlane`], as at the public node.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -30,8 +30,6 @@ use libp2p::{
     tls,
 };
 use pigeon_net::{
-    blocks::protocol as blocks_protocol,
-    bulk::BulkEvent,
     forwarding::PathNetwork,
     transport::{TransportWindows, transport_stream_limit},
 };
@@ -42,12 +40,11 @@ use tokio::task::{Id, JoinError, JoinSet};
 use super::{OpenedNetwork, PrivateBehaviour, PrivateBehaviourEvent, transport::private_transport};
 use crate::{
     config::{Config, PeerAddr},
-    forwarding::{
-        Ends, Forwarder, ForwardingCounts, LinkSource, OwnEnd, PrivateEnds, SecondHop, Target,
-    },
+    data_plane::{DataPlane, DataPlaneSetup, PlaneNetwork, PlaneWork},
+    forwarding::{Ends, ForwardingCounts, OwnEnd, PrivateEnds},
     listen_address::with_local_peer_id,
     node::{NodeError, SUMMARY_INTERVAL, reserve_listen_port},
-    objects::{ListedPeers, ObjectServing, ObjectStreams, PullLinks, ThroughOthers},
+    objects::{ListedPeers, ObjectServing},
     port_registry::{PortLease, PortRegistry},
 };
 
@@ -86,15 +83,8 @@ pub struct PrivateInstance {
     peers: Vec<PeerAddr>,
     redial_interval: Duration,
     connected: HashSet<PeerId>,
-    /// Passes data on between two members of this network.
-    forwarder: Forwarder,
-    /// What serves the objects of this network, on a node that stores some.
-    objects: ObjectStreams,
-    /// The connections and the dials of the pulls of this network.
-    pulls: PullLinks,
-    /// Serves the members that reach this instance only through another one. Its links are the
-    /// connections that this instance dialed.
-    target: Target,
+    /// The objects, the pulls and the forwarding of this network.
+    plane: DataPlane,
     /// The port of the listener, held in the registry while the instance lives.
     _port: Option<PortLease>,
 }
@@ -121,12 +111,10 @@ impl PrivateInstance {
             .map_err(NodeError::build)?;
         let port_range = config.port_range().map_err(NodeError::build)?;
         let handshake_timeout = gate.limits.handshake_timeout;
-        let prefixes = gate.limits.prefixes;
         let streams = config.streams_per_connection_cap();
         let bulk = config
             .bulk_limits(gate.limits.max_established_incoming)
             .map_err(NodeError::build)?;
-        let listed: HashSet<_> = network.peers().iter().map(|peer| peer.peer_id).collect();
         let forwarding = config
             .member_forwarding(PathNetwork::Private)
             .map_err(NodeError::build)?;
@@ -138,12 +126,15 @@ impl PrivateInstance {
             judge: Ends::Private(PrivateEnds),
             limits,
         };
-        let own = keypair.peer_id();
-        let links = LinkSource::Dialed(listed.clone());
-        let forwarder = Forwarder::new(forwarding, own, prefixes, links);
-        let through = ThroughOthers::new(own, end.clone(), forwarder.first_hops(), None);
-        let target = Target::new(end, listed.clone());
-        let pulls = PullLinks::new(bulk.per_connection(), Some(listed)).going(through);
+        let plane = DataPlane::new(DataPlaneSetup {
+            own: keypair.peer_id(),
+            end,
+            is_forwarding: forwarding.is_on,
+            prefixes: gate.limits.prefixes,
+            streams: bulk.per_connection(),
+            listed: network.peers().iter().map(|peer| peer.peer_id).collect(),
+            network: PlaneNetwork::Private,
+        });
         let windows = TransportWindows::node(streams);
         let mut swarm = SwarmBuilder::with_existing_identity(keypair.for_swarm())
             .with_tokio()
@@ -172,10 +163,7 @@ impl PrivateInstance {
             peers: network.peers().to_vec(),
             redial_interval: config.redial_interval(),
             connected: HashSet::new(),
-            forwarder,
-            objects: ObjectStreams::none(prefixes),
-            pulls,
-            target,
+            plane,
             _port: port,
         })
     }
@@ -188,10 +176,10 @@ impl PrivateInstance {
             return self;
         };
         let listed = self.peers.iter().map(|peer| peer.peer_id).collect();
-        let server = objects.server(self.name.clone(), ListedPeers::Private(listed));
-        self.swarm.behaviour_mut().bulk.offer(blocks_protocol());
-        self.objects.serve_from(server);
-        objects.pull_through(self.name.clone(), &self.pulls);
+        let listed = ListedPeers::Private(listed);
+        let bulk = &mut self.swarm.behaviour_mut().bulk;
+        self.plane
+            .serve_objects(objects, self.name.clone(), listed, bulk);
         self
     }
 
@@ -217,7 +205,7 @@ impl PrivateInstance {
     /// What this instance passed on for others, since it started.
     #[must_use]
     pub fn forwarding_counts(&self) -> ForwardingCounts {
-        self.forwarder.counts()
+        self.plane.forwarding_counts()
     }
 
     /// Serves until the listener closes and says why it ended.
@@ -229,25 +217,26 @@ impl PrivateInstance {
         loop {
             tokio::select! {
                 _ = redial.tick() => self.dial_missing_peers(),
-                _ = summary.tick() => self.objects.flush_summary(),
+                _ = summary.tick() => self.plane.flush_summary(),
                 event = self.swarm.select_next_some() => {
                     if let Some(ended) = self.on_event(event) {
                         return ended;
                     }
                 }
-                Some(hop) = self.forwarder.next_second_hop() => self.open_second_hop(hop),
-                work = self.pulls.next_work() => self
-                    .pulls
-                    .perform(work, &mut self.swarm, |behaviour| &mut behaviour.bulk),
+                work = self.plane.next_work() => self.work_for_the_plane(work),
             }
         }
     }
 
-    /// Opens the hop that a path asked for. A private network has no classes: a
-    /// peer with its key is a member.
-    fn open_second_hop(&mut self, hop: SecondHop) {
-        let bulk = &mut self.swarm.behaviour_mut().bulk;
-        self.forwarder.open(hop, None, bulk);
+    /// Does what a path or a pull needs. A private network has no classes: a peer with its key
+    /// is a member.
+    fn work_for_the_plane(&mut self, work: PlaneWork) {
+        self.plane.perform(
+            work,
+            &mut self.swarm,
+            |_, _| None,
+            |behaviour| &mut behaviour.bulk,
+        );
     }
 
     /// Dials every listed peer that holds no connection, unless a dial to it is in progress.
@@ -283,17 +272,9 @@ impl PrivateInstance {
                 endpoint,
                 ..
             } => {
-                self.objects.connected(connection_id, &endpoint);
-                // Without classes both ends offer their protocols from the start.
-                self.pulls.connected(connection_id, peer_id, &endpoint);
-                self.pulls.is_ready(connection_id);
                 let bulk = &mut self.swarm.behaviour_mut().bulk;
-                self.forwarder
+                self.plane
                     .connected(connection_id, peer_id, &endpoint, bulk);
-                // An instance dials the peers that its owner lists and nobody else.
-                if endpoint.is_dialer() && self.target.link_opened(connection_id) {
-                    bulk.keep_open(peer_id, connection_id, true);
-                }
                 if self.connected.insert(peer_id) {
                     self.report_peer(peer_id, "private peer connected");
                 }
@@ -304,48 +285,28 @@ impl PrivateInstance {
                 num_established,
                 ..
             } => {
-                self.objects.closed(connection_id);
-                self.pulls.closed(connection_id);
                 let bulk = &mut self.swarm.behaviour_mut().bulk;
-                self.forwarder.closed(connection_id, bulk);
-                self.target.link_closed(connection_id);
+                self.plane.closed(connection_id, bulk);
                 if num_established == 0 {
                     self.connected.remove(&peer_id);
                     self.report_peer(peer_id, "private peer disconnected");
                 }
             }
-            SwarmEvent::Behaviour(PrivateBehaviourEvent::Bulk(event)) => match event {
-                BulkEvent::Inbound(stream) if *stream.protocol() == blocks_protocol() => {
-                    self.objects.serve(stream, None);
-                }
-                event => {
-                    if let Some(event) = self.pulls.take(event) {
-                        self.on_forwarding_event(event);
-                    }
-                }
-            },
+            SwarmEvent::Behaviour(PrivateBehaviourEvent::Bulk(event)) => {
+                self.plane.take(event, |_| None);
+            }
             SwarmEvent::OutgoingConnectionError {
                 peer_id: Some(peer_id),
                 connection_id,
                 error,
             } => {
-                self.pulls.dial_ended(connection_id);
+                self.plane.dial_failed(connection_id);
                 self.report_failed_dial(peer_id, &error);
             }
             // Any host can make an incoming handshake fail: it writes no line.
             _ => {}
         }
         None
-    }
-
-    /// An event of a bulk stream that is no stream of the block protocol: one on a link is for
-    /// the target, and any other for the forwarder.
-    fn on_forwarding_event(&mut self, event: BulkEvent) {
-        let server = self.objects.of_a_path();
-        let event = self.target.take(event, &self.forwarder, |_| None, server);
-        if let Some(event) = event {
-            self.forwarder.on_bulk_event(event, |_| None);
-        }
     }
 
     fn report_address(&self, address: Multiaddr) {

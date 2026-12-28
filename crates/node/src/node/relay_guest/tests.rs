@@ -16,10 +16,12 @@ use tokio::sync::{mpsc, oneshot::error::TryRecvError};
 use super::*;
 use crate::{
     bootstrap::test_support::info_of,
+    data_plane::PlaneWork,
     identity::test_node_identity,
     logging::{subscriber, test_support::Capture},
     node::BehaviourEvent,
     node_proof::GateEvent,
+    objects::LinkWork,
     peer_cache::test_builders::{Peer, dialer, peer},
     port_registry::PortRegistry,
 };
@@ -346,13 +348,24 @@ async fn the_connection_of_a_reservation_is_a_link_until_either_ends() {
         reservations.opened(connection, relay, &point);
         reservations.listening(connection, listener);
         tell(&mut node, told(other));
-        assert_eq!(node.target.links().count(), 0, "asked for, not held");
+        assert_eq!(
+            node.plane.target().links().count(),
+            0,
+            "asked for, not held"
+        );
         tell(&mut node, told(listener));
         // A renewal tells the address again.
         tell(&mut node, told(listener));
-        assert_eq!(node.target.links().collect::<Vec<_>>(), [connection]);
+        assert_eq!(
+            node.plane.target().links().collect::<Vec<_>>(),
+            [connection]
+        );
         tell(&mut node, ended(other));
-        assert_eq!(node.target.links().count(), 1, "a listener of the node");
+        assert_eq!(
+            node.plane.target().links().count(),
+            1,
+            "a listener of the node"
+        );
 
         if closes_first {
             closes(&mut node, connection, relay);
@@ -360,7 +373,7 @@ async fn the_connection_of_a_reservation_is_a_link_until_either_ends() {
             tell(&mut node, ended(listener));
         }
 
-        assert_eq!(node.target.links().count(), 0, "{closes_first}");
+        assert_eq!(node.plane.target().links().count(), 0, "{closes_first}");
     }
 }
 
@@ -383,12 +396,12 @@ async fn a_pull_is_told_at_once_that_its_round_does_not_start() {
             );
             assert_eq!(due.len(), 1);
         }
-        let mut met = node.pulls.waiting(peer);
+        let mut met = node.plane.pulls().waiting(peer);
 
-        node.work_for_a_pull(LinkWork::Meet(Meeting {
+        node.work_for_the_plane(PlaneWork::Pull(LinkWork::Meet(Meeting {
             peer,
             circuit: circuit.parse().unwrap(),
-        }));
+        })));
 
         assert_eq!(met.try_recv().err(), Some(expected), "{is_running}");
     }

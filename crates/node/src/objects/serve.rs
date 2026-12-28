@@ -24,21 +24,12 @@ use super::{
     ObjectStore, ObjectStoreError, PullLinks, ServeLimits, StoreCap,
     budget::{AdmittedAnswer, Budgets, ListedPeers, Requester},
     driver::{self, Links},
-    files,
+    files::{self, ObjectPart, proof_at},
 };
 use crate::{
     daily_bytes::Payer, node::SUMMARY_INTERVAL, node_proof::ConnectionClass,
     nonce_source::NonceSource,
 };
-
-/// One of the two files of an object.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ObjectPart {
-    /// The ciphertext.
-    Blocks,
-    /// One slot for the proof of each block.
-    Proofs,
-}
 
 /// The objects that one network of the node holds. Each call works on the disk, on a thread that
 /// may wait, and leaves no file open.
@@ -91,12 +82,6 @@ impl StoredObjects {
             Some(_) | None => Err(io::ErrorKind::InvalidData.into()),
         }
     }
-}
-
-/// Where the slot of block `index` begins in the proofs of an object. It fits: an object has at
-/// most 2^48 blocks, and a slot is shorter than one of them.
-pub(super) fn proof_at(manifest: &ObjectManifest, index: u64) -> u64 {
-    index * files::slot_len(manifest.block_count()) as u64
 }
 
 impl HeldObjects for StoredObjects {

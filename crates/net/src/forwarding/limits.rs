@@ -280,12 +280,6 @@ impl ForwardingLimits {
         self.settings.day_bytes() / u64::from(SHARES)
     }
 
-    /// The paths of a target over all its links (19).
-    #[must_use]
-    pub const fn paths_at_the_target(&self) -> u32 {
-        self.settings.paths_per_link * self.settings.links
-    }
-
     /// The paths of one link that only listed peers get (25), on a node that
     /// lists peers or lists none.
     #[must_use]

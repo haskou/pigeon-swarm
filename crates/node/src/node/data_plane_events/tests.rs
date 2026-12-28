@@ -67,7 +67,7 @@ async fn while_serving<T>(node: &mut Node, scenario: impl Future<Output = T>) ->
         loop {
             tokio::select! {
                 event = node.swarm.select_next_some() => node.on_swarm_event(event, &events),
-                Some(hop) = node.forwarder.next_second_hop() => node.open_second_hop(hop),
+                work = node.plane.next_work() => node.work_for_the_plane(work),
             }
         }
     };
@@ -223,7 +223,7 @@ async fn a_node_is_a_target_for_as_long_as_its_reservation_lives() {
     let prefixes = config.gate_limits().unwrap().prefixes;
     let (replaced, _closing) = tokio::sync::mpsc::unbounded_channel();
     let mut relay =
-        RelayAdmission::new(limits, prefixes, replaced).showing(node.forwarder.reserved());
+        RelayAdmission::new(limits, prefixes, replaced).showing(node.plane.forwarder().reserved());
     let id = *target.local_peer_id();
     let place = relay.admit_reservation(id, link, &address, false);
     assert!(place.is_some());
@@ -258,6 +258,6 @@ async fn the_forwarder_of_a_node_reads_the_reservations_of_its_relay() {
         config.listen = vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()];
         let (keypair, own) = test_node_identity();
         let node = Node::with_registry(&config, &keypair, &own, &PortRegistry::new()).unwrap();
-        assert_eq!(node.forwarder.reserved().holders(), holders + 1);
+        assert_eq!(node.plane.forwarder().reserved().holders(), holders + 1);
     }
 }

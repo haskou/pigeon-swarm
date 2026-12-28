@@ -1601,8 +1601,9 @@ packet). QUIC handshakes have slots of their own, so a flood takes none of the T
 behaviours are the connection gate, `identify` (protocol version string `/pigeon/0`), the two
 request-response protocols (mailbox and directory), the notify streams, the circuit relay, hole
 punching between two nodes that meet through a relay and, between nodes only, the bulk streams of
-the forwarding and of stored objects. The relay and both kinds of bulk streams run only when the
-operator turns them on. A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
+the forwarding and of stored objects. A node is a relay for others, forwards for others and stores
+objects only when the operator says so. A node that nobody can reach asks up to 3 relays for a place
+by default ([node guide](../guide/node.md#nodes-behind-a-router-and-the-circuit-relay)). A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
 handshake proves it reached the right node.
 
 For each private network that its owner lists, the node runs one more swarm, with an identity, a port and
@@ -1622,7 +1623,7 @@ cannot reach directly goes through such a node: a relay that the address in the 
 network with a connection. A node with objects serves them on the paths that come over the connections of its relay places,
 or over those that it dialed in a private network (`pigeon-net` `forwarding`, `pigeon-node` `forwarding` and `objects`).
 
-Source: `pigeon-node` `node`, `node::swarm`, `private_network`, `networks`, `main`; `pigeon-libp2p-client` `transport`.
+Source: `pigeon-node` `node`, `node::swarm`, `data_plane`, `relay`, `punch`, `private_network`, `networks`, `main`; `pigeon-libp2p-client` `transport`.
 
 #### What a client dials
 

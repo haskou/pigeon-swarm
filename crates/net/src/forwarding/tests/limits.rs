@@ -174,13 +174,9 @@ fn a_path_has_64_mib_10_minutes_and_30_idle_seconds() {
 }
 
 #[test]
-fn a_target_has_the_paths_of_its_links_and_a_requester_tries_as_many_forwarders() {
+fn a_requester_tries_as_many_forwarders_as_a_target_has_links() {
     let of = |network| checked(network, |_| {}).expect("the defaults");
     let (public, private) = (of(PathNetwork::Public), of(PathNetwork::Private));
-    assert_eq!(
-        (public.paths_at_the_target(), private.paths_at_the_target()),
-        (12, 32)
-    );
     let tried = (
         public.forwarders_per_target(),
         private.forwarders_per_target(),

@@ -35,7 +35,10 @@ use super::{
     behind::{Fallback, FarNode, PullPaths, ThroughOthers},
     sources::{DirectSource, PullSources, WayStream},
 };
-use crate::{config::PeerAddr, nonce_source::NonceSource, relay::circuit_dials::is_behind_a_relay};
+use crate::{
+    config::PeerAddr, connection_gate::ConnectionPath, nonce_source::NonceSource,
+    relay::circuit_dials::is_behind_a_relay,
+};
 
 /// What a pull asks a swarm loop for.
 enum Ask {
@@ -259,7 +262,7 @@ impl PullLinks {
         if let Some((peer, endpoint)) = self.new.remove(&connection) {
             self.sources.connected(connection, peer, &endpoint);
             self.dial_ended(connection);
-            if endpoint.is_relayed() {
+            if ConnectionPath::at(&endpoint) == ConnectionPath::Relayed {
                 // The two may still meet over it.
                 return;
             }
@@ -443,7 +446,9 @@ impl PullLinks {
             return (None, Some(dial.way.clone()));
         }
         let mut new = self.new.iter();
-        let new = new.find(|(_, (peer, point))| *peer == forwarder && !point.is_relayed());
+        let new = new.find(|(_, (peer, point))| {
+            *peer == forwarder && ConnectionPath::at(point) == ConnectionPath::Direct
+        });
         if let Some((connection, _)) = new {
             let connection = *connection;
             return (

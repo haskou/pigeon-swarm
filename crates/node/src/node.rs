@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The node: one `libp2p` swarm (TCP, and QUIC when its owner lists a QUIC address, with TLS 1.3
-//! and Yamux) with the mailbox (`/pigeon/mailbox/1`) and directory request-response protocols
-//! and `identify`. There is no `ping` (ADR 0021 section 2.14, `swarm`). `/pigeon/mailbox/0` is
-//! retired: the swarm does not register its protocol id, so a dial to it fails as an
-//! unsupported protocol.
+//! and Yamux) with the mailbox (`/pigeon/mailbox/1`) and directory request-response protocols,
+//! the notify streams, the circuit relay with hole punching, the bulk streams of the
+//! data plane, and `identify`. There is no `ping` (ADR 0021 section 2.14, `swarm`), and
+//! `/pigeon/mailbox/0` is retired: a dial to it fails as an unsupported protocol.
 //!
 //! This is the public instance; each private network has an instance of its own
 //! ([`crate::private_network`]). The node forwards no request to
@@ -30,18 +30,17 @@ use libp2p::{
     swarm::{ConnectionId, SwarmEvent},
 };
 use pigeon_crypto::node_pow::{OWN_DIFFICULTY, verify_node_proof};
-use pigeon_net::{
-    blocks::protocol as blocks_protocol, budget::ByteBudget, forwarding::PathNetwork,
-};
+use pigeon_net::{budget::ByteBudget, forwarding::PathNetwork};
 use pigeon_platform::key_files::NodeInstanceName;
 use tokio::sync::mpsc;
 
 use crate::{
     bootstrap::Bootstrap,
     config::{Config, PeerAddr, PortRange},
-    connection_gate::ConnectionPath,
+    connection_gate::{ConnectionPath, GateLimits},
+    data_plane::{DataPlane, DataPlaneSetup, PlaneNetwork},
     directory::DirectoryService,
-    forwarding::{Ends, Forwarder, Forwarding, LinkSource, OwnEnd, PublicEnds, Target},
+    forwarding::{Ends, Forwarding, OwnEnd, PublicEnds},
     identity::{
         NodeKeypair,
         proof::{OwnProof, grind_target},
@@ -51,26 +50,25 @@ use crate::{
     networks::{AccountProofs, ClientNetworks, ConnectionProofs, ConnectionScopes},
     node_proof::{ConnectionClass, GateEvent},
     notify::{ConnectionClasses, NotifyServing},
-    objects::{ListedPeers, ObjectServing, ObjectStreams, PullLinks, ThroughOthers},
+    objects::{ListedPeers, ObjectServing},
     peer_cache::PeerCache,
     port_registry::{PortLease, PortRegistry},
     punch::PunchRules,
     registry::rate::RegisterLimiter,
     relay::{
-        admission::Reservations,
+        admission::GivenReservations,
         circuit_dials::is_behind_a_relay,
         server::{RelayAddresses, RelayServer},
     },
 };
 
 mod bootstrap_events;
-mod bulk_events;
 mod connected_peers;
+mod data_plane_events;
 mod directory_budget;
 mod directory_events;
 mod directory_jobs;
 mod drop_summary;
-mod forwarding_events;
 mod listen_port;
 mod mailbox_budget;
 mod mailbox_jobs;
@@ -154,18 +152,11 @@ pub struct Node {
     guest: RelayGuest,
     /// The bytes that went through a circuit at this node, as the relay or as one end.
     relayed_bytes: Arc<AtomicU64>,
-    /// Passes data on between two nodes that cannot reach each other (ADR 0040).
-    forwarder: Forwarder,
-    /// Serves the nodes that reach this one only through a relay that forwards. Its links are
-    /// the connections with a reservation of this node.
-    target: Target,
+    /// The objects, the pulls and the forwarding of the public network.
+    plane: DataPlane,
     /// The connections to close, because their guest has its place at the relay on a newer
     /// one.
     replaced: mpsc::UnboundedReceiver<ConnectionId>,
-    /// What serves the objects of the public network, on a node that stores some.
-    objects: ObjectStreams,
-    /// The connections and the dials of the pulls of the public network.
-    pulls: PullLinks,
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
     port_leases: HashMap<ListenerId, PortLease>,
@@ -251,19 +242,31 @@ fn path_end(
     })
 }
 
-/// The pulls of a node with at most `connections` incoming connections. They go through a relay
-/// that forwards when no direct connection leads to a node; `end` is this node on such a path.
-fn pull_links(
+/// The data plane of the node `own` in the public network, whose relay shows in `given` the
+/// reservations that it gives. `end` is this node as an end of a path.
+fn data_plane(
     config: &Config,
-    connections: u32,
+    limits: &GateLimits,
     own: PeerId,
     end: OwnEnd,
-    forwarder: &Forwarder,
-) -> Result<PullLinks, NodeError> {
-    let streams = config.bulk_limits(connections).map_err(NodeError::build)?;
-    let policy = Some(config.dial_policy());
-    let through = ThroughOthers::new(own, end, forwarder.first_hops(), policy);
-    Ok(PullLinks::new(streams.per_connection(), None).going(through))
+    is_forwarding: bool,
+    given: GivenReservations,
+) -> Result<DataPlane, NodeError> {
+    let bulk = config
+        .bulk_limits(limits.max_established_incoming)
+        .map_err(NodeError::build)?;
+    Ok(DataPlane::new(DataPlaneSetup {
+        own,
+        end,
+        is_forwarding,
+        prefixes: limits.prefixes,
+        streams: bulk.per_connection(),
+        listed: config.peers.iter().map(|peer| peer.peer_id).collect(),
+        network: PlaneNetwork::Public {
+            given,
+            relays: config.dial_policy(),
+        },
+    }))
 }
 
 impl Node {
@@ -314,17 +317,11 @@ impl Node {
         );
         let proof = swarm_proof(config, identity, own)?;
         let relayed_bytes = Arc::default();
-        let reserved = Reservations::default();
+        let given = GivenReservations::default();
         let forwarding = config
             .member_forwarding(PathNetwork::Public)
             .map_err(NodeError::build)?;
         let end = path_end(identity, &proof, &forwarding)?;
-        let forwarder = Forwarder::new(
-            forwarding,
-            identity.peer_id(),
-            gate.limits.prefixes,
-            LinkSource::Reservations(reserved.clone()),
-        );
         let relay_client = config.relay_client().map_err(NodeError::build)?;
         let (replaced_sender, replaced) = mpsc::unbounded_channel();
         let relay = config
@@ -334,7 +331,7 @@ impl Node {
                 limits,
                 prefixes: gate.limits.prefixes,
                 relayed_bytes: Arc::clone(&relayed_bytes),
-                reserved,
+                reserved: given.clone(),
                 replaced: replaced_sender,
             });
         let relay_addresses = relay
@@ -369,13 +366,12 @@ impl Node {
         warn_about_udp_listeners(&config.listen);
         let port_leases = listen(&mut swarm, &config.listen, registry, port_range)?;
         let own_id = identity.peer_id();
-        let most_incoming = gate.limits.max_established_incoming;
-        let pulls = pull_links(config, most_incoming, own_id, end.clone(), &forwarder)?;
+        let plane = data_plane(config, &gate.limits, own_id, end, forwarding.is_on, given)?;
         let listed = config.peers.iter().map(|peer| peer.peer_id);
         Ok(Self {
             swarm,
             peers: config.peers.clone(),
-            replica_peers: ReplicaPeers::from_configured(listed.clone()),
+            replica_peers: ReplicaPeers::from_configured(listed),
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate.limits),
             directory: DirectoryJobs::none(job_bound, &directory_budgets),
@@ -391,11 +387,8 @@ impl Node {
             relay: relay_addresses,
             guest: RelayGuest::new(config, &relay_client),
             relayed_bytes,
-            forwarder,
-            target: Target::new(end, listed.collect()),
+            plane,
             replaced,
-            objects: ObjectStreams::none(gate.limits.prefixes),
-            pulls,
             port_leases,
         })
     }
@@ -457,11 +450,9 @@ impl Node {
             return self;
         };
         let listed = ListedPeers::Public(self.replica_peers.clone());
-        let server = objects.server(NodeInstanceName::public(), listed);
         let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
-        bulk.offer(blocks_protocol());
-        self.objects.serve_from(server);
-        objects.pull_through(NodeInstanceName::public(), &self.pulls);
+        self.plane
+            .serve_objects(objects, NodeInstanceName::public(), listed, bulk);
         self
     }
 
@@ -491,8 +482,7 @@ impl Node {
                 _ = redial.tick() => self.dial_what_is_missing(),
                 _ = summary.tick() => self.flush_summaries(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
-                Some(hop) = self.forwarder.next_second_hop() => self.open_second_hop(hop),
-                work = self.pulls.next_work() => self.work_for_a_pull(work),
+                work = self.plane.next_work() => self.work_for_the_plane(work),
                 Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
                 Some(finished) = self.mailbox_jobs.next_finished() => self.send_mailbox_answer(finished),
                 Some(connection) = self.replaced.recv() => self.guest_moved_from(connection),
@@ -515,7 +505,7 @@ impl Node {
         self.request_policy.flush_summary();
         self.mailbox_jobs.flush_summary();
         self.directory.flush_summary();
-        self.objects.flush_summary();
+        self.plane.flush_summary();
         self.mailbox_jobs.sweep(Instant::now());
     }
 
@@ -593,10 +583,8 @@ impl Node {
                     .connection_opened(connection_id, &endpoint);
                 self.bootstrap.opened(connection_id, peer_id, &endpoint);
                 self.guest.opened(connection_id, peer_id, &endpoint);
-                self.objects.connected(connection_id, &endpoint);
-                self.pulls.connected(connection_id, peer_id, &endpoint);
                 let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
-                self.forwarder
+                self.plane
                     .connected(connection_id, peer_id, &endpoint, bulk);
                 if self.connected.opened(peer_id, connection_id) {
                     let _ = events.send(NodeEvent::PeerConnected(peer_id));
@@ -611,11 +599,8 @@ impl Node {
                 self.classes.forget(connection_id);
                 self.scopes.forget(connection_id);
                 self.proofs.forget(connection_id);
-                self.objects.closed(connection_id);
-                self.pulls.closed(connection_id);
                 let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
-                self.forwarder.closed(connection_id, bulk);
-                self.target.link_closed(connection_id);
+                self.plane.closed(connection_id, bulk);
                 let changed = self.bootstrap.closed(connection_id);
                 Self::report_authenticated(changed, events);
                 if self.connected.closed(&peer_id, connection_id) {
@@ -632,11 +617,11 @@ impl Node {
                 tracing::debug!(?peer_id, %error, "outgoing connection failed");
                 self.bootstrap.dial_failed(connection_id);
                 self.guest_dial_failed(connection_id, peer_id);
-                self.pulls.dial_ended(connection_id);
+                self.plane.dial_failed(connection_id);
             }
             SwarmEvent::Behaviour(event) => {
                 if let GateEvent::NodeVerified { connection, .. } = event {
-                    self.pulls.is_ready(connection);
+                    self.plane.is_ready(connection);
                 }
                 self.on_gated_event(event, events);
             }

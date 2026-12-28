@@ -12,7 +12,7 @@ use super::{
     support::{Place, held, holder, object, order, paused, public, unavailable},
 };
 use crate::objects::{
-    PullFailure, PullState, serve::ObjectPart, stored_bytes, test_support::BLOCK,
+    PullFailure, PullState, files::ObjectPart, stored_bytes, test_support::BLOCK,
 };
 
 #[test]

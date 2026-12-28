@@ -27,12 +27,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::limits::RelayLimits;
 use crate::{
-    connection_gate::{LevelCaps, PrefixLengths, SourceKeys, below, source_fits},
-    registry::rate::RegisterLimiter,
+    connection_gate::{LevelCaps, Places, PrefixLengths, SourceKeys, below, source_fits},
+    registry::rate::{RegisterLimiter, TRACKED_PREFIXES},
 };
-
-/// Prefixes that each of the two rate stores remembers.
-pub const TRACKED_PREFIXES: usize = 4_096;
 
 /// One source has at most this part of the places of a kind, and never less than one.
 const SOURCE_SHARE: u32 = 8;
@@ -59,60 +56,25 @@ struct Circuit {
     target: PeerId,
 }
 
-/// The places of one kind.
-struct Places<P> {
-    most: u32,
-    given: Vec<Weak<P>>,
+/// The places that one source, or one peer, may have of `most`.
+fn share_of(most: u32) -> u32 {
+    (most / SOURCE_SHARE).max(1)
 }
 
-impl<P: Send + Sync + 'static> Places<P> {
-    const fn new(most: u32) -> Self {
-        Self {
-            most,
-            given: Vec::new(),
-        }
-    }
-
-    /// The places whose permits still live. The others are forgotten.
-    fn held(&mut self) -> Vec<Arc<P>> {
-        let held: Vec<Arc<P>> = self.given.iter().filter_map(Weak::upgrade).collect();
-        self.given = held.iter().map(Arc::downgrade).collect();
-        held
-    }
-
-    /// Counts the places that `is_moved` says no more, although their permits still live.
-    fn forget(&mut self, is_moved: impl Fn(&P) -> bool) {
-        self.given
-            .retain(|given| given.upgrade().is_some_and(|place| !is_moved(&place)));
-    }
-
-    /// Gives out `place`.
-    fn give(&mut self, place: P) -> Arc<P> {
-        let place = Arc::new(place);
-        self.given.push(Arc::downgrade(&place));
-        place
-    }
-
-    /// The caps of one source: an eighth of the places, and four times that for a `/32`.
-    fn caps_of_a_source(&self) -> LevelCaps {
-        LevelCaps::from_share(self.share().into(), Some(self.most.into()))
-    }
-
-    /// The places that one source, or one peer, may have.
-    fn share(&self) -> u32 {
-        (self.most / SOURCE_SHARE).max(1)
-    }
+/// The caps of one source: an eighth of `most` places, and four times that for a `/32`.
+fn caps_of_a_source(most: u32) -> LevelCaps {
+    LevelCaps::from_share(share_of(most).into(), Some(most.into()))
 }
 
 /// A reservation, the connection that holds it and the peer at the other end.
 type Reserved = (ConnectionId, PeerId, Weak<Reservation>);
 
-/// Which connections hold a live reservation, for the forwarding between members (ADR
+/// Which connections hold a live reservation of this relay, for the forwarding between members (ADR
 /// 0040 section 2.1). Each copy shows the same reservations.
 #[derive(Clone, Default)]
-pub struct Reservations(Arc<Mutex<Vec<Reserved>>>);
+pub struct GivenReservations(Arc<Mutex<Vec<Reserved>>>);
 
-impl Reservations {
+impl GivenReservations {
     /// The connections with a live reservation, the oldest first, each with its peer.
     #[must_use]
     pub fn live(&self) -> Vec<(ConnectionId, PeerId)> {
@@ -139,7 +101,7 @@ impl Reservations {
 }
 
 #[cfg(test)]
-impl Reservations {
+impl GivenReservations {
     /// How many copies show these reservations.
     pub(crate) fn holders(&self) -> usize {
         Arc::strong_count(&self.0)
@@ -147,9 +109,9 @@ impl Reservations {
 }
 
 /// How many there are, and no peer.
-impl fmt::Debug for Reservations {
+impl fmt::Debug for GivenReservations {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Reservations")
+        f.debug_tuple("GivenReservations")
             .field(&self.live().len())
             .finish()
     }
@@ -163,7 +125,7 @@ pub struct RelayAdmission {
     reservation_requests: RegisterLimiter,
     circuit_requests: RegisterLimiter,
     replaced: UnboundedSender<ConnectionId>,
-    reserved: Reservations,
+    reserved: GivenReservations,
 }
 
 impl RelayAdmission {
@@ -183,13 +145,13 @@ impl RelayAdmission {
             reservation_requests: RegisterLimiter::new(limits.reservation_rate(), TRACKED_PREFIXES),
             circuit_requests: RegisterLimiter::new(limits.circuit_rate(), TRACKED_PREFIXES),
             replaced,
-            reserved: Reservations::default(),
+            reserved: GivenReservations::default(),
         }
     }
 
     /// The same admission, which shows its reservations in `reserved` too.
     #[must_use]
-    pub fn showing(mut self, reserved: Reservations) -> Self {
+    pub fn showing(mut self, reserved: GivenReservations) -> Self {
         self.reserved = reserved;
         self
     }
@@ -229,11 +191,11 @@ impl RelayAdmission {
             return None;
         }
         let others = || held.iter().filter(|one| one.peer != peer);
-        let has_room = below(others().count(), self.reservations.most)
+        let has_room = below(others().count(), self.reservations.most())
             && source_fits(
                 others().map(|one| one.source),
                 source,
-                &self.reservations.caps_of_a_source(),
+                &caps_of_a_source(self.reservations.most()),
             );
         if !has_room {
             return None;
@@ -265,13 +227,13 @@ impl RelayAdmission {
         let held = self.circuits.held();
         let from_the_caller = held.iter().filter(|one| one.caller == caller).count();
         let to_the_target = || held.iter().filter(|one| one.target == target);
-        let has_room = below(held.len(), self.circuits.most)
-            && below(from_the_caller, self.circuits.share())
+        let has_room = below(held.len(), self.circuits.most())
+            && below(from_the_caller, share_of(self.circuits.most()))
             && below(to_the_target().count(), CIRCUITS_PER_TARGET)
             && source_fits(
                 held.iter().map(|one| one.source),
                 source,
-                &self.circuits.caps_of_a_source(),
+                &caps_of_a_source(self.circuits.most()),
             )
             && source_fits(
                 to_the_target().map(|one| one.source),

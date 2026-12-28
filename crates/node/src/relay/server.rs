@@ -13,7 +13,7 @@ use pigeon_net::dial_filter::{DialPolicy, check_dial};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::{
-    admission::{RelayAdmission, Reservations},
+    admission::{GivenReservations, RelayAdmission},
     limits::RelayLimits,
 };
 use crate::connection_gate::PrefixLengths;
@@ -30,7 +30,7 @@ pub struct RelayServer {
     /// Gets each connection to close, because its guest has its place on a newer one.
     pub replaced: UnboundedSender<ConnectionId>,
     /// Shows which connections hold a reservation.
-    pub reserved: Reservations,
+    pub reserved: GivenReservations,
 }
 
 impl RelayServer {

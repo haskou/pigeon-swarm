@@ -14,7 +14,7 @@ use pigeon_platform::{
     data_dir,
     key_files::{NodeInstanceName, create_owner_only_file},
 };
-use pigeon_proto::object_manifest::{OBJECT_HASH_BYTES, ObjectRoot};
+use pigeon_proto::object_manifest::{OBJECT_HASH_BYTES, ObjectManifest, ObjectRoot};
 
 use super::{OBJECTS_FOLDER, ObjectStoreError};
 use crate::config;
@@ -26,6 +26,15 @@ pub(super) use partial::PartialFiles;
 /// The two files of an object end in one of these: the ciphertext and the proofs.
 const KINDS: [&str; 2] = ["blocks", "proofs"];
 
+/// One of the two files of an object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObjectPart {
+    /// The ciphertext.
+    Blocks,
+    /// One slot for the proof of each block.
+    Proofs,
+}
+
 /// What the names of the files begin with while an import writes them. No root is written like
 /// this, so the sweep takes neither.
 const UNFINISHED: &str = "import";
@@ -34,6 +43,12 @@ const UNFINISHED: &str = "import";
 /// blocks. A shorter proof stands at the start of its slot, and zeros fill the rest.
 pub(super) const fn slot_len(blocks: u64) -> usize {
     OBJECT_HASH_BYTES * blocks.saturating_sub(1).bit_width() as usize
+}
+
+/// Where the slot of block `index` begins in the proofs of an object. It fits: an object has at
+/// most 2^48 blocks, and a slot is shorter than one of them.
+pub(super) fn proof_at(manifest: &ObjectManifest, index: u64) -> u64 {
+    index * slot_len(manifest.block_count()) as u64
 }
 
 fn failed(path: &Path) -> impl FnOnce(io::Error) -> ObjectStoreError {

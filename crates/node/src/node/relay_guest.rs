@@ -23,7 +23,7 @@ use crate::{
     bootstrap::Dial,
     config::{Config, RelayClient},
     node_proof::ConnectionClass,
-    objects::{LinkWork, Meeting},
+    objects::Meeting,
     peer_cache::pinned_peer,
     punch::PunchEnded,
     relay::{
@@ -147,7 +147,7 @@ impl Node {
     /// paths on its connection.
     pub(super) fn reserved(&mut self, listener: ListenerId) {
         if let Some(connection) = self.guest.connection_of(listener) {
-            self.target.link_opened(connection);
+            self.plane.reservation_began(connection);
         }
     }
 
@@ -155,23 +155,13 @@ impl Node {
     /// itself have none.
     pub(super) fn guest_listener_closed(&mut self, listener: ListenerId, refused: bool) {
         if let Some(connection) = self.guest.connection_of(listener) {
-            self.target.link_closed(connection);
+            self.plane.reservation_ended(connection);
         }
         self.guest.listener_closed(listener, refused);
     }
 
-    /// Does what a pull needs of the swarm.
-    pub(super) fn work_for_a_pull(&mut self, work: LinkWork) {
-        match work {
-            LinkWork::Meet(meeting) => self.meet(&meeting),
-            work => self
-                .pulls
-                .perform(work, &mut self.swarm, |gate| &mut gate.inner_mut().bulk),
-        }
-    }
-
     /// Starts the round of hole punching that a pull asks for, or tells it that there is none.
-    fn meet(&mut self, meeting: &Meeting) {
+    pub(super) fn meet(&mut self, meeting: &Meeting) {
         let RelayGuest {
             reservations,
             circuits,
@@ -190,7 +180,7 @@ impl Node {
             ForAPull::No => false,
         };
         if !is_running {
-            self.pulls.meeting_ended(meeting.peer);
+            self.plane.meeting_ended(meeting.peer);
         }
     }
 
@@ -278,7 +268,7 @@ impl Node {
         if direct {
             self.guest.circuits.reached(peer);
         }
-        self.pulls.meeting_ended(peer);
+        self.plane.meeting_ended(peer);
     }
 
     /// Whether a direct connection to `peer` is open on which its proof of work verified.
@@ -293,7 +283,7 @@ impl Node {
         let is_direct = peer.is_some_and(|peer| self.is_reached(peer));
         let circuits = &mut self.guest.circuits;
         if let Some(peer) = circuits.failed(connection, is_direct, Instant::now()) {
-            self.pulls.meeting_ended(peer);
+            self.plane.meeting_ended(peer);
         }
     }
 

@@ -11,8 +11,8 @@
 //!   source of a download. The streams to a forwarder are behind
 //!   [`ForwarderHops`].
 //! - [`Unreachable`], [`forwarders_named`] and [`OwnPaths`] are what a requester
-//!   keeps and chooses from. [`names_a_forwarder`] is the one reading of a circuit
-//!   address.
+//!   keeps and chooses from. [`names_a_forwarder`] is the reading of a circuit
+//!   address that names a forwarder.
 
 use libp2p::StreamProtocol;
 use pigeon_proto::member_forwarding::PROTOCOL_NAME;

@@ -27,7 +27,7 @@ use crate::{
     logging::{subscriber, test_support::Capture},
     objects::{
         ImportOrder, OBJECTS_DB_FILE, PullPeers,
-        serve::ObjectPart,
+        files::ObjectPart,
         sources::DirectSource,
         stored_bytes,
         test_support::{BLOCK, object_file, object_files, pattern},

@@ -231,10 +231,6 @@ fn the_caps_are_the_sums_of_their_parts() {
     assert_eq!(MANIFEST_REQUEST_BYTES, 33);
     assert_eq!(MAX_RANGE_BLOCKS, 64);
     assert_eq!(MAX_RANGE_BYTES, 4_194_304);
-    // 1 + 48 x 32 + 1 MiB.
-    assert_eq!(MAX_BLOCK_ANSWER_BYTES, 1_050_113);
-    // 64 x (1 + 48 x 32) + 4 MiB.
-    assert_eq!(MAX_RANGE_ANSWER_BYTES, 4_292_672);
 
     // 100 GiB: the manifest, then the codes and the proofs of 16 blocks.
     let hundred_gib = manifest(18, 100 << 30);

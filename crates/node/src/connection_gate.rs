@@ -21,6 +21,7 @@
 mod ledger;
 mod listed_sources;
 mod opened_by;
+mod places;
 mod relayed;
 mod relayed_ledger;
 mod source_levels;
@@ -49,6 +50,7 @@ pub use listed_sources::ListedSources;
 pub(crate) use opened_by::OpenedBy;
 #[cfg(test)]
 pub(crate) use opened_by::test_support::punched;
+pub(crate) use places::Places;
 pub use relayed::ConnectionPath;
 pub(crate) use relayed::relay_of;
 pub use relayed_ledger::RelayedLedger;

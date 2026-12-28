@@ -14,6 +14,8 @@
 //! [`private_network`] decides which connections a private network accepts.
 //! [`objects`] keeps the large objects that the owner stores.
 //! [`forwarding`] decides about the paths that members carry for each other.
+//! [`relay`] keeps places for nodes that nobody can reach, and asks for one at others.
+//! [`punch`] decides about hole punching between two nodes that meet through a relay.
 //!
 //! [`logging`] holds the node's log filter, with the audited dependency caps that
 //! `RUST_LOG` cannot raise. `pigeon-node health` is [`status`], [`status_file`] and
@@ -27,6 +29,7 @@ pub mod challenge;
 pub mod config;
 pub mod connection_gate;
 mod daily_bytes;
+mod data_plane;
 pub mod directory;
 mod flag_range;
 pub mod forwarding;

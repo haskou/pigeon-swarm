@@ -124,7 +124,7 @@ impl Loop {
             if poll!(opening.as_mut()).is_ready() {
                 return None;
             }
-            if let Poll::Ready(hop) = poll!(pin!(self.forwarder.next_second_hop())) {
+            if let Poll::Ready(hop) = poll!(pin!(self.forwarder.next_hop())) {
                 return Some(Need::Hop(hop.unwrap().connection()));
             }
             match poll!(pin!(self.links.next_work())) {

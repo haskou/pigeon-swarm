@@ -8,7 +8,8 @@ use crate::objects::test_support::server_with_a_refusal;
 async fn a_running_instance_writes_the_refusals_of_its_objects() {
     let mut place = Place::new();
     let mut instance = member(&mut place, 7, &[]);
-    instance.objects.serve_from(server_with_a_refusal().await);
+    let server = server_with_a_refusal().await;
+    instance.plane.objects().serve_from(server);
     let capture = Capture::default();
     // The test runs on one thread, so the guard covers the awaits.
     let guard = tracing::subscriber::set_default(subscriber(capture.clone(), Some("info")));

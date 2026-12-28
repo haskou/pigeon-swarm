@@ -51,6 +51,12 @@ pub const MAX_PER_HOUR: u32 = 3_600;
 /// The default `--registers-per-hour-per-prefix`.
 pub const DEFAULT_PER_HOUR: u32 = 60;
 
+/// Minutes in an hour, for a rate that its setting gives by the minute.
+pub(crate) const MINUTES_PER_HOUR: u32 = 60;
+
+/// Prefixes that the limiter of the requests to a relay, or to a forwarder, remembers.
+pub(crate) const TRACKED_PREFIXES: usize = 4_096;
+
 /// Why a `Register` rate is refused. The text names the flag, so the node can
 /// print it as the reason it does not start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

@@ -9,13 +9,11 @@ use libp2p::relay;
 
 use crate::{
     flag_range::in_range,
-    registry::rate::{RegisterRate, RegisterRateError},
+    registry::rate::{MINUTES_PER_HOUR, RegisterRate, RegisterRateError},
 };
 
 const KIB: u32 = 1024;
 const MINUTE: u32 = 60;
-/// Minutes in an hour, the unit of the rates.
-const MINUTES_PER_HOUR: u32 = 60;
 
 /// The least `--max-streams-per-connection` of a relay and of its guest: below it the
 /// connection between them has no room for the request of the guest and two circuits to it.

@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::objects::{
-    serve::ObjectPart,
+    files::ObjectPart,
     sink::{NodeDisk, PullDisk},
 };
 

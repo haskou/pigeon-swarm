@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::mem::discriminant;
 
 use super::{NODE, NUMBER, OTHER_NODE, flow_with, form, full_session, names_entry, node_form};
+use crate::model::first_run::unlock::Why;
 use crate::model::first_run::{
     CameFrom, CheckEvent, CheckNotes, Event, Existing, ExistingEvent, Finishing, FinishingEvent,
     FirstRun, FolderEvent, FolderPage, GivingUp, MismatchEvent, MismatchStep, Names, NamesEvent,
@@ -22,6 +23,7 @@ use crate::model::shell::Op;
 use crate::port::chat::Findable;
 use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::doubles::{account_number, group, node_address, reached_node};
+use crate::port::first_run::OpenStop;
 use crate::port::first_run::{
     AccountNode, AfterPublish, CreateFault, FindFault, GiveUpFault, GroupCheck, HeldAccount,
     Leftover, Lookup, LowerTierChoice, MemorySize, NamesFault, NodeEntry, NodeRefusal,
@@ -245,6 +247,7 @@ fn ready(phase: ReadyPhase) -> Stage {
         node: node_address(NODE),
         tier: Tier::PasswordOnly,
         account_number: account_number(NUMBER),
+        username: None,
         account: ReadyFor::NewAccount,
         phase,
     })
@@ -293,8 +296,15 @@ pub(super) fn unlock_states() -> Vec<UnlockState> {
         UnlockState::Damaged,
         UnlockState::OpenElsewhere,
         UnlockState::TargetRefused,
-        UnlockState::Unclassified,
-        UnlockState::HandOverFailed,
+        UnlockState::NotOpened(Why::Stopped(OpenStop::Files)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::RecordMissing)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::SelfTest)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::NodeAddress)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::Session)),
+        UnlockState::NotOpened(Why::Busy),
+        UnlockState::NotOpened(Why::NotKnown),
+        UnlockState::HandOverFailed(OpenAppFault::NotOpen),
+        UnlockState::HandOverFailed(OpenAppFault::Unclassified),
         UnlockState::Opened,
         UnlockState::NotRead(Unread::State),
         UnlockState::ReadingAgain(Unread::State),
@@ -353,6 +363,11 @@ pub(super) fn unlock_events() -> Vec<Event> {
         UnlockFault::OpenElsewhere,
         UnlockFault::TargetRefused,
         UnlockFault::IncompleteCreation,
+        UnlockFault::Stopped(OpenStop::Files),
+        UnlockFault::Stopped(OpenStop::RecordMissing),
+        UnlockFault::Stopped(OpenStop::SelfTest),
+        UnlockFault::Stopped(OpenStop::NodeAddress),
+        UnlockFault::Stopped(OpenStop::Session),
         UnlockFault::Busy,
         UnlockFault::Unclassified,
     ];
@@ -666,7 +681,7 @@ fn late_events() -> Vec<Event> {
             NamesEvent::Submitted(None),
             NamesEvent::DisplayNamePublished(Ok(())),
             NamesEvent::DisplayNamePublished(Err(NamesFault::Refused)),
-            NamesEvent::UsernamePublished(Ok(())),
+            NamesEvent::UsernamePublished(Ok(None)),
             NamesEvent::UsernamePublished(Err(NamesFault::Unclassified.into())),
         ]
         .map(Event::Names),

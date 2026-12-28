@@ -7,8 +7,8 @@
 //! retention each keep their own.
 
 use super::{
-    EditState, Form, LanguageNote, NodesPage, Read, Refusal, Save, Shell, ShellEffect, Step,
-    UsernamePage, devices, keep, nodes, profile,
+    EditState, Form, LanguageNote, NodesPage, Previews, Read, Refusal, Save, Shell, ShellEffect,
+    Step, UsernamePage, devices, keep, nodes, profile,
 };
 
 /// The page of the settings that is open.
@@ -97,6 +97,7 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
     let username_open = shell.username.open;
     next.username.leave();
     next.leave_security();
+    next.previews = Previews::new(next.previews.shown);
     if let Some(open) = next.settings.as_mut() {
         open.page = page;
         // What a Cancel or a refused number left is dropped with the page; a
@@ -145,5 +146,6 @@ pub(super) fn close(shell: &Shell) -> Step {
     }
     next.username.leave();
     next.leave_security();
+    next.previews = Previews::new(next.previews.shown);
     Ok((next, ShellEffect::None))
 }

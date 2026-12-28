@@ -4,6 +4,7 @@
 
 use super::{Effect, Next, Refusal, Session, Stage, Step};
 use crate::port::first_run::{AccountNumber, NodeAddress, OpenAppFault, Tier};
+use crate::port::username::OwnName;
 
 /// The last screen of the flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +15,9 @@ pub struct Ready {
     pub tier: Tier,
     /// The account number, as the backend gave it.
     pub account_number: AccountNumber,
+    /// The username the account holds: `None` where there is none, where it
+    /// could not be read, and for a restored account, which was asked for none.
+    pub username: Option<OwnName>,
     /// Which account it is: the words of the screen say so.
     pub account: ReadyFor,
     /// Where the hand-over to the app stands.

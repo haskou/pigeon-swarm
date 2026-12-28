@@ -3,6 +3,7 @@
 
 use super::routing::{unlock_events, unlock_states};
 use super::{NODE, NUMBER, flow, flow_with, moved, node_form, refused, take_node};
+use crate::model::first_run::unlock::Why;
 use crate::model::first_run::{
     Effect, Event, FirstRun, LockNote, NodeFor, NodeStep, Outcome, PasswordDoubt, Problem, Refusal,
     Restore, RestoreEvent, SeedHistory, Session, Stage, Unlock, UnlockEvent, UnlockState, Welcome,
@@ -10,7 +11,8 @@ use crate::model::first_run::{
 };
 use crate::port::doubles::{account_number, node_address, saved_node};
 use crate::port::first_run::{
-    AccountNode, MemorySize, OpenAppFault, ProfileStart, Tier, UnlockFault, UnlockPolicy, Unlocked,
+    AccountNode, MemorySize, OpenAppFault, OpenStop, ProfileStart, Tier, UnlockFault, UnlockPolicy,
+    Unlocked,
 };
 
 /// The gate in `state`, for a key file that names no level.
@@ -62,7 +64,13 @@ fn with_a_form() -> Vec<UnlockState> {
         },
         UnlockState::FormAfterSend,
         UnlockState::OpenElsewhere,
-        UnlockState::Unclassified,
+        UnlockState::NotOpened(Why::Stopped(OpenStop::Files)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::RecordMissing)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::SelfTest)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::NodeAddress)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::Session)),
+        UnlockState::NotOpened(Why::Busy),
+        UnlockState::NotOpened(Why::NotKnown),
     ]
 }
 
@@ -327,8 +335,14 @@ fn the_node_of_the_opened_account_leads_to_the_hand_over_and_then_to_the_app() {
 fn the_flow_takes_the_level_the_opened_account_names_and_keeps_it() {
     let outcomes = [
         (Ok(()), UnlockState::Opened),
-        (Err(OpenAppFault::NotOpen), UnlockState::HandOverFailed),
-        (Err(OpenAppFault::Unclassified), UnlockState::HandOverFailed),
+        (
+            Err(OpenAppFault::NotOpen),
+            UnlockState::HandOverFailed(OpenAppFault::NotOpen),
+        ),
+        (
+            Err(OpenAppFault::Unclassified),
+            UnlockState::HandOverFailed(OpenAppFault::Unclassified),
+        ),
     ];
     for tier in [Tier::SystemLogin, Tier::PasswordOnly, Tier::Unrecognised] {
         for (answer, state) in outcomes {
@@ -371,14 +385,10 @@ fn a_refused_attempt_names_no_level() {
 
 #[test]
 fn an_account_the_app_cannot_take_is_a_dead_end_that_says_so() {
-    let cases = [
-        (OpenAppFault::NotOpen, UnlockState::HandOverFailed),
-        (OpenAppFault::Unclassified, UnlockState::HandOverFailed),
-    ];
-    for (fault, state) in cases {
+    for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
         let mut flow = flow(gate(UnlockState::Opening));
         moved(&mut flow, Event::Unlock(UnlockEvent::AppOpened(Err(fault))));
-        assert_eq!(state_of(&flow), state);
+        assert_eq!(state_of(&flow), UnlockState::HandOverFailed(fault));
         assert!(!flow.is_finished());
         assert_eq!(
             refused(&mut flow, Event::Unlock(UnlockEvent::Submitted)),
@@ -443,8 +453,31 @@ fn each_fault_leads_to_its_own_state() {
         (UnlockFault::KeyLost, UnlockState::KeyLost),
         (UnlockFault::OpenElsewhere, UnlockState::OpenElsewhere),
         (UnlockFault::TargetRefused, UnlockState::TargetRefused),
-        (UnlockFault::Busy, UnlockState::Unclassified),
-        (UnlockFault::Unclassified, UnlockState::Unclassified),
+        (
+            UnlockFault::Stopped(OpenStop::Files),
+            UnlockState::NotOpened(Why::Stopped(OpenStop::Files)),
+        ),
+        (
+            UnlockFault::Stopped(OpenStop::RecordMissing),
+            UnlockState::NotOpened(Why::Stopped(OpenStop::RecordMissing)),
+        ),
+        (
+            UnlockFault::Stopped(OpenStop::SelfTest),
+            UnlockState::NotOpened(Why::Stopped(OpenStop::SelfTest)),
+        ),
+        (
+            UnlockFault::Stopped(OpenStop::NodeAddress),
+            UnlockState::NotOpened(Why::Stopped(OpenStop::NodeAddress)),
+        ),
+        (
+            UnlockFault::Stopped(OpenStop::Session),
+            UnlockState::NotOpened(Why::Stopped(OpenStop::Session)),
+        ),
+        (UnlockFault::Busy, UnlockState::NotOpened(Why::Busy)),
+        (
+            UnlockFault::Unclassified,
+            UnlockState::NotOpened(Why::NotKnown),
+        ),
     ];
     for (fault, state) in cases {
         let mut flow = flow(gate(UnlockState::Unlocking));
@@ -542,7 +575,10 @@ fn a_store_that_cannot_answer_is_apart_from_a_lost_key_and_from_an_unnamed_failu
             UnlockState::KeyStoreTemporary,
         ),
         (UnlockFault::KeyLost, UnlockState::KeyLost),
-        (UnlockFault::Unclassified, UnlockState::Unclassified),
+        (
+            UnlockFault::Unclassified,
+            UnlockState::NotOpened(Why::NotKnown),
+        ),
     ];
     for (fault, state) in faults {
         let mut flow = flow(gate(UnlockState::Unlocking));
@@ -797,7 +833,7 @@ fn restore_is_offered_on_every_state_where_a_new_folder_helps() {
                 // No folder helps on this operating system.
                 | UnlockState::TargetRefused
                 | UnlockState::Opening
-                | UnlockState::HandOverFailed
+                | UnlockState::HandOverFailed(_)
                 | UnlockState::Opened
                 | UnlockState::NotRead(_)
                 | UnlockState::ReadingAgain(_)

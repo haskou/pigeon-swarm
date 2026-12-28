@@ -16,10 +16,9 @@
 //!   but the state that says what happened.
 //! - "Retry" and "Try again" lead back to an empty form. Nothing is sent again
 //!   without a new submit.
-//! - A cause the account library does not tell apart is
-//!   [`UnlockState::Unclassified`], never a guess at a class; a key store that
-//!   cannot answer is never shown as a lost key, and nothing is wiped or
-//!   changed by a refusal.
+//! - A cause the account library does not tell apart is [`Why::NotKnown`],
+//!   never a guess at a class; a key store that cannot answer is never shown as
+//!   a lost key, and nothing is wiped or changed by a refusal.
 //! - When another key store answers, "Retry" is the suggested action. Only the
 //!   confirm of "The old key store is gone" makes the restore the suggested
 //!   one, and "Retry" stays. That choice is held by the state alone: it is
@@ -64,8 +63,8 @@ use super::{
     welcome,
 };
 use crate::port::first_run::{
-    AccountNode, AccountNumber, HeldAccount, MemorySize, OpenAppFault, SavedNode, Tier, Unfinished,
-    UnlockFault, UnlockPolicy, Unlocked,
+    AccountNode, AccountNumber, HeldAccount, MemorySize, OpenAppFault, OpenStop, SavedNode, Tier,
+    Unfinished, UnlockFault, UnlockPolicy, Unlocked,
 };
 use crate::port::notices::{NotRead, OwnChange, Unread};
 
@@ -151,10 +150,10 @@ pub enum UnlockState {
     OpenElsewhere,
     /// This build opens no account on this operating system.
     TargetRefused,
-    /// The account did not open, for a cause that is not told apart.
-    Unclassified,
+    /// The account did not open, for a cause that needs no screen of its own.
+    NotOpened(Why),
     /// The account opened, but the app could not take it.
-    HandOverFailed,
+    HandOverFailed(OpenAppFault),
     /// The app holds the open account.
     Opened,
     /// The account opened, and this cannot be read. The backend holds the
@@ -167,6 +166,17 @@ pub enum UnlockState {
     OpeningToRead,
     /// The app holds the account of a removed device, for reading only.
     OpenedToRead,
+}
+
+/// Why the account did not open, on the screen that keeps the password form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The account library or the start of the session names the cause.
+    Stopped(OpenStop),
+    /// The app already holds an open account.
+    Busy,
+    /// The cause is not told apart.
+    NotKnown,
 }
 
 /// Why the last attempt of the form did not open the account.
@@ -283,7 +293,7 @@ impl Unlock {
                 | UnlockState::FormAfterSend
                 | UnlockState::FormTryAnyway { .. }
                 | UnlockState::OpenElsewhere
-                | UnlockState::Unclassified
+                | UnlockState::NotOpened(_)
         )
     }
 
@@ -374,9 +384,7 @@ impl Unlock {
     }
 }
 
-/// The state that says what an unlock fault means. Every fault the account
-/// library does not tell apart and a busy worker read as one unclassified
-/// refusal.
+/// The state that says what an unlock fault means.
 pub(super) const fn after_fault(fault: UnlockFault) -> UnlockState {
     match fault {
         UnlockFault::WrongPasswordOrFactor => UnlockState::Form {
@@ -394,8 +402,11 @@ pub(super) const fn after_fault(fault: UnlockFault) -> UnlockState {
         UnlockFault::Damaged => UnlockState::Damaged,
         UnlockFault::OpenElsewhere => UnlockState::OpenElsewhere,
         UnlockFault::TargetRefused => UnlockState::TargetRefused,
-        UnlockFault::Busy | UnlockFault::Unclassified | UnlockFault::IncompleteCreation => {
-            UnlockState::Unclassified
+        UnlockFault::Stopped(stop) => UnlockState::NotOpened(Why::Stopped(stop)),
+        UnlockFault::Busy => UnlockState::NotOpened(Why::Busy),
+        // An unfinished creation leads to the welcome before it comes here.
+        UnlockFault::Unclassified | UnlockFault::IncompleteCreation => {
+            UnlockState::NotOpened(Why::NotKnown)
         }
     }
 }
@@ -444,7 +455,7 @@ fn opened(unlock: Unlock, session: &Session, answer: Unlocked) -> Next {
 const fn after_the_hand_over(answer: Result<(), OpenAppFault>) -> UnlockState {
     match answer {
         Ok(()) => UnlockState::Opened,
-        Err(OpenAppFault::NotOpen | OpenAppFault::Unclassified) => UnlockState::HandOverFailed,
+        Err(fault) => UnlockState::HandOverFailed(fault),
     }
 }
 
@@ -597,7 +608,7 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::KeyLost
         | UnlockState::Damaged
         | UnlockState::OpenElsewhere
-        | UnlockState::Unclassified => true,
+        | UnlockState::NotOpened(_) => true,
         UnlockState::AskingOldStoreGone
         | UnlockState::TargetRefused
         | UnlockState::Unlocking
@@ -605,7 +616,7 @@ pub const fn offers_restore(state: UnlockState) -> bool {
         | UnlockState::Improving
         | UnlockState::ImprovingAnyway
         | UnlockState::Opening
-        | UnlockState::HandOverFailed
+        | UnlockState::HandOverFailed(_)
         | UnlockState::Opened
         | UnlockState::NotRead(_)
         | UnlockState::ReadingAgain(_)

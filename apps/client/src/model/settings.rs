@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings file of a profile, from its bytes to typed values and back for
-//! the two keys the client writes (`docs/security/desktop-client.md` section
+//! the three keys the client writes (`docs/security/desktop-client.md` section
 //! 2.4).
 //!
 //! The file is a flat TOML table of at most [`MAX_LEN`] bytes of UTF-8, with a
 //! closed list of keys ([`Key`]). This module only reads and renders bytes it
 //! is given: it does no I/O, and it holds no secret, because no secret may ever
 //! be in the file (no password, seed, key, derivation cost, protection level or
-//! switch). The client writes two keys: `language` ([`with_language`]) and
-//! `node_addresses` ([`with_node_addresses`]); a rewrite keeps every other
-//! value and drops the comments.
+//! switch). The client writes `language` ([`with_language`]), `chat_previews`
+//! ([`with_chat_previews`]) and `node_addresses` ([`with_node_addresses`]); a
+//! rewrite keeps every other value and drops the comments.
 //!
 //! Rules of this module:
 //!
@@ -142,17 +142,20 @@ pub enum Key {
     UnlockBudgetMs,
     /// `language`: the language the user chose.
     Language,
+    /// `chat_previews`: whether the chat list shows the last message of a chat.
+    ChatPreviews,
 }
 
 impl Key {
     /// Every key, in the order of the documentation.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::NodeAddresses,
         Self::HistoryPageSize,
         Self::RecheckMinMinutes,
         Self::RecheckMaxMinutes,
         Self::UnlockBudgetMs,
         Self::Language,
+        Self::ChatPreviews,
     ];
 
     /// The name of the key in the file.
@@ -165,6 +168,7 @@ impl Key {
             Self::RecheckMaxMinutes => "recheck_max_minutes",
             Self::UnlockBudgetMs => "unlock_budget_ms",
             Self::Language => "language",
+            Self::ChatPreviews => "chat_previews",
         }
     }
 
@@ -288,6 +292,7 @@ pub struct Settings {
     recheck_max_minutes: u32,
     unlock_budget_ms: u32,
     language: Option<Language>,
+    chat_previews: bool,
 }
 
 impl Settings {
@@ -302,6 +307,7 @@ impl Settings {
             recheck_max_minutes: limits.recheck_max_minutes.default,
             unlock_budget_ms: limits.unlock_budget_ms.default,
             language: None,
+            chat_previews: true,
         }
     }
 
@@ -334,6 +340,12 @@ impl Settings {
     #[must_use]
     pub const fn language(&self) -> Option<Language> {
         self.language
+    }
+
+    /// Whether the chat list shows the last message of a chat and its time.
+    #[must_use]
+    pub const fn chat_previews(&self) -> bool {
+        self.chat_previews
     }
 
     /// Reads the settings from the bytes of the file, each number within its
@@ -377,6 +389,10 @@ impl Settings {
                     settings.unlock_budget_ms = number(key, value, limits.unlock_budget_ms)?;
                 }
                 Key::Language => settings.language = Some(language(value)?),
+                Key::ChatPreviews => {
+                    settings.chat_previews =
+                        value.as_bool().ok_or(ConfigError::WrongKind { key })?;
+                }
             }
         }
         if settings.recheck_min_minutes > settings.recheck_max_minutes {
@@ -400,28 +416,68 @@ fn table_of(bytes: &[u8]) -> Result<toml::Table, ConfigError> {
 /// The bytes of the file `current` (`None`: no file) with the language set to
 /// `language` and every other value as it was, all within `limits`.
 ///
-/// The current file is validated whole first; a file that breaks a rule is
-/// refused, never repaired. The table is rendered again (its comments are
-/// lost) and the result must read back as the same settings with the new
-/// language.
-///
 /// # Errors
 ///
-/// The [`ConfigError`] of the current file, or of the rendering when it does
-/// not read back as intended.
+/// As `with_value`.
 pub fn with_language(
     current: Option<&[u8]>,
     language: Language,
     limits: &Limits,
     address_ok: impl Fn(&str) -> bool,
 ) -> Result<Vec<u8>, ConfigError> {
+    let value = toml::Value::String(language.tag().to_owned());
+    with_value(current, Key::Language, value, limits, address_ok, |new| {
+        new.language = Some(language);
+    })
+}
+
+/// The bytes of the file `current` (`None`: no file) that says whether the chat
+/// list shows the last message of a chat (`shown`), with every other value as it
+/// was, all within `limits`.
+///
+/// # Errors
+///
+/// As `with_value`.
+pub fn with_chat_previews(
+    current: Option<&[u8]>,
+    shown: bool,
+    limits: &Limits,
+    address_ok: impl Fn(&str) -> bool,
+) -> Result<Vec<u8>, ConfigError> {
+    let value = toml::Value::Boolean(shown);
+    with_value(
+        current,
+        Key::ChatPreviews,
+        value,
+        limits,
+        address_ok,
+        |new| new.chat_previews = shown,
+    )
+}
+
+/// The bytes of the file `current` with `key` set to `value`; `change` makes the
+/// same change in the settings the file must read back as.
+///
+/// The current file is validated whole first; a file that breaks a rule is
+/// refused, never repaired. The table is rendered again (its comments are
+/// lost) and the result must read back as the changed settings.
+///
+/// # Errors
+///
+/// The [`ConfigError`] of the current file, or of the rendering when it does
+/// not read back as intended.
+fn with_value(
+    current: Option<&[u8]>,
+    key: Key,
+    value: toml::Value,
+    limits: &Limits,
+    address_ok: impl Fn(&str) -> bool,
+    change: impl FnOnce(&mut Settings),
+) -> Result<Vec<u8>, ConfigError> {
     let mut table = current.map_or_else(|| Ok(toml::Table::new()), table_of)?;
     let mut expected = Settings::from_table(&table, limits, &address_ok)?;
-    table.insert(
-        Key::Language.name().to_owned(),
-        toml::Value::String(language.tag().to_owned()),
-    );
-    expected.language = Some(language);
+    table.insert(key.name().to_owned(), value);
+    change(&mut expected);
     verified(&table.to_string(), &expected, limits, address_ok)
 }
 

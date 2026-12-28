@@ -6,7 +6,6 @@
 use super::super::notices::Notices;
 use super::super::{Effect, LockNote, Next, Refusal, Session, Stage};
 use super::{Unlock, UnlockEvent, UnlockState, opened_session};
-use crate::port::first_run::OpenAppFault;
 
 /// `true` for the states of this file.
 pub(super) const fn holds(state: UnlockState) -> bool {
@@ -65,9 +64,7 @@ pub(super) fn on(unlock: Unlock, session: &Session, event: UnlockEvent) -> Resul
         UnlockEvent::AppOpened(answer) if unlock.state == UnlockState::OpeningToRead => {
             Ok(to(match answer {
                 Ok(()) => UnlockState::OpenedToRead,
-                Err(OpenAppFault::NotOpen | OpenAppFault::Unclassified) => {
-                    UnlockState::HandOverFailed
-                }
+                Err(fault) => UnlockState::HandOverFailed(fault),
             }))
         }
         UnlockEvent::Submitted

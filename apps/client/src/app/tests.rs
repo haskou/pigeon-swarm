@@ -468,6 +468,7 @@ fn ready(phase: ReadyPhase) -> Stage {
         node: node_address("/ip4/127.0.0.1/tcp/1/p2p/node-of-a-test"),
         tier: Tier::PasswordOnly,
         account_number: account_number("3MY6 0AH1 K2P9 ZZ7Q"),
+        username: None,
         account: ReadyFor::NewAccount,
         phase,
     })

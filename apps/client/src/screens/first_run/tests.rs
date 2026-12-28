@@ -32,7 +32,7 @@ use crate::port::first_run::{
     ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreFault, RestoreLeft,
     SeedFault, SeedProblem, SessionFault, Tier, UnlockFault, Unsendable, UsernameText,
 };
-use crate::port::username::{NodeFault, UsernameFault};
+use crate::port::username::{NodeFault, OwnName, UsernameFault};
 use crate::screens::removed::deletion::ProfileFolder;
 use crate::test_probes::{Page, english};
 use crate::text::first_run::start_line::StartLine;
@@ -766,6 +766,7 @@ fn ready_for(account: ReadyFor, phase: ReadyPhase) -> Stage {
         node: node_address(NODE),
         tier: Tier::SystemLogin,
         account_number: account_number(NUMBER),
+        username: None,
         account,
         phase,
     })
@@ -796,12 +797,22 @@ fn ready(tier: Tier) -> Stage {
     ready_at(tier, ReadyPhase::Shown)
 }
 
+/// The last screen of a password-only account that holds the username `held`.
+fn ready_named(held: OwnName) -> Stage {
+    let Stage::Ready(shown) = ready(Tier::PasswordOnly) else {
+        panic!("the last screen");
+    };
+    let username = Some(held);
+    Stage::Ready(Ready { username, ..shown })
+}
+
 /// The last screen at `tier`, with the hand-over at `phase`.
 fn ready_at(tier: Tier, phase: ReadyPhase) -> Stage {
     Stage::Ready(Ready {
         node: node_address(NODE),
         tier,
         account_number: account_number(NUMBER),
+        username: None,
         account: ReadyFor::NewAccount,
         phase,
     })

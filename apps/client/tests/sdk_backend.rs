@@ -50,8 +50,8 @@ use pigeon_client::port::first_run::{
     AccountNode, AfterPublish, CharacterPlace, CreateFault, DisplayName, FindFault,
     FirstRunBackend, GiveUp, GiveUpCause, GiveUpFault, GroupAsked, GroupCheck, Leftover, Lookup,
     LowerTierChoice, MemorySize, NamesFault, NodeAddress, NodeEntry, NodeRefusal, OpenAppFault,
-    ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreEnd,
-    RestoreFailure, RestoreFault, RestoreLeft, SeedFault, SeedProblem, SendAgainFault,
+    OpenStop, ProfileStart, ProtectRefusal, PublishFailure, PublishFault, RemovedBecause,
+    RestoreEnd, RestoreFailure, RestoreFault, RestoreLeft, SeedFault, SeedProblem, SendAgainFault,
     SessionFault, Tier, Unfinished, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
     UsernameText,
 };
@@ -1372,7 +1372,7 @@ fn a_damaged_account_opens_nothing_and_frees_the_lock() {
     write(&database, &damaged);
     let backend = start(dir.path());
     let refused = unlock_with(&backend, PASSWORD, UnlockPolicy::Checked);
-    assert_eq!(refused, Err(UnlockFault::Unclassified));
+    assert_eq!(refused, Err(UnlockFault::Stopped(OpenStop::Files)));
     assert_eq!(
         block_on(backend.open_unlocked(&node_of())),
         Err(OpenAppFault::Unclassified)
@@ -2626,7 +2626,7 @@ fn an_unlock_of_an_empty_folder_opens_nothing_and_makes_no_account() {
     let backend = start(dir.path());
     assert_eq!(
         unlock_with(&backend, PASSWORD, UnlockPolicy::Checked),
-        Err(UnlockFault::Unclassified)
+        Err(UnlockFault::Stopped(OpenStop::Files))
     );
     assert_eq!(
         block_on(backend.open_unlocked(&node_of())),

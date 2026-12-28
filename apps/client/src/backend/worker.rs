@@ -66,7 +66,7 @@ use tokio::sync::oneshot::Sender;
 
 use super::account_at::{self, NodeSays};
 use super::chat::reserved::Own;
-use super::chat::username::{change_refused, now_s};
+use super::chat::username::{change_refused, held_after_the_first, now_s};
 use super::chat::{ChatInbox, key_of};
 use super::connector::Connector;
 use super::node_calls::End;
@@ -81,14 +81,14 @@ use crate::port::deletion::RemainsFault;
 use crate::port::first_run;
 use crate::port::first_run::{
     AccountNumber, AfterPublish, CreateFault, FindFault, GiveUpCause, GiveUpFault, HeldAccount,
-    Leftover, Lookup, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault,
+    Leftover, Lookup, LowerTierChoice, NamesFault, NodeEntry, NodeRefusal, OpenAppFault, OpenStop,
     ProfileStart, ProtectRefusal, PublishFailure, ReachedNode, RestoreEnd, RestoreFailure,
     RestoreNodeFault, SavedNode, SeedProblem, SendAgainFault, SessionFault, Tier, UnlockAnswer,
     UnlockFault, UnlockPolicy,
 };
 use crate::port::notices::{NotRead, OwnChange, OwnChanges, ThisDevice, Unread};
 use crate::port::pasted_seed::PastedSeed;
-use crate::port::username::NameRefused;
+use crate::port::username::{NameRefused, OwnName};
 use crate::secret::SecretText;
 
 mod restore;
@@ -190,7 +190,7 @@ pub(super) enum Command {
         /// The state to publish it in.
         findable: Findable,
         /// Where the answer goes.
-        reply: Sender<Result<(), NameRefused<NamesFault>>>,
+        reply: Sender<Result<Option<OwnName>, NameRefused<NamesFault>>>,
     },
     /// Close the open account.
     CloseSession(Sender<()>),
@@ -955,7 +955,7 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         &self,
         name: &str,
         findable: Findable,
-    ) -> Option<Result<(), NameRefused<NamesFault>>> {
+    ) -> Option<Result<Option<OwnName>, NameRefused<NamesFault>>> {
         let (Some(handle), Some(roles), Some(network)) = (
             self.custody.session.as_ref(),
             self.roles(),
@@ -965,12 +965,12 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
         };
         let state = mapping::publication_state(findable);
         let published = handle.publish_username(&network, &roles, name, state);
-        let answer = self.runtime.block_on(self.reach.gone.or(published))?;
-        Some(
-            answer
-                .map(drop)
-                .map_err(|error| change_refused(&error, now_s()).map(NamesFault::Username)),
-        )
+        if let Err(error) = self.runtime.block_on(self.reach.gone.or(published))? {
+            let refused = change_refused(&error, now_s()).map(NamesFault::Username);
+            return Some(Err(refused));
+        }
+        let held = held_after_the_first(handle, &network);
+        self.runtime.block_on(self.reach.gone.or(held)).map(Ok)
     }
 
     /// Moves the open account and its node to the chat runtime, and answers
@@ -1106,7 +1106,7 @@ impl<'r, D: DirectoryConnector> Worker<'r, D> {
             own,
             tier,
         } = opening::start(self.runtime, &self.reach.connector, profile)
-            .map_err(|NotStarted| UnlockFault::Unclassified)?;
+            .map_err(|NotStarted| UnlockFault::Stopped(OpenStop::Session))?;
         self.notices.hold(&handle);
         let held = self.unlocked.insert(Unlocked {
             read: self.runtime.block_on(self.notices.read()),

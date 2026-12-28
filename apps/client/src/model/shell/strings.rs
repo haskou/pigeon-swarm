@@ -132,11 +132,6 @@ pub const SETTINGS_PAGES: NotBuilt = NotBuilt {
     what: not_built::SETTINGS_PAGES,
 };
 
-/// The last message and time of each chat row of a removed device.
-pub const PREVIEWS: NotBuilt = NotBuilt {
-    what: not_built::PREVIEWS,
-};
-
 /// Resetting a contact this device cannot read.
 pub const UNREADABLE_RESET: NotBuilt = NotBuilt {
     what: not_built::UNREADABLE_RESET,
@@ -195,12 +190,11 @@ pub const RECEIVED_PICTURE: NotBuilt = NotBuilt {
 };
 
 /// Every part of the shell that is not built yet.
-pub const NOT_BUILT: [NotBuilt; 13] = [
+pub const NOT_BUILT: [NotBuilt; 12] = [
     SCAN,
     KEYS_DEVICES,
     BLOCK,
     SETTINGS_PAGES,
-    PREVIEWS,
     UNREADABLE_RESET,
     NODES_FILE,
     NODES_ADMIN,

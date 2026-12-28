@@ -32,7 +32,7 @@ use crate::port::notices::{
     OwnChanges, ThisDevice,
 };
 use crate::port::pasted_seed::PastedCopy;
-use crate::port::username::NameRefused;
+use crate::port::username::{NameRefused, OwnName};
 use crate::secret::SecretText;
 
 /// The list `$list` of every variant of `$ty`, and a `match` over `$ty` that
@@ -656,9 +656,13 @@ impl FirstRunBackend for ScriptedBackend {
         &self,
         name: &UsernameText,
         findable: Findable,
-    ) -> PortFuture<Result<(), NameRefused<NamesFault>>> {
+    ) -> PortFuture<Result<Option<OwnName>, NameRefused<NamesFault>>> {
         self.record(Call::PublishUsername(name.text().to_owned(), findable));
-        self.answer(|script| script.username.map_err(NameRefused::from))
+        let held = chat::own_name(name.text(), findable);
+        self.answer(|script| match script.username {
+            Ok(()) => Ok(Some(held)),
+            Err(fault) => Err(fault.into()),
+        })
     }
 
     fn close_session(&self) -> PortFuture<()> {

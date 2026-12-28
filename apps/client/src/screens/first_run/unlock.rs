@@ -282,13 +282,16 @@ fn status(state: UnlockState, locked: Option<LockNote>) -> Element {
             NoticeBox { notice: notices::OPEN_ELSEWHERE_NOTICE }
             {doubt_note(locked)}
         },
-        UnlockState::Unclassified => rsx! {
+        UnlockState::NotOpened(why) => rsx! {
             GateText { text: words.plain(key::LEAD), align: Align::Centre }
+            NoticeBox { notice: notices::not_opened(why) }
             {doubt_note(locked)}
+        },
+        UnlockState::HandOverFailed(fault) => rsx! {
+            NoticeBox { notice: notices::not_handed(fault) }
         },
         // What cannot be read has a card of its own.
         UnlockState::TargetRefused
-        | UnlockState::HandOverFailed
         | UnlockState::Opened
         | UnlockState::OpenedToRead
         | UnlockState::NotRead(_)
@@ -339,14 +342,11 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         UnlockState::Improving | UnlockState::ImprovingAnyway => rsx! {
             progress { class: "meter", "aria-label": words.plain(key::IMPROVING) }
         },
-        UnlockState::OpenElsewhere | UnlockState::FormAfterSend => rsx! {
-            PasswordForm { busy: false, revealed: unlock.revealed, refused: false, generation }
-        },
-        UnlockState::Unclassified => rsx! {
-            // Not built yet: say why the account did not open.
-            Unbuilt { part: notices::WHY_NOT_OPENED, kind: MarkerKind::Panel }
-            PasswordForm { busy: false, revealed: unlock.revealed, refused: false, generation }
-        },
+        UnlockState::OpenElsewhere | UnlockState::FormAfterSend | UnlockState::NotOpened(_) => {
+            rsx! {
+                PasswordForm { busy: false, revealed: unlock.revealed, refused: false, generation }
+            }
+        }
         UnlockState::MemoryShort { .. }
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
@@ -360,13 +360,10 @@ fn rest(unlock: Unlock, generation: u64) -> Element {
         UnlockState::TargetRefused => rsx! {
             Unbuilt { part: notices::OPEN_ON_THIS_SYSTEM, kind: MarkerKind::Panel }
         },
-        // Not built yet: say why the open account did not reach the app.
-        UnlockState::HandOverFailed => rsx! {
-            Unbuilt { part: notices::WHY_NOT_HANDED, kind: MarkerKind::Panel }
-        },
         // No password reads a record that is damaged: there is no form.
         UnlockState::Damaged
         | UnlockState::Opening
+        | UnlockState::HandOverFailed(_)
         | UnlockState::Opened
         | UnlockState::OpeningToRead
         | UnlockState::OpenedToRead
@@ -486,8 +483,8 @@ fn fault_controls(state: UnlockState) -> Element {
         | UnlockState::Opening
         | UnlockState::OpenElsewhere
         | UnlockState::TargetRefused
-        | UnlockState::Unclassified
-        | UnlockState::HandOverFailed
+        | UnlockState::NotOpened(_)
+        | UnlockState::HandOverFailed(_)
         | UnlockState::Opened
         | UnlockState::OpeningToRead
         | UnlockState::OpenedToRead

@@ -42,6 +42,7 @@ use crate::model::shell::{
 use crate::port::chat::{AccountKey, ChatBackend, ChatEvent, LinkState};
 use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
+use crate::port::previews::{PreviewStore, RunOnlyPreviews};
 use crate::port::username::TypedName;
 use crate::screens::first_run::BackendHandle;
 use crate::screens::locking::LockingPage;
@@ -72,6 +73,7 @@ pub mod nodes;
 pub mod notices;
 pub mod parts;
 pub mod password;
+pub mod previews;
 pub mod profile;
 pub mod request_modal;
 pub mod request_panel;
@@ -100,6 +102,22 @@ pub struct ChatHandle(pub Rc<dyn ChatBackend>);
 /// Without one the shell keeps the choice for this run only.
 #[derive(Clone)]
 pub struct LanguageHandle(pub Rc<dyn LanguageStore>);
+
+/// The place that keeps whether the chat list shows the last messages, as a
+/// value of the root context: it outlives a lock. Without one the choice is kept
+/// for this shell only.
+#[derive(Clone)]
+pub struct PreviewsHandle(pub Rc<dyn PreviewStore>);
+
+/// The [`PreviewsHandle`] of the root context, or a place for this shell only.
+pub(crate) fn use_previews() -> Rc<dyn PreviewStore> {
+    use_hook(|| {
+        try_consume_context::<PreviewsHandle>().map_or_else(
+            || Rc::new(RunOnlyPreviews::default()) as Rc<dyn PreviewStore>,
+            |handle| handle.0,
+        )
+    })
+}
 
 /// The source of the local UTC offset, as a value of the root context: the
 /// clock and the day line of a message are drawn in local time through it, and
@@ -280,8 +298,10 @@ pub fn ShellScreen(
     #[props(default)] on_lock: Callback<()>,
     #[props(default)] on_locked: Callback<LockNote>,
 ) -> Element {
+    let previews = use_previews();
     let shell = use_signal(|| {
         Shell::new()
+            .with_previews(previews.shown())
             .with_account_number(number)
             .with_typed_username(typed_username)
     });
@@ -327,6 +347,7 @@ pub fn ShellView(
         || Rc::new(RunOnlyLanguage) as Rc<dyn LanguageStore>,
         |handle| handle.0,
     );
+    let previews = use_previews();
     use_hook({
         let backend = Rc::clone(&backend);
         let nodes = Rc::clone(&nodes);
@@ -368,7 +389,11 @@ pub fn ShellView(
                 perform(shell, locks, &backend, &nodes, effect);
                 return;
             }
-            let effect = handlers::handle(control, &mut shell.write());
+            let effect = if control == ShellControl::Previews {
+                handlers::switch_previews(&*previews, &mut shell.write())
+            } else {
+                handlers::handle(control, &mut shell.write())
+            };
             match effect {
                 ShellEffect::CopyNodeId { op, id } => {
                     let apply = applier(shell, locks);
@@ -546,6 +571,7 @@ pub fn ShellView(
                         profile: state.profile.clone(),
                         username_page: state.username.clone(),
                         strangers: state.strangers.clone(),
+                        previews: state.previews,
                         tier,
                         pasted_copy,
                     } }
@@ -564,6 +590,7 @@ pub fn ShellView(
                     link: state.link,
                     open: open_row,
                     today,
+                    previews: state.previews.shown,
                     entry: rsx! {
                         requests::Entry {
                             requests: state.requests.clone(),

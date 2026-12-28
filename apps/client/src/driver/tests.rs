@@ -18,6 +18,7 @@ use crate::model::shell::Op;
 use crate::port::account_at::{AccountAt, Elsewhere};
 use crate::port::chat::Findable;
 use crate::port::deletion::{RemainsEnd, RemainsFault};
+use crate::port::doubles::chat::own_name;
 use crate::port::doubles::pasteboard::PasteboardDouble;
 use crate::port::doubles::{
     Call, RecordingBackend, Script, ScriptedBackend, account_number, block_on, group, node_address,
@@ -656,7 +657,9 @@ fn the_username_goes_to_the_port_with_the_choice() {
     );
     assert_eq!(
         events,
-        [Event::Names(NamesEvent::UsernamePublished(Ok(())))]
+        [Event::Names(NamesEvent::UsernamePublished(Ok(Some(
+            own_name("sam", Findable::FullUsernameOnly)
+        ))))]
     );
 }
 

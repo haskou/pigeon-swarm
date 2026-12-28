@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings pages: the privacy page with the card of the message requests
-//! (`strangers`) and its message history card, the language page, the Nodes page (`nodes`), the Account page (`account`) with
-//! the page of the own username over it (`username`), the Devices page
-//! (`devices`), and the Security and recovery page (`security`), which draws its
-//! own title.
+//! (`strangers`), the one of the last messages in the chat list (`previews`)
+//! and its message history card, the language page, the Nodes page (`nodes`),
+//! the Account page (`account`) with the page of the own username over it
+//! (`username`), the Devices page (`devices`), and the Security and recovery
+//! page (`security`), which draws its own title.
 //!
 //! Six pages exist; the other page of the menu is a not-built marker. The
 //! privacy card shows how full the history is, and one form with the choice
@@ -23,6 +24,7 @@ use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellContro
 use super::nodes::{
     NEWS_ID, NodesView, QuestionDialog, WithoutDialog, form_open, title_takes_focus,
 };
+use super::previews::PreviewsCard;
 use super::profile::form_open as profile_form_open;
 use super::security::{SecurityView, Title};
 use super::strangers::StrangersCard;
@@ -43,8 +45,8 @@ use crate::model::shell::strings::SETTINGS_PAGES;
 use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
 use crate::model::shell::{
-    Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, PasswordPage, ProfilePage, Read,
-    Save, SecurityPage, Strangers, UsernamePage,
+    Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, PasswordPage, Previews,
+    ProfilePage, Read, Save, SecurityPage, Strangers, UsernamePage,
 };
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::pasted_seed::PastedCopy;
@@ -97,6 +99,8 @@ pub struct Pages {
     pub username_page: UsernamePage,
     /// The setting that refuses strangers, for the privacy page.
     pub strangers: Strangers,
+    /// Whether the chat list shows the last messages, for the privacy page.
+    pub previews: Previews,
     /// The protection of this device, for the Devices page and the Security and
     /// recovery page.
     pub tier: Option<Tier>,
@@ -119,6 +123,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         profile,
         username_page,
         strangers,
+        previews,
         tier,
         pasted_copy,
     } = pages;
@@ -190,6 +195,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                     },
                     Page::Privacy => rsx! {
                         StrangersCard { strangers }
+                        PreviewsCard { previews }
                         Card { settings }
                     },
                     Page::Language => rsx! {

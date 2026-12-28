@@ -14,11 +14,11 @@ use crate::model::shell::{MessageKey, Refusal};
 use crate::port::chat::{ChatPage, StoredRequests};
 use crate::port::deletion::{DeletionEnd, DeletionFault, DeletionRefusal, LeftBehind};
 use crate::port::doubles::chat::{key, row};
-use crate::port::first_run::{MemorySize, UnlockFault};
+use crate::port::first_run::{MemorySize, OpenStop, UnlockFault};
 use crate::text::removed::delete;
 
 /// Every answer that leaves the account open.
-const REFUSALS: [DeletionRefusal; 9] = [
+const REFUSALS: [DeletionRefusal; 10] = [
     DeletionRefusal::Sending,
     DeletionRefusal::Password(UnlockFault::WrongPasswordOrFactor),
     DeletionRefusal::Password(SHORT),
@@ -27,6 +27,7 @@ const REFUSALS: [DeletionRefusal; 9] = [
     DeletionRefusal::Password(UnlockFault::AnotherKeyStore),
     DeletionRefusal::Password(UnlockFault::KeyStoreAdapterFault),
     DeletionRefusal::Password(UnlockFault::KeyOfAnotherBuild),
+    DeletionRefusal::Password(UnlockFault::Stopped(OpenStop::Files)),
     DeletionRefusal::Password(UnlockFault::Unclassified),
 ];
 
@@ -327,6 +328,7 @@ fn each_refusal_says_its_own_cause() {
     ));
     for (fault, said) in [
         (UnlockFault::WrongPasswordOrFactor, unconfirmed),
+        (UnlockFault::Stopped(OpenStop::Files), unconfirmed),
         (UnlockFault::Unclassified, unconfirmed),
         (UnlockFault::AllocFailed, cause(unlock::ALLOC_FAILED)),
         (UnlockFault::KeyStoreTemporary, cause(unlock::TEMPORARY)),
@@ -353,7 +355,9 @@ fn each_refusal_says_its_own_cause() {
         let of_the_field = matches!(
             refusal,
             DeletionRefusal::Password(
-                UnlockFault::WrongPasswordOrFactor | UnlockFault::Unclassified
+                UnlockFault::WrongPasswordOrFactor
+                    | UnlockFault::Stopped(_)
+                    | UnlockFault::Unclassified
             )
         );
         assert_eq!(

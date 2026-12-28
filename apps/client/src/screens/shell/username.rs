@@ -491,28 +491,28 @@ fn RefusedDialog(named: String, why: Stopped) -> Element {
                 }
                 if why.offers(WayOn::Again) {
                     ActionButton {
-                        form: ShellControl::UsernameAgain.form().unwrap_or_default(),
+                        form: ShellControl::UsernameWay(WayOn::Again).form().unwrap_or_default(),
                         kind: ButtonKind::Primary,
                         label: words.plain(common::TRY_AGAIN),
                     }
                 }
                 if why.offers(WayOn::FullOnly) {
                     ActionButton {
-                        form: ShellControl::UsernameFullOnly.form().unwrap_or_default(),
+                        form: ShellControl::UsernameWay(WayOn::FullOnly).form().unwrap_or_default(),
                         kind: ButtonKind::Neutral,
                         label: words.plain(first::RADIO_FULL_USERNAME_TITLE),
                     }
                 }
                 if why.offers(WayOn::TakeBack) {
                     ActionButton {
-                        form: ShellControl::UsernameTakeBack.form().unwrap_or_default(),
+                        form: ShellControl::UsernameWay(WayOn::TakeBack).form().unwrap_or_default(),
                         kind: ButtonKind::Neutral,
                         label: with_name(&words, refused::TAKE_BACK, &shown),
                     }
                 }
                 if another {
                     ActionButton {
-                        form: ShellControl::UsernameOther.form().unwrap_or_default(),
+                        form: ShellControl::UsernameWay(WayOn::OtherName).form().unwrap_or_default(),
                         kind: ButtonKind::Primary,
                         label: words.plain(refused::CHOOSE_ANOTHER),
                     }
@@ -520,9 +520,9 @@ fn RefusedDialog(named: String, why: Stopped) -> Element {
             },
             PersonNote { notice: stopped(&why), name: UserText::new(shown.clone()) }
         }
-        Fixed { control: ShellControl::UsernameAgain }
-        Fixed { control: ShellControl::UsernameFullOnly }
-        Fixed { control: ShellControl::UsernameTakeBack }
-        Fixed { control: ShellControl::UsernameOther }
+        Fixed { control: ShellControl::UsernameWay(WayOn::Again) }
+        Fixed { control: ShellControl::UsernameWay(WayOn::FullOnly) }
+        Fixed { control: ShellControl::UsernameWay(WayOn::TakeBack) }
+        Fixed { control: ShellControl::UsernameWay(WayOn::OtherName) }
     }
 }

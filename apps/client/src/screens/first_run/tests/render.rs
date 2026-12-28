@@ -10,7 +10,8 @@ use super::{
     SEED_FAULTS, SEED_HISTORIES, SESSION_FAULTS, TIERS, UNSENDABLE, check, create_failed, created,
     entry, every_state, gate, names, node_fault, node_form, node_reached, node_step,
     not_all_removed, not_confirmed, opened, other_address, protect, protect_notices,
-    protect_without_key_store, ready, ready_at, say, unfinished_states, unsendable, with_node,
+    protect_without_key_store, ready, ready_at, ready_named, say, unfinished_states, unsendable,
+    with_node,
 };
 use crate::app::{ASSETS, STYLESHEET_PATH};
 use crate::model::first_run::finishing::{WayOn, can_start_again, offers_lower_tier, way_on};
@@ -20,8 +21,10 @@ use crate::model::first_run::{
     NodeFor, NodePhase, NodeStep, Protect, ProtectForm, ProtectNotice, ReadyFor, ReadyPhase,
     Restore, Reveal, SeedGate, SeedHistory, SeedShown, Session, Setup, Stage, Welcome,
 };
+use crate::model::shell::strings::username::held_chip;
 use crate::model::username_words;
 use crate::port::chat::Findable;
+use crate::port::doubles::chat::own_name;
 use crate::port::doubles::{
     PLANTED_CHECK_LETTERS, PLANTED_NODE_ID, Script, different_node, group, node_address,
     reached_node,
@@ -39,6 +42,8 @@ use crate::test_probes::{
 };
 use crate::text::first_run as keys;
 use crate::text::look::Line;
+use crate::text::shell::account::HANDLE_LABEL;
+use crate::text::username::page::FULL_LABEL;
 use crate::text::{Language, Texts};
 
 /// The markup of the flow at `stage` with `session`.
@@ -2270,16 +2275,7 @@ fn names_asks_how_people_see_the_person() {
     assert_eq!(forms(&html), forms_of(&[Control::NamesDone]));
     assert!(!html.contains(">Back<"), "{html}");
     assert!(!html.contains("class=\"note "), "{html}");
-    assert_marker(&html, strings::FULL_USERNAME);
-    // An inline marker, one line high: with the password-only banner "Done"
-    // stays in view in a window of 1440 by 900; with a fault note as well the
-    // window scrolls to it (measured in WebKit).
-    assert!(
-        html.contains(&format!("title=\"{}\"", say(strings::FULL_USERNAME.what))),
-        "{html}"
-    );
-    assert!(!html.contains("todo-panel"), "{html}");
-    assert_eq!(marked_parts(&html), parts_of(&[strings::FULL_USERNAME]));
+    assert_eq!(marked_parts(&html), BTreeSet::new());
 }
 
 #[test]
@@ -2367,8 +2363,7 @@ fn names_places_each_fault_where_it_belongs() {
                 assert!(!html.contains("class=\"field error\""), "{fault:?}: {html}");
             }
         }
-        let expected = parts_of(&[strings::FULL_USERNAME]);
-        assert_eq!(marked_parts(&html), expected, "{fault:?}: {html}");
+        assert_eq!(marked_parts(&html), BTreeSet::new(), "{fault:?}: {html}");
         assert!(html.contains(&main_button("Done")), "{fault:?}: {html}");
     }
 }
@@ -2515,6 +2510,31 @@ fn ready_shows_the_node_the_protection_and_the_account_number() {
         assert!(!html.contains(">Back<"), "{html}");
         assert!(!html.contains("<input"), "{html}");
     }
+}
+
+#[test]
+fn ready_shows_the_full_username_as_the_profile_page_does() {
+    let shown = |stage| draw(stage, opened(Tier::PasswordOnly));
+    for findable in [Findable::ByName, Findable::FullUsernameOnly] {
+        let held = own_name("ada", findable);
+        let (label, chip) = (say(FULL_LABEL), say(held_chip(Some(&held)).words));
+        let html = shown(ready_named(held));
+        for part in [
+            format!("<span class=\"code-label\">{label}</span>"),
+            "<bdi>ada#7K2M-91QF-H3TD-X8RB</bdi>".to_owned(),
+            chip,
+        ] {
+            assert!(html.contains(&part), "{part}: {html}");
+        }
+    }
+    // Without the full one the name is alone, under its label.
+    let html = shown(ready_named(own_name("ada", Findable::NotPublished)));
+    assert!(html.contains("<bdi>ada</bdi>"), "{html}");
+    assert!(html.contains(&say(HANDLE_LABEL)), "{html}");
+    assert!(!html.contains("ada#"), "{html}");
+    // What was not read is not drawn, and nothing is made up for it.
+    let html = shown(ready(Tier::PasswordOnly));
+    assert!(!html.contains("account-handle"), "{html}");
 }
 
 #[test]
@@ -2988,8 +3008,8 @@ fn every_marker_of_a_state_names_its_part() {
             {
                 BTreeSet::new()
             }
-            Stage::Names(_) => parts_of(&[strings::FULL_USERNAME]),
             Stage::Welcome(_)
+            | Stage::Names(_)
             | Stage::Protect(_)
             | Stage::SeedGate(_)
             | Stage::SeedShown(_)

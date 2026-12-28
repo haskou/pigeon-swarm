@@ -85,6 +85,7 @@ const fn current(fault: UnlockFault) -> Said {
         | UnlockFault::TargetRefused
         | UnlockFault::IncompleteCreation
         | UnlockFault::Damaged
+        | UnlockFault::Stopped(_)
         | UnlockFault::Busy
         | UnlockFault::Unclassified => NOT_CHANGED,
     };

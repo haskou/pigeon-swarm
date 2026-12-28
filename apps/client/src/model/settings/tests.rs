@@ -3,7 +3,8 @@
 
 use super::{
     ConfigError, Key, Language, Limits, MAX_LEN, MAX_NODE_ADDRESSES, NodeListError,
-    RECHECK_CEILING_MINUTES, Range, Settings, verified, with_language, with_node_addresses,
+    RECHECK_CEILING_MINUTES, Range, Settings, verified, with_chat_previews, with_language,
+    with_node_addresses,
 };
 
 /// A node address of the form the tests accept.
@@ -61,7 +62,7 @@ fn value_of(settings: &Settings, key: Key) -> Option<u32> {
         Key::RecheckMinMinutes => Some(settings.recheck_minutes().0),
         Key::RecheckMaxMinutes => Some(settings.recheck_minutes().1),
         Key::UnlockBudgetMs => Some(settings.unlock_budget_ms()),
-        Key::NodeAddresses | Key::Language => None,
+        Key::NodeAddresses | Key::Language | Key::ChatPreviews => None,
     }
 }
 
@@ -86,7 +87,8 @@ fn the_keys_are_the_closed_list_of_the_decision() {
             "recheck_min_minutes",
             "recheck_max_minutes",
             "unlock_budget_ms",
-            "language"
+            "language",
+            "chat_previews"
         ]
     );
 }
@@ -166,7 +168,11 @@ fn each_number_takes_both_ends_of_its_range() {
                         limits().recheck_min_minutes.min
                     )
                 }
-                Key::NodeAddresses | Key::HistoryPageSize | Key::UnlockBudgetMs | Key::Language => {
+                Key::NodeAddresses
+                | Key::HistoryPageSize
+                | Key::UnlockBudgetMs
+                | Key::Language
+                | Key::ChatPreviews => {
                     format!("{} = {value}", key.name())
                 }
             };
@@ -324,6 +330,53 @@ fn addresses_of_the_wrong_kind_are_refused() {
         let text = format!("node_addresses = {value}");
         assert_eq!(parse(&text), Err(wrong), "{text}");
     }
+}
+
+// ---- the last messages of the chat list ----
+
+#[test]
+fn the_last_messages_are_shown_unless_the_file_hides_them() {
+    assert!(defaults().chat_previews());
+    for (text, shown) in [
+        ("", true),
+        ("chat_previews = true", true),
+        ("chat_previews = false", false),
+    ] {
+        let read = parse(text).map(|settings| settings.chat_previews());
+        assert_eq!(read, Ok(shown), "{text}");
+    }
+}
+
+#[test]
+fn a_choice_about_the_last_messages_that_is_no_boolean_is_the_wrong_kind() {
+    let wrong = ConfigError::WrongKind {
+        key: Key::ChatPreviews,
+    };
+    for value in ["1", "0", "\"false\"", "[false]"] {
+        let text = format!("chat_previews = {value}");
+        assert_eq!(parse(&text), Err(wrong), "{text}");
+    }
+}
+
+#[test]
+fn the_language_and_the_last_messages_are_each_written_without_the_other() {
+    let keep = |current: &str, shown| {
+        with_chat_previews(Some(current.as_bytes()), shown, &limits(), names_a_peer).unwrap()
+    };
+    let hidden = keep(&full_file(Some("es")), false);
+    let read = Settings::parse(&hidden, &limits(), names_a_peer).unwrap();
+    let before = parse(&full_file(Some("es"))).unwrap();
+    assert!(!read.chat_previews());
+    assert_eq!(read.language(), Some(Language::Spanish));
+    assert_eq!(read.node_addresses(), before.node_addresses());
+    assert_eq!(read.history_page_size(), before.history_page_size());
+    assert_eq!(read.recheck_minutes(), before.recheck_minutes());
+    assert_eq!(read.unlock_budget_ms(), before.unlock_budget_ms());
+
+    let spoken = with_language(Some(&hidden), Language::English, &limits(), names_a_peer).unwrap();
+    let read = Settings::parse(&spoken, &limits(), names_a_peer).unwrap();
+    assert_eq!(read.language(), Some(Language::English));
+    assert!(!read.chat_previews());
 }
 
 // ---- the language ----

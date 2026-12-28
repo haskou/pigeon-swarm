@@ -13,8 +13,8 @@
 //!
 //! The file is read and rewritten only through the two functions of
 //! `pigeon-platform` ([`load`], and `rewrite` for [`save_language`],
-//! [`save_node_addresses`] and [`remove_node_address`]); the client names no
-//! file call itself.
+//! [`save_chat_previews`], [`save_node_addresses`] and
+//! [`remove_node_address`]); the client names no file call itself.
 
 use std::io;
 use std::path::Path;
@@ -38,8 +38,8 @@ use pigeon_sdk::own_recheck::{
 use pigeon_sdk::{MIN_RETENTION_ROWS, RecheckSettings, UnlockBudget};
 
 use crate::model::settings::{
-    ConfigError, Language, Limits, NodeListError, Range, Settings, with_language,
-    with_node_addresses,
+    ConfigError, Language, Limits, NodeListError, Range, Settings, with_chat_previews,
+    with_language, with_node_addresses,
 };
 
 /// Why the settings of a profile could not be loaded.
@@ -76,7 +76,7 @@ pub enum SaveError {
 }
 
 /// Held from the read of the current file to the end of the write, by every
-/// writer of this program: the language page and the nodes are saved on
+/// writer of this program: the settings pages and the nodes are saved on
 /// different threads, and a writer that read the file before the other one
 /// wrote it would lose that change. No other program writes the file: the lock
 /// of the profile stops a second instance at its start.
@@ -120,11 +120,25 @@ pub fn save_language(profile_dir: &Path, language: Language) -> Result<(), SaveE
     rewrite(profile_dir, |current| {
         with_language(current, language, &LIMITS, node_address_ok)
     })
-    .map_err(|error| {
-        save_error(error, |broken| {
-            SaveError::Current(LoadError::Invalid(broken))
-        })
+    .map_err(|error| save_error(error, broken_file))
+}
+
+/// Saves whether the chat list shows the last message of a chat in the settings
+/// file of the profile folder and keeps every other value.
+///
+/// # Errors
+///
+/// [`SaveError`], as [`save_language`].
+pub fn save_chat_previews(profile_dir: &Path, shown: bool) -> Result<(), SaveError> {
+    rewrite(profile_dir, |current| {
+        with_chat_previews(current, shown, &LIMITS, node_address_ok)
     })
+    .map_err(|error| save_error(error, broken_file))
+}
+
+/// The error of a save over a current file that breaks a rule.
+const fn broken_file(error: ConfigError) -> SaveError {
+    SaveError::Current(LoadError::Invalid(error))
 }
 
 /// Puts `node` first in the list of node addresses of the settings file of the
@@ -206,7 +220,7 @@ fn without(listed: &[String], node: &KnownNode, account: &KnownNode) -> Vec<Stri
 /// The error of a save for a list of nodes that was not changed.
 const fn node_list_error(error: NodeListError) -> SaveError {
     match error {
-        NodeListError::Current(error) => SaveError::Current(LoadError::Invalid(error)),
+        NodeListError::Current(error) => broken_file(error),
         NodeListError::New(ConfigError::TooManyAddresses { .. }) => SaveError::FullList,
         NodeListError::New(error) => SaveError::NewList(error),
     }

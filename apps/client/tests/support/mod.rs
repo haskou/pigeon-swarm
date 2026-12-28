@@ -25,6 +25,7 @@ use pigeon_client::port::first_run::{
     DisplayName, FirstRunBackend, GroupCheck, LowerTierChoice, NodeAddress, NodeEntry,
     ProfileStart, ProtectRefusal, UsernameText,
 };
+use pigeon_client::port::username::FullNameText;
 use pigeon_client::secret::SecretText;
 use pigeon_client::start_folder::{self, StartFolder};
 use pigeon_sdk::new_device_draft::ProfileEnvironment;
@@ -273,10 +274,11 @@ pub fn open_and_name(first_run: &SdkFirstRunBackend, display: &str, username: &s
     let name = DisplayName::typed(display.to_owned());
     assert_eq!(block_on(first_run.publish_display_name(&name)), Ok(()));
     let username = UsernameText::typed(username.to_owned());
-    assert_eq!(
-        block_on(first_run.publish_username(&username, Findable::ByName)),
-        Ok(())
-    );
+    let held = block_on(first_run.publish_username(&username, Findable::ByName));
+    // The full username is known as soon as the name is published.
+    let full = held.map(|held| held.and_then(|held| held.full));
+    let starts = |full: &FullNameText| full.text().starts_with(&format!("{}#", username.text()));
+    assert!(matches!(&full, Ok(Some(full)) if starts(full)), "{full:?}");
 }
 
 /// An account of `display` made, published and opened by the chat runtime

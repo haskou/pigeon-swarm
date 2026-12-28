@@ -54,11 +54,6 @@ pub const NODE_DISCOVERY: NotBuilt = NotBuilt {
     what: keys::not_built::NODE_DISCOVERY,
 };
 
-/// The line that shows the full username.
-pub const FULL_USERNAME: NotBuilt = NotBuilt {
-    what: keys::not_built::FULL_USERNAME,
-};
-
 /// A step of the setup that has a step line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupStep {
@@ -199,8 +194,9 @@ pub mod welcome {
 
 /// The unlock of the account that is already in the profile folder.
 pub mod unlock {
-    use super::{Amount, Memory, NotBuilt, Notice, OPEN_ELSEWHERE, keys};
-    use crate::port::first_run::MemorySize;
+    use super::{Amount, Memory, NotBuilt, Notice, OPEN_ELSEWHERE, OpenAppFault, keys};
+    use crate::model::first_run::unlock::Why;
+    use crate::port::first_run::{MemorySize, OpenStop};
 
     /// The notice of a failed allocation.
     pub const ALLOC_FAILED: Notice = Notice::danger(
@@ -241,14 +237,41 @@ pub mod unlock {
     /// Not in the design. The notice of a profile another process has open.
     pub const OPEN_ELSEWHERE_NOTICE: Notice = OPEN_ELSEWHERE;
 
-    /// Why an account did not open, told apart.
-    pub const WHY_NOT_OPENED: NotBuilt = NotBuilt {
-        what: keys::not_built::UNLOCK_WHY_NOT_OPENED,
-    };
-    /// Why the open account did not reach the app, told apart.
-    pub const WHY_NOT_HANDED: NotBuilt = NotBuilt {
-        what: keys::not_built::UNLOCK_WHY_NOT_HANDED,
-    };
+    /// Not in the design. Why the account did not open, over the password form.
+    /// No text says anything about the password that was typed.
+    #[must_use]
+    pub const fn not_opened(why: Why) -> Notice {
+        let title = keys::unlock::NOT_OPENED_TITLE;
+        match why {
+            Why::Stopped(OpenStop::Files) => Notice::danger(title, keys::unlock::NOT_OPENED_FILES),
+            Why::Stopped(OpenStop::RecordMissing) => {
+                Notice::danger(title, keys::unlock::NOT_OPENED_MISSING)
+            }
+            Why::Stopped(OpenStop::SelfTest) => {
+                Notice::danger(title, keys::unlock::NOT_OPENED_SELF_TEST)
+            }
+            Why::Stopped(OpenStop::NodeAddress) => {
+                Notice::danger(title, keys::unlock::NOT_OPENED_NODE)
+            }
+            Why::Stopped(OpenStop::Session) => {
+                Notice::warn(title, keys::unlock::NOT_OPENED_SESSION)
+            }
+            Why::Busy => Notice::warn(title, keys::unlock::NOT_OPENED_BUSY),
+            Why::NotKnown => Notice::warn(title, keys::unlock::NOT_OPENED_UNKNOWN),
+        }
+    }
+
+    /// Not in the design. Why the account that the unlock opened did not reach
+    /// the app: no press mends either cause, so both name the way out.
+    #[must_use]
+    pub const fn not_handed(fault: OpenAppFault) -> Notice {
+        let title = keys::unlock::NOT_HANDED_TITLE;
+        match fault {
+            OpenAppFault::NotOpen => Notice::danger(title, keys::unlock::NOT_HANDED_NOT_OPEN),
+            OpenAppFault::Unclassified => Notice::danger(title, keys::unlock::NOT_HANDED_NOT_TAKEN),
+        }
+    }
+
     /// Opening an account on this operating system.
     pub const OPEN_ON_THIS_SYSTEM: NotBuilt = NotBuilt {
         what: keys::not_built::UNLOCK_OPEN_ON_THIS_SYSTEM,

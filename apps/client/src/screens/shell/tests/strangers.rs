@@ -55,12 +55,18 @@ pub(super) fn states() -> Vec<(String, Shell)> {
     states
 }
 
-/// The opening tag of the switch in `html`, when there is one.
+/// The attributes of the switch of the strangers in `html`, when there is one.
 fn switch_of(html: &str) -> Option<&str> {
-    let (before, after) = html.split_once("role=\"switch\"")?;
-    let start = before.rfind("<button").expect("the switch is a button");
-    let end = before.len() + after.find('>').expect("its tag ends");
-    html.get(start..end + "role=\"switch\"".len())
+    switch_named(html, "strangers-title")
+}
+
+/// The attributes of the switch that the element `title` names in `html`.
+pub(super) fn switch_named<'a>(html: &'a str, title: &str) -> Option<&'a str> {
+    let named = format!("aria-labelledby=\"{title}\"");
+    html.split("<button")
+        .skip(1)
+        .filter_map(|rest| rest.split('>').next())
+        .find(|tag| tag.contains("role=\"switch\"") && tag.contains(&named))
 }
 
 /// Whether the page has the form of `control`.

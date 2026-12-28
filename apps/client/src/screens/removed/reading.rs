@@ -32,7 +32,7 @@ use crate::screens::shell::OffsetHandle;
 use crate::screens::shell::conversation::{ChatHead, Messages, Shown, UnreadableUnsent, shown_of};
 use crate::screens::shell::handlers::row_form;
 use crate::screens::shell::side::{
-    day_of, last_of, mark_of, name_or_you, not_sent, own_name, sign_of,
+    day_of, last_of, mark_of, name_or_you, not_sent, own_name, shown_or_hidden, sign_of,
 };
 use crate::screens::shell::stream::ChatStream;
 use crate::text::UserText;
@@ -42,8 +42,9 @@ use crate::text::notices::seed;
 use crate::text::removed::reading as key;
 use crate::text::shell::{chat as chat_key, side};
 
-/// The page. `offsets` gives the local time of a stored message.
-pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Element {
+/// The page. `offsets` gives the local time of a stored message; without
+/// `previews` no row of a chat shows its last one.
+pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset, previews: bool) -> Element {
     let me = name_or_you(state.me.as_ref());
     let own = state
         .me
@@ -79,6 +80,7 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset) -> Elemen
                     requests: state.requests,
                     open,
                     today: day_of(offsets, SystemTime::now()),
+                    previews,
                 }
                 main { class: "shell-main flush", {pane} }
             }
@@ -120,7 +122,8 @@ fn RemovedBar() -> Element {
 /// The side column: the stored chats with their last message and its time, or
 /// that a message was not sent, then the contacts with no message, whether
 /// message requests are stored, and the person with the lock. `open` is the
-/// contact of the open chat, and `today` the local day of now.
+/// contact of the open chat, and `today` the local day of now. Without
+/// `previews` no row shows a message or its time.
 #[component]
 fn ReadSide(
     column: Column,
@@ -128,6 +131,7 @@ fn ReadSide(
     requests: StoredRequests,
     open: Option<AccountKey>,
     today: Option<u64>,
+    previews: bool,
 ) -> Element {
     let reader = use_context::<Reader>();
     let words = texts();
@@ -140,6 +144,7 @@ fn ReadSide(
             .as_ref()
             .map(|last| last_of(last, &words, &*offsets, today));
         let alert = row.unsent.then(|| not_sent(&words));
+        let (last, alert) = shown_or_hidden(last, alert, previews);
         (row.contact, row.mark.map(mark_of), last, alert)
     });
     rsx! {

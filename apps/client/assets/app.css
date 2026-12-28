@@ -4020,6 +4020,14 @@ input {
   padding-block: 7px;
 }
 
+/* In a narrow window the panel has no room for four groups in a row, and a cut number cannot be
+   compared. */
+@media (max-width: 1080px) {
+  .request-panel .safety-number {
+    grid-template-columns: repeat(3, max-content);
+  }
+}
+
 /* ---- the switch ------------------------------------------------------------ */
 
 .switch-row {

@@ -83,7 +83,7 @@ mod tests {
     use crate::backend::chat::session::Shared;
     use crate::backend::settings::LibrarySettings;
     use crate::port::deletion::{DeletionEnd, DeletionFault, DeletionRefusal, LeftBehind};
-    use crate::port::first_run::UnlockFault;
+    use crate::port::first_run::{OpenStop, UnlockFault};
     use crate::secret::SecretText;
     use pigeon_sdk::error::SdkError;
     use pigeon_sdk::{HandleError, OwnExitError, ProfileError};
@@ -104,7 +104,7 @@ mod tests {
             (HandleError::LinkingSendRunning, DeletionRefusal::Sending),
             (
                 HandleError::Gate(ProfileError::RecordMissing),
-                DeletionRefusal::Password(UnlockFault::Unclassified),
+                DeletionRefusal::Password(UnlockFault::Stopped(OpenStop::RecordMissing)),
             ),
             (
                 HandleError::Busy,

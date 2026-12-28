@@ -113,6 +113,7 @@ fn ready_at(phase: ReadyPhase) -> Stage {
         node: node_address(NODE),
         tier: Tier::PasswordOnly,
         account_number: account_number(NUMBER),
+        username: None,
         account: ReadyFor::NewAccount,
         phase,
     })
@@ -126,7 +127,7 @@ fn a_published_username_is_ready_with_what_the_session_holds() {
     );
     let effect = moved(
         &mut flow,
-        Event::Names(NamesEvent::UsernamePublished(Ok(()))),
+        Event::Names(NamesEvent::UsernamePublished(Ok(None))),
     );
     // The account stays open: "Open Pigeon Swarm" hands it to the app.
     assert_eq!(effect, Effect::None);
@@ -152,7 +153,7 @@ fn the_username_typed_for_the_account_is_kept_once_its_step_ended_and_a_lock_for
         assert_eq!(flow.session().typed_username(), None);
         moved(
             &mut flow,
-            Event::Names(NamesEvent::UsernamePublished(Ok(()))),
+            Event::Names(NamesEvent::UsernamePublished(Ok(None))),
         );
         let kept = flow.session().typed_username().map(TypedName::text);
         assert_eq!(kept, Some("sam.rivera"), "{findable:?}");
@@ -169,7 +170,7 @@ fn a_protection_nobody_read_is_shown_as_not_known_and_never_guessed() {
     let mut flow = flow_with(publishing(NamesProgress::Username, None), session);
     moved(
         &mut flow,
-        Event::Names(NamesEvent::UsernamePublished(Ok(()))),
+        Event::Names(NamesEvent::UsernamePublished(Ok(None))),
     );
     let Stage::Ready(ready) = flow.stage() else {
         panic!("the account is ready");
@@ -186,7 +187,7 @@ fn no_last_screen_is_drawn_from_values_nobody_gave() {
         assert_eq!(
             refused(
                 &mut flow,
-                Event::Names(NamesEvent::UsernamePublished(Ok(())))
+                Event::Names(NamesEvent::UsernamePublished(Ok(None)))
             ),
             Refusal::Unexpected
         );
@@ -317,7 +318,7 @@ fn a_call_takes_only_its_own_answer() {
         [
             NamesEvent::DisplayNamePublished(Ok(())),
             NamesEvent::DisplayNamePublished(Err(NamesFault::Refused)),
-            NamesEvent::UsernamePublished(Ok(())),
+            NamesEvent::UsernamePublished(Ok(None)),
             NamesEvent::UsernamePublished(Err(NamesFault::Username(UsernameFault::Busy).into())),
         ]
     };

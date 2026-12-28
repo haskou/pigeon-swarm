@@ -33,6 +33,7 @@ mod official;
 mod own_node;
 mod password;
 mod payloads;
+mod previews;
 mod profile;
 mod quit;
 mod render;

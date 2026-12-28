@@ -15,7 +15,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::note::{NoteKind, NoteLine};
 use crate::components::texts::texts;
 use crate::model::shell::{Setting, Strangers};
-use crate::text::requests::setting as text;
+use crate::text::requests::setting::{self, self as text};
 
 /// The id of the title of the setting: the name of the switch.
 const TITLE_ID: &str = "strangers-title";
@@ -39,7 +39,13 @@ pub fn StrangersCard(strangers: Strangers) -> Element {
                 }
                 match strangers.read {
                     Setting::Known(on) => rsx! {
-                        Switch { on, busy }
+                        Switch {
+                            control: ShellControl::Strangers(StrangersPress::Switch),
+                            on,
+                            busy,
+                            title: TITLE_ID,
+                            text: TEXT_ID,
+                        }
                     },
                     Setting::NotRead | Setting::Failed(_) => rsx! {},
                 }
@@ -68,13 +74,19 @@ pub fn StrangersCard(strangers: Strangers) -> Element {
     }
 }
 
-/// The switch, showing `on`. While a call runs it is `busy`: it belongs to no
-/// form, so no press does anything, and it keeps the focus.
+/// A switch, showing `on`, that presses `control`; `title` and `text` are the
+/// ids of its name and of its description. While a call runs it is `busy`: it
+/// belongs to no form, so no press does anything, and it keeps the focus.
 #[component]
-fn Switch(on: bool, busy: bool) -> Element {
+pub(super) fn Switch(
+    control: ShellControl,
+    on: bool,
+    #[props(default)] busy: bool,
+    title: &'static str,
+    text: &'static str,
+) -> Element {
     let words = texts();
-    let control = ShellControl::Strangers(StrangersPress::Switch);
-    let state = if on { text::ON } else { text::OFF };
+    let state = if on { setting::ON } else { setting::OFF };
     rsx! {
         span { class: "switch-state", "aria-hidden": "true", "{words.plain(state)}" }
         button {
@@ -84,8 +96,8 @@ fn Switch(on: bool, busy: bool) -> Element {
             form: control.form().filter(|_| !busy),
             "aria-checked": if on { "true" } else { "false" },
             "aria-disabled": busy.then_some("true"),
-            "aria-labelledby": TITLE_ID,
-            "aria-describedby": TEXT_ID,
+            "aria-labelledby": title,
+            "aria-describedby": text,
             span { class: "switch-knob" }
         }
         Fixed { control }

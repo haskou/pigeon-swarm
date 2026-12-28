@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The account is ready. For a new account: the node, the protection of this
-//! device and the account number. For a restored one: that it is on this
-//! device, that no old message is, and that the other devices stay in the
-//! account.
+//! device, the username as the profile page shows it, and the account number.
+//! For a restored one: that it is on this device, that no old message is, and
+//! that the other devices stay in the account.
 //!
 //! The node address and the account number are shown as text. The account
 //! number is the text the backend gave; nothing here formats or shortens it.
@@ -27,15 +27,41 @@ use crate::components::spoken::spoken;
 use crate::components::texts::texts;
 use crate::model::first_run::strings::{self, ready as notices};
 use crate::model::first_run::{Ready, ReadyFor, ReadyPhase};
+use crate::model::shell::strings::username::held_chip;
 use crate::port::first_run::{AccountNumber, NodeAddress, Tier};
+use crate::port::username::OwnName;
+use crate::screens::shell::username::{HeldName, UsernameChip};
 use crate::text::UserText;
 use crate::text::first_run::{ready as key, restore};
+use crate::text::shell::account::HANDLE_LABEL;
 use crate::text::spoken::SpokenWords;
 
-/// What the screen shows of a new account: how to keep it, its node, the
-/// protection of this device and its number.
+/// The username of a new account, with the parts of the profile page: the full
+/// one, or the name under its label while it is not published, and who can find
+/// the person by it.
 #[component]
-fn NewAccount(node: NodeAddress, tier: Tier, number: AccountNumber) -> Element {
+fn NewUsername(held: OwnName) -> Element {
+    let chip = held_chip(Some(&held));
+    rsx! {
+        div { class: "stack",
+            if held.full.is_none() {
+                p { class: "field-label", "{texts().plain(HANDLE_LABEL)}" }
+            }
+            HeldName { held }
+            div { class: "account-handle", UsernameChip { chip } }
+        }
+    }
+}
+
+/// What the screen shows of a new account: how to keep it, its node, the
+/// protection of this device, its username and its number.
+#[component]
+fn NewAccount(
+    node: NodeAddress,
+    tier: Tier,
+    username: Option<OwnName>,
+    number: AccountNumber,
+) -> Element {
     let words = texts();
     let spoken_words = SpokenWords::of(&words);
     let system_login = match tier {
@@ -58,6 +84,9 @@ fn NewAccount(node: NodeAddress, tier: Tier, number: AccountNumber) -> Element {
             NoticeBox { notice }
         }
         Facts { rows }
+        if let Some(held) = username {
+            NewUsername { held }
+        }
         CodeBox {
             label: words.plain(key::NUMBER_LABEL),
             value: UserText::new(number.to_owned()),
@@ -96,7 +125,12 @@ pub fn ReadyView(state: Ready) -> Element {
             }
             match account {
                 ReadyFor::NewAccount => rsx! {
-                    NewAccount { node: state.node, tier: state.tier, number: state.account_number }
+                    NewAccount {
+                        node: state.node,
+                        tier: state.tier,
+                        username: state.username,
+                        number: state.account_number,
+                    }
                 },
                 ReadyFor::RestoredAccount | ReadyFor::NotGivenUp => rsx! {
                     GateText { text: words.plain(restore::DONE_HISTORY) }

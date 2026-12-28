@@ -10,7 +10,7 @@ use super::render::sheet;
 use super::{Run, say};
 use crate::components::icon::IconName;
 use crate::model::first_run::strings::{self, Notice, node, unlock as text};
-use crate::model::first_run::unlock::offers_restore;
+use crate::model::first_run::unlock::{Why, offers_restore};
 use crate::model::first_run::{
     Finishing, LockNote, NodeFor, NodeForm, NodePhase, NodeStep, PasswordDoubt, Problem, Session,
     Stage, Unlock, UnlockState,
@@ -19,8 +19,8 @@ use crate::model::shell::strings::nodes::UNREADABLE;
 use crate::model::shell::strings::password::UNSURE;
 use crate::port::doubles::{Call, Script, account_number, saved_node};
 use crate::port::first_run::{
-    AccountNode, IdOrigin, MemorySize, NodeEntry, NodeRefusal, OpenAppFault, Tier, Unfinished,
-    UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
+    AccountNode, IdOrigin, MemorySize, NodeEntry, NodeRefusal, OpenAppFault, OpenStop, Tier,
+    Unfinished, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
 };
 use crate::port::notices::Unread;
 use crate::screens::first_run::forms;
@@ -119,8 +119,15 @@ fn states() -> Vec<UnlockState> {
         UnlockState::Damaged,
         UnlockState::OpenElsewhere,
         UnlockState::TargetRefused,
-        UnlockState::Unclassified,
-        UnlockState::HandOverFailed,
+        UnlockState::NotOpened(Why::Stopped(OpenStop::Files)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::RecordMissing)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::SelfTest)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::NodeAddress)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::Session)),
+        UnlockState::NotOpened(Why::Busy),
+        UnlockState::NotOpened(Why::NotKnown),
+        UnlockState::HandOverFailed(OpenAppFault::NotOpen),
+        UnlockState::HandOverFailed(OpenAppFault::Unclassified),
     ]
 }
 
@@ -182,8 +189,6 @@ pub(super) fn every_unlock_state() -> Vec<(String, Stage, Session)> {
 /// The parts the markers of the gate name in `state`.
 pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
     match state {
-        UnlockState::Unclassified => BTreeSet::from([say(strings::unlock::WHY_NOT_OPENED.what)]),
-        UnlockState::HandOverFailed => BTreeSet::from([say(strings::unlock::WHY_NOT_HANDED.what)]),
         UnlockState::KeyLost => BTreeSet::from([say(strings::LINK_DEVICE.what)]),
         UnlockState::TargetRefused => {
             BTreeSet::from([say(strings::unlock::OPEN_ON_THIS_SYSTEM.what)])
@@ -197,6 +202,8 @@ pub(super) fn parts_of(state: UnlockState) -> BTreeSet<String> {
         | UnlockState::Improving
         | UnlockState::ImprovingAnyway
         | UnlockState::MemoryShort { .. }
+        | UnlockState::NotOpened(_)
+        | UnlockState::HandOverFailed(_)
         | UnlockState::Opening
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
@@ -239,6 +246,16 @@ fn status(html: &str) -> &str {
     let rest = &html[start..];
     let end = rest.find("</div><").unwrap_or(rest.len());
     &rest[..end]
+}
+
+/// Asserts that `region` holds the title and the text of `notice`.
+#[track_caller]
+fn assert_notice_in(region: &str, notice: Notice) {
+    let words = english();
+    let title = escaped(&say(notice.title));
+    let text = escaped(&text_of(&words, notice));
+    assert!(region.contains(&title), "{title}: {region}");
+    assert!(region.contains(&text), "{text}: {region}");
 }
 
 /// The banner of the protection at the top of the window, by its two texts.
@@ -669,7 +686,7 @@ fn in_doubt_about_the_password_every_form_says_which_one_to_try_first() {
             available: AVAILABLE,
         },
         UnlockState::OpenElsewhere,
-        UnlockState::Unclassified,
+        UnlockState::NotOpened(Why::NotKnown),
     ];
     for language in [Language::ENGLISH, Language::SPANISH] {
         let words = Texts::new(catalogue().0, language);
@@ -1105,10 +1122,10 @@ fn a_key_of_another_build_says_in_both_languages_what_opens_the_account_and_what
 }
 
 #[test]
-fn a_cause_that_is_not_told_apart_keeps_the_form_and_names_the_missing_part() {
-    let html = draw(None, UnlockState::Unclassified);
+fn a_cause_that_is_not_told_apart_keeps_the_form_and_says_so() {
+    let html = draw(None, UnlockState::NotOpened(Why::NotKnown));
     assert!(password_form(&html).is_some(), "{html}");
-    assert!(html.contains(&say(text::WHY_NOT_OPENED.what)), "{html}");
+    assert_notice_in(status(&html), text::not_opened(Why::NotKnown));
     // No guess at a class: none of the words of a told-apart state.
     for words in [
         "Could not unlock. Check your password and try again.",
@@ -1120,12 +1137,92 @@ fn a_cause_that_is_not_told_apart_keeps_the_form_and_names_the_missing_part() {
     }
 }
 
+/// Every reason of the form that opened nothing, with what the English and the
+/// Spanish sentence of it have to name.
+const REASONS: [(Why, &str, &str); 7] = [
+    (Why::Stopped(OpenStop::Files), "the files", "los archivos"),
+    (
+        Why::Stopped(OpenStop::RecordMissing),
+        "missing",
+        "falta algo",
+    ),
+    (
+        Why::Stopped(OpenStop::SelfTest),
+        "the test failed",
+        "la prueba ha fallado",
+    ),
+    (
+        Why::Stopped(OpenStop::NodeAddress),
+        "names a node",
+        "indica un nodo",
+    ),
+    (
+        Why::Stopped(OpenStop::Session),
+        "could not start",
+        "no ha podido iniciar",
+    ),
+    (
+        Why::Busy,
+        "already has an account open",
+        "ya tiene una cuenta abierta",
+    ),
+    (Why::NotKnown, "does not know why", "no sabe por qué"),
+];
+
+/// The text of `notice` in `words`.
+fn text_of(words: &Texts, notice: Notice) -> String {
+    words.plain(notice.text).to_string()
+}
+
+#[test]
+fn every_reason_keeps_the_form_and_says_its_own_cause_in_both_languages() {
+    for (language, spanish) in [(Language::ENGLISH, false), (Language::SPANISH, true)] {
+        let words = Texts::new(catalogue().0, language);
+        let mut told = BTreeSet::new();
+        for (why, in_english, in_spanish) in REASONS {
+            let state = UnlockState::NotOpened(why);
+            let run = Run::in_language(
+                gate(None, state),
+                Session::new(),
+                Script::all_good(),
+                catalogue().0,
+                language,
+            );
+            let html = run.html();
+            let said = text_of(&words, text::not_opened(why));
+            let named = if spanish { in_spanish } else { in_english };
+            assert!(said.contains(named), "{why:?}: {said}");
+            assert!(status(&html).contains(&escaped(&said)), "{why:?}: {html}");
+            assert!(password_form(&html).is_some(), "{why:?}: {html}");
+            assert!(told.insert(said), "{why:?} says what another reason says");
+        }
+    }
+}
+
+#[test]
+fn no_reason_speaks_of_the_password_that_was_typed() {
+    let handed = [OpenAppFault::NotOpen, OpenAppFault::Unclassified];
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        let words = Texts::new(catalogue().0, language);
+        let reasons = REASONS.map(|(why, ..)| text::not_opened(why));
+        for notice in reasons.into_iter().chain(handed.map(text::not_handed)) {
+            let said =
+                format!("{} {}", words.plain(notice.title), text_of(&words, notice)).to_lowercase();
+            for word in ["password", "contraseña", "passphrase", "right", "correct"] {
+                assert!(!said.contains(word), "{word}: {said}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_states_after_the_open_are_honest_dead_ends() {
-    let html = draw(None, UnlockState::HandOverFailed);
-    assert!(html.contains(&say(text::WHY_NOT_HANDED.what)), "{html}");
-    assert!(password_form(&html).is_none(), "{html}");
-    assert!(!html.contains("Restore from seed"), "{html}");
+    for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
+        let html = draw(None, UnlockState::HandOverFailed(fault));
+        assert_notice_in(status(&html), text::not_handed(fault));
+        assert!(password_form(&html).is_none(), "{html}");
+        assert!(!html.contains("Restore from seed"), "{html}");
+    }
     let html = draw(None, UnlockState::TargetRefused);
     assert!(
         html.contains(&say(text::OPEN_ON_THIS_SYSTEM.what)),
@@ -1503,13 +1600,10 @@ fn a_hand_over_that_fails_after_the_node_is_a_dead_end_that_says_so() {
         run.take_node(NODE);
         assert_eq!(
             run.stage(),
-            gate(Some(Tier::PasswordOnly), UnlockState::HandOverFailed),
+            gate(Some(Tier::PasswordOnly), UnlockState::HandOverFailed(fault)),
             "{fault:?}"
         );
-        assert!(
-            run.html().contains(&say(text::WHY_NOT_HANDED.what)),
-            "{fault:?}"
-        );
+        assert_notice_in(status(&run.html()), text::not_handed(fault));
         assert!(!run.model().is_finished());
     }
 }

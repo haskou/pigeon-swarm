@@ -28,9 +28,6 @@ first-run-notice-seed-step-starts-again-text = Esa semilla se descarta. Recibir�
 
 first-run-not-built-link-device = Vincular con otro dispositivo
 first-run-not-built-node-discovery = Buscar nodos en tu red
-first-run-not-built-full-username = Mostrar tu nombre de usuario completo
-first-run-not-built-unlock-why-not-opened = Explicar por qué no se abrió tu cuenta
-first-run-not-built-unlock-why-not-handed = Explicar por qué tu cuenta abierta no llegó a la aplicación
 first-run-not-built-unlock-open-on-this-system = Abrir una cuenta en este sistema operativo
 
 ## Bienvenida
@@ -120,6 +117,17 @@ first-run-unlock-confirmed-title = El nodo confirmó tu cuenta
 first-run-unlock-confirmed-text = Pigeon Swarm no pudo abrirla en ese momento. Escribe tu contraseña para abrirla.
 first-run-unlock-damaged-title = Tu cuenta no se puede abrir en este ordenador
 first-run-unlock-damaged-text = Algo que este ordenador guarda de ella está dañado y no se puede leer. Pigeon Swarm no ha borrado nada. Conserva tu semilla de recuperación.
+first-run-unlock-not-opened-title = Tu cuenta no se ha abierto
+first-run-unlock-not-opened-files = Pigeon Swarm no ha podido usar los archivos que guardan tu cuenta. Comprueba que la carpeta de perfil está completa y que puedes leer y escribir en ella, y vuelve a intentarlo. Pigeon Swarm no ha borrado nada.
+first-run-unlock-not-opened-missing = En los archivos de tu cuenta falta algo que toda cuenta guarda. Pigeon Swarm no ha borrado nada. Conserva tu semilla de recuperación.
+first-run-unlock-not-opened-self-test = Pigeon Swarm prueba su cifrado antes de abrir una cuenta, y la prueba ha fallado. No ha leído ninguno de tus archivos. Cierra la aplicación y ábrela de nuevo.
+first-run-unlock-not-opened-node = Tu cuenta indica un nodo con una dirección que Pigeon Swarm no puede leer. Pigeon Swarm no ha borrado nada. Conserva tu semilla de recuperación.
+first-run-unlock-not-opened-session = Pigeon Swarm no ha podido iniciar tu cuenta. Vuelve a intentarlo. Si sigue ocurriendo, cierra la aplicación y ábrela de nuevo.
+first-run-unlock-not-opened-busy = Pigeon Swarm ya tiene una cuenta abierta. Cierra la aplicación y ábrela de nuevo.
+first-run-unlock-not-opened-unknown = Pigeon Swarm no sabe por qué. Vuelve a intentarlo. Si sigue ocurriendo, cierra la aplicación y ábrela de nuevo.
+first-run-unlock-not-handed-title = No se pueden mostrar tus chats
+first-run-unlock-not-handed-not-open = No había ninguna cuenta abierta que mostrar. Cierra Pigeon Swarm, ábrelo de nuevo y desbloquea tu cuenta.
+first-run-unlock-not-handed-not-taken = La parte de Pigeon Swarm que muestra tus chats no ha recibido tu cuenta. Cierra Pigeon Swarm, ábrelo de nuevo y desbloquea tu cuenta.
 
 ## Cuenta existente
 

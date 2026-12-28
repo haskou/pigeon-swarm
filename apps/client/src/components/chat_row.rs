@@ -84,16 +84,16 @@ pub struct RowMark {
     pub line: Element,
 }
 
-/// A chat row. `form` is the id of its form; `name` is the name of the
-/// contact as text the client did not write; `marker` is the id of the
-/// not-built marker that describes the row, when there is one; `colour` is
-/// the colour of the contact, which fills the avatar; `last` is the newest
-/// message, for a chat that has one, and `new` its new messages, when there are
-/// any. `alert` is what the client says of the chat in the place of the message
-/// and its time; the new messages stay. The words read in the order name, new
-/// messages, state, message, time. `mark` stands with the name while another
-/// account can be shown by a name like it. `sign` is a chip of the client at the
-/// name, on a line of its own.
+/// A chat row. `form` is the id of its form; `name` is the name of the contact
+/// as text the client did not write; `marker` is the id of the not-built marker
+/// that describes the row, when there is one; `colour` is the colour of the
+/// contact, which fills the avatar; `last` is the newest message, for a chat
+/// that has one, and `new` its new messages, when there are any, with or
+/// without `last`. `alert` is what the client says of the chat in the place of
+/// the message and its time; the new messages stay. The words read in the order
+/// name, new messages, state, message, time. `mark` stands with the name while
+/// another account can be shown by a name like it. `sign` is a chip of the
+/// client at the name, on a line of its own.
 #[component]
 pub fn ChatRow(
     form: String,
@@ -125,10 +125,10 @@ pub fn ChatRow(
                 "aria-disabled": unavailable,
                 "aria-describedby": marker,
                 Avatar { initial: initial_of(&name), size: AvatarSize::Px40, colour }
-                if let Some(state) = alert {
-                    AlertWords { name, mark, sign, state, new }
-                } else if let Some(last) = last {
+                if let Some(last) = last.filter(|_| alert.is_none()) {
                     Words { name, mark, sign, last, new }
+                } else if alert.is_some() || new.is_some() {
+                    ShortWords { name, mark, sign, state: alert, new }
                 } else if mark.is_some() || sign.is_some() {
                     span { class: "chat-row-words",
                         Name { name, mark, sign }
@@ -206,14 +206,14 @@ fn Words(
     }
 }
 
-/// The name over what the client says of the chat, and the number of new
-/// messages.
+/// The name over what the client says of the chat, if it says something, and the
+/// number of new messages: a row that shows no message.
 #[component]
-fn AlertWords(
+fn ShortWords(
     name: UserText,
     mark: Option<RowMark>,
     sign: Option<Element>,
-    state: RowState,
+    state: Option<RowState>,
     new: Option<RowNew>,
 ) -> Element {
     rsx! {
@@ -222,8 +222,10 @@ fn AlertWords(
             if let Some(new) = new.clone() {
                 NewSpoken { spoken: new.spoken }
             }
-            span { class: "chat-row-last",
-                State { state }
+            if let Some(state) = state {
+                span { class: "chat-row-last",
+                    State { state }
+                }
             }
         }
         if let Some(new) = new {

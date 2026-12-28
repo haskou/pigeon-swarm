@@ -962,6 +962,20 @@ fn changed_keys_turn_the_accept_off_and_offer_the_comparison_first() {
     assert!(button_of(&html, ShellControl::RequestConfirm).contains("disabled"));
 }
 
+/// Measured in a window of 960 by 640 on `WebKitGTK`: four groups in a row were
+/// cut at the right edge.
+#[test]
+fn in_a_narrow_window_the_whole_number_fits_in_the_panel() {
+    let sheet = sheet();
+    let (_, narrow) = sheet
+        .split_once("@media (max-width: 1080px) {")
+        .expect("the rules of a narrow window");
+    let selector = ".request-panel .safety-number";
+    let body = rule_body(narrow, selector).expect("the rule of the number");
+    let wanted = ["grid-template-columns: repeat(3, max-content)"];
+    assert_eq!(declarations(&body), wanted);
+}
+
 #[test]
 fn a_number_that_matches_turns_the_accept_on_and_is_said_once() {
     let runtime = ChatScript {

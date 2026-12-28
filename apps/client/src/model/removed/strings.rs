@@ -63,6 +63,7 @@ pub const fn refused(refusal: DeletionRefusal) -> Said {
         | UnlockFault::TargetRefused
         | UnlockFault::IncompleteCreation
         | UnlockFault::Damaged
+        | UnlockFault::Stopped(_)
         | UnlockFault::Busy
         | UnlockFault::Unclassified => Said::Whole(Notice::danger(
             delete::REFUSED_TITLE,

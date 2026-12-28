@@ -8,7 +8,7 @@
 use super::{Effect, Next, Ready, ReadyFor, ReadyPhase, Refusal, Session, Stage, Step};
 use crate::port::chat::Findable;
 use crate::port::first_run::{DisplayName, NamesFault, Tier, UsernameText};
-use crate::port::username::{NameRefused, TypedName};
+use crate::port::username::{NameRefused, OwnName, TypedName};
 
 /// What the person typed and chose on the form.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,8 +81,8 @@ pub enum NamesEvent {
     Submitted(Option<NamesEntry>),
     /// The backend published the display name, or could not.
     DisplayNamePublished(Result<(), NamesFault>),
-    /// The backend published the username, or could not.
-    UsernamePublished(Result<(), NameRefused<NamesFault>>),
+    /// The backend published the username and says what is held, or could not.
+    UsernamePublished(Result<Option<OwnName>, NameRefused<NamesFault>>),
 }
 
 /// The names events, on the stage the flow is at.
@@ -164,8 +164,8 @@ fn on_publishing(
             session,
         )
         .then(publish_username(entry))),
-        (NamesProgress::Username, NamesEvent::UsernamePublished(Ok(()))) => {
-            ready(session, &entry.username)
+        (NamesProgress::Username, NamesEvent::UsernamePublished(Ok(held))) => {
+            ready(session, &entry.username, held)
         }
         (NamesProgress::DisplayName, NamesEvent::DisplayNamePublished(Err(fault))) => {
             Ok(failed(published, fault.into(), entry, session))
@@ -205,7 +205,7 @@ fn failed(
 /// flow, and no value is made up for one. The session keeps the username
 /// `typed`, also one that nobody can find: the page that publishes it offers
 /// it.
-fn ready(session: &Session, typed: &UsernameText) -> Step {
+fn ready(session: &Session, typed: &UsernameText, held: Option<OwnName>) -> Step {
     let (Some(node), Some(account_number)) = (session.node(), session.account_number()) else {
         return Err(Refusal::Unexpected);
     };
@@ -213,6 +213,7 @@ fn ready(session: &Session, typed: &UsernameText) -> Step {
         node: node.clone(),
         tier: session.tier().unwrap_or(Tier::Unrecognised),
         account_number: account_number.clone(),
+        username: held,
         account: ReadyFor::NewAccount,
         phase: ReadyPhase::Shown,
     };

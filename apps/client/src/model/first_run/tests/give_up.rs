@@ -291,6 +291,7 @@ fn a_last_step_the_node_takes_after_all_opens_the_account_and_says_that_nothing_
             node: node_address(NODE),
             tier: Tier::SystemLogin,
             account_number: account_number(NUMBER),
+            username: None,
             account: ReadyFor::NotGivenUp,
             phase: ReadyPhase::Shown,
         })

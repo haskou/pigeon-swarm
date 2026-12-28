@@ -26,7 +26,7 @@ use crate::port::doubles::{Script, ScriptedBackend};
 use crate::port::first_run::Tier;
 use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::handlers::{more_form, row_form};
-use crate::screens::shell::{ChatHandle, OffsetHandle};
+use crate::screens::shell::{ChatHandle, OffsetHandle, PreviewsHandle};
 use crate::test_probes::{
     Page, Region, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
     assert_takes_nothing_from_outside, catalogue, classes_of, english, escaped, has_rule_for,
@@ -42,6 +42,7 @@ use crate::text::{Key, Language, NoArgs};
 
 mod alike;
 mod deletion;
+mod previews;
 mod unreadable_chats;
 
 /// The screens of a removed device over a double.
@@ -88,16 +89,19 @@ impl Run {
             language,
             folder,
             pause_ends,
+            None,
         )
     }
 
-    /// As [`Run::with`], on a device with the protection `tier`.
+    /// As [`Run::with`], on a device with the protection `tier`, in a window that
+    /// keeps the choice about the last messages in `previews`.
     fn protected(
         tier: Option<Tier>,
         script: ChatScript,
         language: Language,
         folder: ProfileFolder,
         pause_ends: bool,
+        previews: Option<PreviewsHandle>,
     ) -> Self {
         let chat = Rc::new(ChatDouble::new(script));
         let backend = Rc::new(ScriptedBackend::new(Script {
@@ -115,6 +119,9 @@ impl Run {
                 use_context_provider(|| BackendHandle(backend.clone()));
                 use_context_provider(|| folder.clone());
                 use_context_provider(OffsetHandle::utc);
+                if let Some(previews) = previews.clone() {
+                    use_context_provider(|| previews);
+                }
                 let locked = Rc::clone(&locked);
                 let on_locked = Callback::new(move |note| locked.borrow_mut().push(note));
                 let count = |told: &Rc<RefCell<u32>>| {
@@ -149,6 +156,20 @@ impl Run {
     /// The stored chats, after "Read the messages on this device".
     fn reading(script: ChatScript) -> Self {
         let mut run = Self::on_the_notice(script, Language::DEFAULT);
+        run.press(RemovedControl::Read);
+        run
+    }
+
+    /// As [`Run::reading`], with the choice about the last messages in `previews`.
+    fn reading_over(script: ChatScript, previews: PreviewsHandle) -> Self {
+        let mut run = Self::protected(
+            Some(Tier::PasswordOnly),
+            script,
+            Language::DEFAULT,
+            ProfileFolder(None),
+            true,
+            Some(previews),
+        );
         run.press(RemovedControl::Read);
         run
     }
@@ -836,6 +857,7 @@ fn a_removed_device_has_the_banner_that_its_protection_asks_for() {
             Language::DEFAULT,
             ProfileFolder(None),
             true,
+            None,
         )
         .html();
         for notice in [PASSWORD_ONLY_BANNER, UNKNOWN_PROTECTION_BANNER] {

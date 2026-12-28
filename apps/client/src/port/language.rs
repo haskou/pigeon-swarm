@@ -6,7 +6,7 @@
 
 use crate::text::Language;
 
-/// The choice of language could not be kept.
+/// A choice of the settings could not be kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotKept;
 

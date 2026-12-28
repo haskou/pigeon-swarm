@@ -37,7 +37,9 @@ use crate::screens::notices::NoticesHost;
 use crate::screens::removed::RemovedScreen;
 use crate::screens::removed::deletion::ProfileFolder;
 use crate::screens::shell::card_column::CopyKeys;
-use crate::screens::shell::{ChatHandle, LanguageHandle, OffsetHandle, ShellScreen};
+use crate::screens::shell::{
+    ChatHandle, LanguageHandle, OffsetHandle, PreviewsHandle, ShellScreen,
+};
 use crate::screens::start_refusal::StartRefusalView;
 use crate::start_refusal::RefusalNotice;
 use crate::text::common::{menu as menu_key, window as window_key};
@@ -184,7 +186,8 @@ pub fn launch(
 /// The backends are two values of the root context, the system source of the
 /// local UTC offset the third, the keys that copy on this system the fourth, the
 /// catalogue the fifth, then the start language, the place the choice of
-/// language is kept, the pasteboard for public values, the profile folder as
+/// language is kept, the one that keeps whether the chat list shows the last
+/// messages, the pasteboard for public values, the profile folder as
 /// words and the nodes of the settings file. The first-run flow
 /// takes the first-run backend and those nodes from there, the shell and the screen of a removed
 /// device the chat backend, the offset source, the folder and the pause of the
@@ -202,6 +205,7 @@ pub fn page(
         first_run,
         chat,
         language,
+        previews,
         pasteboard,
         saved_nodes,
     } = backends;
@@ -214,6 +218,7 @@ pub fn page(
         .with_root_context(CatalogueHandle(catalogue))
         .with_root_context(StartLanguage(start))
         .with_root_context(LanguageHandle(Rc::new(language)))
+        .with_root_context(PreviewsHandle(Rc::new(previews)))
         .with_root_context(PasteboardHandle(Rc::new(pasteboard)))
         .with_root_context(folder)
         .with_root_context(SavedNodesHandle(Rc::new(saved_nodes)))

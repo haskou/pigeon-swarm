@@ -439,6 +439,7 @@ fn restored_is_reached_only_from_the_answer_of_the_library() {
             node: node_address(NODE),
             tier: Tier::SystemLogin,
             account_number: number(),
+            username: None,
             account: ReadyFor::RestoredAccount,
             phase: ReadyPhase::Shown,
         })

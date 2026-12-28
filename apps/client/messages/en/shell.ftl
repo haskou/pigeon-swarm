@@ -78,7 +78,6 @@ shell-notice-unnamed-text = It is not kept after you close the app. To talk, ask
 ## What each marker of the shell says is not built yet
 
 shell-not-built-settings-pages = Your networks
-shell-not-built-previews = The last message and time of each chat
 shell-not-built-unreadable-reset = Resetting an unreadable contact
 shell-not-built-scan = Scanning a code
 shell-not-built-keys-devices = Keys and devices of a contact
@@ -566,6 +565,13 @@ shell-account-handle-by-name = Anyone can find you by this name
 shell-account-handle-full-only = Only people with your full username can find you
 shell-account-handle-withdrawn = Not published
 shell-account-number-missing = Your account number is not available right now. Lock Pigeon Swarm and unlock it again to see it.
+
+## The last messages in the chat list, on the privacy page
+
+shell-previews-card = Chat list
+shell-previews-title = Show the last message of each chat
+shell-previews-text = When it is off, the chat list shows names and the number of new messages, but no text and no time.
+shell-previews-state = If one of your messages may not have arrived, the list still says so.
 shell-devices-intro = These devices can use your account. Each one keeps its key in a different way.
 shell-devices-loading = Reading your devices
 shell-devices-empty = No devices are listed for your account on this device yet.

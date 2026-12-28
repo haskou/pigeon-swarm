@@ -93,7 +93,11 @@ fn a_removed_device_the_app_cannot_take_is_a_dead_end_that_says_so() {
     for fault in [OpenAppFault::NotOpen, OpenAppFault::Unclassified] {
         let mut flow = flow(gate(UnlockState::OpeningToRead));
         moved(&mut flow, Event::Unlock(UnlockEvent::AppOpened(Err(fault))));
-        assert_eq!(state_of(&flow), UnlockState::HandOverFailed, "{fault:?}");
+        assert_eq!(
+            state_of(&flow),
+            UnlockState::HandOverFailed(fault),
+            "{fault:?}"
+        );
     }
 }
 

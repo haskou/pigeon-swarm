@@ -103,7 +103,6 @@ pub mod not_built {
 
     group! {
         SETTINGS_PAGES = "shell-not-built-settings-pages";
-        PREVIEWS = "shell-not-built-previews";
         UNREADABLE_RESET = "shell-not-built-unreadable-reset";
         SCAN = "shell-not-built-scan";
         KEYS_DEVICES = "shell-not-built-keys-devices";
@@ -549,6 +548,19 @@ pub mod account {
     }
 }
 
+/// The card of the privacy page with the switch of the last messages in the chat
+/// list. The words of the switch are those of [`crate::text::requests::setting`].
+pub mod previews {
+    use crate::text::key::group;
+
+    group! {
+        CARD = "shell-previews-card";
+        TITLE = "shell-previews-title";
+        TEXT = "shell-previews-text";
+        STATE = "shell-previews-state";
+    }
+}
+
 /// The devices page of the settings.
 pub mod devices {
     use crate::text::key::group;
@@ -594,5 +606,6 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     language::ALL,
     nodes::ALL,
     account::ALL,
+    previews::ALL,
     devices::ALL,
 ];

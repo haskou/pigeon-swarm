@@ -8,6 +8,7 @@ use dioxus::prelude::*;
 
 use super::{UNLOCK_NODE, full_session, ready, removed_device};
 use crate::app::{AppBody, Root};
+use crate::model::first_run::unlock::Why;
 use crate::model::first_run::{FirstRun, ReadyPhase, Session, Stage, Unlock, UnlockState};
 use crate::port::chat::ChatBackend;
 use crate::port::doubles::chat::ChatDouble;
@@ -16,6 +17,7 @@ use crate::port::first_run::{
     FirstRunBackend, Leftover, MemorySize, ProfileStart, PublishFailure, SendAgainFault,
     SessionFault, Tier, Unfinished, UnlockAnswer, UnlockFault,
 };
+use crate::port::first_run::{OpenAppFault, OpenStop};
 use crate::port::notices::Unread;
 use crate::port::saved_nodes::doubles::HeldNodes;
 use crate::port::saved_nodes::{NodeAnswer, SavedNodes};
@@ -448,7 +450,13 @@ fn the_panel_is_there_while_the_password_can_still_open_the_account() {
         UnlockState::AllocFailed,
         UnlockState::KeyStoreTemporary,
         UnlockState::OpenElsewhere,
-        UnlockState::Unclassified,
+        UnlockState::NotOpened(Why::Stopped(OpenStop::Files)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::RecordMissing)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::SelfTest)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::NodeAddress)),
+        UnlockState::NotOpened(Why::Stopped(OpenStop::Session)),
+        UnlockState::NotOpened(Why::Busy),
+        UnlockState::NotOpened(Why::NotKnown),
     ] {
         assert!(unlock_screen(state).contains(PANEL), "{state:?}");
     }
@@ -466,7 +474,8 @@ fn the_panel_is_there_while_the_password_can_still_open_the_account() {
         UnlockState::Damaged,
         UnlockState::TargetRefused,
         UnlockState::Opening,
-        UnlockState::HandOverFailed,
+        UnlockState::HandOverFailed(OpenAppFault::NotOpen),
+        UnlockState::HandOverFailed(OpenAppFault::Unclassified),
         UnlockState::NotRead(Unread::State),
         UnlockState::NotRead(Unread::Notices),
         UnlockState::ReadingAgain(Unread::State),

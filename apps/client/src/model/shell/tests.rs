@@ -33,6 +33,7 @@ mod own_node;
 mod page_read;
 mod password;
 mod pending;
+mod previews;
 mod profile;
 mod qr;
 mod removal;

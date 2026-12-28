@@ -621,7 +621,7 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
 ### 2.4 The settings file
 
 The file is `settings.toml` in the profile folder (rule 22), beside `profile.db`, on every
-operating system. It is a flat TOML table of at most 16 KiB (16384 bytes) of UTF-8 with the closed list of six keys
+operating system. It is a flat TOML table of at most 16 KiB (16384 bytes) of UTF-8 with the closed list of seven keys
 of rule 20. The node has no configuration file (every node setting is a command-line flag, see the
 [node guide](../guide/node.md)), so no file format existed in the repository to reuse.
 
@@ -632,7 +632,8 @@ caller (`apps/client/src/backend/settings.rs`). The file is read once at start (
 account worker builds, the re-check minutes into the re-check of the own device list, the history page size into
 every page read and send, and the language into the start of the window. A refused folder, file or value stops the
 start with the error text of rule 20. The language page writes the language through
-`SettingsLanguage` (`apps/client/src/backend/language.rs`). The first run, the node step after an unlock and the
+`SettingsLanguage` (`apps/client/src/backend/language.rs`), and the privacy page writes `chat_previews` through
+`SettingsPreviews` (`apps/client/src/backend/previews.rs`). The first run, the node step after an unlock and the
 Nodes page of the settings write `node_addresses` through `apps/client/src/backend/settings.rs` and
 `apps/client/src/backend/sdk_first_run/node.rs`. The node list is read again, under the same judgement, at each check of
 a node (its ids can refuse) and at an unlock of an account with no stored node (its first node is the start value); a
@@ -664,8 +665,9 @@ folder without one.
     reading it whole.
 
     `apps/client` cannot write a file itself (the file-ban block of `apps/client/clippy.toml`), so the write goes
-    through `pigeon-platform`, and the client writes only two keys: `language` (the language page) and
-    `node_addresses` (the first run, the node step after an unlock and the Nodes page). A write reads the current file
+    through `pigeon-platform`, and the client writes only three keys: `language` (the language page),
+    `chat_previews` (the privacy page) and `node_addresses` (the first run, the node step after an unlock and the
+    Nodes page). A write reads the current file
     under the same judgement and refuses it whole when it breaks a rule of rule 20 (no repair), sets only its key,
     renders the table again, checks that the result reads back as the same values with the new value, and refuses more
     than 16 KiB before any temporary is created. A new node goes first in `node_addresses`, replaces any address of
@@ -836,7 +838,7 @@ folder without one.
     its documented default; a missing file (`ENOENT` only) takes every default. A refusal of the folder, of the file
     (rule 19) or of a value stops the start before the profile opens and before any value is used. The error text
     carries no other content of the file.
-    The six keys, and no other, with the type that validates each:
+    The seven keys, and no other, with the type that validates each:
 
     | Key | Validated by | Range | Default |
     |---|---|---|---|
@@ -845,9 +847,10 @@ folder without one.
     | `history_page_size` | `HistoryPageSize::new` | 1 to 99, one less than the smallest history a chat can keep, so that a new message always changes the place of the newest one | 50 ([ADR 0028 section 2.9](../adr/0028-where-rules-and-ports-live.md#29-the-owned-handle-the-owner-thread)) |
     | `node_addresses` | `KnownNode::parse` of the SDK (`apps/client/src/backend/settings.rs`) | 1 to 4 distinct addresses, each exactly the text `KnownNode::address` writes: `/dns/<name>` or `/ip4/<address>`, `/tcp/<port>`, `/p2p/<peer id>` and nothing else, a name of at most 253 bytes in lower case, and at most `MAX_NODE_ADDRESS_BYTES` (255) bytes in binary form | none |
     | `language` | `Language` of `apps/client/src/model/settings.rs` | the string `"en"` or `"es"`, exactly: no trim, no case folding, no alias, no region | none: with no key the client uses the system language, and the system language never overrides a key that is present |
+    | `chat_previews` | `Settings::parse` (`apps/client/src/model/settings.rs`) | the boolean `true` or `false` | `true`: the chat list shows the last message of each chat and its time (rule 21) |
 
     The upper end of the re-check is the widest interval that ADR 0027 states, so a setting can only tighten it. Only
-    `language` and `node_addresses` are written by the client; every other key is changed by hand. The stored form of
+    `language`, `chat_previews` and `node_addresses` are written by the client; every other key is changed by hand. The stored form of
     a node keeps its `/p2p/<peer id>`: a text without it, in another order, with a component more, or that does not
     read back as the same text is refused whole, so one node has one text.
 
@@ -872,12 +875,23 @@ folder without one.
     list are read. In the list and in the variables alike the first name that is not empty decides, only its language
     part counts, and only `"en"` or `"es"` is accepted; a value that is not text or is longer than 64 bytes counts as
     empty and the next one decides; any other language falls to English. Neither source overrides a saved language,
-    and no name of either is shown, kept or sent; the file is written only by the language page and by the node pages
-    of rule 19. The language is no protection switch: it changes words only.
+    and no name of either is shown, kept or sent; the file is written only by the language page, by the privacy page
+    and by the node pages of rule 19. The language is no protection switch: it changes words only. `chat_previews` is
+    none either: it decides what the chat list of the unlocked app shows of a message that this device already holds,
+    so that nobody beside the person reads it there. Nothing is encrypted, deleted or sent because of it, and whoever
+    changes it in the file learns nothing without the password. The list shows the start of the last message on one
+    line (at most 256 bytes, cut by the account library, each line break drawn as a space), in its own isolate without
+    direction controls (rule 10), and its time. A message request is not in this list; the page of the message
+    requests shows the start of its first message either way. The unlock screen, the title of the window and the logs
+    show no message either way, and a lock drops the list. With the switch off a row keeps the name, the number of new
+    messages, the state of an own last message unless it is sent, that an own message was not sent, and that a
+    received one was not saved.
 
     **Why:** the file is not authenticated; anything it could weaken would be weakened by whoever can write it.
 
-    **Held by:** a test over the closed list of keys (`the_keys_are_the_closed_list_of_the_decision`); the source rule
+    **Held by:** a test over the closed list of keys (`the_keys_are_the_closed_list_of_the_decision`); for
+    `chat_previews`, the tests of `apps/client/src/screens/shell/tests/previews.rs` and
+    `a_removed_device_hides_the_last_messages_as_the_open_app_does`; the source rule
     that the client reads the environment in two places only, both in `startup.rs`: the refusal of the webview
     switches and the locale (`the_client_reads_the_environment_only_in_its_start_up_guard`); the tests that a saved
     language wins over every locale, that the locale picks only `"en"` or `"es"` and that a value over 64 bytes counts
@@ -1060,7 +1074,8 @@ can leave no notice. The saved node (rule 19) is read only when the list says th
   asks a node takes it from there, so none runs: no node step, inbox, re-check of the own list (rule 34), rotation
   (rule 35), renewal, retry or linking. The screens hold the runtime as `StoredChats`, which can read the profile, lock
   it and delete it (rule 23e) and has no other call. They show the stored chats, each with its last message and its
-  time, the contacts and the messages, and no composer, request, contact, username or linking action.
+  time unless `chat_previews` hides them (rule 21), the contacts and the messages, and no composer, request, contact,
+  username or linking action.
 - **Not read:** the list gives an error, or does not name this device. The account goes nowhere. The screen offers to
   read the state again or to lock.
 
@@ -2406,13 +2421,19 @@ Every screen of the client meets all of these:
 
     The unlock screen has one region, for the words of its state (`apps/client/src/screens/first_run/unlock.rs`), and
     after a lock for the note of rule 30 and the line about the password. They are constant messages of the client; the
-    one value among them is the memory that the unlock needs and that this device has. The page of the lock has no
-    region: its title takes the focus and is read with its sentence. No region speaks another text. What a screen reader
-    reads where the focus lands is in rule 10.
+    one value among them is the memory that the unlock needs and that this device has. A reason why the account did
+    not open is told only where the account library or the client itself knows it, and any other cause is said to be
+    not known. No reason speaks of the typed password. A missing record, a node address that cannot be read and a
+    session that did not start can come only after the right password, as the screen of a damaged record does; no
+    reason tells how near a wrong password was. The page of the lock has no region: its title takes the focus and is
+    read with its sentence. No region speaks another text. What a screen reader reads where the focus lands is in rule
+    10.
 
     **Held by:** `every_state_has_at_most_one_region_and_it_speaks_only_the_closed_list` (every page of the shell, in
     the window where a change just came),
     `only_the_unlock_the_restore_the_names_and_the_box_of_a_node_have_a_status_region`,
+    `every_reason_keeps_the_form_and_says_its_own_cause_in_both_languages`,
+    `no_reason_speaks_of_the_password_that_was_typed`,
     `the_names_say_once_that_they_are_being_saved_and_the_region_is_there_before`,
     `only_the_question_to_the_node_is_read_aloud` (the restore),
     `after_a_deletion_the_page_it_was_asked_on_says_that_it_was_done`,
@@ -2883,8 +2904,8 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
    scope (rule 15). Measured on WKWebView: rules 15 and 28, except a drag of a selection and the Escape filter.
    Measured on WebKitGTK 2.54.4: rule 15 with the Escape filter. Not measured: rule 28 on WebKitGTK, and the Escape
    filter on WKWebView.
-8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, six keys, and the
-   client writes only `language` and `node_addresses`, through `pigeon-platform`. The file is read once at start
+8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, seven keys, and the
+   client writes only `language`, `chat_previews` and `node_addresses`, through `pigeon-platform`. The file is read once at start
    (`backend::start`, `apps/client/src/backend.rs`): a refused file or value stops the start, and the unlock budget,
    the history page size and the re-check bounds reach the library calls, and the language the file names is the
    language the window opens in (with no key: the language of the system when it is Spanish or English, else

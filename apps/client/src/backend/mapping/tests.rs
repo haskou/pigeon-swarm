@@ -14,11 +14,11 @@ use std::num::NonZeroUsize;
 use std::time::{Duration, SystemTime};
 
 use pigeon_crypto::{error::PasswordError, mothers::doubles::FixedMemory};
-use pigeon_platform::target_gate::TargetRefused;
+use pigeon_platform::{SelfTestFailed, target_gate::TargetRefused};
 use pigeon_platform::{memory::MemInfo, monotonic::ManualMonotonicClock};
 use pigeon_sdk::{
-    HandleError, Profile, ProfileError, RecoveryError, RecoverySeed, RotationRetryCause,
-    UnfinishedState,
+    HandleError, NewPassword, Profile, ProfileError, RecoveryError, RecoverySeed,
+    RotationRetryCause, UnfinishedState,
     error::{SdkError, TransportError},
     handle::PublicationState,
     new_device_draft::ProfileEnvironment,
@@ -40,6 +40,7 @@ use super::{
 use crate::port::chat::Findable;
 use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::devices::RemovalWait;
+use crate::port::first_run::OpenStop;
 use crate::port::first_run::{
     CharacterPlace, CreateFault, FindFault, GroupPlaces, Leftover, Lookup, LowerTierChoice,
     MemorySize, NamesFault, NodeRefusal, ProfileStart, ProtectRefusal, PublishFault,
@@ -883,8 +884,12 @@ fn any_other_error_of_the_display_name_is_the_generic_state() {
 }
 
 /// Every kind of a failed open.
-const OPEN_KINDS: [OpenKind; 5] = [
+const OPEN_KINDS: [OpenKind; 9] = [
     OpenKind::Damaged,
+    OpenKind::NoPassword,
+    OpenKind::Stopped(OpenStop::Files),
+    OpenKind::Stopped(OpenStop::RecordMissing),
+    OpenKind::Stopped(OpenStop::SelfTest),
     OpenKind::AlreadyOpen,
     OpenKind::TargetRefused,
     OpenKind::IncompleteCreation,
@@ -956,6 +961,19 @@ fn each_kind_with_no_refusal_gives_its_unlock_fault() {
             UnlockFault::IncompleteCreation,
         ),
         (OpenKind::Damaged, UnlockFault::Damaged),
+        (OpenKind::NoPassword, UnlockFault::WrongPasswordOrFactor),
+        (
+            OpenKind::Stopped(OpenStop::Files),
+            UnlockFault::Stopped(OpenStop::Files),
+        ),
+        (
+            OpenKind::Stopped(OpenStop::RecordMissing),
+            UnlockFault::Stopped(OpenStop::RecordMissing),
+        ),
+        (
+            OpenKind::Stopped(OpenStop::SelfTest),
+            UnlockFault::Stopped(OpenStop::SelfTest),
+        ),
         (OpenKind::Other, UnlockFault::Unclassified),
     ];
     for (kind, fault) in table {
@@ -996,10 +1014,40 @@ fn an_unlock_that_finds_an_unfinished_creation_says_so() {
 }
 
 #[test]
+fn a_text_that_is_no_password_is_told_as_a_wrong_one() {
+    assert_eq!(
+        unlock_fault(&ProfileError::PasswordEncoding),
+        UnlockFault::WrongPasswordOrFactor
+    );
+    let Err(HandleError::PasswordUnchanged(short)) = NewPassword::new("short") else {
+        panic!("a short password is refused");
+    };
+    assert!(matches!(short, ProfileError::Password(_)), "{short:?}");
+    assert_eq!(unlock_fault(&short), UnlockFault::WrongPasswordOrFactor);
+}
+
+#[test]
+fn a_self_test_that_failed_is_told_as_that() {
+    assert_eq!(
+        unlock_fault(&ProfileError::from(SelfTestFailed)),
+        UnlockFault::Stopped(OpenStop::SelfTest)
+    );
+}
+
+#[test]
+fn a_record_that_is_missing_is_told_as_that() {
+    assert_eq!(
+        unlock_fault(&ProfileError::RecordMissing),
+        UnlockFault::Stopped(OpenStop::RecordMissing)
+    );
+}
+
+#[test]
 fn any_other_failure_of_an_unlock_is_unclassified() {
-    for error in [ProfileError::PasswordEncoding, ProfileError::RecordMissing] {
-        assert_eq!(unlock_fault(&error), UnlockFault::Unclassified);
-    }
+    assert_eq!(
+        unlock_fault(&ProfileError::LockPoisoned),
+        UnlockFault::Unclassified
+    );
 }
 
 #[test]

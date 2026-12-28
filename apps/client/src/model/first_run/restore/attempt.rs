@@ -241,6 +241,7 @@ fn session_opened(answer: Result<AccountNumber, SessionFault>, session: &Session
         node,
         tier: session.tier().unwrap_or(Tier::Unrecognised),
         account_number: number.clone(),
+        username: None,
         account: match session.setup() {
             Setup::GivingUp(_) => ReadyFor::NotGivenUp,
             Setup::NewAccount | Setup::Restore | Setup::StoppedRestore => ReadyFor::RestoredAccount,

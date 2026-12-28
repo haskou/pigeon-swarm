@@ -19,7 +19,7 @@ fn panel() -> String {
     render(|| {
         rsx! {
             TodoMarker {
-                what: not_built::FULL_USERNAME,
+                what: not_built::NODE_DISCOVERY,
                 kind: MarkerKind::Panel,
             }
         }
@@ -61,7 +61,7 @@ fn a_panel_marker_says_in_a_visible_line_what_is_not_built() {
         "{html}"
     );
     assert!(
-        html.contains("<span class=\"todo-panel-detail\">Showing your full username</span>"),
+        html.contains("<span class=\"todo-panel-detail\">Finding nodes on your network</span>"),
         "{html}"
     );
     assert!(html.contains("class=\"icon icon-22\""), "{html}");
@@ -72,7 +72,7 @@ fn a_panel_marker_is_a_tab_stop_named_after_the_part() {
     let html = panel();
     assert!(html.contains("tabindex=\"0\""), "{html}");
     assert!(
-        html.contains("aria-label=\"Not built yet: Showing your full username\""),
+        html.contains("aria-label=\"Not built yet: Finding nodes on your network\""),
         "{html}"
     );
 }
@@ -114,8 +114,8 @@ fn a_marker_does_nothing() {
 fn the_words_of_a_marker_are_the_words_of_the_design() {
     assert_eq!(english().plain(marker::NOT_BUILT), "Not built yet");
     assert_eq!(
-        english().filled(marker::NOT_BUILT_LABEL, not_built::FULL_USERNAME),
-        "Not built yet: Showing your full username"
+        english().filled(marker::NOT_BUILT_LABEL, not_built::LINK_DEVICE),
+        "Not built yet: Linking with another device"
     );
 }
 

@@ -98,7 +98,7 @@ pub const fn shown_beside(state: UnlockState) -> bool {
         | UnlockState::AllocFailed
         | UnlockState::KeyStoreTemporary
         | UnlockState::OpenElsewhere
-        | UnlockState::Unclassified
+        | UnlockState::NotOpened(_)
         | UnlockState::Unlocking
         | UnlockState::UnlockingAnyway
         | UnlockState::Improving
@@ -111,7 +111,7 @@ pub const fn shown_beside(state: UnlockState) -> bool {
         | UnlockState::Damaged
         | UnlockState::TargetRefused
         | UnlockState::Opening
-        | UnlockState::HandOverFailed
+        | UnlockState::HandOverFailed(_)
         | UnlockState::Opened
         | UnlockState::NotRead(_)
         | UnlockState::ReadingAgain(_)

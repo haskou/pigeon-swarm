@@ -26,7 +26,7 @@ use crate::text::{Key, Language, NoArgs};
 const HOUR: u64 = 3_600_000;
 
 /// The chat with Bruno, whose newest message, `text`, came an hour ago.
-fn heard(text: &str) -> ChatRowLine {
+pub(super) fn heard(text: &str) -> ChatRowLine {
     chat_row(
         contact(2, "Bruno"),
         Direction::Received,
@@ -36,7 +36,7 @@ fn heard(text: &str) -> ChatRowLine {
 }
 
 /// The chat with Bruno, whose newest message is an own one in `state`.
-fn wrote(state: Delivery) -> ChatRowLine {
+pub(super) fn wrote(state: Delivery) -> ChatRowLine {
     let mut row = chat_row(
         contact(2, "Bruno"),
         Direction::Sent,
@@ -48,14 +48,14 @@ fn wrote(state: Delivery) -> ChatRowLine {
 }
 
 /// The shell with the contacts Ada and Bruno and the chats `rows`.
-fn with_chats(rows: Vec<ChatRowLine>) -> Shell {
+pub(super) fn with_chats(rows: Vec<ChatRowLine>) -> Shell {
     let mut shell = open_with_two();
     shell.chats.rows = rows;
     shell
 }
 
 /// The row at `place` of the column of `html`.
-fn row_at(html: &str, place: usize) -> String {
+pub(super) fn row_at(html: &str, place: usize) -> String {
     let open = format!("<form id=\"{}\"", row_form(place));
     let from = html
         .find(&open)
@@ -67,7 +67,7 @@ fn row_at(html: &str, place: usize) -> String {
 
 /// Every delivery state, with the short words, the icon and the class of its
 /// row.
-fn every_delivery() -> Vec<(Delivery, Key<NoArgs>, IconName, &'static str)> {
+pub(super) fn every_delivery() -> Vec<(Delivery, Key<NoArgs>, IconName, &'static str)> {
     let quiet = "chat-row-state";
     vec![
         (

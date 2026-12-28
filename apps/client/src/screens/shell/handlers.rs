@@ -27,6 +27,7 @@ use crate::port::chat::{
 };
 use crate::port::first_run::{DisplayName, NodeEntry};
 use crate::port::language::LanguageStore;
+use crate::port::previews::PreviewStore;
 use crate::port::profile::{BioText, ProfileEntry};
 use crate::port::username::TypedName;
 use crate::screens::first_run::forms::{
@@ -198,6 +199,8 @@ pub enum ShellControl {
     KeepFewer,
     /// One about the setting that refuses strangers.
     Strangers(StrangersPress),
+    /// The switch of the last messages in the chat list.
+    Previews,
     /// "Back to chats" on the settings page.
     SettingsBack,
     /// "Delete older messages": the retention is confirmed.
@@ -283,14 +286,8 @@ pub enum ShellControl {
     UsernameDismiss,
     /// "Stop publishing" or "Change username" in the question.
     UsernameConfirm,
-    /// "Try again" after the node did not take a change of the username.
-    UsernameAgain,
-    /// "Only with my full username", when the node has no room for the name.
-    UsernameFullOnly,
-    /// "Choose another name".
-    UsernameOther,
-    /// "Take … back": the old username is published again.
-    UsernameTakeBack,
+    /// A way on after a change of the username that did not end.
+    UsernameWay(WayOn),
     /// The card of English on the language page.
     ChooseEnglish,
     /// The card of Spanish on the language page.
@@ -299,7 +296,7 @@ pub enum ShellControl {
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 103] = [
+    pub const FIXED: [Self; 104] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -348,6 +345,7 @@ impl ShellControl {
         Self::Strangers(StrangersPress::Switch),
         Self::Strangers(StrangersPress::On),
         Self::Strangers(StrangersPress::Off),
+        Self::Previews,
         Self::SettingsBack,
         Self::KeepConfirm,
         Self::KeepCancel,
@@ -397,10 +395,10 @@ impl ShellControl {
         Self::UsernameRetry,
         Self::UsernameDismiss,
         Self::UsernameConfirm,
-        Self::UsernameAgain,
-        Self::UsernameFullOnly,
-        Self::UsernameOther,
-        Self::UsernameTakeBack,
+        Self::UsernameWay(WayOn::Again),
+        Self::UsernameWay(WayOn::FullOnly),
+        Self::UsernameWay(WayOn::OtherName),
+        Self::UsernameWay(WayOn::TakeBack),
         Self::ChooseEnglish,
         Self::ChooseSpanish,
     ];
@@ -455,6 +453,7 @@ impl ShellControl {
             Self::EraseConfirm => Some("shell-erase-confirm"),
             Self::KeepFewer => Some("shell-keep-fewer"),
             Self::Strangers(press) => Some(strangers_form(press)),
+            Self::Previews => Some("shell-previews-switch"),
             Self::SettingsBack => Some("shell-settings-back"),
             Self::KeepConfirm => Some("shell-keep-confirm"),
             Self::KeepCancel => Some("shell-keep-cancel"),
@@ -492,10 +491,7 @@ impl ShellControl {
             Self::UsernameRetry => Some("shell-username-retry"),
             Self::UsernameDismiss => Some("shell-username-dismiss"),
             Self::UsernameConfirm => Some("shell-username-confirm"),
-            Self::UsernameAgain => Some("shell-username-again"),
-            Self::UsernameFullOnly => Some("shell-username-full-only"),
-            Self::UsernameOther => Some("shell-username-other"),
-            Self::UsernameTakeBack => Some("shell-username-take-back"),
+            Self::UsernameWay(way) => Some(username_way_form(way)),
             Self::ChooseEnglish => Some("shell-language-english"),
             Self::ChooseSpanish => Some("shell-language-spanish"),
             Self::OpenChat(_)
@@ -528,6 +524,16 @@ const fn strangers_form(press: StrangersPress) -> &'static str {
         StrangersPress::Switch => "shell-strangers-switch",
         StrangersPress::On => "shell-strangers-on",
         StrangersPress::Off => "shell-strangers-off",
+    }
+}
+
+/// The id of the form of the way on `way`.
+const fn username_way_form(way: WayOn) -> &'static str {
+    match way {
+        WayOn::Again => "shell-username-again",
+        WayOn::FullOnly => "shell-username-full-only",
+        WayOn::OtherName => "shell-username-other",
+        WayOn::TakeBack => "shell-username-take-back",
     }
 }
 
@@ -855,14 +861,12 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::UsernameRetry => UserEvent::UsernameRetryPressed,
         ShellControl::UsernameDismiss => UserEvent::UsernameDismissed,
         ShellControl::UsernameConfirm => UserEvent::UsernameConfirmed,
-        ShellControl::UsernameAgain => UserEvent::UsernameWayPressed(WayOn::Again),
-        ShellControl::UsernameFullOnly => UserEvent::UsernameWayPressed(WayOn::FullOnly),
-        ShellControl::UsernameOther => UserEvent::UsernameWayPressed(WayOn::OtherName),
-        ShellControl::UsernameTakeBack => UserEvent::UsernameWayPressed(WayOn::TakeBack),
-        // A choice of language goes through the place that keeps it first:
-        // `choose_language` takes it.
+        ShellControl::UsernameWay(way) => UserEvent::UsernameWayPressed(way),
+        // The place that keeps a choice writes it first: `choose_language` and
+        // `switch_previews` take these.
         ShellControl::ChooseEnglish
         | ShellControl::ChooseSpanish
+        | ShellControl::Previews
         // Not built yet: scan a code.
         | ShellControl::Scan
         // Not built yet: the keys and devices of a contact.
@@ -904,6 +908,15 @@ pub fn choose_language(
     let kept = store.keep(language).is_ok();
     let effect = apply(shell, UserEvent::LanguageKept { language, kept });
     (kept, effect)
+}
+
+/// The press of the switch of the last messages in the chat list: `store` writes
+/// the other choice first, and the model is told how that went. Gives the effect
+/// the driver performs after it, as [`choose_language`].
+pub fn switch_previews(store: &dyn PreviewStore, shell: &mut Shell) -> ShellEffect {
+    let shown = !shell.previews.shown;
+    let kept = store.keep(shown).is_ok();
+    apply(shell, UserEvent::PreviewsKept { shown, kept })
 }
 
 /// What the press of `control` does to `shell`, and the effect the driver

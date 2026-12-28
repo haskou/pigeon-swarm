@@ -10,7 +10,7 @@ use super::{
     CREATE_FAULTS, NODE, NUMBER, PUBLISH_FAULTS, Run, UNSENDABLE, check, create_failed, created,
     entry, folder, gate, names, node_fault, node_form, node_reached, node_step, not_all_removed,
     not_confirmed, opened, other_address, protect, protect_without_key_store, publish_failure,
-    ready, ready_at, say, unsendable, with_node,
+    ready, ready_at, ready_named, say, unsendable, with_node,
 };
 use crate::model::first_run::finishing::can_start_again;
 use crate::model::first_run::notices::ANSWER_WAIT;
@@ -22,6 +22,7 @@ use crate::model::first_run::{
 };
 use crate::port::chat::Findable;
 use crate::port::deletion::LeftBehind;
+use crate::port::doubles::chat::own_name;
 use crate::port::doubles::{
     Call, PLANTED_NODE_ID, Script, account_number, group, node_address, reached_node,
 };
@@ -1130,8 +1131,10 @@ fn done_publishes_the_two_names_and_goes_to_the_last_screen_with_the_account_ope
             Call::PublishUsername("ada.l".to_owned(), Findable::ByName),
         ]
     );
-    assert_eq!(run.stage(), ready(Tier::PasswordOnly));
+    let held = own_name("ada.l", Findable::ByName);
+    assert_eq!(run.stage(), ready_named(held));
     assert!(run.html().contains(NUMBER));
+    assert!(run.html().contains("ada.l#7K2M-91QF-H3TD-X8RB"));
 }
 
 #[test]
@@ -1221,7 +1224,8 @@ fn done_comes_back_to_the_form_with_the_fault_and_what_was_typed() {
             .count(|call| matches!(call, Call::PublishDisplayName(_))),
         1
     );
-    assert_eq!(run.stage(), ready(Tier::PasswordOnly));
+    let held = own_name("ada2", Findable::ByName);
+    assert_eq!(run.stage(), ready_named(held));
 }
 
 #[test]

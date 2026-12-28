@@ -39,9 +39,9 @@ use crate::port::deletion::{LeftBehind, RemainsEnd, RemainsFault};
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::{
     CharacterPlace, CreateFault, DifferentNode, FindFault, GroupPlaces, IdOrigin, Leftover, Lookup,
-    LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, ProfileStart, ProtectRefusal,
-    PublishFault, RemovedBecause, RestoreFault, SeedFault, SeedProblem, SendAgainFault,
-    SessionFault, Tier, UnlockFault, Unsendable,
+    LowerTierChoice, MemorySize, NamesFault, NodeId, NodeRefusal, OpenStop, ProfileStart,
+    ProtectRefusal, PublishFault, RemovedBecause, RestoreFault, SeedFault, SeedProblem,
+    SendAgainFault, SessionFault, Tier, UnlockFault, Unsendable,
 };
 use crate::port::password::ChangeFault;
 
@@ -486,6 +486,7 @@ const fn restored_profile_fault(error: &ProfileError) -> RestoreFault {
             | UnlockFault::TargetRefused
             | UnlockFault::IncompleteCreation
             | UnlockFault::Damaged
+            | UnlockFault::Stopped(_)
             | UnlockFault::Busy
             | UnlockFault::Unclassified => match key_store(error) {
                 KeyStore::Temporary => RestoreFault::KeyStoreTemporary,
@@ -516,6 +517,7 @@ pub(super) const fn password_not_confirmed(error: &RecoveryError) -> Option<Unlo
         | UnlockFault::TargetRefused
         | UnlockFault::IncompleteCreation
         | UnlockFault::Damaged
+        | UnlockFault::Stopped(_)
         | UnlockFault::Busy
         | UnlockFault::Unclassified => None,
     }
@@ -640,6 +642,10 @@ pub(super) enum OpenKind {
     IncompleteCreation,
     /// A record of the profile is stored and cannot be read.
     Damaged,
+    /// The typed text is no password that an account can have.
+    NoPassword,
+    /// The open stopped for a cause that the library names.
+    Stopped(OpenStop),
     /// Any other refusal of the open.
     Other,
 }
@@ -652,7 +658,11 @@ pub(super) enum OpenKind {
 /// store that cannot answer is never shown as a lost key.
 pub(super) const fn classify(refusal: Option<UnlockRefusal>, kind: OpenKind) -> UnlockFault {
     match (refusal, kind) {
-        (Some(UnlockRefusal::WrongPasswordOrFactor), _) => UnlockFault::WrongPasswordOrFactor,
+        // A text that is no password opens nothing, like a wrong one, and the
+        // screen says no more.
+        (Some(UnlockRefusal::WrongPasswordOrFactor), _) | (None, OpenKind::NoPassword) => {
+            UnlockFault::WrongPasswordOrFactor
+        }
         (Some(UnlockRefusal::NotEnoughMemory(shortfall)), _) => {
             let (needed, available) = memory_sizes(shortfall);
             UnlockFault::MemoryShort { needed, available }
@@ -668,6 +678,7 @@ pub(super) const fn classify(refusal: Option<UnlockRefusal>, kind: OpenKind) -> 
         (None, OpenKind::TargetRefused) => UnlockFault::TargetRefused,
         (None, OpenKind::IncompleteCreation) => UnlockFault::IncompleteCreation,
         (None, OpenKind::Damaged) => UnlockFault::Damaged,
+        (None, OpenKind::Stopped(stop)) => UnlockFault::Stopped(stop),
     }
 }
 
@@ -683,6 +694,12 @@ const fn open_kind(error: &ProfileError) -> OpenKind {
         ProfileError::TargetRefused(_) => OpenKind::TargetRefused,
         ProfileError::IncompleteCreation => OpenKind::IncompleteCreation,
         ProfileError::StoredRecordMalformed(_) => OpenKind::Damaged,
+        ProfileError::Password(_) | ProfileError::PasswordEncoding => OpenKind::NoPassword,
+        // Without a refusal of its own (`classify` reads that first), it is the
+        // key file or the database that could not be used.
+        ProfileError::Store(_) => OpenKind::Stopped(OpenStop::Files),
+        ProfileError::RecordMissing => OpenKind::Stopped(OpenStop::RecordMissing),
+        ProfileError::SelfTestFailed(_) => OpenKind::Stopped(OpenStop::SelfTest),
         _ => OpenKind::Other,
     }
 }

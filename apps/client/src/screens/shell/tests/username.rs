@@ -7,7 +7,7 @@ use super::history::{loaded, settings_page, space};
 use super::variants::{NODE_FAULTS, STANDINGS};
 use super::{Run, changed, held, open_with, say, sheet};
 use crate::model::shell::username::{Change, Ended, NameForm, Stopped};
-use crate::model::shell::{KeepPage, NameEdit, NameRead, Op, Page, Shell, UsernamePage};
+use crate::model::shell::{KeepPage, NameEdit, NameRead, Op, Page, Shell, UsernamePage, WayOn};
 use crate::port::chat::{ChatEvent, Findable, Me};
 use crate::port::doubles::chat::{ChatCall, ChatScript, me, own_name};
 use crate::port::username::{
@@ -446,7 +446,7 @@ fn a_name_with_no_room_leaves_the_full_username_and_choosing_it_sends_nothing() 
         "{html}"
     );
     assert_eq!(changes(&run).len(), 1);
-    assert!(run.press(ShellControl::UsernameFullOnly));
+    assert!(run.press(ShellControl::UsernameWay(WayOn::FullOnly)));
     assert_eq!(changes(&run).len(), 1);
     let html = run.html();
     assert!(

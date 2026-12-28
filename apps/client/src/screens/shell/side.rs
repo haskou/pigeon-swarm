@@ -112,6 +112,27 @@ pub(crate) fn last_of(
     }
 }
 
+/// What a row still says of its newest message `last` when the person hides the
+/// messages of the list: the state of an own one, unless it is sent.
+fn alert_of_hidden(last: &RowLast) -> Option<RowState> {
+    let state = last.state.as_ref()?;
+    matches!(state.tone, RowTone::Quiet | RowTone::Warn | RowTone::Danger).then(|| state.clone())
+}
+
+/// The newest message and the alert of a row: as they are with `previews`, and
+/// otherwise no message, with the state of an own one that is not sent.
+pub(crate) fn shown_or_hidden(
+    last: Option<RowLast>,
+    alert: Option<RowState>,
+    previews: bool,
+) -> (Option<RowLast>, Option<RowState>) {
+    if previews {
+        return (last, alert);
+    }
+    let hidden = last.as_ref().and_then(alert_of_hidden);
+    (None, alert.or(hidden))
+}
+
 /// What a row says in the place of its newest message while a received one found
 /// no room and the chat was not opened since. The icon and the colour are the
 /// client's: no message can draw them.
@@ -165,7 +186,8 @@ pub(crate) fn day_of(offsets: &dyn LocalOffset, now: SystemTime) -> Option<u64> 
 /// The side column. `open` is the contact the main pane shows; `entry` is the
 /// row of the message requests, over the chats. `today` is the local day of now
 /// ([`day_of`]), which the caller reads at each redraw: this component is drawn
-/// again only when what it is given changes.
+/// again only when what it is given changes. Without `previews` no row shows a
+/// message or its time.
 #[component]
 pub fn Side(
     column: Column,
@@ -173,6 +195,7 @@ pub fn Side(
     link: Link,
     open: Option<AccountKey>,
     today: Option<u64>,
+    previews: bool,
     entry: Element,
 ) -> Element {
     let desk = use_context::<Desk>();
@@ -190,6 +213,7 @@ pub fn Side(
                 .map(|last| last_of(last, &words, &*offsets, today));
             let unsent = row.unsent.then(|| not_sent(&words));
             let alert = row.unsaved.then(|| not_saved(&words)).or(unsent);
+            let (last, alert) = shown_or_hidden(last, alert, previews);
             let mark = row.mark.map(mark_of);
             (row.contact, mark, last, row_new(row.unread, &words), alert)
         })

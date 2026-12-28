@@ -36,9 +36,6 @@ pub mod not_built {
     group! {
         LINK_DEVICE = "first-run-not-built-link-device";
         NODE_DISCOVERY = "first-run-not-built-node-discovery";
-        FULL_USERNAME = "first-run-not-built-full-username";
-        UNLOCK_WHY_NOT_OPENED = "first-run-not-built-unlock-why-not-opened";
-        UNLOCK_WHY_NOT_HANDED = "first-run-not-built-unlock-why-not-handed";
         UNLOCK_OPEN_ON_THIS_SYSTEM = "first-run-not-built-unlock-open-on-this-system";
     }
 }
@@ -136,6 +133,17 @@ pub mod unlock {
         CONFIRMED_TEXT = "first-run-unlock-confirmed-text";
         DAMAGED_TITLE = "first-run-unlock-damaged-title";
         DAMAGED_TEXT = "first-run-unlock-damaged-text";
+        NOT_OPENED_TITLE = "first-run-unlock-not-opened-title";
+        NOT_OPENED_FILES = "first-run-unlock-not-opened-files";
+        NOT_OPENED_MISSING = "first-run-unlock-not-opened-missing";
+        NOT_OPENED_SELF_TEST = "first-run-unlock-not-opened-self-test";
+        NOT_OPENED_NODE = "first-run-unlock-not-opened-node";
+        NOT_OPENED_SESSION = "first-run-unlock-not-opened-session";
+        NOT_OPENED_BUSY = "first-run-unlock-not-opened-busy";
+        NOT_OPENED_UNKNOWN = "first-run-unlock-not-opened-unknown";
+        NOT_HANDED_TITLE = "first-run-unlock-not-handed-title";
+        NOT_HANDED_NOT_OPEN = "first-run-unlock-not-handed-not-open";
+        NOT_HANDED_NOT_TAKEN = "first-run-unlock-not-handed-not-taken";
     }
 }
 

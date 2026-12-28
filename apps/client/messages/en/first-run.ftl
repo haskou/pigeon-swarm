@@ -28,9 +28,6 @@ first-run-notice-seed-step-starts-again-text = That seed is discarded. You get a
 
 first-run-not-built-link-device = Linking with another device
 first-run-not-built-node-discovery = Finding nodes on your network
-first-run-not-built-full-username = Showing your full username
-first-run-not-built-unlock-why-not-opened = Saying why your account did not open
-first-run-not-built-unlock-why-not-handed = Saying why your open account did not reach the app
 first-run-not-built-unlock-open-on-this-system = Opening an account on this operating system
 
 ## Welcome
@@ -120,6 +117,17 @@ first-run-unlock-confirmed-title = The node confirmed your account
 first-run-unlock-confirmed-text = Pigeon Swarm could not open it right away. Type your password to open it.
 first-run-unlock-damaged-title = Your account cannot be opened on this computer
 first-run-unlock-damaged-text = Something this computer keeps for it is damaged and cannot be read. Pigeon Swarm deleted nothing. Keep your recovery seed.
+first-run-unlock-not-opened-title = Your account did not open
+first-run-unlock-not-opened-files = Pigeon Swarm could not use the files that hold your account. Check that the profile folder is complete and that you can read and write it, then try again. Pigeon Swarm deleted nothing.
+first-run-unlock-not-opened-missing = Something that every account keeps in its files is missing from yours. Pigeon Swarm deleted nothing. Keep your recovery seed.
+first-run-unlock-not-opened-self-test = Pigeon Swarm tests its encryption before it opens an account, and the test failed. It read none of your files. Close the app and open it again.
+first-run-unlock-not-opened-node = Your account names a node by an address that Pigeon Swarm cannot read. Pigeon Swarm deleted nothing. Keep your recovery seed.
+first-run-unlock-not-opened-session = Pigeon Swarm could not start your account. Try again. If it keeps happening, close the app and open it again.
+first-run-unlock-not-opened-busy = Pigeon Swarm already has an account open. Close the app and open it again.
+first-run-unlock-not-opened-unknown = Pigeon Swarm does not know why. Try again. If it keeps happening, close the app and open it again.
+first-run-unlock-not-handed-title = Your chats cannot be shown
+first-run-unlock-not-handed-not-open = There was no open account to show. Close Pigeon Swarm, open it again and unlock your account.
+first-run-unlock-not-handed-not-taken = The part of Pigeon Swarm that shows your chats did not take your account. Close Pigeon Swarm, open it again and unlock your account.
 
 ## Existing
 

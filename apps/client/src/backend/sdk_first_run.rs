@@ -59,7 +59,7 @@ use crate::port::first_run::{
 };
 use crate::port::notices::{AnswerFault, NoticesBackend, OwnAnswer, OwnChangeId, OwnChanges};
 use crate::port::pasted_seed::PastedCopy;
-use crate::port::username::NameRefused;
+use crate::port::username::{NameRefused, OwnName};
 use crate::secret::SecretText;
 
 /// The name of the database file inside the profile folder. The profile of an
@@ -578,7 +578,7 @@ impl FirstRunBackend for SdkFirstRunBackend {
         &self,
         name: &UsernameText,
         findable: Findable,
-    ) -> PortFuture<Result<(), NameRefused<NamesFault>>> {
+    ) -> PortFuture<Result<Option<OwnName>, NameRefused<NamesFault>>> {
         let name = name.text().to_owned();
         self.ask(
             |reply| Command::PublishUsername {

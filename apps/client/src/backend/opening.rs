@@ -28,7 +28,7 @@ use super::connector::{self, Connector};
 use super::mapping;
 use super::sdk_first_run::node::stored_node;
 use crate::port::first_run::{
-    AccountNumber, SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault,
+    AccountNumber, OpenStop, SendAgainFault, SessionFault, Tier, Unfinished, UnlockFault,
 };
 use crate::secret::SecretText;
 
@@ -75,7 +75,8 @@ impl NotOpened {
     pub(super) const fn unlock_fault(&self) -> UnlockFault {
         match self {
             Self::Refused(error) => mapping::unlock_fault(error),
-            Self::NodeNotReadable | Self::RestoreStopped(_) => UnlockFault::Unclassified,
+            Self::NodeNotReadable => UnlockFault::Stopped(OpenStop::NodeAddress),
+            Self::RestoreStopped(_) => UnlockFault::Unclassified,
         }
     }
 
@@ -243,12 +244,19 @@ mod tests {
 
     #[test]
     fn an_account_this_client_cannot_show_opens_nothing_and_offers_no_other_try() {
-        for refused in [
-            NotOpened::NodeNotReadable,
-            NotOpened::RestoreStopped(NextCall::Finish),
-            NotOpened::RestoreStopped(NextCall::Resume),
+        let address = UnlockFault::Stopped(OpenStop::NodeAddress);
+        for (refused, fault) in [
+            (NotOpened::NodeNotReadable, address),
+            (
+                NotOpened::RestoreStopped(NextCall::Finish),
+                UnlockFault::Unclassified,
+            ),
+            (
+                NotOpened::RestoreStopped(NextCall::Resume),
+                UnlockFault::Unclassified,
+            ),
         ] {
-            assert_eq!(refused.unlock_fault(), UnlockFault::Unclassified);
+            assert_eq!(refused.unlock_fault(), fault);
             assert_eq!(refused.session_fault(), SessionFault::Unclassified);
             assert!(refused.try_anyway().is_none());
         }

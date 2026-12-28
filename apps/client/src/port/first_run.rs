@@ -28,7 +28,7 @@ use super::deletion::LeftBehind;
 use super::deletion::RemainsFault;
 use super::notices::{NotRead, NoticesBackend, OwnChange, Unread};
 use super::pasted_seed::PastedCopy;
-use super::username::{NameRefused, UsernameFault};
+use super::username::{NameRefused, OwnName, UsernameFault};
 use crate::secret::SecretText;
 
 pub mod node;
@@ -558,6 +558,23 @@ pub enum UnlockAnswer {
     },
 }
 
+/// What stopped the open of the account in the folder, when it is none of the
+/// causes that have a screen of their own ([`UnlockFault`]). No text of them
+/// speaks of the typed password; three can come only after the right one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenStop {
+    /// The key file or the database could not be used.
+    Files,
+    /// A record that every account holds is missing.
+    RecordMissing,
+    /// The self-test of the cryptography gave a wrong answer: no file was read.
+    SelfTest,
+    /// The account names a node address this client cannot show.
+    NodeAddress,
+    /// The session of the account did not start.
+    Session,
+}
+
 /// Why the account in the folder was not opened. A cause the account library
 /// does not tell apart from another is [`UnlockFault::Unclassified`], never a
 /// guess.
@@ -595,6 +612,8 @@ pub enum UnlockFault {
     IncompleteCreation,
     /// A record of the account is stored and cannot be read.
     Damaged,
+    /// Something stopped the open.
+    Stopped(OpenStop),
     /// An unlock came while an account is already held.
     Busy,
     /// Anything else, and a worker that ended.
@@ -691,12 +710,14 @@ pub trait FirstRunBackend: NodeBackend + NoticesBackend {
     /// Publishes the display name.
     fn publish_display_name(&self, name: &DisplayName) -> PortFuture<Result<(), NamesFault>>;
 
-    /// Makes the public network hold the username in the chosen state.
+    /// Makes the public network hold the username in the chosen state, and
+    /// answers with the username that is held after it: `None` where none is, or
+    /// where it could not be read.
     fn publish_username(
         &self,
         name: &UsernameText,
         findable: Findable,
-    ) -> PortFuture<Result<(), NameRefused<NamesFault>>>;
+    ) -> PortFuture<Result<Option<OwnName>, NameRefused<NamesFault>>>;
 
     /// Closes the account that [`FirstRunBackend::open_session`] opened.
     fn close_session(&self) -> PortFuture<()>;

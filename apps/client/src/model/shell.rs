@@ -84,6 +84,7 @@ pub mod op;
 pub mod own_node;
 pub mod password;
 pub mod pending;
+mod previews;
 pub mod profile;
 pub mod qr;
 pub mod removal;
@@ -136,6 +137,7 @@ pub use password::{ChangeState, NotDone, PasswordField, PasswordPage, Revealed};
 pub use pending::{
     Composer, ComposerPhase, Excess, FieldWord, Outgoing, Pending, SendTicket, TextOf,
 };
+pub use previews::Previews;
 pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
@@ -244,6 +246,8 @@ pub struct Shell {
     pub retention: Retention,
     /// The setting that refuses the first messages of strangers.
     pub strangers: Strangers,
+    /// Whether the chat list shows the last messages.
+    pub previews: Previews,
     /// The Nodes page of the settings: what it shows while it is open.
     pub nodes: NodesPage,
     /// The last press of a Copy button of the Nodes page, while its box is on
@@ -554,6 +558,14 @@ pub enum UserEvent {
     LanguageKept {
         /// The language that was chosen.
         language: Language,
+        /// The choice was written.
+        kept: bool,
+    },
+    /// The switch of the last messages in the chat list was pressed, and the
+    /// place that keeps the choice answered: `kept` is whether the write worked.
+    PreviewsKept {
+        /// The list shows them.
+        shown: bool,
         /// The choice was written.
         kept: bool,
     },
@@ -1358,6 +1370,7 @@ impl Shell {
             settings: None,
             retention: Retention::new(),
             strangers: Strangers::unread(),
+            previews: Previews::new(true),
             nodes: NodesPage::closed(),
             node_copy: None,
             over_page: OverPage::NOTHING,
@@ -1391,6 +1404,16 @@ impl Shell {
     pub fn with_typed_username(mut self, typed: Option<TypedName>) -> Self {
         self.username.offered = typed;
         self
+    }
+
+    /// This shell with the choice about the last messages of the chat list that
+    /// the device keeps.
+    #[must_use]
+    pub fn with_previews(self, shown: bool) -> Self {
+        Self {
+            previews: Previews::new(shown),
+            ..self
+        }
     }
 
     /// Whether the app sends a message that waits for the contact of `row` again
@@ -1585,6 +1608,7 @@ impl Shell {
             UserEvent::UsernameDismissed => username::dismiss(self),
             UserEvent::UsernameWayPressed(way) => username::way_on(self, way),
             UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
+            UserEvent::PreviewsKept { shown, kept } => previews::kept(self, shown, kept),
         }
     }
 

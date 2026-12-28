@@ -5,6 +5,7 @@ use super::{
     CREATE_FAULTS, MEMORY_FAULTS, NODE, NUMBER, OTHER_NODE, PUBLISH_FAULTS, SESSION_FAULTS, flow,
     flow_with, moved, node_form, refused, with_node,
 };
+use crate::model::first_run::unlock::Why;
 use crate::model::first_run::{
     Effect, Event, Finishing, FinishingEvent, Names, NamesPhase, NodeFor, NodeForm, NodeFormEvent,
     NodePhase, NodeSite, NodeStep, Outcome, Protect, ProtectForm, Refusal, Reveal, SeedGate,
@@ -370,7 +371,7 @@ fn a_failed_publication_goes_on_from_what_the_disk_holds() {
             ),
             (
                 AfterPublish::NotRead(UnlockFault::Unclassified),
-                unlock_gate(UnlockState::Unclassified),
+                unlock_gate(UnlockState::NotOpened(Why::NotKnown)),
                 Effect::None,
             ),
         ];

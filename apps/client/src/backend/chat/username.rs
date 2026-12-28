@@ -254,6 +254,19 @@ pub(super) async fn read(
     Ok(status.map(|status| own_name(status, now_s(), last)))
 }
 
+/// The username the store holds after the first run published it, or `None`
+/// where there is none or the store did not answer: the name is published then
+/// all the same.
+pub(in crate::backend) async fn held_after_the_first(
+    handle: &Handle,
+    network: &NetworkId,
+) -> Option<OwnName> {
+    read(handle, network, LastRenewal::KeysKept)
+        .await
+        .ok()
+        .flatten()
+}
+
 /// The handle, the public network, and the roles of the node of the account.
 fn base(shared: &SharedState) -> Result<(Handle, NetworkId, NodeRoles), UsernameFault> {
     let (handle, node) = super::calls::base(shared).ok_or(UsernameFault::Closed)?;

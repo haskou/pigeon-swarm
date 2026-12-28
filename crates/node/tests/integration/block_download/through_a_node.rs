@@ -17,7 +17,7 @@ use pigeon_net::{
     bulk::OpenFailure,
     forwarding::{ForwardedSource, ForwarderHops, OwnPaths, answer_hop, ask_hop, read_hop},
 };
-use pigeon_node::config::Config;
+use pigeon_node::{config::Config, objects::Checked};
 use pigeon_platform::data_dir::private_tempdir;
 use pigeon_proto::member_forwarding::{HopCode, HopFrame, HopKind, InnerProtocol, PROTOCOL_NAME};
 use tempfile::TempDir;
@@ -27,7 +27,7 @@ use super::{
     OBJECT_BYTES,
     forwarded::{Only, inner, key, limits, peer, take_path},
     holder as holds,
-    holder::{Checked, Holder, Kept, Shelf},
+    holder::{Holder, Kept, Shelf},
     object,
 };
 use crate::{
@@ -47,7 +47,7 @@ const SHORT: Duration = Duration::from_secs(5);
 
 /// A stream of a connection to the node. The transport has no idle rule, so
 /// progress is nothing to it.
-struct Wire(SubstreamBox);
+pub(crate) struct Wire(pub(crate) SubstreamBox);
 
 impl BlockStream for Wire {
     fn progress(&self) {}
@@ -182,7 +182,7 @@ async fn serve_paths(mut streams: UnboundedReceiver<SubstreamBox>, shelf: Arc<Ho
     while let Some(stream) = streams.recv().await {
         let shelf = Shelf(Arc::clone(&shelf));
         tokio::spawn(async move {
-            if let Ok(stream) = listen(stream).await {
+            if let Ok(stream) = listen(stream, PROTOCOL_NAME).await {
                 take_path(Wire(stream), shelf).await;
             }
         });
@@ -198,10 +198,10 @@ async fn read_line(stream: &mut SubstreamBox) -> io::Result<Vec<u8>> {
     Ok(said)
 }
 
-/// Takes the forwarding protocol on a stream that the node opened. Another one,
-/// such as `identify`, is an error.
-async fn listen(mut stream: SubstreamBox) -> io::Result<SubstreamBox> {
-    for expected in ["/multistream/1.0.0", PROTOCOL_NAME] {
+/// Takes `protocol` on a stream that the node opened. Another one, such as
+/// `identify`, is an error.
+pub(crate) async fn listen(mut stream: SubstreamBox, protocol: &str) -> io::Result<SubstreamBox> {
+    for expected in ["/multistream/1.0.0", protocol] {
         if read_line(&mut stream).await? != line(expected) {
             return Err(io::ErrorKind::Unsupported.into());
         }
@@ -214,7 +214,7 @@ async fn listen(mut stream: SubstreamBox) -> io::Result<SubstreamBox> {
 /// The next path that the node brings.
 async fn next_path(streams: &mut UnboundedReceiver<SubstreamBox>) -> Option<Wire> {
     while let Some(stream) = streams.recv().await {
-        if let Ok(stream) = listen(stream).await {
+        if let Ok(stream) = listen(stream, PROTOCOL_NAME).await {
             return Some(Wire(stream));
         }
     }

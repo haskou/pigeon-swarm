@@ -6,17 +6,18 @@
 mod forwarded;
 pub(crate) mod holder;
 mod pipe;
-mod through_a_node;
+pub(crate) mod through_a_node;
 
 use std::{iter, sync::Arc};
 
-use holder::{Change, Checked, Holder, Holding, Kept};
+use holder::{Change, Holder, Holding, Kept};
 use libp2p::identity::Keypair;
-use pigeon_crypto::object_blocks::{VerifiedManifest, build::BlockTree};
+use pigeon_crypto::object_blocks::VerifiedManifest;
 use pigeon_net::blocks::{
     AnswerTimeouts, BlockSource as _, DownloadError, DownloadLimits, ask_manifest, download,
 };
-use pigeon_proto::object_manifest::{BlockSize, ManifestError, OBJECT_HASH_BYTES};
+use pigeon_node::objects::Checked;
+use pigeon_proto::object_manifest::{BlockSize, ManifestError};
 
 /// 40 blocks of 64 KiB and one byte.
 const OBJECT_BYTES: usize = 40 * 65_536 + 1;
@@ -124,18 +125,12 @@ async fn one_changed_byte_in_a_block_a_proof_or_a_manifest_puts_the_replica_out(
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_kept_leaf_hashes_give_the_block_tree_of_the_object() {
+async fn the_kept_proofs_are_those_of_the_object() {
     let source = holder();
     let nodes = nodes([holder(), holder()]);
     let (ended, kept) = fetch(source.manifest(), &nodes).await;
     assert_eq!(ended, Ok(()));
-    let leaves: Vec<[u8; OBJECT_HASH_BYTES]> = kept
-        .blocks()
-        .values()
-        .map(|block| block.leaf_hash)
-        .collect();
-    let tree = BlockTree::from_leaves(source.manifest(), leaves).expect("the tree");
-    for index in 0..BLOCKS {
-        assert_eq!(tree.proof(index), source.tree().proof(index), "{index}");
+    for (index, block) in kept.blocks() {
+        assert_eq!(Some(&block.proof), source.tree().proof(*index).as_ref());
     }
 }

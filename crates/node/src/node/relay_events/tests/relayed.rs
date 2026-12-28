@@ -18,19 +18,19 @@ use crate::{
 };
 
 /// The two ends of one node in a test, and what it told its owner.
-struct Loop {
-    node: Node,
-    events: mpsc::UnboundedSender<NodeEvent>,
+pub(super) struct Loop {
+    pub(super) node: Node,
+    pub(super) events: mpsc::UnboundedSender<NodeEvent>,
     reported: mpsc::UnboundedReceiver<NodeEvent>,
     connections: usize,
 }
 
 impl Loop {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with(&[])
     }
 
-    fn with(options: &[&str]) -> Self {
+    pub(super) fn with(options: &[&str]) -> Self {
         let common = ["pigeon-node", "--listen", "/ip4/127.0.0.1/tcp/0"];
         let config = Config::try_parse_from(common.iter().chain(options)).unwrap();
         let (keypair, own) = test_node_identity();
@@ -45,7 +45,12 @@ impl Loop {
     }
 
     /// A connection to `peer` is up; `open` counts the ones that `peer` has with it.
-    fn opens(&mut self, peer: PeerId, endpoint: &ConnectedPoint, open: u32) -> ConnectionId {
+    pub(super) fn opens(
+        &mut self,
+        peer: PeerId,
+        endpoint: &ConnectedPoint,
+        open: u32,
+    ) -> ConnectionId {
         self.connections += 1;
         let connection_id = ConnectionId::new_unchecked(1_000 + self.connections);
         let event = SwarmEvent::ConnectionEstablished {
@@ -93,14 +98,14 @@ fn behind_a_relay() -> Multiaddr {
         .unwrap()
 }
 
-fn came_in(local_addr: Multiaddr) -> ConnectedPoint {
+pub(super) fn came_in(local_addr: Multiaddr) -> ConnectedPoint {
     ConnectedPoint::Listener {
         local_addr,
         send_back_addr: "/ip4/198.51.100.7/tcp/4001".parse().unwrap(),
     }
 }
 
-fn dialed(address: Multiaddr) -> ConnectedPoint {
+pub(super) fn dialed(address: Multiaddr) -> ConnectedPoint {
     ConnectedPoint::Dialer {
         address,
         role_override: Endpoint::Dialer,

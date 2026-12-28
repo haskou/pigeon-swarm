@@ -194,9 +194,9 @@ fn a_one_block_object_has_no_proof_and_is_root_finalised() {
     for frozen in frozen_objects().into_iter().take(2) {
         let manifest = frozen.open();
         let mut range = manifest.range(0, 1).expect("a range");
-        let verified = range.accept(&[], &frozen.object).expect("the block");
         let whole: [u8; 32] = blake3::hash(&frozen.object).into();
-        assert_eq!(*verified.leaf_hash(), whole);
+        assert_eq!(*manifest.manifest().tree_root().as_bytes(), whole);
+        let verified = range.accept(&[], &frozen.object).expect("the block");
         assert!(verified.is_last());
         let mut range = manifest.range(0, 1).expect("a range");
         assert_eq!(
@@ -249,23 +249,18 @@ fn reordered_blocks_are_refused() {
 fn two_blocks_with_equal_bytes_do_not_stand_for_each_other() {
     let (manifest, tree) = build(&vec![0x5a; 4 * BLOCK]);
     let block = vec![0x5a; BLOCK];
-    let mut leaves = Vec::new();
     let mut range = manifest.range(0, 4).expect("a range");
     for index in 0..4 {
         let proof = tree.proof(index).expect("a proof");
-        let verified = range.accept(&proof, &block).expect("a good block");
-        leaves.push(*verified.leaf_hash());
+        assert!(range.accept(&proof, &block).is_ok(), "block {index}");
     }
-    for (at, leaf) in leaves.iter().enumerate() {
-        assert!(!leaves[..at].contains(leaf), "block {at} repeats a hash");
+    for (at, other) in (0..4).flat_map(|at| (0..4).map(move |other| (at, other))) {
+        let mut range = manifest.range(at, 1).expect("a range");
+        let proof = tree.proof(other).expect("a proof");
+        let refused = range.accept(&proof, &block).err();
+        let expected = (at != other).then_some(BlockError::HashMismatch);
+        assert_eq!(refused, expected, "block {at} with the proof of {other}");
     }
-    // Blocks 0 and 2 stand on the same side of their neighbour.
-    let mut range = manifest.range(0, 1).expect("a range");
-    let proof_of_2 = tree.proof(2).expect("a proof");
-    assert_eq!(
-        range.accept(&proof_of_2, &block).err(),
-        Some(BlockError::HashMismatch)
-    );
 }
 
 #[test]

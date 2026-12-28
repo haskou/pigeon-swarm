@@ -4,21 +4,24 @@
 
 use std::path::PathBuf;
 
-use clap::{Arg, ArgMatches, Command as ClapCommand, value_parser};
+use clap::{Arg, ArgAction, ArgMatches, Command as ClapCommand, value_parser};
 use pigeon_proto::{identity_records::NetworkId, object_manifest::ObjectRoot};
 
 use super::{
-    builder::{ExtractError, optional, required},
-    network_id,
+    PeerAddr,
+    builder::{ExtractError, optional, repeated, required},
+    network_id, parse_peer_addr,
 };
 use crate::object_cli::{ObjectAction, ObjectCommand};
 
 const COMMAND: &str = "object";
 const IMPORT: &str = "import";
 const LIST: &str = "list";
+const PULL: &str = "pull";
 const REMOVE: &str = "remove";
 const FILE: &str = "file";
 const ROOT: &str = "root";
+const PEER: &str = "peer";
 
 /// The argument is not an object root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -34,7 +37,7 @@ pub(crate) fn object_root(text: &str) -> Result<ObjectRoot, BadObjectRoot> {
         .ok_or(BadObjectRoot)
 }
 
-/// The command with its three subcommands. One of them is required.
+/// The command with its four subcommands. One of them is required.
 pub(super) fn definition() -> ClapCommand {
     let network = || {
         network_id::argument(
@@ -44,8 +47,8 @@ pub(super) fn definition() -> ClapCommand {
     };
     ClapCommand::new(COMMAND)
         .about(
-            "Store, list and remove the objects of the node on `--data-dir`. Each command runs \
-             beside a serving node or without one",
+            "Store, pull, list and remove the objects of the node on `--data-dir`. Each command \
+             runs beside a serving node; only `pull` needs one",
         )
         .subcommand_required(true)
         .arg_required_else_help(true)
@@ -68,6 +71,35 @@ pub(super) fn definition() -> ClapCommand {
             ClapCommand::new(LIST)
                 .about("Show each object: its root, its length and the bytes it takes on the disk")
                 .arg(network()),
+        )
+        .subcommand(
+            ClapCommand::new(PULL)
+                .about(
+                    "Order the running node to fetch an object from other nodes, under \
+                     `--data-plane-store-cap`, and wait for the end. The same command goes on \
+                     where an earlier pull stopped",
+                )
+                .arg(network())
+                .arg(
+                    Arg::new(PEER)
+                        .long(PEER)
+                        .value_name("MULTIADDR")
+                        .action(ArgAction::Append)
+                        .required(true)
+                        .value_parser(parse_peer_addr)
+                        .help(
+                            "A node that may have the object, ending in `/p2p/<peer-id>`; repeat \
+                             it for 1 to 8 addresses. On a private network only nodes that \
+                             `--private-peer` lists",
+                        ),
+                )
+                .arg(
+                    Arg::new(ROOT)
+                        .value_name("ROOT")
+                        .required(true)
+                        .value_parser(object_root)
+                        .help("The 64 lowercase hexadecimal digits that name the object"),
+                ),
         )
         .subcommand(
             ClapCommand::new(REMOVE)
@@ -93,6 +125,10 @@ pub(super) fn command(mut matches: ArgMatches) -> Result<ObjectCommand, ExtractE
             file: required::<PathBuf>(&mut matches, FILE)?,
         },
         LIST => ObjectAction::List,
+        PULL => ObjectAction::Pull {
+            root: required::<ObjectRoot>(&mut matches, ROOT)?,
+            peers: repeated::<PeerAddr>(&mut matches, PEER)?,
+        },
         REMOVE => ObjectAction::Remove {
             root: required::<ObjectRoot>(&mut matches, ROOT)?,
         },

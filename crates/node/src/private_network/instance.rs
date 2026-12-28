@@ -44,7 +44,7 @@ use crate::{
     forwarding::{Forwarder, ForwardingCounts, LinkSource, SecondHop, TargetAdmission},
     listen_address::with_local_peer_id,
     node::{NodeError, SUMMARY_INTERVAL, reserve_listen_port},
-    objects::{ListedPeers, ObjectServing, ObjectStreams},
+    objects::{ListedPeers, ObjectServing, ObjectStreams, PullLinks},
     port_registry::{PortLease, PortRegistry},
 };
 
@@ -87,6 +87,8 @@ pub struct PrivateInstance {
     forwarder: Forwarder,
     /// What serves the objects of this network, on a node that stores some.
     objects: ObjectStreams,
+    /// The connections and the dials of the pulls of this network.
+    pulls: PullLinks,
     /// The connections over which other members can bring a path to this instance: those
     /// that it dialed.
     target: TargetAdmission,
@@ -126,6 +128,7 @@ impl PrivateInstance {
             .member_forwarding(PathNetwork::Private)
             .map_err(NodeError::build)?;
         let target = TargetAdmission::new(&forwarding.limits, listed.clone());
+        let pulls = PullLinks::new(bulk.per_connection(), Some(listed.clone()));
         let forwarder = Forwarder::new(
             forwarding,
             keypair.peer_id(),
@@ -162,13 +165,14 @@ impl PrivateInstance {
             connected: HashSet::new(),
             forwarder,
             objects: ObjectStreams::none(prefixes),
+            pulls,
             target,
             _port: port,
         })
     }
 
-    /// Serves the objects of this network. Without `objects` the instance does not offer the
-    /// block protocol.
+    /// Serves the objects of this network, and lets the pulls of `objects` use its connections.
+    /// Without `objects` the instance does not offer the block protocol.
     #[must_use]
     pub fn serving_objects(mut self, objects: Option<&ObjectServing>) -> Self {
         let Some(objects) = objects else {
@@ -178,6 +182,7 @@ impl PrivateInstance {
         let server = objects.server(self.name.clone(), ListedPeers::Private(listed));
         self.swarm.behaviour_mut().bulk.offer(blocks_protocol());
         self.objects.serve_from(server);
+        objects.pull_through(self.name.clone(), &self.pulls);
         self
     }
 
@@ -222,6 +227,9 @@ impl PrivateInstance {
                     }
                 }
                 Some(hop) = self.forwarder.next_second_hop() => self.open_second_hop(hop),
+                work = self.pulls.next_work() => self
+                    .pulls
+                    .perform(work, &mut self.swarm, |behaviour| &mut behaviour.bulk),
             }
         }
     }
@@ -233,8 +241,8 @@ impl PrivateInstance {
         self.forwarder.open(hop, None, bulk);
     }
 
-    /// Dials every listed peer that holds no connection. A peer has at most one
-    /// dial in progress, so the dials never exceed the slots set aside for them.
+    /// Dials every listed peer that holds no connection, unless a dial to it is in progress.
+    /// A pull may add one dial of its own to a peer beside that one.
     fn dial_missing_peers(&mut self) {
         for peer in &self.peers {
             if self.connected.contains(&peer.peer_id) {
@@ -267,6 +275,9 @@ impl PrivateInstance {
                 ..
             } => {
                 self.objects.connected(connection_id, &endpoint);
+                // Without classes both ends offer their protocols from the start.
+                self.pulls.connected(connection_id, peer_id, &endpoint);
+                self.pulls.is_ready(connection_id);
                 let bulk = &mut self.swarm.behaviour_mut().bulk;
                 self.forwarder
                     .connected(connection_id, peer_id, &endpoint, bulk);
@@ -285,6 +296,7 @@ impl PrivateInstance {
                 ..
             } => {
                 self.objects.closed(connection_id);
+                self.pulls.closed(connection_id);
                 let bulk = &mut self.swarm.behaviour_mut().bulk;
                 self.forwarder.closed(connection_id, bulk);
                 self.target.link_closed(connection_id);
@@ -297,13 +309,20 @@ impl PrivateInstance {
                 BulkEvent::Inbound(stream) if *stream.protocol() == blocks_protocol() => {
                     self.objects.serve(stream, None);
                 }
-                event => self.forwarder.on_bulk_event(event, |_| None),
+                event => {
+                    if let Some(event) = self.pulls.take(event) {
+                        self.forwarder.on_bulk_event(event, |_| None);
+                    }
+                }
             },
             SwarmEvent::OutgoingConnectionError {
                 peer_id: Some(peer_id),
+                connection_id,
                 error,
-                ..
-            } => self.report_failed_dial(peer_id, &error),
+            } => {
+                self.pulls.dial_ended(connection_id);
+                self.report_failed_dial(peer_id, &error);
+            }
             // Any host can make an incoming handshake fail: it writes no line.
             _ => {}
         }

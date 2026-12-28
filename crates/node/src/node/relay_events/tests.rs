@@ -14,6 +14,8 @@ use crate::{
     port_registry::PortRegistry,
 };
 
+mod punch;
+mod punch_place;
 mod relayed;
 
 const LOOPBACK: &str = "/ip4/127.0.0.1/tcp/4001";

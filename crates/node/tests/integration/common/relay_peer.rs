@@ -29,15 +29,20 @@ const RESERVE: u64 = 0;
 const CONNECT: u64 = 1;
 const STOP_STATUS: u64 = 1;
 
-/// A protobuf number in `field`.
-fn number(field: u8, mut value: u64) -> Vec<u8> {
-    let mut bytes = vec![field << 3];
+/// `value` as protobuf writes it: seven bits in a byte, the low ones first.
+fn varint(mut value: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
     while value >= 0x80 {
         bytes.push(value.to_le_bytes()[0] | 0x80);
         value >>= 7;
     }
     bytes.push(value.to_le_bytes()[0]);
     bytes
+}
+
+/// A protobuf number in `field`.
+pub(super) fn number(field: u8, value: u64) -> Vec<u8> {
+    [vec![field << 3], varint(value)].concat()
 }
 
 /// The part of an answer that says for how long a circuit lives and how many bytes it
@@ -47,9 +52,9 @@ pub fn announced_limit(seconds: u64, bytes: u64) -> Vec<u8> {
 }
 
 /// A protobuf field of bytes, or a message behind its length.
-fn prefixed(tag: Option<u8>, value: &[u8]) -> Vec<u8> {
+pub(super) fn prefixed(tag: Option<u8>, value: &[u8]) -> Vec<u8> {
     let mut bytes: Vec<u8> = tag.map(|field| field << 3 | 2).into_iter().collect();
-    bytes.push(u8::try_from(value.len()).unwrap());
+    bytes.extend(varint(value.len() as u64));
     bytes.extend_from_slice(value);
     bytes
 }
@@ -68,7 +73,7 @@ async fn read_varint(stream: &mut SubstreamBox) -> io::Result<u64> {
 }
 
 /// The next line of the protocol negotiation, with its length and its newline.
-async fn read_line(stream: &mut SubstreamBox) -> io::Result<Vec<u8>> {
+pub(super) async fn read_line(stream: &mut SubstreamBox) -> io::Result<Vec<u8>> {
     let mut read = vec![0; 1];
     stream.read_exact(&mut read).await?;
     read.resize(1 + usize::from(read[0]), 0);
@@ -77,7 +82,7 @@ async fn read_line(stream: &mut SubstreamBox) -> io::Result<Vec<u8>> {
 }
 
 /// The next message on the stream and not one byte beyond it.
-async fn read_message(stream: &mut SubstreamBox) -> io::Result<Vec<u8>> {
+pub(super) async fn read_message(stream: &mut SubstreamBox) -> io::Result<Vec<u8>> {
     let length = usize::try_from(read_varint(stream).await?).unwrap();
     let mut message = vec![0; length];
     stream.read_exact(&mut message).await?;

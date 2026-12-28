@@ -18,21 +18,6 @@ fn build(block_size: BlockSize, object: &[u8]) -> (VerifiedManifest, BlockTree) 
     builder.finish().expect("an object")
 }
 
-/// The leaf hashes a reader keeps of `object`, which has blocks of 64 KiB, from
-/// a range that accepted every block with the proof of `tree`.
-fn verified_leaves(manifest: &VerifiedManifest, tree: &BlockTree, object: &[u8]) -> Vec<TreeHash> {
-    let block_count = manifest.manifest().block_count();
-    let mut range = manifest.range(0, block_count).expect("the whole object");
-    (0..)
-        .zip(object.chunks(BLOCK))
-        .map(|(index, block)| {
-            let proof = tree.proof(index).expect("a proof");
-            let verified = range.accept(&proof, block).expect("a good block");
-            *verified.leaf_hash()
-        })
-        .collect()
-}
-
 #[test]
 fn the_maker_gives_the_frozen_manifests_roots_and_proofs() {
     let mut made = Vec::new();
@@ -77,43 +62,13 @@ fn an_object_of_1_to_70_blocks_goes_from_the_maker_to_the_verifier() {
             "{block_count} blocks"
         );
 
-        let leaves = verified_leaves(&manifest, &tree, object);
-        let kept = BlockTree::from_leaves(&manifest, leaves).expect("the kept leaves");
-        for index in 0..block_count as u64 {
-            assert_eq!(kept.proof(index), tree.proof(index), "block {index}");
+        let mut range = manifest
+            .range(0, block_count as u64)
+            .expect("the whole object");
+        for (index, block) in (0..).zip(object.chunks(BLOCK)) {
+            let proof = tree.proof(index).expect("a proof");
+            assert!(range.accept(&proof, block).is_ok(), "block {index}");
         }
-    }
-}
-
-#[test]
-fn one_changed_leaf_is_refused() {
-    let object = pattern(5 * BLOCK);
-    let (manifest, tree) = build(BlockSize::MIN, &object);
-    let leaves = verified_leaves(&manifest, &tree, &object);
-    for changed in 0..leaves.len() {
-        let mut leaves = leaves.clone();
-        leaves[changed][31] ^= 1;
-        assert_eq!(
-            BlockTree::from_leaves(&manifest, leaves).err(),
-            Some(LeavesError::RootMismatch),
-            "leaf {changed}"
-        );
-    }
-}
-
-#[test]
-fn a_wrong_number_of_leaves_is_refused_before_hashing() {
-    let object = pattern(5 * BLOCK);
-    let (manifest, tree) = build(BlockSize::MIN, &object);
-    let leaves = verified_leaves(&manifest, &tree, &object);
-    let one_more = [&leaves[..], &leaves[4..]].concat();
-    for leaves in [Vec::new(), leaves[..4].to_vec(), one_more] {
-        work_count::reset();
-        assert_eq!(
-            BlockTree::from_leaves(&manifest, leaves).err(),
-            Some(LeavesError::Count)
-        );
-        assert_eq!(work_count::take().hashed_bytes, 0);
     }
 }
 

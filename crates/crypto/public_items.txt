@@ -176,7 +176,6 @@ const fn node_pow::PowDifficulty::new(bits:u8)->Result<Self,DifficultyOutOfRange
 const fn object_blocks::VerifiedBlock<'block>::bytes(&self)->&'block[u8] in impl<'block>
 const fn object_blocks::VerifiedBlock<'block>::index(&self)->u64 in impl<'block>
 const fn object_blocks::VerifiedBlock<'block>::is_last(&self)->bool in impl<'block>
-const fn object_blocks::VerifiedBlock<'block>::leaf_hash(&self)->&[u8;OBJECT_HASH_BYTES] in impl<'block>
 const fn object_blocks::VerifiedManifest::manifest(&self)->&ObjectManifest
 const fn object_blocks::VerifiedManifest::object_root(&self)->&ObjectRoot
 const fn object_blocks::build::ObjectBuilder::new(block_size:BlockSize)->Self
@@ -394,7 +393,6 @@ derive Clone for object_blocks::BlockError
 derive Clone for object_blocks::RangeError
 derive Clone for object_blocks::VerifiedManifest
 derive Clone for object_blocks::build::BuildError
-derive Clone for object_blocks::build::LeavesError
 derive Clone for prekey_batch::SignedPrekeyBatch
 derive Clone for prekey_batch::VerifiedPrekeyBatch
 derive Clone for prekeys::PublicBundle
@@ -507,7 +505,6 @@ derive Copy for node_pow::SolveRefusal
 derive Copy for object_blocks::BlockError
 derive Copy for object_blocks::RangeError
 derive Copy for object_blocks::build::BuildError
-derive Copy for object_blocks::build::LeavesError
 derive Copy for prekeys::StaticPrekeyIds
 derive Copy for random::uniform::UniformUse
 derive Copy for registration_id::RegistrationId
@@ -628,7 +625,6 @@ derive Debug for object_blocks::RangeError
 derive Debug for object_blocks::RangeVerifier
 derive Debug for object_blocks::VerifiedManifest
 derive Debug for object_blocks::build::BuildError
-derive Debug for object_blocks::build::LeavesError
 derive Debug for prekey_batch::SignedPrekeyBatch
 derive Debug for prekey_batch::VerifiedPrekeyBatch
 derive Debug for prekeys::StaticPrekeyIds
@@ -765,7 +761,6 @@ derive Eq for node_pow::SolveRefusal
 derive Eq for object_blocks::BlockError
 derive Eq for object_blocks::RangeError
 derive Eq for object_blocks::build::BuildError
-derive Eq for object_blocks::build::LeavesError
 derive Eq for prekey_batch::SignedPrekeyBatch
 derive Eq for prekey_batch::VerifiedPrekeyBatch
 derive Eq for prekeys::StaticPrekeyIds
@@ -820,7 +815,6 @@ derive Error for node_pow::SolveRefusal
 derive Error for object_blocks::BlockError
 derive Error for object_blocks::RangeError
 derive Error for object_blocks::build::BuildError
-derive Error for object_blocks::build::LeavesError
 derive Error for secret_payload::SecretPayloadError
 derive Error for session::binding::BindingError
 derive Error for session::linking::error::ProvisioningError
@@ -959,7 +953,6 @@ derive PartialEq for node_pow::SolveRefusal
 derive PartialEq for object_blocks::BlockError
 derive PartialEq for object_blocks::RangeError
 derive PartialEq for object_blocks::build::BuildError
-derive PartialEq for object_blocks::build::LeavesError
 derive PartialEq for prekey_batch::SignedPrekeyBatch
 derive PartialEq for prekey_batch::VerifiedPrekeyBatch
 derive PartialEq for prekeys::StaticPrekeyIds
@@ -1035,7 +1028,6 @@ enum node_pow::SolveRefusal
 enum object_blocks::BlockError
 enum object_blocks::RangeError
 enum object_blocks::build::BuildError
-enum object_blocks::build::LeavesError
 enum random::uniform::UniformUse
 enum secret_payload::SecretPayloadError
 enum seed::paper_check::PaperCheck
@@ -1415,7 +1407,6 @@ fn node_pow::verify_node_proof(key:&[u8;32],proof:&[u8],floor:PowDifficulty)->Re
 fn object_blocks::RangeVerifier::accept<'block>(&mut self,proof:&[u8],ciphertext_block:&'block[u8])->Result<VerifiedBlock<'block>,BlockError>
 fn object_blocks::VerifiedManifest::open(object_root:&ObjectRoot,bytes:&[u8])->Result<Self,ManifestError>
 fn object_blocks::VerifiedManifest::range(&self,first:u64,count:u64)->Result<RangeVerifier,RangeError>
-fn object_blocks::build::BlockTree::from_leaves(manifest:&VerifiedManifest,leaf_hashes:Vec<[u8;OBJECT_HASH_BYTES]>)->Result<Self,LeavesError>
 fn object_blocks::build::BlockTree::proof(&self,index:u64)->Option<Vec<u8>>
 fn object_blocks::build::ObjectBuilder::finish(mut self)->Result<(VerifiedManifest,BlockTree),BuildError>
 fn object_blocks::build::ObjectBuilder::push(&mut self,ciphertext_block:&[u8])->Result<(),BuildError>
@@ -2345,8 +2336,6 @@ variant object_blocks::build::BuildError::BlockTooLong
 variant object_blocks::build::BuildError::EmptyBlock
 variant object_blocks::build::BuildError::NoBlocks
 variant object_blocks::build::BuildError::ObjectTooLong
-variant object_blocks::build::LeavesError::Count
-variant object_blocks::build::LeavesError::RootMismatch
 variant random::uniform::UniformUse::OutboxRetryJitter
 variant random::uniform::UniformUse::RecheckInterval
 variant random::uniform::UniformUse::RecheckNode

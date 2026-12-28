@@ -75,7 +75,7 @@ async fn verified_blocks_come_with_index_and_last_flag() {
         assert_eq!(got, flags);
         assert_eq!(other.arrived(), object.range_request(first, count));
         for block in &blocks {
-            assert_eq!(*block.leaf_hash(), Object::leaf_hash(block.index()));
+            assert_eq!(block.proof(), object.proof(block.index()));
             assert_same(block.bytes(), &object.block(block.index()));
         }
         let end = receiving.next().now_or_never();

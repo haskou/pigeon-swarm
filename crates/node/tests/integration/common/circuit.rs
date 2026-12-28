@@ -19,6 +19,7 @@ use clap::Parser as _;
 use libp2p::{
     Multiaddr, PeerId, SwarmBuilder, Transport, TransportError,
     core::{
+        Endpoint,
         muxing::{StreamMuxerBox, SubstreamBox},
         transport::{DialOpts, ListenerId, PortUse, TransportEvent},
         upgrade::Version,
@@ -37,7 +38,10 @@ use pigeon_node::{
     node::{SwarmRelay, SwarmTimeouts},
     node_proof::{GateEvent, NodeProofGate},
 };
-use tokio::{sync::watch, task::JoinHandle};
+use tokio::{
+    sync::{mpsc::UnboundedReceiver, watch},
+    task::JoinHandle,
+};
 
 use super::{
     WAIT,
@@ -218,6 +222,7 @@ impl Guest {
                 server: None,
                 circuits,
                 relayed_bytes: Arc::clone(&relayed_bytes),
+                ..SwarmRelay::default()
             },
         );
         swarm.dial(relay.address.clone()).unwrap();
@@ -317,23 +322,35 @@ impl Transport for OneStream {
     }
 }
 
-/// A connection to a node over `circuit`, as `key` and with no limit on the streams that it
-/// opens. `None` when the node took no handshake.
-pub async fn connect_over(circuit: SubstreamBox, key: &FastKey) -> Option<RawClient> {
-    let mut transport = OneStream(Some(circuit))
+/// The connection of `key` over `stream`, an open way to a node, in `role` of its handshakes,
+/// with no limit on the streams that it opens, and the streams that the node opens on it.
+/// `None` when a handshake fails.
+pub async fn connect_as(
+    stream: SubstreamBox,
+    key: &FastKey,
+    role: Endpoint,
+) -> Option<(RawClient, UnboundedReceiver<SubstreamBox>)> {
+    let mut transport = OneStream(Some(stream))
         .upgrade(Version::V1Lazy)
         .authenticate(tls::Config::new(&key.keypair()).unwrap())
         .multiplex(yamux::Config::default())
         .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
         .boxed();
     let options = DialOpts {
-        role: libp2p::core::Endpoint::Dialer,
+        role,
         port_use: PortUse::New,
     };
     let dial = transport.dial(Multiaddr::empty(), options).unwrap();
     let connected = tokio::time::timeout(WAIT, dial).await;
     let (_, muxer) = connected.expect("neither taken nor refused").ok()?;
-    Some(RawClient::over(transport, muxer).0)
+    Some(RawClient::over(transport, muxer))
+}
+
+/// A connection to a node over `circuit`, as `key` and with no limit on the streams that it
+/// opens. `None` when the node took no handshake.
+pub async fn connect_over(circuit: SubstreamBox, key: &FastKey) -> Option<RawClient> {
+    let connected = connect_as(circuit, key, Endpoint::Dialer).await;
+    connected.map(|(client, _)| client)
 }
 
 /// The stream of a new circuit from `caller` to `target`; `None` when `target` did not take

@@ -14,19 +14,16 @@ use std::{
 
 use libp2p::PeerId;
 use pigeon_crypto::object_blocks::{
-    RangeVerifier, VerifiedManifest,
+    VerifiedManifest,
     build::{BlockTree, ObjectBuilder},
 };
 use pigeon_net::{
-    blocks::{
-        BlockProvider, BlockSink, BlockSource, BlockVerifier, ReceivedBlock, Refusal, ServedObject,
-        serve,
-    },
+    blocks::{BlockProvider, BlockSink, BlockSource, ReceivedBlock, Refusal, ServedObject, serve},
     bulk::OpenFailure,
 };
 use pigeon_proto::{
     block_protocol::BlockRequest,
-    object_manifest::{BlockSize, OBJECT_HASH_BYTES, ObjectManifest},
+    object_manifest::{BlockSize, ObjectManifest},
 };
 
 use super::pipe::{Pipe, pipe};
@@ -46,7 +43,7 @@ pub(super) enum Change {
 const LENGTH_BYTE: usize = 7;
 
 /// An object with its manifest and its tree, both made by the product.
-pub(super) struct Holder {
+pub(crate) struct Holder {
     manifest: VerifiedManifest,
     tree: BlockTree,
     blocks: Vec<Vec<u8>>,
@@ -58,7 +55,7 @@ pub(super) struct Holder {
 }
 
 impl Holder {
-    pub(super) fn of(object: &[u8], block_size: BlockSize) -> Self {
+    pub(crate) fn of(object: &[u8], block_size: BlockSize) -> Self {
         let mut builder = ObjectBuilder::new(block_size);
         let size = usize::try_from(block_size.bytes()).expect("a block in memory");
         let blocks: Vec<Vec<u8>> = object.chunks(size).map(<[u8]>::to_vec).collect();
@@ -88,7 +85,7 @@ impl Holder {
         self
     }
 
-    pub(super) const fn manifest(&self) -> &VerifiedManifest {
+    pub(crate) const fn manifest(&self) -> &VerifiedManifest {
         &self.manifest
     }
 
@@ -97,7 +94,7 @@ impl Holder {
     }
 
     /// The requests that it got.
-    pub(super) fn requests(&self) -> usize {
+    pub(crate) fn requests(&self) -> usize {
         self.requests.load(Ordering::Acquire)
     }
 
@@ -148,7 +145,7 @@ impl BlockSource for Holding {
 }
 
 /// The provider of a node.
-pub(super) struct Shelf(pub(super) Arc<Holder>);
+pub(crate) struct Shelf(pub(crate) Arc<Holder>);
 
 impl BlockProvider for Shelf {
     type Object = Lent;
@@ -162,7 +159,7 @@ impl BlockProvider for Shelf {
 }
 
 /// The object during one answer.
-pub(super) struct Lent(Arc<Holder>);
+pub(crate) struct Lent(Arc<Holder>);
 
 impl Lent {
     fn block(&self, index: u64) -> Option<&Vec<u8>> {
@@ -207,36 +204,11 @@ impl ServedObject for Lent {
     }
 }
 
-/// The verifier of the block protocol over the real check.
-pub(crate) struct Checked(pub(crate) VerifiedManifest);
-
-impl BlockVerifier for Checked {
-    type Range = RangeVerifier;
-
-    fn manifest(&self) -> &ObjectManifest {
-        self.0.manifest()
-    }
-
-    fn range(&self, first: u64, count: u64) -> Option<RangeVerifier> {
-        self.0.range(first, count).ok()
-    }
-
-    fn accept(
-        &self,
-        range: &mut RangeVerifier,
-        proof: &[u8],
-        block: &[u8],
-    ) -> Option<[u8; OBJECT_HASH_BYTES]> {
-        let verified = range.accept(proof, block).ok()?;
-        Some(*verified.leaf_hash())
-    }
-}
-
 /// A block as the reader keeps it.
 pub(super) struct KeptBlock {
     pub(super) bytes: Vec<u8>,
     pub(super) is_last: bool,
-    pub(super) leaf_hash: [u8; OBJECT_HASH_BYTES],
+    pub(super) proof: Vec<u8>,
 }
 
 /// The blocks that a reader has, by their index.
@@ -263,12 +235,12 @@ impl BlockSink for Kept {
         block: ReceivedBlock,
     ) -> impl Future<Output = Result<(), Infallible>> + Send {
         let (index, is_last) = (block.index(), block.is_last());
-        let leaf_hash = *block.leaf_hash();
+        let proof = block.proof().to_vec();
         let bytes = block.into_bytes();
         let kept = KeptBlock {
             bytes,
             is_last,
-            leaf_hash,
+            proof,
         };
         assert!(self.0.insert(index, kept).is_none(), "{index} came twice");
         ready(Ok(()))

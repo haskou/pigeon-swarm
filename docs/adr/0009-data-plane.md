@@ -61,7 +61,8 @@ spread) Cubic QUIC would be 1.7x and only BBR would pass.
 
 The winner is **our own block protocol on a libp2p stream** (the first candidate of section 1). The verification
 of each block, the manifest, the request and answer and the download from several nodes (section 2.9) are built, and
-a node stores objects and serves them to other nodes (section 2.10). No node and no client asks for an object yet.
+a node stores objects, serves them to other nodes and pulls one when its owner orders it (section 2.10). No client asks
+for an object yet.
 
 - It is an application protocol on a libp2p stream. Parallel download takes ranges from a shared queue over **one
   connection per replica** with several streams each. The range size and the number of streams are in
@@ -89,8 +90,9 @@ over those bytes, never over the plaintext.
   block that is corrupt, out of place, too long, too short or extra is refused when it arrives, and nothing more of
   that range is accepted. Blocks are independent of each other, so ranges can come from several nodes at once and a
   download can start again at any block.
-- *Making.* Whoever makes an object computes its manifest from the hashes of its blocks, 32 bytes a block, and whoever
-  kept those hashes makes every proof from them, after they gave the tree root of the manifest again.
+- *Making.* Whoever makes an object computes its manifest from the hashes of its blocks, 32 bytes a block, and makes
+  every proof from them, after they gave the tree root of the manifest again. A node that stores an object keeps the
+  proof of each block beside it (section 2.10).
 - *Manifest.* 42 bytes: version (1 byte, `0x01`), the base-2 logarithm of the block size (1 byte, 16 to 20), the
   length of the object (8 bytes, big-endian, not 0) and the tree root (32 bytes). The number of blocks is computed and
   not carried. Each manifest has one encoding.
@@ -217,7 +219,9 @@ streams can take therefore stays the same (threat model, section 2.9).
 
 **Never through a relay.** On a connection that runs through a circuit relay the node neither offers nor opens
 a bulk stream, whichever side dialed. A node that holds a relay reservation on a connection keeps 2 of its
-outbound bulk places on it for the relay, and 1 for each circuit that it dials over it.
+outbound bulk places on it for the relay, and 1 for each circuit that it dials over it. Two nodes that meet through a
+relay use it to agree on a direct connection. When that one is open and both proved themselves on it, the relayed
+connection ends, and bulk streams run on the direct one like on any other.
 
 **Limits of this design.** One peer can fill its own connection and slow only itself. An attacker who holds
 all connections of a node can hold all bulk streams too; that costs no more than it does without them.
@@ -303,8 +307,8 @@ give up. A line that moves less than one block in 30 seconds cannot download; wi
 
 ### 2.10 Objects of a node
 
-A node stores an object only when its owner says so, with a command on the machine of the node. Nothing that arrives
-from a network creates one.
+A node stores an object only when its owner says so, with a command on the machine of the node: an import of a file, or
+an order to pull the object from other nodes. Nothing that arrives from a network creates one or starts a pull.
 
 | Setting | Default | Range |
 |---|---|---|
@@ -316,7 +320,8 @@ A value outside its range stops the node at the start. The upper end of the cap 
 bits of SQLite.
 
 **On the disk.** An object belongs to one network of the node. `objects.db` in the data directory has one row for each
-object: network, object root, state, manifest, stored bytes. The bytes are in `objects/<network>/<root>.blocks`, the
+object: a number that no other row gets, network, object root, state, manifest, stored bytes, and for a pull the addresses
+to ask or the reason why it failed. The bytes are in `objects/<network>/<root>.blocks`, the
 ciphertext as it is, and `objects/<network>/<root>.proofs`, where `<network>` is `public` or the instance name of a
 private network. Folders are `0700` and files `0600`, and no link is followed in the place of the database or of a
 folder. No name comes from a peer or from the name of the file that the owner stored. `objects.db` has the storage
@@ -336,7 +341,13 @@ whole count, before the first block is read. A cap below what is stored removes 
 | none | an import fits under the cap | importing, all its bytes count |
 | importing | both files are whole and synced, have their names, and the folder is synced | held |
 | importing | an error; or the process died, which the next import finds | no row, no file |
-| held | the owner removes the object | no row, then no file |
+| none, failed | the owner orders a pull, and fewer than 16 orders wait | ordered |
+| ordered | the node has the manifest, and the object fits under the cap | pulling, all its bytes count, both files are there |
+| ordered, pulling | no node gives the manifest, the object does not fit, or the files of a new pull cannot be made | failed, no bytes, no file; a file that cannot be deleted keeps the bytes that it counted |
+| pulling | the nodes give only a part or no block, or the disk fails | failed, the files stay and all bytes of the object count |
+| pulling | every block is checked, and both files, their names and the folder are synced | held |
+| ordered, pulling, failed | an import holds the same object | held, with the files of the import |
+| ordered, pulling, failed, held | the owner removes the object | no row, no file |
 
 **Import.** `pigeon-node object import` works in a process of its own, with or without a running node. It opens no key
 file. One import runs at a time, under a lock file beside `objects.db`. The holder of the lock first removes the files
@@ -346,9 +357,43 @@ turns out shorter or longer is refused, and so is a pipe, a device, a folder or 
 with names that no object has. The row names the object root before the files get their final names. An object that the
 network holds already is not stored twice.
 
+**Pull.** `pigeon-node object pull` writes an order into `objects.db` and waits for its end; the running node does the
+work. Without a cap, or when no node runs on the data directory, it is refused. The node looks for an order every second
+and makes one pull at a time, over all its networks, so the reads and the writes of a pull never compete with those of
+another one. A pull goes through these steps:
+
+1. the manifest, from the row, or from the nodes, which are all asked at the same time and dialed for it. Each has its own
+   tries and pauses, with the values of a download (section 2.9), and is asked as soon as it is connected. The first manifest
+   that fits the root wins, and the streams to the other nodes are dropped. After 120 seconds without one the pull ends;
+2. in one transaction: the cap, the row with all bytes, and both files with their whole length;
+3. every block that the files have already is read and checked with its proof, so a pull that was cut off asks only for
+   the others;
+4. the nodes give the missing blocks (section 2.9). One to which no direct connection leads now is dialed, again if its
+   connection closed during step 3, and the others do not wait for that dial. Each block is checked, then written, and
+   its proof after it. The two are written without a sync: after a power cut the check of step 3 finds what is wrong;
+5. both files, their names and the folder are synced, and the row says held.
+
+A pull that a stop of the node cut off goes on at the next start, without a new order and before the orders that wait. A
+pull names its row by the number, so an order that was removed and given again is another one. While a pull runs, the node
+looks at its row twice a second and stops when it is gone. When the database takes no change, for example on a full disk,
+the pull tries it again at each look and holds back the orders behind it until then.
+
+| Limit of the pulls of a node | Value |
+|---|---|
+| Pulls at once | 1 |
+| Orders that wait | 16 |
+| Addresses in an order | 1 to 8, each with its `PeerId`, none through a circuit relay |
+| Nodes of a private network | only those of `--private-peer`; the command and the node both check it |
+
+A connection carries a pull only when it is direct and the other end offers the block protocol. On the public network it
+does so once it has checked the proof of work of this node, which it says in its answer (ADR 0034 section 2.4). A
+connection through a circuit relay is never used, also when there is no other. An order of a network that the node does
+not run ends as failed with 0 nodes asked.
+
 **Files without a row.** At the start, before it listens, the node deletes every file that is named like one of an
 object and has no row, and a database it cannot use stops the start. The sweep and a removal delete each file inside a
-write transaction that saw no row for it. An import that names the same object at that moment has its row first and
+write transaction that saw no row for it, and a pull makes its files inside the one that writes its row, so a removal comes
+before both or after both. An import that names the same object at that moment has its row first and
 keeps its files, or waits and gives its files their names afterwards.
 
 **Serving.** A node with a store cap offers `/pigeon/blocks/1` on every direct connection of the node class, whichever
@@ -407,6 +452,10 @@ over a limit. No line about an object names a peer or a root.
   that was put there is refused, because the open file must be the one that was checked.
 - Nothing tells an import that the file was changed without a change of its length. The object is then the bytes that
   were read.
+- A pull asks one holder for at most the share that this holder gives one `PeerId` (an eighth of its bytes, 8 GiB at the
+  default). A larger object needs several holders, a holder that lists this node, or the same order again later.
+- A pull tells every node of its order that it reaches the root of the object, all of them at once, also a node that does not
+  hold it and one whose answer it does not need any more (section 2.9).
 - A removed object is unlinked and not overwritten (threat model, section 2.8).
 
 ## 3. Consequences

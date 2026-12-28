@@ -207,7 +207,8 @@ async fn two_nodes_meet_through_a_relay_for_a_moment_and_all_three_count_its_byt
     let [by_the_relay, by_the_guest, by_the_caller] = counted;
     println!("an honest circuit carried {by_the_relay} bytes");
     assert!(by_the_relay > 0, "no circuit");
-    assert_eq!(by_the_guest, by_the_caller, "both ends count the same");
+    // The guest ends the circuit, and what the caller sends at that moment is lost.
+    assert!(by_the_caller > 0, "the caller counts nothing");
     assert!(
         (1..=by_the_relay).contains(&by_the_guest),
         "{by_the_guest} at an end, {by_the_relay} at the relay"
@@ -225,6 +226,23 @@ async fn two_nodes_meet_through_a_relay_for_a_moment_and_all_three_count_its_byt
     // One circuit, and none at the next ticks.
     tokio::time::sleep(SOME_TICKS).await;
     assert!(relay.relayed() < 2 * by_the_relay, "a second circuit");
+}
+
+/// Its two peers are on this machine, so nobody told it an address that others can reach. The
+/// relay would carry the connection for 30 seconds.
+#[tokio::test]
+async fn a_node_that_knows_no_address_to_name_ends_a_relayed_connection_once_it_is_proven() {
+    let relay = Running::relay(1).await;
+    let guest = Running::start(0, &["--peer", &relay.address.to_string()]).await;
+    let client = proven(&guest).await;
+    assert!(guest.is_found_at(&client, &[&relay], 1).await);
+    let caller = RelayPeer::connect(&relay.address, &FAST_252).await;
+    let through = circuit(&caller, guest.id).await.expect("no circuit");
+    let mut caller = connect_over(through, &FAST_252).await.unwrap();
+
+    assert_answered(&caller, &FAST_252).await;
+
+    assert!(caller.closed_within(ROOM).await);
 }
 
 #[tokio::test]

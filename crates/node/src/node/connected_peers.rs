@@ -20,6 +20,11 @@ impl ConnectedPeers {
         self.direct.contains_key(peer)
     }
 
+    /// The direct connections of `peer`.
+    pub(super) fn connections(&self, peer: &PeerId) -> impl Iterator<Item = ConnectionId> {
+        self.direct.get(peer).into_iter().flatten().copied()
+    }
+
     /// The direct `connection` to `peer` is up. `true` for the first one of the peer.
     pub(super) fn opened(&mut self, peer: PeerId, connection: ConnectionId) -> bool {
         let first = !self.contains(&peer);

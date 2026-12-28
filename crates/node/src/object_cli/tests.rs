@@ -8,6 +8,9 @@ use pigeon_crypto::hex;
 use pigeon_platform::{data_dir::private_tempdir, error_chain::chain_text};
 
 use super::*;
+
+mod pull;
+
 use crate::{
     config::test_support::parse,
     objects::{

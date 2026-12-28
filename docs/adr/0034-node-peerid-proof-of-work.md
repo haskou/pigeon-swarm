@@ -129,7 +129,9 @@ the listener's proof, so one exchange proves both ends. The listener verifies th
 only if that verifies; otherwise it closes the connection and sends nothing. The dialer is the initiator of the
 TLS handshake after any `role_override` (a DCUtR hole-punch dial arrives with `Listener`). Relay, AutoNAT and DCUtR
 streams of the public instance run only on node-class connections; a `/p2p-circuit` connection is a connection of its
-own and makes its own exchange.
+own and makes its own exchange. DCUtR (built) runs only on a `/p2p-circuit` connection: the node that was asked, which
+answers the proof exchange, opens its stream, and the other one accepts it. The direct connection that it leads to makes
+an exchange of its own too, and the relayed one ends when that proof verified.
 
 **The second place, not built yet.** A forwarded path
 ([ADR 0040 §2.4](0040-member-node-forwarding.md#24-d-the-wire-format)) is no connection, so its two ends send

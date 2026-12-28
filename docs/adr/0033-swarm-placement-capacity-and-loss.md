@@ -528,9 +528,9 @@ start at F30, and F29 to F31 are taken. Proposed titles, to be registered with t
 with its correction pass and vectors, and both carriers of the declaration in M2.5b; the challenge, repair and the surplus
 copies of O1 in M2.6b; the recovery path of F22b (typed unavailable, re-seal, register again, history re-seed under a new id) after
 the history writer, with the history synchronisation, in M2.10; O2 is decided before the mailbox renewal and re-register work
-of M2.7 is built; `ObjectUnavailable`,
-the copies histogram and the shortfall in bytes with the data plane in M2.3b, which also gets `Have` and the challenge
-request; the redirect markers, their reserve and the warnings with the quota work in M2.7.
+of M2.7 is built; `ObjectUnavailable`
+with the data plane (built, [ADR 0009](0009-data-plane.md) section 2.9); the copies histogram and the shortfall in bytes with repair in M2.6b; `Have` and
+the challenge request in M2.3b; the redirect markers, their reserve and the warnings with the quota work in M2.7.
 
 **Order.** This ADR, then the capacity fields of the envelope (before blob version 1 ships), then the placement and
 declaration work, then the quota work and the error type with the data plane, then repair after placement, then the

@@ -14,7 +14,11 @@ impl Node {
                 let class = self.class_of(stream.connection_id());
                 self.objects.serve(stream, class);
             }
-            event => self.on_forwarding_event(event),
+            event => {
+                if let Some(event) = self.pulls.take(event) {
+                    self.on_forwarding_event(event);
+                }
+            }
         }
     }
 }

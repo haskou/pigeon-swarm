@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The objects that the owner of the node stores from files (ADR 0009 section 2.10): their
-//! rows, their files, the import, and what other nodes get of them.
+//! The objects that the owner of the node stores from files or pulls from other nodes (ADR 0009
+//! section 2.10): their rows, their files, and what other nodes get of them.
 //!
 //! An object belongs to one network. Its ciphertext is `objects/<instance>/<root>.blocks`, and
 //! `<root>.proofs` beside it has one slot for each block. The stored bytes of all networks stay
@@ -8,15 +8,20 @@
 //!
 //! | row | what happens | next |
 //! |---|---|---|
+//! | none, failed | the owner orders a pull | ordered |
+//! | ordered | a node gives the manifest, and the object fits under the cap | pulling, its bytes count |
+//! | pulling | both files are whole, checked and synced | held |
+//! | ordered, pulling | no node has the object or the rest of it, or the disk fails | failed |
 //! | none | an import fits under the cap | importing, its bytes count |
 //! | importing | both files are whole, synced and named | held |
 //! | importing | an error, or the next import finds what a killed one left | no file, no row |
-//! | held | the owner removes the object | no row, then no file |
+//! | any but importing | the owner removes the object | no row, then no file |
 
 use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use pigeon_platform::{data_dir::DataDirError, key_files::NodeInstanceName};
@@ -25,18 +30,31 @@ use pigeon_proto::object_manifest::{BlockSize, ObjectRoot};
 use crate::storage_policy::StoragePolicyError;
 
 mod budget;
+mod driver;
 mod files;
 mod import;
+mod links;
+mod orders;
+mod pull;
 mod rows;
 mod serve;
+mod sink;
+mod sources;
 mod streams;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod verifier;
 
 pub(crate) use budget::ListedPeers;
 pub use budget::{ServeLimits, ServeLimitsError, ServeSettings};
+pub(crate) use links::PullLinks;
+pub use orders::{
+    MAX_PULL_PEERS, MAX_WAITING_PULLS, PullFailure, PullOrder, PullOrderError, PullPeers,
+    PullPeersError, PullState,
+};
 pub use serve::ObjectServing;
 pub(crate) use streams::ObjectStreams;
+pub use verifier::Checked;
 
 /// The database of the objects, in the data directory.
 pub const OBJECTS_DB_FILE: &str = "objects.db";
@@ -289,6 +307,22 @@ impl ObjectStore {
             .while_absent(network, root, || files::delete(path))?;
         Ok(deleted == Some(true))
     }
+}
+
+/// Runs `work` with `store` on a thread that may wait for the disk.
+async fn on_store<T: Send + 'static>(
+    store: &Arc<Mutex<ObjectStore>>,
+    work: impl FnOnce(&ObjectStore) -> Result<T, ObjectStoreError> + Send + 'static,
+) -> Result<T, ObjectStoreError> {
+    let store = Arc::clone(store);
+    let work = move || work(&store.lock().unwrap_or_else(PoisonError::into_inner));
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|stopped| {
+        Err(ObjectStoreError::File {
+            path: OBJECTS_DB_FILE.into(),
+            reason: stopped.into(),
+        })
+    })
 }
 
 /// What the node does with its objects before it listens: the sweep of a store that is there.

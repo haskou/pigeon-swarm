@@ -7,8 +7,8 @@
 - Open for security review: the listen key and its signing domain (2.3) and open point O3
 - Builds on: v1 has no presence (online status) feature;
   ADR 0009 section 2.7 (control-plane cap); a circuit relay ends a circuit at 64 KiB, and on a connection through one
-  a node offers and accepts only the node proof and `identify`, so it carries signalling and no bulk data (threat model
-  section 2.9);
+  a node offers and accepts only the node proof, `identify` and hole punching, so it carries signalling and no bulk
+  data (threat model section 2.9);
   ADR 0021 section 2.0 (mailboxes, request limits, challenges) and section 2.13.1 (connection classes); threat model
   section 2 (what each actor can learn)
 - Inputs: ADR 0009 §2.1 and §2.2 (the transports and the gate), ADR 0014 section 2.1, ADR 0014 section 2.7, ADR 0014 section 2.11 (a second protocol
@@ -72,8 +72,8 @@ whoever also sees the sender's connection can match the two by time.
 - **No bulk data, no media.** The media of a call goes through the media relay of the call ADR. The signal is a few KiB.
 - The node never initiates a `Send` to another node: **no node-to-node forwarding, no gossip, no replication** (there is
   no `replica` flag as in `PutRequest`). The sender's client sends to the nodes of 2.3 itself. A signal never goes
-  through a circuit relay: a connection through one carries only the node proof and `identify`, and a client makes none
-  (threat model section 2.9).
+  through a circuit relay: a connection through one carries only the node proof, `identify` and hole punching, and a
+  client makes none (threat model section 2.9).
 
 ### 2.3 Addressing and the listen key: the node sees a random id, never an `AccountId`
 

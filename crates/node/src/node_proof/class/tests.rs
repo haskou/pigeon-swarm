@@ -8,6 +8,7 @@ use libp2p::core::Endpoint;
 
 use super::*;
 
+mod punch;
 mod relayed;
 
 /// The ids of ADR 0018 section 3.3 and ADR 0036 section 2.2, written out: a

@@ -101,17 +101,6 @@ impl ObjectBuilder {
     }
 }
 
-/// Why kept leaf hashes are not those of an object.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum LeavesError {
-    /// Not one hash for each block. Nothing was hashed.
-    #[error("the number of leaf hashes is not the number of blocks")]
-    Count,
-    /// The hashes do not reach the tree root of the manifest.
-    #[error("the leaf hashes do not match the tree root")]
-    RootMismatch,
-}
-
 /// Every hash of the block tree of one object, for the proofs of its blocks:
 /// about 64 bytes for each block. It always matches the manifest it was made
 /// with.
@@ -121,28 +110,6 @@ pub struct BlockTree {
 }
 
 impl BlockTree {
-    /// The tree over the leaf hashes that a holder of the object `manifest` kept
-    /// ([`super::VerifiedBlock::leaf_hash`]), in the order of the blocks.
-    ///
-    /// # Errors
-    ///
-    /// [`LeavesError::Count`] before anything is allocated or hashed, then
-    /// [`LeavesError::RootMismatch`].
-    pub fn from_leaves(
-        manifest: &VerifiedManifest,
-        leaf_hashes: Vec<[u8; OBJECT_HASH_BYTES]>,
-    ) -> Result<Self, LeavesError> {
-        let manifest = manifest.manifest();
-        if leaf_hashes.len() as u64 != manifest.block_count() {
-            return Err(LeavesError::Count);
-        }
-        let tree = Self::grow(leaf_hashes);
-        if tree.root() != Some(*manifest.tree_root().as_bytes()) {
-            return Err(LeavesError::RootMismatch);
-        }
-        Ok(tree)
-    }
-
     /// Joins `leaves` level by level. The way of block 0 has a neighbour on every
     /// level, so its walk counts the levels.
     pub(super) fn grow(leaves: Vec<TreeHash>) -> Self {

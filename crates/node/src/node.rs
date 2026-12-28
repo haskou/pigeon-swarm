@@ -38,7 +38,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     bootstrap::Bootstrap,
-    config::{Config, PeerAddr},
+    config::{Config, PeerAddr, PortRange},
     connection_gate::ConnectionPath,
     directory::DirectoryService,
     forwarding::{Forwarder, LinkSource},
@@ -51,9 +51,10 @@ use crate::{
     networks::{AccountProofs, ClientNetworks, ConnectionProofs, ConnectionScopes},
     node_proof::{ConnectionClass, GateEvent},
     notify::{ConnectionClasses, NotifyServing},
-    objects::{ListedPeers, ObjectServing, ObjectStreams},
+    objects::{ListedPeers, ObjectServing, ObjectStreams, PullLinks},
     peer_cache::PeerCache,
     port_registry::{PortLease, PortRegistry},
+    punch::PunchRules,
     registry::rate::RegisterLimiter,
     relay::{
         admission::Reservations,
@@ -159,6 +160,8 @@ pub struct Node {
     replaced: mpsc::UnboundedReceiver<ConnectionId>,
     /// What serves the objects of the public network, on a node that stores some.
     objects: ObjectStreams,
+    /// The connections and the dials of the pulls of the public network.
+    pulls: PullLinks,
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
     port_leases: HashMap<ListenerId, PortLease>,
@@ -203,6 +206,32 @@ fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
 /// relay: a node that has only such ones listens nowhere.
 fn is_direct(address: &Multiaddr) -> bool {
     ConnectionPath::inbound(address) == ConnectionPath::Direct
+}
+
+/// Listens on each of `addresses`; the port of each listener is held in `registry`.
+fn listen(
+    swarm: &mut NodeSwarm,
+    addresses: &[Multiaddr],
+    registry: &PortRegistry,
+    range: PortRange,
+) -> Result<HashMap<ListenerId, PortLease>, NodeError> {
+    let mut leases = HashMap::new();
+    for addr in addresses {
+        let (addr, lease) = listen_port::reserve(registry, range, addr)?;
+        let listener = swarm
+            .listen_on(addr.clone())
+            .map_err(|reason| NodeError::Listen { addr, reason })?;
+        if let Some(lease) = lease {
+            leases.insert(listener, lease);
+        }
+    }
+    Ok(leases)
+}
+
+/// The pulls of a node with at most `connections` incoming connections.
+fn pull_links(config: &Config, connections: u32) -> Result<PullLinks, NodeError> {
+    let streams = config.bulk_limits(connections).map_err(NodeError::build)?;
+    Ok(PullLinks::new(streams.per_connection(), None))
 }
 
 impl Node {
@@ -293,6 +322,10 @@ impl Node {
             SwarmRelay {
                 server: relay,
                 relayed_bytes: Arc::clone(&relayed_bytes),
+                punch: PunchRules {
+                    policy: config.dial_policy(),
+                    public_addresses: relay_client.public_addresses.clone(),
+                },
                 ..SwarmRelay::default()
             },
         )?;
@@ -300,16 +333,7 @@ impl Node {
             swarm.add_external_address(named.clone());
         }
         warn_about_udp_listeners(&config.listen);
-        let mut port_leases = HashMap::new();
-        for addr in &config.listen {
-            let (addr, lease) = listen_port::reserve(registry, port_range, addr)?;
-            let listener = swarm
-                .listen_on(addr.clone())
-                .map_err(|reason| NodeError::Listen { addr, reason })?;
-            if let Some(lease) = lease {
-                port_leases.insert(listener, lease);
-            }
-        }
+        let port_leases = listen(&mut swarm, &config.listen, registry, port_range)?;
         Ok(Self {
             swarm,
             peers: config.peers.clone(),
@@ -334,6 +358,7 @@ impl Node {
             forwarder,
             replaced,
             objects: ObjectStreams::none(gate.limits.prefixes),
+            pulls: pull_links(config, gate.limits.max_established_incoming)?,
             port_leases,
         })
     }
@@ -387,8 +412,8 @@ impl Node {
         self
     }
 
-    /// Serves the objects of the public network to other nodes. Without `objects` the node
-    /// does not offer the block protocol.
+    /// Serves the objects of the public network to other nodes, and lets the pulls of `objects`
+    /// use its connections. Without `objects` the node does not offer the block protocol.
     #[must_use]
     pub fn serving_objects(mut self, objects: Option<&ObjectServing>) -> Self {
         let Some(objects) = objects else {
@@ -399,6 +424,7 @@ impl Node {
         let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
         bulk.offer(blocks_protocol());
         self.objects.serve_from(server);
+        objects.pull_through(NodeInstanceName::public(), &self.pulls);
         self
     }
 
@@ -429,6 +455,9 @@ impl Node {
                 _ = summary.tick() => self.flush_summaries(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
                 Some(hop) = self.forwarder.next_second_hop() => self.open_second_hop(hop),
+                work = self.pulls.next_work() => self
+                    .pulls
+                    .perform(work, &mut self.swarm, |gate| &mut gate.inner_mut().bulk),
                 Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
                 Some(finished) = self.mailbox_jobs.next_finished() => self.send_mailbox_answer(finished),
                 Some(connection) = self.replaced.recv() => self.guest_moved_from(connection),
@@ -529,6 +558,7 @@ impl Node {
                 self.bootstrap.opened(connection_id, peer_id, &endpoint);
                 self.guest.opened(connection_id, peer_id, &endpoint);
                 self.objects.connected(connection_id, &endpoint);
+                self.pulls.connected(connection_id, peer_id, &endpoint);
                 let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
                 self.forwarder
                     .connected(connection_id, peer_id, &endpoint, bulk);
@@ -546,6 +576,7 @@ impl Node {
                 self.scopes.forget(connection_id);
                 self.proofs.forget(connection_id);
                 self.objects.closed(connection_id);
+                self.pulls.closed(connection_id);
                 let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
                 self.forwarder.closed(connection_id, bulk);
                 let changed = self.bootstrap.closed(connection_id);
@@ -564,8 +595,14 @@ impl Node {
                 tracing::debug!(?peer_id, %error, "outgoing connection failed");
                 self.bootstrap.dial_failed(connection_id);
                 self.guest_dial_failed(connection_id, peer_id);
+                self.pulls.dial_ended(connection_id);
             }
-            SwarmEvent::Behaviour(event) => self.on_gated_event(event, events),
+            SwarmEvent::Behaviour(event) => {
+                if let GateEvent::NodeVerified { connection, .. } = event {
+                    self.pulls.is_ready(connection);
+                }
+                self.on_gated_event(event, events);
+            }
             _ => {}
         }
     }

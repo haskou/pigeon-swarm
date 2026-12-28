@@ -24,6 +24,8 @@ use crate::{
     port_registry::PortRegistry,
 };
 
+mod pause;
+
 const PUBLIC: &str = "/ip4/203.0.114.7/tcp/4001";
 const RELAY: &str = "/ip4/198.51.99.7/tcp/4001";
 

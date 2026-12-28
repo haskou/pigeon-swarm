@@ -44,6 +44,7 @@ use crate::{
     identity::NodeKeypair,
     node_proof::NodeProofGate,
     port_registry::PortError,
+    punch::{PunchRules, Punching},
     relay::server::RelayServer,
 };
 
@@ -115,8 +116,8 @@ mod behaviour {
     #![allow(missing_docs)]
 
     use super::{
-        BulkBehaviour, ConnectionGate, DirectoryCodec, MailboxV1Codec, NotifyBehaviour, Toggle,
-        identify, request_response,
+        BulkBehaviour, ConnectionGate, DirectoryCodec, MailboxV1Codec, NotifyBehaviour, Punching,
+        Toggle, identify, request_response,
     };
     use libp2p::{relay, swarm::NetworkBehaviour};
 
@@ -148,6 +149,8 @@ mod behaviour {
         pub relay: Toggle<relay::Behaviour>,
         /// The other side of it: this node asks relays and is reached through them.
         pub relay_client: relay::client::Behaviour,
+        /// Turns a connection through a relay into a direct one.
+        pub punch: Punching,
     }
 }
 
@@ -196,6 +199,8 @@ pub struct SwarmRelay {
     pub circuits: CircuitLimits,
     /// Grows by every byte of the connections of this node through relays.
     pub relayed_bytes: Arc<AtomicU64>,
+    /// What a peer behind a relay may ask of this node to get a direct connection.
+    pub punch: PunchRules,
 }
 
 /// Builds a swarm with the key of `identity`, the one copy that
@@ -248,6 +253,7 @@ pub fn build_swarm_with_identity(
         .transpose()
         .map_err(NodeError::build)?;
     let (circuits, relayed_bytes) = (relay.circuits, relay.relayed_bytes);
+    let punch_rules = relay.punch;
     let bulk_limits = BulkLimits::for_node(
         usize::try_from(gate.limits.max_established_incoming).unwrap_or(usize::MAX),
         max_streams_per_connection,
@@ -327,6 +333,7 @@ pub fn build_swarm_with_identity(
                         circuit_relay::Behaviour::new(key.public().to_peer_id(), config)
                     })),
                     relay_client,
+                    punch: Punching::new(key.public().to_peer_id(), punch_rules),
                 },
                 proof.policy,
                 proof.own,

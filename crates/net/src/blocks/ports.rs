@@ -8,10 +8,7 @@ use libp2p::{
     PeerId,
     futures::{AsyncRead, AsyncWrite},
 };
-use pigeon_proto::{
-    block_protocol::BlockRequest,
-    object_manifest::{OBJECT_HASH_BYTES, ObjectManifest},
-};
+use pigeon_proto::{block_protocol::BlockRequest, object_manifest::ObjectManifest};
 
 use super::reader::ReceivedBlock;
 use crate::bulk::OpenFailure;
@@ -43,15 +40,9 @@ pub trait BlockVerifier {
     /// has no such range.
     fn range(&self, first: u64, count: u64) -> Option<Self::Range>;
 
-    /// Checks the next block of `range` with the proof that came in front of it,
-    /// and gives the hash of the block in the tree. `None` refuses the block, and
-    /// with it the rest of the range.
-    fn accept(
-        &self,
-        range: &mut Self::Range,
-        proof: &[u8],
-        block: &[u8],
-    ) -> Option<[u8; OBJECT_HASH_BYTES]>;
+    /// Whether the next block of `range` is good with the proof that came in front
+    /// of it. `false` refuses the block, and with it the rest of the range.
+    fn accept(&self, range: &mut Self::Range, proof: &[u8], block: &[u8]) -> bool;
 }
 
 /// Why a node does not answer a request, or not go on with an answer.

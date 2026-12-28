@@ -62,10 +62,6 @@ impl Object {
         pattern(index, len)
     }
 
-    pub(super) fn leaf_hash(index: u64) -> [u8; OBJECT_HASH_BYTES] {
-        [0xa0 ^ low_byte(index); OBJECT_HASH_BYTES]
-    }
-
     /// The whole answer to a range: for each block `0x00`, the proof, the block.
     pub(super) fn answer(&self, first: u64, count: u64) -> Vec<u8> {
         (first..first + count)
@@ -119,19 +115,14 @@ impl BlockVerifier for Object {
         (count > 0 && end <= self.manifest.block_count()).then_some(first..end)
     }
 
-    fn accept(
-        &self,
-        range: &mut Range<u64>,
-        proof: &[u8],
-        block: &[u8],
-    ) -> Option<[u8; OBJECT_HASH_BYTES]> {
-        let index = range.next()?;
-        if proof == self.proof(index) && block == self.block(index) {
-            Some(Self::leaf_hash(index))
-        } else {
+    fn accept(&self, range: &mut Range<u64>, proof: &[u8], block: &[u8]) -> bool {
+        let is_good = range
+            .next()
+            .is_some_and(|index| proof == self.proof(index) && block == self.block(index));
+        if !is_good {
             *range = 0..0;
-            None
         }
+        is_good
     }
 }
 

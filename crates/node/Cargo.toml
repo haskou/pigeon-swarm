@@ -31,9 +31,9 @@ path = "src/main.rs"
 [dependencies]
 clap = { workspace = true }
 # `pnet` is on here only: no other crate holds the key of a private network
-# (ADR 0003 section 3.1). `relay` is on here only too, so the client programs keep
-# their package set.
-libp2p = { workspace = true, features = ["pnet", "relay"] }
+# (ADR 0003 section 3.1). `relay` and `dcutr` are on here only too, so the client
+# programs keep their package set.
+libp2p = { workspace = true, features = ["dcutr", "pnet", "relay"] }
 pigeon-crypto = { workspace = true }
 pigeon-net = { workspace = true }
 pigeon-node-charter = { workspace = true }

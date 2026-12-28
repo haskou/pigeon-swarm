@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The rows of `objects.db`: one for each object of a network, and one for the import that
-//! runs, which has no root until every block was read.
+//! The rows of `objects.db`: one for each object of a network that is held or ordered, and one
+//! for the import that runs, which has no root until every block was read. What a pull does with
+//! its row is in [`pulls`].
 
 use std::{io, path::Path, time::Duration};
 
@@ -12,21 +13,32 @@ use rusqlite::{Connection, OpenFlags, Row, Transaction, TransactionBehavior, par
 use super::{ImportError, ObjectStoreError, StoreCap, StoredObject};
 use crate::storage_policy;
 
+mod pulls;
+
+pub(super) use pulls::{Claimed, Reserved};
+
 /// How long a command or the node waits for a transaction of the other one.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// `network` is the name of the instance. The root and the manifest come together, and a held
-/// object has both.
+/// `network` is the name of the instance. `turn` is never given twice: it is the order in which
+/// the rows came, and it tells a row from a later one of the same object. The manifest and the
+/// stored bytes come together, and a pull that failed keeps both for a new order.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS objects (
+    turn INTEGER PRIMARY KEY AUTOINCREMENT,
     network TEXT NOT NULL,
     root BLOB CHECK (length(root) = 32),
-    state TEXT NOT NULL CHECK (state IN ('importing', 'held')),
+    state TEXT NOT NULL CHECK (state IN ('ordered', 'pulling', 'failed', 'importing', 'held')),
     manifest BLOB,
-    stored_bytes INTEGER NOT NULL CHECK (stored_bytes > 0),
+    stored_bytes INTEGER NOT NULL CHECK (stored_bytes >= 0),
+    peers TEXT,
+    reason TEXT,
     UNIQUE (network, root),
-    CHECK ((root IS NULL) = (manifest IS NULL)),
-    CHECK (state = 'importing' OR root IS NOT NULL)
+    CHECK (state = 'importing' OR root IS NOT NULL),
+    CHECK (state IN ('ordered', 'failed') OR (root IS NULL) = (manifest IS NULL)),
+    CHECK ((stored_bytes > 0) = (state = 'importing' OR manifest IS NOT NULL)),
+    CHECK ((peers IS NOT NULL) = (state IN ('ordered', 'pulling'))),
+    CHECK ((reason IS NOT NULL) = (state = 'failed'))
 ) STRICT;";
 
 /// One connection to the rows.
@@ -102,22 +114,28 @@ impl ObjectRows {
         Ok(())
     }
 
-    /// Writes the root and the manifest into the row of the import. `false`, and no change, when
-    /// `network` has the object already.
+    /// Writes the root and the manifest into the row of the import, in place of the row of a pull
+    /// of the same object, which ends with it. `false`, and no change, when `network` holds the
+    /// object already.
     pub(super) fn set_root(
         &self,
         network: &NodeInstanceName,
         manifest: &VerifiedManifest,
     ) -> Result<bool, ObjectStoreError> {
-        let root = manifest.object_root();
-        let named = self.while_absent(network, root, || {
-            self.connection.execute(
-                "UPDATE objects SET root = ?1, manifest = ?2 WHERE state = 'importing'",
-                params![root.as_bytes(), manifest.manifest().encode()],
-            )?;
-            Ok(())
-        })?;
-        Ok(named.is_some())
+        let root = manifest.object_root().as_bytes();
+        let transaction = self.begin()?;
+        transaction.execute(
+            "DELETE FROM objects WHERE network = ?1 AND root = ?2
+             AND state IN ('ordered', 'pulling', 'failed')",
+            params![network.as_str(), root],
+        )?;
+        let named = transaction.execute(
+            "UPDATE objects SET root = ?2, manifest = ?3 WHERE state = 'importing'
+             AND NOT EXISTS (SELECT 1 FROM objects WHERE network = ?1 AND root = ?2)",
+            params![network.as_str(), root, manifest.manifest().encode()],
+        )?;
+        transaction.commit()?;
+        Ok(named > 0)
     }
 
     /// The object of the import is whole on the disk: it is held from now on.
@@ -214,14 +232,15 @@ impl ObjectRows {
         Ok(Some(done))
     }
 
-    /// Deletes the row of the held object `root` of `network`; `false` when there is none.
+    /// Deletes the row of the object `root` of `network`, held or ordered, however far its pull
+    /// is. `false` when there is none. The row of an import stays: only its import ends it.
     pub(super) fn remove(
         &self,
         network: &NodeInstanceName,
         root: &ObjectRoot,
     ) -> Result<bool, ObjectStoreError> {
         let rows = self.connection.execute(
-            "DELETE FROM objects WHERE network = ?1 AND root = ?2 AND state = 'held'",
+            "DELETE FROM objects WHERE network = ?1 AND root = ?2 AND state <> 'importing'",
             params![network.as_str(), root.as_bytes()],
         )?;
         Ok(rows > 0)

@@ -18,7 +18,7 @@
 //! | refused | any block | [`BlockError::RangeRefused`] | refused |
 
 use pigeon_proto::object_manifest::{
-    MAX_OBJECT_MANIFEST_READ_BYTES, ManifestError, OBJECT_HASH_BYTES, ObjectManifest, ObjectRoot,
+    MAX_OBJECT_MANIFEST_READ_BYTES, ManifestError, ObjectManifest, ObjectRoot,
 };
 
 pub mod build;
@@ -210,7 +210,6 @@ impl RangeVerifier {
             index,
             is_last: index + 1 == block_count,
             bytes: block,
-            leaf_hash,
         })
     }
 }
@@ -221,7 +220,6 @@ pub struct VerifiedBlock<'block> {
     index: u64,
     is_last: bool,
     bytes: &'block [u8],
-    leaf_hash: [u8; OBJECT_HASH_BYTES],
 }
 
 impl<'block> VerifiedBlock<'block> {
@@ -241,13 +239,6 @@ impl<'block> VerifiedBlock<'block> {
     #[must_use]
     pub const fn bytes(&self) -> &'block [u8] {
         self.bytes
-    }
-
-    /// The hash of the block in the tree. A holder of all of them makes the
-    /// proofs of the object ([`build::BlockTree::from_leaves`]).
-    #[must_use]
-    pub const fn leaf_hash(&self) -> &[u8; OBJECT_HASH_BYTES] {
-        &self.leaf_hash
     }
 }
 

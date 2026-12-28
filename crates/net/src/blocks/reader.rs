@@ -11,7 +11,7 @@ use pigeon_proto::{
     block_protocol::{
         BlockRange, BlockRequest, RANGE_REQUEST_BYTES, RangeError, RequestError, RequestKind,
     },
-    object_manifest::{MAX_OBJECT_MANIFEST_READ_BYTES, OBJECT_HASH_BYTES},
+    object_manifest::MAX_OBJECT_MANIFEST_READ_BYTES,
 };
 
 use super::{
@@ -68,8 +68,8 @@ pub async fn read_manifest<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Vec<u
 pub struct ReceivedBlock {
     index: u64,
     is_last: bool,
+    proof: Vec<u8>,
     bytes: Vec<u8>,
-    leaf_hash: [u8; OBJECT_HASH_BYTES],
 }
 
 impl ReceivedBlock {
@@ -91,10 +91,11 @@ impl ReceivedBlock {
         &self.bytes
     }
 
-    /// The hash of the block in the tree, from the verifier.
+    /// The proof that came in front of the block and opened it. Whoever keeps the
+    /// block can serve it with this proof.
     #[must_use]
-    pub const fn leaf_hash(&self) -> &[u8; OBJECT_HASH_BYTES] {
-        &self.leaf_hash
+    pub fn proof(&self) -> &[u8] {
+        &self.proof
     }
 
     /// The checked ciphertext, without a copy.
@@ -200,17 +201,16 @@ impl<'a, S: AsyncRead + Unpin, V: BlockVerifier> RangeReader<'a, S, V> {
             .map_err(|_| AskError::Range(RangeError::TooManyBytes))?;
         let proof = read_vec(&mut self.stream, manifest.proof_len(index)).await?;
         let bytes = read_vec(&mut self.stream, block_len).await?;
-        let leaf_hash = self
-            .verifier
-            .accept(&mut self.check, &proof, &bytes)
-            .ok_or(AskError::Fault(AnswerFault::WrongBlock(index)))?;
+        if !self.verifier.accept(&mut self.check, &proof, &bytes) {
+            return Err(AskError::Fault(AnswerFault::WrongBlock(index)));
+        }
         self.next = index + 1;
         self.position = Position::Code;
         Ok(Some(ReceivedBlock {
             index,
             is_last: self.next == manifest.block_count(),
+            proof,
             bytes,
-            leaf_hash,
         }))
     }
 }

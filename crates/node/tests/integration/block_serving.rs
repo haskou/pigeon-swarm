@@ -31,7 +31,7 @@ use pigeon_net::{
     blocks::{AnswerTimeouts, AskError, BlockStream, ask_manifest, ask_range},
     bulk::BulkEvent,
 };
-use pigeon_node::{node::BehaviourEvent, node_proof::GateEvent};
+use pigeon_node::{node::BehaviourEvent, node_proof::GateEvent, objects::Checked};
 use pigeon_platform::data_dir::private_tempdir;
 use pigeon_proto::{
     block_protocol::{BlockRange, BlockRequest},
@@ -39,7 +39,6 @@ use pigeon_proto::{
 };
 
 use crate::{
-    block_download::holder::Checked,
     common::{
         NodeProcess, OPERATOR_KEY_BYTES, WAIT,
         client_swarm::node_swarm,
@@ -53,33 +52,33 @@ use crate::{
 };
 
 /// The protocol id, written out: a test does not take it from the code under test.
-const BLOCKS: &str = "/pigeon/blocks/1";
+pub(crate) const BLOCKS: &str = "/pigeon/blocks/1";
 const MAILBOX: StreamProtocol = StreamProtocol::new("/pigeon/mailbox/1");
 const LISTEN: [&str; 2] = ["--listen", "/ip4/127.0.0.1/tcp/0"];
-const STORE: [&str; 4] = [
+pub(crate) const STORE: [&str; 4] = [
     "--data-plane-store-cap",
     "16777216",
     "--data-plane-block-kib",
     "64",
 ];
-const PRIVATE: [&str; 2] = ["--private-network", "0a"];
+pub(crate) const PRIVATE: [&str; 2] = ["--private-network", "0a"];
 
 const BLOCK: usize = 65_536;
 /// 40 blocks of 64 KiB and one byte: ten times what a stream takes that nobody reads.
-const OBJECT_BYTES: usize = 40 * BLOCK + 1;
+pub(crate) const OBJECT_BYTES: usize = 40 * BLOCK + 1;
 const BLOCK_COUNT: u8 = 41;
 /// The answer for an object that the node does not serve.
-const UNAVAILABLE: [u8; 1] = [0x03];
+pub(crate) const UNAVAILABLE: [u8; 1] = [0x03];
 
 /// The bytes of the object `name`.
-fn object(name: u8) -> Vec<u8> {
+pub(crate) fn object(name: u8) -> Vec<u8> {
     let bytes = (0..=250_u8).cycle();
     [name].into_iter().chain(bytes).take(OBJECT_BYTES).collect()
 }
 
 /// A stream that `RawClient` opened, as the block protocol takes it. Nothing counts its places
 /// here.
-struct Asking(SubstreamBox);
+pub(crate) struct Asking(SubstreamBox);
 
 impl BlockStream for Asking {
     fn progress(&self) {}
@@ -114,16 +113,16 @@ impl AsyncWrite for Asking {
 }
 
 /// The data directory of a node.
-struct Data(tempfile::TempDir);
+pub(crate) struct Data(pub(crate) tempfile::TempDir);
 
 impl Data {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(private_tempdir().unwrap())
     }
 
     /// Stores the object `name` with the command of the owner, for the private network when
     /// `is_private`.
-    fn import(&self, name: u8, is_private: bool) -> ObjectRoot {
+    pub(crate) fn import(&self, name: u8, is_private: bool) -> ObjectRoot {
         let files = private_tempdir().unwrap();
         let file = files.path().join("object");
         fs::write(&file, object(name)).unwrap();
@@ -144,13 +143,13 @@ impl Data {
     }
 
     /// The file with the blocks of the object `root` of the public network.
-    fn blocks_file(&self, root: &ObjectRoot) -> PathBuf {
+    pub(crate) fn blocks_file(&self, root: &ObjectRoot) -> PathBuf {
         let name = format!("{}.blocks", hex::encode(root.as_bytes()));
         self.0.path().join("objects/public").join(name)
     }
 
     /// Starts the node with `options` and gives its public address.
-    fn serve(&self, options: &[&str]) -> (NodeProcess, Multiaddr) {
+    pub(crate) fn serve(&self, options: &[&str]) -> (NodeProcess, Multiaddr) {
         let options = [&LISTEN[..], options].concat();
         let node = NodeProcess::spawn(self.0.path(), &options);
         let address = node.listen_addr("/tcp/");
@@ -165,7 +164,7 @@ fn bytes_of(hex: &str) -> [u8; 32] {
 }
 
 /// A connection to `address` on which the proof of work of `key` verified.
-async fn node_class(address: &Multiaddr, key: &FastKey) -> RawClient {
+pub(crate) async fn node_class(address: &Multiaddr, key: &FastKey) -> RawClient {
     let peer = RawClient::connect_tcp_as(address, &key.keypair()).await;
     assert_answered(&peer, key).await;
     peer
@@ -178,7 +177,7 @@ async fn is_not_offered(peer: &RawClient) -> bool {
 }
 
 /// A stream of the block protocol.
-async fn blocks_stream(peer: &RawClient) -> Asking {
+pub(crate) async fn blocks_stream(peer: &RawClient) -> Asking {
     let stream = negotiate(peer.open().await.unwrap(), BLOCKS).await;
     Asking(stream.expect("the block protocol is not offered"))
 }
@@ -194,7 +193,7 @@ async fn first_byte(stream: &mut Asking, request: &BlockRequest) -> u8 {
 }
 
 /// Sends `request` as the only one of its stream and reads everything that comes back.
-async fn whole_answer(peer: &RawClient, request: &BlockRequest) -> Vec<u8> {
+pub(crate) async fn whole_answer(peer: &RawClient, request: &BlockRequest) -> Vec<u8> {
     let mut stream = blocks_stream(peer).await;
     stream.write_all(&request.encode()).await.unwrap();
     stream.close().await.unwrap();
@@ -205,17 +204,19 @@ async fn whole_answer(peer: &RawClient, request: &BlockRequest) -> Vec<u8> {
 }
 
 /// Every block of the object `root`.
-fn all_blocks(root: ObjectRoot) -> BlockRequest {
+pub(crate) fn all_blocks(root: ObjectRoot) -> BlockRequest {
     BlockRequest::Range(root, BlockRange::new(0, BLOCK_COUNT).unwrap())
 }
 
-/// The bytes of a whole answer to [`all_blocks`]: for each block the code, the proof of six
-/// hashes (none of the last block but its one sibling on the top) and the block.
-const ALL_ANSWER_BYTES: usize = 40 * (1 + 6 * 32) + (1 + 2 * 32) + OBJECT_BYTES;
+/// The bytes of a whole answer to [`all_blocks`]: for each block the code, the proof and the
+/// block. The tree has 32 blocks on its left, with six hashes each, and nine on its right:
+/// eight with five hashes and the last one with two.
+pub(crate) const ALL_ANSWER_BYTES: usize =
+    32 * (1 + 6 * 32) + 8 * (1 + 5 * 32) + (1 + 2 * 32) + OBJECT_BYTES;
 
 /// Asks on `stream` for the manifest of `root` and then for its last three blocks, and checks
 /// them with the real verifier.
-async fn fetch(mut stream: Asking, root: ObjectRoot, name: u8) -> Result<(), AskError> {
+pub(crate) async fn fetch(mut stream: Asking, root: ObjectRoot, name: u8) -> Result<(), AskError> {
     let timeouts = AnswerTimeouts::default();
     let manifest = ask_manifest(&mut stream, &root, &timeouts).await?;
     let manifest = VerifiedManifest::open(&root, &manifest).expect("the manifest of the root");

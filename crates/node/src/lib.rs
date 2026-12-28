@@ -52,6 +52,7 @@ pub mod objects;
 pub mod peer_cache;
 pub mod port_registry;
 pub mod private_network;
+pub mod punch;
 pub mod read_auth;
 pub mod records;
 pub mod registration;

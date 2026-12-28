@@ -54,8 +54,9 @@ The claim table below says what each actor can learn and what it cannot.
 | Node host | The accounts that claim and reclaim the node, the old one and the new one (not built yet) | — |
 | Members and administrators of two networks | The owner account that each admission records (not built yet), so every owner's member nodes in both networks; for an administrator also the node named by its attestation (not built yet; ADR 0023 R7) | — |
 | Member node of a private network | Which witnesses are online and when, from their votes and head messages (not built yet; ADR 0024 R-W7) | Any key |
-| Forwarder: the node that passes bulk data between two nodes that cannot reach each other (built, off unless the operator turns it on; the two ends are built as code that no node runs yet, because no node downloads blocks, so no data goes this way yet; [ADR 0040](../adr/0040-member-node-forwarding.md)) | By design, who talks to whom, as ids of nodes and not of accounts: the `PeerId` and the address of both nodes, which data-plane protocol they speak, and the time, size and direction of the traffic, so perhaps the size of the object. Its answers tell the node that asks something too: a success says that the target is online and linked to this forwarder, which a public target publishes itself in its circuit addresses; a refusal has one code for a target that is unknown, not connected, busy or unwilling, but the time of the answer can tell a target that refused from one that is not there. On a private network the target trusts the forwarder that the asking node holds the network key (*closes it:* the membership gate, milestone M3; before it nothing in the code refuses that, but nothing shipped makes the key file that a private instance needs, and the work that first gives an operator one comes after the gate or keeps forwarding refused there) | Read, change or invent a byte, take the place of either node, or see which object is asked for: the two nodes run TLS with each other through it. Choose its victims: a target takes paths only over connections that it opened itself. In the public network a node that can be reached directly has none for this and takes no path; in a private network every node that lists peers takes paths over its connections to them, reachable or not, at most 4 for each and 32 in all. Gain more than this row by blocking the direct way between two nodes. Join two networks. It can drop, delay and refuse; the data then comes from another node or the read ends in `ObjectUnavailable`, never through the circuit relay |
-| Circuit relay: a node of the public network that passes signalling between two nodes that cannot reach each other yet (off by default) | By design, who wants to talk to whom, as ids of nodes and not of accounts: both `PeerId`s, both addresses, the time, and the number of bytes, at most 64 KiB for each circuit. It knows which nodes cannot be reached directly, and those nodes publish that themselves in their circuit addresses | Read or change a byte, or take the place of either node: both nodes run TLS 1.3 with X25519MLKEM768 with each other through it, and each proves its node key and its proof of work before anything else is said. Carry files, messages or directory requests: on such a connection a node offers and accepts only the proof exchange, `identify` and, when it is built, hole punching, and every other protocol is refused in both directions, so bulk data never goes through a relay; a circuit also ends at 64 KiB, less than one data block. Choose its nodes: a node asks for a place only at relays that it dialed itself, at most 3 by default, in different address groups. It can refuse, delay and drop |
+| Forwarder: the node that passes bulk data between two nodes that cannot reach each other (built, off unless the operator turns it on; the two ends are built as code that no node runs yet: a node pulls an object over direct connections only, and forwarding is not wired to it, so no data goes this way yet; [ADR 0040](../adr/0040-member-node-forwarding.md)) | By design, who talks to whom, as ids of nodes and not of accounts: the `PeerId` and the address of both nodes, which data-plane protocol they speak, and the time, size and direction of the traffic, so perhaps the size of the object. Its answers tell the node that asks something too: a success says that the target is online and linked to this forwarder, which a public target publishes itself in its circuit addresses; a refusal has one code for a target that is unknown, not connected, busy or unwilling, but the time of the answer can tell a target that refused from one that is not there. On a private network the target trusts the forwarder that the asking node holds the network key (*closes it:* the membership gate, milestone M3; before it nothing in the code refuses that, but nothing shipped makes the key file that a private instance needs, and the work that first gives an operator one comes after the gate or keeps forwarding refused there) | Read, change or invent a byte, take the place of either node, or see which object is asked for: the two nodes run TLS with each other through it. Choose its victims: a target takes paths only over connections that it opened itself. In the public network a node that can be reached directly has none for this and takes no path; in a private network every node that lists peers takes paths over its connections to them, reachable or not, at most 4 for each and 32 in all. Gain more than this row by blocking the direct way between two nodes. Join two networks. It can drop, delay and refuse; the data then comes from another node or the read ends in `ObjectUnavailable`, never through the circuit relay |
+| Circuit relay: a node of the public network that passes signalling between two nodes that cannot reach each other yet (off by default) | By design, who wants to talk to whom, as ids of nodes and not of accounts: both `PeerId`s, both addresses, the time, and the number of bytes, at most 64 KiB for each circuit. It knows which nodes cannot be reached directly, and those nodes publish that themselves in their circuit addresses | Read or change a byte, or take the place of either node: both nodes run TLS 1.3 with X25519MLKEM768 with each other through it, and each proves its node key and its proof of work before anything else is said. Carry files, messages or directory requests: on such a connection a node offers and accepts only the proof exchange, `identify` and hole punching, and every other protocol is refused in both directions, so bulk data never goes through a relay; a circuit also ends at 64 KiB, less than one data block. Choose its nodes: a node asks for a place only at relays that it dialed itself, at most 3 by default, in different address groups. It can refuse, delay and drop |
+| A node that asks for a direct connection through a relay | At most 4 public addresses of the node it asks, with the port its router uses (with `--allow-internal-addresses` also an internal one that others reported), and its listen addresses, as every node that connects learns them. Any node with a valid proof of work can ask; a node that must not tell its address runs with `--relays 0` and lists no peer behind a relay | Take over anything of the relayed connection: the direct one makes its own TLS handshake, its own node proof and its own class. Make the node connect into its own network, as far as the node knows that network: private addresses and ports below 1024 are refused (with `--allow-internal-addresses` only the internal addresses of the node itself are), and so is every address in the IPv4 /24 or IPv6 /48 of an address that the node listens on, that its operator named or that a node it dialed reported. Reports can be false, so a node takes an IPv6 address only when it listens on a public IPv6 address itself or its operator named one. One refused address refuses the whole request. Get around a connection limit: the node that was asked counts the connection as an incoming one |
 | Reader of a node's capacity declaration: a member of a private network, any dialer of a public node; and a node asked by a holder probe (not built yet; [ADR 0033 §2.1 and §2.3](../adr/0033-swarm-placement-capacity-and-loss.md)) | The quota the node offers to the network, its fill level in four buckets (the warning thresholds reached, 0 to 3), its archive flag and when it signed the record; in the public network any dialer learns it, so which nodes are big (ADR 0033 R6). A node asked by `Have`: the key hash of the object asked for and that the asker looks for it, which is why the computed holders are asked first | The accounts, the content, which objects the node holds beyond the key asked for; a declaration cannot make a node weigh more than the cap of four times the median quota (ADR 0033 §2.4) |
 | Member of a private network that holds or freezes every rendezvous slot of each epoch (ADR 0010 §2.3), or a network where no member gets a slot (not built yet; [ADR 0033 §2.3 and T13](../adr/0033-swarm-placement-capacity-and-loss.md)) | Nothing about the capacity of the others; it disables the rendezvous layer until it is expelled (ADR 0010) | Zero the placement weight of the other members: a member's capacity declaration also travels on a fetch over the membership-gated connection, from that member or from any member that holds it, and a reader keeps the newest valid record from any carrier; a relaying member cannot forge it or roll it back; it can give a reader with no entry an older live record, the stale record of ADR 0033 T8. **Bound:** a member that no reader reaches over the gate, directly or through a holder, for 24 h (`declaration_ttl`) weighs zero in that reader's view, which is the gone rule; at most two fetches per member per hour (the member, then one holder in turn), at most the member count times 132 bytes per asking member per hour at the answerer, no disk read |
 | Node that is asked for an account and then not used | That this account was asked for, from this internet address and at this time: before the desktop client saves a node as the entry node of an account that is on another node already, it asks that node for the identity document of the account ([desktop client, rule 19](desktop-client.md#24-the-settings-file)). The app says so on the Nodes page and while it asks, and the check of a typed node alone names no account | From the ask alone: which node the account is on, the contacts, any text. The account number lets the node ask other nodes for the records of the account, which are public. The ask publishes nothing and goes over a connection of its own |
@@ -1207,10 +1208,18 @@ carries an ignore for it.
 **Node secrets at rest ([ADR 0031](../adr/0031-node-key-at-rest.md), option B; built).** *Attacker:* whoever gets a copy of the node's data directory: a backup, a volume or disk snapshot, a copied Docker volume. *Bound:* the per-network identity key, the node secret and the `pnet` key are on disk only sealed under the operator key, which lives in an owner-only file outside the data directory; a copy of the data directory alone yields no secret, and a restore without the key file does not start. *Inherent:* the seal gives nothing against host root, a container escape, a reader of the node's memory, or a copy that also holds the operator key file (a host-level backup or snapshot); a writer of the data directory can put back an older sealed file, because the seal has no rollback counter. Operators keep the key file out of every backup of the data directory. The `pnet` key of a private network is built and loaded from its sealed file at start, and libp2p-pnet keeps it in memory, in copies that nothing wipes (ADR 0031, residual R4). This is not the tag that "Why this is accepted" above refuses as "only the look of one": that tag would sit with its key on the disk the attacker writes, and here the key file is outside the directory that the attacker of a copy reads.
 
 **Large objects at rest ([ADR 0009 section 2.10](../adr/0009-data-plane.md#210-objects-of-a-node); built).** *What it
-is:* the owner of a node can store files as objects. The node keeps the bytes as they were given to it, so the owner
+is:* the owner of a node can store files as objects, and can order the node to pull an object from other nodes. The node keeps the bytes as they were given to it, so the owner
 must encrypt a file before he stores it; the command says so and cannot check it. *Attacker:* whoever reads the data
 directory or a copy of it. *What he learns:* the ciphertext, and from the names and the database the object root, the
-length and the network of each object. Whoever knows a root can recognise the object at another node. *What he does not
+length and the network of each object. Whoever knows a root can recognise the object at another node. From an order of a
+pull he learns more: the 1 to 8 addresses that the owner named, each with a `PeerId`, so which nodes the owner expects to
+have that object. They are in the row of the object in `objects.db`, in the clear, from the order until the pull ends,
+and no longer than the owner leaves the order there: a finished pull, a failed one and `object remove` each wipe them from
+the database file (`secure_delete`), though freed blocks of the disk can keep them as they keep a root (below). A failed
+pull leaves the root, the reason and the number of nodes asked until the owner orders again or removes it. The file is
+`0600`, so on a running host only the user of the node and root read it. The log lines about a pull name neither the object
+nor a node. Each instance of the node logs the `PeerId` of each peer that it connects to, so also of a node that it pulls from.
+*What he does not
 learn:* the content, without the key of the file, and the name of the file. A writer of the data directory can damage,
 remove or add objects. A reader refuses each changed block, because it checks every block against the object root.
 
@@ -1228,7 +1237,8 @@ connection with a burst of 20 ([ADR 0021 §2.0](../adr/0021-mailbox-write-permis
 limits"). A connection that this node opened in the listener role counts as an incoming one everywhere: limits, bootstrap,
 peer cache, request shares ([ADR 0034 §2.4](../adr/0034-node-peerid-proof-of-work.md#24-d-where-the-proof-travels-and-when-a-peer-checks-it)).
 It holds no handshake slot: the gate checks the total before the dial, and every limit of an established connection
-once it is open. The node makes no such dial yet, because hole punching is not built.
+once it is open. A node makes such a dial when a peer that reached it through a relay asks for a direct connection
+("Hole punching" below).
 The gate acts after the transport accepted the connection. The things it does not close are recorded here.
 Each one says what an attacker can do, the bound today, and what closes it.
 
@@ -1291,7 +1301,8 @@ Each one says what an attacker can do, the bound today, and what closes it.
   peers dialed open while nothing runs on them, those of its `--private-peer` list first; every other connected peer
   needs a slot again after about a minute. A node also keeps the connections that it dialed to its own list open at its
   end, which takes no slot of it and lasts until the other end closes them. The dials of the node to its own
-  `--private-peer` list still go out and take no slot. The apps of people do not use this listener: they reach a private
+  `--private-peer` list still go out and take no slot. A pull adds dials only to nodes of that list that it has no
+  connection to ("The connections of a pull", below). The apps of people do not use this listener: they reach a private
   network through the client endpoint, which is the public instance and has its own pool. Pinned by
   `the_public_limits_beside_private_networks_are_those_of_the_threat_model`,
   `one_ipv6_32_never_holds_the_stranger_slots_beside_three_networks_and_two_do`,
@@ -1445,7 +1456,7 @@ Each one says what an attacker can do, the bound today, and what closes it.
   `yamux` reads the body of one data frame per connection, up to 1 MiB, before it checks the stream window: 118 MiB at 118 connections, a term of its own in the sum. **The terms of ADR 0021 §2.14 sum to
   1.74 GiB (1.81 GiB with the 64 MiB baseline of the measurement tests; 1.80 and 1.86 GiB with a QUIC listener on), under 2 GiB:** the system, the connections in their handshake, the `--peer` connections the node dials, the certificate each connection keeps (at most 64 KiB) and the node's bounded tables
   are outside that sum (ADR 0021 §2.14), so a 2 GiB host with QUIC off leaves about 198 MiB for them (the host the defaults are sized
-  for, not measured) and with QUIC on about 145 MiB, too little. The stores of 3 private networks add 98 MiB of page caches and 35 MiB of members in memory: 1.94 GiB with the baseline, about 64 MiB left (12 MiB with QUIC on), too little; the guide gives the memory or the limits (ADR 0021 §2.14). A node that stores large objects needs 33.75 MiB more to serve them, and 2.56 MiB more for each private network, so a 2 GiB host with QUIC off leaves about 164 MiB and not 198 (computed).
+  for, not measured) and with QUIC on about 145 MiB, too little. The stores of 3 private networks add 98 MiB of page caches and 35 MiB of members in memory: 1.94 GiB with the baseline, about 64 MiB left (12 MiB with QUIC on), too little; the guide gives the memory or the limits (ADR 0021 §2.14). A node that stores large objects needs 33.75 MiB more to serve them, and 2.56 MiB more for each private network, so a 2 GiB host with QUIC off leaves about 164 MiB and not 198, and about 152 MiB while it pulls an object, which takes 12 MiB. The up to 8 connections that a pull dials are outside the sum like those to `--peer` nodes (computed).
   A host with less memory, or with QUIC on or private networks at 2 GiB, lowers `--max-incoming-connections` (guide, "Memory a node needs"). The memory is held beyond the
   two protocol budgets, so on such a host it is an availability effect (the node is killed for memory, or evicts its cache) and no
   data is exposed, stored or acknowledged. The cost of the attacker is the connections (the prefix and slot limits above) and the
@@ -1633,6 +1644,34 @@ Each one says what an attacker can do, the bound today, and what closes it.
 - *Closes it:* the distributed denial-of-service run work, before Gate M5, which measures it; and placement (milestone
   M2.5), which gives each object other holders.
 
+**The connections of a pull (only on a node whose owner set a store cap).**
+
+A node dials for a pull only when its owner ordered one on the host, and only the addresses of that order. No peer can
+start a pull, name an address or change one: an order is a row in the data directory, and no request of a peer writes it.
+
+- *How many:* one pull runs at a time, and an order names 1 to 8 nodes, so a pull has at most 8 dials at a time, one for
+  each node that no direct connection leads to. It dials for the manifest, and once more before the blocks. They take no
+  slot of an incoming connection at this node, and one at the node that is dialed, inside its limits. Nothing keeps them
+  open for the pull on the public network: an idle one closes after `--idle-timeout-secs`, 60 s by default.
+- *To whom:* each address names the `PeerId` that must answer, and none goes through a circuit relay. An address is dialed as
+  the owner wrote it, also one in the local network: the dial filter is for addresses that somebody else wrote. On a private
+  network only the nodes of `--private-peer` are dialed. An owner who takes an address from somebody else lets that person
+  choose whom the node dials, as with `--peer`.
+- *What the dialed nodes learn:* the address and the `PeerId` of this node, and the object root. Every node of the order
+  that can be reached learns them at once, because all are asked for the manifest at the same time, also those that do not
+  hold the object. A node that is asked for blocks learns which ones
+  ([ADR 0009 §2.9](../adr/0009-data-plane.md#29-the-block-protocol-request-answer-and-download)).
+- *What they can do:* answer slowly or not at all. A node that stalls keeps the pull from no other node of the order: each
+  has its own tries for the manifest, and the search for it ends after 120 seconds. A node that gives just enough blocks
+  holds the one place for a pull, and up to 16 orders wait behind it, until the owner removes the order. A wrong block is
+  refused, and its node is left out. Availability only. *Closes it:* inherent: the owner picks the nodes, and
+  `object remove` ends the pull within a second.
+- *The start of a node:* such a connection counts like one to a `--peer` node. While it is open and its node is
+  proven, no new round of the cache or the invitation starts, and it writes nothing into the peer cache.
+- *A relay for this node:* a node that nobody can reach may ask the node that it pulls from for a place, when that one is
+  a relay ("The circuit relay", below), because it opened the connection itself. The connection then stays open as long as
+  the place, and that relay learns and can do what every relay can.
+
 **The circuit relay (off unless the operator turns it on).**
 
 A node with `--relay-server true` keeps places for nodes that nobody can reach, 32 by default, and passes signalling to
@@ -1664,7 +1703,8 @@ security handshake. No circuit takes a share of a source prefix at the node that
 relay is not the address of the peer; such connections have caps of their own, 2 for each relay and 6 in all, and a node
 that dials through a relay has 4 more. One peer has one. A connection through a relay lasts 30 seconds and at most
 128 KiB, both directions together, and holds at most 6 streams, and the node that it reaches counts this itself. On it a
-node offers and accepts only the proof exchange and `identify`, and refuses every other protocol in both directions.
+node offers and accepts only the proof exchange, `identify` and hole punching, which only the node that was asked opens,
+and refuses every other protocol in both directions.
 Without a valid proof of work it ends at the deadline of the proof, 5 seconds by default, and it never counts as the
 connection of a client.
 
@@ -1682,6 +1722,21 @@ connection of a client.
   today:* the node picks only relays that it dialed itself, in different address groups; reading or changing its traffic
   stays impossible. *Closes it:* the discovery work of milestone M2.4, which gives a node peers from more than one
   source.
+
+**Hole punching.** Through a relay two nodes agree to connect to each other at the same moment, over TCP only. The node
+that was asked takes part in 8 such requests at once and then in 6 a minute, over all its relays; each one names at most
+4 addresses and is tried 3 times, 5 seconds each. The requests are one share for all peers, so one of them can use it up
+and the others get no direct connection for that time. The connection counts against the total, the reserve and the
+shares of each source prefix of the node that was asked, and closes after 5 seconds without a valid proof. The relayed
+connection ends as soon as there is a result.
+
+- **Residual HP1, a node can be made to knock at a third party.** *Attacker:* somebody with a node key and a valid
+  proof. *Bound today:* at the node that was asked, at most 32 addresses at once and then 24 a minute, each dialed up to
+  3 times, and the operating system repeats an unanswered TCP opening within the 5 seconds of a try. It sends nothing the
+  attacker chose. The node that asked dials only for a peer that its operator listed behind a relay, at most 4 addresses
+  up to 3 times for each relayed connection, and sends its own TLS greeting where somebody answers. Such a peer can
+  repeat that without the pause of 10 minutes when it also connects directly each time. *Closes it:* the distributed
+  denial-of-service run of milestone M5, which measures it before the numbers can grow.
 
 **Stated residuals of the node limits, as accepted or stated.**
 
@@ -2568,14 +2623,17 @@ Custom constructions, although based on standard primitives, that require extern
   carry them ([ADR 0009 section 2.9](../adr/0009-data-plane.md#29-the-block-protocol-request-answer-and-download)),
   and the file in which a node keeps the proof of each block that it stores
   ([ADR 0009 section 2.10](../adr/0009-data-plane.md#210-objects-of-a-node)), and the charge of what a node serves to
-  three keys: the peer, its source prefix or the forwarded paths, and the network (built; nothing asks for a block yet);
+  three keys: the peer, its source prefix or the forwarded paths, and the network (built);
 - member-node forwarding: two streams joined at a third node, with the libp2p TLS handshake between the two ends inside
   them, a 40-byte frame that opens each hop and an opening frame inside the end-to-end channel
   ([ADR 0040](../adr/0040-member-node-forwarding.md), Accepted; its checklist is its section 4.1)
   (built; no node opens or takes a path yet);
 - the circuit relay of the public network: the vendored `libp2p-relay` with the changes of its `PIGEON-PATCH.md`
-  (built), the closed list of protocols on a relayed connection, which are the node proof and `identify` (built), and
-  the rule that a node pays for its relay streams with its own bulk places (built).
+  (built), the closed list of protocols on a relayed connection, which are the node proof, `identify` and hole punching
+  (built), the rule that a node pays for its relay streams with its own bulk places (built), and the wrapper around the
+  released `libp2p-dcutr`: one instance for each circuit, its address rules, and the direction rule of
+  [ADR 0034 §2.4](../adr/0034-node-peerid-proof-of-work.md#24-d-where-the-proof-travels-and-when-a-peer-checks-it)
+  (built).
 
 The checklist of the node ownership attestation, the administrator consent and the reclaim code is
 [ADR 0023 §2.8](../adr/0023-node-reclaim-and-administrator-replacement.md#28-custom-construction-checklist-the-attestation-the-consent-and-the-reclaim-code).
@@ -2818,3 +2876,5 @@ Each row records a change to this page. The page still makes no decisions; the d
 | 2026-12-28 | [Node guide](../guide/node.md#nodes-behind-a-router-and-the-circuit-relay) | What a connection through a relay may carry and cost at the node that it reaches. Section 2.1: the row of the circuit relay. Section 2.9: "The circuit relay", the limits at the end of a circuit. Section 3: the closed list of protocols is built. No other text changed and no bound changed |
 | 2026-12-28 | [Node guide](../guide/node.md#nodes-behind-a-router-and-the-circuit-relay), [ADR 0009 §2.8](../adr/0009-data-plane.md#28-bulk-streams-how-many-and-what-a-full-node-does) | A node that nobody can reach asks relays for a place. Section 2.1: the row of the circuit relay, who picks a relay. Section 2.9: "The circuit relay", whom a node asks and what its relay streams cost, a guest on a new connection, and the new residual RL3. Section 3: the rule on the bulk places is built. No other text changed and no bound changed |
 | 2026-12-28 | [ADR 0009 §2.10](../adr/0009-data-plane.md#210-objects-of-a-node), [ADR 0021 §2.14](../adr/0021-mailbox-write-permission.md) | A node with a store cap serves its objects to other nodes. Section 2.9: "The bytes of a day for stored objects used up", "With private networks" (what the instance serves and which connections stay open), the memory of serving, and the lower rate that holds the receive windows with bulk streams. Section 3: the charge to three keys. No other bound changed |
+| 2026-12-28 | [Node guide](../guide/node.md#nodes-behind-a-router-and-the-circuit-relay), [ADR 0034 §2.4](../adr/0034-node-peerid-proof-of-work.md#24-d-where-the-proof-travels-and-when-a-peer-checks-it) | Two nodes that met through a relay open a direct connection. Section 2.1: the row of the circuit relay, and a new row for a node that asks for a direct connection. Section 2.9: "Hole punching" with the residual HP1, and the protocols on a relayed connection in "The circuit relay". Section 3: the wrapper around `libp2p-dcutr`. No other text changed and no other bound changed |
+| 2026-12-28 | [ADR 0009 §2.10](../adr/0009-data-plane.md#210-objects-of-a-node), [ADR 0021 §2.14](../adr/0021-mailbox-write-permission.md) | The owner of a node can order it to pull an object from other nodes. Section 2.8: `objects.db` holds the addresses of an order until its pull ends. Section 2.9: new "The connections of a pull", the dials in "With private networks", and the 12 MiB of a pull. Section 2.1, the row of the forwarder, and section 3: a node asks for blocks now, over direct connections only. No other bound changed |

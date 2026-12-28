@@ -55,7 +55,7 @@ pub struct LogCap {
 ///
 /// `rustls` is not here: its log macros are compiled out in this build (its `logging` feature
 /// is off) and it logs through `log`, not `tracing`.
-pub const LOG_CAPS: [LogCap; 7] = [
+pub const LOG_CAPS: [LogCap; 8] = [
     LogCap {
         target: "libsignal",
         ceiling: LogLevel::UpToWarn,
@@ -107,6 +107,14 @@ pub const LOG_CAPS: [LogCap; 7] = [
                  node is told, so the node cannot count it and a peer could write a line per \
                  stream; the cap hides the other warnings of this crate too",
     },
+    LogCap {
+        target: "libp2p_dcutr",
+        ceiling: LogLevel::UpToError,
+        reason: "`warn!(\"New inbound connect stream while still upgrading previous one\")` in \
+                 handler/relayed.rs fires once for every exchange a peer opens beside a running \
+                 one, before the node is told; the cap also hides the `debug` that prints the \
+                 addresses a peer named",
+    },
 ];
 
 #[cfg(test)]
@@ -137,6 +145,7 @@ mod tests {
                 ("libp2p_request_response", LogLevel::UpToError),
                 ("libp2p_identify", LogLevel::UpToError),
                 ("libp2p_relay", LogLevel::UpToError),
+                ("libp2p_dcutr", LogLevel::UpToError),
             ]
         );
     }

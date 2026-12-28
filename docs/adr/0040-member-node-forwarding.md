@@ -2,7 +2,8 @@
 # ADR 0040 — Member-node forwarding: two nodes that cannot reach each other move bulk data through a third node of the same network, inside a channel that the third node cannot open
 
 - Status: **Accepted** (2026-12-27). The forwarder is built and runs on the public network and on each private one. The
-  two ends are built and tested, and no node runs them yet, because no node downloads blocks: no node asks a
+  two ends are built and tested, and no node runs them yet: a node that pulls an object uses direct connections only
+  ([ADR 0009](0009-data-plane.md) section 2.10), and forwarding is not wired to it. So no node asks a
   forwarder, and each one refuses a delivery. Section 10 says what is where.
 - Custom construction: **yes, for external review.** The joined pair of streams, the 40-byte frame that opens it, the
   opening frame inside the end-to-end channel, and the use of the libp2p TLS handshake on a path that is no libp2p
@@ -49,7 +50,7 @@ What the code has today, and what each rule below can hold on to:
 | A dial to a private, loopback or link-local address is refused on the public instance. | `check_dial`, `crates/net/src/dial_filter.rs` |
 | A node of the public network proves 28 bits of work with 9 bytes; a check costs about 4.2 µs. | `pigeon_crypto::node_pow`, ADR 0034 |
 | Each private network has a swarm, a key and a port of its own, and a gate that denies every connection it does not name. | `crates/node/src/private_network/` |
-| The node opens a data-plane stream only as a forwarder. No DCUtR and no AutoNAT runs; both come before forwarding. The circuit relay is built and off by default, and a node that nobody can reach asks up to 3 for a place. | `crates/node/src/node/swarm.rs`, `crates/node/src/forwarding/` |
+| The node opens a data-plane stream as a forwarder, and over a direct connection for a pull that its owner ordered ([ADR 0009](0009-data-plane.md) section 2.10). No AutoNAT runs. The circuit relay is built and off by default, a node that nobody can reach asks up to 3 for a place, and two nodes that meet through a relay try to connect directly (DCUtR, built). | `crates/node/src/node/swarm.rs`, `crates/node/src/punch.rs`, `crates/node/src/forwarding/`, `crates/node/src/objects/` |
 
 ## 2. Decision
 
@@ -75,7 +76,8 @@ one round of DCUtR, 10 s. These are one and two times the handshake timeout of t
 have failed. A target that gives no direct address skips the first part. A private instance has no DCUtR, so it falls
 back after 5 s. The result is kept for 10 minutes, so the next ranges do not wait again; then the direct way is tried
 again beside the running paths. A direct connection to the target clears the result at once. At most 256 results are
-kept, and the oldest leaves first.
+kept, and the oldest leaves first. The round of DCUtR is built. It has a result of its own for each relayed connection,
+and a requester waits for that result or for the 10 s, whichever comes first; the requester is not built yet.
 
 **Who.** The target chooses its forwarders, and the requester uses one of them:
 
@@ -604,9 +606,9 @@ How the text above is read where it leaves a choice:
   switch in either position; the other end keeps them only when it forwards. The links of a public target need the
   reservations of a node at relays.
 
-- **Hole punching** counts as failed at once while a node does not do it (row 2).
+- **Hole punching** counts as failed at once where a node does not do it, as on a private network (row 2).
 - **A relayed connection** never carries a stream of a path, so a source behind one has no stream to give and must not be
   offered to a download.
 
-What is not wired, because no node downloads blocks: the two rounds of section 2.1 before the fallback, the
+What is not wired, because a pull uses direct connections only (ADR 0009 section 2.10): the two rounds of section 2.1 before the fallback, the
 dial to a forwarder that an address names, and the streams that a forwarder brings to a target.

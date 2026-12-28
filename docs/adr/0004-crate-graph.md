@@ -425,6 +425,9 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    list of the parents of `rand` (ADR 0013 row 18). Cargo unifies features over the workspace, so a build of the whole
    workspace compiles `pnet` below the other users of `libp2p` too; none of them can hold a network key, which only
    `pigeon-node` opens.
+10. **Hole punching.** `pigeon-node` alone turns on the `dcutr` feature of `libp2p`, in its own manifest. It adds one
+    package to the lock, pinned by version in `deny.toml`: `libp2p-dcutr` 0.15.0, unmodified. It has no cryptography, no
+    random numbers and no edge to a package that the lock did not have, so it needs no exception.
 
 **Consequences.** Adding a native toolkit anywhere but under `pigeon-crypto` fails `just guards` until an
 amendment adds an entry, reviewed as a security change. The feature-unification effect on `Cargo.lock` and the

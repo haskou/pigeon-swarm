@@ -11,7 +11,7 @@
 //! revokes the admission tokens of the node on a data directory and runs no node;
 //! `pigeon-node network-member` adds, removes and lists the accounts of a private
 //! network, also beside the running node; `pigeon-node object` stores, lists and removes
-//! the objects of the node, also beside it;
+//! the objects of the node, also beside it, and orders the running node to pull one;
 //! `pigeon-node invitation create` makes the public invitation of a stopped node.
 //!
 //! `pigeon-node health` does not run a node: it exits 0 only if the node on the
@@ -73,6 +73,7 @@ use pigeon_proto::identity_records::NetworkId;
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::mpsc,
+    task::JoinSet,
 };
 
 /// The status file of a previous run could not be removed.
@@ -383,6 +384,19 @@ fn open_objects(config: &Config) -> Result<Option<ObjectServing>, Box<dyn std::e
     Ok(Some(ObjectServing::open(&config.data_dir, limits)?))
 }
 
+/// Makes the pulls that the owner orders, on a node that stores objects. After every instance is
+/// there: an order of a network that is not ends as failed. They end when the set is dropped.
+fn start_pulls(
+    config: &Config,
+    objects: Option<&ObjectServing>,
+) -> Result<JoinSet<()>, Box<dyn std::error::Error>> {
+    let mut pulls = JoinSet::new();
+    if let Some((objects, cap)) = objects.zip(config.data_plane()?.store_cap) {
+        pulls.spawn(objects.pulls(cap));
+    }
+    Ok(pulls)
+}
+
 /// The instances of the private networks `opened`, each with its own objects.
 fn private_instances(
     config: &Config,
@@ -490,6 +504,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .serving_networks(networks)
         .serving_objects(objects.as_ref());
     let private_instances = private_instances(&config, private_networks, objects.as_ref())?;
+    let _pulls = start_pulls(&config, objects.as_ref())?;
     // Frees the budget of expired intro blobs in queues nobody writes to or
     // reads; an expired blob is never served whether or not this ran.
     let sweeping = tokio::spawn(run_expiry_sweep(mailbox_v1.intro, sweep_interval));
@@ -516,7 +531,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
             ended = private_networks.ended() => failed = Some(ended),
         }
     };
-    node.run(shutdown, events).await;
+    Box::pin(node.run(shutdown, events)).await;
     sweeping.abort();
     sweeping_networks.abort();
     looking_for_members.abort();

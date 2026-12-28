@@ -168,6 +168,14 @@ impl<P> CircuitDials<P> {
         }
     }
 
+    /// There is a direct connection to `peer` that proved itself, so no pause keeps this node
+    /// from dialing it again when that one ends.
+    pub fn reached(&mut self, peer: PeerId) {
+        for route in self.routes.iter_mut().filter(|route| route.peer == peer) {
+            route.quiet_until = None;
+        }
+    }
+
     fn route_of(&mut self, connection: ConnectionId) -> Option<&mut Route<P>> {
         self.routes.iter_mut().find(|route| {
             route

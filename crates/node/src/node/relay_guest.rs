@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the swarm loop does on a node that others may not reach: it asks relays for a
 //! reservation, and it dials the peers of its operator that stand behind a relay (networks
-//! design section 4.3.5). The bulk places for both are taken here, before a stream opens.
+//! design section 4.3.5). The bulk places for both are taken here, before a stream opens. Once
+//! the peer of such a connection proved itself, the two try to connect directly.
 
 use std::{collections::HashSet, time::Instant};
 
@@ -20,6 +21,7 @@ use crate::{
     connection_gate::ConnectionPath,
     node_proof::ConnectionClass,
     peer_cache::pinned_peer,
+    punch::PunchEnded,
     relay::{
         circuit_dials::{CircuitDial, CircuitDials, PLACES_OF_A_CIRCUIT, Way},
         limits::MIN_STREAMS,
@@ -184,9 +186,39 @@ impl Node {
         }
     }
 
+    /// The proof of work of `peer` verified on `connection`. When it runs through a relay, a
+    /// hole punch starts if the gate has a place for one more incoming connection of the peer.
+    pub(super) fn punch_after_proof(&mut self, peer: PeerId, connection: ConnectionId) {
+        let behaviours = self.swarm.behaviour_mut().inner_mut();
+        let room = behaviours
+            .gate
+            .ledger()
+            .check_dial_for_peer(Some(&peer), &[]);
+        behaviours
+            .punch
+            .proven(connection, room.is_ok(), Instant::now());
+    }
+
+    /// The hole punch with a peer has a result. A direct connection ends the pause of the
+    /// peer, also when it proved itself only after its relayed connection was gone.
+    pub(super) fn punch_ended(&mut self, ended: PunchEnded) {
+        let PunchEnded { peer, direct } = ended;
+        tracing::debug!(%peer, direct, "hole punch ended");
+        if direct {
+            self.guest.circuits.reached(peer);
+        }
+    }
+
+    /// Whether a direct connection to `peer` is open on which its proof of work verified.
+    /// Anybody can hold a connection open for a while without a proof.
+    fn is_reached(&self, peer: PeerId) -> bool {
+        let is_node = |connection| self.class_of(connection) == Some(ConnectionClass::Node);
+        self.connected.connections(&peer).any(is_node)
+    }
+
     /// The dial of `connection` to `peer` failed.
     pub(super) fn guest_dial_failed(&mut self, connection: ConnectionId, peer: Option<PeerId>) {
-        let is_direct = peer.is_some_and(|peer| self.connected.contains(&peer));
+        let is_direct = peer.is_some_and(|peer| self.is_reached(peer));
         self.guest
             .circuits
             .failed(connection, is_direct, Instant::now());
@@ -198,7 +230,7 @@ impl Node {
         if let Some(listener) = self.guest.reservations.closed(connection) {
             self.swarm.remove_listener(listener);
         }
-        let is_direct = self.connected.contains(&peer);
+        let is_direct = self.is_reached(peer);
         self.guest
             .circuits
             .ended(connection, is_direct, Instant::now());

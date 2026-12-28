@@ -18,7 +18,7 @@ use pigeon_net::blocks::{
     read_manifest, read_request,
 };
 use pigeon_proto::block_protocol::{AnswerCode, BlockRange, BlockRequest, RequestKind};
-use pigeon_proto::object_manifest::{BlockSize, OBJECT_HASH_BYTES, ObjectManifest};
+use pigeon_proto::object_manifest::{BlockSize, ObjectManifest};
 
 use super::{Verdict, breach, check_agreement, check_read_bound, pick, ready, same_bytes, seed};
 use crate::breach::harness_fault;
@@ -108,14 +108,8 @@ impl BlockVerifier for SeedObject {
         self.manifest.range(first, count).ok()
     }
 
-    fn accept(
-        &self,
-        range: &mut RangeVerifier,
-        proof: &[u8],
-        block: &[u8],
-    ) -> Option<[u8; OBJECT_HASH_BYTES]> {
-        let verified = range.accept(proof, block).ok()?;
-        Some(*verified.leaf_hash())
+    fn accept(&self, range: &mut RangeVerifier, proof: &[u8], block: &[u8]) -> bool {
+        range.accept(proof, block).is_ok()
     }
 }
 

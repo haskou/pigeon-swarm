@@ -389,7 +389,7 @@ stop your own members. On a host that has only pf, leave QUIC off.
 
 ## Nodes behind a router, and the circuit relay
 
-A node behind a home router usually cannot be reached from outside. It then asks up to 3 nodes that it dialed itself for a place as their guest. Such a node is called a relay. Other nodes reach yours through the relay for a moment, to agree on a direct connection. No files, messages or directory requests go through a relay.
+A node behind a home router usually cannot be reached from outside. It then asks up to 3 nodes that it dialed itself, also one that it dialed to [fetch an object](#fetching-an-object-from-another-node), for a place as their guest. Such a node is called a relay. Other nodes reach yours through the relay for a moment, to agree on a direct connection. No files, messages or directory requests go through a relay.
 
 Your node decides by itself whether it needs a relay. It does not when it listens on a public IPv4 address, when you name an address with `--public-address`, or when it is a relay itself. If you forwarded a port on your router, name the outer address, for example `--public-address /ip4/<your public address>/tcp/4001`. A firewall that blocks a public address is not noticed: open the port, or the node stays unreachable. An IPv6 address alone does not count as reachable, because a router often blocks it; name it if others can reach it.
 
@@ -403,9 +403,11 @@ The relay needs an address that others can reach: one that you name with `--publ
 
 Only a node that connected directly and proved its proof of work gets a place or a circuit. One node gets one place. One source prefix gets an eighth of the places and an eighth of the circuits, at the defaults 4 places and 2 circuits; one guest takes 2 circuits at a time, and one source prefix 1 circuit to one guest.
 
-**A connection through a relay.** When another node reaches yours through a relay, the two prove their keys and their proofs of work to each other and exchange their addresses, and nothing else. Your node ends such a connection after 30 seconds or 128 KiB, or at the deadline of the proof, 5 seconds by default, when the other side has not proved itself by then. It refuses every other request. It holds at most 2 of them for each relay and 6 in all, beside the 118 connections of the node, and opens at most 4 of its own.
+**A connection through a relay.** When another node reaches yours through a relay, the two prove their keys and their proofs of work to each other, exchange their addresses and agree on a direct connection, and nothing else. Your node ends such a connection after 30 seconds or 128 KiB, or at the deadline of the proof, 5 seconds by default, when the other side has not proved itself by then. It refuses every other request. It holds at most 2 of them for each relay and 6 in all, beside the 118 connections of the node, and opens at most 4 of its own.
 
 **A peer behind a relay.** `--peer /ip4/<address of the relay>/tcp/4001/p2p/<relay>/p2p-circuit/p2p/<peer>` dials a node through a relay. Such a connection carries only signalling, so list a direct address as well if there is one. Your node dials the relay first and then the peer. After a connection that led to nothing it waits 10 minutes before the next one.
+
+**The direct connection.** Through the relay the two nodes then try to connect to each other directly, over TCP. That works with many home routers and not with all; when it fails, the data goes through another node. The node that asks through the relay learns the public address of yours. With `--relays 0` and no peer behind a relay your node takes no part.
 
 The status file has `relay_bytes`, the bytes that went through a relay at this node since it started, as the relay or as one of the two ends, both directions together.
 
@@ -413,7 +415,7 @@ The status file has `relay_bytes`, the bytes that went through a relay at this n
 
 Two nodes of one network that cannot reach each other can move bulk data through a third node of that network. Your node is such a third node, a forwarder, with `--member-forwarding true`. It copies encrypted bytes between the two and cannot read them. The settings are `--member-forwarding`, `--max-forwarded-paths` and `--forwarded-gib-per-day` (see [Settings](#settings)). It is off by default, and a node with it off answers each request with a refusal.
 
-Your node does not use forwarders for itself yet: nothing in it downloads files, so it asks no forwarder and refuses what a forwarder brings.
+Your node does not use forwarders for itself yet: it serves and [fetches](#fetching-an-object-from-another-node) objects over direct connections only, so it asks no forwarder and refuses what a forwarder brings.
 
 **Where it forwards.** In every private network of the node, between members that hold a connection to it. On the public network it needs `--relay-server true` too, because there it forwards only to the guests of its relay. Two members of different networks never reach each other through your node. It opens no connection for anybody: it uses the connection that the other node made to it, and without one the answer is that the other node is unavailable. In a private network the node keeps up to 8 of these connections open while nothing runs on them, those of your `--private-peer` list first. It also keeps the connections that it opened to that list, with the option on or off, so that a forwarder on that list can reach it.
 
@@ -468,6 +470,7 @@ for all its networks together:
 ```sh
 export PIGEON_DATA_PLANE_STORE_CAP=107374182400   # 100 GiB
 pigeon-node --data-dir /data object import <file>
+pigeon-node --data-dir /data object pull <root> --peer <address of a node>
 pigeon-node --data-dir /data object list
 pigeon-node --data-dir /data object remove <root>
 ```
@@ -495,13 +498,51 @@ and asks another one. Each network of the node writes at most one line a minute 
 - `import` copies the file and prints `uploaded object=<root> bytes=<length>`. It takes a regular file: no link, no
   pipe and no device. Nothing may write to the file meanwhile; when its length changes, the import is refused and
   nothing stays. One import runs at a time.
+- `pull` tells the running node to fetch an object from other nodes, and waits for the end. It prints
+  `pulled object=<root> bytes=<length>`. See [Fetching an object from another node](#fetching-an-object-from-another-node).
 - `list` prints one line for each object: `object=<root> bytes=<length> stored=<bytes on the disk>`.
-- `remove` deletes an object and frees its bytes. It unlinks the files and does not overwrite them.
+- `remove` deletes an object and frees its bytes. It unlinks the files and does not overwrite them. It also ends a pull of
+  the object, within a second, and clears a failed one.
 - `list` and `remove` need no cap, so you can free the disk after you took the cap away.
 
 With `--network <network id>` a command works on that private network, which must be in `--private-network`. Without it,
 it works on the public one. The objects of a private network that you took out of `--private-network` still count under
-the cap; name the network there again to list or remove them. The commands run beside a serving node or without one.
+the cap; name the network there again to list or remove them. `pull` needs a running node; the other commands run beside
+one or without one.
+
+### Fetching an object from another node
+
+```sh
+pigeon-node --data-dir /data object pull <root> --peer /ip4/203.0.113.7/tcp/29169/p2p/<peer id>
+```
+
+`--peer` gives a node that has the object, with its peer id. Repeat it for up to 8 nodes: the blocks come from all of them
+at once, and a node that is slow or away does not hold the others back. Each node that you name learns the root. For a
+private network (`--network`) each one must be in `--private-peer`. An address through a circuit relay is refused, and the
+node never fetches an object through one. Give the command the same settings as the node.
+
+The node checks every block, so a wrong one never reaches the disk as part of the object. It makes one pull at a time, and up to
+16 more orders wait. You can stop the command: the order stays, and `remove` takes it back. A node that stops goes on with
+its pull when it starts again.
+
+| What the command prints | What it means |
+| --- | --- |
+| `pulled object=<root> bytes=<length>` | The object is whole on the disk, and this node serves it too. |
+| `error=ObjectUnavailable`, and on the standard error the number of nodes asked | No node gave the object, or not all of it. Another node may still have it. |
+| only an error on the standard error | It does not fit under the cap, a disk failed, no node runs here, or an option is refused. |
+
+After a failure the same command goes on from the blocks that are there. They count under the cap until you give the order
+again or `remove` the object, also when a node gave only the description of the object and no block. When no node gave
+even that, or when the object does not fit, nothing is kept.
+
+**One holder gives a limited part a day.** A node that does not list yours gives it at most an eighth of its
+`--data-plane-serve-gib-per-day`: 8 GiB at the default. Then it is busy, and the pull of a larger object fails. Name more
+nodes, give the same order again later, or let the owner of the other node list yours.
+
+The object stays encrypted. Its bytes are the file `<root>.blocks` in `objects/public`, or in the folder of the private
+network, in the data directory. Copy that file to use it, and do not change it.
+
+### What an object uses
 
 **What counts under the cap** is the length of the file and a proof for each block: 1.5 MiB for a file of 1 GiB with the
 default block size. An import that does not fit is refused before the file is read, and the refusal says what is needed
@@ -988,6 +1029,11 @@ the disk. Each private network adds 2.56 MiB for 40 more streams. The bound is t
 a 2 GiB host with QUIC off leaves about 164 MiB, about 112 MiB with QUIC on. With 3 private networks it is 1.92 GiB,
 1.98 GiB with the runtime, and leaves about 23 MiB. To get the 198 MiB back, lower `--max-incoming-connections` by 4 more
 than the next paragraph says (computed, for up to 3 private networks).
+
+These numbers are for serving. While the node [fetches an object](#fetching-an-object-from-another-node) it needs up to 12 MiB
+more: 12 blocks of at most 1 MiB (computed). The connections that it opens for that, at most 8, are left out like those to
+`--peer` nodes. A node on a host of 2 GiB that does so lowers `--max-incoming-connections` by one
+more.
 
 **With private networks 2 GiB is not enough at the defaults.** Give the node 2.25 GiB for up to 3 networks and 37 MiB more
 for each further one (40 MiB on a node that stores large objects), or lower `--max-incoming-connections` by 6 for the first network and by 4 for each further one (118 to
@@ -1525,7 +1571,7 @@ answer.
 - No configuration file. The node makes and stores its own proof of work and checks the proof of every peer that opens node protocols; the DHT-only class of connection is not built yet.
 - Bootstrap has only two sources: the peer cache and the invitation. There is
   no mDNS, no public DHT and no peer exchange yet.
-- No hole punching and no automatic check whether the node can be reached from outside. The node passes data on between two others
+- No automatic check whether the node can be reached from outside. The node passes data on between two others
   ([Passing data on between two nodes](#passing-data-on-between-two-nodes)), and is no end of such a transfer yet.
 - No replication: the node hands no stored record or blob on to its peers, and nothing sends it
   a replica yet. There is no discovery beyond the two sources above and no swarm storage.

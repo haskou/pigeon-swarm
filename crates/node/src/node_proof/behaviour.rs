@@ -86,6 +86,12 @@ impl<B> NodeProofGate<B> {
         self.classes.get(&connection).copied()
     }
 
+    /// Gives `connection` a class with no exchange behind it.
+    #[cfg(test)]
+    pub(crate) fn set_class(&mut self, connection: ConnectionId, class: ConnectionClass) {
+        self.classes.insert(connection, class);
+    }
+
     /// The gated behaviours.
     #[must_use]
     pub const fn inner(&self) -> &B {

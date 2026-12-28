@@ -19,6 +19,10 @@ use pigeon_proto::object_manifest::{OBJECT_HASH_BYTES, ObjectRoot};
 use super::{OBJECTS_FOLDER, ObjectStoreError};
 use crate::config;
 
+mod partial;
+
+pub(super) use partial::PartialFiles;
+
 /// The two files of an object end in one of these: the ciphertext and the proofs.
 const KINDS: [&str; 2] = ["blocks", "proofs"];
 
@@ -114,12 +118,16 @@ pub(super) fn of_object(
 /// Opens the regular file at `path`, not through a link, and gives its length. `None` when
 /// something else has the name.
 pub(super) fn open_regular(path: &Path) -> io::Result<Option<(File, u64)>> {
+    open_regular_with(path, OpenOptions::new().read(true))
+}
+
+fn open_regular_with(path: &Path, options: &OpenOptions) -> io::Result<Option<(File, u64)>> {
     let named = fs::symlink_metadata(path)?;
     // Before the open, which would wait on a pipe.
     if !named.is_file() {
         return Ok(None);
     }
-    let file = File::open(path)?;
+    let file = options.open(path)?;
     let opened = file.metadata()?;
     // The name may have got another file, or a link, between the two calls.
     Ok(is_same_file(&named, &opened).then_some((file, opened.len())))
@@ -137,6 +145,11 @@ pub(super) fn delete(path: &Path) -> Result<bool, ObjectStoreError> {
         Err(reason) if reason.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(reason) => Err(failed(path.parent().unwrap_or(path))(reason)),
     }
+}
+
+/// Waits until the names in `folder` are on the disk.
+fn sync_folder(folder: &Path) -> io::Result<()> {
+    File::open(folder)?.sync_all()
 }
 
 /// The two files of the import that runs, under names that no object has.
@@ -181,9 +194,7 @@ impl UnfinishedFiles {
             fs::rename(&from.path, to).map_err(failed(to))?;
         }
         let folder = folder_of(&self.data_dir, &self.network);
-        File::open(&folder)
-            .and_then(|folder| folder.sync_all())
-            .map_err(failed(&folder))
+        sync_folder(&folder).map_err(failed(&folder))
     }
 
     /// Deletes what a killed or a failed import left in the folder of any network.

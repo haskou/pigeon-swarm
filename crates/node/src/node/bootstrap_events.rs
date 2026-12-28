@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! What the swarm loop does for the bootstrap: the dials it orders each tick, and the events of
 //! the gate and of the gated behaviours, which tell it when a peer is authenticated (the
-//! bootstrap counts them and reports a change to the owner of the node).
+//! bootstrap counts them and reports a change to the owner of the node). Hole punching hears
+//! of the same two events.
 
 use libp2p::identify;
 use tokio::sync::mpsc;
@@ -39,7 +40,8 @@ impl Node {
         events: &mpsc::UnboundedSender<NodeEvent>,
     ) {
         match event {
-            GateEvent::NodeVerified { connection, .. } => {
+            GateEvent::NodeVerified { peer, connection } => {
+                self.punch_after_proof(peer, connection);
                 let changed = self.bootstrap.node_verified(connection);
                 Self::report_authenticated(changed, events);
             }
@@ -56,7 +58,10 @@ impl Node {
                 let changed = self.bootstrap.identified(connection_id, peer_id, &info);
                 Self::report_authenticated(changed, events);
                 self.peer_speaks(connection_id, &info.protocols);
+                let punch = &mut self.swarm.behaviour_mut().inner_mut().punch;
+                punch.reported(connection_id, &info.observed_addr);
             }
+            GateEvent::Inner(BehaviourEvent::Punch(ended)) => self.punch_ended(ended),
             GateEvent::Inner(
                 BehaviourEvent::Identify(_)
                 | BehaviourEvent::Gate(_)

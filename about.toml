@@ -207,6 +207,16 @@ checksum = "dc670d16109347d12d9eccb85b7ea91e2e23b0b1324bde797ddb7e4309940605"
 start = "// Copyright"
 end = "// DEALINGS IN THE SOFTWARE."
 
+[libp2p-dcutr.clarify]
+license = "MIT"
+
+[[libp2p-dcutr.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "40a40ae74266f5355060f28b21a16da0ae18329e56be87c28eaefca31bba2404"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
 [libp2p-identify.clarify]
 license = "MIT"
 

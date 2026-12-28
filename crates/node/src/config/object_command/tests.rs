@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The three subcommands of `object`, read through the public `clap` entry points.
+//! The four subcommands of `object`, read through the public `clap` entry points.
 
 use clap::Parser as _;
 
@@ -7,6 +7,11 @@ use super::*;
 use crate::config::{Command, Config};
 
 const ROOT_TEXT: &str = "00ff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e";
+
+const PEER: &str =
+    "/ip4/203.0.114.7/tcp/4001/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
+const OTHER_PEER: &str =
+    "/ip4/203.0.114.8/tcp/4001/p2p/12D3KooWPjceQrSwdWXPyLLeABRXmuqt69Rg3sBYbU1Nft9HyQ6X";
 
 fn parsed(extra: &[&str]) -> Option<Command> {
     let arguments = [&["pigeon-node", "object"], extra].concat();
@@ -34,6 +39,15 @@ fn each_subcommand_is_read_with_its_network_or_the_public_one() {
             },
         ),
         (&["list"], ObjectAction::List),
+        (
+            &["pull", "--peer", PEER, ROOT_TEXT, "--peer", OTHER_PEER],
+            ObjectAction::Pull {
+                root: ObjectRoot::new(root),
+                peers: [PEER, OTHER_PEER]
+                    .map(|text| parse_peer_addr(text).unwrap())
+                    .to_vec(),
+            },
+        ),
     ] {
         let expected = |network| {
             Some(Command::Object(ObjectCommand {
@@ -60,6 +74,9 @@ fn what_is_no_root_or_no_subcommand_is_refused() {
         &["import"][..],
         &["import", "one", "two"],
         &["remove"],
+        &["pull", ROOT_TEXT],
+        &["pull", "--peer", PEER],
+        &["pull", "--peer", "/ip4/203.0.114.7/tcp/4001", ROOT_TEXT],
         &["list", "extra"],
         &["export", "file"],
         &[],

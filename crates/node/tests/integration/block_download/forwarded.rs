@@ -29,11 +29,12 @@ use pigeon_net::{
         OwnPaths, PathJudge, PathMeter, PathNetwork, answer_hop, ask_hop, join, read_hop,
     },
 };
+use pigeon_node::objects::Checked;
 use pigeon_proto::member_forwarding::{HopCode, HopFrame, HopKind, InnerProtocol};
 
 use super::{
     OBJECT_BYTES, holder as holds,
-    holder::{Change, Checked, Holder, Kept, Shelf},
+    holder::{Change, Holder, Kept, Shelf},
     object,
     pipe::{Pipe, pipe},
 };

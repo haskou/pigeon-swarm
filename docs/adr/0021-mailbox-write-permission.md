@@ -3570,6 +3570,16 @@ above to keep the 198 MiB, with up to 3 private networks (computed, not measured
 each table, are bounded tables outside the sum. Serving uses 16 of the blocking threads, and 2 more are kept for the node's own work with
 objects.
 
+**A pull adds 12 MiB while it runs** (computed, not measured). One pull runs at a time in the whole node, and a download has at most 12
+streams to all nodes together ([ADR 0009 section 2.9](0009-data-plane.md#29-the-block-protocol-request-answer-and-download)). Each stream
+holds at most one block, also while the disk takes it, and a block has at most 1 MiB: 12 x 1 048 576 B = 12 582 912 B = **12 MiB**, 3 MiB
+with blocks of 256 KiB. The proofs of these blocks, at most 1 536 B each, are 18 KiB. The check of what is on the disk already holds one
+block and is over before the first stream opens. So a node that stores objects has 1 820.1 + 12 = 1 832.1 MiB = 1.79 GiB, 1 896.1 MiB = 1.85 GiB
+with the baseline, and a 2 GiB host with QUIC off has about 152 MiB for what is outside the sum, about 100 MiB with a QUIC listener on. With 3
+private networks it is 1 961.1 + 12 = 1 973.1 MiB = 1.93 GiB, 2 037.1 MiB = 1.99 GiB with the baseline, which leaves about 11 MiB. A limit
+of 5 connections less, and not 4, keeps the 198 MiB (45.8 MiB, or 53.4 MiB with 3 private networks, against 5 x 10.93 = 54.7 MiB). The connections that a pull dials, at most 8, are outside
+the sum, like those that the node dials to its `--peer` nodes: each can hold 10.93 MiB over TCP, 87.4 MiB for 8, and 11.4 MiB over QUIC.
+
 **The response share per source prefix.** The share of an eighth of `SB` and of `SBd` is counted at every level of the source: a native IPv6 source counts at its base prefix (`--ipv6-prefix-bits`, /56 by default), its /48 and its /32; an IPv4 source and an IPv6 source that embeds one (section 2.0, "Source prefix grouping") count at its base prefix only. The /48 holds at most the share, and the /32 at most `min(4 x share, floor(budget / 2))` and never less than the share: at the defaults 16 MiB and 64 MiB of `SB` (128 MiB), 4 MiB and 16 MiB of `SBd` (32 MiB). Every level is checked before any is charged, a refused reserve charges none, and a reserve gives back every level it charged when its answer is dropped. A source that rotates through the base prefixes of one /48 therefore holds the share of that /48 and no more: to hold the whole of either budget with stalled readers an attacker needs 8 /48s in at least 2 /32s (computed: 7 x 16 = 112 MiB and one /32 of 64 MiB are below 128 MiB; 7 x 4 = 28 MiB and one /32 of 16 MiB are below 32 MiB). A caller with no source prefix has one bucket at the base level only.
 
 **The terms above fit a 2 GiB host with QUIC off (decision of 2026-11-22; computed).** The defaults are sized so

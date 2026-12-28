@@ -21,8 +21,9 @@ use pigeon_proto::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::{
-    ObjectStore, ObjectStoreError, ServeLimits,
+    ObjectStore, ObjectStoreError, PullLinks, ServeLimits, StoreCap,
     budget::{AdmittedAnswer, Budgets, ListedPeers, Requester},
+    driver::{self, Links},
     files,
 };
 use crate::{daily_bytes::Payer, node::SUMMARY_INTERVAL, node_proof::ConnectionClass};
@@ -91,7 +92,7 @@ impl StoredObjects {
 
 /// Where the slot of block `index` begins in the proofs of an object. It fits: an object has at
 /// most 2^48 blocks, and a slot is shorter than one of them.
-fn proof_at(manifest: &ObjectManifest, index: u64) -> u64 {
+pub(super) fn proof_at(manifest: &ObjectManifest, index: u64) -> u64 {
     index * files::slot_len(manifest.block_count()) as u64
 }
 
@@ -143,12 +144,13 @@ impl ReadPlaces {
     }
 }
 
-/// The objects of the node and what it serves of them, over all its networks.
+/// The objects of the node, what it serves of them and what it pulls, over all its networks.
 pub struct ObjectServing {
     store: Arc<Mutex<ObjectStore>>,
     data_dir: PathBuf,
     limits: ServeLimits,
     reads: ReadPlaces,
+    links: Links,
 }
 
 impl ObjectServing {
@@ -162,7 +164,19 @@ impl ObjectServing {
             data_dir: data_dir.to_owned(),
             limits,
             reads: ReadPlaces::new(limits.settings().reads_at_once),
+            links: Links::default(),
         })
+    }
+
+    /// The pulls of `network` use the connections of `links` from now on.
+    pub(crate) fn pull_through(&self, network: NodeInstanceName, links: &PullLinks) {
+        self.links.add(network, links.sender());
+    }
+
+    /// Makes the pulls that the owner orders, under his `cap`, forever: spawn it once every
+    /// network is there, and abort the task at shutdown.
+    pub fn pulls(&self, cap: StoreCap) -> impl Future<Output = ()> + Send + 'static {
+        driver::run(Arc::clone(&self.store), cap, self.links.clone())
     }
 
     /// What serves the objects of `network`, with the budgets of that network.

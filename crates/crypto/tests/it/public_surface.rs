@@ -113,7 +113,7 @@ use pigeon_crypto::mailbox_registration::{
 };
 use pigeon_crypto::mailbox_write_key::{MailboxWriteKey, MailboxWritePublicKey};
 use pigeon_crypto::mothers::doubles::{MemorySeen, MemorySessions};
-use pigeon_crypto::object_blocks::build::{BlockTree, BuildError, LeavesError, ObjectBuilder};
+use pigeon_crypto::object_blocks::build::{BlockTree, BuildError, ObjectBuilder};
 use pigeon_crypto::object_blocks::{
     BlockError, RangeError, RangeVerifier, VerifiedBlock, VerifiedManifest,
 };
@@ -164,9 +164,7 @@ use pigeon_key_protection_charter::KeyProtectionCharter;
 use pigeon_proto::challenge::ChallengeNonce;
 use pigeon_proto::mailbox_id::MailboxId;
 use pigeon_proto::mailbox_v1::{IntroQueueKey, LinkingBundleBytes, MAILBOX_KEYS_DOMAIN};
-use pigeon_proto::object_manifest::{
-    BlockSize, ManifestError, OBJECT_HASH_BYTES, ObjectManifest, ObjectRoot,
-};
+use pigeon_proto::object_manifest::{BlockSize, ManifestError, ObjectManifest, ObjectRoot};
 use pigeon_proto::signing_domain::{self, DeviceAuth, Identity, SigningDomain};
 use pigeon_store_charter::StoreCharter;
 use zeroize::Zeroizing;
@@ -1659,13 +1657,9 @@ fn the_object_block_functions_have_the_documented_signatures() {
         &[u8],
         &'block [u8],
     ) -> Result<VerifiedBlock<'block>, BlockError> = RangeVerifier::accept;
-    let _: for<'a> fn(&'a VerifiedBlock<'static>) -> &'a [u8; OBJECT_HASH_BYTES] =
-        VerifiedBlock::leaf_hash;
     let _: fn(BlockSize) -> ObjectBuilder = ObjectBuilder::new;
     let _: fn(&mut ObjectBuilder, &[u8]) -> Result<(), BuildError> = ObjectBuilder::push;
     let _: fn(ObjectBuilder) -> Result<(VerifiedManifest, BlockTree), BuildError> =
         ObjectBuilder::finish;
-    let _: fn(&VerifiedManifest, Vec<[u8; OBJECT_HASH_BYTES]>) -> Result<BlockTree, LeavesError> =
-        BlockTree::from_leaves;
     let _: fn(&BlockTree, u64) -> Option<Vec<u8>> = BlockTree::proof;
 }

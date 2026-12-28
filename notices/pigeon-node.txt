@@ -3672,6 +3672,7 @@ MIT License (MIT)
 
 Used by:
   - libp2p-relay 0.22.0 [Parity Technologies <admin@parity.io>, Max Inden <mail@max-inden.de>] (Pigeon Swarm source tree)
+  - libp2p-dcutr 0.15.0 [Max Inden <mail@max-inden.de>]
 
 --------------------------------------------------------------------------------
 // Copyright 2021 Protocol Labs.

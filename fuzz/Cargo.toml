@@ -51,9 +51,10 @@ pigeon-sdk = { path = "../crates/sdk" }
 pigeon-store = { path = "../crates/store" }
 # The request-response codec trait of the two stream codecs of `pigeon-net`, and its in-memory stream;
 # the features unify with the product set `pigeon-net` names (root `Cargo.toml`). `tls` and `ed25519`
-# give the `tls_certificate` target the certificate parser and the host key of its seeds. `relay` is on
-# because `pigeon-node` turns it on and it reads the bytes of peers; no target drives it yet.
-libp2p = { version = "=0.57.1", default-features = false, features = ["ed25519", "relay", "request-response", "tls"] }
+# give the `tls_certificate` target the certificate parser and the host key of its seeds. `relay` and
+# `dcutr` are on because `pigeon-node` turns them on and they read the bytes of peers; no target
+# drives them yet.
+libp2p = { version = "=0.57.1", default-features = false, features = ["dcutr", "ed25519", "relay", "request-response", "tls"] }
 # The vendored `yamux` the node links (the patch below), driven directly by the `yamux_frames`
 # target: the exact version of the product lock.
 yamux = "=0.14.1"

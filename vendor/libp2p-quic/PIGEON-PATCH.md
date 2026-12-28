@@ -131,12 +131,13 @@ its certificate. An address without `/p2p` takes whoever answers, as released.
   handshake.
 - **Not covered.** The hole-punch branch of `dial` (role `Listener`, new port) waits for the other
   side to connect and uses the server config. It logs another `PeerId` and goes on, as released; the
-  swarm compares the ids afterwards. Only hole punching sets that role, and Pigeon has none. The
-  connection gate of the node refuses a dial in that role through a relay before it starts
-  (`a_dial_through_a_relay_in_the_listener_role_never_starts` in
-  `crates/node/src/node/relay_events/tests/relayed.rs`). No code path of the node makes a direct
-  one; that is read from the source, and no test shows it. Work that adds hole punching has to
-  close this. The TCP upgrade of `libp2p-tls` also passes no expected peer.
+  swarm compares the ids afterwards. Only hole punching sets that role, and the node punches over
+  TCP alone: it refuses a request that names a QUIC address before any dial
+  (`an_address_is_tcp_at_one_ip_alone_or_with_the_id_of_its_node` in
+  `crates/node/src/punch/addresses/tests.rs`). The connection gate of the node refuses a dial in
+  that role through a relay before it starts (`a_dial_through_a_relay_in_the_listener_role_never_starts`
+  in `crates/node/src/node/relay_events/tests/relayed.rs`). Work that adds hole punching over QUIC
+  has to close this. The TCP upgrade of `libp2p-tls` also passes no expected peer.
 - A client that dials over QUIC gets a transport error for another peer, not
   `DialError::WrongPeerId`; `crates/libp2p-client/src/resolve.rs` maps both to one state.
 

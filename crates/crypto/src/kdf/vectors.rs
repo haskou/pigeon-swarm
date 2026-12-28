@@ -45,8 +45,7 @@ mod factor_rows {
 
     use crate::factor::test_source::{Behaviour, TestSource};
     use crate::factor::{
-        self, LINUX_TPM_INPUT, MACOS_SE_PEER_DST, WINDOWS_TPM_PEER_DST, WINDOWS_TPM_RSA_INPUT,
-        peer_point,
+        self, LINUX_TPM_INPUT, WINDOWS_TPM_PEER_DST, WINDOWS_TPM_RSA_INPUT, peer_point,
     };
 
     const VECTOR_FILE: &str = include_str!("../../tests/vectors/factor_kat.txt");
@@ -78,9 +77,7 @@ mod factor_rows {
     /// The adapter of each kind with the inputs of ADR 0008 section 2.11.
     fn vector_source(kind: FactorKind) -> TestSource {
         let behaviour = match kind {
-            FactorKind::MacosSe | FactorKind::WindowsTpm => {
-                Behaviour::SoftwareEcdh(vector_32("device_scalar"))
-            }
+            FactorKind::WindowsTpm => Behaviour::SoftwareEcdh(vector_32("device_scalar")),
             FactorKind::LinuxTpm => Behaviour::Fixed(vector("linux-tpm.raw")),
             FactorKind::WindowsTpmRsa => Behaviour::Fixed(vector("windows-tpm-rsa.raw")),
             FactorKind::OsKeychain => Behaviour::Fixed(vector("os-keychain.raw")),
@@ -89,8 +86,7 @@ mod factor_rows {
         TestSource::new(kind, Presence::NotEnforced, behaviour)
     }
 
-    const KINDS: [(FactorKind, &str); 5] = [
-        (FactorKind::MacosSe, "macos-se"),
+    const KINDS: [(FactorKind, &str); 4] = [
         (FactorKind::WindowsTpm, "windows-tpm"),
         (FactorKind::WindowsTpmRsa, "windows-tpm-rsa"),
         (FactorKind::LinuxTpm, "linux-tpm"),
@@ -125,8 +121,7 @@ mod factor_rows {
     /// The hardware input each kind receives is the 2.11 constant of the kind.
     #[test]
     fn every_kind_receives_the_hardware_input_of_the_vectors() {
-        let expected: [(FactorKind, Vec<u8>); 5] = [
-            (FactorKind::MacosSe, vector("macos-se.peer_pub")),
+        let expected: [(FactorKind, Vec<u8>); 4] = [
             (FactorKind::WindowsTpm, vector("windows-tpm.peer_pub")),
             (FactorKind::WindowsTpmRsa, vector("windows-tpm-rsa.digest")),
             (FactorKind::LinuxTpm, vector("linux-tpm.input")),
@@ -146,19 +141,13 @@ mod factor_rows {
     /// `<kind>.factor` row.
     #[test]
     fn the_software_ecdh_of_the_device_scalar_gives_the_raw_rows() {
-        for (kind, name) in [
-            (FactorKind::MacosSe, "macos-se"),
-            (FactorKind::WindowsTpm, "windows-tpm"),
-        ] {
-            let source = source_with(kind, Behaviour::SoftwareEcdh(vector_32("device_scalar")));
-            let factor = factor::derive_factor(&source, &locator()).expect(name);
-            assert_eq!(
-                factor.test_bytes(),
-                &vector_32(&format!("{name}.factor")),
-                "{name}"
-            );
-            assert_eq!(source.raw_calls(), 1, "{name}");
-        }
+        let source = source_with(
+            FactorKind::WindowsTpm,
+            Behaviour::SoftwareEcdh(vector_32("device_scalar")),
+        );
+        let factor = factor::derive_factor(&source, &locator()).expect("derives");
+        assert_eq!(factor.test_bytes(), &vector_32("windows-tpm.factor"));
+        assert_eq!(source.raw_calls(), 1);
     }
 
     /// ADR 0008 section 2.8 rule 3: the peer point is computed from
@@ -166,18 +155,11 @@ mod factor_rows {
     #[test]
     fn peer_point_is_recomputed_from_the_dst_and_matches_the_vector() {
         assert_eq!(
-            peer_point(MACOS_SE_PEER_DST)
-                .expect("hash_to_curve")
-                .to_vec(),
-            vector("macos-se.peer_pub")
-        );
-        assert_eq!(
             peer_point(WINDOWS_TPM_PEER_DST)
                 .expect("hash_to_curve")
                 .to_vec(),
             vector("windows-tpm.peer_pub")
         );
-        assert_eq!(row("macos-se.peer_dst").as_bytes(), MACOS_SE_PEER_DST);
         assert_eq!(row("windows-tpm.peer_dst").as_bytes(), WINDOWS_TPM_PEER_DST);
     }
 
@@ -187,18 +169,18 @@ mod factor_rows {
     /// and the factor is still the vector.
     #[test]
     fn the_peer_point_is_not_read_from_the_locator() {
-        let planted = KeyLocator::new(vector("windows-tpm.peer_pub"));
-        let source = vector_source(FactorKind::MacosSe);
+        let planted = KeyLocator::new(vector("device_pub"));
+        let source = vector_source(FactorKind::WindowsTpm);
         let factor = factor::derive_factor(&source, &planted).expect("derives");
-        assert_eq!(source.last_input(), Some(vector("macos-se.peer_pub")));
-        assert_eq!(factor.test_bytes(), &vector_32("macos-se.factor"));
+        assert_eq!(source.last_input(), Some(vector("windows-tpm.peer_pub")));
+        assert_eq!(factor.test_bytes(), &vector_32("windows-tpm.factor"));
     }
 
     /// The same raw output under each kind's label gives the `common.*` rows: one
     /// label per kind, no two kinds share a factor (ADR 0008 section 2.8 rule 4).
     #[test]
     fn each_kind_derives_under_its_own_label() {
-        let common = vector("common.macos-se.factor");
+        let common = vector("common.windows-tpm.factor");
         assert_eq!(common.len(), 32);
         let raw_32: Vec<u8> = (0x20..0x40).collect();
         for (kind, name) in KINDS {

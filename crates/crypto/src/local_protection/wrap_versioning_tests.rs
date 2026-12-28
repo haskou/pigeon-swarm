@@ -32,7 +32,7 @@ const VECTORS: &str = include_str!("../../tests/vectors/wrap_v1.txt");
 pub(crate) const PASSWORD: &str = "pigeon frozen wrap v1";
 
 /// The factor bytes of the frozen password-and-factor wrap (its kind is
-/// `0x01`, macos-se).
+/// `0x02`, windows-tpm).
 pub(crate) const FROZEN_FACTOR: [u8; 32] = [0x5a; 32];
 
 /// The frozen password-only wrap and the root key it seals.
@@ -46,7 +46,7 @@ pub(crate) fn frozen_password_only() -> (RootKey, WrappedRootKey) {
 }
 
 /// The frozen password-and-factor wrap (factor [`FROZEN_FACTOR`], kind
-/// `0x01`) and the root key it seals; see [`frozen_password_only`].
+/// `0x02`) and the root key it seals; see [`frozen_password_only`].
 pub(crate) fn frozen_password_and_factor() -> (RootKey, WrappedRootKey) {
     frozen("password-and-factor", "paf-root-key")
 }

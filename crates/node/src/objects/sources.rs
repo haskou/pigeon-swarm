@@ -3,14 +3,15 @@
 //! and opens the streams that a pull asks for.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     future::{Future, pending},
 };
 
-use libp2p::{PeerId, core::ConnectedPoint, swarm::ConnectionId};
+use libp2p::{PeerId, core::ConnectedPoint, futures::future::Either, swarm::ConnectionId};
 use pigeon_net::{
     blocks::BlockSource,
     bulk::{BulkStream, OpenFailure},
+    forwarding::ForwardedStream,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -76,6 +77,11 @@ impl PullSources {
         self.streams
     }
 
+    /// The peers with a direct connection.
+    pub(super) fn peers(&self) -> HashSet<PeerId> {
+        self.connections.values().copied().collect()
+    }
+
     /// The ways to `peers`: each direct connection to one of them.
     pub(crate) fn of(&self, peers: &[PeerId]) -> Vec<DirectSource> {
         self.connections
@@ -135,7 +141,6 @@ pub(crate) struct DirectSource {
 
 impl DirectSource {
     /// The connection.
-    #[cfg(test)]
     pub(crate) const fn connection(&self) -> ConnectionId {
         self.connection
     }
@@ -164,6 +169,9 @@ impl BlockSource for DirectSource {
         async move { opened.await.unwrap_or(Err(OpenFailure::Failed)) }
     }
 }
+
+/// A stream to a node: on a connection to it, or on a path through another node.
+pub(super) type WayStream = Either<BulkStream, ForwardedStream<BulkStream>>;
 
 #[cfg(test)]
 mod tests;

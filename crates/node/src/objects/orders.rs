@@ -3,11 +3,12 @@
 //! writes one into the database of the objects, and the running node looks for it there. Nothing
 //! that arrives from a network writes one.
 
+use pigeon_net::forwarding::names_a_forwarder;
 use pigeon_platform::key_files::NodeInstanceName;
 use pigeon_proto::{block_protocol::ObjectUnavailable, object_manifest::ObjectRoot};
 
 use super::{ObjectStore, ObjectStoreError};
-use crate::{config::PeerAddr, connection_gate::ConnectionPath};
+use crate::{config::PeerAddr, relay::circuit_dials::is_behind_a_relay};
 
 /// The most addresses of one order.
 pub const MAX_PULL_PEERS: usize = 8;
@@ -15,7 +16,7 @@ pub const MAX_PULL_PEERS: usize = 8;
 /// The most orders that wait, over all networks of the node, beside the one pull that runs.
 pub const MAX_WAITING_PULLS: usize = 16;
 
-/// The nodes that an order names: 1 to [`MAX_PULL_PEERS`] addresses, none through a relay.
+/// The nodes that an order names: 1 to [`MAX_PULL_PEERS`] addresses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullPeers(Vec<PeerAddr>);
 
@@ -25,8 +26,11 @@ pub enum PullPeersError {
     /// No address, or too many.
     #[error("a pull needs 1 to {MAX_PULL_PEERS} addresses")]
     Count,
-    /// An address goes through a relay, which carries no object.
-    #[error("an object does not come through a relay: give the address of the node itself")]
+    /// An address names a relay, and no node there that could forward for its target.
+    #[error(
+        "an address behind a relay must be <IP address of the relay>/p2p/<relay>/p2p-circuit/p2p/\
+         <node>, and only on the public network"
+    )]
     Relayed,
 }
 
@@ -39,12 +43,24 @@ impl PullPeers {
         if !(1..=MAX_PULL_PEERS).contains(&peers.len()) {
             return Err(PullPeersError::Count);
         }
-        let is_relayed =
-            |peer: &PeerAddr| ConnectionPath::outbound(&peer.addr) == ConnectionPath::Relayed;
-        if peers.iter().any(is_relayed) {
+        let is_refused = |peer: &PeerAddr| {
+            is_behind_a_relay(&peer.addr) && !names_a_forwarder(&peer.addr, &peer.peer_id)
+        };
+        if peers.iter().any(is_refused) {
             return Err(PullPeersError::Relayed);
         }
         Ok(Self(peers))
+    }
+
+    /// The same nodes for a private network, which has no relay.
+    ///
+    /// # Errors
+    /// [`PullPeersError::Relayed`] when one is behind a relay.
+    pub fn without_relays(self) -> Result<Self, PullPeersError> {
+        if self.0.iter().any(|peer| is_behind_a_relay(&peer.addr)) {
+            return Err(PullPeersError::Relayed);
+        }
+        Ok(self)
     }
 
     /// The addresses, in the order that the owner gave.

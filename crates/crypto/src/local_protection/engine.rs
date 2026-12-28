@@ -338,11 +338,11 @@ pub(crate) fn strengthen(
     Ok(raised.map_or(unpinned, |(wrapped, _)| wrapped))
 }
 
-/// The proving open of a re-wrap onto another kind (step s2 of
-/// `factor_modes::os_keychain::rewrap`): opens the password-only `current` with `password`,
-/// never through the raise path of [`unlock`] and never taking the upgrade
-/// gate, and returns its root key with the `m` and the authenticated `pinned`
-/// the new wrap carries (ADR 0002 sections 2.5 and 2.7).
+/// The proving open of a re-wrap onto another kind
+/// (`factor_modes::existing_root_key`): opens the password-only `current` with
+/// `password`, never through the raise path of [`unlock`] and never taking the
+/// upgrade gate, and returns its root key with the `m` and the authenticated
+/// `pinned` the new wrap carries (ADR 0002 sections 2.5 and 2.7).
 pub(crate) fn open_password_only(
     current: &WrappedRootKey,
     password: &Password,

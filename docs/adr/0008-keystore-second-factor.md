@@ -4,9 +4,9 @@
 - Status: **Accepted** for the factor contract, the per-platform mechanisms and the tier policy
   (decision of 2026-10-23, within ADR 0002 section 2.1.1 and on the result of spike S6), the exact factor port (2.7), the kind byte
   ids and one construction per kind (2.8), the unlock modes and the no-downgrade checks (2.9), the locator file
-  (2.10), the known-answer vectors (2.11) and what same-user malware can do with the chip (2.12). **Two decisions
-  are open and are not taken here** (2.5): the macOS route (Swift shim or signed app) and whether the host may run
-  Rust on macOS hardware. The third, whether the T0 no-password mode needs user presence (2.5 D3), was decided on 2026-10-23: it does. The factor derivations are own constructions and are listed for independent
+  (2.10), the known-answer vectors (2.11) and what same-user malware can do with the chip (2.12). The three
+  decisions of 2.5 are taken: the macOS adapter is a small Swift part over CryptoKit (D1), it is compiled and run on a
+  Mac (D2), and the T0 no-password mode needs user presence (D3). The factor derivations are own constructions and are listed for independent
   review in threat model section 3.
 - Related: [ADR 0004 section 13.1](0004-crate-graph.md#131-structure) (`platform`),
   [ADR 0002 section 2.1.1](0002-password-kdf.md#211-local-key-protection-the-scheme-and-its-rules) (local key
@@ -21,7 +21,9 @@
   platforms are research, marked unverified. The Linux T1 adapter and the `p256` peer-point code were compiled and
   run (2.6). The known-answer vectors of 2.11 were computed by two independent
   implementations (RustCrypto `p256` and `@noble/curves`), both checked first against RFC 9380 Appendix J.1.1,
-  and the HKDF/HMAC rows by OpenSSL 3.6.3; `crates/crypto/tests/it/factor_vectors.rs` pins the file in CI.
+  and the HKDF/HMAC rows by OpenSSL 3.6.3; `crates/crypto/tests/it/factor_vectors.rs` pins the file in CI. The vectors
+  of the hybrid kind have two implementations of their own (RustCrypto and noble), checked first against the NIST ACVP
+  cases of ML-KEM-1024 too; `crates/crypto/tests/it/factor_hybrid_vectors.rs` pins that file.
 
 ## 1. Context
 
@@ -64,21 +66,37 @@ Each subsection 2.N states the values and rules of its part first and the reason
   touch the ADR 0002 labels. The constructions are section 2.8.
 - The factor **kind** is a byte id recorded in the wrap header and in the AAD (ADR 0002 section 2.6.1, ADR 0002 section 2.7.1), so a
   downgrade is never silent (ADR 0008 §2.3, section 2.9). The ids are in section 2.8.
-- The state that finds the key (the Secure Enclave blob on macOS, the key name on Windows, the TPM blobs on Linux,
+- The state that finds the key (the two key files and the ciphertext on macOS, the key name on Windows, the TPM blobs on Linux,
   the item name at T1) is stored next to the database, outside SQLCipher because it is needed to open it, in a
   file with mode **0600** (section 2.10). None of it is a secret by itself. The peer point and
-  the fixed HMAC and RSA inputs are **not** stored: `crypto` recomputes them from their DST or label at every use
-  (section 2.8 rule 3).
+  the fixed HMAC and RSA inputs are **not** stored: `crypto` recomputes them from their DST or label at every use.
+  The one input that is stored is the ML-KEM ciphertext of a hybrid kind (section 2.8 rule 3).
 
 The reasons: the four items above state their own reasons and are not repeated here.
 
-### 2.2 macOS: Secure Enclave factor (proven)
+<a id="22-macos-secure-enclave-factor-proven"></a>
 
-Spike S6 proved the mechanism of K2 on hardware. Its label is `pigeon.factor.macos-se.v1`. The `crypto` side is
-built: `crypto` computes the peer point with RFC 9380 `hash_to_curve`, so that no peer private key exists at all, and
-runs the HKDF (section 2.8 row `0x01`, pinned by the vectors of section 2.11). Not built yet: the macOS adapter. The
-design of its part of the split, of the key lifecycle and of the key-loss path is not published yet; the work is
-planned for a later platform release.
+### 2.2 macOS: Secure Enclave factor
+
+The factor of a Mac needs two results of its Secure Enclave: a P-256 key agreement and an ML-KEM-1024 decapsulation
+(kind `macos-se-hybrid`, section 2.8 row `0x05`). Spike S6 proved the P-256 mechanism of K2 on hardware;
+the ML-KEM result has not been asked of a chip yet.
+
+- **Why two.** Whoever copies the disk of a Mac holds the key files of the chip. A quantum computer could compute the
+  P-256 result from the public key of the chip key. It cannot compute the ML-KEM secret from the ciphertext. While one of
+  the two holds, the factor stays unknown.
+- **Making the key.** The chip makes both keys and returns two key files, which only that chip can load, and the ML-KEM
+  public key. `crypto` encapsulates to that public key and keeps the ciphertext beside the key files (section 2.10). The
+  secret it encapsulated is what the chip must answer, so `crypto` compares the two before anything is written (section
+  2.8 rule 2). One key has one encapsulation: a password change keeps it.
+- **Using the key.** `crypto` computes the peer point with RFC 9380 `hash_to_curve`, so no peer private key exists, and
+  passes the point and the ciphertext. The adapter returns the two raw results, 32 bytes each. `crypto` checks each one
+  alone and runs the HKDF over both.
+- **What is built.** The `crypto` side, the port and the locator, pinned by the vectors of section 2.11. Not built yet:
+  the macOS adapter (section 2.5 D1), planned for a later platform release. It needs macOS 26 on Apple silicon, the first
+  macOS whose CryptoKit has an ML-KEM-1024 key in the Secure Enclave.
+- **The withdrawn kind.** Kind `0x01` used the P-256 result alone. It had no adapter and wrapped no key. Its id and its
+  two strings are never used again (section 2.8 rule 4).
 
 ### 2.3 Tiers and the fallback without hardware
 
@@ -86,7 +104,7 @@ The factor port reports a kind; three tiers exist. Kind names and byte ids are t
 
 | Tier | Kind (id) | Source of the 32 bytes | UI |
 |---|---|---|---|
-| T0 | `macos-se` (0x01), `windows-tpm` (0x02), `windows-tpm-rsa` (0x03), `linux-tpm` (0x04) | the hardware PRF (sections 2.2, 2.4 and 2.8) | label "Hardware-protected" |
+| T0 | `windows-tpm` (0x02), `windows-tpm-rsa` (0x03), `linux-tpm` (0x04), `macos-se-hybrid` (0x05) | the hardware PRF (sections 2.2, 2.4 and 2.8) | label "Hardware-protected" |
 | T1 | `os-keychain` (0x10) | a random 32-byte value in the OS credential store; software, protected by the user's login (exception, rule 7) | notice: "This device has no hardware key store. Your key is protected by your system login only." |
 | T2 | `none` (0x20) | no factor; the password only (Argon2id floor, ADR 0002 section 2.1.2), unlock label `pigeon.unlock.pwonly.v1` (rule 6) | persistent banner: "No hardware or system key store protects this account. Your data depends on your password alone. Use a long password." |
 
@@ -98,7 +116,10 @@ Rules:
    no D-Bus Secret Service yet): unlock fails with a retryable message ("The key store is not available right now;
    unlock it and try again"), the user is **not** sent to the seed, and nothing in the header or the files changes.
    In both cases there is no fallback to T1 or T2 by itself. A failure that cannot be classified is a temporary
-   failure, never key loss: a wrong "restore from seed" is the more harmful error. The candidate
+   failure, never key loss: a wrong "restore from seed" is the more harmful error. For `macos-se-hybrid` this covers
+   a database on another machine: the program cannot tell it from a chip that does not answer. So a Mac without the chip,
+   without macOS 26 or without an answer of the chip gives the temporary failure `ServiceUnavailable`, and the seed stays the second
+   action of the screen. The candidate
    error codes per platform are in section 2.7 (table "Error classes"); each platform binding pins its own with tests.
    **Restore from seed stays reachable, and nothing is wiped automatically.** On a temporary failure the
    unlock screen still offers "Restore from seed" as a secondary action (the retry is the suggested one; section 3,
@@ -206,7 +227,7 @@ Rules:
 
 Not built yet: no Windows or Linux TPM adapter exists, and `tss-esapi` is not a dependency. The design of the
 adapters, of their key lifecycle and of the non-exportable key templates is not published yet; the work is planned
-for milestone M4. The `crypto` side of the constructions is built: rows `0x02` to `0x04` of section 2.8, pinned by
+for milestone M4. The `crypto` side of their constructions is built: rows `0x02` to `0x04` of section 2.8, pinned by
 the vectors of section 2.11. The reasons for those rows:
 
 - The Windows RSA fallback is **its own kind** `windows-tpm-rsa`, never a CNG-side KDF (`BCRYPT_KDF_HASH`,
@@ -220,13 +241,14 @@ the vectors of section 2.11. The reasons for those rows:
 
 | # | Decision | Needed by | State |
 |---|---|---|---|
-| D1 | macOS Rust route: **A** a Swift shim (about 60 lines of Swift built by `build.rs` with `swiftc -emit-library -static`, exported with `@_cdecl`), or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). S6 recommends A (it is the route proven on hardware). | the macOS binding (a later platform release) | **Open.** |
-| D2 | May the host run Rust on macOS, or is there a macOS CI runner, to compile and run the Rust binding? S6 is research only on the Rust side. | the macOS binding (a later platform release) | **Open** |
+| D1 | macOS Rust route: **A** a Swift part over CryptoKit, or **B** `security-framework` with a signed app, a Developer ID, a provisioning profile and the `keychain-access-groups` entitlement (dev builds cannot run the real path: K4). | — | **Decided on 2026-12-23: A.** It is the route that S6 proved on hardware, and it ties the key to the Mac and not to a signature. The Swift part belongs to the macOS leaf `crates/macos` (the only crate with macOS foreign calls, ADR 0004 section 15). A build script compiles it with the `swiftc` of Xcode (`/usr/bin/xcrun`) into a static library, only for a macOS arm64 target on a Mac. It only makes the two keys and uses them: the encapsulation, the hash to the curve and the HKDF stay in `crypto`. Not built yet |
+| D2 | Where is the Rust binding of macOS compiled and run? S6 ran Swift only. | — | **Decided on 2026-12-23:** on a Mac with macOS 26 or later, where the tests of the binding run against its real chip. No other system compiles the Swift part, and no test puts a pretended chip in its place: what a Linux run proves is the `crypto` side, over software P-256 and ML-KEM-1024 keys |
 | D3 | Does the T0 no-password mode require user presence (Touch ID, Windows Hello, a TPM policy), given that same-user malware can ask the chip for the factor (K3)? | — | **Decided on 2026-10-23: yes.** The no-password mode requires user presence (Touch ID on macOS, Windows Hello on Windows, a TPM policy) at every unlock, enforced by the access policy of the hardware key (Secure Enclave access control, a Windows Hello key, a TPM policy), never by a prompt inside the app. It is **not offered where presence is unavailable**: there is no no-password mode on Linux (a TPM PIN is a password), on the web (not built yet) or on mobile, where the password is mandatory in v1. Where it is offered, the password is the primary choice and the screen states the risks before the user picks the mode. How each platform attaches the policy to its key is for the platform bindings (not built yet); the construction of section 2.8 does not change, but the pairs of section 2.9 do (no `0x04`, `0x03` only with the Windows Hello policy, "presence enforced" reported by the adapter). The residual is in the threat model (2.12) |
 | Q1 | Exact wording and placement of the T1 and T2 warnings. | the client screens | Open, not blocking |
 
-The port of section 2.7 does not depend on D1 or D3: both routes of D1 write into the same Rust buffer, and user presence
-**is** an access-control flag on the hardware key, not a change of the construction.
+The port of section 2.7 does not depend on D1 or D3: the adapter writes into a Rust buffer on any route, and user presence
+**is** an access-control flag on the hardware key, not a change of the construction. The macOS keys are made without that
+flag, so `macos-se-hybrid` has no no-password mode (section 2.9).
 
 ### 2.6 Crates
 
@@ -242,7 +264,8 @@ T0 crates when their adapters are built) live in `crates/platform` and its leave
 `win32`, `macos`, `fsio` and `secret-bus` are the only crates with platform `cfg`; the bus connection of the T1 store is in
 `crates/secret-bus`) and none in `crates/crypto`. The derivation crates live in `crates/crypto` (ADR 0004 §2 rule 2):
 `hkdf` and `sha2` for the factor, and `p256` (the peer-point row above), a RustCrypto P-256 implementation with
-RFC 9380 `hash_to_curve`, for the peer point.
+RFC 9380 `hash_to_curve`, for the peer point. The encapsulation of a hybrid kind is the ML-KEM-1024 of libsignal,
+through `pigeon-keys` (`crates/keys/src/kem.rs`, `encapsulate`); it adds no crate.
 
 **`p256` pin.** Checked on the crates.io API on 2026-10-23: `p256` 0.14.0 (2026-07-03) is the newest
 stable release. The `GroupDigest` implementation for `NistP256` (`HASH_TO_CURVE_ID = "P256_XMD:SHA-256_SSWU_RO_"`,
@@ -263,7 +286,7 @@ decision 1); its types carry bytes only, never a derivation, and `zeroize` is no
 // crates/platform, module `keystore`
 #[repr(u8)]
 #[non_exhaustive]
-pub enum FactorKind { MacosSe = 0x01, WindowsTpm = 0x02, WindowsTpmRsa = 0x03, LinuxTpm = 0x04,
+pub enum FactorKind { WindowsTpm = 0x02, WindowsTpmRsa = 0x03, LinuxTpm = 0x04, MacosSeHybrid = 0x05,
                       OsKeychain = 0x10, None = 0x20 }          // ids of section 2.8; `None` has no source
 
 pub enum HardwareInput<'a> {                                     // computed by `crypto`, never read from disk
@@ -290,7 +313,16 @@ pub trait FactorSource: Send + Sync {
     fn remove(&self, locator: &KeyLocator) -> Result<Removal, FactorSourceError>; // undo (section 2.8 rule 2), ADR 0008 §2.3 rule 7 (c); typed
     fn raw_output(&self, locator: &KeyLocator, input: HardwareInput<'_>, out: &mut RawOutput)
         -> Result<usize, FactorSourceError>;                       // the count written (rule 1)
+    // A hybrid kind answers these two; every other adapter keeps the default, Temporary(WrongAdapter).
+    fn create_hybrid(&self) -> Result<HybridKey, FactorSourceError>;
+    fn hybrid_raw_output(&self, locator: &HybridLocator<'_>, peer: &[u8; 65], out: &mut RawOutput)
+        -> Result<HalvesWritten, FactorSourceError>;               // one count per half (rule 1)
 }
+
+// crates/platform, module `keystore::hybrid`
+pub struct HybridKey { ecdh_key_file: Vec<u8>, kem_key_file: Vec<u8>, kem_public_key: Box<[u8; 1568]> }
+pub struct HalvesWritten { ecdh: usize, kem: usize }
+pub struct HybridLocator<'a> { /* the ciphertext and the two key files: the one encoding of section 2.10 */ }
 ```
 
 ```rust
@@ -310,17 +342,28 @@ sealed `T1Value` (a `LockedBytes<32>` of the locked-allocation port of ADR 0001 
 itself (`pigeon_crypto::local_protection::factor_modes`: `FactorAccess`, `create_with_factor`,
 `unlock_with_factor`, `change_password_with_factor`), never a factor or a presence value, and run, in this order,
 the kind check of rule 4, the presence report, `check_mode`, the input/mode check and only then the factor call.
+A hybrid kind has its own two calls, because its key is two keys and its input is a point and a ciphertext
+(`crates/platform/src/keystore/hybrid.rs`, `crates/crypto-primitives/src/factor/hybrid.rs`). Its keys are made only by
+`create_with_new_hardware_key` and `rewrap_onto_new_hardware_key` of `pigeon_crypto::local_protection::factor_modes::hardware_key`:
+`create_with_factor` refuses a hybrid kind, because a caller's locator is not one that `crypto` just made (section 2.8
+rule 3).
 
 Rules:
 1. **The buffer is Rust's.** `crypto` allocates the `RawOutput` (a `LockedBytes<256>` of the locked-allocation port of
    ADR 0001 section 2.7.1 rule 11), sets its length to the kind's raw length
    (section 2.8) and lends it to the adapter as `&mut`. The adapter writes exactly that many bytes and returns the count;
-   `crypto` refuses any other count. No buffer allocated by Swift or C crosses the boundary and there is no foreign `free`.
+   `crypto` refuses any other count. An adapter of a hybrid kind returns one count per half and no sum, because a sum of 64
+   also fits a half of 31 bytes and one of 33. No buffer allocated by Swift or C crosses the boundary and there is no foreign `free`.
    Copies inside the foreign library (CryptoKit's `SharedSecret`, `tss-esapi`'s `Digest`, CNG buffers) are dropped by
    the adapter right after the copy; whether they are wiped is the library's (residual risk, the same class as
    ADR 0002 §2.10). Each platform binding records what its library
    does with its copy and closes this residual for its platform: the copy is avoided (the library writes into a
-   caller buffer that the adapter wipes) or wiped.
+   caller buffer that the adapter wipes) or wiped. For macOS it is wiped: Apple states that CryptoKit "automatically
+   handles tasks that make your app more secure, like overwriting sensitive data during memory deallocation"
+   ([Apple CryptoKit](https://developer.apple.com/documentation/cryptokit)). The sentence is general and names no type;
+   for a closed library the word of its maker is the proof that exists. The Swift part keeps each secret in
+   one function and copies it straight into the Rust buffer, never through a `Data`, an `Array` or a `String`. The
+   copies that the system makes on the way from the chip are not known, and no test can show them: the class of ADR 0002 §2.10.
 2. **The adapter never sees a label.** It receives `HardwareInput` bytes and returns raw bytes. Labels, DSTs,
    HKDF and `hash_to_curve` are in `crypto` only (ADR 0004 rule 2).
 3. **T1 values are made by `crypto`.** At creation `crypto` draws the 32 bytes through the hedged derivation of ADR
@@ -332,14 +375,17 @@ Rules:
 5. **The secret-carrying types are sealed.** `RawOutput`, `Factor` and the type that carries the T1 value
    have no `Debug`, `Display`, `Serialize` or `Clone` (a bare `Zeroizing<T>` is `Clone`, and `Serialize` under
    `zeroize`'s `serde` feature, so neither is used as the public type). Compile-fail tests (`trybuild`) bound to the real types prove it, the ADR 0001 section 2.5.1 pattern.
-6. **The hardware keys are non-exportable.** Not built yet: no hardware adapter exists. The design of the key
-   templates is not published yet; the work is planned for a later platform release (macOS) and milestone M4 (Windows and Linux TPM).
+6. **The hardware keys are non-exportable.** Not built yet: no hardware adapter exists. A key file of the Secure Enclave
+   is encrypted by the chip and only that chip can load it. The design of the other key
+   templates is not published yet; the work is planned for milestone M4 (Windows and Linux TPM).
 
 **Error classes** (the T1 store row is pinned and tested):
 
 | Platform | Key loss | Temporary failure |
 |---|---|---|
-| T0 (macOS SE, Windows TPM, Linux TPM) | Not built yet | Not built yet |
+| T0, every hybrid kind, before the chip is asked | a locator payload that is not in the one encoding of section 2.10 (`KeyRejected`) | another adapter (`WrongAdapter`) |
+| T0, every kind, after the chip answered | none | a wrong count, an all-zero result, two equal halves; at creation also an ML-KEM result that is not the encapsulated secret, or two different factors (`AdapterFault`) |
+| T0, the chip itself (macOS SE, Windows TPM, Linux TPM) | Not built yet | Not built yet; a chip that is absent or does not answer is `ServiceUnavailable` on macOS (section 2.3 rule 1) |
 | T1 store | the item does not exist in a store that has a default collection, lists at least one collection, every one unlocked, and holds the mark of the store tag of the name and the witness of the name (`KeyMissing`; section 2.7 Prepare and the store mark, The witness of a name) | store locked, no storage access, no D-Bus session or Secret Service, no default collection, no collection listed, platform failure, a proven absence in a store without the mark of the store tag of the name (`AnotherStore`), a proven absence without the witness of the name |
 
 The T1 store row is written for Linux. On macOS the store is the one login keychain, with no collections and no bus: the
@@ -591,16 +637,18 @@ The reasons: the first paragraph and rules 1 to 6 above state the reason of each
 | Id | Kind | Tier | `crypto` computes and passes | `platform` returns (raw) | Factor label (`info`) |
 |---|---|---|---|---|---|
 | `0x00` | — | — | never valid: a zeroed header byte selects nothing | — | — |
-| `0x01` | `macos-se` | T0 | peer point `hash_to_curve(msg = empty, DST = "pigeon.factor.macos-se.peer.v1")`, SEC1 uncompressed, 65 B | the Secure Enclave ECDH x-coordinate, 32 B big-endian | `pigeon.factor.macos-se.v1` (25 B) |
+| `0x01` | withdrawn (rule 4) | — | refused as an unknown kind | — | — |
 | `0x02` | `windows-tpm` | T0 | peer point, DST `pigeon.factor.windows-tpm.peer.v1`, 65 B | the Platform Crypto Provider ECDH x-coordinate, 32 B big-endian (the adapter reverses CNG's little-endian output) | `pigeon.factor.windows-tpm.v1` (28 B) |
 | `0x03` | `windows-tpm-rsa` | T0 | `SHA-256("pigeon.factor.windows-tpm-rsa.input.v1")`, 32 B | an RSA-2048 PKCS#1 v1.5 signature (SHA-256 `DigestInfo`), 256 B big-endian | `pigeon.factor.windows-tpm-rsa.v1` (32 B) |
 | `0x04` | `linux-tpm` | T0 | message `pigeon.factor.linux-tpm.input.v1` (32 ASCII bytes) | `TPM2_HMAC` (SHA-256) by the TPM-resident key, 32 B | `pigeon.factor.linux-tpm.v1` (26 B) |
+| `0x05` | `macos-se-hybrid` | T0 | peer point, DST `pigeon.factor.macos-se-hybrid.peer.v1`, 65 B; and the ML-KEM-1024 ciphertext (1568 B) of the encapsulation `crypto` made with the key | the Secure Enclave ECDH x-coordinate, 32 B big-endian, then the ML-KEM-1024 shared secret of the ciphertext, 32 B | `pigeon.factor.macos-se-hybrid.v1` (32 B), then `0x00` and the ciphertext (rule 1) |
 | `0x10` | `os-keychain` | T1 | at creation only: 32 B drawn through the hedged derivation of ADR 0013 §3.2 (row 20: `R` from the OS CSPRNG, `S` = the client hedge key `HK` of the root key, which the set-up makes first, domain `pigeon.random.os-keychain-value.v1`, context = u64 BE process start time ‖ u64 BE counter of the domain), refused when all zero (rule 2), given to the store; "creation" is also the re-wrap of an existing root key onto T1 (section 2.10 "Changing the kind"), which draws a new value each time | the stored 32 B | `pigeon.factor.os-keychain.v1` (28 B) |
 | `0x20` | `none` | T2 | — | — (no adapter is called) | no factor; unlock label `pigeon.unlock.pwonly.v1` (section 2.9) |
 | other | — | — | refused before any adapter call, HKDF or AEAD | — | — |
 
 Built for every row: the `crypto` column, the raw length that `crypto` requires and the label
-(`crates/crypto/src/factor_construction.rs`, pinned by the vectors of section 2.11). Not built yet: the `platform`
+(`crates/crypto/src/factor_construction.rs`, `crates/crypto-primitives/src/factor.rs` and, for the hybrid kind,
+`crates/crypto-primitives/src/factor/hybrid.rs`, pinned by the vectors of section 2.11). Not built yet: the `platform`
 adapter of each T0 row (sections 2.2 and 2.4), so what the `platform` column says of a T0 row is the output its
 adapter must write.
 
@@ -611,6 +659,18 @@ WebCrypto key; ADR 0005 section 2.4 G3) are not assigned here: they are added to
 Rules:
 1. **`factor = HKDF-SHA256(salt = none, IKM = raw, info = label, L = 32)`.** "No salt" is RFC 5869's string of
    32 zero bytes, which equals the empty salt of ADR 0008 K2 (HMAC pads a short key with zeros). `Hkdf::<Sha256>::new(None, raw)`.
+   **A hybrid kind binds its ciphertext:**
+
+   ```text
+   factor = HKDF-SHA256(salt = none,
+                        IKM  = P-256 x-coordinate (32) ‖ ML-KEM-1024 shared secret (32),
+                        info = label ‖ 0x00 ‖ ML-KEM-1024 ciphertext (1568),
+                        L    = 32)
+   ```
+
+   Every field has one length, so one input has one encoding, and no label holds the byte `0x00`. A changed bit of the
+   ciphertext gives another factor even if ML-KEM did not notice it. The public keys are not bound: ML-KEM already derives its
+   secret from the hash of its public key (FIPS 203), and the P-256 peer is a constant.
 2. **`crypto` validates the raw output before HKDF**: the exact length of its kind (32 or 256) and **not all
    zero** (an OR over the bytes that does not branch on them). An all-zero output is refused with a typed error
    that carries no bytes; it is reported as a temporary failure with its own reason, `AdapterFault` (an adapter
@@ -622,18 +682,38 @@ Rules:
    locator is written, `crypto` asks the adapter twice and requires the two factors to be equal (compared in
    constant time); a difference aborts the creation with `AdapterFault` and writes nothing, so an adapter that is
    not deterministic (PSS padding, a randomized ECDH wrapper) can never write a wrap that does not open again. Test: `creation_aborts_when_the_two_factors_differ`.
-3. **Inputs are constants of the kind, recomputed, never stored.** The peer point is recomputed from its DST, and
+   **A hybrid kind, each half alone:** each half must be 32 bytes by its own count and not all zero, and the two halves must
+   differ. Two equal halves are one result written twice, and then the factor would rest on one half; two honest halves are
+   equal with probability 2^-256. **At creation** the ML-KEM half must also be, in constant time and in both answers, the
+   secret that `crypto` encapsulated. ML-KEM answers a wrong key or a wrong ciphertext with another secret and no error, so two equal
+   answers alone would not prove the right one. Every refusal is `AdapterFault` and does not say which half failed. The
+   P-256 half has no such comparison, because nobody holds the private key of its peer point.
+3. **Inputs are constants of the kind, recomputed, never stored, but for one: the ciphertext of an ML-KEM half.** The peer point is recomputed from its DST, and
    the HMAC message and the RSA digest from their strings, at every creation and unlock; none is written to the
    locator file, read from disk or accepted from `platform`. A unit test pins each recomputed value to ADR 0008 §2.11
    (`peer_point_is_recomputed_from_the_dst_and_matches_the_vector`). Reasons: a stored point would be one more
    attacker-writable input to the factor; `hash_to_curve` output has no known discrete logarithm, so no peer
    private key exists anywhere; and one constant per kind makes the
    vectors cross-platform.
+   **The ciphertext** of an ML-KEM half cannot be a constant: it belongs to the public key of one chip key. So it is
+   stored in the locator file, which any program of the same user can write. That does no harm:
+   (a) *Replacing it, or a key file, only closes the wrap.* The factor changes, so the wrap does not open. The same person
+   could delete the file.
+   (b) *A chosen ciphertext teaches nothing.* ML-KEM is built to resist chosen ciphertexts, the app gives the
+   answer of a wrong password and shows no secret, and any program of the same user can ask the chip directly anyway.
+   (c) *No new wrap is ever made under a planted ciphertext.* A creation makes its own ciphertext in memory, compares the
+   answer of the chip with its own secret (rule 2) and reads no locator. A password change must first open the old wrap with the factor of
+   that same ciphertext.
+   (d) *A copied disk is not enough.* It holds the ciphertext and two encrypted key files. The ML-KEM secret needs the
+   private key, which only that chip can load, and that holds against a quantum computer too.
 4. **One construction per kind.** Two constructions never share an id or a label (the RSA fallback is its own
    kind, not a mode of `windows-tpm`). Changing a construction means a new id and a new label (`.v2`), never a new
-   meaning for an old one (ADR 0001 section 2.4.1 label rule).
+   meaning for an old one (ADR 0001 section 2.4.1 label rule). A new kind name with `.v1` counts as a new label. The id
+   `0x01` and its two strings are withdrawn: no kind takes that id again, and the strings stay registered so that no other purpose
+   takes them.
 5. **Registry.** Every string of this table is registered in ADR 0001 section 2.3.1 (amendment [A7]): the labels as
-   "HKDF info", the two DSTs as "hash-to-curve DST", the two fixed messages as "hardware input".
+   "HKDF info", the two DSTs as "hash-to-curve DST", the two fixed messages as "hardware input". The label and the DST of
+   the withdrawn kind `0x01` keep their rows there, marked as withdrawn.
 
 The reasons: rules 1 to 5 above state the reason of each rule and are not repeated here.
 
@@ -645,18 +725,21 @@ offsets. Only these pairs exist:
 
 | Mode | Allowed kinds | Unlock label | IKM, salt |
 |---|---|---|---|
-| password and factor | `0x01`-`0x04`, `0x10` | `pigeon.unlock.v1` (ADR 0002 section 2.6.1) | `pw_key ‖ factor`, 64 B; no salt |
-| no password (desktop with user presence only, section 2.5 D3) | `0x01`, `0x02`, and `0x03` only if its key carries the Windows Hello presence policy (T0 only, section 2.3 rule 2; never `0x04`) | `pigeon.unlock.nopw.v1` (ADR 0002 section 2.6.1) | `factor`, 32 B; per-wrap 16-byte salt |
+| password and factor | `0x02`-`0x05`, `0x10` | `pigeon.unlock.v1` (ADR 0002 section 2.6.1) | `pw_key ‖ factor`, 64 B; no salt |
+| no password (desktop with user presence only, section 2.5 D3) | `0x02`, and `0x03` only if its key carries the Windows Hello presence policy (T0 only, section 2.3 rule 2; never `0x04` or `0x05`) | `pigeon.unlock.nopw.v1` (ADR 0002 section 2.6.1) | `factor`, 32 B; per-wrap 16-byte salt |
 | password only | `0x20` only | `pigeon.unlock.pwonly.v1` (23 B) | `pw_key`, 32 B; no salt (`pw_key` is new for every wrap, its Argon2 salt is, ADR 0002 section 2.7.1) |
 
 Rules:
 1. The writer and the reader check the pair with one function (the `check_mode` of ADR 0002 section 2.6.1, extended with
    the kind) **before** any Argon2 work, adapter call, HKDF or AEAD. Refused: an unknown or `0x00` kind; no password with T1 or
-   T2; no password with `0x04` (`linux-tpm`: no presence prompt, a TPM PIN is a password); no password with
+   T2; no password with `0x04` (`linux-tpm`: no presence prompt, a TPM PIN is a password); no password with `0x05`
+   (`macos-se-hybrid`: its keys are made without a presence policy, and nothing shows that a stored key has one), whatever its
+   adapter reports; no password with
    `0x03` (`windows-tpm-rsa`) unless its key carries the Windows Hello presence policy; password only with any kind but
    `0x20`; `0x20` with any mode but password only; and no password on the web. The adapter
    reports "presence enforced" for the key it uses (the access policy of ADR 0008 §2.5 D3), and the writer refuses a no-password
-   wrap when it does not report it; this check also runs before any adapter factor call, HKDF or AEAD. Mobile has no
+   wrap when it does not report it; this check also runs before any adapter factor call, HKDF or AEAD. No field of a
+   locator is ever the source of that report: any program of the user can write the file. Mobile has no
    no-password mode in v1 (platform capability, as on the web).
 2. `pigeon.unlock.pwonly.v1` has its own label and IKM length, so no pair can share a wrap key with
    another (vectors `pwonly.*` and the zero-factor test of ADR 0008 §2.11). ADR 0002 section 2.6.1 carries the row for the label registry, and
@@ -671,7 +754,7 @@ The no-password row is built in `crypto`: the gate `check_mode` (`crates/crypto/
 `Presence::Enforced` yet (the T1 stores of Linux and macOS report `NotEnforced`), so no wrap of this mode can be
 written and the product never selects it until a T0 adapter with a presence policy is built.
 
-**What the client shows.** The level (hardware for `0x01`-`0x04`, system login for `0x10`, password only for `0x20`)
+**What the client shows.** The level (hardware for `0x02`-`0x05`, system login for `0x10`, password only for `0x20`)
 and the mode a client tells the user about an open profile come only from a wrap whose tag verified in this process:
 the wrap an unlock opened, or the wrap a creation sealed and opened again (`Protection`,
 `crates/crypto/src/local_protection/protection.rs`); never from a re-read of the key file. Before the unlock, the
@@ -686,7 +769,7 @@ or `TierOffer::Retry` when the store cannot answer now, which never makes a lowe
 unlock without a password is offered, which is `false` in every build while no adapter reports `Presence::Enforced` (no
 T0 adapter with a presence policy is built). Once one does, it is `true` only when the password rule is optional, the
 adapter reports `Presence::Enforced` for the key and `check_mode` accepts the pair (no password, kind); it is never
-`true` on Linux, where the password rule is mandatory and `check_mode` refuses no password with `0x04`. The answer is
+`true` on Linux, where the password rule is mandatory and `check_mode` refuses no password with `0x04`, nor for the macOS kind `0x05`. The answer is
 advisory: it writes nothing, a creation runs the selection again and never takes the answer as input, and it names no
 presence method (the client picks that text by target).
 
@@ -695,8 +778,8 @@ here.
 
 ### 2.10 The locator file
 
-- **What it holds:** a format version byte, the kind byte, and the kind's locator: the Secure Enclave
-  `dataRepresentation` blob (`macos-se`), the CNG key name (`windows-tpm`, `windows-tpm-rsa`), the TPM public and
+- **What it holds:** a format version byte, the kind byte, and the kind's locator: the ciphertext and the two key files
+  of a hybrid kind (`macos-se-hybrid`, next bullet), the CNG key name (`windows-tpm`, `windows-tpm-rsa`), the TPM public and
   private blobs of the HMAC key and the id of the fixed primary-key template (`linux-tpm`), the service and account
   names of the credential-store item (`os-keychain`; on Linux the 160 ASCII bytes
   `pigeon-swarm-t1:` followed by 144 lowercase hex digits, the one encoding, unique per attempt and holding no profile
@@ -843,7 +926,7 @@ here.
     `list_the_stray_t1_name`; the entry `list_the_t1_name_without_a_key_file` takes the opposite
     precondition: the key file is not found (a key file that is there, whatever its bytes, is `AlreadyExists`; a read
     error is `Io`; nothing written). Then locator `0x10`:
-    none is nothing to list; above 4096 bytes, another version, another inner kind or an empty payload is unusable
+    none is nothing to list; above the cap of the kind (4096 bytes), another version, another inner kind or an empty payload is unusable
     (`LocatorUnusable`, nothing written, the file kept byte for byte); one that decodes has exactly its payload listed.
   - *The stray path* (`remove_other_locators`, after the lock check and the token check): under a header kind
     other than `0x10`, the stray's name is listed, and its file is removed only after that write returned; a name that
@@ -878,7 +961,7 @@ here.
     bounded read of locator `0x10`: none or unusable makes no store call, an I/O error is `Io`, one that decodes asks
     `available()` once and `Temporary` is `KeyStoreNotReady`; (5) the live entry dropped (or the list temporaries
     swept); (6) the database and its sidecars; (7) the key file, the commit point; (8) the hardware locators
-    `0x01` to `0x04`, each tried; (9) settle; (10) when a name was listed, `clean_up_attempts(lock, source)`, at most
+    `0x02` to `0x05`, each tried; (9) settle; (10) when a name was listed, `clean_up_attempts(lock, source)`, at most
     one store removal. It answers the `#[must_use]` `ProfileRemoved`: `Complete`, `T1ItemKept` (the item or its name
     stays), `UnusableT1LocatorKept`, or `LocatorKept` (a locator file stays); an error before step 7 leaves the
     profile openable. The sdk maps each outcome by an explicit arm (`OwnExitError::KeyStoreNotReady`,
@@ -1048,10 +1131,28 @@ here.
   database was lost. A failed sync there links nothing and removes the temporary.
 - **Durability barrier and the store's openers**: on unix every write (`write_atomically`, `create_new_atomically`) and removal (`remove`) of `pigeon_platform::key_files`, and the move of the staging database into place, is a commit of the one barrier of `pigeon_fsio::barrier` ([ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules), "The file and clock leaf crate"), in a fixed order: a replace syncs the complete temporary, renames it over the file and syncs the directory; an exclusive create syncs the temporary, syncs the directory, hard-links the temporary to the file (a file that is there is never replaced), removes the temporary and syncs the directory again (a failed sync before the link links nothing and removes the temporary); the move of the staging database syncs it, renames it and syncs the directory; a removal removes the file and syncs the directory (a file already gone syncs nothing). The first failure stops a commit and is its result, and no commit reports success before its directory sync returned. The profile database is opened only by the `SQLCipher` backend of `pigeon-store`, the crate `pigeon-sqlcipher`: its file opener `LimitedConnection::open_read_write` (read-write, never with create) and its in-memory opener `LimitedConnection::open_in_memory`, in its private module `limited`, each set `SQLITE_LIMIT_ATTACHED` to 0 before any SQL text, so no SQL attaches or vacuums into a file; `pigeon-store` has no `SQLite` driver ([ADR 0004 section 14](0004-crate-graph.md#14-the-record-backend-the-verdict-edge-and-the-adapter-crate-adr-0028) item 1). The file bans of [ADR 0004 section 13.3](0004-crate-graph.md#133-crate-graph-the-values-and-rules) ("The clippy ban list", item 5) close the other routes. Off unix every write and removal of `key_files` answers `io::ErrorKind::Unsupported`; the move of the staging database has its own Windows path (the promotion bullet below), and every other target answers `io::ErrorKind::Unsupported` for it. No profile reaches either today: the profile lock refuses every native target but Linux and macOS (both unix) until its lift is built, Windows in milestone MPLAT ([ADR 0004 section 13.5](0004-crate-graph.md#135-decision-rows-about-the-crate-graph), the row on native targets other than Linux and macOS).
 - **One file per kind:** the file name is `<database>.locator-<kind as two hex digits>` (for example
-  `<database>.locator-01`), so the locators of two kinds can exist side by side.
+  `<database>.locator-02`), so the locators of two kinds can exist side by side.
+- **The locator of a hybrid kind** has one encoding, the codec `HybridLocator` of
+  `crates/platform/src/keystore/hybrid.rs`, which `crypto` and the adapter share:
+
+  ```text
+  ciphertext, ML-KEM-1024               1568 bytes
+  length of the P-256 key file          u16 big-endian, 1 to 1024
+  P-256 key file
+  length of the ML-KEM-1024 key file    u16 big-endian, 1 to 5120
+  ML-KEM-1024 key file                  and no byte after it
+  ```
+
+  Any other payload is refused before the chip is asked, as key loss (`KeyRejected`). The ciphertext is the one input of a
+  factor that a locator holds, and section 2.8 rule 3 says why that does no harm. The peer point and the public keys are not in it. A
+  key file is opaque, so its length is its whole check; every string of 1568 bytes is one ciphertext. The ML-KEM public
+  key is checked at creation and not stored. A chip that returns an empty key file, or one above its limit, ends the
+  creation with `AdapterFault` and nothing written. Apple gives no size for an ML-KEM key file. The limit of 5120 bytes holds a whole ML-KEM-1024 private key
+  (3168) and public key (1568) with the overhead of the P-256 key file, which has 284 bytes (K2).
 - **Reading it:** the reader opens **the locator whose kind equals the header's kind** and ignores the others. It
-  refuses a file larger than **4096 bytes** before parsing (the largest locator, the TPM public and private blobs
-  of `linux-tpm`, is well under 2 KiB; the Secure Enclave blob is 284 bytes, ADR 0008 K2), and it refuses a kind byte inside
+  refuses a file larger than the cap of the kind before parsing: **8192 bytes** for the hybrid kind `0x05` (its largest
+  payload is 7716 bytes) and **4096 bytes** for every other (the TPM public and private blobs
+  of `linux-tpm` are well under 2 KiB). It refuses a kind byte inside
   the file that differs from the name. No locator for the header's kind, a mismatch, an oversized or truncated
   file or an unknown format version is key loss of ADR 0008 §2.3 rule 1 (the factor cannot be produced), and like every
   failure it deletes nothing. A wider mode found at read is not refused (the file is not secret): it is reported
@@ -1088,6 +1189,14 @@ here.
   locator: before step 2 the old wrap and the old locator still open; after it, the new ones do. A locator of another
   kind left by a crash is removed only after a successful unlock under the header's kind, as the completion of that
   explicit action; a locator `0x10` is listed first (Superseded names bullet above). A crash test covers each step.
+- **A new hardware key** is made only by two functions of `pigeon_crypto::local_protection::factor_modes::hardware_key`:
+  `create_with_new_hardware_key` for a new root key, and `rewrap_onto_new_hardware_key` for the existing root key of a
+  password-only profile, which the link of a new device needs. Both refuse a password not built for a new wrap and a source of a kind that is not
+  hybrid before a key is made. The second also opens the current wrap with the password, and the wrapped database key with its root key, before
+  a key is made, so a typo never becomes the password of the new wrap. Then the order is fixed: the chip makes the key,
+  `crypto` encapsulates, the chip is asked twice (section 2.8 rule 2), the wrap is sealed. The caller gets the locator only
+  together with the wrap: on any error there is nothing to store. The existing root key does not cross the second function; its token
+  `ExistingRootKeyHardwareWrap` (private fields, no constructor, `Clone` or `Debug`) names the wrap it opened and the database key it checked.
 - **Lifetime:** nothing deletes, truncates or rewrites a locator file, a T1 item or a hardware key automatically
   (ADR 0008 §2.3 rule 1), except: (i) the steps of an explicit re-wrap (Changing the kind, above) and their completion after a
   crash; (ii) after a successful unlock under the kind of the header: the removal of the locators of other kinds (a
@@ -1111,8 +1220,9 @@ here.
 
 The reasons:
 
-- The locator file is next to the database, outside SQLCipher because it is read before the database opens. It is
-  never a peer point, an input, a raw output, a factor or a wrap key.
+- The locator file is next to the database, outside SQLCipher because it is read before the database opens. It never
+  holds a peer point, a raw output, a factor or a wrap key, and it holds one input: the ciphertext of a hybrid kind
+  (section 2.8 rule 3).
 - The name of a new T1 item is written to a durable, per-profile attempt list before the item is created, so an item
   whose creation answered late is found and removed later.
 - `pigeon-platform` owns the format of the attempt list, because the `RecordedAttempt` is minted right after the
@@ -1131,8 +1241,9 @@ The key files next to the database (section 2.10).
 
 ```text
 <db>.rootkey           version 1 ‖ wrapped root key (80 or 94) ‖ wrapped database key (61)
-<db>.locator-<kk>      version 1 ‖ kind byte ‖ the kind's locator; at most 4096 bytes
-                       (<kk> = the kind id in two lower-case hex digits, e.g. `locator-01`)
+<db>.locator-<kk>      version 1 ‖ kind byte ‖ the kind's locator; at most 8192 bytes for
+                       kind 0x05 and 4096 for every other (`locator_max_len`)
+                       (<kk> = the kind id in two lower-case hex digits, e.g. `locator-02`)
 <db>.t1-attempts       the T1 attempt list (format of `pigeon_platform::key_files`,
                        rules in module `attempts`)
 ```
@@ -1178,13 +1289,18 @@ kind's is refused before the adapter is asked (section 2.7 rule 4).
 
 ```text
 input  = the kind's constant, recomputed at every use (section 2.8 rule 3):
-         ECDH kinds: hash_to_curve(msg = empty, DST = pigeon.factor.<kind>.peer.v1)
+         ECDH and hybrid kinds: hash_to_curve(msg = empty, DST = pigeon.factor.<kind>.peer.v1)
          linux-tpm: "pigeon.factor.linux-tpm.input.v1"
          windows-tpm-rsa: SHA-256("pigeon.factor.windows-tpm-rsa.input.v1")
          os-keychain: nothing (the stored value)
 raw    = the adapter's output: exactly the kind's length, not all zero (rule 2)
 factor = HKDF-SHA256(salt = none, IKM = raw, info = pigeon.factor.<kind>.v1, L = 32)
+         a hybrid kind: info = pigeon.factor.<kind>.v1 ‖ 00 ‖ the ciphertext of its locator
 ```
+
+A hybrid kind has its own module, `crates/crypto-primitives/src/factor/hybrid.rs`: it reads the locator whole before the
+adapter is asked, takes one count per half and checks each half alone (section 2.8 rule 2). At creation it also takes the
+encapsulated secret and compares it with the ML-KEM half.
 
 Rules carried from ADR 0008:
 - the peer point, the HMAC message and the RSA digest are computed in
@@ -1303,6 +1419,13 @@ The shared steps, after the root key (one copy for both entry points):
 Nothing is returned to store (no wrap, no attempt) on any error. Every
 check before the shared step 3 fails before the adapter is asked to store
 anything.
+
+**Module notes: `crates/crypto/src/local_protection/factor_modes/existing_root_key.rs`.**
+
+The existing root key of a password-only profile, opened to be wrapped under a factor. The re-wrap onto T1
+(`os_keychain/rewrap.rs`, steps s1 to s3) and the re-wrap onto a new hardware key (`hardware_key.rs`) share it: the
+current wrap must be password only and of kind `none`, the password must open it, and the wrapped database key must open
+under its root key.
 
 **Module notes: `crates/crypto/src/local_protection/factor_modes/os_keychain/rewrap.rs`.**
 
@@ -1833,10 +1956,6 @@ check its adapter with a software key of that scalar where the hardware cannot i
 ```
 device_scalar = 404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f
 device_pub = 0468ec7cf08cd4106e43b14de895426522bd0a45150c027e45c7953434d747e7bae3af39a88ebbee8679bb61e7845c3a89cb9b5a3237c3fdb0b0587dbaf415118d
-macos-se.peer_dst = pigeon.factor.macos-se.peer.v1
-macos-se.peer_pub = 04097de31cc4a842e84eae66a5415d3e5f4449697bb32f95edd9af83ccbb879d590d727c2adf5152c7820a77dc0f4e99a613adfebbe3711a888126c3b036156536
-macos-se.raw = 90ea5b080662a67f3d42ef2dcf80947502c9b53d274df3c10ae0c0239d226ce9
-macos-se.factor = 387f4a89ef6dd2769735e7494bae29347b3240d62149684936e81b4aea51e756
 windows-tpm.peer_dst = pigeon.factor.windows-tpm.peer.v1
 windows-tpm.peer_pub = 04a5e94375c9d62aff4f3c3c53ecce57c03a7923eb78a20ba5da77fe9a8d5409bb9a08437c2485e0380881210efd60b74d82ef2b09db0af5beba82438d384747e9
 windows-tpm.raw = cde093c5b5c1a6d486d2d04378ca89cd99b745c2cf8708b9676c261ae12656e4
@@ -1851,25 +1970,55 @@ windows-tpm-rsa.raw = 00 01 .. ff (256 B stand-in; a real signature vector needs
 windows-tpm-rsa.factor = 562ae9da8d06ecbfbc6325bd9fa9bc7b4375fcabc770654bdaf8f4a31a3a466c
 os-keychain.raw = 808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f
 os-keychain.factor = 769f7e42392e0e99b3a6423f19611ea41acabad5c63044b3a2582a62956e0dd4
-common.macos-se.factor = d1a41f1c7218d5d49973314288c81508f405c43ece940c77101eb02e7a261d9e
 common.windows-tpm.factor = 646d45c82c97491379a74606158e83a2ab696414eaa7de40509add3d6bc85789
 common.windows-tpm-rsa.factor = fbf1d082cf19af26f92601d4cd078e7dea7577b456dd0bba5f6e79fa94926712
 common.linux-tpm.factor = f24cf254d0b28294708100319e1808b2fd15e63ed55fefff5a0597461128aba7
 common.os-keychain.factor = 82ba0b244c6dadfb77ef54990e86a9ade6fdc2393458ee9c45b4bd19c5a3306b
 pwonly.A_256MiB.wrap_key = 7b145503e2d79bb372c9d5a3ee7152d6c86d44ad02983f3700ff80bb653898be
 pwonly.A_1MiB.wrap_key = dc47257a7eed99afe038ffeb25c8b27f240afe915a6d8df17a0134bdaea28bfe
-chain.A_1MiB.macos-se.unlock_v1.wrap_key = b970f86551f21b9fbeb2d309838e08d5f2e4a2b3b9d6efc18b0792b30d885178
+chain.A_1MiB.windows-tpm.unlock_v1.wrap_key = 2a5009f331edf4c772af0a90eb14c13e03c27ca774f4ebded0c5f2d4a9819706
 ```
 
-`chain.*` is ADR 0002's `pigeon.unlock.v1` over `pw_key (vector A, 1 MiB) ‖ macos-se.factor`: the whole path
+`chain.*` is ADR 0002's `pigeon.unlock.v1` over `pw_key (vector A, 1 MiB) ‖ windows-tpm.factor`: the whole path
 from the hardware output to the wrap key.
 
-**Oracles** (all agree on every row; reproduce in section 8):
+**The hybrid kind.** The file `crates/crypto/tests/vectors/factor_hybrid_kat.txt` is normative too, pinned by
+`crates/crypto/tests/it/factor_hybrid_vectors.rs`. The lines below are its content; a value above 65 bytes is shown as the
+SHA-256 of its bytes. The inputs are test values: the device scalar of above, and the ML-KEM seeds `d` = `a0 .. bf`,
+`z` = `c0 .. df` and `m` = `e0 .. ff`. `changed_<n>` is the answer to the ciphertext with the lowest bit of byte `n`
+changed. `not.*` are constructions that must not be the factor: the halves in the other order, no ciphertext in the info, no
+`0x00` before it. `common.*` is the info over the 64 bytes `20 21 .. 5f`.
+
+```
+device_scalar = 404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f
+macos-se-hybrid.peer_dst = pigeon.factor.macos-se-hybrid.peer.v1
+macos-se-hybrid.peer_pub = 04686d5c0fc8d51febd8f4a1e61f12677d16dbb133069ca6b7556c1f9043089045b0539ad9f6d323018051a4e601f3bb2716b4ff40692aa1d3e773cfcbdb7ae65e
+macos-se-hybrid.ecdh = 24dcfeb2e3c9c9c54419fb390e704eb4c6dca14bc74c21757e14d0ae4e0a64fd
+kem.d = a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf
+kem.z = c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf
+kem.m = e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff
+kem.public_key = sha256:a14d4be4439e6c3d12a47cb4a2ef88234925631a81a9899d8e9c68eb3bf72b9e
+kem.secret_key = sha256:a76dbeb799f26e4df7831085d9ccf5cc9ef887f0f6e5144c9f115781799d0be9
+kem.ciphertext = sha256:5e01f1664b5ec76a0aae637ee44cebb9f029648e207460810afa7448be9d9a3f
+kem.secret = 75e29760858a1ed11565bbbd4e2246a6765ca515ca253eb2102dbbc32cc0c2b1
+macos-se-hybrid.factor = a20223766e4656a3c1fa21a7e662e3d9f6be3eec21d39de7790552b79db04f20
+changed_0.kem_secret = 2b7e117b9eaa856c6561fd380d5e0803d40fa53ea0ca2860d0b199857418b85f
+changed_0.factor = 0f0ff1fcfb942f805979e543a98e7c461cbf7ee31f0800bbfb46f31f57cbd08a
+changed_1567.kem_secret = ff0feccd113e4255571463b8dbc666b2944ab6ad62309a4b9899a4ef8f8347dd
+changed_1567.factor = 76170f8f06b4868e6ddd0c75f2f3db6648c3cf4e9859c1b9bbec3b0f7e4be4e9
+not.swapped.factor = 7d1d79816e667375ba4cd29cec013eeb444c4b8f967c883c961224e272d10e1b
+not.unbound.factor = aaf44a4b44c28f7ac23c491ff8d349f1fb7cf58c7a35061527ef5df341e29e8c
+not.unseparated.factor = ba269936f7e434c6296b42b76ca8ddbb7bbb4d6dc3484ca7ea14642d31bff7da
+common.macos-se-hybrid.factor = 85dbac953c4a22ef88db2a8c92ba6cf017bd5e58a0f45d626f1023a44bc8c7a2
+chain.A_1MiB.macos-se-hybrid.unlock_v1.wrap_key = dc3de104a13a8882f6acce87b8948cbb80af6ea43bd049717c4ef06042e82150
+```
+
+**Oracles of the first file** (all agree on every row; reproduce in section 8):
 1. RustCrypto `p256` 0.14.0 (`arithmetic`, `ecdh`, `group-digest`) with `hkdf` 0.13.0, `hmac` 0.13.0, `sha2`
    0.11.1, in the dev image (`factor_kat_rust.sh`).
 2. `@noble/curves` 2.4.0 and `@noble/hashes` 2.4.0 (no shared code with RustCrypto), in `node:24-slim` pinned by
    digest, non-root (`factor_kat_noble.mjs`).
-3. OpenSSL 3.6.3 on the host for the 18 HMAC, SHA-256 and HKDF checks (`factor_kat_openssl.sh`), including ADR
+3. OpenSSL 3.6.3 on the host for the 16 HMAC, SHA-256 and HKDF checks (`factor_kat_openssl.sh`), including ADR
    0002's accepted `pigeon.unlock.v1` vector A (1 MiB) as a control of the call shape; `--self-test` shows a flipped
    digit and a missing key both fail.
 
@@ -1877,8 +2026,13 @@ Oracles 1 and 2 first reproduce all five RFC 9380 Appendix J.1.1 vectors of `P25
 (`rfc9380_j11_p256_ro.tsv`, transcribed from the RFC text) and stop if one differs, so the suite, the
 `expand_message_xmd` and the SSWU map are checked against the standard before any Pigeon point is printed.
 
+**Oracles of the hybrid file** (both agree on every row): RustCrypto `ml-kem` 0.2.1 and `p256` 0.14.0 with `hkdf` 0.13.0 and `sha2`
+0.11.1 (`factor_hybrid_kat_rust.sh`), and `@noble/post-quantum` 0.8.1 with `@noble/curves` 2.5.2 and `@noble/hashes`
+2.5.1 (`factor_hybrid_kat_noble.mjs`). Both first reproduce the five vectors of RFC 9380 above and the 50 NIST ACVP cases
+of ML-KEM-1024 (key generation and encapsulation). Neither is the library that Pigeon runs ML-KEM with (libsignal).
+
 **Bound in the crate:** the peer-point rows are asserted from the DSTs in `factor_vectors.rs`
-(`macos-se.peer_pub`, `windows-tpm.peer_pub`), and the tests named in section 2.8 rules 2 and 3 exist. **Still to bind on
+(`windows-tpm.peer_pub`) and in `factor_hybrid_vectors.rs` (`macos-se-hybrid.peer_pub`), and the tests named in section 2.8 rules 2 and 3 exist. **Still to bind on
 each platform:** every platform binding shows that its adapter plus `crypto` reproduces its
 kind's `raw` and `factor` rows (with the software key of `device_scalar` where the hardware key cannot be
 imported).
@@ -1887,7 +2041,7 @@ imported).
 
 Decision: the T0 no-password mode requires user presence (2.5 D3, decided on 2026-10-23). The gate is `check_mode` in `crates/crypto/src/local_protection/mode.rs`; it runs on write and on read, before any factor
 call, HKDF or AEAD. It allows the mode only when the build's capability is `PresenceEnforcedOnly` (desktop, never
-web or mobile), the kind is `0x01`, `0x02` or `0x03` (never `0x04`) and the adapter reports `Presence::Enforced`.
+web or mobile), the kind is `0x02` or `0x03` (never `0x04` or `0x05`) and the adapter reports `Presence::Enforced`.
 It records what the presence rule does and does not protect.
 
 | Case | What malware running as the same user can do with the chip |
@@ -2186,7 +2340,7 @@ Negative / accepted:
 
 ## 5. Follow-ups
 
-Open work, all not built yet: the macOS binding (reproduces the `macos-se` rows; a later platform release); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (the run of its unlock, lock and upgrade paths on a Mac, a later platform release) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The Swift toolchain on the macOS CI host (after D1). The closing work of the residuals is named in
+Open work, all not built yet: the macOS binding (reproduces the `macos-se-hybrid` rows of 2.11; a later platform release); the Windows TPM binding (endianness, PCP raw-secret support, the RSA signature vector with a key fixture, the profile ACL; milestone M4); the Linux TPM binding (against `swtpm`; the HMAC key template and an import of the 2.11 HMAC key where `swtpm` allows it; milestone M4); the web factor kinds (milestone M4); T1 on the macOS Keychain (the run of its unlock, lock and upgrade paths on a Mac, a later platform release) and the Windows Credential Manager (milestone MPLAT), with the rules of 2.3 rule 5: no mock in release. The closing work of the residuals is named in
 their rows (2.3 rule 7 (b), 2.7, section 3).
 
 ## 6. References
@@ -2219,9 +2373,11 @@ and the npm registry):
 ```sh
 crates/crypto/tests/vectors/reproduce.sh <output dir>     # writes only into <output dir>
 # knob: FACTOR_KAT_PREFIX=<prefix> names the one container it starts (default pigeon-factor-kat)
-# expected: "PASS rust: 28 rows ...", "PASS noble: 28 rows ...", "PASS openssl: ALL 18 OPENSSL ROWS MATCH", exit 0
+# expected: seven PASS lines, exit 0: "PASS rust: 23 rows ...", "PASS noble: 23 rows ...", "PASS hybrid-rust: 21 rows ...",
+#   "PASS hybrid-noble: 21 rows ...", "PASS openssl: ALL 16 OPENSSL ROWS MATCH", and one line each for the username
+#   records and the object manifests
 crates/crypto/tests/vectors/factor_kat_openssl.sh --self-test <output dir>   # planted-bug controls, writes only there; expected SELF-TEST PASS
-./dev cargo nextest run -p pigeon-crypto --locked -E 'binary(it) & test(/^factor_vectors::/)'
+./dev cargo nextest run -p pigeon-crypto --locked -E 'binary(it) & test(/^factor_(hybrid_)?vectors::/)'
 ```
 
 Oracle 1 runs through `./dev` in a throwaway project under the container's `/tmp` with its own target directory
@@ -2236,6 +2392,10 @@ the node image (one-time pull).
 **Hardware second factor (spike S6; ADR 0008; 2026-10-23)**
 
 `platform` returns only the raw hardware output and the HKDF and `hash_to_curve` run in `crypto`, ADR 0004 rule 2; three explicit tiers (hardware, OS credential store, none); the tier is in the header and never downgrades silently.
+
+**The macOS factor needs two results of the chip, one of them post-quantum (2026-12-23; sections 2.2, 2.5 D1 and D2, 2.8)**
+
+The factor of a Mac is an HKDF over a P-256 result and an ML-KEM-1024 result of its Secure Enclave, with the ML-KEM ciphertext in the info. The ciphertext is the one input that is stored. The kind is `macos-se-hybrid` (`0x05`). The kind `0x01`, P-256 alone, is withdrawn before any adapter or wrap of it existed. The adapter is a Swift part over CryptoKit, compiled and run on a Mac.
 
 **No-password mode needs user presence (decided 2026-10-23; ADR 0008 §2.3 rule 2, §2.5 D3)**
 

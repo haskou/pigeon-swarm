@@ -8,10 +8,9 @@ use pigeon_platform::{error_chain::chain_text, key_files::NodeInstanceName};
 use tokio::time::MissedTickBehavior;
 
 use super::{
-    ObjectStore, ObjectStoreError, PullOrder, PullState, StoreCap, links::LinkSender,
-    links::NodeWay, on_store, pull::Puller,
+    ObjectStore, ObjectStoreError, PullState, StoreCap, links::LinkSender, on_store, pull::Puller,
 };
-use crate::records::members::LOOK_EVERY;
+use crate::{nonce_source::NonceSource, records::members::LOOK_EVERY};
 
 /// The swarm loops of the node, by the instance of their network.
 #[derive(Clone, Default)]
@@ -24,30 +23,34 @@ impl Links {
         links.push((network, link));
     }
 
-    /// The ways to the nodes of `order`; none when its network does not run in this node.
-    async fn reach(self, order: PullOrder) -> Vec<NodeWay> {
-        let link = {
-            let links = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let link = links.iter().find(|(network, _)| *network == order.network);
-            link.map(|(_, link)| link.clone())
-        };
-        match link {
-            Some(link) => link.reach(order.peers.as_slice().to_vec()).await,
-            None => Vec::new(),
-        }
+    /// Where a new pull of `network` asks; `None` when that network does not run in this node.
+    fn of_a_pull(
+        &self,
+        network: &NodeInstanceName,
+        nonces: &Arc<dyn NonceSource>,
+    ) -> Option<LinkSender> {
+        let links = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let link = links.iter().find(|(name, _)| name == network);
+        link.map(|(_, link)| link.of_a_pull(Arc::clone(nonces)))
     }
 }
 
 /// Makes the pulls that the owner orders in `store`, forever: spawn it and abort the task at
-/// shutdown. A pull that is cut off goes on at the next start.
-pub(super) async fn run(store: Arc<Mutex<ObjectStore>>, cap: StoreCap, links: Links) {
+/// shutdown. A pull that is cut off goes on at the next start. Each draws the order in which it
+/// asks other nodes for a path from `nonces`.
+pub(super) async fn run(
+    store: Arc<Mutex<ObjectStore>>,
+    cap: StoreCap,
+    links: Links,
+    nonces: Arc<dyn NonceSource>,
+) {
     let puller = Puller::new(Arc::clone(&store), cap);
     let mut looks = tokio::time::interval(LOOK_EVERY);
     looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut is_failing = false;
     loop {
         looks.tick().await;
-        let looked = look(&store, &puller, &links).await;
+        let looked = look(&store, &puller, &links, &nonces).await;
         // One line for each time that the looks begin to fail, not one a second.
         if let Err(error) = &looked
             && !is_failing
@@ -67,13 +70,23 @@ async fn look(
     store: &Arc<Mutex<ObjectStore>>,
     puller: &Puller,
     links: &Links,
+    nonces: &Arc<dyn NonceSource>,
 ) -> Result<(), ObjectStoreError> {
     let Some(order) = on_store(store, ObjectStore::next_pull).await? else {
         return Ok(());
     };
     let network = order.network.as_str();
     tracing::info!(network, "a pull of an object begins");
-    let reach = || links.clone().reach(order.clone());
+    let link = links.of_a_pull(&order.network, nonces);
+    let reach = || {
+        let (link, peers) = (link.clone(), order.peers.as_slice().to_vec());
+        async move {
+            match link {
+                Some(link) => link.reach(peers).await,
+                None => Vec::new(),
+            }
+        }
+    };
     report(network, puller.run_with(&order, reach).await?);
     Ok(())
 }

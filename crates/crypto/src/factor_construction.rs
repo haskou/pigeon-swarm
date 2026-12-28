@@ -18,8 +18,8 @@ use crate::factor::FactorError;
 pub(crate) const PEER_POINT_LEN: usize = 65;
 /// The SEC1 tag of an uncompressed point.
 const UNCOMPRESSED_TAG: u8 = 0x04;
-/// RFC 9380 DST of the `macos-se` peer point (ADR 0008 section 2.8).
-pub(crate) const MACOS_SE_PEER_DST: &[u8] = b"pigeon.factor.macos-se.peer.v1";
+/// RFC 9380 DST of the `macos-se-hybrid` peer point (ADR 0008 section 2.8).
+const MACOS_SE_HYBRID_PEER_DST: &[u8] = b"pigeon.factor.macos-se-hybrid.peer.v1";
 /// RFC 9380 DST of the `windows-tpm` peer point (ADR 0008 section 2.8).
 pub(crate) const WINDOWS_TPM_PEER_DST: &[u8] = b"pigeon.factor.windows-tpm.peer.v1";
 /// The fixed `TPM2_HMAC` message of `linux-tpm`: 32 ASCII bytes (ADR 0008
@@ -28,6 +28,23 @@ pub(crate) const LINUX_TPM_INPUT: &[u8; 32] = b"pigeon.factor.linux-tpm.input.v1
 /// The fixed message whose SHA-256 the `windows-tpm-rsa` key signs (ADR 0008
 /// section 2.8).
 pub(crate) const WINDOWS_TPM_RSA_INPUT: &[u8] = b"pigeon.factor.windows-tpm-rsa.input.v1";
+
+/// The DST of the peer point of a hybrid `kind`, whose factor needs the P-256
+/// result with that point and an ML-KEM-1024 result; `None` for every other
+/// kind. The one table that says which kinds are hybrid.
+pub(super) const fn hybrid_peer_dst(kind: FactorKind) -> Option<&'static [u8]> {
+    match kind {
+        FactorKind::MacosSeHybrid => Some(MACOS_SE_HYBRID_PEER_DST),
+        _ => None,
+    }
+}
+
+/// The peer point of a hybrid `kind`, computed now; `None` for every other kind.
+pub(super) fn hybrid_peer_point(
+    kind: FactorKind,
+) -> Result<Option<[u8; PEER_POINT_LEN]>, FactorError> {
+    hybrid_peer_dst(kind).map(peer_point).transpose()
+}
 
 /// How a kind's hardware input is made.
 #[derive(Clone, Copy)]
@@ -42,18 +59,18 @@ enum InputRecipe {
     Stored,
 }
 
-/// The construction of one kind.
+/// The construction of one kind with one result.
 #[derive(Clone, Copy)]
 pub(super) struct Construction {
     recipe: InputRecipe,
 }
 
 impl Construction {
-    /// The construction of `kind`; `None` for `none` (no factor, no adapter)
-    /// and for any kind this build does not know.
+    /// The construction of `kind`; `None` for `none` (no factor, no adapter),
+    /// for a hybrid kind ([`hybrid_peer_dst`]) and for any kind this build does
+    /// not know.
     pub(super) const fn of(kind: FactorKind) -> Option<Self> {
         let recipe = match kind {
-            FactorKind::MacosSe => InputRecipe::PeerPointFrom(MACOS_SE_PEER_DST),
             FactorKind::WindowsTpm => InputRecipe::PeerPointFrom(WINDOWS_TPM_PEER_DST),
             FactorKind::WindowsTpmRsa => InputRecipe::RsaDigestOf(WINDOWS_TPM_RSA_INPUT),
             FactorKind::LinuxTpm => InputRecipe::HmacMessage(LINUX_TPM_INPUT),

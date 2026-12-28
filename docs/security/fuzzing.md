@@ -273,14 +273,14 @@ every input on a real libsignal session: no fake crypto.
 | `notify_wire` | F13, `/pigeon/mailbox-notify/1` and `/pigeon/intro-notify/1` (ADR 0036) | The two fixed subscribe layouts (96 and 97 bytes), the subscribe reader of `pigeon-net` under each protocol id (the length comes from the id, no byte more is read), the order of the one-byte frames on the node side and on the client side (one client byte per node frame), and `NodeFrames::step` over a script of time and answers (no frame while one is unanswered, the stream ends at the answer limit and not before). The frame decoders accept a whole conversation, so a single `0x00` byte is accepted by them |
 | `tls_certificate` | F14, the certificate of a peer in the TLS handshake of every TCP and QUIC connection | `libp2p::tls::certificate::parse` of the vendored `libp2p-tls` (`vendor/libp2p-tls`), which reads the bytes of a peer that has proved nothing yet: the X.509 fields, the `libp2p` extension, the host key in it, the validity, the algorithms and both signatures |
 | `blocks_wire` | F15, `/pigeon/blocks/1` ([ADR 0009 section 2.9](../adr/0009-data-plane.md#29-the-block-protocol-request-answer-and-download)) | The readers of `pigeon-net` over a stream: `read_request`, `RangeReader` over the answer to one range of an object of one block and of an object of 64 KiB and one byte, each block checked by the `VerifiedManifest` of `pigeon-crypto`, and `read_answer_code` with `read_manifest`, whose bytes are opened under the object root |
-| `key_files` | F11, the profile files read before `SQLCipher` opens | `KeyFiles::read_for_unlock` of `pigeon-store` over a fuzzed key file `<db>.rootkey` and over a fuzzed locator `<db>.locator-<kk>` beside a product key file of its kind, `AttemptList::decode` and `retire_attempts` of `pigeon-platform` over a fuzzed `<db>.t1-attempts` |
+| `key_files` | F11, the profile files read before `SQLCipher` opens | `KeyFiles::read_for_unlock` of `pigeon-store` over a fuzzed key file `<db>.rootkey` and over a fuzzed locator `<db>.locator-<kk>` beside a product key file of its kind, `AttemptList::decode` and `retire_attempts` of `pigeon-platform` over a fuzzed `<db>.t1-attempts`, and `HybridLocator::decode` of `pigeon-platform`, the payload of the locator of a hybrid kind |
 
 The `key_files` target reads real files of a profile folder on tmpfs (`/dev/shm`, the folder of
 `fuzz/src/environment.rs`) with the product file system and the product profile lock: any process of the
 same user can write those files, so each is untrusted input of the unlock and of the clean-up of T1
 attempts. Its seeds are the key file of one password-only wrap made at the production Argon2id cost per
 process, with one database key sealed under its root key, and the key file and locator of each factor kind:
-the T0 kinds 0x01 to 0x04, written by the product writer `KeyFiles::create`, and the T1 kind 0x10
+the T0 kinds 0x02 to 0x05, written by the product writer `KeyFiles::create`, and the T1 kind 0x10
 (`os-keychain`, the factor of the Linux tier). A factor wrap needs the hardware or the keychain of its
 kind, so the fixture rewrites bytes 1 and 2 of the password-only wrap (mode and kind) to a
 password-and-factor wrap of the kind, which the product reader `WrappedRootKey::from_bytes` must accept;
@@ -331,9 +331,9 @@ The clean-up input is a mask byte, then the list: bit `i` names entry `i` for th
 past the count name nothing), and a name no list holds is always named too; its seeds carry the masks
 none, the first entry, a middle entry and all. libFuzzer is started with no `-max_len`, so it caps its
 inputs at the longest seed or 4096 bytes, whichever is more: every family whose largest cap lies past 4096
-bytes and below 1 MiB has one seed one byte longer than that cap, and `key_files` has a locator of
-`LOCATOR_MAX_LEN` bytes and one of a byte more and the attempt lists of `ATTEMPT_LIST_MAX_LEN` bytes and
-of a byte more, so the inputs reach each cap and pass it. The `max_len` line of each run's log is in its
+bytes and below 1 MiB has one seed one byte longer than that cap, and `key_files` has for each kind a
+locator of `locator_max_len` bytes and one of a byte more, the longest hybrid payload and one of a byte
+more, and the attempt lists of `ATTEMPT_LIST_MAX_LEN` bytes and of a byte more, so the inputs reach each cap and pass it. The `max_len` line of each run's log is in its
 Results row.
 
 Byte 0 of an input picks the decoder of the family (modulo the number of decoders); the rest is what that
@@ -358,9 +358,11 @@ product encoders; there is no binary corpus in the repository.
 For the `key_files` family, C1 rebuilds the key file (version byte, wrapped root key, wrapped database key),
 the locator (version byte, kind, payload) and the attempt list (its layout, which also refuses a count
 outside 1 to 8, a name of 0 or more than 4096 bytes and a name listed twice) from what the readers handed
-out; C2 bounds every accepted file by the cap of its bounded read (`KEY_FILE_MAX_LEN`, `LOCATOR_MAX_LEN`,
+out; C2 bounds every accepted file by the cap of its bounded read (`KEY_FILE_MAX_LEN`, `locator_max_len` of the kind,
 `ATTEMPT_LIST_MAX_LEN`); C4 holds the reader to the locator of the key file's kind exactly when that kind
-has one, and the clean-up to refuse a list exactly when the decoder does.
+has one, and the clean-up to refuse a list exactly when the decoder does. The payload of a hybrid kind has C1
+and C2 too: the encoder writes the same bytes from the three parts read, at most 7716 of them, and a refused
+payload is key loss.
 
 Every breached oracle panics on the fuzzing thread and the artifact is written, as in "Crash rule"; the panic
 text names the oracle, the decoder, lengths and offsets, never input bytes. The panic class is the stop class

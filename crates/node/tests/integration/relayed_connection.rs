@@ -11,13 +11,17 @@ use libp2p::{
     futures::{AsyncReadExt as _, AsyncWriteExt as _},
 };
 use pigeon_net::relayed::CircuitLimits;
+use pigeon_proto::member_forwarding::PROTOCOL_NAME as PATHS;
 
-use crate::common::{
-    WAIT,
-    circuit::{FreeRelay, Guest, circuit, connect_over},
-    proof_peer::{FAST_34, FAST_77, FAST_153, FAST_252, FastKey, assert_answered, negotiate},
-    raw_streams::{RawClient, is_refused},
-    relay_peer::RelayPeer,
+use crate::{
+    block_serving::BLOCKS,
+    common::{
+        WAIT,
+        circuit::{FreeRelay, Guest, circuit, connect_over},
+        proof_peer::{FAST_34, FAST_77, FAST_153, FAST_252, FastKey, assert_answered, negotiate},
+        raw_streams::{RawClient, is_refused},
+        relay_peer::RelayPeer,
+    },
 };
 
 mod end_to_end;
@@ -126,6 +130,25 @@ async fn a_proven_relayed_connection_answers_identify_and_refuses_every_other_pr
         }
     }
     assert_eq!(carried, [""; 0]);
+}
+
+/// The blocks of an object, and the paths that carry them for others: the node offers both to
+/// the same peer on a direct connection.
+#[tokio::test]
+async fn what_carries_an_object_is_offered_on_a_direct_connection_alone() {
+    let meeting = Meeting::new(LONG_AND_LARGE).await;
+    let relayed = meeting.connects().await;
+    let direct = RawClient::connect_tcp_as(&meeting.guest.address, &FAST_153.keypair()).await;
+    for client in [&relayed, &direct] {
+        assert_answered(client, &FAST_153).await;
+    }
+
+    for protocol in [BLOCKS, PATHS] {
+        let refused = is_refused(relayed.open().await.unwrap(), protocol).await;
+        assert_eq!(refused.ok(), Some(true), "{protocol} through the relay");
+        let refused = is_refused(direct.open().await.unwrap(), protocol).await;
+        assert_eq!(refused.ok(), Some(false), "control, {protocol}");
+    }
 }
 
 /// The relay sees the first bytes, so another handshake would be its choice.

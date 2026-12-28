@@ -5,7 +5,7 @@
 
 use libp2p::PeerId;
 use pigeon_crypto::node_pow::{PROOF_LEN, PowDifficulty, verify_node_proof};
-use pigeon_net::forwarding::{PathJudge, PathNetwork};
+use pigeon_net::forwarding::{ForwardingLimits, InnerEnd, PathJudge, PathNetwork};
 
 use crate::{
     connection_gate::ConnectionPath,
@@ -62,4 +62,40 @@ impl PathJudge for PrivateEnds {
     fn admits(&self, _: &PeerId, proof: Option<&[u8; PROOF_LEN]>) -> bool {
         proof.is_none()
     }
+}
+
+/// The gate of one instance.
+#[derive(Debug, Clone, Copy)]
+pub enum Ends {
+    /// Of the public network.
+    Public(PublicEnds),
+    /// Of a private network.
+    Private(PrivateEnds),
+}
+
+impl PathJudge for Ends {
+    fn admits_key(&self, peer: &PeerId) -> bool {
+        match self {
+            Self::Public(ends) => ends.admits_key(peer),
+            Self::Private(ends) => ends.admits_key(peer),
+        }
+    }
+
+    fn admits(&self, peer: &PeerId, proof: Option<&[u8; PROOF_LEN]>) -> bool {
+        match self {
+            Self::Public(ends) => ends.admits(peer, proof),
+            Self::Private(ends) => ends.admits(peer, proof),
+        }
+    }
+}
+
+/// This node as one end of the paths of an instance, the asking one or the target.
+#[derive(Clone)]
+pub(crate) struct OwnEnd {
+    /// Its side of the inner channel.
+    pub(crate) inner: InnerEnd,
+    /// Its gate for the other end.
+    pub(crate) judge: Ends,
+    /// The limits of the instance.
+    pub(crate) limits: ForwardingLimits,
 }

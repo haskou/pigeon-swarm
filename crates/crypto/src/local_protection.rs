@@ -616,8 +616,8 @@ mod tests {
         GatedFactor::from_test_bytes(FROZEN_FACTOR, Presence::Enforced)
     }
 
-    fn macos_se() -> FactorKindId {
-        FactorKindId::from_byte(0x01).expect("a T0 kind")
+    fn windows_tpm() -> FactorKindId {
+        FactorKindId::from_byte(0x02).expect("a T0 kind")
     }
 
     /// `m` in KiB of a password-mode wrap, read from its bytes (offset 4 + 2).
@@ -650,7 +650,7 @@ mod tests {
             factor: &right,
         };
         let (root_key, wrapped) =
-            engine::create(&secrets, macos_se(), &environment).expect("create");
+            engine::create(&secrets, windows_tpm(), &environment).expect("create");
 
         let unlocked = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &environment)
             .expect("both right");
@@ -1150,7 +1150,7 @@ mod tests {
         };
         let (_, wrapped) = frozen_password_and_factor();
         let bytes = wrapped.to_bytes();
-        let edits: [(usize, u8); 3] = [(2, 0x02), (3, 0x01), (6, 0x00)];
+        let edits: [(usize, u8); 3] = [(2, 0x04), (3, 0x01), (6, 0x00)];
         for (offset, value) in edits {
             let mut edited = bytes.clone();
             edited[offset] = value;
@@ -1180,7 +1180,7 @@ mod tests {
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x45);
         let secrets = Secrets::NoPassword { factor: &factor };
-        for byte in [0x01, 0x02] {
+        for byte in [0x02, 0x03] {
             let kind = FactorKindId::from_byte(byte).expect("a T0 kind");
             let (_, wrapped) = engine::create(&secrets, kind, &desktop).expect("desktop T0");
             let unlocked = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
@@ -1245,7 +1245,7 @@ mod tests {
         let factor = factor(0x44);
         let secrets = Secrets::NoPassword { factor: &factor };
         let (root_key, wrapped) =
-            engine::create(&secrets, macos_se(), &desktop).expect("desktop T0");
+            engine::create(&secrets, windows_tpm(), &desktop).expect("desktop T0");
         let (key, raised) = engine::unlock(&wrapped, &secrets, RamPolicy::Checked, &desktop)
             .expect("the factor alone opens it")
             .into_parts_ungated();
@@ -1268,7 +1268,7 @@ mod tests {
             not_allowed
         );
         assert_eq!(
-            engine::create(&secrets, macos_se(), &web).err(),
+            engine::create(&secrets, windows_tpm(), &web).err(),
             not_allowed
         );
         for kind in [0x10, 0x20] {
@@ -1289,8 +1289,8 @@ mod tests {
         let desktop = environment(PasswordRule::Optional, &probe, &clock, &gate);
         let factor = factor(0x55);
         let secrets = Secrets::NoPassword { factor: &factor };
-        let (_, first) = engine::create(&secrets, macos_se(), &desktop).expect("first");
-        let (_, second) = engine::create(&secrets, macos_se(), &desktop).expect("second");
+        let (_, first) = engine::create(&secrets, windows_tpm(), &desktop).expect("first");
+        let (_, second) = engine::create(&secrets, windows_tpm(), &desktop).expect("second");
         let (first, second) = (first.to_bytes(), second.to_bytes());
         assert_ne!(first[4..20], second[4..20], "different salts");
         // The second wrap's body under the first wrap's salt does not open.
@@ -1314,7 +1314,7 @@ mod tests {
         let factor = factor(0x66);
         let (_, wrapped) = engine::create(
             &Secrets::NoPassword { factor: &factor },
-            macos_se(),
+            windows_tpm(),
             &desktop,
         )
         .expect("create");
@@ -1349,7 +1349,7 @@ mod tests {
         let factor = factor(0x77);
         let (_, wrapped) = engine::create(
             &Secrets::NoPassword { factor: &factor },
-            macos_se(),
+            windows_tpm(),
             &desktop,
         )
         .expect("create");
@@ -1382,7 +1382,7 @@ mod tests {
             factor: &factor,
         };
         assert_eq!(
-            engine::create(&with_factor, macos_se(), &environment).err(),
+            engine::create(&with_factor, windows_tpm(), &environment).err(),
             Some(LocalProtectionError::PasswordNotForSet)
         );
         // A structurally valid password-only wrap: the refusal comes first.
@@ -1421,7 +1421,8 @@ mod tests {
         let secrets = Secrets::NoPassword { factor: &factor };
         let r = [0x5c_u8; 32];
         let (root_key, wrapped) =
-            with_planted_r(r, || engine::create(&secrets, macos_se(), &desktop)).expect("create");
+            with_planted_r(r, || engine::create(&secrets, windows_tpm(), &desktop))
+                .expect("create");
         let hedge_key = HedgeKey::derive(&root_key).expect("hkdf");
         let bytes = wrapped.to_bytes();
         let preamble: [u8; 4] = bytes[..4].try_into().expect("4");
@@ -1505,8 +1506,8 @@ mod tests {
         let secrets = Secrets::NoPassword { factor: &factor };
         let (first, second) = with_planted_r([0x77; 32], || {
             (
-                engine::create(&secrets, macos_se(), &desktop).expect("first"),
-                engine::create(&secrets, macos_se(), &desktop).expect("second"),
+                engine::create(&secrets, windows_tpm(), &desktop).expect("first"),
+                engine::create(&secrets, windows_tpm(), &desktop).expect("second"),
             )
         });
         assert_ne!(first.1.to_bytes()[20..32], second.1.to_bytes()[20..32]);
@@ -1547,7 +1548,7 @@ mod tests {
         let (root_key, wrapped) = with_planted_r(r, || {
             engine::create_with(
                 &secrets,
-                macos_se(),
+                windows_tpm(),
                 Some(SeedHedge {
                     seed: &seed,
                     context,
@@ -1565,8 +1566,8 @@ mod tests {
         assert!(opened.same_as(&root_key));
 
         // Without a seed the root key is the OS draw, not the derivation.
-        let (unhedged, _) =
-            with_planted_r(r, || engine::create(&secrets, macos_se(), &desktop)).expect("create");
+        let (unhedged, _) = with_planted_r(r, || engine::create(&secrets, windows_tpm(), &desktop))
+            .expect("create");
         assert!(!unhedged.same_as(&root_key));
     }
 

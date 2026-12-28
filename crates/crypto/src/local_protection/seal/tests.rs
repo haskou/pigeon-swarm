@@ -58,7 +58,7 @@ fn registration_id() -> RegistrationId {
 fn no_password_wrap() -> Wrap {
     Wrap {
         mode: Mode::NoPassword,
-        kind: FactorKindId::from_byte(0x01).expect("macos-se"),
+        kind: FactorKindId::from_byte(0x02).expect("windows-tpm"),
         pinned: false,
         key_source: KeySource::NoPassword([0x33; SALT_LEN]),
         nonce: NONCE,
@@ -166,7 +166,7 @@ fn a_sealed_root_key_opens_only_under_its_wrap_key_and_its_own_wrap_fields() {
     let other_key = WrapKey::from_adapter_key(aead_key(&[0x12; ROOT_KEY_LEN]));
     assert_eq!(open_root_key(&other_key, &wrap).err(), wrong);
     let mut other_kind = wrap;
-    other_kind.kind = FactorKindId::from_byte(0x02).expect("windows-tpm");
+    other_kind.kind = FactorKindId::from_byte(0x04).expect("linux-tpm");
     assert_eq!(open_root_key(&wrap_key, &other_kind).err(), wrong);
     let mut other_salt = wrap;
     other_salt.key_source = KeySource::NoPassword([0x34; SALT_LEN]);

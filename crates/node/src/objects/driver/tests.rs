@@ -5,18 +5,31 @@ use std::time::Duration;
 
 use libp2p::{PeerId, swarm::dial_opts::DialOpts};
 use pigeon_platform::data_dir::private_tempdir;
-use pigeon_proto::{block_protocol::ObjectUnavailable, object_manifest::ObjectRoot};
+use pigeon_proto::{
+    block_protocol::ObjectUnavailable, challenge::CHALLENGE_NONCE_BYTES,
+    object_manifest::ObjectRoot,
+};
 use tokio::time::{sleep, timeout};
 
 use super::*;
 use crate::{
     config::parse_peer_addr,
     logging::{subscriber, test_support::Capture},
-    objects::{OBJECTS_DB_FILE, PullFailure, PullLinks, PullPeers, links::LinkWork},
+    nonce_source::NonceSourceError,
+    objects::{OBJECTS_DB_FILE, PullFailure, PullLinks, PullOrder, PullPeers, links::LinkWork},
 };
 
 /// Under the clock of the test, so nobody waits for it.
 const BOUND: Duration = Duration::from_secs(10);
+
+/// No pull here goes through another node, so none draws an order.
+struct NoNonces;
+
+impl NonceSource for NoNonces {
+    fn fill(&self, _: &mut [u8; CHALLENGE_NONCE_BYTES]) -> Result<(), NonceSourceError> {
+        Err(NonceSourceError)
+    }
+}
 
 /// The store of a node beside the one of a command, and the task of its pulls.
 struct Place {
@@ -32,7 +45,7 @@ impl Place {
         let cap = StoreCap::new(StoreCap::MIN_BYTES).unwrap();
         Self {
             store: ObjectStore::open(root.path()).unwrap(),
-            running: tokio::spawn(run(of_node, cap, links)),
+            running: tokio::spawn(run(of_node, cap, links, Arc::new(NoNonces))),
             root,
         }
     }

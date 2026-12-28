@@ -4,7 +4,7 @@
 //! while a kind change runs.
 //!
 //! Real profiles, real Argon2id and real key files in a temporary directory.
-//! The one structural blob is the wrap of a hardware kind (`macos-se`, `0x01`)
+//! The one structural blob is the wrap of a hardware kind (`windows-tpm`, `0x02`)
 //! that a kind change writes: it never opens, it only names the kind, as in the
 //! tests of `pigeon-store`.
 
@@ -15,7 +15,7 @@ use super::*;
 
 /// The locator of another kind that a crash in the middle of a kind change
 /// leaves (ADR 0008 section 2.10).
-const STRAY_KIND: u8 = 0x01;
+const STRAY_KIND: u8 = 0x02;
 
 /// The locator file of `kind` (`<db>.locator-<kk>`), named here because
 /// `KeyFiles::locator_path` is private to the store.

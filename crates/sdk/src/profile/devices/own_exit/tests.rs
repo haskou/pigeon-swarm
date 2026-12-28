@@ -213,7 +213,7 @@ fn left_after_deleting_with(strays: &[&str]) -> Vec<String> {
 #[test]
 fn deleting_this_device_profile_leaves_no_locator_and_only_the_lock_sidecar() {
     assert_eq!(
-        left_after_deleting_with(&["db.locator-01"]),
+        left_after_deleting_with(&["db.locator-02"]),
         ["profile.db.lock"]
     );
 }

@@ -14,10 +14,10 @@ use super::support::{
 use crate::key_files::{key_file, locator};
 use pigeon_key_protection_charter::KeyProtectionCharter;
 
-/// The order of a creation with a locator of kind `0x01`: the locator, then
+/// The order of a creation with a locator of kind `0x02`: the locator, then
 /// the key file, created exclusively.
 const CREATION_WITH_A_LOCATOR: [Operation; 2] = [
-    Operation::Replace(locator_of(0x01)),
+    Operation::Replace(locator_of(0x02)),
     Operation::CreateNew(KEY_FILE),
 ];
 
@@ -51,8 +51,8 @@ fn a_creation_with_a_locator_writes_the_locator_then_the_key_file() {
     let (result, tried) = create_with_crash(
         &database,
         Crash::Never,
-        &key_file(0x01),
-        Some(&locator(0x01)),
+        &key_file(0x02),
+        Some(&locator(0x02)),
     );
     assert_eq!(result, Ok(()));
     assert_eq!(tried, CREATION_WITH_A_LOCATOR);
@@ -73,7 +73,7 @@ fn a_crash_at_any_step_of_a_creation_stops_it_with_the_error_of_the_step() {
     for crash in every_crash(CREATION_WITH_A_LOCATOR.len()) {
         let (_directory, database) = profile_directory();
         let (result, tried) =
-            create_with_crash(&database, crash, &key_file(0x01), Some(&locator(0x01)));
+            create_with_crash(&database, crash, &key_file(0x02), Some(&locator(0x02)));
         let expected = if crash == Crash::Never {
             Ok(())
         } else {
@@ -95,8 +95,8 @@ fn a_crash_before_the_locator_of_a_creation_leaves_no_file() {
     let (result, _) = create_with_crash(
         &database,
         Crash::Before(0),
-        &key_file(0x01),
-        Some(&locator(0x01)),
+        &key_file(0x02),
+        Some(&locator(0x02)),
     );
     assert_eq!(result, Err(CRASH_ERROR));
     assert_eq!(
@@ -113,13 +113,13 @@ fn a_crash_before_the_key_file_of_a_creation_leaves_only_the_locator() {
     let (result, _) = create_with_crash(
         &database,
         Crash::Before(1),
-        &key_file(0x01),
-        Some(&locator(0x01)),
+        &key_file(0x02),
+        Some(&locator(0x02)),
     );
     assert_eq!(result, Err(CRASH_ERROR));
     assert_eq!(
         files_beside_the_lock(directory.path()),
-        ["profile.db.locator-01"]
+        ["profile.db.locator-02"]
     );
     assert_eq!(
         KeyFiles::new(&database, &PlatformFiles)
@@ -146,20 +146,20 @@ fn a_crash_before_the_key_file_of_a_password_only_creation_leaves_no_file() {
 /// own locator: what the crash left is not taken for a profile.
 #[test]
 fn the_creation_after_a_crash_at_any_step_completes_the_profile() {
-    let second_locator = Locator::new(0x01, vec![0x77; 100]).unwrap();
+    let second_locator = Locator::new(0x02, vec![0x77; 100]).unwrap();
     for step in 0..CREATION_WITH_A_LOCATOR.len() {
         let (_directory, database) = profile_directory();
         let (crashed, _) = create_with_crash(
             &database,
             Crash::Before(step),
-            &key_file(0x01),
-            Some(&locator(0x01)),
+            &key_file(0x02),
+            Some(&locator(0x02)),
         );
         assert_eq!(crashed, Err(CRASH_ERROR), "step {step}");
         let (completed, _) = create_with_crash(
             &database,
             Crash::Never,
-            &key_file(0x01),
+            &key_file(0x02),
             Some(&second_locator),
         );
         assert_eq!(completed, Ok(()), "step {step}");
@@ -167,7 +167,7 @@ fn the_creation_after_a_crash_at_any_step_completes_the_profile() {
             .unwrap()
             .read_for_unlock()
             .unwrap();
-        assert!(read == key_file(0x01), "step {step}");
+        assert!(read == key_file(0x02), "step {step}");
         assert_eq!(found, Some(second_locator.clone()), "step {step}");
     }
 }

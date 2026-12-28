@@ -88,8 +88,8 @@ impl TwoNodes {
         });
     }
 
-    /// The contact adds the account from its card, whose node it typed (`add-contact` types none, and
-    /// the client refuses the loopback address of a card).
+    /// The contact adds the account from its card, whose node it typed (`add-contact --card` types
+    /// none, and the client refuses the loopback address of a card).
     fn contact_adds_the_account(&self) {
         let profile = open(&self.contact.first_profile);
         runtime().block_on(async {

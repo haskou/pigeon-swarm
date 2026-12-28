@@ -24,15 +24,16 @@ pub mod node_process;
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use pigeon_libp2p_client::Libp2pConnector;
 use pigeon_platform::clock::SystemClock;
 use pigeon_sdk::{
-    Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, NetworkId, NetworkNodes,
-    OwnDeviceEvents, Profile, PublishRequest, RecoveryCandidate, RegistrationId, SEED_GROUP_LEN,
-    begin_identity,
+    Confirmation, DeviceAccount, DeviceFingerprint, DeviceIdentity, Handle, HandleLimits,
+    NetworkId, NetworkNodes, NodeRoles, OwnDeviceEvents, Profile, PublishRequest,
+    RecoveryCandidate, RegistrationId, SEED_GROUP_LEN, begin_identity,
+    handle::{FullHandle, PublicationState},
     new_device_draft::ProfileEnvironment,
     node_address::{ThirdPartyAddresses, TypedNodes},
     own_recheck::{UniformDraw, check_own_device_list},
@@ -238,6 +239,47 @@ pub fn account_with_a_second_device() -> Fixture {
 /// fixture, as a command of the including crate would.
 pub fn reopen(path: &Path, password: &[u8]) -> Profile {
     Profile::open_existing_in(path, password, &super::notice_fixture_environment()).unwrap()
+}
+
+/// Runs `act` on the owned handle of the profile at `path`, which is closed when this returns.
+pub fn on_handle<T>(path: &Path, act: impl AsyncFnOnce(&Handle) -> T) -> T {
+    let profile = reopen(path, PASSWORD.as_bytes());
+    runtime().block_on(async {
+        let (limits, clock) = (HandleLimits::default(), Arc::new(SystemClock));
+        let handle = Handle::spawn(limits, clock, connector(), || Ok(profile))
+            .await
+            .unwrap();
+        let done = act(&handle).await;
+        handle.close().await.unwrap();
+        done
+    })
+}
+
+/// Publishes `name` as the username of the account of the profile at `path`, at the node at
+/// `address` in the public network, found by the full username alone, which is returned.
+pub fn publish_username(address: &str, path: &Path, name: &str) -> FullHandle {
+    let public = NetworkId::public();
+    let roles = NodeRoles::choose(&[address.to_owned()]).unwrap();
+    on_handle(path, async |handle| {
+        let state = PublicationState::FullHandleOnly;
+        let published = handle.publish_username(&public, &roles, name, state).await;
+        published.unwrap();
+        let status = handle.username_status(&public).await.unwrap().unwrap();
+        status.full_username.unwrap()
+    })
+}
+
+/// Damages the directory records of the running `node`, so it answers a lookup of a username with a
+/// refusal: both files of its database, because the newest pages are only in the write-ahead log.
+/// The node must not have answered a lookup before: it can keep the pages that it read.
+pub fn damage_the_directory(node: &NodeProcess) {
+    use pigeon_test_support::files;
+
+    for name in ["directory.db", "directory.db-wal"] {
+        let path = node.data_dir().join(name);
+        let length = files::read(&path).unwrap().len();
+        files::write(&path, vec![0xa5; length]).unwrap();
+    }
 }
 
 /// The recovery candidate of `seed_text` on the node at `address`, in the

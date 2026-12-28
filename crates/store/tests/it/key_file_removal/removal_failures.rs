@@ -19,7 +19,7 @@ use std::io;
 #[test]
 fn a_failed_database_file_removal_lists_nothing_and_keeps_every_locator() {
     let profile = Profile::t1(1).with_database();
-    profile.write(".locator-01", &[1, 0x01, 7]);
+    profile.write(".locator-02", &[1, 0x02, 7]);
     let log = Log::default();
     let files = Files::with(&profile, &log, &[Fault::Remove(TargetRole::Database)]);
     let store = Store::present(&log, &[]);
@@ -33,7 +33,7 @@ fn a_failed_database_file_removal_lists_nothing_and_keeps_every_locator() {
     assert_eq!(store.removed(), NO_NAME);
     assert!(profile.read(".rootkey").is_some());
     assert_eq!(profile.t1_locator_payload(), Some(name(1)));
-    assert!(profile.read(".locator-01").is_some());
+    assert!(profile.read(".locator-02").is_some());
     assert_eq!(profile.entries(), NO_ENTRY);
 }
 
@@ -42,7 +42,7 @@ fn a_failed_database_file_removal_lists_nothing_and_keeps_every_locator() {
 #[test]
 fn a_failed_key_file_removal_lists_nothing_and_keeps_every_locator() {
     let profile = Profile::t1(1).with_database();
-    profile.write(".locator-01", &[1, 0x01, 7]);
+    profile.write(".locator-02", &[1, 0x02, 7]);
     let log = Log::default();
     let files = Files::with(&profile, &log, &[Fault::Remove(KEY_FILE)]);
     let store = Store::present(&log, &[]);
@@ -57,7 +57,7 @@ fn a_failed_key_file_removal_lists_nothing_and_keeps_every_locator() {
     assert!(!profile.database.exists());
     assert!(profile.read(".rootkey").is_some());
     assert_eq!(profile.t1_locator_payload(), Some(name(1)));
-    assert!(profile.read(".locator-01").is_some());
+    assert!(profile.read(".locator-02").is_some());
 }
 
 /// R13: a name that cannot be listed keeps its locator, the item is

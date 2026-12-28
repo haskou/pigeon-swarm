@@ -66,7 +66,7 @@ fn main() {
     assert_eq!(n, 5, "expected the five RFC 9380 J.1.1 vectors");
 
     // 2. Peer points (msg = empty) per ECDH kind.
-    let kinds_ecdh = [("macos-se", 0x01u8), ("windows-tpm", 0x02u8)];
+    let kinds_ecdh = [("windows-tpm", 0x02u8)];
     let d = seq(0x40, 32);
     let scalar = NonZeroScalar::try_from(&d[..]).unwrap();
     println!("device_scalar = {}", hex(&d));
@@ -107,7 +107,7 @@ fn main() {
     println!("os-keychain.factor = {}", hex(&hkdf32(None, &stored, b"pigeon.factor.os-keychain.v1")));
     // 6. Label separation over the common raw 20..3f (ADR 0002 2.9 factor bytes).
     let common = seq(0x20, 32);
-    for name in ["macos-se", "windows-tpm", "windows-tpm-rsa", "linux-tpm", "os-keychain"] {
+    for name in ["windows-tpm", "windows-tpm-rsa", "linux-tpm", "os-keychain"] {
         let label = format!("pigeon.factor.{name}.v1");
         println!("common.{name}.factor = {}", hex(&hkdf32(None, &common, label.as_bytes())));
     }
@@ -115,14 +115,14 @@ fn main() {
     for (tag, pw) in [("A_256MiB", "446539bd5c5b1ecce56f2120d87c64925395b4bb2016d9369e17e67a0a2cd8db"), ("A_1MiB", "00a25649dddfe222ccc5e274c6e01824376754449f71182d45084a020f3b5e19")] {
         println!("pwonly.{tag}.wrap_key = {}", hex(&hkdf32(None, &unhex(pw), b"pigeon.unlock.pwonly.v1")));
     }
-    // 8. Chain: pw_key A 1 MiB || macos-se chain factor under pigeon.unlock.v1.
-    let peer = h2c(b"pigeon.factor.macos-se.peer.v1", b"");
+    // 8. Chain: pw_key A 1 MiB || windows-tpm chain factor under pigeon.unlock.v1.
+    let peer = h2c(b"pigeon.factor.windows-tpm.peer.v1", b"");
     let peer_pk = p256::PublicKey::from_sec1_bytes(&peer).unwrap();
     let raw = p256::ecdh::diffie_hellman(scalar, peer_pk.as_affine());
-    let factor = hkdf32(None, raw.raw_secret_bytes(), b"pigeon.factor.macos-se.v1");
+    let factor = hkdf32(None, raw.raw_secret_bytes(), b"pigeon.factor.windows-tpm.v1");
     let mut ikm = unhex("00a25649dddfe222ccc5e274c6e01824376754449f71182d45084a020f3b5e19");
     ikm.extend_from_slice(&factor);
-    println!("chain.A_1MiB.macos-se.unlock_v1.wrap_key = {}", hex(&hkdf32(None, &ikm, b"pigeon.unlock.v1")));
+    println!("chain.A_1MiB.windows-tpm.unlock_v1.wrap_key = {}", hex(&hkdf32(None, &ikm, b"pigeon.unlock.v1")));
 }
 RUST
 cd "$work"

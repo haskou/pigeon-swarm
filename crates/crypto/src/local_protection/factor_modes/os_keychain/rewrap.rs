@@ -22,10 +22,9 @@ use super::{
     store_value_and_wrap,
 };
 use crate::error::LocalProtectionError;
-use crate::local_protection::database_key::{WrappedDatabaseKey, open_database_key};
-use crate::local_protection::engine;
-use crate::local_protection::mode::{FactorKindId, Mode};
-use crate::local_protection::{RootKey, WrappedRootKey};
+use crate::local_protection::WrappedRootKey;
+use crate::local_protection::database_key::WrappedDatabaseKey;
+use crate::local_protection::factor_modes::existing_root_key::open_existing_root_key;
 
 /// Steps s1 to s11 of the module documentation, with the process state,
 /// the clock, the password, the adapter and the environment of `inputs`.
@@ -36,10 +35,8 @@ pub(super) fn rewrap<'lock>(
     inputs: &T1Inputs<'_, '_>,
 ) -> Result<ExistingRootKeyT1Wrap<'lock>, LocalProtectionError> {
     let kind = check_before_anything_is_made(inputs.password, inputs.source, &attempt)?;
-    require_password_only(current)?;
     let (root_key, carried) =
-        engine::open_password_only(current, inputs.password, inputs.environment)?;
-    check_database_key(&root_key, database_key)?;
+        open_existing_root_key(current, database_key, inputs.password, inputs.environment)?;
     let target = WrapTarget { kind, carried };
     let (wrap, attempt) = store_value_and_wrap(&root_key, attempt, target, inputs)?;
     drop(root_key);
@@ -49,36 +46,4 @@ pub(super) fn rewrap<'lock>(
         database_key: database_key.clone(),
         attempt,
     })
-}
-
-/// Step s1, the pair of the current wrap: mode password only and kind `none`
-/// (tier T2), read from the strictly decoded wrap before any derivation. The
-/// proving open checks the pair again with the mode gate.
-fn require_password_only(current: &WrappedRootKey) -> Result<(), LocalProtectionError> {
-    let wrap = &current.0;
-    if wrap.mode == Mode::PasswordOnly && wrap.kind == FactorKindId::NONE {
-        Ok(())
-    } else {
-        Err(LocalProtectionError::InputsDoNotMatchMode)
-    }
-}
-
-/// Step s3: `database_key` opens under `root_key`, so the root key is the one
-/// of this profile; the opened key is dropped (and zeroized) at once. A tag
-/// that does not verify is [`LocalProtectionError::DatabaseKeyOfAnotherRootKey`]:
-/// the password was right, the pair of files is not.
-fn check_database_key(
-    root_key: &RootKey,
-    database_key: &WrappedDatabaseKey,
-) -> Result<(), LocalProtectionError> {
-    match open_database_key(root_key, database_key) {
-        Ok(opened) => {
-            drop(opened);
-            Ok(())
-        }
-        Err(LocalProtectionError::WrongPasswordOrFactor) => {
-            Err(LocalProtectionError::DatabaseKeyOfAnotherRootKey)
-        }
-        Err(other) => Err(other),
-    }
 }

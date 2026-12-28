@@ -10,7 +10,8 @@
 //! `retire_attempts`, which reads and decodes the list itself under the profile lock
 //! ([`attempt_list`]). Byte 0 picks the decoder (as in [`crate::decoders`]); for the locator decoder
 //! byte 1 picks the factor kind (T0 or T1) whose key file lies beside it, and the rest is the
-//! locator file; for the clean-up byte 1 is the mask of the names it drops.
+//! locator file; for the clean-up byte 1 is the mask of the names it drops. The payload of a hybrid
+//! kind has a layout of its own, which an unlock reads after the file: `HybridLocator::decode`.
 //!
 //! The oracles are those of [`crate::decoders`] and C6 ([`check_files`]):
 //! - C1: an accepted file is the one encoding of what was read: the key file is the version byte,
@@ -28,8 +29,12 @@
 
 use pigeon_crypto::local_protection::factor_kind_is_none;
 use pigeon_platform::key_files::SiblingFile;
+use pigeon_platform::keystore::hybrid::{
+    CIPHERTEXT_LEN, ECDH_KEY_FILE_MAX_LEN, HybridLocator, KEM_KEY_FILE_MAX_LEN,
+};
+use pigeon_platform::keystore::{FactorSourceError, KeyLocator, KeyLossReason};
 use pigeon_store::error::StoreError;
-use pigeon_store::key_files::{KEY_FILE_MAX_LEN, KeyFile, LOCATOR_MAX_LEN, Locator};
+use pigeon_store::key_files::{KEY_FILE_MAX_LEN, KeyFile, Locator, locator_max_len};
 
 use crate::breach::harness_fault;
 use crate::decoders::{Verdict, breach, check_agreement, check_read_bound, pick, same_bytes, seed};
@@ -40,16 +45,22 @@ pub mod fixture;
 use fixture::{Files, Fixture};
 
 /// The decoders, in selector order.
-pub const DECODERS: [&str; 4] = [
+pub const DECODERS: [&str; 5] = [
     "key_files::KeyFiles::read_for_unlock (key file)",
     "key_files::KeyFiles::read_for_unlock (locator)",
     "key_files::AttemptList::decode",
     "key_files::retire_attempts",
+    "keystore::hybrid::HybridLocator::decode",
 ];
 
 /// The version byte of the key file, of the locator and of the attempt list (ADR 0008 section 2.10;
 /// module documentation of `pigeon_platform::key_files`).
 const VERSION: u8 = 0x01;
+
+/// The longest payload of a hybrid locator: the ciphertext and two key files at their limits, each
+/// after its length (ADR 0008 section 2.10).
+const HYBRID_PAYLOAD_MAX_LEN: usize =
+    CIPHERTEXT_LEN + 2 + ECDH_KEY_FILE_MAX_LEN + 2 + KEM_KEY_FILE_MAX_LEN;
 
 /// Runs the decoder byte 0 picks on the rest; `None` for an empty input.
 #[must_use]
@@ -60,7 +71,8 @@ pub fn run(bytes: &[u8]) -> Option<Verdict> {
         0 => fixture::with(|fixture| key_file(decoder, fixture, input)),
         1 => fixture::with(|fixture| locator(decoder, fixture, input)),
         2 => attempt_list::decode(decoder, input).is_some(),
-        _ => fixture::with(|fixture| attempt_list::retire(decoder, fixture, input)),
+        3 => fixture::with(|fixture| attempt_list::retire(decoder, fixture, input)),
+        _ => hybrid_locator(decoder, input),
     };
     Some(Verdict { decoder, accepted })
 }
@@ -96,6 +108,32 @@ fn locator(decoder: &'static str, fixture: &mut Fixture, input: &[u8]) -> bool {
         (SiblingFile::Locator(chosen.kind).suffix(), locator.to_vec()),
     ]);
     read(decoder, fixture, &files)
+}
+
+/// The input as the payload of a locator of a hybrid kind (C1, C2): an accepted one is exactly what
+/// the encoder writes from the three parts read, and a refused one is key loss, the class an unlock
+/// answers before it asks the chip.
+fn hybrid_locator(decoder: &'static str, input: &[u8]) -> bool {
+    let locator = KeyLocator::new(input.to_vec());
+    let read = match HybridLocator::decode(&locator) {
+        Ok(read) => read,
+        Err(error) => {
+            check_agreement(
+                decoder,
+                error == FactorSourceError::KeyLost(KeyLossReason::KeyRejected),
+                "a malformed payload is refused with another error",
+            );
+            return false;
+        }
+    };
+    check_read_bound(decoder, length(input), length_of(HYBRID_PAYLOAD_MAX_LEN));
+    let written =
+        HybridLocator::encode(read.ciphertext(), read.ecdh_key_file(), read.kem_key_file());
+    let Ok(written) = written else {
+        breach("C1", decoder, "the encoder refuses what the decoder read");
+    };
+    same_bytes(decoder, written.bytes(), input);
+    true
 }
 
 /// Places `files`, runs the product reader of an unlock, and judges it (C1, C2, C4, C6).
@@ -141,7 +179,11 @@ pub fn check_unlock_read(
                 "the locator handed out is not of the key file's kind",
             );
             let locator_bytes = file(files, &SiblingFile::Locator(kind).suffix());
-            check_read_bound(decoder, length(locator_bytes), length_of(LOCATOR_MAX_LEN));
+            check_read_bound(
+                decoder,
+                length(locator_bytes),
+                length_of(locator_max_len(kind)),
+            );
             same_bytes(decoder, &locator_layout(locator), locator_bytes);
         }
     }
@@ -203,8 +245,9 @@ fn length_of(length: usize) -> u64 {
 }
 
 /// The seeds: the product key file of the password-only wrap, the key file and locator of each
-/// factor kind, a locator of [`LOCATOR_MAX_LEN`] bytes and one of a byte more, and the lists of
-/// [`attempt_list::seed_lists`], bare and under every mask of the clean-up.
+/// factor kind, a locator of each kind at its cap ([`locator_max_len`]) and one of a byte more, the
+/// lists of [`attempt_list::seed_lists`], bare and under every mask of the clean-up, and the hybrid
+/// payloads of [`hybrid_payloads`].
 #[must_use]
 pub fn seeds() -> Vec<Vec<u8>> {
     let mut seeds = fixture::with(|fixture| {
@@ -218,21 +261,51 @@ pub fn seeds() -> Vec<Vec<u8>> {
         }
         seeds
     });
-    let Some(kind) = fixture::with(|fixture| fixture.factor().first().map(|files| files.kind))
-    else {
-        harness_fault("the fixture has no factor kind");
-    };
-    let largest = step_locator(Locator::new(kind, vec![0x6C; LOCATOR_MAX_LEN - 2]));
-    let largest = locator_layout(&largest);
-    seeds.push(seed(1, &[&[0][..], &largest].concat()));
-    seeds.push(seed(1, &[&[0][..], &largest, &[0x6C]].concat()));
+    let kinds: Vec<u8> =
+        fixture::with(|fixture| fixture.factor().iter().map(|files| files.kind).collect());
+    for (kind, selector) in kinds.into_iter().zip(0..) {
+        let largest = step_locator(Locator::new(kind, vec![0x6C; locator_max_len(kind) - 2]));
+        let largest = locator_layout(&largest);
+        seeds.push(seed(1, &[&[selector][..], &largest].concat()));
+        seeds.push(seed(1, &[&[selector][..], &largest, &[0x6C]].concat()));
+    }
     for list in attempt_list::seed_lists() {
         seeds.push(seed(2, &list));
         for masked in attempt_list::masked(&list) {
             seeds.push(seed(3, &masked));
         }
     }
+    seeds.extend(hybrid_payloads().map(|payload| seed(4, &payload)));
     seeds
+}
+
+/// The layout of a hybrid payload, written by the harness: the shortest, one of the size of a real
+/// key, the longest, and that one with a byte after it.
+#[must_use]
+pub fn hybrid_payloads() -> [Vec<u8>; 4] {
+    let longest = hybrid_payload_layout(ECDH_KEY_FILE_MAX_LEN, KEM_KEY_FILE_MAX_LEN);
+    let mut too_long = longest.clone();
+    too_long.push(0x6C);
+    [
+        hybrid_payload_layout(1, 1),
+        hybrid_payload_layout(284, 3200),
+        longest,
+        too_long,
+    ]
+}
+
+/// A payload with key files of these lengths: the ciphertext, then each key file after its length as
+/// two bytes, big-endian (ADR 0008 section 2.10).
+fn hybrid_payload_layout(ecdh_key_file: usize, kem_key_file: usize) -> Vec<u8> {
+    let mut payload = vec![0x6C; CIPHERTEXT_LEN];
+    for length in [ecdh_key_file, kem_key_file] {
+        let Ok(prefix) = u16::try_from(length) else {
+            harness_fault("a key file above 65535 bytes");
+        };
+        payload.extend_from_slice(&prefix.to_be_bytes());
+        payload.resize(payload.len() + length, 0x6C);
+    }
+    payload
 }
 
 fn step_locator(locator: Result<Locator, StoreError>) -> Locator {

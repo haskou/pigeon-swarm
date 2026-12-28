@@ -119,12 +119,7 @@ impl Pair {
 
 /// Every accepted pair of ADR 0008 section 2.9 and the level and mode of
 /// section 2.3 it gives.
-const TABLE: [(Pair, ProtectionLevel, UnlockMode); 9] = [
-    (
-        Pair::PasswordAndFactor(0x01),
-        ProtectionLevel::Hardware,
-        UnlockMode::Password,
-    ),
+const TABLE: [(Pair, ProtectionLevel, UnlockMode); 8] = [
     (
         Pair::PasswordAndFactor(0x02),
         ProtectionLevel::Hardware,
@@ -141,14 +136,14 @@ const TABLE: [(Pair, ProtectionLevel, UnlockMode); 9] = [
         UnlockMode::Password,
     ),
     (
-        Pair::PasswordAndFactor(0x10),
-        ProtectionLevel::SystemLogin,
+        Pair::PasswordAndFactor(0x05),
+        ProtectionLevel::Hardware,
         UnlockMode::Password,
     ),
     (
-        Pair::NoPassword(0x01),
-        ProtectionLevel::Hardware,
-        UnlockMode::NoPassword,
+        Pair::PasswordAndFactor(0x10),
+        ProtectionLevel::SystemLogin,
+        UnlockMode::Password,
     ),
     (
         Pair::NoPassword(0x02),
@@ -190,7 +185,7 @@ fn the_header_of_every_pair_of_the_table_claims_its_level_and_mode() {
     }
 }
 
-/// ADR 0008 section 2.9 rule 3: the kind byte of a T1 wrap edited to `0x01`
+/// ADR 0008 section 2.9 rule 3: the kind byte of a T1 wrap edited to `0x02`
 /// still reads, and its header then claims a hardware key; the unlock with the
 /// same inputs fails the tag, so no token and no protection exist for it.
 #[test]
@@ -203,7 +198,7 @@ fn an_edited_kind_byte_changes_the_claim_and_fails_the_unlock() {
         ProtectionLevel::SystemLogin
     );
     let mut bytes = wrapped.to_bytes();
-    bytes[KIND_OFFSET] = 0x01;
+    bytes[KIND_OFFSET] = 0x02;
     let edited =
         WrappedRootKey::from_bytes_with_cost(&bytes, test_cost::policy()).expect("well-formed");
 

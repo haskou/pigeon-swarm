@@ -153,6 +153,10 @@ const fn local_protection::device_key_wrap::WrappedDeviceAuthKey::to_bytes(&self
 const fn local_protection::factor_kind_has_locator(kind_id:u8)->bool
 const fn local_protection::factor_kind_is_none(kind_id:u8)->bool
 const fn local_protection::factor_modes::FactorAccess<'a>::new(source:&'a dyn FactorSource,locator:&'a KeyLocator)->Self in impl<'a>
+const fn local_protection::factor_modes::hardware_key::ExistingRootKeyHardwareWrap::database_key(&self)->&WrappedDatabaseKey
+const fn local_protection::factor_modes::hardware_key::ExistingRootKeyHardwareWrap::locator(&self)->&KeyLocator
+const fn local_protection::factor_modes::hardware_key::ExistingRootKeyHardwareWrap::replaced(&self)->&WrappedRootKey
+const fn local_protection::factor_modes::hardware_key::ExistingRootKeyHardwareWrap::wrap(&self)->&WrappedRootKey
 const fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'_>::database_key(&self)->&WrappedDatabaseKey
 const fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'_>::replaced(&self)->&WrappedRootKey
 const fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'_>::wrap(&self)->&WrappedRootKey
@@ -1305,6 +1309,8 @@ fn local_protection::device_key_wrap::DeviceAuthKey::wrap(&self,root_key:&RootKe
 fn local_protection::device_key_wrap::WrappedDeviceAuthKey::from_bytes(bytes:&[u8])->Result<Self,LocalProtectionError>
 fn local_protection::factor_modes::change_password_with_factor(current:&WrappedRootKey,old_password:&Password,new_password:&Password,access:FactorAccess<'_>,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<WrappedRootKey,LocalProtectionError>
 fn local_protection::factor_modes::create_with_factor(password:Option<&Password>,access:FactorAccess<'_>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<(RootKey,WrappedRootKey),LocalProtectionError>
+fn local_protection::factor_modes::hardware_key::create_with_new_hardware_key(password:&Password,source:&dyn FactorSource,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<(RootKey,WrappedRootKey,Protection,KeyLocator),LocalProtectionError>
+fn local_protection::factor_modes::hardware_key::rewrap_onto_new_hardware_key(current:&WrappedRootKey,database_key:&WrappedDatabaseKey,password:&Password,source:&dyn FactorSource,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<ExistingRootKeyHardwareWrap,LocalProtectionError>
 fn local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap<'lock>::into_attempt(self,_charter:&KeyProtectionCharter)->RecordedAttempt<'lock> in impl<'lock>
 fn local_protection::factor_modes::os_keychain::create_with_os_keychain<'lock>(password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,seed:&Seed,clock:&dyn Clock,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<(RootKey,WrappedRootKey,Protection,RecordedAttempt<'lock>),LocalProtectionError>
 fn local_protection::factor_modes::os_keychain::rewrap_onto_os_keychain<'lock>(current:&WrappedRootKey,database_key:&WrappedDatabaseKey,password:&Password,source:&dyn FactorSource,attempt:RecordedAttempt<'lock>,clock:&dyn Clock,environment:&UnlockEnvironment<'_>,_charter:&KeyProtectionCharter)->Result<ExistingRootKeyT1Wrap<'lock>,LocalProtectionError>
@@ -1676,6 +1682,7 @@ mod local_protection
 mod local_protection::database_key
 mod local_protection::device_key_wrap
 mod local_protection::factor_modes
+mod local_protection::factor_modes::hardware_key
 mod local_protection::factor_modes::os_keychain
 mod local_protection::hedge_key
 mod local_protection::mailbox_key_wrap
@@ -1816,6 +1823,7 @@ struct local_protection::database_key::DatabaseKey
 struct local_protection::database_key::WrappedDatabaseKey
 struct local_protection::device_key_wrap::WrappedDeviceAuthKey
 struct local_protection::factor_modes::FactorAccess
+struct local_protection::factor_modes::hardware_key::ExistingRootKeyHardwareWrap
 struct local_protection::factor_modes::os_keychain::ExistingRootKeyT1Wrap
 struct local_protection::hedge_key::HedgeKey
 struct local_protection::mailbox_key_wrap::WrappedMailboxKey

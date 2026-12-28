@@ -19,7 +19,8 @@ pub enum ReadError {
 }
 
 /// Reads `path` whole, refusing a file larger than `max_len` bytes before
-/// reading past the cap (ADR 0008 section 2.10: 4096 for locators).
+/// reading past the cap (ADR 0008 section 2.10: 4096 for locators, 8192 for one
+/// of a hardware key of two halves).
 ///
 /// # Errors
 ///

@@ -4,38 +4,42 @@
 use std::io::{Read, Write};
 
 use pigeon_libp2p_client::Libp2pConnector;
-use pigeon_sdk::{Profile, SafetyNumber, node_address::TypedNodes};
+use pigeon_sdk::{ContactCard, KeptNodesChange, Profile, SafetyNumber};
 
-use super::{CommandError, messenger, network, read_card, request_texts::note_deleted_texts};
+use super::{
+    CommandError, connector, messenger, network, read_card, request_texts::note_deleted_texts,
+};
 use crate::{
-    args::{AddContactArgs, TrustArgs},
+    args::{AddContactArgs, ContactSource, TrustArgs},
     input::read_number_line,
 };
 
-/// `add-contact`: reads the card, asks the nodes it names for the records of the
-/// account it claims, in the network of the command and in no other one, stores
-/// the contact when they verify, and writes the trust state the profile holds for
-/// it and its safety number to `output` (spec section 3.2, "Verification"; ADR
-/// 0021 section 2.5).
+pub(super) mod by_username;
+
+/// `add-contact`: asks the nodes of the card, or the typed node for a full username, for the
+/// records of the account, stores the contact when they verify, and writes its trust state and its
+/// safety number to `output` (spec section 3.2, "Verification"; ADR 0021 section 2.5).
 ///
-/// Nothing is written to `output` for a card that stores nothing, and no error
-/// carries a byte of the card. A new contact is unverified until the user
-/// compares the number with the contact and verifies it (flow F09); a contact
-/// the profile already holds keeps its state, which is what is printed. When the
-/// add accepted a message request and deleted a text of it, a line on standard
-/// error says how many.
+/// A new contact is unverified until the user compares the number (flow F09); one the profile
+/// already holds keeps its state. A line on standard error says how many texts of a message request
+/// the add deleted, and another one what it changed of the nodes kept with a contact held before.
 ///
 /// # Errors
-/// [`CommandError`] for a card that cannot be read or decoded, a card whose
-/// nodes do not answer or serve records that do not verify, a card of this
-/// account, a removed device, or an output that cannot be written.
+/// [`CommandError`] for a card that cannot be read or decoded, a username that no account holds or
+/// that the node did not look up, nodes that do not answer or serve records that do not verify,
+/// the own account, a removed device, or an output that cannot be written. No error carries a byte
+/// of the card, and nothing is written to `output`.
 pub async fn add_contact(
     args: &AddContactArgs,
     profile: Profile,
     output: &mut impl Write,
 ) -> Result<(), CommandError> {
-    // The person types no node here: every address of the card was written by someone else.
-    let connector = Libp2pConnector::new(TypedNodes::default(), args.dial.third_party);
+    let typed_nodes: &[String] = match &args.contact {
+        // Every address of a card was written by someone else.
+        ContactSource::Card(_) => &[],
+        ContactSource::Username { node, .. } => std::slice::from_ref(node),
+    };
+    let connector = connector(typed_nodes, args.dial.third_party);
     let notes = &mut std::io::stderr();
     add_contact_through(connector, args, profile, output, notes).await
 }
@@ -49,18 +53,67 @@ pub(super) async fn add_contact_through(
     output: &mut impl Write,
     notes: &mut impl Write,
 ) -> Result<(), CommandError> {
-    let messenger = messenger(&profile, connector)?;
-    let card = read_card(&args.card)?;
     let network = network(&args.network.0)?;
-    let added = messenger.add_contact(&network, &card).await?;
+    let (added, had) = match &args.contact {
+        ContactSource::Card(path) => {
+            let messenger = messenger(&profile, connector)?;
+            let card = read_card(path)?;
+            // Asked before the add, which makes it a contact.
+            let had = may_be_contact(&profile, &card);
+            (messenger.add_contact(&network, &card).await?, had)
+        }
+        // This add stores no node: it only removes the ones of a card, which a new contact has not.
+        ContactSource::Username { username, node } => {
+            let added = by_username::add(connector, profile, &network, username, node).await?;
+            (added, true)
+        }
+    };
     tracing::info!("contact added");
     note_deleted_texts(notes, added.request_texts_deleted());
+    if let Some(line) = kept_nodes_line(added.kept_nodes(), had) {
+        // Best effort: the contact is added already, and a failed line must not read as a failure.
+        let _ = writeln!(notes, "{line}");
+    }
     let trust = added.trust();
     write_added_contact(
         output,
         trust_words(trust.verified(), trust.changed()),
         added.safety_number(),
     )
+}
+
+/// Whether the account of `card` is a contact that the user accepted: the sender of an open message
+/// request is none. One that cannot be read may be a contact.
+fn may_be_contact(profile: &Profile, card: &ContactCard) -> bool {
+    profile
+        .held_contact_account(card)
+        .and_then(|held| held.map_or(Ok(false), |peer| profile.is_correspondent(&peer)))
+        .unwrap_or(true)
+}
+
+/// The add of a card gave nodes to a contact that was held with none.
+pub(crate) const NODES_STORED: &str = "note: this contact had no nodes of a card; the nodes of \
+     this card are now kept with it, and it is looked for through them";
+
+/// The add by a username deleted the nodes that an earlier card gave the contact.
+pub(crate) const NODES_REMOVED: &str = "note: the nodes of the earlier card of this contact are no \
+     longer kept with it; add that card again to bring them back";
+
+/// The add of a card replaced the nodes that an earlier card gave the contact.
+pub(crate) const NODES_REPLACED: &str = "note: the nodes of this card replaced the nodes of the \
+     earlier card of this contact; add the earlier card again to bring them back";
+
+/// What the user is told of the nodes kept with the contact, so that no add changes them unseen
+/// (ADR 0021 section 2.16.1, item 4). The first nodes of a contact that the user did not have
+/// before (`had`) change nothing. A change this program does not know is told as a replacement.
+const fn kept_nodes_line(change: KeptNodesChange, had: bool) -> Option<&'static str> {
+    match change {
+        KeptNodesChange::None | KeptNodesChange::Unchanged => None,
+        KeptNodesChange::Stored if !had => None,
+        KeptNodesChange::Stored => Some(NODES_STORED),
+        KeptNodesChange::Removed => Some(NODES_REMOVED),
+        _ => Some(NODES_REPLACED),
+    }
 }
 
 /// The words of the trust state the user reads: whether the safety number was
@@ -168,9 +221,13 @@ fn confirm(
 
 #[cfg(test)]
 mod tests {
-    use super::{add_contact, trust_words};
+    use pigeon_sdk::KeptNodesChange;
+
+    use super::{
+        NODES_REMOVED, NODES_REPLACED, NODES_STORED, add_contact, kept_nodes_line, trust_words,
+    };
     use crate::{
-        args::{AddContactArgs, DialArgs, ProfileArgs},
+        args::{AddContactArgs, ContactSource, DialArgs, ProfileArgs},
         commands::CommandError,
     };
 
@@ -193,6 +250,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn each_change_of_the_kept_nodes_has_its_own_line_and_the_first_nodes_of_a_new_contact_none() {
+        for (change, had, line) in [
+            (KeptNodesChange::None, true, None),
+            (KeptNodesChange::Unchanged, true, None),
+            (KeptNodesChange::Stored, false, None),
+            (KeptNodesChange::Stored, true, Some(NODES_STORED)),
+            (KeptNodesChange::Removed, true, Some(NODES_REMOVED)),
+            (KeptNodesChange::Replaced, true, Some(NODES_REPLACED)),
+        ] {
+            assert_eq!(kept_nodes_line(change, had), line, "{change:?}, {had}");
+        }
+    }
+
     /// `add-contact` on a card path that holds no file stops with the file
     /// error and writes nothing: the entry itself is run, with a real profile
     /// and no node behind it, so a body that did nothing and said `Ok` fails.
@@ -210,7 +281,7 @@ mod tests {
                 profile: account.first_profile.clone(),
                 password_file: None,
             },
-            card: account.directory.path().join("no-such.card"),
+            contact: ContactSource::Card(account.directory.path().join("no-such.card")),
             network: crate::args::NetworkIdBytes(b"public".to_vec()),
         };
         let runtime = tokio::runtime::Builder::new_current_thread()

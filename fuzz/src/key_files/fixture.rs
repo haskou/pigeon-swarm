@@ -65,7 +65,7 @@ const KIND_OFFSET: usize = 2;
 const PASSWORD_AND_FACTOR: u8 = 0x01;
 
 /// The files of the profile folder by the suffix after the database name (`.rootkey`,
-/// `.locator-01`, `.lock`), each with its bytes.
+/// `.locator-02`, `.lock`), each with its bytes.
 pub type Files = BTreeMap<String, Vec<u8>>;
 
 /// The key file and the locator of one factor kind: as the product writer wrote them (T0), or by the

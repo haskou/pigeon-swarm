@@ -1,17 +1,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The factor locator file (ADR 0008 section 2.10): `version 1 ‖ kind ‖ payload`,
-//! at most [`LOCATOR_MAX_LEN`] bytes. A locator keeps the single-error
+//! at most [`locator_max_len`] bytes. A locator keeps the single-error
 //! classification of ADR 0008 section 2.10: any unusable version is
 //! [`KeyFileError::LocatorUnusable`].
 
 use pigeon_crypto::local_protection::factor_kind_has_locator;
+use pigeon_platform::keystore::FactorKind;
 
 use crate::error::{KeyFileError, StoreError};
 
 /// Format version of the locator file.
 const FORMAT_VERSION: u8 = 1;
-/// Largest locator file (ADR 0008 section 2.10).
+/// The version and the kind, before the payload.
+const HEADER_LEN: usize = 2;
+/// Largest locator file of every kind but the hybrid one (ADR 0008 section 2.10).
 pub const LOCATOR_MAX_LEN: usize = 4096;
+/// Largest locator file of `macos-se-hybrid`: it holds an ML-KEM-1024
+/// ciphertext and two key files (ADR 0008 section 2.10).
+const HYBRID_LOCATOR_MAX_LEN: usize = 8192;
+
+/// Largest locator file of `kind` (ADR 0008 section 2.10). Every read of a
+/// locator file stops at this length and a longer payload is never written.
+#[must_use]
+pub const fn locator_max_len(kind: u8) -> usize {
+    if kind == FactorKind::MacosSeHybrid.id() {
+        HYBRID_LOCATOR_MAX_LEN
+    } else {
+        LOCATOR_MAX_LEN
+    }
+}
+
 /// The kinds that have a locator (ADR 0008 section 2.8: T0 and T1), in
 /// ascending order, read from the one kind table of `pigeon-crypto`
 /// (`factor_kind_has_locator`). For the stray loop of an unlock; a removal
@@ -35,9 +53,9 @@ impl Locator {
     /// # Errors
     ///
     /// [`KeyFileError::LocatorUnusable`] for a kind without a locator or a
-    /// payload that would pass the 4096-byte cap.
+    /// payload that would pass the cap of the kind ([`locator_max_len`]).
     pub fn new(kind: u8, payload: Vec<u8>) -> Result<Self, StoreError> {
-        if !factor_kind_has_locator(kind) || payload.len() + 2 > LOCATOR_MAX_LEN {
+        if !factor_kind_has_locator(kind) || payload.len() + HEADER_LEN > locator_max_len(kind) {
             return Err(StoreError::KeyFile(KeyFileError::LocatorUnusable));
         }
         Ok(Self { kind, payload })

@@ -415,7 +415,7 @@ The status file has `relay_bytes`, the bytes that went through a relay at this n
 
 Two nodes of one network that cannot reach each other can move bulk data through a third node of that network. Your node is such a third node, a forwarder, with `--member-forwarding true`. It copies encrypted bytes between the two and cannot read them. The settings are `--member-forwarding`, `--max-forwarded-paths` and `--forwarded-gib-per-day` (see [Settings](#settings)). It is off by default, and a node with it off answers each request with a refusal.
 
-Your node does not use forwarders for itself yet: it serves and [fetches](#fetching-an-object-from-another-node) objects over direct connections only, so it asks no forwarder and refuses what a forwarder brings.
+Your node uses such nodes for itself, whatever this option says. When it [fetches](#fetching-an-object-from-another-node) an object from a node that it cannot reach directly, it goes through a forwarder: on the public network a relay that the `--peer` address of the command names, on a private one a member that it is connected to. And when it has objects, it gives them to nodes that reach it only through a forwarder: on the public network one of its relays, on a private one a node of its `--private-peer` list.
 
 **Where it forwards.** In every private network of the node, between members that hold a connection to it. On the public network it needs `--relay-server true` too, because there it forwards only to the guests of its relay. Two members of different networks never reach each other through your node. It opens no connection for anybody: it uses the connection that the other node made to it, and without one the answer is that the other node is unavailable. In a private network the node keeps up to 8 of these connections open while nothing runs on them, those of your `--private-peer` list first. It also keeps the connections that it opened to that list, with the option on or off, so that a forwarder on that list can reach it.
 
@@ -478,10 +478,10 @@ pigeon-node --data-dir /data object remove <root>
 **Encrypt the file first.** The node stores the bytes as they are, and the root is all that somebody needs to ask for
 them.
 
-**Who gets them.** While the cap is set, the node gives a stored object to every other node that asks for its root on a
-direct connection. An object of a private network goes only to nodes that connect with the key of that network, so also to
+**Who gets them.** While the cap is set, the node gives a stored object to every other node that asks for its root, on a
+direct connection or [through a third node](#passing-data-on-between-two-nodes) that cannot read it. An object of a private network goes only to nodes that connect with the key of that network, so also to
 a member that you removed and that still has the key. A client
-gets none, and nothing goes through a circuit relay. The commands of the clients cannot fetch an object yet. An object
+gets none, and no part of an object goes through a circuit relay. The commands of the clients cannot fetch an object yet. An object
 that you import while the node runs is served at once; one that you remove, or with a file that is missing or has another
 length, looks like one that the node never had. The node does not see other damage to a file; the node that asks refuses
 such a block.
@@ -518,8 +518,20 @@ pigeon-node --data-dir /data object pull <root> --peer /ip4/203.0.113.7/tcp/2916
 
 `--peer` gives a node that has the object, with its peer id. Repeat it for up to 8 nodes: the blocks come from all of them
 at once, and a node that is slow or away does not hold the others back. Each node that you name learns the root. For a
-private network (`--network`) each one must be in `--private-peer`. An address through a circuit relay is refused, and the
-node never fetches an object through one. Give the command the same settings as the node.
+private network (`--network`) each one must be in `--private-peer`. Give the command the same settings as the node.
+
+A node that nobody can reach directly has an address behind a relay:
+`/ip4/<address of the relay>/tcp/4001/p2p/<relay>/p2p-circuit/p2p/<peer>`. On the public network the command takes that
+address too. The relay has to be named by its IP address; a relay at an address of your own network needs
+`--allow-internal-addresses`, and one at a loopback address is never used. Your node first dials the direct addresses that
+you gave for that peer, 5 seconds, then tries a [direct connection through the relay](#nodes-behind-a-router-and-the-circuit-relay),
+10 seconds, and then asks the relay to [pass the data on](#passing-data-on-between-two-nodes). That works when the relay
+runs with `--member-forwarding true`. Repeat `--peer` with the same peer behind other relays, up to 3 are tried, in a random
+order and never two in one address group (an IPv4 `/16` or an IPv6 `/32`). For the next 10 minutes your node starts with
+the relay. No part of the object goes through the relay as a relay.
+
+In a private network your node asks up to 8 members that it is connected to, in a random order. Each forwarder that it
+asks learns which peer you want data from, and not which object.
 
 The node checks every block, so a wrong one never reaches the disk as part of the object. It makes one pull at a time, and up to
 16 more orders wait. You can stop the command: the order stays, and `remove` takes it back. A node that stops goes on with

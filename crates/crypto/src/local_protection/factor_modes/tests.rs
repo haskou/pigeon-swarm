@@ -52,16 +52,16 @@ fn ecdh(kind: FactorKind, presence: Presence) -> TestSource {
 }
 
 fn locator() -> KeyLocator {
-    KeyLocator::new(b"secure enclave blob".to_vec())
+    KeyLocator::new(b"a key name".to_vec())
 }
 
 fn seed() -> Seed {
     Seed::from_provisioning(SEED).expect("canonical")
 }
 
-/// Creates a no-password `macos-se` wrap on a desktop through the adapter.
+/// Creates a no-password `windows-tpm` wrap on a desktop through the adapter.
 fn no_password_wrap(gate: &UpgradeGate) -> (RootKey, WrappedRootKey) {
-    let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
+    let source = ecdh(FactorKind::WindowsTpm, Presence::Enforced);
     let locator = locator();
     create_with_factor_ungated(
         None,
@@ -80,7 +80,7 @@ fn no_password_wrap(gate: &UpgradeGate) -> (RootKey, WrappedRootKey) {
 fn a_no_password_wrap_is_created_and_opened_through_the_adapter() {
     let gate = UpgradeGate::new();
     let desktop = environment(PasswordRule::Optional, &gate);
-    let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
+    let source = ecdh(FactorKind::WindowsTpm, Presence::Enforced);
     let locator = locator();
     let access = FactorAccess::new(&source, &locator);
     let (root_key, wrapped) = create_with_factor_ungated(
@@ -92,7 +92,7 @@ fn a_no_password_wrap_is_created_and_opened_through_the_adapter() {
     )
     .expect("create");
     assert_eq!(source.call_order(), "prr");
-    assert_eq!(wrapped.factor_kind_id(), 0x01);
+    assert_eq!(wrapped.factor_kind_id(), 0x02);
     let (opened, raised) =
         unlock_with_factor_ungated(&wrapped, None, access, RamPolicy::Checked, &|| {}, &desktop)
             .expect("unlock")
@@ -114,7 +114,7 @@ fn no_factor_call_happens_when_the_gate_refuses_a_new_wrap() {
             PasswordRule::Optional,
         ),
         (
-            FactorKind::MacosSe,
+            FactorKind::WindowsTpm,
             Presence::NotEnforced,
             PasswordRule::Optional,
         ),
@@ -129,7 +129,7 @@ fn no_factor_call_happens_when_the_gate_refuses_a_new_wrap() {
             PasswordRule::Optional,
         ),
         (
-            FactorKind::MacosSe,
+            FactorKind::WindowsTpm,
             Presence::Enforced,
             PasswordRule::Mandatory,
         ),
@@ -169,7 +169,7 @@ fn no_factor_call_happens_when_the_gate_refuses_a_new_wrap() {
 fn no_factor_call_happens_when_the_gate_refuses_an_unlock() {
     let gate = UpgradeGate::new();
     let (_, wrapped) = no_password_wrap(&gate);
-    let source = ecdh(FactorKind::MacosSe, Presence::NotEnforced);
+    let source = ecdh(FactorKind::WindowsTpm, Presence::NotEnforced);
     let locator = locator();
     let desktop = environment(PasswordRule::Optional, &gate);
     let result = unlock_with_factor_ungated(
@@ -183,7 +183,7 @@ fn no_factor_call_happens_when_the_gate_refuses_an_unlock() {
     assert_eq!(result.err(), NOT_ALLOWED);
     assert_eq!(source.call_order(), "p");
     let mandatory = environment(PasswordRule::Mandatory, &gate);
-    let enforced = ecdh(FactorKind::MacosSe, Presence::Enforced);
+    let enforced = ecdh(FactorKind::WindowsTpm, Presence::Enforced);
     let result = unlock_with_factor_ungated(
         &wrapped,
         None,
@@ -202,7 +202,7 @@ fn no_factor_call_happens_when_the_gate_refuses_an_unlock() {
 fn an_adapter_of_another_kind_cannot_open_the_wrap_and_is_not_asked() {
     let gate = UpgradeGate::new();
     let (_, wrapped) = no_password_wrap(&gate);
-    let other = ecdh(FactorKind::WindowsTpm, Presence::Enforced);
+    let other = ecdh(FactorKind::WindowsTpmRsa, Presence::Enforced);
     let locator = locator();
     let result = unlock_with_factor_ungated(
         &wrapped,
@@ -227,7 +227,7 @@ fn an_adapter_of_another_kind_cannot_open_the_wrap_and_is_not_asked() {
 fn a_password_for_a_no_password_wrap_is_refused_before_the_factor_call() {
     let gate = UpgradeGate::new();
     let (_, wrapped) = no_password_wrap(&gate);
-    let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
+    let source = ecdh(FactorKind::WindowsTpm, Presence::Enforced);
     let locator = locator();
     let password = Password::for_unlock("not needed here").expect("password");
     let result = unlock_with_factor_ungated(
@@ -250,7 +250,7 @@ fn a_password_for_a_no_password_wrap_is_refused_before_the_factor_call() {
 #[test]
 fn a_new_password_not_checked_for_set_is_refused_before_the_adapter_is_asked() {
     let gate = UpgradeGate::new();
-    let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
+    let source = ecdh(FactorKind::WindowsTpm, Presence::Enforced);
     let locator = locator();
     let password = Password::for_unlock("an unchecked password").expect("password");
     let result = create_with_factor_ungated(
@@ -270,7 +270,7 @@ fn a_new_password_not_checked_for_set_is_refused_before_the_adapter_is_asked() {
 fn a_faulty_adapter_makes_no_wrap() {
     for behaviour in [Behaviour::Fixed(vec![0; 32]), Behaviour::DifferentEachCall] {
         let gate = UpgradeGate::new();
-        let source = TestSource::new(FactorKind::MacosSe, Presence::Enforced, behaviour);
+        let source = TestSource::new(FactorKind::WindowsTpm, Presence::Enforced, behaviour);
         let locator = locator();
         let result = create_with_factor_ungated(
             None,
@@ -295,7 +295,7 @@ fn key_loss_reported_by_the_adapter_reaches_the_caller() {
     let gate = UpgradeGate::new();
     let (_, wrapped) = no_password_wrap(&gate);
     let lost = TestSource::new(
-        FactorKind::MacosSe,
+        FactorKind::WindowsTpm,
         Presence::Enforced,
         Behaviour::Fail(FactorSourceError::KeyLost(KeyLossReason::KeyRejected)),
     );
@@ -325,7 +325,7 @@ fn another_device_key_does_not_open_the_wrap() {
     let mut other_scalar = DEVICE_SCALAR;
     other_scalar[31] ^= 1;
     let other = TestSource::new(
-        FactorKind::MacosSe,
+        FactorKind::WindowsTpm,
         Presence::Enforced,
         Behaviour::SoftwareEcdh(other_scalar),
     );
@@ -350,7 +350,7 @@ fn another_device_key_does_not_open_the_wrap() {
 fn change_password_refuses_a_no_password_wrap_before_the_factor_call() {
     let gate = UpgradeGate::new();
     let (_, wrapped) = no_password_wrap(&gate);
-    let source = ecdh(FactorKind::MacosSe, Presence::Enforced);
+    let source = ecdh(FactorKind::WindowsTpm, Presence::Enforced);
     let locator = locator();
     let old = Password::for_unlock("old").expect("password");
     let new = Password::for_set("a new long password").expect("password");

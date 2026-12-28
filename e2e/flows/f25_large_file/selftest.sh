@@ -4,10 +4,9 @@
 # <FLOW>-A<x>-dry-green runs a function on an input that must pass,
 # <FLOW>-A<x>-dry-red on one that must be refused; further -dry-red-<why> cases
 # are the near misses (a loose substring, a missing counter, one block exactly,
-# 90 percent of the file). It runs in every e2e host step through
-# e2e/flows/_m2_common/selftest.sh (DR1).
+# 90 percent of the file). run.sh of this directory runs it first.
 #
-#   e2e/flows/_f25_large_file/selftest.sh     must exit 0
+#   e2e/flows/f25_large_file/selftest.sh     must exit 0
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)

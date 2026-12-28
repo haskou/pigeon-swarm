@@ -59,8 +59,8 @@ fn lock(failed: &Mutex<Vec<PeerId>>) -> MutexGuard<'_, Vec<PeerId>> {
 /// A stream goes to the first forwarder that has no path of this source and that
 /// did not fail for this object. A forwarder fails when it refuses, when it takes
 /// too long, when the inner channel does not open, or when a path ends before it
-/// delivered one whole range, which the asking end reports as
-/// [`BlockStream::progress`]. A path that delivered one is no failure, and the
+/// delivered one whole range or a manifest, which the asking end reports as
+/// [`BlockStream::progress`]. A path that delivered is no failure, and the
 /// same forwarder is asked again.
 ///
 /// [`BlockSource::open`] gives [`OpenFailure::ConnectionFull`] when a forwarder
@@ -177,7 +177,7 @@ impl<H: ForwarderHops, J: PathJudge> BlockSource for ForwardedSource<H, J> {
 }
 
 /// One path to a target. Dropping it closes the path, and puts its forwarder out when
-/// something was asked on it and no whole range came.
+/// something was asked on it and no whole range or manifest came.
 #[derive(Debug)]
 pub struct ForwardedStream<S> {
     inner: InnerStream<S>,
@@ -186,7 +186,7 @@ pub struct ForwardedStream<S> {
     /// Something was asked on the path. One on which nothing was asked had nothing
     /// left to deliver.
     was_used: bool,
-    /// A whole range came over the path.
+    /// A whole range or a manifest came over the path.
     has_delivered: AtomicBool,
     _place: OwnPath,
 }
@@ -201,7 +201,7 @@ impl<S> Drop for ForwardedStream<S> {
 }
 
 impl<S: BlockStream> BlockStream for ForwardedStream<S> {
-    /// A whole range came over this path.
+    /// A whole range or a manifest came over this path.
     fn progress(&self) {
         self.has_delivered.store(true, Ordering::Relaxed);
         self.inner.progress();

@@ -232,3 +232,103 @@ fn an_address_that_is_not_behind_a_relay_is_none_of_these_dials() {
         assert_eq!(due.len(), 0, "{text}");
     }
 }
+
+impl Node {
+    /// The circuit of a pull to `peer`, as `due` would ask for its place.
+    fn for_a_pull(&mut self, peer: PeerId) -> ForAPull {
+        let Self {
+            relay,
+            to_the_relay,
+            places,
+            ..
+        } = self;
+        self.dials
+            .for_a_pull(&behind(*relay, peer), self.now, |asked| {
+                assert_eq!(asked, *relay);
+                match to_the_relay {
+                    ToTheRelay::None => Way::NotConnected,
+                    ToTheRelay::Busy => Way::NoPlace,
+                    ToTheRelay::Free => {
+                        let place = Rc::new(());
+                        places.push(Rc::downgrade(&place));
+                        Way::Place(place)
+                    }
+                }
+            })
+    }
+
+    /// The connection of the circuit that a pull to `peer` gets now.
+    fn dialed_for_a_pull(&mut self, peer: PeerId) -> Option<ConnectionId> {
+        match self.for_a_pull(peer) {
+            ForAPull::Dial(dial) => {
+                assert_eq!(dial.addresses(), [behind(self.relay, peer)]);
+                Some(dial.connection())
+            }
+            ForAPull::Runs | ForAPull::No => None,
+        }
+    }
+}
+
+/// The node of a pull is no peer of the operator: the tick never dials it.
+#[test]
+fn a_pull_gets_one_circuit_and_then_none_for_ten_minutes() {
+    let mut node = Node::new();
+    node.direct = true;
+    let pulled = PeerId::random();
+    let connection = node.dialed_for_a_pull(pulled).unwrap();
+    assert!(matches!(node.for_a_pull(pulled), ForAPull::Runs));
+    assert_eq!(node.places_held(), 1);
+
+    let ended = node.dials.failed(connection, false, node.now);
+
+    assert_eq!(ended, Some(pulled));
+    assert!(matches!(node.for_a_pull(pulled), ForAPull::No));
+    node.later(59);
+    assert_eq!((node.due(), node.places_held()), (vec![], 1));
+    node.later(1);
+    assert_eq!((node.due(), node.places_held()), (vec![], 0));
+    node.later(539);
+    assert!(matches!(node.for_a_pull(pulled), ForAPull::No));
+    node.later(1);
+    assert_eq!(node.due(), []);
+    assert_eq!(node.dials.count(), 1, "the peer of the pull is forgotten");
+    assert!(node.dialed_for_a_pull(pulled).is_some());
+}
+
+/// The peer may be one of the operator too: both have the same circuit and the same pause.
+#[test]
+fn a_pull_from_a_peer_of_the_operator_opens_no_second_circuit() {
+    let mut node = Node::new();
+    let peer = node.peer;
+    let connection = node.circuit().unwrap();
+    assert!(matches!(node.for_a_pull(peer), ForAPull::Runs));
+
+    node.dials.ended(connection, false, node.now);
+    assert!(matches!(node.for_a_pull(peer), ForAPull::No));
+    node.later(600);
+
+    assert!(node.dialed_for_a_pull(peer).is_some());
+    assert_eq!(node.due(), [], "the circuit of the pull runs");
+}
+
+#[test]
+fn a_circuit_of_a_pull_that_cannot_start_leaves_nothing() {
+    let mut node = Node::new();
+    let pulled = PeerId::random();
+    for way in [ToTheRelay::None, ToTheRelay::Busy] {
+        node.to_the_relay = way;
+        assert!(matches!(node.for_a_pull(pulled), ForAPull::No));
+    }
+    node.to_the_relay = ToTheRelay::Free;
+    let connection = node.dialed_for_a_pull(pulled).unwrap();
+
+    node.dials.not_started(connection);
+
+    assert_eq!(node.places_held(), 0);
+    assert!(node.dialed_for_a_pull(pulled).is_some(), "no pause");
+    let direct = format!("{RELAY_ADDRESS}/p2p/{pulled}").parse().unwrap();
+    let nothing = node
+        .dials
+        .for_a_pull(&direct, node.now, |_| Way::Place(Rc::new(())));
+    assert!(matches!(nothing, ForAPull::No), "no circuit address");
+}

@@ -19,18 +19,18 @@ use pigeon_key_protection_charter::KeyProtectionCharter;
 /// write; the locator is never touched.
 const ROOT_KEY_REPLACEMENT: [Operation; 1] = [Operation::Replace(KEY_FILE)];
 
-/// A profile of kind `0x01` at `database`, then a replacement of its root key
+/// A profile of kind `0x02` at `database`, then a replacement of its root key
 /// through a file system that crashes at `crash`; returns the replacement's
 /// result and what it tried.
 fn replace_with_crash(database: &Path, crash: Crash) -> (Result<(), StoreError>, Vec<Operation>) {
-    crate::key_files::create(database, &key_file(0x01), Some(&locator(0x01))).unwrap();
+    crate::key_files::create(database, &key_file(0x02), Some(&locator(0x02))).unwrap();
     let crashing = CrashingFiles::new(crash);
     let mut lock = ProfileLock::acquire(database).unwrap();
     let result = KeyFiles::new(database, &crashing)
         .unwrap()
         .replace_root_key(
             &mut lock,
-            &another_wrap_of_kind(0x01),
+            &another_wrap_of_kind(0x02),
             &KeyProtectionCharter::mint(),
         );
     (result, crashing.attempted())
@@ -78,16 +78,16 @@ fn a_crash_at_any_step_of_a_root_key_replacement_leaves_the_old_or_the_new_root_
             .read_for_unlock()
             .unwrap();
         let expected_root_key = if crash == Crash::Never {
-            another_wrap_of_kind(0x01)
+            another_wrap_of_kind(0x02)
         } else {
-            wrap_of_kind(0x01)
+            wrap_of_kind(0x02)
         };
         assert!(read.root_key == expected_root_key, "{crash:?}");
         assert!(
-            read.database_key == key_file(0x01).database_key,
+            read.database_key == key_file(0x02).database_key,
             "{crash:?}"
         );
-        assert_eq!(found, Some(locator(0x01)), "{crash:?}");
+        assert_eq!(found, Some(locator(0x02)), "{crash:?}");
     }
 }
 
@@ -96,7 +96,7 @@ fn a_crash_at_any_step_of_a_root_key_replacement_leaves_the_old_or_the_new_root_
 #[test]
 fn a_crash_before_a_root_key_replacement_keeps_the_key_file_bytes() {
     let (_directory, database) = profile_directory();
-    crate::key_files::create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
+    crate::key_files::create(&database, &key_file(0x02), Some(&locator(0x02))).unwrap();
     let before = std::fs::read(key_file_path(&database)).unwrap();
     let crashing = CrashingFiles::new(Crash::Before(0));
     let mut lock = ProfileLock::acquire(&database).unwrap();
@@ -104,7 +104,7 @@ fn a_crash_before_a_root_key_replacement_keeps_the_key_file_bytes() {
         .unwrap()
         .replace_root_key(
             &mut lock,
-            &another_wrap_of_kind(0x01),
+            &another_wrap_of_kind(0x02),
             &KeyProtectionCharter::mint(),
         );
     assert_eq!(result, Err(CRASH_ERROR));

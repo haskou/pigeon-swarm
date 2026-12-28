@@ -12,8 +12,13 @@ use crate::objects::{ImportOrder, ObjectStore, ServeLimits, ServeSettings, Store
 
 const OBJECT: &[u8] = b"object";
 
-/// Makes `instance` serve one object from a store in `folder`. Returns its root.
-fn holding(instance: PrivateInstance, folder: &tempfile::TempDir) -> (PrivateInstance, ObjectRoot) {
+/// Makes `instance` serve one object from a store in `folder`, as `settings` say. Returns its
+/// root.
+pub(super) fn holding(
+    instance: PrivateInstance,
+    folder: &tempfile::TempDir,
+    settings: ServeSettings,
+) -> (PrivateInstance, ObjectRoot) {
     let order = ImportOrder {
         network: &instance.name,
         cap: StoreCap::new(StoreCap::MIN_BYTES).unwrap(),
@@ -21,7 +26,7 @@ fn holding(instance: PrivateInstance, folder: &tempfile::TempDir) -> (PrivateIns
     };
     let store = ObjectStore::open(folder.path()).unwrap();
     let held = store.import_from(&order, &mut &OBJECT[..], OBJECT.len() as u64);
-    let limits = ServeLimits::new(ServeSettings::default()).unwrap();
+    let limits = ServeLimits::new(settings).unwrap();
     let objects = ObjectServing::open(folder.path(), limits).unwrap();
     (instance.serving_objects(Some(&objects)), held.unwrap().root)
 }
@@ -56,9 +61,9 @@ async fn a_member_is_served_on_a_connection_that_either_side_dialed() {
         let folder = pigeon_platform::data_dir::private_tempdir().unwrap();
         let root;
         if holder_dials {
-            (dialer, root) = holding(dialer, &folder);
+            (dialer, root) = holding(dialer, &folder, ServeSettings::default());
         } else {
-            (listener, root) = holding(listener, &folder);
+            (listener, root) = holding(listener, &folder, ServeSettings::default());
         }
         dialer.dial_missing_peers();
         let connection = |event: &SwarmEvent<PrivateBehaviourEvent>| match event {

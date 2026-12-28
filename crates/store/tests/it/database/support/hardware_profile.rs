@@ -25,10 +25,10 @@ pub(crate) fn unlocked_kind_of(key_file: &KeyFile) -> UnlockedKind {
     unlocked.kind()
 }
 
-/// A structurally valid key file of hardware kind `macos-se` (`0x01`): its
+/// A structurally valid key file of hardware kind `windows-tpm` (`0x02`): its
 /// wrap never opens, it only names the kind (the layout of ADR 0008 section 2.10).
 pub(crate) fn hardware_key_file() -> KeyFile {
-    let mut bytes = vec![1, 0x01, 0x01, 0, 1, 0x13];
+    let mut bytes = vec![1, 0x01, 0x02, 0, 1, 0x13];
     bytes.extend_from_slice(&262_144_u32.to_le_bytes());
     bytes.extend_from_slice(&3_u32.to_le_bytes());
     bytes.extend_from_slice(&4_u32.to_le_bytes());

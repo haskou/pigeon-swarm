@@ -7,6 +7,9 @@
 use pigeon_crypto::clock::Clock;
 use pigeon_crypto::kdf::RamPolicy;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
+use pigeon_crypto::local_protection::factor_modes::hardware_key::{
+    create_with_new_hardware_key, rewrap_onto_new_hardware_key,
+};
 use pigeon_crypto::local_protection::factor_modes::os_keychain::{
     ExistingRootKeyT1Wrap, create_with_os_keychain, rewrap_onto_os_keychain,
 };
@@ -95,6 +98,27 @@ fn os_keychain_calls_take_the_charter(
     );
 }
 
+fn hardware_key_calls_take_the_charter(
+    wrapped: &WrappedRootKey,
+    database_key: &WrappedDatabaseKey,
+    password: &Password,
+    source: &dyn FactorSource,
+    seed: &Seed,
+    clock: &dyn Clock,
+    environment: &UnlockEnvironment<'_>,
+    charter: &KeyProtectionCharter,
+) {
+    let _ = create_with_new_hardware_key(password, source, seed, clock, environment, charter);
+    let _ = rewrap_onto_new_hardware_key(
+        wrapped,
+        database_key,
+        password,
+        source,
+        environment,
+        charter,
+    );
+}
+
 fn the_owned_exits_take_the_charter(
     rewrap: ExistingRootKeyT1Wrap<'_>,
     unlocked: Unlocked,
@@ -110,6 +134,7 @@ fn main() {
         password_only_calls_take_the_charter,
         factor_calls_take_the_charter,
         os_keychain_calls_take_the_charter,
+        hardware_key_calls_take_the_charter,
         the_owned_exits_take_the_charter,
     );
     let charter = KeyProtectionCharter::mint();

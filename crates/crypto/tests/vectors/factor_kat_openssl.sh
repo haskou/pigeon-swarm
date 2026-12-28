@@ -17,7 +17,7 @@ readonly PW_KEY_A_256MIB=446539bd5c5b1ecce56f2120d87c64925395b4bb2016d9369e17e67
 readonly PW_KEY_A_1MIB=00a25649dddfe222ccc5e274c6e01824376754449f71182d45084a020f3b5e19
 readonly ADR0002_A_1MIB_WRAP_KEY=04476a4003f0608ccc2f9bbb129bbcb346590c9bc02a2c8568f1d7b0e75f48ea
 readonly COMMON_RAW=202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
-readonly KINDS=(macos-se windows-tpm windows-tpm-rsa linux-tpm os-keychain)
+readonly KINDS=(windows-tpm windows-tpm-rsa linux-tpm os-keychain)
 
 hkdf32() { # <ikm hex> <info ascii>: HKDF-SHA256, no salt, 32 bytes, lowercase hex
     openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt "hexkey:$1" -kdfopt "info:$2" HKDF \
@@ -49,7 +49,7 @@ check_file() {
     }
     expect adr0002.A_1MiB.unlock_v1 "$(hkdf32 "$PW_KEY_A_1MIB$COMMON_RAW" pigeon.unlock.v1)" "$ADR0002_A_1MIB_WRAP_KEY"
     local kind raw
-    for kind in macos-se windows-tpm windows-tpm-rsa os-keychain; do
+    for kind in windows-tpm windows-tpm-rsa os-keychain; do
         raw=$(value_of "$file" "$kind.raw")
         expect "$kind.factor" "$(hkdf32 "$raw" "pigeon.factor.$kind.v1")" "$(value_of "$file" "$kind.factor")"
     done
@@ -64,8 +64,8 @@ check_file() {
     done
     expect pwonly.A_256MiB "$(hkdf32 "$PW_KEY_A_256MIB" pigeon.unlock.pwonly.v1)" "$(value_of "$file" pwonly.A_256MiB.wrap_key)"
     expect pwonly.A_1MiB "$(hkdf32 "$PW_KEY_A_1MIB" pigeon.unlock.pwonly.v1)" "$(value_of "$file" pwonly.A_1MiB.wrap_key)"
-    expect chain.A_1MiB.macos-se "$(hkdf32 "$PW_KEY_A_1MIB$(value_of "$file" macos-se.factor)" pigeon.unlock.v1)" \
-        "$(value_of "$file" chain.A_1MiB.macos-se.unlock_v1.wrap_key)"
+    expect chain.A_1MiB.windows-tpm "$(hkdf32 "$PW_KEY_A_1MIB$(value_of "$file" windows-tpm.factor)" pigeon.unlock.v1)" \
+        "$(value_of "$file" chain.A_1MiB.windows-tpm.unlock_v1.wrap_key)"
     if [ "$failures" -ne 0 ]; then
         echo "FAIL: $failures of $checked rows differ" >&2
         return 1
@@ -81,12 +81,12 @@ self_test() { # <output dir>: the only place it writes
     mkdir -p "$tmp"
     check_file "$here/factor_kat.txt" > /dev/null
     # Control 1: one flipped hex digit in a factor must be caught.
-    sed 's/^\(macos-se\.factor = \)3/\14/' "$here/factor_kat.txt" > "$tmp/flipped.txt"
+    sed 's/^\(windows-tpm\.factor = \)a/\1b/' "$here/factor_kat.txt" > "$tmp/flipped.txt"
     if check_file "$tmp/flipped.txt" > /dev/null 2> "$tmp/flipped.err"; then
         echo "SELF-TEST FAIL: a flipped digit passed" >&2
         return 1
     fi
-    grep -q 'MISMATCH macos-se.factor' "$tmp/flipped.err" || { echo "SELF-TEST FAIL: wrong report" >&2; return 1; }
+    grep -q 'MISMATCH windows-tpm.factor' "$tmp/flipped.err" || { echo "SELF-TEST FAIL: wrong report" >&2; return 1; }
     # Control 2: a missing key must be caught, not skipped.
     grep -v '^pwonly\.A_1MiB\.' "$here/factor_kat.txt" > "$tmp/missing.txt"
     if check_file "$tmp/missing.txt" > /dev/null 2> "$tmp/missing.err"; then

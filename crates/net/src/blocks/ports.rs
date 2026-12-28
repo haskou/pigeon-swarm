@@ -6,7 +6,7 @@ use std::{future::Future, io};
 
 use libp2p::{
     PeerId,
-    futures::{AsyncRead, AsyncWrite},
+    futures::{AsyncRead, AsyncWrite, future::Either},
 };
 use pigeon_proto::{block_protocol::BlockRequest, object_manifest::ObjectManifest};
 
@@ -24,6 +24,16 @@ pub trait BlockStream: AsyncRead + AsyncWrite + Unpin + Send {
 impl<S: BlockStream> BlockStream for &mut S {
     fn progress(&self) {
         S::progress(self);
+    }
+}
+
+/// A stream of one kind or of another one.
+impl<A: BlockStream, B: BlockStream> BlockStream for Either<A, B> {
+    fn progress(&self) {
+        match self {
+            Self::Left(stream) => stream.progress(),
+            Self::Right(stream) => stream.progress(),
+        }
     }
 }
 

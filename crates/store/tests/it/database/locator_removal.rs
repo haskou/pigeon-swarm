@@ -33,20 +33,20 @@ fn the_locators_of_other_kinds_go_only_after_an_unlock_under_the_stored_kind() {
             &KeyProtectionCharter::mint(),
         )
         .unwrap();
-    pigeon_test_support::files::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
+    pigeon_test_support::files::write(locator_path(&database, 0x02), b"left by a crash").unwrap();
     plant_t1_locator(&database, &t1_name(1));
 
     files
         .remove_other_locators(&mut profile_lock, unlocked_kind_of(&key_file))
         .unwrap();
-    assert!(!locator_path(&database, 0x01).exists());
+    assert!(!locator_path(&database, 0x02).exists());
     assert!(!locator_path(&database, 0x10).exists());
     assert_eq!(listed(&database), [(SUPERSEDED, t1_name(1))]);
 }
 
 /// An unlock token of another kind (here a real
 /// password-only unlock of another profile) cannot delete the hardware
-/// locator of a `macos-se` profile, nor its stray T1 locator: the call is
+/// locator of a `windows-tpm` profile, nor its stray T1 locator: the call is
 /// refused before any removal.
 #[test]
 fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
@@ -59,7 +59,7 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
         .create(
             &mut profile_lock,
             &hardware_key_file(),
-            Some(&Locator::new(0x01, vec![0x01; 284]).unwrap()),
+            Some(&Locator::new(0x02, vec![0x01; 284]).unwrap()),
             &KeyProtectionCharter::mint(),
         )
         .unwrap();
@@ -72,7 +72,7 @@ fn a_token_of_another_kind_cannot_delete_a_hardware_locator() {
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
     assert!(
-        locator_path(&database, 0x01).exists(),
+        locator_path(&database, 0x02).exists(),
         "hardware locator kept"
     );
     assert!(locator_path(&database, 0x10).exists());
@@ -98,7 +98,7 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
             &KeyProtectionCharter::mint(),
         )
         .unwrap();
-    for stray in [0x01, 0x10] {
+    for stray in [0x02, 0x10] {
         pigeon_test_support::files::write(locator_path(&database, stray), b"left by a crash")
             .unwrap();
     }
@@ -111,7 +111,7 @@ fn a_token_of_another_key_file_of_the_same_kind_removes_nothing() {
         Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
-    assert!(locator_path(&database, 0x01).exists());
+    assert!(locator_path(&database, 0x02).exists());
     assert!(locator_path(&database, 0x10).exists());
 }
 
@@ -134,7 +134,7 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
             &KeyProtectionCharter::mint(),
         )
         .unwrap();
-    for stray in [0x01, 0x10] {
+    for stray in [0x02, 0x10] {
         pigeon_test_support::files::write(locator_path(&database, stray), b"left by a crash")
             .unwrap();
     }
@@ -162,7 +162,7 @@ fn a_token_from_before_a_re_wrap_removes_nothing() {
         Err(StoreError::KeyFile(KeyFileError::UnlockTokenMismatch))
     );
     assert_eq!(counting.removals.get(), 0, "nothing removed");
-    assert!(locator_path(&database, 0x01).exists());
+    assert!(locator_path(&database, 0x02).exists());
     assert!(locator_path(&database, 0x10).exists());
 }
 
@@ -187,7 +187,7 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
         )
         .unwrap();
     drop(lock_of_two);
-    for stray in [0x01, 0x10] {
+    for stray in [0x02, 0x10] {
         pigeon_test_support::files::write(locator_path(&two, stray), b"left by a crash").unwrap();
     }
     let token = unlocked_kind_of(&key_file);
@@ -201,6 +201,6 @@ fn a_locator_removal_with_the_lock_of_another_database_is_refused_before_any_fil
         Err(StoreError::KeyFile(KeyFileError::LockOfAnotherDatabase))
     );
     assert_eq!(counting.calls.get(), 0, "no read, write or remove");
-    assert!(locator_path(&two, 0x01).exists());
+    assert!(locator_path(&two, 0x02).exists());
     assert!(locator_path(&two, 0x10).exists());
 }

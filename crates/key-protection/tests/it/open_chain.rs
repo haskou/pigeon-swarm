@@ -23,7 +23,7 @@ use crate::support::{
     self, KEY_FILE, PASSWORD, Profile, Tier, files_of, key_files, listed, open_at, seed, sibling,
 };
 
-const STRAY_KIND: u8 = 0x01;
+const STRAY_KIND: u8 = 0x02;
 
 fn stray_locator(path: &std::path::Path) -> std::path::PathBuf {
     sibling(path, &format!(".locator-{STRAY_KIND:02x}"))

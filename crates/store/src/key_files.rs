@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! <db>.rootkey        version 1 | wrapped root key (80 or 94) | wrapped database key (61)
-//! <db>.locator-<kk>   version 1 | kind byte | the kind's locator; at most 4096 bytes
+//! <db>.locator-<kk>   version 1 | kind byte | the kind's locator; at most `locator_max_len`
 //! <db>.t1-attempts    the T1 attempt list (module `attempts`)
 //! ```
 //!
@@ -43,7 +43,7 @@ mod superseded;
 pub use attempts::CleanUpReport;
 pub use file_system::{FileSystem, PlatformFiles};
 pub use incomplete_creation::IncompleteCreation;
-pub use locator::{LOCATOR_MAX_LEN, Locator};
+pub use locator::{LOCATOR_MAX_LEN, Locator, locator_max_len};
 pub use modes::ReportedKeyFile;
 pub use removal::ProfileRemoved;
 pub use remove_anyway::{RemoveAnywayConfirmation, RemoveAnywayReport};
@@ -340,7 +340,7 @@ impl<'a> KeyFiles<'a> {
         }
         let locator = match self
             .files
-            .read_bounded(&self.locator_path(kind), LOCATOR_MAX_LEN)
+            .read_bounded(&self.locator_path(kind), locator_max_len(kind))
         {
             Ok(bytes) => Locator::decode(kind, &bytes)?,
             Err(ReadError::NotFound | ReadError::TooLarge) => {

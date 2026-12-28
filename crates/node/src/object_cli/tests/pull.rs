@@ -8,6 +8,7 @@ use pigeon_platform::clock::SystemClock;
 use super::*;
 use crate::{
     config::{MailboxAdmissionMode, parse_peer_addr},
+    identity::test_keypair,
     status::{NodeStatus, unix_now},
     status_file::write_status,
 };
@@ -89,7 +90,7 @@ fn without_a_cap_or_a_running_node_no_order_is_written() {
 }
 
 #[test]
-fn an_order_names_1_to_8_nodes_and_none_through_a_relay() {
+fn an_order_names_1_to_8_nodes() {
     let (place, root) = holding();
     let line = format!(
         "pulled object={} bytes=65537\n",
@@ -110,8 +111,60 @@ fn an_order_names_1_to_8_nodes_and_none_through_a_relay() {
             "{count} addresses: {refused:?}"
         );
     }
-    let through = format!("{}/p2p-circuit/p2p/{}", address(), PeerId::random());
-    let refused = place.run(&CAP, pull(root, &[address(), through]));
+}
+
+/// Such an address names a node that may forward for its target, at a plain IP address with TCP
+/// or QUIC. No connection through a relay carries an object, so any other form says nothing.
+#[test]
+fn an_address_behind_a_relay_names_the_relay_at_an_ip_address_and_the_node() {
+    let (place, root) = holding();
+    let line = format!(
+        "pulled object={} bytes=65537\n",
+        hex::encode(root.as_bytes())
+    );
+    let [relay, node] = [(); 2].map(|()| test_keypair().public().to_peer_id());
+    let behind = |at: &str| format!("{at}/p2p/{relay}/p2p-circuit/p2p/{node}");
+    let good = [
+        behind("/ip4/203.0.114.7/tcp/4001"),
+        behind("/ip4/203.0.114.7/udp/4001/quic-v1"),
+        behind("/ip6/2606:4700::1/tcp/4001"),
+    ];
+    for address in &good {
+        let answer = place.run(&CAP, pull(root, std::slice::from_ref(address)));
+        assert_eq!(answer.unwrap(), line, "{address}");
+    }
+    assert_eq!(place.run(&CAP, pull(root, &good)).unwrap(), line);
+
+    for refused in [
+        format!("/ip4/203.0.114.7/tcp/4001/p2p-circuit/p2p/{node}"),
+        format!("/p2p/{relay}/p2p-circuit/p2p/{node}"),
+        format!("/p2p-circuit/p2p/{node}"),
+        behind(&behind("/ip4/203.0.114.7/tcp/4001")),
+        behind("/dns4/relay.example/tcp/4001"),
+        behind("/ip4/203.0.114.7/tcp/4001/ws"),
+        behind("/ip4/203.0.114.7/udp/4001"),
+        behind("/ip4/127.0.0.1/tcp/4001"),
+        behind("/ip4/203.0.114.7/tcp/4001/ip4/203.0.114.9/tcp/4001"),
+    ] {
+        // One such address is enough, whatever the others are.
+        let answer = place.run(&CAP, pull(root, &[address(), refused.clone()]));
+        assert!(
+            matches!(
+                answer,
+                Err(ObjectCliError::PullPeers(PullPeersError::Relayed))
+            ),
+            "{refused}: {answer:?}"
+        );
+    }
+}
+
+/// A private network has no relay: its nodes find a forwarder among the members.
+#[test]
+fn a_pull_of_a_private_network_takes_no_address_behind_a_relay() {
+    let (place, root) = holding();
+    let [relay, node] = [(); 2].map(|()| test_keypair().public().to_peer_id());
+    let through = format!("/ip4/203.0.114.7/tcp/4001/p2p/{relay}/p2p-circuit/p2p/{node}");
+    let refused = place.run_in(true, &CAP, pull(root, &[through]));
     assert!(
         matches!(
             refused,

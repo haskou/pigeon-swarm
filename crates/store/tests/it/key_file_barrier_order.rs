@@ -37,7 +37,7 @@ const fn locator_of(kind: u8) -> TargetRole {
 }
 
 /// The factor kind with a locator and no T1 item.
-const T0: u8 = 0x01;
+const T0: u8 = 0x02;
 /// Password only: no factor and no locator.
 const NONE: u8 = 0x20;
 

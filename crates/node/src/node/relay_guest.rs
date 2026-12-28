@@ -2,7 +2,11 @@
 //! What the swarm loop does on a node that others may not reach: it asks relays for a
 //! reservation, and it dials the peers of its operator that stand behind a relay (networks
 //! design section 4.3.5). The bulk places for both are taken here, before a stream opens. Once
-//! the peer of such a connection proved itself, the two try to connect directly.
+//! the peer of such a connection proved itself, the two try to connect directly. A pull asks
+//! for one such round with a node behind a relay, too.
+//!
+//! A relay with a reservation of this node may bring it paths of others (ADR 0040 section 2.1):
+//! the connection of the reservation is a link of the target for as long as that lives.
 
 use std::{collections::HashSet, time::Instant};
 
@@ -14,32 +18,31 @@ use libp2p::{
 };
 use pigeon_net::bulk::RelayPlaces;
 
-use super::Node;
+use super::{Node, NodeSwarm};
 use crate::{
     bootstrap::Dial,
     config::{Config, RelayClient},
-    connection_gate::ConnectionPath,
     node_proof::ConnectionClass,
+    objects::{LinkWork, Meeting},
     peer_cache::pinned_peer,
     punch::PunchEnded,
     relay::{
-        circuit_dials::{CircuitDial, CircuitDials, PLACES_OF_A_CIRCUIT, Way},
+        circuit_dials::{
+            CircuitDial, CircuitDials, ForAPull, PLACES_OF_A_CIRCUIT, Way, is_behind_a_relay,
+        },
         limits::MIN_STREAMS,
         reachability::Reachability,
         reservations::{PLACES_OF_A_RESERVATION, Reservations},
     },
 };
 
-/// Whether `address` leads to its peer through a relay.
-pub(super) fn is_behind_a_relay(address: &Multiaddr) -> bool {
-    ConnectionPath::outbound(address) == ConnectionPath::Relayed
-}
-
 /// What this node knows and holds as one that others may not reach.
 pub(super) struct RelayGuest {
     reachability: Reachability,
     reservations: Reservations<RelayPlaces>,
     circuits: CircuitDials<RelayPlaces>,
+    /// Whether a connection has the bulk places for a relay.
+    has_room: bool,
 }
 
 impl RelayGuest {
@@ -71,12 +74,14 @@ impl RelayGuest {
                 reachability,
                 reservations: Reservations::new(client.relays, configured),
                 circuits,
+                has_room,
             }
         } else {
             Self {
                 reachability,
                 reservations: Reservations::new(0, HashSet::new()),
                 circuits: CircuitDials::new([]),
+                has_room,
             }
         };
         guest.reservations.reachable(guest.reachability.reachable());
@@ -105,6 +110,11 @@ impl RelayGuest {
         self.reservations.opened(connection, peer, point);
     }
 
+    /// The connection of the reservation that runs as `listener`.
+    pub(super) fn connection_of(&self, listener: ListenerId) -> Option<ConnectionId> {
+        self.reservations.connection_of(listener)
+    }
+
     /// `listener` ended; `refused` when a relay did not grant the reservation. Listeners of
     /// this node itself are ignored.
     pub(super) fn listener_closed(&mut self, listener: ListenerId, refused: bool) {
@@ -113,7 +123,77 @@ impl RelayGuest {
     }
 }
 
+/// What this node has towards `relay` for a circuit now, with its place taken.
+fn way_through(
+    swarm: &NodeSwarm,
+    reservations: &Reservations<RelayPlaces>,
+    relay: PeerId,
+) -> Way<RelayPlaces> {
+    let Some(connection) = reservations.connection_to(relay) else {
+        return Way::NotConnected;
+    };
+    let gate = swarm.behaviour();
+    if gate.class_of(connection) != Some(ConnectionClass::Node) {
+        return Way::NoPlace;
+    }
+    gate.inner()
+        .bulk
+        .take_for_relay(connection, PLACES_OF_A_CIRCUIT)
+        .map_or(Way::NoPlace, Way::Place)
+}
+
 impl Node {
+    /// `listener` has an address at a relay: the reservation is there, and the relay may bring
+    /// paths on its connection.
+    pub(super) fn reserved(&mut self, listener: ListenerId) {
+        if let Some(connection) = self.guest.connection_of(listener) {
+            self.target.link_opened(connection);
+        }
+    }
+
+    /// `listener` ended, and with it the link of its reservation. Listeners of this node
+    /// itself have none.
+    pub(super) fn guest_listener_closed(&mut self, listener: ListenerId, refused: bool) {
+        if let Some(connection) = self.guest.connection_of(listener) {
+            self.target.link_closed(connection);
+        }
+        self.guest.listener_closed(listener, refused);
+    }
+
+    /// Does what a pull needs of the swarm.
+    pub(super) fn work_for_a_pull(&mut self, work: LinkWork) {
+        match work {
+            LinkWork::Meet(meeting) => self.meet(&meeting),
+            work => self
+                .pulls
+                .perform(work, &mut self.swarm, |gate| &mut gate.inner_mut().bulk),
+        }
+    }
+
+    /// Starts the round of hole punching that a pull asks for, or tells it that there is none.
+    fn meet(&mut self, meeting: &Meeting) {
+        let RelayGuest {
+            reservations,
+            circuits,
+            has_room,
+            ..
+        } = &mut self.guest;
+        let circuit = if *has_room {
+            let way = |relay| way_through(&self.swarm, reservations, relay);
+            circuits.for_a_pull(&meeting.circuit, Instant::now(), way)
+        } else {
+            ForAPull::No
+        };
+        let is_running = match circuit {
+            ForAPull::Dial(dial) => self.dial_circuit(CircuitDial::Circuit(*dial)),
+            ForAPull::Runs => true,
+            ForAPull::No => false,
+        };
+        if !is_running {
+            self.pulls.meeting_ended(meeting.peer);
+        }
+    }
+
     /// The peer of `connection` says that it speaks `protocols`. One that proved itself as a
     /// node and is a relay can be asked from now on.
     pub(super) fn peer_speaks(&mut self, connection: ConnectionId, protocols: &[StreamProtocol]) {
@@ -145,45 +225,36 @@ impl Node {
     /// Dials the peers of the operator that stand behind a relay and are due, and each relay
     /// on the way that has no connection yet.
     pub(super) fn dial_circuits(&mut self) {
-        let gate = self.swarm.behaviour();
         let RelayGuest {
             reservations,
             circuits,
             ..
         } = &mut self.guest;
-        let way = |relay| {
-            let Some(connection) = reservations.connection_to(relay) else {
-                return Way::NotConnected;
-            };
-            if gate.class_of(connection) != Some(ConnectionClass::Node) {
-                return Way::NoPlace;
-            }
-            gate.inner()
-                .bulk
-                .take_for_relay(connection, PLACES_OF_A_CIRCUIT)
-                .map_or(Way::NoPlace, Way::Place)
-        };
+        let way = |relay| way_through(&self.swarm, reservations, relay);
         let connected = |peer| self.connected.contains(&peer);
         for dial in circuits.due(Instant::now(), connected, way) {
             self.dial_circuit(dial);
         }
     }
 
-    fn dial_circuit(&mut self, dial: CircuitDial) {
+    /// Whether the dial started.
+    fn dial_circuit(&mut self, dial: CircuitDial) -> bool {
         let dial = match dial {
             CircuitDial::Circuit(dial) => dial,
             CircuitDial::Relay(address) => {
                 let Some(relay) = pinned_peer(&address) else {
-                    return;
+                    return false;
                 };
                 Dial::new(relay, vec![address])
             }
         };
         let connection = dial.connection();
-        if let Err(err) = self.swarm.dial(dial.into_options()) {
+        let started = self.swarm.dial(dial.into_options());
+        if let Err(err) = &started {
             tracing::debug!(%err, "dial for a peer behind a relay not started");
             self.guest.circuits.not_started(connection);
         }
+        started.is_ok()
     }
 
     /// The proof of work of `peer` verified on `connection`. When it runs through a relay, a
@@ -207,6 +278,7 @@ impl Node {
         if direct {
             self.guest.circuits.reached(peer);
         }
+        self.pulls.meeting_ended(peer);
     }
 
     /// Whether a direct connection to `peer` is open on which its proof of work verified.
@@ -219,9 +291,10 @@ impl Node {
     /// The dial of `connection` to `peer` failed.
     pub(super) fn guest_dial_failed(&mut self, connection: ConnectionId, peer: Option<PeerId>) {
         let is_direct = peer.is_some_and(|peer| self.is_reached(peer));
-        self.guest
-            .circuits
-            .failed(connection, is_direct, Instant::now());
+        let circuits = &mut self.guest.circuits;
+        if let Some(peer) = circuits.failed(connection, is_direct, Instant::now()) {
+            self.pulls.meeting_ended(peer);
+        }
     }
 
     /// `connection` to `peer` is gone. Called when the direct connections of the peer are up

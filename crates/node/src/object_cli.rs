@@ -159,8 +159,9 @@ pub fn run(
                 .data_plane()?
                 .store_cap
                 .ok_or(ObjectCliError::NoStoreCap)?;
-            let peers = PullPeers::new(peers.clone())?;
+            let mut peers = PullPeers::new(peers.clone())?;
             if let Some(id) = &command.network {
+                peers = peers.without_relays()?;
                 let listed = config.commanded_network(id)?;
                 let is_listed =
                     |peer: &PeerAddr| listed.peers().iter().any(|one| one.peer_id == peer.peer_id);

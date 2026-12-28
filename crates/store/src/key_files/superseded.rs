@@ -22,7 +22,7 @@ use pigeon_platform::profile_lock::ProfileLock;
 
 use super::attempts::T1_KIND;
 use super::rewrite::KindChanged;
-use super::{KEY_FILE_MAX_LEN, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, check_pair};
+use super::{KEY_FILE_MAX_LEN, KeyFile, KeyFiles, Locator, check_pair, locator_max_len};
 use crate::error::{KeyFileError, StoreError};
 
 /// The name of a T1 item whose locator is about to go, as read from this
@@ -166,14 +166,14 @@ impl KeyFiles<'_> {
     ///
     /// # Errors
     ///
-    /// [`KeyFileError::LocatorUnusable`] for a file above 4096 bytes, of another
+    /// [`KeyFileError::LocatorUnusable`] for a file above its cap, of another
     /// version or inner kind, or with an empty payload (it names no item; ADR 0008
     /// section 2.10, an unusable locator deletes nothing); [`StoreError::Io`] when
     /// it cannot be read.
     pub(super) fn read_the_t1_locator(&self) -> Result<Option<Locator>, StoreError> {
         let bytes = match self
             .files
-            .read_bounded(&self.locator_path(T1_KIND), LOCATOR_MAX_LEN)
+            .read_bounded(&self.locator_path(T1_KIND), locator_max_len(T1_KIND))
         {
             Ok(bytes) => bytes,
             Err(ReadError::NotFound) => return Ok(None),

@@ -21,10 +21,10 @@ use crate::dial_filter::{DialPolicy, check_dial, nat64_embedded};
 /// row 3).
 const UNREACHABLE_ENTRIES: usize = 256;
 
-/// The paths that a node has open as a requester, and those of them to one target
-/// (ADR 0040 section 3 row 26).
+/// The paths that a node has open as a requester (ADR 0040 section 3 row 26).
 const OWN_PATHS: usize = 12;
-pub(super) const OWN_PATHS_TO_A_TARGET: usize = 2;
+/// The paths that a node has open to one target as a requester (ADR 0040 section 3 row 26).
+pub const OWN_PATHS_TO_A_TARGET: usize = 2;
 
 /// The targets that could not be reached directly, each for a while. At most 256
 /// are kept, and the oldest leaves first.
@@ -128,6 +128,14 @@ fn read_circuit(circuit: &Multiaddr, target: &PeerId) -> Option<Named> {
         dial,
         group: AddressGroup::of(ip),
     })
+}
+
+/// Whether `circuit` is an address of `target` behind a relay that could forward for it:
+/// `<IP address>/tcp/<port>` or `<IP address>/udp/<port>/quic-v1`, and then
+/// `/p2p/<relay>/p2p-circuit/p2p/<target>`. It says nothing about whether a node may dial it.
+#[must_use]
+pub fn names_a_forwarder(circuit: &Multiaddr, target: &PeerId) -> bool {
+    read_circuit(circuit, target).is_some_and(|named| named.forwarder != *target)
 }
 
 /// The forwarders that `target` names in its signed `addresses`, each as the

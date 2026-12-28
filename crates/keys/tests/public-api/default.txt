@@ -231,9 +231,16 @@ impl pigeon_keys::kem::KemSecretKey
 pub fn pigeon_keys::kem::KemSecretKey::expose(&self) -> &[u8; 3169]
 pub fn pigeon_keys::kem::KemSecretKey::from_serialized<R: rand_core::CryptoRng>(&[u8; 3169], &pigeon_keys::kem::KemPublicKey, &mut R) -> core::option::Option<Self>
 impl zeroize::ZeroizeOnDrop for pigeon_keys::kem::KemSecretKey
+pub struct pigeon_keys::kem::KemSharedSecret(_)
+impl pigeon_keys::kem::KemSharedSecret
+pub fn pigeon_keys::kem::KemSharedSecret::matches(&self, &[u8]) -> bool
+impl zeroize::ZeroizeOnDrop for pigeon_keys::kem::KemSharedSecret
+pub const pigeon_keys::kem::KEM_CIPHERTEXT_LEN: usize
 pub const pigeon_keys::kem::KEM_PUBLIC_KEY_LEN: usize
 pub const pigeon_keys::kem::KEM_SECRET_KEY_LEN: usize
+pub const pigeon_keys::kem::KEM_SHARED_SECRET_LEN: usize
 pub const pigeon_keys::kem::ML_KEM_1024_KEY_TYPE: u8
+pub fn pigeon_keys::kem::encapsulate<R: rand_core::CryptoRng>(&pigeon_keys::kem::KemPublicKey, &mut R) -> core::result::Result<(alloc::boxed::Box<[u8; 1568]>, pigeon_keys::kem::KemSharedSecret), pigeon_keys::error::KeysError>
 pub fn pigeon_keys::kem::generate_pair<R: rand_core::CryptoRng>(&mut R) -> core::result::Result<(pigeon_keys::kem::KemPublicKey, pigeon_keys::kem::KemSecretKey), pigeon_keys::error::KeysError>
 pub mod pigeon_keys::kyber_store
 pub struct pigeon_keys::kyber_store::HeldKyberPreKeys<C>(_)

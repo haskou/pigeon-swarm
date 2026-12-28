@@ -92,3 +92,16 @@ fn a_refused_address_leaves_its_forwarder_and_its_group_to_the_next_one() {
         ["/ip4/9.9.1.1/tcp/1/p2p/A", "/ip4/8.8.8.8/tcp/1/p2p/B"]
     );
 }
+
+/// The question looks at the form alone: an address of a home network has it too.
+#[test]
+fn a_circuit_address_names_a_forwarder_that_is_another_node_than_its_target() {
+    let [target, relay] = [(); 2].map(|()| Keypair::generate_ed25519().public().to_peer_id());
+    let asked = |through: PeerId, to: PeerId| {
+        let circuit = format!("/ip4/10.0.0.1/tcp/1/p2p/{through}/p2p-circuit/p2p/{to}");
+        names_a_forwarder(&circuit.parse().expect("an address"), &target)
+    };
+    assert!(asked(relay, target));
+    assert!(!asked(target, target), "the target itself");
+    assert!(!asked(relay, relay), "an address of another node");
+}

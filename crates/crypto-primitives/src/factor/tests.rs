@@ -106,8 +106,7 @@ const PEER: [u8; 65] = [4; 65];
 const MESSAGE: [u8; 32] = [7; 32];
 
 /// The input of the right shape for each kind.
-const KINDS: [(FactorKind, usize); 5] = [
-    (FactorKind::MacosSe, 32),
+const KINDS: [(FactorKind, usize); 4] = [
     (FactorKind::WindowsTpm, 32),
     (FactorKind::WindowsTpmRsa, 256),
     (FactorKind::LinuxTpm, 32),
@@ -116,7 +115,7 @@ const KINDS: [(FactorKind, usize); 5] = [
 
 fn input_of(kind: FactorKind) -> HardwareInput<'static> {
     match kind {
-        FactorKind::MacosSe | FactorKind::WindowsTpm => HardwareInput::EcdhPeer(&PEER),
+        FactorKind::WindowsTpm => HardwareInput::EcdhPeer(&PEER),
         FactorKind::WindowsTpmRsa => HardwareInput::RsaDigest(&MESSAGE),
         FactorKind::LinuxTpm => HardwareInput::HmacMessage(&MESSAGE),
         _ => HardwareInput::Stored,
@@ -214,7 +213,7 @@ fn an_input_of_another_shape_is_refused_before_the_adapter_is_asked() {
 fn the_adapter_error_classes_are_kept() {
     let lost = FactorSourceError::KeyLost(KeyLossReason::KeyRejected);
     let busy = FactorSourceError::Temporary(TemporaryReason::Busy);
-    for (kind, error) in [(FactorKind::MacosSe, lost), (FactorKind::LinuxTpm, busy)] {
+    for (kind, error) in [(FactorKind::WindowsTpm, lost), (FactorKind::LinuxTpm, busy)] {
         let source = Source::new(kind, Behaviour::Fail(error));
         assert_eq!(derive_of(&source).err(), Some(FactorFailure::Source(error)));
     }
@@ -235,7 +234,7 @@ fn each_kind_derives_under_its_own_label() {
     }
     factors.sort_unstable();
     factors.dedup();
-    assert_eq!(factors.len(), 4);
+    assert_eq!(factors.len(), 3);
 }
 
 /// The T1 value takes the checks of a raw output and the `os-keychain` label:

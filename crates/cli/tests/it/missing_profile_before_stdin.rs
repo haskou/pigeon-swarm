@@ -55,6 +55,15 @@ const OPENS_A_PROFILE: &[(&str, &[&str])] = &[
         ],
     ),
     ("add-contact", &["--card", CARD]),
+    (
+        "add-contact",
+        &[
+            "--username",
+            "alice#0123-4567-89AB-CDEF",
+            "--node",
+            NODE_ADDRESS,
+        ],
+    ),
     ("accept-invitation", &["--network", NETWORK, "-"]),
     ("end-network", &["--network", NETWORK]),
     ("use-network", &["--network", NETWORK]),

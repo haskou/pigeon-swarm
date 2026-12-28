@@ -28,7 +28,7 @@ fn at(peer: PeerId, host: u8) -> PeerAddr {
 async fn dials(links: &mut PullLinks) -> Vec<DialOpts> {
     match poll!(pin!(links.next_work())) {
         Poll::Ready(LinkWork::Dial(dials)) => dials,
-        Poll::Ready(LinkWork::Open(..)) => panic!("a stream"),
+        Poll::Ready(LinkWork::Open(..) | LinkWork::Meet(_)) => panic!("no dial"),
         Poll::Pending => panic!("nothing to do"),
     }
 }
@@ -82,7 +82,7 @@ async fn opens(
         }
         match poll!(pin!(links.next_work())) {
             Poll::Ready(LinkWork::Open(peer, connection)) => opens.push((peer, connection)),
-            Poll::Ready(LinkWork::Dial(_)) => panic!("a dial"),
+            Poll::Ready(LinkWork::Dial(_) | LinkWork::Meet(_)) => panic!("a dial"),
             Poll::Pending => {}
         }
     }

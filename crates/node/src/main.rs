@@ -389,10 +389,11 @@ fn open_objects(config: &Config) -> Result<Option<ObjectServing>, Box<dyn std::e
 fn start_pulls(
     config: &Config,
     objects: Option<&ObjectServing>,
+    nonces: Arc<dyn NonceSource>,
 ) -> Result<JoinSet<()>, Box<dyn std::error::Error>> {
     let mut pulls = JoinSet::new();
     if let Some((objects, cap)) = objects.zip(config.data_plane()?.store_cap) {
-        pulls.spawn(objects.pulls(cap));
+        pulls.spawn(objects.pulls(cap, nonces));
     }
     Ok(pulls)
 }
@@ -481,7 +482,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // or an unusable database file stops the node here.
     let node_peer_id = identity.peer_id();
     let directory = DirectoryStores::open_for(&config, &node_peer_id)?;
-    let shared = NodeShared::new(&config, &node_peer_id, &clock, nonce_source)?;
+    let shared = NodeShared::new(&config, &node_peer_id, &clock, Arc::clone(&nonce_source))?;
     let mailbox_v1 = build_public(&config, &shared, &store, &directory)?;
     // The stores of the other networks. One whose files cannot be trusted is left
     // out here, so neither its instance nor its clients are served.
@@ -504,7 +505,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .serving_networks(networks)
         .serving_objects(objects.as_ref());
     let private_instances = private_instances(&config, private_networks, objects.as_ref())?;
-    let _pulls = start_pulls(&config, objects.as_ref())?;
+    let _pulls = start_pulls(&config, objects.as_ref(), nonce_source)?;
     // Frees the budget of expired intro blobs in queues nobody writes to or
     // reads; an expired blob is never served whether or not this ran.
     let sweeping = tokio::spawn(run_expiry_sweep(mailbox_v1.intro, sweep_interval));

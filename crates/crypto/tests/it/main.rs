@@ -67,6 +67,7 @@ mod device_list_compaction;
 mod directory;
 mod directory_vectors;
 mod error_causes;
+mod factor_hybrid_vectors;
 mod factor_vectors;
 mod first_device_list;
 mod first_message;

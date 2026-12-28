@@ -11,7 +11,7 @@ use rand09::{CryptoRng, RngCore};
 
 use crate::curve::CurvePublicKey;
 use crate::error::PublicKeyError;
-use crate::kem::{KEM_SECRET_KEY_LEN, KemPublicKey, KemSecretKey};
+use crate::kem::{KEM_SECRET_KEY_LEN, KemPublicKey, KemSecretKey, encapsulate};
 use pigeon_crypto_primitives::random::AbortingRng;
 
 #[test]
@@ -234,6 +234,27 @@ fn every_acvp_encapsulation_case_gives_the_expected_ciphertext_and_secret() {
             "tcId {}: K",
             case[0]
         );
+    }
+}
+
+/// The adapter's own encapsulation gives the ACVP values too: `c` without
+/// libsignal's type byte, `K` behind the comparison, and the 32 bytes of `m` are
+/// all it draws.
+#[test]
+fn every_acvp_encapsulation_case_holds_for_the_encapsulation_of_the_adapter() {
+    for case in acvp_rows(ACVP_ENCAP, 5, 25) {
+        let public = KemPublicKey::from_serialized(&typed(case[1])).expect("ek");
+        let mut randomness = AcvpRandomness::of(unhex(case[2]));
+        let (ciphertext, secret) =
+            encapsulate(&public, &mut randomness).expect("the adapter encapsulates");
+        randomness.assert_used_up();
+        assert_eq!(
+            ciphertext.as_slice(),
+            unhex(case[3]).as_slice(),
+            "tcId {}: c",
+            case[0]
+        );
+        assert!(secret.matches(&unhex(case[4])), "tcId {}: K", case[0]);
     }
 }
 

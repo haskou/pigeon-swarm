@@ -40,10 +40,7 @@ const RFC9380_J11_DST: &[u8] = b"QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_";
 const ADR_0008_PATH: &str = "../../docs/adr/0008-keystore-second-factor.md";
 
 /// RFC 9380 `hash_to_curve` DST of each ECDH kind (ADR 0008 section 2.8).
-const PEER_POINT_DSTS: [(&str, &str); 2] = [
-    ("macos-se", "pigeon.factor.macos-se.peer.v1"),
-    ("windows-tpm", "pigeon.factor.windows-tpm.peer.v1"),
-];
+const PEER_POINT_DSTS: [(&str, &str); 1] = [("windows-tpm", "pigeon.factor.windows-tpm.peer.v1")];
 
 /// The fixed message whose SHA-256 the `windows-tpm-rsa` key signs (ADR 0008
 /// section 2.8).
@@ -52,22 +49,17 @@ const WINDOWS_TPM_RSA_INPUT: &[u8] = b"pigeon.factor.windows-tpm-rsa.input.v1";
 /// Raw output length per kind (ADR 0008 section 2.8): the P-256 ECDH
 /// x-coordinate, the RSA-2048 signature, the `TPM2_HMAC` (HMAC-SHA256) output
 /// and the stored T1 value.
-const RAW_LENGTHS: [(&str, usize); 5] = [
-    ("macos-se", 32),
+const RAW_LENGTHS: [(&str, usize); 4] = [
     ("windows-tpm", 32),
     ("windows-tpm-rsa", 256),
     ("linux-tpm", 32),
     ("os-keychain", 32),
 ];
 
-/// Every key of the file, exactly once (28 rows).
-const EXPECTED_KEYS: [&str; 28] = [
+/// Every key of the file, exactly once (23 rows).
+const EXPECTED_KEYS: [&str; 23] = [
     "device_scalar",
     "device_pub",
-    "macos-se.peer_dst",
-    "macos-se.peer_pub",
-    "macos-se.raw",
-    "macos-se.factor",
     "windows-tpm.peer_dst",
     "windows-tpm.peer_pub",
     "windows-tpm.raw",
@@ -82,19 +74,21 @@ const EXPECTED_KEYS: [&str; 28] = [
     "windows-tpm-rsa.factor",
     "os-keychain.raw",
     "os-keychain.factor",
-    "common.macos-se.factor",
     "common.windows-tpm.factor",
     "common.windows-tpm-rsa.factor",
     "common.linux-tpm.factor",
     "common.os-keychain.factor",
     "pwonly.A_256MiB.wrap_key",
     "pwonly.A_1MiB.wrap_key",
-    "chain.A_1MiB.macos-se.unlock_v1.wrap_key",
+    "chain.A_1MiB.windows-tpm.unlock_v1.wrap_key",
 ];
 
 /// Parses `key = value` lines; `#` lines are comments. Refuses blank or
 /// malformed lines, duplicate keys and any key set other than `expected`.
-fn parse_vectors(text: &str, expected: &[&str]) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn parse_vectors(
+    text: &str,
+    expected: &[&str],
+) -> Result<BTreeMap<String, String>, String> {
     let mut vectors = BTreeMap::new();
     for (index, line) in text.lines().enumerate() {
         if line.starts_with('#') {
@@ -218,7 +212,7 @@ fn adr_0008_prints_the_same_vectors_as_the_file() {
 
 /// RFC 9380 `hash_to_curve` with the suite `P256_XMD:SHA-256_SSWU_RO_`, SEC1
 /// uncompressed, from the crate's own `p256` (ADR 0008 section 2.6).
-fn hash_to_curve(dst: &[u8], message: &[u8]) -> String {
+pub(crate) fn hash_to_curve(dst: &[u8], message: &[u8]) -> String {
     let point = NistP256::hash_from_bytes(&[message], &[dst]).expect("hash_to_curve");
     hex(point.to_affine().to_sec1_point(false).as_bytes())
 }

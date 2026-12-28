@@ -149,7 +149,7 @@ pub(crate) fn database_key_file_and_hardware_removals() -> Vec<Event> {
         events.push(Event::FileRemove(TargetRole::Sibling(sidecar)));
     }
     events.push(Event::FileRemove(KEY_FILE));
-    for kind in 1..=4 {
+    for kind in 2..=5 {
         events.push(Event::FileRemove(TargetRole::Sibling(
             SiblingFile::Locator(kind),
         )));

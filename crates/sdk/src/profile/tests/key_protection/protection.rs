@@ -98,7 +98,7 @@ fn the_unlock_hint_is_the_claim_of_the_key_file_of_each_tier() {
     );
 }
 
-/// The kind byte of a T1 key file edited to `0x01`, with a locator of that
+/// The kind byte of a T1 key file edited to `0x02`, with a locator of that
 /// kind beside it: the hint claims a hardware key, and the unlock fails with
 /// the temporary `WrongAdapter` (this build has no hardware adapter), so no
 /// profile, and no protection, exists.
@@ -110,11 +110,11 @@ fn an_edited_kind_byte_gives_a_claim_fails_the_unlock_and_yields_no_protection()
     drop(create_on(&store, &path).unwrap());
     let mut bytes = key_file_bytes(&path);
     assert_eq!(bytes[KIND_OFFSET], T1_KIND);
-    bytes[KIND_OFFSET] = 0x01;
+    bytes[KIND_OFFSET] = 0x02;
     write_key_file(&path, &bytes);
     let mut locator = std::fs::read(sibling(&path, T1_LOCATOR)).unwrap();
-    locator[1] = 0x01;
-    pigeon_test_support::files::write(sibling(&path, ".locator-01"), &locator).unwrap();
+    locator[1] = 0x02;
+    pigeon_test_support::files::write(sibling(&path, ".locator-02"), &locator).unwrap();
 
     let UnlockHint::Claimed(claimed) = hint_of(&path).unwrap() else {
         panic!("the edited header still reads");

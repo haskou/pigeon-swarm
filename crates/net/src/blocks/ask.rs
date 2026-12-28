@@ -22,7 +22,7 @@ use super::{
 /// Asks for the manifest of `object` and gives its 1 to 64 bytes. They are not
 /// checked: the caller compares them with the object root before it reads them.
 /// After a fault, a timeout or an interruption the stream is of no more use: the
-/// rest of an answer may still come.
+/// rest of an answer may still come. A manifest that came is progress of the stream.
 ///
 /// # Errors
 /// [`AskError`], never [`AskError::Range`].
@@ -35,7 +35,9 @@ pub async fn ask_manifest<S: BlockStream>(
     let request = BlockRequest::Manifest(*object);
     until(first_byte, send(stream, &request)).await?;
     until(first_byte, read_answer_code(stream)).await?;
-    until(Instant::now() + timeouts.block(), read_manifest(stream)).await
+    let manifest = until(Instant::now() + timeouts.block(), read_manifest(stream)).await?;
+    stream.progress();
+    Ok(manifest)
 }
 
 /// Asks for `range` of `object`, whose checked manifest `verifier` holds. The

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The reader's refusals of a malformed or newer key file and of a locator over its cap.
 
-use super::support::{create, key_file, key_file_path, locator};
+use super::support::{create, key_file, key_file_path, locator, locator_path};
 use pigeon_crypto::error::LocalProtectionError;
 use pigeon_crypto::local_protection::WrappedRootKey;
 use pigeon_crypto::local_protection::database_key::WrappedDatabaseKey;
 use pigeon_store::error::{KeyFileError, StoreError};
 use pigeon_store::key_files::{
-    KEY_FILE_MAX_LEN, KeyFiles, LOCATOR_MAX_LEN, Locator, PlatformFiles,
+    KEY_FILE_MAX_LEN, KeyFiles, Locator, PlatformFiles, locator_max_len,
 };
 use std::path::Path;
 
@@ -169,22 +169,68 @@ fn the_current_key_file_version_reads() {
 /// The bytes of a locator file before its payload: the version and the kind.
 const LOCATOR_HEADER_LEN: usize = 2;
 
+/// The hybrid kind, whose locator holds an ML-KEM-1024 ciphertext and two key
+/// files (ADR 0008 section 2.10).
+const HYBRID: u8 = 0x05;
+/// The cap of its locator file, and the cap of every other kind.
+const HYBRID_CAP: usize = 8192;
+const OTHER_CAP: usize = 4096;
+
 #[test]
-fn a_locator_payload_that_fills_the_file_to_its_cap_is_accepted() {
-    assert!(Locator::new(0x01, vec![0; LOCATOR_MAX_LEN - LOCATOR_HEADER_LEN]).is_ok());
+fn only_the_hybrid_kind_has_the_larger_locator_cap() {
+    assert_eq!(locator_max_len(HYBRID), HYBRID_CAP);
+    for kind in (u8::MIN..=u8::MAX).filter(|kind| *kind != HYBRID) {
+        assert_eq!(locator_max_len(kind), OTHER_CAP, "{kind:#04x}");
+    }
 }
 
 #[test]
-fn a_locator_payload_one_byte_above_the_cap_is_refused() {
-    assert_eq!(
-        Locator::new(0x01, vec![0; LOCATOR_MAX_LEN - LOCATOR_HEADER_LEN + 1]),
-        Err(StoreError::KeyFile(KeyFileError::LocatorUnusable))
-    );
+fn a_locator_payload_is_built_up_to_the_cap_of_its_kind() {
+    for (kind, cap) in [(HYBRID, HYBRID_CAP), (0x02, OTHER_CAP), (0x10, OTHER_CAP)] {
+        let largest = cap - LOCATOR_HEADER_LEN;
+        assert!(Locator::new(kind, vec![0; largest]).is_ok(), "{kind:#04x}");
+        assert_eq!(
+            Locator::new(kind, vec![0; largest + 1]),
+            Err(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
+            "{kind:#04x}"
+        );
+    }
 }
 
+/// The bounded read of a locator file stops at the cap of the kind of the key
+/// file: the largest file reads whole, one byte more is key loss.
+#[test]
+fn a_locator_file_reads_up_to_the_cap_of_its_kind() {
+    for (kind, cap) in [(0x02, OTHER_CAP), (HYBRID, HYBRID_CAP)] {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("profile.db");
+        let small = Locator::new(kind, vec![kind; 284]);
+        assert!(small.is_ok(), "{kind:#04x} has a locator");
+        create(&database, &key_file(kind), small.ok().as_ref()).unwrap();
+        let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
+        let path = locator_path(&database, kind);
+
+        let mut bytes = vec![7; cap];
+        bytes[..LOCATOR_HEADER_LEN].copy_from_slice(&[1, kind]);
+        pigeon_test_support::files::write(&path, &bytes).unwrap();
+        let (_, read) = files.read_for_unlock().expect("a file at the cap");
+        assert_eq!(read.unwrap().payload(), &bytes[LOCATOR_HEADER_LEN..]);
+
+        bytes.push(7);
+        pigeon_test_support::files::write(&path, &bytes).unwrap();
+        assert_eq!(
+            files.read_for_unlock().err(),
+            Some(StoreError::KeyFile(KeyFileError::LocatorUnusable)),
+            "{kind:#04x}"
+        );
+    }
+}
+
+/// `0x01` is the id of a withdrawn kind: it names no locator, so no reader and
+/// no writer of one exists.
 #[test]
 fn a_locator_of_a_kind_without_one_is_refused() {
-    for kind in [0x00, 0x05, 0x20, 0xff] {
+    for kind in [0x00, 0x01, 0x20, 0xff] {
         assert_eq!(
             Locator::new(kind, vec![1]),
             Err(StoreError::KeyFile(KeyFileError::LocatorUnusable))

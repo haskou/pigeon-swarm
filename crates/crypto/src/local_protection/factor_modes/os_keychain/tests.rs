@@ -244,7 +244,7 @@ fn a_password_not_built_for_a_new_wrap_stores_nothing() {
 #[test]
 fn an_adapter_of_another_kind_is_never_asked_to_create() {
     let source = TestSource::new(
-        FactorKind::MacosSe,
+        FactorKind::WindowsTpm,
         Presence::Enforced,
         Behaviour::Fixed(vec![0x11; 32]),
     );

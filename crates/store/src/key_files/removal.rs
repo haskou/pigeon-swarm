@@ -21,7 +21,7 @@ use pigeon_platform::profile_lock::ProfileLock;
 use super::attempts::T1_KIND;
 use super::locator::kinds_with_a_locator;
 use super::superseded::StrayT1;
-use super::{KeyFiles, LOCATOR_MAX_LEN};
+use super::{KeyFiles, locator_max_len};
 use crate::error::{KeyFileError, StoreError};
 
 /// The files `SQLite` may leave next to a database.
@@ -255,7 +255,7 @@ impl KeyFiles<'_> {
             return Ok(true);
         }
         let locators =
-            kinds_with_a_locator().map(|kind| (SiblingFile::Locator(kind), LOCATOR_MAX_LEN));
+            kinds_with_a_locator().map(|kind| (SiblingFile::Locator(kind), locator_max_len(kind)));
         for (file, cap) in locators.chain([(SiblingFile::AttemptList, ATTEMPT_LIST_MAX_LEN)]) {
             let path = self.sibling(file);
             match self.files.read_bounded(&path, cap) {

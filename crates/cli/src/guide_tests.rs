@@ -9,9 +9,12 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use clap::CommandFactory as _;
-use pigeon_sdk::MAX_INVITATION_TEXT_BYTES;
+use pigeon_sdk::{MAX_INVITATION_TEXT_BYTES, error::TransportError};
 
-use crate::args::Cli;
+use crate::{
+    args::Cli,
+    commands::{CommandError, NODES_REMOVED, NODES_REPLACED, NODES_STORED},
+};
 
 /// Heading (without `## `) of the section for the options of the whole program.
 const GLOBAL_HEADING: &str = "Global options";
@@ -382,6 +385,36 @@ fn the_guide_documents_the_command_and_the_manual_delete_by_label_and_attribute(
             "`forget-key-store-attempts` lacks: {needle}"
         );
     }
+}
+
+/// The guide says how a card differs from a username, why the safety number is compared in both
+/// cases, and the text of each way a lookup fails, as the program prints it.
+#[test]
+fn the_guide_tells_a_username_from_a_card_and_lists_how_a_lookup_fails() {
+    let guide = real_guide();
+    let section = flat(section_body(&guide, "add-contact").expect("the section `add-contact`"));
+    let not_found = CommandError::UsernameNotFound.to_string();
+    let held_twice = CommandError::UsernameHeldTwice.to_string();
+    let refusal = TransportError::DirectoryRefused {
+        code: 1.try_into().unwrap(),
+        current: None,
+    };
+    let refused = CommandError::LookupRefused(refusal).to_string();
+    let not_reached = CommandError::LookupNotAnswered(TransportError::TimedOut).to_string();
+    let needles = [
+        "A card is what the person hands you; a full username is looked up at a node",
+        "So compare the safety number in both cases",
+        &not_found,
+        &held_twice,
+        &refused,
+        &not_reached,
+        "the exit code is 2, no profile is opened and no node is asked",
+        NODES_REMOVED,
+        NODES_REPLACED,
+        NODES_STORED,
+    ];
+
+    assert_eq!(lacking(&section, &needles), Vec::<&str>::new());
 }
 
 /// The text with every run of white space made one space, so a line break of the page is no part

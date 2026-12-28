@@ -30,7 +30,7 @@ if (n !== 5) throw new Error(`expected 5 RFC 9380 J.1.1 vectors, read ${n}`);
 const d = seq(0x40, 32);
 out('device_scalar', hex(d));
 out('device_pub', hex(p256.getPublicKey(d, false)));
-for (const name of ['macos-se', 'windows-tpm']) {
+for (const name of ['windows-tpm']) {
   const dst = `pigeon.factor.${name}.peer.v1`;
   const peer = h2c(dst, new Uint8Array(0));
   out(`${name}.peer_dst`, dst);
@@ -54,11 +54,11 @@ out('windows-tpm-rsa.factor', hex(hkdf32(seq(0, 256), 'pigeon.factor.windows-tpm
 const stored = seq(0x80, 32);
 out('os-keychain.raw', hex(stored));
 out('os-keychain.factor', hex(hkdf32(stored, 'pigeon.factor.os-keychain.v1')));
-for (const name of ['macos-se', 'windows-tpm', 'windows-tpm-rsa', 'linux-tpm', 'os-keychain'])
+for (const name of ['windows-tpm', 'windows-tpm-rsa', 'linux-tpm', 'os-keychain'])
   out(`common.${name}.factor`, hex(hkdf32(seq(0x20, 32), `pigeon.factor.${name}.v1`)));
 for (const [tag, pw] of [['A_256MiB', '446539bd5c5b1ecce56f2120d87c64925395b4bb2016d9369e17e67a0a2cd8db'], ['A_1MiB', '00a25649dddfe222ccc5e274c6e01824376754449f71182d45084a020f3b5e19']])
   out(`pwonly.${tag}.wrap_key`, hex(hkdf32(unhex(pw), 'pigeon.unlock.pwonly.v1')));
-const peer = h2c('pigeon.factor.macos-se.peer.v1', new Uint8Array(0));
-const factor = hkdf32(p256.getSharedSecret(d, peer, true).slice(1), 'pigeon.factor.macos-se.v1');
+const peer = h2c('pigeon.factor.windows-tpm.peer.v1', new Uint8Array(0));
+const factor = hkdf32(p256.getSharedSecret(d, peer, true).slice(1), 'pigeon.factor.windows-tpm.v1');
 const ikm = new Uint8Array([...unhex('00a25649dddfe222ccc5e274c6e01824376754449f71182d45084a020f3b5e19'), ...factor]);
-out('chain.A_1MiB.macos-se.unlock_v1.wrap_key', hex(hkdf32(ikm, 'pigeon.unlock.v1')));
+out('chain.A_1MiB.windows-tpm.unlock_v1.wrap_key', hex(hkdf32(ikm, 'pigeon.unlock.v1')));

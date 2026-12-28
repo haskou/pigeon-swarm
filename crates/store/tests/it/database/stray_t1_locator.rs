@@ -147,7 +147,7 @@ fn a_stray_whose_name_cannot_be_listed_keeps_its_locator() {
 fn a_stray_that_cannot_be_listed_still_lets_the_other_strays_go() {
     let profile = T2Profile::new();
     plant_t1_locator(&profile.database, &t1_name(1));
-    for kind in [0x01, 0x04] {
+    for kind in [0x02, 0x04] {
         pigeon_test_support::files::write(
             locator_path(&profile.database, kind),
             b"left by a crash",
@@ -161,7 +161,7 @@ fn a_stray_that_cannot_be_listed_still_lets_the_other_strays_go() {
 
     assert!(profile.remove_strays(&failing).is_err());
 
-    assert!(!locator_path(&profile.database, 0x01).exists());
+    assert!(!locator_path(&profile.database, 0x02).exists());
     assert!(!locator_path(&profile.database, 0x04).exists());
     assert!(locator_path(&profile.database, 0x10).exists());
 }
@@ -173,7 +173,7 @@ fn a_stray_that_cannot_be_listed_still_lets_the_other_strays_go() {
 fn a_failed_hardware_locator_removal_still_lists_the_t1_name() {
     let profile = T2Profile::new();
     plant_t1_locator(&profile.database, &t1_name(1));
-    for kind in [0x01, 0x02, 0x04] {
+    for kind in [0x02, 0x03, 0x04] {
         pigeon_test_support::files::write(
             locator_path(&profile.database, kind),
             b"left by a crash",
@@ -181,7 +181,7 @@ fn a_failed_hardware_locator_removal_still_lists_the_t1_name() {
         .unwrap();
     }
     let failing = Watching {
-        removal_fails_for: Some(0x01),
+        removal_fails_for: Some(0x02),
         ..Watching::new(&profile.database)
     };
 
@@ -192,8 +192,8 @@ fn a_failed_hardware_locator_removal_still_lists_the_t1_name() {
 
     assert_eq!(listed(&profile.database), [(SUPERSEDED, t1_name(1))]);
     assert!(!locator_path(&profile.database, 0x10).exists());
-    assert!(locator_path(&profile.database, 0x01).exists());
-    assert!(!locator_path(&profile.database, 0x02).exists());
+    assert!(locator_path(&profile.database, 0x02).exists());
+    assert!(!locator_path(&profile.database, 0x03).exists());
     assert!(!locator_path(&profile.database, 0x04).exists());
 }
 

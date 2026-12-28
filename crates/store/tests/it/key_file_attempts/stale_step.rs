@@ -18,7 +18,7 @@ fn unusable_t1_locators() -> Vec<Vec<u8>> {
     vec![
         oversized,
         vec![2, 0x10, 1, 2, 3],
-        vec![1, 0x01, 1, 2, 3],
+        vec![1, 0x02, 1, 2, 3],
         vec![1, 0x10],
         Vec::new(),
         b"left by a crash".to_vec(),
@@ -280,7 +280,7 @@ fn a_t1_creation_whose_stale_locator_appeared_after_the_record_lists_it_before_i
 /// made over it.
 #[test]
 fn a_record_on_a_profile_of_another_kind_with_an_unusable_t1_locator_writes_nothing() {
-    for kind in [0x20, 0x01] {
+    for kind in [0x20, 0x02] {
         let profile = Profile::new();
         profile.profile_of_kind(kind);
         pigeon_test_support::files::write(t1_locator_path(&profile.database), b"left by a crash")

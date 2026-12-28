@@ -6,9 +6,9 @@ use std::path::PathBuf;
 
 use pigeon_platform::key_files::NotOwnerOnly;
 use pigeon_sdk::{
-    AnswerError, ContactDeviceChangeError, OutgoingTextError, OwnExitError, ProfileError,
-    RecoveryError,
-    error::{SdkError, TrustError},
+    AnswerError, ContactDeviceChangeError, HandleError, OutgoingTextError, OwnExitError,
+    ProfileError, RecoveryError,
+    error::{SdkError, TransportError, TrustError},
     profile::NodeFaultCause,
 };
 
@@ -37,6 +37,31 @@ pub enum CommandError {
     /// lookup, a refused destination or a failed connection) is the `source`.
     #[error("cannot reach the node")]
     NodeNotReached(#[from] pigeon_sdk::node_address::ReachError),
+    /// `add-contact --username`: the node names no account that holds the username now. It says the
+    /// same of a network that the own account is not in, so that nobody learns that it is there.
+    #[error(
+        "no account holds this username at the node; nobody was added. Check the name, the \
+         tag and the network, or ask the person for a contact card"
+    )]
+    UsernameNotFound,
+    /// `add-contact --username`: the node serves several accounts that hold the username, and the
+    /// program picks none.
+    #[error(
+        "more than one account holds this username; nobody was added. Ask the person for a \
+         contact card"
+    )]
+    UsernameHeldTwice,
+    /// `add-contact --username`: the node answered the lookup with a refusal, which is the
+    /// `source`.
+    #[error("the node refused the lookup of the username; nobody was added")]
+    LookupRefused(#[source] TransportError),
+    /// `add-contact --username`: the node could not be reached or gave no answer. The cause is the
+    /// `source`.
+    #[error("cannot reach the node to look up the username; nobody was added")]
+    LookupNotAnswered(#[source] TransportError),
+    /// `add-contact --username`: a failure of the handle that is no answer of a node.
+    #[error(transparent)]
+    Handle(HandleError),
     /// The network id is empty or longer than 255 bytes.
     #[error("the network id must be 1 to 255 bytes")]
     InvalidNetwork,
@@ -482,6 +507,16 @@ pub enum CommandError {
         /// What lets other users in, or that nothing shows that they are kept out.
         reason: NotOwnerOnly,
     },
+}
+
+/// An error of the library that came through its handle is the one a command without a handle gives.
+impl From<HandleError> for CommandError {
+    fn from(error: HandleError) -> Self {
+        match error {
+            HandleError::Sdk(error) => Self::Sdk(error),
+            other => Self::Handle(other),
+        }
+    }
 }
 
 /// The text of a password file that is not private: a mode is corrected by the

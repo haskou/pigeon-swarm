@@ -226,6 +226,10 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
         &["E0061"],
     ),
     (
+        "key_protection_create_with_new_hardware_key_takes_the_charter",
+        &["E0061"],
+    ),
+    (
         "key_protection_create_with_os_keychain_takes_the_charter",
         &["E0061"],
     ),
@@ -233,6 +237,10 @@ const BOUNDARY_CASES: &[(&str, &[&str])] = &[
     ("key_protection_into_parts_takes_the_charter", &["E0061"]),
     (
         "key_protection_os_keychain_source_takes_the_charter",
+        &["E0061"],
+    ),
+    (
+        "key_protection_rewrap_onto_new_hardware_key_takes_the_charter",
         &["E0061"],
     ),
     (

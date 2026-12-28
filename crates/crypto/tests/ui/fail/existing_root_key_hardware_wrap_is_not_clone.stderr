@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `ExistingRootKeyHardwareWrap: Clone` is not satisfied
+  --> tests/ui/fail/existing_root_key_hardware_wrap_is_not_clone.rs:10:20
+   |
+10 |     assert_clone::<ExistingRootKeyHardwareWrap>();
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `ExistingRootKeyHardwareWrap`
+   |
+note: required by a bound in `assert_clone`
+  --> tests/ui/fail/existing_root_key_hardware_wrap_is_not_clone.rs:6:20
+   |
+ 6 | fn assert_clone<T: Clone>() {}
+   |                    ^^^^^ required by this bound in `assert_clone`
+
+error[E0599]: no method named `clone` found for struct `ExistingRootKeyHardwareWrap` in the current scope
+  --> tests/ui/fail/existing_root_key_hardware_wrap_is_not_clone.rs:13:23
+   |
+13 |         let _ = token.clone();
+   |                       ^^^^^ method not found in `ExistingRootKeyHardwareWrap`

@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn the_t1_locator_of_a_key_file_is_the_payload_of_a_locator_of_that_kind() {
         let own = Locator::new(FactorKind::OsKeychain.id(), b"a name".to_vec()).unwrap();
-        let hardware = Locator::new(FactorKind::MacosSe.id(), b"a name".to_vec()).unwrap();
+        let hardware = Locator::new(FactorKind::WindowsTpm.id(), b"a name".to_vec()).unwrap();
 
         assert_eq!(t1_locator(Some(&own)).unwrap().bytes(), b"a name");
         for locator in [None, Some(&hardware)] {

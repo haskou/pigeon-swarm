@@ -41,7 +41,7 @@ use crate::{
     config::{Config, PeerAddr, PortRange},
     connection_gate::ConnectionPath,
     directory::DirectoryService,
-    forwarding::{Forwarder, LinkSource},
+    forwarding::{Ends, Forwarder, Forwarding, LinkSource, OwnEnd, PublicEnds, Target},
     identity::{
         NodeKeypair,
         proof::{OwnProof, grind_target},
@@ -51,13 +51,14 @@ use crate::{
     networks::{AccountProofs, ClientNetworks, ConnectionProofs, ConnectionScopes},
     node_proof::{ConnectionClass, GateEvent},
     notify::{ConnectionClasses, NotifyServing},
-    objects::{ListedPeers, ObjectServing, ObjectStreams, PullLinks},
+    objects::{ListedPeers, ObjectServing, ObjectStreams, PullLinks, ThroughOthers},
     peer_cache::PeerCache,
     port_registry::{PortLease, PortRegistry},
     punch::PunchRules,
     registry::rate::RegisterLimiter,
     relay::{
         admission::Reservations,
+        circuit_dials::is_behind_a_relay,
         server::{RelayAddresses, RelayServer},
     },
 };
@@ -88,7 +89,7 @@ use drop_summary::Protocol;
 pub(crate) use drop_summary::SUMMARY_INTERVAL;
 pub(crate) use listen_port::reserve as reserve_listen_port;
 use mailbox_jobs::MailboxJobs;
-use relay_guest::{RelayGuest, is_behind_a_relay};
+use relay_guest::RelayGuest;
 use request_policy::RequestPolicy;
 pub use swarm::{
     Behaviour, BehaviourEvent, NodeError, NodeSwarm, ReadBudgets, SwarmProof, SwarmRelay,
@@ -155,6 +156,9 @@ pub struct Node {
     relayed_bytes: Arc<AtomicU64>,
     /// Passes data on between two nodes that cannot reach each other (ADR 0040).
     forwarder: Forwarder,
+    /// Serves the nodes that reach this one only through a relay that forwards. Its links are
+    /// the connections with a reservation of this node.
+    target: Target,
     /// The connections to close, because their guest has its place at the relay on a newer
     /// one.
     replaced: mpsc::UnboundedReceiver<ConnectionId>,
@@ -228,10 +232,38 @@ fn listen(
     Ok(leases)
 }
 
-/// The pulls of a node with at most `connections` incoming connections.
-fn pull_links(config: &Config, connections: u32) -> Result<PullLinks, NodeError> {
+/// This node as an end of the paths of the public network, with its node proof.
+fn path_end(
+    identity: &NodeKeypair,
+    proof: &SwarmProof,
+    forwarding: &Forwarding,
+) -> Result<OwnEnd, NodeError> {
+    let limits = forwarding.limits;
+    let own = proof.own.to_bytes();
+    Ok(OwnEnd {
+        inner: identity
+            .path_end(Some(own), limits.handshake())
+            .map_err(NodeError::build)?,
+        judge: Ends::Public(PublicEnds {
+            accepted: proof.policy.accepted,
+        }),
+        limits,
+    })
+}
+
+/// The pulls of a node with at most `connections` incoming connections. They go through a relay
+/// that forwards when no direct connection leads to a node; `end` is this node on such a path.
+fn pull_links(
+    config: &Config,
+    connections: u32,
+    own: PeerId,
+    end: OwnEnd,
+    forwarder: &Forwarder,
+) -> Result<PullLinks, NodeError> {
     let streams = config.bulk_limits(connections).map_err(NodeError::build)?;
-    Ok(PullLinks::new(streams.per_connection(), None))
+    let policy = Some(config.dial_policy());
+    let through = ThroughOthers::new(own, end, forwarder.first_hops(), policy);
+    Ok(PullLinks::new(streams.per_connection(), None).going(through))
 }
 
 impl Node {
@@ -283,10 +315,12 @@ impl Node {
         let proof = swarm_proof(config, identity, own)?;
         let relayed_bytes = Arc::default();
         let reserved = Reservations::default();
+        let forwarding = config
+            .member_forwarding(PathNetwork::Public)
+            .map_err(NodeError::build)?;
+        let end = path_end(identity, &proof, &forwarding)?;
         let forwarder = Forwarder::new(
-            config
-                .member_forwarding(PathNetwork::Public)
-                .map_err(NodeError::build)?,
+            forwarding,
             identity.peer_id(),
             gate.limits.prefixes,
             LinkSource::Reservations(reserved.clone()),
@@ -334,12 +368,14 @@ impl Node {
         }
         warn_about_udp_listeners(&config.listen);
         let port_leases = listen(&mut swarm, &config.listen, registry, port_range)?;
+        let own_id = identity.peer_id();
+        let most_incoming = gate.limits.max_established_incoming;
+        let pulls = pull_links(config, most_incoming, own_id, end.clone(), &forwarder)?;
+        let listed = config.peers.iter().map(|peer| peer.peer_id);
         Ok(Self {
             swarm,
             peers: config.peers.clone(),
-            replica_peers: ReplicaPeers::from_configured(
-                config.peers.iter().map(|peer| peer.peer_id),
-            ),
+            replica_peers: ReplicaPeers::from_configured(listed.clone()),
             redial_interval: config.redial_interval(),
             request_policy: RequestPolicy::new(config, &gate.limits),
             directory: DirectoryJobs::none(job_bound, &directory_budgets),
@@ -356,9 +392,10 @@ impl Node {
             guest: RelayGuest::new(config, &relay_client),
             relayed_bytes,
             forwarder,
+            target: Target::new(end, listed.collect()),
             replaced,
             objects: ObjectStreams::none(gate.limits.prefixes),
-            pulls: pull_links(config, gate.limits.max_established_incoming)?,
+            pulls,
             port_leases,
         })
     }
@@ -455,9 +492,7 @@ impl Node {
                 _ = summary.tick() => self.flush_summaries(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
                 Some(hop) = self.forwarder.next_second_hop() => self.open_second_hop(hop),
-                work = self.pulls.next_work() => self
-                    .pulls
-                    .perform(work, &mut self.swarm, |gate| &mut gate.inner_mut().bulk),
+                work = self.pulls.next_work() => self.work_for_a_pull(work),
                 Some(finished) = self.directory.next_finished() => self.send_directory_answer(finished),
                 Some(finished) = self.mailbox_jobs.next_finished() => self.send_mailbox_answer(finished),
                 Some(connection) = self.replaced.recv() => self.guest_moved_from(connection),
@@ -524,6 +559,7 @@ impl Node {
                 tracing::info!(addr = %full, "listening");
                 let _ = events.send(NodeEvent::Listening(full));
             }
+            SwarmEvent::NewListenAddr { listener_id, .. } => self.reserved(listener_id),
             SwarmEvent::ExpiredListenAddr { address, .. } if is_direct(&address) => {
                 self.relay_stops_listening(&address);
                 let full = with_local_peer_id(address, self.local_peer_id());
@@ -535,7 +571,7 @@ impl Node {
                 addresses,
                 reason,
             } => {
-                self.guest.listener_closed(listener_id, reason.is_err());
+                self.guest_listener_closed(listener_id, reason.is_err());
                 // The pair goes back to the registry, so the port can be taken again
                 // (a QUIC listener turned off, networks design section 4.2.3 rule 9).
                 self.port_leases.remove(&listener_id);
@@ -579,6 +615,7 @@ impl Node {
                 self.pulls.closed(connection_id);
                 let bulk = &mut self.swarm.behaviour_mut().inner_mut().bulk;
                 self.forwarder.closed(connection_id, bulk);
+                self.target.link_closed(connection_id);
                 let changed = self.bootstrap.closed(connection_id);
                 Self::report_authenticated(changed, events);
                 if self.connected.closed(&peer_id, connection_id) {
@@ -672,6 +709,26 @@ mod tests {
         );
 
         assert_eq!(node.bootstrap().invitation_addresses(), &[public]);
+    }
+
+    /// The other end of a path needs what this node asks of its neighbours, not the floor.
+    #[test]
+    fn an_end_of_a_path_asks_for_the_difficulty_of_the_node() {
+        let arguments = ["pigeon-node", "--accepted-pow-difficulty", "31"];
+        let config = Config::try_parse_from(arguments).unwrap();
+        let (keypair, own) = test_node_identity();
+        let proof = SwarmProof {
+            policy: config.node_proof_policy().unwrap(),
+            own: own.proof(),
+        };
+        let forwarding = config.member_forwarding(PathNetwork::Public).unwrap();
+
+        let end = path_end(&keypair, &proof, &forwarding).unwrap();
+
+        let Ends::Public(ends) = end.judge else {
+            panic!("the gate of a private network");
+        };
+        assert_eq!(ends.accepted.bits(), 31);
     }
 
     #[test]

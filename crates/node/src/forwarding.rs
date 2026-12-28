@@ -5,11 +5,13 @@
 //!
 //! [`ForwarderAdmission`] decides for the forwarder, with the connections that
 //! [`Links`] knows and the bytes that [`DailyBytes`] gives out. [`TargetAdmission`]
-//! decides for the node at the far end. [`PublicEnds`] and [`PrivateEnds`] are the
-//! gates of the two kinds of instance for the other end of a path. The frames, the
-//! limits and the streams are in `pigeon_net::forwarding`.
+//! decides for the node at the far end, and `Target` serves the paths there by it.
+//! [`Ends`] is the gate of an instance for the other end of a path. How a node uses
+//! forwarders for its own pulls is in [`crate::objects`]. The frames, the limits and the
+//! streams are in `pigeon_net::forwarding`.
 
 mod admission;
+mod arrivals;
 mod carrier;
 mod ends;
 mod links;
@@ -17,8 +19,11 @@ mod target;
 
 pub use crate::daily_bytes::DailyBytes;
 pub use admission::{ForwarderAdmission, Place};
+pub(crate) use arrivals::{ServesPaths, Target};
+pub(crate) use carrier::FirstHops;
 pub use carrier::{Forwarder, ForwardingCounts, LinkSource, SecondHop};
-pub use ends::{PrivateEnds, PublicEnds, offers_paths};
+pub(crate) use ends::OwnEnd;
+pub use ends::{Ends, PrivateEnds, PublicEnds, offers_paths};
 pub use links::Links;
 use pigeon_net::forwarding::ForwardingLimits;
 pub use target::{Delivery, TargetAdmission};

@@ -108,7 +108,7 @@ fn input_bytes(input: HardwareInput<'_>) -> Vec<u8> {
     }
 }
 
-fn software_ecdh(scalar: &[u8; 32], input: HardwareInput<'_>) -> Vec<u8> {
+pub(super) fn software_ecdh(scalar: &[u8; 32], input: HardwareInput<'_>) -> Vec<u8> {
     let HardwareInput::EcdhPeer(point) = input else {
         panic!("an ECDH kind gets a peer point");
     };
@@ -408,10 +408,10 @@ impl FactorSource for T1TestStore {
 #[test]
 fn a_t0_adapter_refuses_prepare_without_io() {
     for kind in [
-        FactorKind::MacosSe,
         FactorKind::WindowsTpm,
         FactorKind::WindowsTpmRsa,
         FactorKind::LinuxTpm,
+        FactorKind::MacosSeHybrid,
     ] {
         let source = TestSource::new(kind, Presence::NotEnforced, Behaviour::DifferentEachCall);
 

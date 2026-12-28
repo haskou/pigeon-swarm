@@ -25,10 +25,10 @@ use crate::support::{
 };
 use pigeon_key_protection_charter::KeyProtectionCharter;
 
-/// A structurally valid wrap of the hardware kind `macos-se` (`0x01`) and the
+/// A structurally valid wrap of the hardware kind `windows-tpm` (`0x02`) and the
 /// locator that kind needs: it never opens, it only names the kind.
 pub fn hardware_wrap_and_locator() -> (WrappedRootKey, Locator) {
-    let mut bytes = vec![1, 0x01, 0x01, 0, 1, 0x13];
+    let mut bytes = vec![1, 0x01, 0x02, 0, 1, 0x13];
     bytes.extend_from_slice(&262_144_u32.to_le_bytes());
     bytes.extend_from_slice(&3_u32.to_le_bytes());
     bytes.extend_from_slice(&4_u32.to_le_bytes());
@@ -36,7 +36,7 @@ pub fn hardware_wrap_and_locator() -> (WrappedRootKey, Locator) {
     bytes.extend_from_slice(&[0xaa; 12 + 48]);
     (
         WrappedRootKey::from_bytes(&bytes).unwrap(),
-        Locator::new(0x01, vec![0x01; 284]).unwrap(),
+        Locator::new(0x02, vec![0x01; 284]).unwrap(),
     )
 }
 

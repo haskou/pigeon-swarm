@@ -210,10 +210,10 @@ fn the_staging_database_created_is_the_file_promote_renames() {
 fn creating_the_staging_database_touches_no_other_file_of_the_profile() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    pigeon_test_support::files::write(locator_path(&database, 0x01), b"a hardware locator")
+    pigeon_test_support::files::write(locator_path(&database, 0x02), b"a hardware locator")
         .unwrap();
     pigeon_test_support::files::write(locator_path(&database, 0x10), b"a T1 locator").unwrap();
-    let hardware_bytes = std::fs::read(locator_path(&database, 0x01)).unwrap();
+    let hardware_bytes = std::fs::read(locator_path(&database, 0x02)).unwrap();
     let locator_bytes = std::fs::read(locator_path(&database, 0x10)).unwrap();
     let mut lock = ProfileLock::acquire(&database).unwrap();
 
@@ -224,7 +224,7 @@ fn creating_the_staging_database_touches_no_other_file_of_the_profile() {
     drop(staging);
 
     assert_eq!(
-        std::fs::read(locator_path(&database, 0x01)).unwrap(),
+        std::fs::read(locator_path(&database, 0x02)).unwrap(),
         hardware_bytes
     );
     assert_eq!(
@@ -234,6 +234,6 @@ fn creating_the_staging_database_touches_no_other_file_of_the_profile() {
     assert!(!database.exists(), "no database file at the database path");
     assert_eq!(
         files_left(&database),
-        [".creating", ".locator-01", ".locator-10", ".lock"]
+        [".creating", ".locator-02", ".locator-10", ".lock"]
     );
 }

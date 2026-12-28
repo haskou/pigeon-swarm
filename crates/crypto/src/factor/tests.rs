@@ -17,8 +17,7 @@ use super::test_source::{Behaviour, TestSource};
 use super::*;
 use crate::test_support::assert_zeroize_on_drop;
 
-const KINDS: [(FactorKind, &str); 5] = [
-    (FactorKind::MacosSe, "macos-se"),
+const KINDS: [(FactorKind, &str); 4] = [
     (FactorKind::WindowsTpm, "windows-tpm"),
     (FactorKind::WindowsTpmRsa, "windows-tpm-rsa"),
     (FactorKind::LinuxTpm, "linux-tpm"),
@@ -104,7 +103,7 @@ fn creation_aborts_when_the_two_factors_differ() {
 fn an_adapter_of_another_kind_is_a_temporary_failure_and_is_not_asked() {
     let source = source_with(FactorKind::WindowsTpm, Behaviour::Fixed(vec![0x5a; 32]));
     assert_eq!(
-        derive_factor_of_kind(&source, &locator(), FactorKind::MacosSe).err(),
+        derive_factor_of_kind(&source, &locator(), FactorKind::LinuxTpm).err(),
         Some(FactorError::Temporary(TemporaryReason::WrongAdapter))
     );
     assert_eq!(source.raw_calls(), 0);
@@ -128,7 +127,7 @@ fn an_adapter_of_kind_none_is_refused_without_a_raw_output_call() {
 #[test]
 fn the_adapter_error_classes_are_kept() {
     let lost = source_with(
-        FactorKind::MacosSe,
+        FactorKind::WindowsTpm,
         Behaviour::Fail(FactorSourceError::KeyLost(KeyLossReason::KeyRejected)),
     );
     let error = derive_factor(&lost, &locator()).err().expect("an error");

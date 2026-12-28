@@ -30,7 +30,10 @@ use super::{
     *,
 };
 use crate::{
-    args::{AddContactArgs, DialArgs, NetworkIdBytes, ReceiveArgs, RevokeDeviceArgs, SendArgs},
+    args::{
+        AddContactArgs, ContactSource, DialArgs, NetworkIdBytes, ReceiveArgs, RevokeDeviceArgs,
+        SendArgs,
+    },
     input::read_input,
     notice_support::{
         Fixture, OneDevice, PASSWORD, account_with_a_second_device, account_with_one_device,
@@ -161,7 +164,7 @@ impl Scene {
         let args = AddContactArgs {
             dial: DialArgs::default(),
             profile: profile_args(&self.bob),
-            card: self.alice_card_file(),
+            contact: ContactSource::Card(self.alice_card_file()),
             network: NetworkIdBytes(NETWORK.to_vec()),
         };
         let (mut output, mut notes) = (Vec::new(), Vec::new());

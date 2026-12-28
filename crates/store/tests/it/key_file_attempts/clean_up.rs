@@ -70,8 +70,8 @@ fn a_listed_name_held_by_a_stray_locator_under_another_header_kind_is_removed() 
     files
         .create(
             &mut lock,
-            &key_file(0x01),
-            Some(&Locator::new(0x01, vec![7; 8]).unwrap()),
+            &key_file(0x02),
+            Some(&Locator::new(0x02, vec![7; 8]).unwrap()),
             &KeyProtectionCharter::mint(),
         )
         .unwrap();
@@ -236,7 +236,11 @@ fn a_clean_up_with_a_source_of_another_kind_asks_nothing() {
     let profile = Profile::new();
     profile.record(&[1]);
     let before = profile.read(".t1-attempts");
-    for kind in [FactorKind::LinuxTpm, FactorKind::MacosSe, FactorKind::None] {
+    for kind in [
+        FactorKind::LinuxTpm,
+        FactorKind::WindowsTpm,
+        FactorKind::None,
+    ] {
         let source = ScriptedSource::of_kind(kind);
         let mut lock = profile.lock();
 

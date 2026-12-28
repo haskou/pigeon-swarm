@@ -14,6 +14,8 @@
 // `clippy.toml` do not reach their helper functions.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "notices/add_contact_username.rs"]
+mod add_contact_username;
 // The tests of `devices` and `revoke-device` are modules of this binary: it is the
 // one of the nextest group `cli-kdf` (at most 2 at once, `.config/nextest.toml`) that
 // spawns the product binary with a real account. The other tests of this crate that take

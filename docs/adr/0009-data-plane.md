@@ -369,7 +369,9 @@ another one. A pull goes through these steps:
 3. every block that the files have already is read and checked with its proof, so a pull that was cut off asks only for
    the others;
 4. the nodes give the missing blocks (section 2.9). One to which no direct connection leads now is dialed, again if its
-   connection closed during step 3, and the others do not wait for that dial. Each block is checked, then written, and
+   connection closed during step 3, and the others do not wait for that dial. When the dial fails, or the order has
+   only an address behind a relay, the blocks come through a forwarder ([ADR 0040](0040-member-node-forwarding.md)
+   section 2.1), and a node with a direct connection is asked over that one alone. Each block is checked, then written, and
    its proof after it. The two are written without a sync: after a power cut the check of step 3 finds what is wrong;
 5. both files, their names and the folder are synced, and the row says held.
 
@@ -382,12 +384,14 @@ the pull tries it again at each look and holds back the orders behind it until t
 |---|---|
 | Pulls at once | 1 |
 | Orders that wait | 16 |
-| Addresses in an order | 1 to 8, each with its `PeerId`, none through a circuit relay |
+| Addresses in an order | 1 to 8, each with its `PeerId`. On the public network one may lead through a circuit relay, when it names the relay at an IP address with `/tcp` or `/udp` and `/quic-v1`: that relay is then a candidate as forwarder. On a private network none may |
 | Nodes of a private network | only those of `--private-peer`; the command and the node both check it |
 
-A connection carries a pull only when it is direct and the other end offers the block protocol. On the public network it
+A connection carries a pull only when it is direct and the other end offers the block protocol, or, to a forwarder, the
+forwarding. On the public network it
 does so once it has checked the proof of work of this node, which it says in its answer (ADR 0034 section 2.4). A
-connection through a circuit relay is never used, also when there is no other. An order of a network that the node does
+connection through a circuit relay never carries a block or a manifest, also when there is no other: two nodes only try to
+connect directly over it. An order of a network that the node does
 not run ends as failed with 0 nodes asked.
 
 **Files without a row.** At the start, before it listens, the node deletes every file that is named like one of an
@@ -398,7 +402,8 @@ keeps its files, or waits and gives its files their names afterwards.
 
 **Serving.** A node with a store cap offers `/pigeon/blocks/1` on every direct connection of the node class, whichever
 side dialed. On a private network that is every connection, because each one has passed the network key. A client connection and a
-connection through a circuit relay do not get the protocol, and without a cap nobody does.
+connection through a circuit relay do not get the protocol, and without a cap nobody does. A node that reaches this one only
+through a forwarder gets the same answers on its path.
 
 | Limit on what one network of the node serves | Value |
 |---|---|
@@ -414,7 +419,7 @@ give twice the number. A table of buckets has at most 4 096 entries; the one tha
 
 A peer on a connection of its own pays from the share of its `PeerId` and from that of its source prefix; when the node dialed
 it, the source is the address that was dialed. A peer behind a forwarder pays from the share of its proven `PeerId` and from
-the one that all forwarded paths have together; the forwarder pays nothing. No node answers over a forwarded path yet. A listed peer pays from no share, so only the
+the one that all forwarded paths have together; the forwarder pays nothing. A listed peer pays from no share, so only the
 answers in progress and the end of the 24 hours limit it. On the public network a listed peer is a `--peer` on a connection of the
 node class, on a private one it is a `--private-peer`. A listed peer behind a forwarder counts like any other.
 

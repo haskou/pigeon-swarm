@@ -98,6 +98,8 @@ enum password::PasswordKeyError
 enum random::hedge::HedgeDomain
 fn factor::Factor::same_as(&self,other:&Self)->bool
 fn factor::derive(source:&dyn FactorSource,locator:&KeyLocator,input:HardwareInput<'_>)->Result<Factor,FactorFailure>
+fn factor::hybrid::derive(source:&dyn FactorSource,locator:&KeyLocator,peer:&[u8;PEER_POINT_LEN])->Result<Factor,FactorFailure>
+fn factor::hybrid::derive_for_creation(source:&dyn FactorSource,locator:&KeyLocator,peer:&[u8;PEER_POINT_LEN],encapsulated:&KemSharedSecret)->Result<Factor,FactorFailure>
 fn factor::of_t1_value(value:&T1Value)->Result<Factor,FactorFailure>
 fn local_protection::RecordKeys::add(&self,sum:&mut[u8;MAC_LEN],tag:&[u8;MAC_LEN])->Result<(),RecordError>
 fn local_protection::RecordKeys::remove(&self,sum:&mut[u8;MAC_LEN],tag:&[u8;MAC_LEN])->Result<(),RecordError>
@@ -173,6 +175,7 @@ impl std::error::Error for random::hedge::ShapeError
 impl std::error::Error for seed::DeriveError
 impl std::error::Error for unlock::UnlockError
 mod factor
+mod factor::hybrid
 mod local_protection
 mod node_keys
 mod password

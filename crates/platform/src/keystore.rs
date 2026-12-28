@@ -15,6 +15,7 @@
 //! and the T1 store comes only from [`os_keychain_source`]. Notes: ADR 0008
 //! section 2.10.2, `keystore.rs`.
 
+use hybrid::{HalvesWritten, HybridKey, HybridLocator};
 use zeroize::ZeroizeOnDrop;
 
 use crate::capability::Presence;
@@ -23,6 +24,7 @@ use crate::locked_memory::LockedBytes;
 #[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
 mod absent;
 mod attempt;
+pub mod hybrid;
 #[cfg(any(test, target_os = "macos"))]
 mod keychain;
 mod os_keychain;
@@ -55,13 +57,11 @@ mod seal {
 /// in the wrap header and covered by its AAD, section 2.9).
 ///
 /// `0x00` and every byte not in the table are not kinds: [`Self::from_id`]
-/// refuses them.
+/// refuses them. `0x01` is withdrawn and never names a kind again.
 #[repr(u8)]
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactorKind {
-    /// `macos-se` (tier T0): Secure Enclave ECDH.
-    MacosSe = 0x01,
     /// `windows-tpm` (tier T0): Platform Crypto Provider ECDH.
     WindowsTpm = 0x02,
     /// `windows-tpm-rsa` (tier T0): deterministic RSA-2048 signature in the
@@ -69,6 +69,9 @@ pub enum FactorKind {
     WindowsTpmRsa = 0x03,
     /// `linux-tpm` (tier T0): `TPM2_HMAC` by a TPM-resident key.
     LinuxTpm = 0x04,
+    /// `macos-se-hybrid` (tier T0): Secure Enclave ECDH and ML-KEM-1024
+    /// decapsulation together ([`hybrid`]).
+    MacosSeHybrid = 0x05,
     /// `os-keychain` (tier T1): a stored 32-byte value.
     OsKeychain = 0x10,
     /// `none` (tier T2): no factor and no source; password only.
@@ -87,10 +90,10 @@ impl FactorKind {
     #[must_use]
     pub const fn from_id(id: u8) -> Option<Self> {
         match id {
-            0x01 => Some(Self::MacosSe),
             0x02 => Some(Self::WindowsTpm),
             0x03 => Some(Self::WindowsTpmRsa),
             0x04 => Some(Self::LinuxTpm),
+            0x05 => Some(Self::MacosSeHybrid),
             0x10 => Some(Self::OsKeychain),
             0x20 => Some(Self::None),
             _ => None,
@@ -207,10 +210,11 @@ impl T1Value {
     }
 }
 
-/// The state that finds the key (ADR 0008 section 2.10): the Secure Enclave
-/// blob, the CNG key name, the TPM blobs or the credential-store item name.
-/// Not a secret by itself, and never a peer point, an input, a raw output or
-/// a factor. The size cap is the reader's (`pigeon-store`, 4096 bytes).
+/// The state that finds the key (ADR 0008 section 2.10): the payload of a
+/// hybrid kind ([`hybrid::HybridLocator`]), the CNG key name, the TPM blobs or
+/// the credential-store item name. Not a secret by itself, and never a peer
+/// point, a raw output or a factor. The size cap is the reader's, per kind
+/// (`pigeon-store`, `locator_max_len`).
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct KeyLocator {
     bytes: Vec<u8>,
@@ -418,6 +422,38 @@ pub trait FactorSource: seal::Sealed + Send + Sync {
         input: HardwareInput<'_>,
         out: &mut RawOutput,
     ) -> Result<usize, FactorSourceError>;
+
+    /// Creates the two keys of a hybrid kind ([`hybrid`]). Every call makes two
+    /// new keys. Only the adapter of a hybrid kind answers it; every other
+    /// adapter keeps this refusal.
+    ///
+    /// # Errors
+    ///
+    /// [`FactorSourceError::Temporary`] only: no key existed that could be lost.
+    fn create_hybrid(&self) -> Result<HybridKey, FactorSourceError> {
+        Err(FactorSourceError::Temporary(TemporaryReason::WrongAdapter))
+    }
+
+    /// Asks the chip for the two results of a hybrid kind and writes them into
+    /// `out`, 64 bytes long: the x-coordinate of the P-256 result with `peer`,
+    /// then the ML-KEM-1024 secret of the ciphertext of `locator`. Returns the
+    /// bytes written of each half, both of which `crypto` requires to be 32.
+    /// Only the adapter of a hybrid kind answers it; every other adapter keeps
+    /// this refusal.
+    ///
+    /// # Errors
+    ///
+    /// [`FactorSourceError`] of the class ADR 0008 section 2.3 rule 1 gives the
+    /// failure.
+    fn hybrid_raw_output(
+        &self,
+        locator: &HybridLocator<'_>,
+        peer: &[u8; hybrid::PEER_POINT_LEN],
+        out: &mut RawOutput,
+    ) -> Result<HalvesWritten, FactorSourceError> {
+        let _ = (locator, peer, out);
+        Err(FactorSourceError::Temporary(TemporaryReason::WrongAdapter))
+    }
 }
 
 #[cfg(test)]
@@ -425,10 +461,10 @@ mod tests {
     use super::*;
 
     const TABLE: [(u8, FactorKind); 6] = [
-        (0x01, FactorKind::MacosSe),
         (0x02, FactorKind::WindowsTpm),
         (0x03, FactorKind::WindowsTpmRsa),
         (0x04, FactorKind::LinuxTpm),
+        (0x05, FactorKind::MacosSeHybrid),
         (0x10, FactorKind::OsKeychain),
         (0x20, FactorKind::None),
     ];
@@ -447,6 +483,13 @@ mod tests {
             let listed = TABLE.iter().any(|(listed, _)| *listed == id);
             assert_eq!(FactorKind::from_id(id).is_some(), listed, "{id:#04x}");
         }
+    }
+
+    /// `0x01` was the kind of a P-256 key alone. It is never given to another
+    /// kind and nothing reads it.
+    #[test]
+    fn the_withdrawn_id_01_is_not_a_kind() {
+        assert_eq!(FactorKind::from_id(0x01), None);
     }
 
     #[test]

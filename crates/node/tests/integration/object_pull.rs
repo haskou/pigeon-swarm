@@ -8,6 +8,9 @@
 // is a test failure, so panicking is the right behaviour here.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod forwarded_public;
+mod private_forwarders;
+mod served_paths;
 mod support;
 
 use std::{

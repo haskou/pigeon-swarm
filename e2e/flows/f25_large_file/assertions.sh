@@ -5,7 +5,7 @@
 # proves each one with a planted input that must pass and one that must fail.
 # Sourced by flow.sh. POSIX sh only.
 #
-# The tokens (red.sh header). The status file /data/node-status.txt of a node
+# The tokens (run.sh header). The status file /data/node-status.txt of a node
 # holds whole lines `<name>=<n>`, once each, <n> decimal without a leading zero
 # (at most 18 digits), cumulative since the node started:
 #   relay_bytes=<n>        bytes that went through a relayed connection, in either
@@ -15,9 +15,9 @@
 #   forwarding_refused=<n> data-plane requests this node refused because
 #                          forwarding is off
 # Command output (one whole line, name and value):
-#   uploaded object=<64 hex> bytes=<n>     of `pigeon-cli upload`
-#   pulled object=<64 hex> bytes=<n>       of `pigeon-node pull`
-#   error=ObjectUnavailable                of a `pigeon-node pull` that failed
+#   uploaded object=<64 hex> bytes=<n>     of `pigeon-node object import`
+#   pulled object=<64 hex> bytes=<n>       of `pigeon-node object pull`
+#   error=ObjectUnavailable                of an `object pull` that failed
 # A name that only ends like a token, a value with more than the number, a
 # second line or a changed spelling does not match.
 

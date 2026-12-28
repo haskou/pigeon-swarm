@@ -29,6 +29,7 @@ use pigeon_proto::object_manifest::{BlockSize, ObjectRoot};
 
 use crate::storage_policy::StoragePolicyError;
 
+mod behind;
 mod budget;
 mod driver;
 mod files;
@@ -45,9 +46,10 @@ mod streams;
 pub(crate) mod test_support;
 mod verifier;
 
+pub(crate) use behind::ThroughOthers;
 pub(crate) use budget::ListedPeers;
 pub use budget::{ServeLimits, ServeLimitsError, ServeSettings};
-pub(crate) use links::PullLinks;
+pub(crate) use links::{LinkWork, Meeting, PullLinks};
 pub use orders::{
     MAX_PULL_PEERS, MAX_WAITING_PULLS, PullFailure, PullOrder, PullOrderError, PullPeers,
     PullPeersError, PullState,

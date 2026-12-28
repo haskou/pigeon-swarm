@@ -11,8 +11,8 @@ with `--finish`, `--give-up` or `--resume` settles a recovery that stopped half 
 store) and says how its key is protected; `change-password` changes the local
 password of a profile (see [`unlock`](#unlock) and
 [`change-password`](#change-password)).
-`add-contact` adds the contact a contact card names and prints the safety
-number to compare with it (see [`add-contact`](#add-contact)); `verify` records
+`add-contact` adds the contact that a contact card or a full username names and
+prints the safety number to compare with it (see [`add-contact`](#add-contact)); `verify` records
 that you compared it, and `reconfirm` accepts a contact whose identity changed
 (see [`verify`](#verify) and [`reconfirm`](#reconfirm)).
 `accept-invitation` keeps the admission token of a public invitation, so the first
@@ -784,6 +784,8 @@ are yours (`bob.db`); your contact is Alice.
    ```
 
    Alice runs the same on her side (with `bob.card`) and sees the same 60 digits.
+   With her full username in place of the card, the command prints the same
+   number (see [`add-contact`](#add-contact)).
 4. Call your contact and read the number aloud, both ways. Only when all 60
    digits match, tell the program. The number goes on standard input, never in
    an argument:
@@ -1594,16 +1596,42 @@ printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- resend --profile
 
 ## `add-contact`
 
-Adds the contact that a contact card names, stores it (a new contact as
-**unverified**), and prints its trust state and the safety number to compare
-with that person.
+Adds the contact that a contact card or a full username names, stores it (a new
+contact as **unverified**), and prints its trust state and the safety number to
+compare with that person.
 
 | Flag | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `--profile <path>` | yes | none | The profile database of this device; it must exist (made by `create-identity` or `recover`) and opens with the password alone (see [The profile](#the-profile)). |
 | `--password-file <path>` | no | standard input | Read the profile password from the first line of this file instead of from standard input. |
-| `--card <path>` | yes | none | The contact card of the contact, as `receive` of the contact writes it. At most one card's worth of the file is read. |
-| `--network <hex>` | no | `7075626c6963` | The network to ask the nodes of the card in, as the hexadecimal of its id (1 to 255 bytes); without the flag, the public one. The command asks in this network and in no other one. In a private network it proves your account to each node that it asks, so whoever runs a node of the card learns who adds the contact. |
+| `--card <path>` | this or `--username` | none | The contact card of the contact, as `receive` of the contact writes it. At most one card's worth of the file is read. |
+| `--username <name#tag>` | this or `--card` | none | The full username of the contact, for example `alice#0123-4567-89AB-CDEF`: the name, `#` and the 16 characters of the tag. Quote it, because a shell can read `#` as a comment. It needs `--node`. |
+| `--node <multiaddr>` | with `--username` | none | The node to look the username up at: a multiaddr ending in `/p2p/<peer-id>`. It is refused with `--card`, because a card names its own nodes. |
+| `--network <hex>` | no | `7075626c6963` | The network to ask the nodes in, as the hexadecimal of its id (1 to 255 bytes); without the flag, the public one. The command asks in this network and in no other one. In a private network it proves your account to each node that it asks, so whoever runs that node learns who adds the contact. |
+
+A card is what the person hands you; a full username is looked up at a node. The
+name alone does not say who the person is: anyone can take the name `alice`, with
+another tag. So compare the safety number in both cases, and get the username, tag
+included, from the person and not from someone else. [`verify`](#verify) and
+[`reconfirm`](#reconfirm) take a card, so ask the person for one before you compare.
+
+With `--username` the command asks `--node` for the account that holds the
+username, then asks the same node for the records of that account and checks
+them as for a card. Each way a lookup fails has a text of its own; the exit code
+is 1 and nobody is added:
+
+| What happened | Text on standard error |
+| --- | --- |
+| The node names no account with this username: nobody holds it there, the account withdrew it, or you are not in the network you named (a node does not tell you that the network is there) | `no account holds this username at the node; nobody was added. Check the name, the tag and the network, or ask the person for a contact card` |
+| The node answered with a refusal, for example because it cannot read its records | `the node refused the lookup of the username; nobody was added`, then the refusal |
+| The node cannot be reached or does not answer | `cannot reach the node to look up the username; nobody was added`, then the cause |
+| More than one account holds the username | `more than one account holds this username; nobody was added. Ask the person for a contact card` |
+
+Any other failure of the lookup has the text of its cause, for example `the node
+answered with an unexpected message`.
+
+Text that is no full username, such as a name without its tag, is a wrong
+argument: the exit code is 2, no profile is opened and no node is asked.
 
 The card is only a claim: its account id is not trusted because the card says
 so. `add-contact` asks every intro node of the card that answers (at most four;
@@ -1623,10 +1651,22 @@ reason says to compare its safety number and [`reconfirm`](#reconfirm) it, and i
 is not accepted; when the mark is already in the profile, no node is asked. After
 `reconfirm`, `add-contact` goes on. Adding a contact you already hold (for
 example one whose first message arrived) keeps its records and its pinned
-post-quantum key; adding it again changes nothing. The messages that waited in its
-message request go to the local history; when one was deleted because it came from
-a device the account has since removed, one line on standard error says how many,
-as for [`send`](#send).
+post-quantum key. The username of an add by username is kept as a label of the
+contact. The nodes of a card that served the records are kept with the contact
+too: another card replaces them, an add by username removes them, and the first
+card of a contact you added by username gives it nodes. When an add changes the
+kept nodes of a contact you already had, one of these lines on standard error says
+so; a new contact has no such line:
+
+```text
+note: the nodes of the earlier card of this contact are no longer kept with it; add that card again to bring them back
+note: the nodes of this card replaced the nodes of the earlier card of this contact; add the earlier card again to bring them back
+note: this contact had no nodes of a card; the nodes of this card are now kept with it, and it is looked for through them
+```
+
+The messages that waited in its message request go to the local history; when one
+was deleted because it came from a device the account has since removed, one line
+on standard error says how many, as for [`send`](#send).
 
 On success standard output has two lines:
 
@@ -1651,6 +1691,7 @@ byte.
 
 ```sh
 printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- add-contact --profile alice.db --card bob.card
+printf '%s\n' "$PASSWORD" | ./dev cargo run -q -p pigeon-cli -- add-contact --profile alice.db --username 'bob#0123-4567-89AB-CDEF' --node "$NODE"
 ```
 
 ## `accept-invitation`
@@ -2494,8 +2535,8 @@ A path that held nothing prints `nothing to forget now` and leaves an empty
 | Code | When |
 | --- | --- |
 | `0` | The command succeeded (for `link-device` and `approve-link`: the new device is listed); `--help` and `--version` also exit 0. |
-| `1` | The command failed: a refusal at start (a target that the gate refuses, which is every one except Linux and macOS, the core-dump guard, `SSLKEYLOGFILE` or a failed cryptographic self-test), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `resend`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a path without a profile (`send`, `resend`, `receive`, `unlock`, `change-password`, `delete-history`, `history-retention`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, a copy still queued after `resend`, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, or a card of this account (`add-contact`), a card of an account the profile holds no contact of (`verify`, `reconfirm` and `delete-history`), a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a send that would pass a bound of the chat history (`send`); a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, a profile whose first records no node confirmed or that never signed them (every command that talks to a node stops before any connection and names `resend-first-publication` or `create-identity`), a first send that failed after the records were kept (`create-identity`), first records kept that do not match the profile, an address of another node, a profile that never signed its first records or whose first records a node confirmed already (`resend-first-publication`), standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a network whose use ended on this device (`send`, `resend`, `receive`), a revocation that may not have reached the network (`end-network` without `--even-if-revocation-waits`), a removed device (`use-network`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a change of the password that could not be confirmed (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed, or an own mailbox whose first page of unread messages hides the reply (`link-device`, `approve-link`), a standard input that is not a terminal, an answer that is not `yes`, a set-up list that cannot be read or written (`forget-key-store-attempts`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
-| `2` | The arguments are wrong (a missing required flag, an unknown flag or command). The usage is printed on standard error. |
+| `1` | The command failed: a refusal at start (a target that the gate refuses, which is every one except Linux and macOS, the core-dump guard, `SSLKEYLOGFILE` or a failed cryptographic self-test), unreadable standard input (too large, or no newline after the password or, for `recover`, the seed), an unreadable password file, a password file that others can read, a password on a terminal for `send`, `resend`, `receive` or `unlock`, two entries of a new password that differ, a cancelled prompt, a wrong or unusable password, a damaged profile, a path without a profile (`send`, `resend`, `receive`, `unlock`, `change-password`, `delete-history`, `history-retention`), a profile that already exists (`create-identity`, `recover`), a recovery that stops after its profile was made (the profile stays, unconfirmed, is not to be removed and is settled with `recover --finish` or `recover --give-up`), a `recover --finish` that removed the profile because the node's list revokes the device's key, a terminal that cannot be read without echo (`recover`, Windows console), a bad seed, a network id that is not 1 to 255 bytes, a message that did not reach every device of the recipient, a copy still queued after `resend`, an unreadable or invalid card, a card whose nodes do not answer or serve records that do not verify, a card of this account, or a username that no account holds, that the node refused to look up or whose node cannot be reached (`add-contact`), a card of an account the profile holds no contact of (`verify`, `reconfirm` and `delete-history`), a safety number that differs, a number line that is not one line of at most 256 bytes of text, a terminal on standard input, or a contact marked changed (`verify`) or not marked changed (`reconfirm`), for `verify` and `reconfirm`; a send that would pass a bound of the chat history (`send`); a verified contact whose identity changed (`send`), a node that cannot be reached or refuses (for example one that does not accept new mailboxes or new identities), a node that does not serve back what `create-identity` published, a profile whose first records no node confirmed or that never signed them (every command that talks to a node stops before any connection and names `resend-first-publication` or `create-identity`), a first send that failed after the records were kept (`create-identity`), first records kept that do not match the profile, an address of another node, a profile that never signed its first records or whose first records a node confirmed already (`resend-first-publication`), standard input that ends before the seed group is typed, a recovery whose seed no node knows or whose seed line is missing, a timeout, a payload that differs under `--expect-stdin`, a sender that is not the account of the card or is not confirmed under `--expect-sender`, or a change id that no notice has or that was answered already (`answer-change`), a network whose use ended on this device (`send`, `resend`, `receive`), a revocation that may not have reached the network (`end-network` without `--even-if-revocation-waits`), a removed device (`use-network`), a key store that cannot answer or lost the key (`unlock`, `change-password`), a new password that cannot be set (`change-password`), a change of the password that could not be confirmed (`change-password`), a device id with no active key, an answer that is not `yes`, a wrong password of the revocation, a key store that cannot answer or lost the key at the password, or a revocation that was not confirmed by a node (`revoke-device`), a removed or standby device, a wrong password, a key store that cannot answer or lost the key at the password, or a device list that was not confirmed by a node (`publish-device-list`), a linking code that is not valid, has expired or was withdrawn, a check code or an account number that was not confirmed, a wrong password of the send, a removed or standby device, a refusal of the new device, a linking that timed out, was cancelled with Ctrl-C or could not be listed, or an own mailbox whose first page of unread messages hides the reply (`link-device`, `approve-link`), a standard input that is not a terminal, an answer that is not `yes`, a set-up list that cannot be read or written (`forget-key-store-attempts`), or a failure to write standard output. The reason is one line on standard error, starting with `pigeon-cli:`; it never contains the password, the seed or the message. |
+| `2` | The arguments are wrong (a missing required flag, an unknown flag or command, a value of the wrong form such as a username without its tag). The usage is printed on standard error. |
 | abort | The operating-system random generator failed its start-up check (the generator health check of the program, run before the command line is read). The process aborts: on Unix with `SIGABRT`, shell status 134. The only output is the line `the operating-system random generator failed` on standard error, with no `pigeon-cli:` prefix. |
 
 The generator check runs before the command line is parsed, so the abort holds for `--help` and `--version` too.
@@ -2523,8 +2564,9 @@ The generator check runs before the command line is parsed, so the abort holds f
   it from the existing device (`revoke-device`) and link again with a new
   `--profile` path. Publishing a profile (display name and pictures) is not in
   the CLI yet.
-- There is no directory lookup: the contact card is the only way to find
-  someone, and you pass it by hand (a file you copy yourself).
+- `add-contact` finds a person by the full username or by a contact card, which
+  you pass by hand (a file you copy yourself). No command publishes your own
+  username or searches a name without its tag.
 - `send` writes to the nodes named in the card, and the client has no way to ask
   a node to copy the message elsewhere, and it does not look for the message on
   any node other than the ones in the card.

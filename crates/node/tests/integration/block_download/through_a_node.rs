@@ -3,7 +3,7 @@
 //! the test holds the two members that have no connection to each other. A private
 //! network is the one kind of instance whose links exist on a loopback address.
 
-use std::{io, iter, pin::Pin, sync::Arc, time::Duration};
+use std::{io, iter, path::Path, pin::Pin, sync::Arc, time::Duration};
 
 use clap::Parser as _;
 use libp2p::{
@@ -143,24 +143,30 @@ impl Forwarder {
 
     /// The value of `name` in the node status, once it is at least `least`.
     async fn status(&self, name: &str, least: u64) -> Option<u64> {
-        let file = self.dir.path().join("node-status.txt");
-        let read = || {
-            let text = std::fs::read_to_string(&file).ok()?;
-            let line = text.lines().find_map(|line| line.strip_prefix(name))?;
-            line.strip_prefix('=')?.parse::<u64>().ok()
-        };
-        let mut tries = tokio::time::interval(Duration::from_millis(100));
-        for _ in 0..100 {
-            tries.tick().await;
-            if let Some(value) = read().filter(|value| *value >= least) {
-                return Some(value);
-            }
-        }
-        read()
+        status(self.dir.path(), name, least).await
     }
 }
 
-fn request(target: PeerId) -> HopFrame {
+/// The value of `name` in the status of the node on `data_dir`, once it is at least `least`, or
+/// what it is after ten seconds.
+pub(crate) async fn status(data_dir: &Path, name: &str, least: u64) -> Option<u64> {
+    let file = data_dir.join("node-status.txt");
+    let read = || {
+        let text = std::fs::read_to_string(&file).ok()?;
+        let line = text.lines().find_map(|line| line.strip_prefix(name))?;
+        line.strip_prefix('=')?.parse::<u64>().ok()
+    };
+    let mut tries = tokio::time::interval(Duration::from_millis(100));
+    for _ in 0..100 {
+        tries.tick().await;
+        if let Some(value) = read().filter(|value| *value >= least) {
+            return Some(value);
+        }
+    }
+    read()
+}
+
+pub(crate) fn request(target: PeerId) -> HopFrame {
     HopFrame {
         kind: HopKind::Request,
         inner: InnerProtocol::Blocks,

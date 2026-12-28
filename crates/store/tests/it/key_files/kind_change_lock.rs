@@ -26,7 +26,7 @@ fn two_profiles_of_kind_t1(directory: &Path) -> [(PathBuf, Vec<Vec<u8>>); 2] {
 /// The bytes of the key file and of every locator a profile could have.
 fn files_of(database: &Path) -> Vec<Vec<u8>> {
     let mut paths = vec![key_file_path(database)];
-    paths.extend([0x01, 0x02, 0x03, 0x04, 0x10].map(|kind| locator_path(database, kind)));
+    paths.extend([0x02, 0x03, 0x04, 0x05, 0x10].map(|kind| locator_path(database, kind)));
     paths
         .iter()
         .map(|path| std::fs::read(path).unwrap_or_default())
@@ -47,8 +47,8 @@ fn a_kind_change_with_the_lock_of_another_database_is_refused_before_any_file_op
     assert_eq!(
         files_of_two.change_kind(
             &mut lock_of_one,
-            &wrap_of_kind(0x01),
-            Some(&locator(0x01)),
+            &wrap_of_kind(0x02),
+            Some(&locator(0x02)),
             &Keychain::never_asked(),
             &KeyProtectionCharter::mint()
         ),
@@ -159,8 +159,8 @@ fn no_second_lock_of_the_database_can_be_taken_while_a_kind_change_runs() {
             .unwrap()
             .change_kind(
                 &mut profile_lock,
-                &wrap_of_kind(0x01),
-                Some(&locator(0x01)),
+                &wrap_of_kind(0x02),
+                Some(&locator(0x02)),
                 &source,
                 &KeyProtectionCharter::mint()
             ),

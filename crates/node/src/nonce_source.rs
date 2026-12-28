@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Where challenge nonces come from.
 //!
-//! A challenge nonce, and the nonce of a notify stream (both purposes of ADR 0013
-//! row 12), must be unpredictable, so it is drawn through
+//! ADR 0013 row 12 names three purposes: a challenge nonce, the nonce of a notify
+//! stream, and the order in which a pull asks its forwarders (one nonce for each,
+//! sorted, never sent). Each must be unpredictable, so it is drawn through
 //! `pigeon_crypto::random::node_challenge_nonce`: hedged with the node hedge
 //! key of the network's node secret over the process context, on the one
 //! aborting draw path of `pigeon-crypto` (ADR 0013 section 3.6 and row 12),
 //! never from a user-space generator. When the generator fails the process
 //! aborts with one fixed line; when the clock cannot give the process start
-//! time the draw returns an error and the node issues no challenge, and nothing
-//! falls back to the generator alone. The port returns the error so a test can
-//! inject a source that fails or repeats.
+//! time the draw returns an error, the node issues no challenge and asks no
+//! forwarder, and nothing falls back to the generator alone. The port returns the
+//! error so a test can inject a source that fails or repeats.
 //!
 //! The draw takes a `NodeCharter` of `pigeon-node-charter`, a leaf that only
 //! `pigeon-crypto` and this crate may depend on (ADR 0004 section 3), so no

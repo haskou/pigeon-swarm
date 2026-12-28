@@ -27,10 +27,10 @@ const LOCK_SIDECAR: &str = "profile.db.lock";
 const KEY_FILE: &str = "profile.db.rootkey";
 /// The locator of every kind that has one (ADR 0008 section 2.8).
 const LOCATORS: [&str; 5] = [
-    "profile.db.locator-01",
     "profile.db.locator-02",
     "profile.db.locator-03",
     "profile.db.locator-04",
+    "profile.db.locator-05",
     "profile.db.locator-10",
 ];
 

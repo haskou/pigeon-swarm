@@ -23,7 +23,7 @@ use super::mode::Mode;
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtectionLevel {
-    /// Tier T0, kinds `0x01` to `0x04`: a key in the device's hardware.
+    /// Tier T0, kinds `0x02` to `0x05`: a key in the device's hardware.
     Hardware,
     /// Tier T1, kind `os-keychain` (`0x10`): a value in the OS credential
     /// store, protected by the system login.
@@ -112,10 +112,10 @@ impl ClaimedProtection {
 const fn level_and_mode(wrap: &Wrap) -> (ProtectionLevel, UnlockMode) {
     let level = match FactorKind::from_id(wrap.kind.byte()) {
         Some(
-            FactorKind::MacosSe
-            | FactorKind::WindowsTpm
+            FactorKind::WindowsTpm
             | FactorKind::WindowsTpmRsa
-            | FactorKind::LinuxTpm,
+            | FactorKind::LinuxTpm
+            | FactorKind::MacosSeHybrid,
         ) => ProtectionLevel::Hardware,
         Some(FactorKind::OsKeychain) => ProtectionLevel::SystemLogin,
         _ => ProtectionLevel::PasswordOnly,

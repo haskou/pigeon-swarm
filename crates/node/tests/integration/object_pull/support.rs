@@ -190,39 +190,50 @@ pub(super) fn address_of(key: &Keypair) -> String {
     format!("/ip4/127.0.0.1/tcp/9/p2p/{}", key.public().to_peer_id())
 }
 
-/// A node with the private network `0a`, whose owner lists one peer.
+/// A node with the private network `0a`, whose owner lists one peer or more.
 pub(super) struct Private {
     pub(super) data: Data,
     listen: String,
     pub(super) listed: Keypair,
+    /// The addresses in the list of the owner: at first the one of `listed`.
+    pub(super) addresses: Vec<String>,
 }
 
 impl Private {
     pub(super) fn new() -> Self {
         let data = Data::new();
         seal_key_file(data.0.path(), &OPERATOR_KEY_BYTES, 0x0a, 0x0a);
+        let listed = Keypair::ed25519_from_bytes([0x11; 32]).unwrap();
         Self {
             data,
             listen: format!("/ip4/127.0.0.1/tcp/{}", free_port()),
-            listed: Keypair::ed25519_from_bytes([0x11; 32]).unwrap(),
+            addresses: vec![address_of(&listed)],
+            listed,
         }
     }
 
-    /// The options that name the network and its peer.
+    /// The options that name the network and its peers.
     pub(super) fn options(&self) -> Vec<String> {
         let mut options = PRIVATE.map(str::to_owned).to_vec();
-        let peer = format!("0a={}", address_of(&self.listed));
-        options.extend(["--private-peer".to_owned(), peer]);
+        for peer in &self.addresses {
+            options.extend(["--private-peer".to_owned(), format!("0a={peer}")]);
+        }
         options
     }
 
     /// Starts the node; its public address and the one on the network.
     pub(super) fn serve(&self) -> (NodeProcess, Multiaddr, Multiaddr) {
+        self.serve_with(&[])
+    }
+
+    /// Starts the node with `more` options.
+    pub(super) fn serve_with(&self, more: &[&str]) -> (NodeProcess, Multiaddr, Multiaddr) {
         let listen = format!("0a={}", self.listen);
         let options = self.options();
         let mut all: Vec<&str> = options.iter().map(String::as_str).collect();
         all.extend(STORE);
         all.extend(["--private-listen", &listen]);
+        all.extend(more);
         let (node, public) = self.data.serve(&all);
         let peer = private_peer(&node.wait_log(&["private network listening"]));
         let private = format!("{}{peer}", self.listen).parse().unwrap();

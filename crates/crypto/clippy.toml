@@ -124,6 +124,7 @@ disallowed-methods = [
   { path = "pigeon_platform::key_files::RecordedAttempt::lock_mut", reason = "reborrows the profile lock a recorded attempt holds; only pigeon_store builds the staging database and runs a clean-up under it" },
   # ---- attempt bans: end ----
   { path = "pigeon_platform::keystore::FactorSource::raw_output", reason = "the raw output of a factor source is read only in factor.rs; use derive_factor (spec §3.13.5 rule 12 (a))" },
+  { path = "pigeon_platform::keystore::FactorSource::hybrid_raw_output", reason = "the raw output of a factor source is read only in factor.rs; use derive_factor (spec §3.13.5 rule 12 (a))" },
   { path = "pigeon_platform::keystore::RawOutput::bytes", reason = "the raw output of a factor source is read only in factor.rs; use derive_factor (spec §3.13.5 rule 12 (a))" },
   { path = "pigeon_keys::aead::WrapKey::new", reason = "an AES-256-GCM key from chosen bytes picks its own nonce discipline: only pigeon-crypto-primitives builds a wrap key, from the root key, the password key or the factor (spec §3.13.5 rule 12 (b))" },
   { path = "pigeon_keys::aead::ObjectKey::new", reason = "an AES-256-GCM key from chosen bytes picks its own nonce discipline: only pigeon-crypto-primitives builds an object key, from the HKDF of the history root (spec §3.13.5 rule 12 (b))" },

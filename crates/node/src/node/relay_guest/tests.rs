@@ -11,7 +11,7 @@ use libp2p::{
     identify,
     swarm::{DialError, NetworkBehaviour as _, SwarmEvent},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot::error::TryRecvError};
 
 use super::*;
 use crate::{
@@ -320,5 +320,76 @@ async fn a_node_says_once_which_of_its_options_name_a_relay_that_it_does_not_use
             assert_eq!(lines.len(), 1, "{options:?}: {lines:?}");
             assert!(lines[0].contains(expected), "{lines:?}");
         }
+    }
+}
+
+/// The connection to the relay stays when its reservation ends, and it could still deliver a
+/// path there. Only a relay that holds a reservation of this node may.
+#[tokio::test]
+async fn the_connection_of_a_reservation_is_a_link_until_either_ends() {
+    let mut node = node(&[]);
+    let connection = ConnectionId::new_unchecked(1_000_000);
+    let relay = PeerId::random();
+    let point = dialer(RELAY.parse().unwrap());
+    let told = |listener_id| SwarmEvent::NewListenAddr {
+        listener_id,
+        address: format!("{RELAY}/p2p/{relay}/p2p-circuit").parse().unwrap(),
+    };
+    let ended = |listener_id| SwarmEvent::ListenerClosed {
+        listener_id,
+        addresses: Vec::new(),
+        reason: Ok(()),
+    };
+    for closes_first in [false, true] {
+        let (listener, other) = (ListenerId::next(), ListenerId::next());
+        let reservations = &mut node.guest.reservations;
+        reservations.opened(connection, relay, &point);
+        reservations.listening(connection, listener);
+        tell(&mut node, told(other));
+        assert_eq!(node.target.links().count(), 0, "asked for, not held");
+        tell(&mut node, told(listener));
+        // A renewal tells the address again.
+        tell(&mut node, told(listener));
+        assert_eq!(node.target.links().collect::<Vec<_>>(), [connection]);
+        tell(&mut node, ended(other));
+        assert_eq!(node.target.links().count(), 1, "a listener of the node");
+
+        if closes_first {
+            closes(&mut node, connection, relay);
+        } else {
+            tell(&mut node, ended(listener));
+        }
+
+        assert_eq!(node.target.links().count(), 0, "{closes_first}");
+    }
+}
+
+/// A pull waits for the end of its round. A round that does not start ends at once, and one that
+/// runs already ends by itself.
+#[tokio::test]
+async fn a_pull_is_told_at_once_that_its_round_does_not_start() {
+    let (relay, peer) = (PeerId::random(), PeerId::random());
+    let circuit = behind(relay, peer);
+    for (is_running, expected) in [(false, TryRecvError::Closed), (true, TryRecvError::Empty)] {
+        let mut node = node(&["--peer", &circuit]);
+        let connection = ConnectionId::new_unchecked(1_000);
+        let _handler = places_on(&mut node, connection);
+        if is_running {
+            let bulk = &node.swarm.behaviour().inner().bulk;
+            let due = node.guest.circuits.due(
+                Instant::now(),
+                |_| false,
+                |_| Way::Place(bulk.take_for_relay(connection, 1).unwrap()),
+            );
+            assert_eq!(due.len(), 1);
+        }
+        let mut met = node.pulls.waiting(peer);
+
+        node.work_for_a_pull(LinkWork::Meet(Meeting {
+            peer,
+            circuit: circuit.parse().unwrap(),
+        }));
+
+        assert_eq!(met.try_recv().err(), Some(expected), "{is_running}");
     }
 }

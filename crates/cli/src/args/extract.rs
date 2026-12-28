@@ -12,18 +12,19 @@ use clap::{ArgMatches, error::ErrorKind, parser::MatchesError};
 use pigeon_platform::error_chain::chain_text;
 use pigeon_sdk::{
     ContactDeviceChangeKind, DeviceId, NoticeAnswer, RetentionSetting,
+    handle::FullHandle,
     node_address::{NodeEndpoint, ThirdPartyAddresses},
     profile::FirstRunChoice,
 };
 
 use super::{
     AcceptInvitationArgs, AccountIdBytes, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs,
-    ChangePasswordArgs, Command, ContactDevicesArgs, CreateIdentityArgs, DeleteHistoryArgs,
-    DevicesArgs, DialArgs, EndNetworkArgs, ForgetKeyStoreAttemptsArgs, HistoryRetentionArgs,
-    JoinNetworkArgs, LinkDeviceArgs, ListNetworksArgs, NetworkIdBytes, NodeIdArgs, ProfileArgs,
-    PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs,
-    ResendFirstPublicationArgs, RevokeDeviceArgs, SeenChange, SendArgs, TrustArgs, UnlockArgs,
-    UseNetworkArgs,
+    ChangePasswordArgs, Command, ContactDevicesArgs, ContactSource, CreateIdentityArgs,
+    DeleteHistoryArgs, DevicesArgs, DialArgs, EndNetworkArgs, ForgetKeyStoreAttemptsArgs,
+    HistoryRetentionArgs, JoinNetworkArgs, LinkDeviceArgs, ListNetworksArgs, NetworkIdBytes,
+    NodeIdArgs, ProfileArgs, PublishDeviceListArgs, ReceiveArgs, RecoverArgs, RecoverMode,
+    ResendArgs, ResendFirstPublicationArgs, RevokeDeviceArgs, SeenChange, SendArgs, TrustArgs,
+    UnlockArgs, UseNetworkArgs,
     definition::{self, id},
 };
 
@@ -212,9 +213,20 @@ fn receive(matches: &mut ArgMatches) -> Result<ReceiveArgs, ExtractError> {
 fn add_contact(matches: &mut ArgMatches) -> Result<AddContactArgs, ExtractError> {
     Ok(AddContactArgs {
         profile: profile(matches)?,
-        card: required::<PathBuf>(matches, id::CARD)?,
+        contact: contact_source(matches)?,
         network: required::<NetworkIdBytes>(matches, id::NETWORK)?,
         dial: dial(matches)?,
+    })
+}
+
+/// `--card`, or `--username` with its `--node`: the definition requires exactly one of the two.
+fn contact_source(matches: &mut ArgMatches) -> Result<ContactSource, ExtractError> {
+    if let Some(card) = optional::<PathBuf>(matches, id::CARD)? {
+        return Ok(ContactSource::Card(card));
+    }
+    Ok(ContactSource::Username {
+        username: required::<FullHandle>(matches, id::USERNAME)?,
+        node: required::<String>(matches, id::NODE)?,
     })
 }
 

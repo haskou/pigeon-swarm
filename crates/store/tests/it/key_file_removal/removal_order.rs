@@ -80,7 +80,7 @@ fn a_store_that_is_not_ready_refuses_the_removal_with_nothing_written() {
 /// nothing.
 #[test]
 fn a_profile_without_a_t1_locator_asks_the_source_nothing() {
-    for kind in [0x20, 0x01] {
+    for kind in [0x20, 0x02] {
         let profile = Profile::of_kind(kind).with_database();
         let log = Log::default();
         let files = Files::logging(&profile, &log);
@@ -163,7 +163,7 @@ fn a_store_that_fails_after_it_answered_keeps_the_name_listed() {
 /// hardware locator; a failed hardware locator alone is `LocatorKept`.
 #[test]
 fn the_t1_outcome_outranks_a_failed_hardware_locator() {
-    let hardware = Fault::Remove(TargetRole::Sibling(SiblingFile::Locator(0x01)));
+    let hardware = Fault::Remove(TargetRole::Sibling(SiblingFile::Locator(0x02)));
 
     let profile = Profile::t1(1).with_database();
     let log = Log::default();
@@ -246,7 +246,11 @@ fn a_t1_locator_that_cannot_be_read_stops_the_removal_with_nothing_removed() {
 /// before any read.
 #[test]
 fn a_source_of_another_kind_refuses_the_removal_before_any_read() {
-    for kind in [FactorKind::LinuxTpm, FactorKind::MacosSe, FactorKind::None] {
+    for kind in [
+        FactorKind::LinuxTpm,
+        FactorKind::WindowsTpm,
+        FactorKind::None,
+    ] {
         let profile = Profile::t1(1).with_database();
         let before = profile.snapshot();
         let log = Log::default();

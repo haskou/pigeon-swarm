@@ -32,7 +32,7 @@ fn clearing_a_t1_leftover_lists_its_name_after_the_key_file_and_then_removes_its
     assert_eq!(clear(&profile, &files), Ok(()));
 
     let mut expected = vec![Event::FileRemove(KEY_FILE)];
-    for kind in 1..=4 {
+    for kind in 2..=5 {
         expected.push(Event::FileRemove(TargetRole::Sibling(
             SiblingFile::Locator(kind),
         )));
@@ -202,7 +202,7 @@ fn a_clearing_beside_a_database_file_lists_nothing() {
 fn a_key_file_that_cannot_be_cleared_lists_nothing_and_keeps_every_locator() {
     let profile = Profile::t1(1);
     leave_staging(&profile);
-    profile.write(".locator-01", &[1, 0x01, 7]);
+    profile.write(".locator-02", &[1, 0x02, 7]);
     let log = Log::default();
     let files = Files::with(&profile, &log, &[Fault::Remove(KEY_FILE)]);
 
@@ -214,7 +214,7 @@ fn a_key_file_that_cannot_be_cleared_lists_nothing_and_keeps_every_locator() {
     assert!(!log.listed_anything());
     assert!(profile.read(".rootkey").is_some());
     assert_eq!(profile.t1_locator_payload(), Some(name(1)));
-    assert!(profile.read(".locator-01").is_some());
+    assert!(profile.read(".locator-02").is_some());
     assert!(
         profile.read(".creating").is_some(),
         "the staging database stays"

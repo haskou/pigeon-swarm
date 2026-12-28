@@ -56,7 +56,7 @@ fn snapshot(directory: &Path) -> Vec<(String, Option<Vec<u8>>)> {
 /// kind change left. No database and no staging database.
 fn plant_a_profile_whose_database_moved_away(database: &Path) {
     create(database, &key_file(0x10), Some(&locator(0x10))).unwrap();
-    pigeon_test_support::files::write(locator_path(database, 0x01), b"a hardware locator").unwrap();
+    pigeon_test_support::files::write(locator_path(database, 0x02), b"a hardware locator").unwrap();
     let mut lock = ProfileLock::acquire(database).unwrap();
     let pending = PreparedLocator::for_tests(KeyLocator::new(PENDING_NAME.to_vec()));
     let attempt = KeyFiles::new(database, &PlatformFiles)

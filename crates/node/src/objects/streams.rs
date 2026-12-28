@@ -4,12 +4,13 @@
 
 use std::collections::HashMap;
 
-use libp2p::{core::ConnectedPoint, swarm::ConnectionId};
-use pigeon_net::{blocks::serve, bulk::BulkStream};
+use libp2p::{PeerId, core::ConnectedPoint, swarm::ConnectionId};
+use pigeon_net::{blocks::serve, bulk::BulkStream, forwarding::InnerStream};
 
 use super::{budget::Requester, serve::ObjectServer};
 use crate::{
     connection_gate::{PrefixLengths, SourceKeys},
+    forwarding::ServesPaths,
     node_proof::ConnectionClass,
 };
 
@@ -67,11 +68,26 @@ impl ObjectStreams {
         tokio::spawn(async move { serve(stream, &provider).await });
     }
 
+    /// What answers a peer at the far end of a path; `None` on an instance that serves nothing.
+    pub(crate) fn of_a_path(&self) -> Option<impl ServesPaths + use<>> {
+        self.server.clone()
+    }
+
     /// Writes the summary line of the last interval ([`ObjectServer::flush_summary`]).
     pub(crate) fn flush_summary(&self) {
         if let Some(server) = &self.server {
             server.flush_summary();
         }
+    }
+}
+
+impl ServesPaths for ObjectServer {
+    /// Whoever the owner lists, a peer on a path pays like any other: it has no connection here.
+    async fn serve(self, requester: PeerId, channel: InnerStream<BulkStream>) {
+        let requester = Requester::Forwarded { peer: requester };
+        let provider = self.provider(requester, None);
+        // The path is over at its end and at its first error.
+        let _ = serve(channel, &provider).await;
     }
 }
 

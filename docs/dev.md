@@ -45,9 +45,12 @@ What `./dev <cmd...>` does:
   `*`. Git in the container trusts the mounted repo and nothing else.
 - Allocates a TTY only when stdin and stdout are terminals; pipes and CI work.
   The exit code of the command is the exit code of `./dev`.
-- Mounts a 6 GiB tmpfs at `/tmp-tests` (mode 1777). The crate-tier recipes `card-test`, `card-always-on` and `card-doc-readers` run nextest
+- Mounts a 6 GiB tmpfs at `/tmp-tests` (mode 1777). The crate-tier recipes `card-test`, `card-always-on` and `card-doc-readers` and the pass `ci` of `just test` run nextest
   with `TMPDIR=/tmp-tests`, because fsync on the disk was most of the test time (730 tests: 83.6 s on disk, 22.1 s on
-  tmpfs). Mutant copies, target dirs, `just test` (the stage gate) and the `#[ignore]` measurements stay on disk.
+  tmpfs), and beside other builds it took a test that opens 69 profiles over the 120 s limit. The mutant passes and the
+  SDK step of the end-to-end flows use it too. Target dirs, the nested-cargo pass of `just test` and the coverage report
+  stay on disk, and the CLI steps of the end-to-end flows keep profiles and node data on Docker volumes. A measurement
+  run by hand uses the disk unless its command sets `TMPDIR`.
   A run of one crate can use it too: `./dev env TMPDIR=/tmp-tests cargo nextest run -p <crate>`.
 - Sets `CARGO_BUILD_JOBS=8` by default (16-thread, 32 GiB host). A session that
   runs several builds at once sets a lower value in its environment; override per

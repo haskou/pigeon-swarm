@@ -16,16 +16,19 @@ use pigeon_platform::key_files::{
 };
 use pigeon_platform::keystore::{FactorKind, KeyLocator};
 use pigeon_store::error::{KeyFileError, StoreError};
-use pigeon_store::key_files::{KeyFile, LOCATOR_MAX_LEN, Locator};
+use pigeon_store::key_files::{KeyFile, Locator, locator_max_len};
 
 /// Selectors of the family, in the order of [`DECODERS`].
 const KEY_FILE: usize = 0;
 const LOCATOR: usize = 1;
 const DECODE: usize = 2;
 const RETIRE: usize = 3;
+const HYBRID_LOCATOR: usize = 4;
 
-/// The first T0 kind, `macos-se`.
-const T0: u8 = 0x01;
+/// The first T0 kind, `windows-tpm`.
+const T0: u8 = 0x02;
+/// The hybrid kind, `macos-se-hybrid`: its locator file may be twice as long.
+const HYBRID: u8 = 0x05;
 
 fn t1() -> u8 {
     FactorKind::OsKeychain.id()
@@ -75,11 +78,11 @@ fn list(entries: &[(AttemptOrigin, &[u8])]) -> Vec<u8> {
 
 #[test]
 fn the_fixture_has_the_files_of_each_t0_kind_and_of_t1() {
-    // The factor kinds of ADR 0008 section 2.8: `macos-se`, `windows-tpm`, `windows-tpm-rsa`,
-    // `linux-tpm`, then `os-keychain` (T1).
+    // The factor kinds of ADR 0008 section 2.8: `windows-tpm`, `windows-tpm-rsa`, `linux-tpm`,
+    // `macos-se-hybrid`, then `os-keychain` (T1).
     let kinds: Vec<u8> =
         fixture::with(|fixture| fixture.factor().iter().map(|files| files.kind).collect());
-    assert_eq!(kinds, [0x01, 0x02, 0x03, 0x04, 0x10]);
+    assert_eq!(kinds, [0x02, 0x03, 0x04, HYBRID, 0x10]);
 }
 
 #[test]
@@ -126,16 +129,34 @@ fn the_password_only_key_file_reads_with_no_locator() {
 
 #[test]
 fn a_locator_of_the_cap_reads_and_one_byte_more_is_key_loss() {
-    let mut files = factor_files(T0);
-    let suffix = SiblingFile::Locator(T0).suffix();
-    let largest = [&[0x01, T0][..], &vec![0x6C; LOCATOR_MAX_LEN - 2]].concat();
-    files.insert(suffix.clone(), largest.clone());
-    assert!(try_read(&files).is_ok());
-    files.insert(suffix, [&largest[..], &[0x6C]].concat());
-    assert!(matches!(
-        try_read(&files).err(),
-        Some(StoreError::KeyFile(KeyFileError::LocatorUnusable))
-    ));
+    for (kind, cap) in [(T0, 4096), (HYBRID, 8192)] {
+        let mut files = factor_files(kind);
+        let suffix = SiblingFile::Locator(kind).suffix();
+        let largest = [&[0x01, kind][..], &vec![0x6C; cap - 2]].concat();
+        files.insert(suffix.clone(), largest.clone());
+        assert!(try_read(&files).is_ok(), "{kind:#04x}");
+        files.insert(suffix, [&largest[..], &[0x6C]].concat());
+        assert!(
+            matches!(
+                try_read(&files).err(),
+                Some(StoreError::KeyFile(KeyFileError::LocatorUnusable))
+            ),
+            "{kind:#04x}"
+        );
+    }
+}
+
+/// The seeds of the hybrid payload are read but for the last, which has a byte after the end; the
+/// oracle of the decoder ran on each.
+#[test]
+fn the_hybrid_payload_seeds_read_up_to_the_byte_after_the_end() {
+    let [shortest, real_size, longest, too_long] = key_files::hybrid_payloads();
+    for payload in [&shortest, &real_size, &longest] {
+        assert!(run(HYBRID_LOCATOR, payload), "{} bytes", payload.len());
+        assert!(!run(HYBRID_LOCATOR, &payload[..payload.len() - 1]));
+    }
+    assert!(!run(HYBRID_LOCATOR, &too_long));
+    assert!(!run(HYBRID_LOCATOR, &[]));
 }
 
 #[test]
@@ -177,13 +198,13 @@ fn the_kind_oracle_raises_when_no_locator_is_handed_out_for_a_factor_key_file() 
 fn the_kind_oracle_raises_on_a_locator_of_another_kind() {
     let files = factor_files(T0);
     let (key_file, _locator) = read(&files);
-    let other = Locator::new(0x02, b"pigeon-fuzz key_files locator".to_vec()).expect("a locator");
+    let other = Locator::new(0x03, b"pigeon-fuzz key_files locator".to_vec()).expect("a locator");
     key_files::check_unlock_read("control", &key_file, Some(&other), &files);
 }
 
 #[test]
 fn the_unlock_read_oracles_pass_the_files_of_every_factor_kind() {
-    for kind in [0x01, 0x02, 0x03, 0x04, t1()] {
+    for kind in [T0, 0x03, 0x04, HYBRID, t1()] {
         let files = factor_files(kind);
         let (key_file, locator) = read(&files);
         key_files::check_unlock_read("control", &key_file, locator.as_ref(), &files);
@@ -393,10 +414,12 @@ fn the_seeds_reach_one_byte_past_every_cap_of_the_family() {
     assert!(!run(DECODE, &over));
     assert!(seed_body(&seeds, RETIRE, 2 + ATTEMPT_LIST_MAX_LEN).is_some());
     assert!(seed_body(&seeds, RETIRE, 3 + ATTEMPT_LIST_MAX_LEN).is_some());
-    let locator = seed_body(&seeds, LOCATOR, 2 + LOCATOR_MAX_LEN).expect("the largest locator");
-    assert!(run(LOCATOR, &locator));
-    let over = seed_body(&seeds, LOCATOR, 3 + LOCATOR_MAX_LEN).expect("a locator past the cap");
-    assert!(!run(LOCATOR, &over));
+    for cap in [locator_max_len(T0), 8192] {
+        let locator = seed_body(&seeds, LOCATOR, 2 + cap).expect("the largest locator");
+        assert!(run(LOCATOR, &locator), "{cap}");
+        let over = seed_body(&seeds, LOCATOR, 3 + cap).expect("a locator past the cap");
+        assert!(!run(LOCATOR, &over), "{cap}");
+    }
 }
 
 #[test]

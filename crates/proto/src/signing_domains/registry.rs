@@ -170,12 +170,18 @@ const OTHER_PIGEON_STRINGS: &[(&[u8], Kind)] = &[
     (b"pigeon.unlock.v1", Kind::HkdfInfo),
     (b"pigeon.unlock.nopw.v1", Kind::HkdfInfo),
     (b"pigeon.unlock.pwonly.v1", Kind::HkdfInfo),
+    // Withdrawn with its peer point below: the factor kind 0x01, a P-256 key alone.
     (b"pigeon.factor.macos-se.v1", Kind::HkdfInfo),
+    (b"pigeon.factor.macos-se-hybrid.v1", Kind::HkdfInfo),
     (b"pigeon.factor.windows-tpm.v1", Kind::HkdfInfo),
     (b"pigeon.factor.windows-tpm-rsa.v1", Kind::HkdfInfo),
     (b"pigeon.factor.linux-tpm.v1", Kind::HkdfInfo),
     (b"pigeon.factor.os-keychain.v1", Kind::HkdfInfo),
     (b"pigeon.factor.macos-se.peer.v1", Kind::HashToCurveDst),
+    (
+        b"pigeon.factor.macos-se-hybrid.peer.v1",
+        Kind::HashToCurveDst,
+    ),
     (b"pigeon.factor.windows-tpm.peer.v1", Kind::HashToCurveDst),
     (b"pigeon.factor.linux-tpm.input.v1", Kind::HardwareInput),
     (
@@ -316,6 +322,10 @@ pub(super) const DESIGNED_NOT_YET_IN_CODE: &[&str] = &[
     // [A12] The ML-DSA-65 identity key seed label, withdrawn when the identity
     // key moved to ML-DSA-87 (spec §3.13.2): it stays here for good.
     "pigeon.identity-pq.v1",
+    // The label and the peer point DST of the factor kind 0x01, withdrawn before any
+    // wrap of it existed (ADR 0008 section 2.8 rule 4): they stay here for good.
+    "pigeon.factor.macos-se.v1",
+    "pigeon.factor.macos-se.peer.v1",
 ];
 
 /// The first byte of every serialized libsignal public key that the identity

@@ -13,8 +13,9 @@
 //! and 8 of those connections stay open while nothing runs on them. Every connection of the
 //! instance has passed the network key, so a peer without the key neither forwards here nor is
 //! forwarded to. The connections that this instance dialed stay open at its own end, whatever
-//! the option says, so that a forwarder can reach it. It serves no path yet, so it refuses a
-//! stream that another member forwards to it.
+//! the option says, so that a forwarder can reach it: it serves the objects of the network on
+//! the paths that come there ([`Target`]). Its own pulls use the members with a connection as
+//! forwarders to a listed peer that it cannot dial.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -41,10 +42,12 @@ use tokio::task::{Id, JoinError, JoinSet};
 use super::{OpenedNetwork, PrivateBehaviour, PrivateBehaviourEvent, transport::private_transport};
 use crate::{
     config::{Config, PeerAddr},
-    forwarding::{Forwarder, ForwardingCounts, LinkSource, SecondHop, TargetAdmission},
+    forwarding::{
+        Ends, Forwarder, ForwardingCounts, LinkSource, OwnEnd, PrivateEnds, SecondHop, Target,
+    },
     listen_address::with_local_peer_id,
     node::{NodeError, SUMMARY_INTERVAL, reserve_listen_port},
-    objects::{ListedPeers, ObjectServing, ObjectStreams, PullLinks},
+    objects::{ListedPeers, ObjectServing, ObjectStreams, PullLinks, ThroughOthers},
     port_registry::{PortLease, PortRegistry},
 };
 
@@ -89,9 +92,9 @@ pub struct PrivateInstance {
     objects: ObjectStreams,
     /// The connections and the dials of the pulls of this network.
     pulls: PullLinks,
-    /// The connections over which other members can bring a path to this instance: those
-    /// that it dialed.
-    target: TargetAdmission,
+    /// Serves the members that reach this instance only through another one. Its links are the
+    /// connections that this instance dialed.
+    target: Target,
     /// The port of the listener, held in the registry while the instance lives.
     _port: Option<PortLease>,
 }
@@ -127,14 +130,20 @@ impl PrivateInstance {
         let forwarding = config
             .member_forwarding(PathNetwork::Private)
             .map_err(NodeError::build)?;
-        let target = TargetAdmission::new(&forwarding.limits, listed.clone());
-        let pulls = PullLinks::new(bulk.per_connection(), Some(listed.clone()));
-        let forwarder = Forwarder::new(
-            forwarding,
-            keypair.peer_id(),
-            prefixes,
-            LinkSource::Dialed(listed),
-        );
+        let limits = forwarding.limits;
+        let end = OwnEnd {
+            inner: keypair
+                .path_end(None, limits.handshake())
+                .map_err(NodeError::build)?,
+            judge: Ends::Private(PrivateEnds),
+            limits,
+        };
+        let own = keypair.peer_id();
+        let links = LinkSource::Dialed(listed.clone());
+        let forwarder = Forwarder::new(forwarding, own, prefixes, links);
+        let through = ThroughOthers::new(own, end.clone(), forwarder.first_hops(), None);
+        let target = Target::new(end, listed.clone());
+        let pulls = PullLinks::new(bulk.per_connection(), Some(listed)).going(through);
         let windows = TransportWindows::node(streams);
         let mut swarm = SwarmBuilder::with_existing_identity(keypair.for_swarm())
             .with_tokio()
@@ -234,7 +243,7 @@ impl PrivateInstance {
         }
     }
 
-    /// Opens the second hop that a path asked for. A private network has no classes: a
+    /// Opens the hop that a path asked for. A private network has no classes: a
     /// peer with its key is a member.
     fn open_second_hop(&mut self, hop: SecondHop) {
         let bulk = &mut self.swarm.behaviour_mut().bulk;
@@ -311,7 +320,7 @@ impl PrivateInstance {
                 }
                 event => {
                     if let Some(event) = self.pulls.take(event) {
-                        self.forwarder.on_bulk_event(event, |_| None);
+                        self.on_forwarding_event(event);
                     }
                 }
             },
@@ -327,6 +336,16 @@ impl PrivateInstance {
             _ => {}
         }
         None
+    }
+
+    /// An event of a bulk stream that is no stream of the block protocol: one on a link is for
+    /// the target, and any other for the forwarder.
+    fn on_forwarding_event(&mut self, event: BulkEvent) {
+        let server = self.objects.of_a_path();
+        let event = self.target.take(event, &self.forwarder, |_| None, server);
+        if let Some(event) = event {
+            self.forwarder.on_bulk_event(event, |_| None);
+        }
     }
 
     fn report_address(&self, address: Multiaddr) {

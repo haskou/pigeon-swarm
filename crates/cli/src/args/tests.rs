@@ -17,10 +17,10 @@ use pigeon_sdk::{
 
 use super::{
     AcceptInvitationArgs, AccountIdBytes, AddContactArgs, AnswerChangeArgs, ApproveLinkArgs,
-    ChangePasswordArgs, Cli, Command, ContactDevicesArgs, CreateIdentityArgs, DeleteHistoryArgs,
-    HistoryRetentionArgs, JoinNetworkArgs, LinkDeviceArgs, ListNetworksArgs, NodeIdArgs,
-    ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, ResendFirstPublicationArgs, SeenChange,
-    SendArgs, TrustArgs, UnlockArgs,
+    ChangePasswordArgs, Cli, Command, ContactDevicesArgs, ContactSource, CreateIdentityArgs,
+    DeleteHistoryArgs, HistoryRetentionArgs, JoinNetworkArgs, LinkDeviceArgs, ListNetworksArgs,
+    NodeIdArgs, ReceiveArgs, RecoverArgs, RecoverMode, ResendArgs, ResendFirstPublicationArgs,
+    SeenChange, SendArgs, TrustArgs, UnlockArgs,
 };
 
 const NODE: &str = "/ip4/127.0.0.1/tcp/1/p2p/12D3KooWD3eckifWpRn9wQpMG9R9hX3sD158z7EqHWmweQAJU5SA";
@@ -532,8 +532,38 @@ fn add_contact_reads_the_profile_the_password_file_and_the_card() {
     ]);
     assert_eq!(args.profile.profile, path("p"));
     assert_eq!(args.profile.password_file, Some(path("pass")));
-    assert_eq!(args.card, path("bob.card"));
+    assert!(
+        matches!(&args.contact, ContactSource::Card(card) if *card == path("bob.card")),
+        "{:?}",
+        args.contact
+    );
     assert_eq!(args.network.0, b"public");
+}
+
+/// A full username in its canonical text.
+const USERNAME: &str = "alice#0123-4567-89AB-CDEF";
+
+#[test]
+fn add_contact_reads_a_full_username_as_the_sdk_does_with_its_node_and_network() {
+    let typed = " Alice#0123456789abcdef ";
+    let args = add_contact(&[
+        "add-contact",
+        "--profile",
+        "p",
+        "--username",
+        typed,
+        "--node",
+        NODE,
+        "--network",
+        "6e31",
+    ]);
+
+    let ContactSource::Username { username, node } = &args.contact else {
+        panic!("{:?}", args.contact);
+    };
+    assert_eq!(username.to_string(), USERNAME);
+    assert_eq!(node, NODE);
+    assert_eq!(args.network.0, b"n1");
 }
 
 #[test]
@@ -555,10 +585,12 @@ fn add_contact_takes_one_network_and_refuses_text_that_is_not_hexadecimal() {
 }
 
 #[test]
-fn add_contact_requires_a_profile_and_a_card() {
+fn add_contact_requires_a_profile_a_contact_and_the_node_of_a_username() {
     for arguments in [
         vec!["add-contact", "--card", "c"],
         vec!["add-contact", "--profile", "p"],
+        vec!["add-contact", "--profile", "p", "--node", NODE],
+        vec!["add-contact", "--profile", "p", "--username", USERNAME],
     ] {
         assert_eq!(
             refusal(&arguments).kind(),
@@ -569,17 +601,19 @@ fn add_contact_requires_a_profile_and_a_card() {
 }
 
 #[test]
-fn add_contact_takes_no_node() {
-    let error = refusal(&[
-        "add-contact",
-        "--profile",
-        "p",
-        "--card",
-        "c",
-        "--node",
-        "x",
-    ]);
-    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+fn add_contact_takes_a_card_alone() {
+    let with_card = ["add-contact", "--profile", "p", "--card", "c"];
+    for others in [
+        vec!["--node", NODE],
+        vec!["--username", USERNAME, "--node", NODE],
+    ] {
+        let arguments = [&with_card, others.as_slice()].concat();
+        assert_eq!(
+            refusal(&arguments).kind(),
+            ErrorKind::ArgumentConflict,
+            "{arguments:?}"
+        );
+    }
 }
 
 // ---- accept-invitation ------------------------------------------------------
@@ -1907,7 +1941,7 @@ fn resend_first_publication_refuses_a_missing_profile_and_a_seed_or_device_flag(
 // ---- --allow-internal-addresses ---------------------------------------------
 
 /// A valid command line of each command that dials, without the switch.
-const DIALING_COMMANDS: [&[&str]; 11] = [
+const DIALING_COMMANDS: [&[&str]; 12] = [
     &[
         "send",
         "--profile",
@@ -1942,6 +1976,15 @@ const DIALING_COMMANDS: [&[&str]; 11] = [
         "me.card",
     ],
     &["add-contact", "--profile", "p.db", "--card", "c.card"],
+    &[
+        "add-contact",
+        "--profile",
+        "p.db",
+        "--username",
+        USERNAME,
+        "--node",
+        NODE,
+    ],
     &[
         "create-identity",
         "--profile",

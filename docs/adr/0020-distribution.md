@@ -175,8 +175,8 @@ Rules:
   (`security-framework` persistent keys, K4) needs an app signed with a Developer ID, a provisioning profile and the
   `keychain-access-groups` entitlement, so on route B the T0 tier exists only in builds signed with our identity and
   development and CI builds (ad-hoc signed) fall to T2, because the macOS T1 store is also only for a build with an
-  Apple-issued signature (ADR 0008 section 2.3 rule 3). Which route is used is ADR 0008 D1 and stays open; this
-  ADR assumes neither. For either route the packaging work must test, on Apple hardware, which tier a **downloaded,
+  Apple-issued signature (ADR 0008 section 2.3 rule 3). **ADR 0008 D1 chose route A** on 2026-12-23, so
+  route B is not built. The packaging work must still test, on Apple hardware, which tier a **downloaded,
   notarised, hardened-runtime build** reaches (the hardened runtime and the entitlement list of the previous bullet
   can change what the shim may do; the Rust binding was not run in S6).
 - **Mac App Store.** Possible later (Q5). It requires the App Sandbox, which constrains the Keychain access group,
@@ -335,8 +335,7 @@ Negative / accepted:
   digests across two runs, which is weaker than a pinned image.
 - On Play and the App Store the installed app is not the app we built (re-signing, re-encryption). Users who care
   verify the direct builds.
-- If ADR 0008 chooses route B, the macOS T0 tier exists only in builds signed with our identity (route A does not
-  depend on signing, 4.1); the Linux T0 tier is likely lost in Flatpak (4.3).
+- The macOS T0 tier does not depend on signing (route A of ADR 0008, 4.1); the Linux T0 tier is likely lost in Flatpak (4.3).
 - **Residual risk of the sign stage on macOS, Windows and iOS.** These are built outside Docker and cannot yet be
   rebuilt independently bit for bit. Signing therefore trusts that the release owner's host built the approved commit
   (3.3 rule 2a) with the recorded tools. A compromised release host can sign a modified binary. The mitigations are
@@ -373,7 +372,7 @@ Q1 to Q5 block the first release. Each has a recommendation; none is a value inv
 | Q6 | Where do direct downloads live (a host of ours conflicts with "no URLs of our own"), and may the client announce new versions (U1)? | Host on a code-hosting release page the release owner already uses; U0 now, U1 later. |
 | Q7 | Legal advice on (a) AGPL-3.0 and Apple's App Store terms: libsignal is AGPL-3.0 and its copyright holder is Signal, not us, so we cannot grant an App Store exception for its code (source 10, which concerns an older Signal licence and is no ruling); (b) encryption export filings. | Obtain advice before any iOS or Mac App Store work. We have identified no licence conflict for Google Play or the Microsoft Store (Signal itself is on Play); that is not legal advice, and confirming it is part of the advice asked. |
 | Q8 | Which CPU architectures: Windows Arm64, Android `armv7`/`x86_64`, Linux `aarch64`? | Windows x64, Android arm64, Linux x64 and arm64 first. |
-| Q9 | Which Mac and Windows host does the release use (the release owner's own machines, or hosted runners that would handle our build inputs but never keys)? ADR 0008 D1 (route A or B) is a related open question. | The release owner's own machines for the sign stage; hosted runners only for the build stage and only for a public repository. |
+| Q9 | Which Mac and Windows host does the release use (the release owner's own machines, or hosted runners that would handle our build inputs but never keys)? The macOS route of ADR 0008 D1 is decided: route A. | The release owner's own machines for the sign stage; hosted runners only for the build stage and only for a public repository. |
 
 ## 10. Sources (read 2026-10-24; vendor pages move, re-read when the work starts)
 

@@ -29,8 +29,8 @@ const ON: [&str; 4] = [
 ];
 
 /// Another member of the network, whose swarm runs in a task.
-struct Member {
-    id: PeerId,
+pub(super) struct Member {
+    pub(super) id: PeerId,
     asks: mpsc::UnboundedSender<()>,
     opened: mpsc::UnboundedReceiver<Result<BulkStream, OpenFailure>>,
     /// The streams that the instance opened to it.
@@ -46,14 +46,14 @@ impl Drop for Member {
 }
 
 /// A member that has no connection yet.
-struct Joining {
+pub(super) struct Joining {
     swarm: Swarm<BulkBehaviour>,
     place: Place,
 }
 
 impl Joining {
     /// With the network key of the byte `key`.
-    fn new(key: u8) -> Self {
+    pub(super) fn new(key: u8) -> Self {
         let mut place = Place::new();
         place.seal(&network(0x0a), key);
         let mut opened = place.open(&config(&LOOPBACK_A)).unwrap();
@@ -80,8 +80,24 @@ impl Joining {
 
     /// Dials `address` and runs.
     fn run(mut self, address: &Multiaddr) -> Member {
-        let id = self.id();
         self.swarm.dial(address.clone()).unwrap();
+        self.start()
+    }
+
+    /// Runs where another node dials it, at the address that comes with it.
+    pub(super) async fn listen(mut self) -> (Member, Multiaddr) {
+        let any = "/ip4/127.0.0.1/tcp/0".parse().unwrap();
+        self.swarm.listen_on(any).unwrap();
+        let address = loop {
+            if let SwarmEvent::NewListenAddr { address, .. } = self.swarm.select_next_some().await {
+                break with_local_peer_id(address, self.id());
+            }
+        };
+        (self.start(), address)
+    }
+
+    fn start(mut self) -> Member {
+        let id = self.id();
         let (asks, mut asked) = mpsc::unbounded_channel();
         let (opened, opened_here) = mpsc::unbounded_channel();
         let (inbound, inbound_here) = mpsc::unbounded_channel();
@@ -125,14 +141,17 @@ impl Joining {
 
 impl Member {
     /// A new member with a connection to `instance` at `address`, and its connection.
-    async fn join(instance: &mut PrivateInstance, address: &Multiaddr) -> (Self, ConnectionId) {
+    pub(super) async fn join(
+        instance: &mut PrivateInstance,
+        address: &Multiaddr,
+    ) -> (Self, ConnectionId) {
         let member = Joining::new(7).run(address);
         let connection = connection_of(instance, member.id).await;
         (member, connection)
     }
 
     /// A stream to the instance on which nothing is written yet.
-    async fn stream(&mut self) -> BulkStream {
+    pub(super) async fn stream(&mut self) -> BulkStream {
         self.asks.send(()).unwrap();
         self.opened.recv().await.unwrap().expect("a stream")
     }
@@ -146,7 +165,7 @@ impl Member {
     }
 
     /// The path to `target` that the instance gives, or its refusal.
-    async fn path_to(&mut self, target: PeerId) -> Result<BulkStream, HopCode> {
+    pub(super) async fn path_to(&mut self, target: PeerId) -> Result<BulkStream, HopCode> {
         let mut stream = self.stream().await;
         let answer = ask_hop(&mut stream, &request(target), WAIT).await;
         match answer.expect("an answer") {
@@ -172,7 +191,7 @@ impl Member {
     }
 }
 
-fn request(target: PeerId) -> HopFrame {
+pub(super) fn request(target: PeerId) -> HopFrame {
     HopFrame {
         kind: HopKind::Request,
         inner: InnerProtocol::Blocks,

@@ -8,14 +8,14 @@ use pigeon_store::key_files::PlatformFiles;
 
 #[test]
 fn each_file_a_stopped_removal_can_leave_is_seen_alone() {
-    let mut leftovers: Vec<(String, Vec<u8>)> = (1_u8..=4)
+    let mut leftovers: Vec<(String, Vec<u8>)> = (2_u8..=5)
         .map(|kind| (format!(".locator-{kind:02x}"), vec![1, kind, 7]))
         .collect();
     leftovers.push((".locator-10".to_owned(), t1_locator_bytes(1)));
     leftovers.push((".t1-attempts".to_owned(), b"any bytes".to_vec()));
     leftovers.push((".locator-10".to_owned(), vec![0; 5000]));
 
-    for file in [".rootkey", ".locator-01", ".locator-10", ".t1-attempts"] {
+    for file in [".rootkey", ".locator-02", ".locator-10", ".t1-attempts"] {
         for temporary in [".tmp", ".tmp-3"] {
             leftovers.push((format!("{file}{temporary}"), b"a sealed wrap".to_vec()));
         }

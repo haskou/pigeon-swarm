@@ -12,7 +12,10 @@
 //! raw output of another length, or all zero, is refused before HKDF as an
 //! adapter fault, by an OR that does not branch on the bytes (section 2.8 rule
 //! 2). [`Factor`] is a locked block with no `Debug`, `Display`, `Clone`,
-//! `Serialize` or byte getter; only `unlock` reads it.
+//! `Serialize` or byte getter; only `unlock` reads it. A kind with two results
+//! has its row and its derive in [`hybrid`]; here it has none.
+
+pub mod hybrid;
 
 use core::fmt;
 
@@ -32,7 +35,6 @@ const RAW_LENGTH_32: usize = 32;
 const RAW_LENGTH_RSA_2048: usize = 256;
 
 /// HKDF `info` of each kind (ADR 0008 section 2.8).
-const LABEL_MACOS_SE: &[u8] = b"pigeon.factor.macos-se.v1";
 const LABEL_WINDOWS_TPM: &[u8] = b"pigeon.factor.windows-tpm.v1";
 const LABEL_WINDOWS_TPM_RSA: &[u8] = b"pigeon.factor.windows-tpm-rsa.v1";
 const LABEL_LINUX_TPM: &[u8] = b"pigeon.factor.linux-tpm.v1";
@@ -68,11 +70,10 @@ struct Row {
 }
 
 impl Row {
-    /// The row of `kind`; `None` for `none` (no factor, no adapter) and for any
-    /// kind this build does not know.
+    /// The row of `kind`; `None` for `none` (no factor, no adapter), for a
+    /// hybrid kind and for any kind this build does not know.
     const fn of(kind: FactorKind) -> Option<Self> {
         let (shape, raw_length, label) = match kind {
-            FactorKind::MacosSe => (InputShape::EcdhPeer, RAW_LENGTH_32, LABEL_MACOS_SE),
             FactorKind::WindowsTpm => (InputShape::EcdhPeer, RAW_LENGTH_32, LABEL_WINDOWS_TPM),
             FactorKind::WindowsTpmRsa => (
                 InputShape::RsaDigest,
@@ -142,10 +143,12 @@ pub enum FactorFailure {
     /// The adapter reported a failure, in the two classes of ADR 0008 section
     /// 2.3 rule 1.
     Source(FactorSourceError),
-    /// A source of kind `none` or of a kind this build does not know, or an
-    /// input of another shape than the kind takes.
+    /// A source of kind `none` or of a kind this build does not know, an input
+    /// of another shape than the kind takes, or a kind with one result where two
+    /// are asked for (and the reverse).
     WrongAdapter,
-    /// A raw output of the wrong length or of all zero bytes (no HKDF ran).
+    /// A raw output that cannot be a factor (no HKDF ran): the wrong length or
+    /// all zero bytes, of a half too, or two equal halves.
     AdapterFault,
     /// An internal step failed (unreachable in practice).
     Internal,
@@ -219,32 +222,34 @@ pub fn of_t1_value(value: &T1Value) -> Result<Factor, FactorFailure> {
 }
 
 /// ADR 0008 section 2.8 rule 2: the adapter wrote exactly the kind's length
-/// and the bytes are not all zero. The OR over the bytes does not branch on
-/// them; only its result is compared, in constant time.
+/// and the bytes are not all zero.
 fn check_raw_output(
     raw: &RawOutput,
     written: usize,
     expected_length: usize,
 ) -> Result<(), FactorFailure> {
-    if written != expected_length || raw.len() != expected_length {
-        return Err(FactorFailure::AdapterFault);
-    }
-    let accumulated = raw
-        .bytes()
-        .iter()
-        .fold(0_u8, |accumulated, byte| accumulated | byte);
-    if bool::from(accumulated.ct_eq(&0)) {
+    if written != expected_length || raw.len() != expected_length || is_all_zero(raw.bytes()) {
         return Err(FactorFailure::AdapterFault);
     }
     Ok(())
 }
 
-/// `HKDF-SHA256(salt = none, IKM = raw, info = label, L = 32)` (ADR 0008
-/// section 2.8 rule 1), written in place into the factor's locked block.
-fn expand(raw: &RawOutput, label: &[u8]) -> Result<Factor, FactorFailure> {
+/// Whether every byte is zero. The OR over the bytes does not branch on them;
+/// only its result is compared, in constant time.
+fn is_all_zero(bytes: &[u8]) -> bool {
+    let accumulated = bytes
+        .iter()
+        .fold(0_u8, |accumulated, byte| accumulated | byte);
+    accumulated.ct_eq(&0).into()
+}
+
+/// `HKDF-SHA256(salt = none, IKM = raw, info, L = 32)` (ADR 0008 section 2.8
+/// rule 1), written in place into the factor's locked block. `info` starts with
+/// the label of the kind.
+fn expand(raw: &RawOutput, info: &[u8]) -> Result<Factor, FactorFailure> {
     let mut factor = Factor::zeroed();
     hkdf::Hkdf::<Sha256>::new(None, raw.bytes())
-        .expand(label, factor.0.fill_in_place())
+        .expand(info, factor.0.fill_in_place())
         .map_err(|_| FactorFailure::Internal)?;
     Ok(factor)
 }

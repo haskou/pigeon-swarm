@@ -10,9 +10,9 @@ use pigeon_store::key_files::{KeyFiles, LOCATOR_MAX_LEN, PlatformFiles};
 fn the_files_are_named_after_the_database_and_the_kind() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
+    create(&database, &key_file(0x02), Some(&locator(0x02))).unwrap();
     assert!(directory.path().join("profile.db.rootkey").exists());
-    assert!(directory.path().join("profile.db.locator-01").exists());
+    assert!(directory.path().join("profile.db.locator-02").exists());
 }
 
 #[test]
@@ -32,19 +32,19 @@ fn a_profile_reads_back_with_the_locator_of_its_kind() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
-    create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
+    create(&database, &key_file(0x02), Some(&locator(0x02))).unwrap();
     let (read, found) = files.read_for_unlock().unwrap();
-    assert!(read == key_file(0x01));
-    assert_eq!(found, Some(locator(0x01)));
+    assert!(read == key_file(0x02));
+    assert_eq!(found, Some(locator(0x02)));
 }
 
 #[test]
 fn the_key_file_and_the_locator_are_created_owner_only() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
-    create(&database, &key_file(0x01), Some(&locator(0x01))).unwrap();
+    create(&database, &key_file(0x02), Some(&locator(0x02))).unwrap();
     assert!(is_owner_only(&key_file_path(&database)).unwrap());
-    assert!(is_owner_only(&locator_path(&database, 0x01)).unwrap());
+    assert!(is_owner_only(&locator_path(&database, 0x02)).unwrap());
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn an_unusable_locator_is_key_loss_and_nothing_is_deleted() {
         Vec::new(),
         vec![1],
         vec![2, 0x10, 9],
-        vec![1, 0x01, 9],
+        vec![1, 0x02, 9],
         oversized,
     ] {
         pigeon_test_support::files::write(&path, &content).unwrap();
@@ -134,7 +134,7 @@ fn a_locator_of_another_kind_does_not_stand_in_for_the_missing_one() {
     let files = KeyFiles::new(&database, &PlatformFiles).unwrap();
     create(&database, &key_file(0x10), Some(&locator(0x10))).unwrap();
     pigeon_test_support::files::remove_file(locator_path(&database, 0x10)).unwrap();
-    pigeon_test_support::files::write(locator_path(&database, 0x01), [1, 0x01, 7]).unwrap();
+    pigeon_test_support::files::write(locator_path(&database, 0x02), [1, 0x02, 7]).unwrap();
     assert_eq!(
         files.read_for_unlock().err(),
         Some(StoreError::KeyFile(KeyFileError::LocatorUnusable))

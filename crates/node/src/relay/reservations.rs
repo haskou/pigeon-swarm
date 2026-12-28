@@ -208,6 +208,15 @@ impl<P> Reservations<P> {
         }
     }
 
+    /// The connection of the reservation that runs as `listener`; `None` for any other
+    /// listener.
+    #[must_use]
+    pub fn connection_of(&self, listener: ListenerId) -> Option<ConnectionId> {
+        self.listeners
+            .get(&listener)
+            .map(|(connection, _)| *connection)
+    }
+
     /// `listener` ended at `now`: the relay refused (`refused`), or the reservation is lost.
     /// A listener that is none of these is ignored.
     pub fn listener_closed(&mut self, listener: ListenerId, refused: bool, now: Instant) {

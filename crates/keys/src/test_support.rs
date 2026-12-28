@@ -23,6 +23,7 @@ use crate::curve::{
     CurvePublicKey, GROUP_ORDER_LE, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN,
 };
 use crate::error::{KeysError, internal};
+use crate::kem::ML_KEM_1024_KEY_TYPE;
 use crate::kyber_store::HeldKyberPreKeys;
 use crate::message::SignalCiphertext;
 use crate::ready::run_ready;
@@ -105,6 +106,26 @@ pub fn real_kyber1024_pair_bytes<R: CryptoRng>(rng: &mut R) -> (Vec<u8>, Vec<u8>
         pair.public_key.serialize().to_vec(),
         pair.secret_key.serialize().to_vec(),
     )
+}
+
+/// The shared secret that libsignal decapsulates from `ciphertext`, the 1568
+/// bytes of FIPS 203, with the serialized ML-KEM-1024 `secret_key` (type byte
+/// first). A changed ciphertext of that length gives the implicit-rejection
+/// secret, not an error.
+///
+/// # Errors
+///
+/// [`KeysError::Internal`] for a key or a ciphertext libsignal does not read.
+pub fn decapsulated_secret(
+    secret_key: &[u8],
+    ciphertext: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, KeysError> {
+    let secret_key = kem::SecretKey::deserialize(secret_key).map_err(internal)?;
+    let typed = [&[ML_KEM_1024_KEY_TYPE], ciphertext].concat();
+    let shared = secret_key
+        .decapsulate(&typed.into_boxed_slice())
+        .map_err(internal)?;
+    Ok(Zeroizing::new(shared.into_vec()))
 }
 
 /// Whether libsignal alone verifies `signature` under the canonical key `key`,

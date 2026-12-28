@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use pigeon_sdk::{
     ContactDeviceChangeKind, DeviceId, NoticeAnswer, RetentionSetting,
+    handle::FullHandle,
     node_address::{NodeEndpoint, ThirdPartyAddresses},
     profile::FirstRunChoice,
 };
@@ -56,13 +57,14 @@ pub enum Command {
     /// Register an inbox on `--node`, write the contact card, wait for one
     /// message and print it (or check it with `--expect-stdin`).
     Receive(ReceiveArgs),
-    /// Add the contact a contact card names: check its records on the card's
-    /// nodes, store it unverified and print its safety number.
+    /// Add the contact that a contact card or a full username names: check its
+    /// records, store it unverified and print its safety number.
     ///
-    /// The card is only a claim. The command asks the card's nodes for the
-    /// account's `IdentityDoc` and `DeviceList` and stores the contact only when
-    /// the account is the hash of the verified identity key; a card whose records
-    /// do not verify stores nothing and prints no number. The contact is added
+    /// The person hands you a card; a full username is looked up at `--node`.
+    /// Both are only a claim. The command asks the nodes of the card, or
+    /// `--node`, for the account's `IdentityDoc` and `DeviceList` and stores the
+    /// contact only when the account is the hash of the verified identity key;
+    /// records that do not verify print no number. The contact is added
     /// unverified: compare the 60 digits it prints with the contact over a
     /// channel you trust, such as a call. Nothing is sent to the contact.
     AddContact(AddContactArgs),
@@ -303,14 +305,28 @@ pub struct ReceiveArgs {
 pub struct AddContactArgs {
     /// The profile of this device.
     pub profile: ProfileArgs,
-    /// Contact card of the contact (written by their `--card-out`).
-    pub card: PathBuf,
-    /// The network the nodes of the card are asked in, and no other one, as the hexadecimal of its
-    /// id (1 to 255 bytes); the public one when the flag is not given.
+    /// Whom to add.
+    pub contact: ContactSource,
+    /// The network the nodes are asked in, and no other one, as the hexadecimal of its id (1 to
+    /// 255 bytes); the public one when the flag is not given.
     pub network: NetworkIdBytes,
-    /// No node is typed for `add-contact`: every address it dials is one the card wrote, judged
-    /// as [`DialArgs`] says.
+    /// How the addresses that a card wrote are judged; see [`DialArgs`].
     pub dial: DialArgs,
+}
+
+/// What names the contact of `add-contact`.
+#[derive(Debug)]
+pub enum ContactSource {
+    /// A contact card (written by the `--card-out` of the contact). Every address it holds was
+    /// written by someone else.
+    Card(PathBuf),
+    /// A full username, looked up at one node.
+    Username {
+        /// The full username, read by the parser of the SDK.
+        username: FullHandle,
+        /// The node to ask: a multiaddr ending in `/p2p/<peer-id>`.
+        node: String,
+    },
 }
 
 /// Arguments of `accept-invitation`.

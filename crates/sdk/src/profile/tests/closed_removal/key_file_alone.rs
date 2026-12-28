@@ -46,7 +46,7 @@ fn a_key_file_that_is_alone_goes_and_the_profile_beside_it_stays_byte_for_byte()
     let kept_items = store.item_names();
     let before = everything_in(directory.path());
     let gone = key_file_alone(&store, directory.path(), "gone.db");
-    for suffix in ["-wal", "-shm", "-journal", ".locator-01"] {
+    for suffix in ["-wal", "-shm", "-journal", ".locator-02"] {
         files::write(sibling(&gone, suffix), b"left by a crash").unwrap();
     }
 
@@ -97,7 +97,7 @@ fn every_state_but_a_key_file_that_is_alone_answers_none_and_changes_nothing() {
             files::write(sibling(path, ".creating"), b"half written").unwrap();
         }),
         ("the locator of a hardware key alone", |_, path| {
-            files::write(sibling(path, ".locator-01"), [1, 1, 7]).unwrap();
+            files::write(sibling(path, ".locator-02"), [1, 2, 7]).unwrap();
         }),
         ("the locator of a key-store item alone", |_, path| {
             files::write(sibling(path, ".locator-10"), [1, 0x10, 7]).unwrap();
@@ -239,10 +239,10 @@ fn a_call_stopped_at_any_file_is_finished_by_the_next_or_finds_no_key_file() {
         SiblingFile::Shm,
         SiblingFile::Journal,
         SiblingFile::KeyFile,
-        SiblingFile::Locator(0x01),
         SiblingFile::Locator(0x02),
         SiblingFile::Locator(0x03),
         SiblingFile::Locator(0x04),
+        SiblingFile::Locator(0x05),
         SiblingFile::Locator(0x10),
     ];
     for file in siblings {

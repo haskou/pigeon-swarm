@@ -57,7 +57,7 @@ pub(crate) fn unusable_t1_locators() -> Vec<Vec<u8>> {
     vec![
         oversized,
         vec![2, 0x10, 1, 2, 3],
-        vec![1, 0x01, 1, 2, 3],
+        vec![1, 0x02, 1, 2, 3],
         vec![1, 0x10],
         Vec::new(),
         b"left by a crash".to_vec(),

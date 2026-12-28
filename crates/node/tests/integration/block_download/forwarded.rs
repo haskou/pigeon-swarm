@@ -45,17 +45,17 @@ const TARGET: u8 = 2;
 /// The forwarders are the peers from here on.
 const FORWARDERS: u8 = 10;
 
-pub(super) fn key(name: u8) -> Keypair {
+pub(crate) fn key(name: u8) -> Keypair {
     Keypair::ed25519_from_bytes([name; 32]).expect("a key")
 }
 
-pub(super) fn peer(name: u8) -> PeerId {
+pub(crate) fn peer(name: u8) -> PeerId {
     key(name).public().to_peer_id()
 }
 
 /// The gate of an end that takes one peer.
 #[derive(Clone, Copy)]
-pub(super) struct Only(pub(super) PeerId);
+pub(crate) struct Only(pub(crate) PeerId);
 
 impl PathJudge for Only {
     fn admits_key(&self, _: &PeerId) -> bool {
@@ -68,7 +68,7 @@ impl PathJudge for Only {
 }
 
 /// The end of the peer `name` in the inner channel of a private network.
-pub(super) fn inner(name: u8) -> InnerEnd {
+pub(crate) fn inner(name: u8) -> InnerEnd {
     InnerEnd::new(&key(name), None, HANDSHAKE).expect("a certificate")
 }
 

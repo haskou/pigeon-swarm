@@ -2,10 +2,15 @@
 //! The forwarder of one running instance (ADR 0040): it takes the streams that the
 //! swarm loop hands it and carries each path in a task of its own.
 //!
-//! [`Forwarder`] stays in the loop. It knows the connections, opens the second hop on
-//! the link that a task names, and never waits. It dials nobody: a target without a
+//! [`Forwarder`] stays in the loop. It knows the connections, opens the hops on the
+//! connections that the tasks name, and never waits. It dials nobody: a target without a
 //! link is unavailable. A path has its place from the moment its stream is negotiated
 //! until its task ends, and every wait of a task has a limit.
+//!
+//! The first hop of a path of this node itself takes the same way as the second hop of a
+//! path of others ([`FirstHops`]). Both have one protocol, maybe on one connection, and
+//! the swarm does not say which request a stream answers: only one queue for both keeps
+//! the path of one peer from going to another.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -23,7 +28,7 @@ use libp2p::{
     swarm::ConnectionId,
 };
 use pigeon_net::{
-    bulk::{BulkBehaviour, BulkEvent, BulkStream},
+    bulk::{BulkBehaviour, BulkEvent, BulkStream, OpenFailure},
     forwarding::{
         HopReadError, PathMeter, PathNetwork, answer_hop, ask_hop, join, protocol, read_hop,
     },
@@ -109,10 +114,35 @@ impl Shared {
     }
 }
 
-/// A path asks the loop for the stream of its second hop.
+/// A path asks the loop for a stream: that of its second hop, or that of its first hop when
+/// this node is its requester.
 pub struct SecondHop {
     connection: ConnectionId,
     answer: oneshot::Sender<BulkStream>,
+}
+
+/// Opens the first hop of the paths of this node, in the queue of the second hops.
+#[derive(Clone)]
+pub(crate) struct FirstHops(mpsc::Sender<SecondHop>);
+
+impl FirstHops {
+    /// A stream for a path to the forwarder at the other end of `connection`.
+    pub(crate) async fn open(&self, connection: ConnectionId) -> Result<BulkStream, OpenFailure> {
+        ask_loop(&self.0, connection)
+            .await
+            .ok_or(OpenFailure::Failed)
+    }
+}
+
+/// Asks the loop for a stream on `connection`. `None` when it does not open.
+async fn ask_loop(
+    asking: &mpsc::Sender<SecondHop>,
+    connection: ConnectionId,
+) -> Option<BulkStream> {
+    let (answer, opened) = oneshot::channel();
+    let hop = SecondHop { connection, answer };
+    asking.send(hop).await.ok()?;
+    opened.await.ok()
 }
 
 /// A connection that may carry paths.
@@ -162,7 +192,8 @@ impl Forwarder {
             forwarding.is_on,
             Instant::now(),
         );
-        // A path asks once, so there is room for each at once.
+        // A path of others asks once, so there is room for each at once. The own paths of this
+        // node wait when there is none, and the loop makes room without waiting for anybody.
         let most_paths = forwarding.limits.settings().max_paths;
         let (asking, asked) = mpsc::channel(usize::try_from(most_paths).unwrap_or(1));
         Self {
@@ -188,6 +219,32 @@ impl Forwarder {
     pub(crate) fn reserved(&self) -> Reservations {
         let shared = lock(&self.shared);
         shared.reserved.clone().unwrap_or_default()
+    }
+
+    /// Where the own paths of this node get their first hop.
+    pub(crate) fn first_hops(&self) -> FirstHops {
+        FirstHops(self.asking.clone())
+    }
+
+    /// What answers a request that comes on `connection`, of the class `class`. `None` when
+    /// that connection carries no paths.
+    pub(crate) fn carrier(
+        &self,
+        connection: ConnectionId,
+        class: Option<ConnectionClass>,
+    ) -> Option<Carrier> {
+        if !self.is_hop(connection, class) {
+            return None;
+        }
+        let hop = self.hops.get(&connection)?;
+        Some(Carrier {
+            shared: Arc::clone(&self.shared),
+            asking: self.asking.clone(),
+            forwarding: self.forwarding,
+            own: self.own,
+            counts: self.counts.clone(),
+            address: hop.address.clone(),
+        })
     }
 
     /// What this forwarder counts for the node status.
@@ -294,34 +351,18 @@ impl Forwarder {
     /// told so.
     fn arrived(&mut self, stream: BulkStream, has_stream: bool, class: Option<ConnectionClass>) {
         while self.paths.try_join_next().is_some() {}
-        if !self.is_hop(stream.connection_id(), class) {
-            return;
-        }
-        let Some(hop) = self.hops.get(&stream.connection_id()) else {
+        let Some(carrier) = self.carrier(stream.connection_id(), class) else {
             return;
         };
         let within = self.forwarding.limits.handshake();
         let place = if self.forwarding.is_on && !has_stream {
             Err(HopCode::Busy)
         } else {
-            let mut shared = lock(&self.shared);
-            let now = Instant::now();
-            let place = shared.admission.arrive(stream.peer(), &hop.address, now);
-            let refused = shared.admission.refused();
-            self.counts.refused.store(refused, Ordering::Relaxed);
-            place
+            carrier.place(stream.peer())
         };
         match place {
             Ok(place) => {
-                let path = Path {
-                    shared: Arc::clone(&self.shared),
-                    asking: self.asking.clone(),
-                    forwarding: self.forwarding,
-                    own: self.own,
-                    forwarded: Arc::clone(&self.counts.bytes),
-                    place,
-                };
-                self.paths.spawn(path.carry(stream));
+                self.paths.spawn(carrier.path(place).carry(stream));
             }
             Err(code) => {
                 self.paths.spawn(refuse_unread(stream, code, within));
@@ -329,7 +370,7 @@ impl Forwarder {
         }
     }
 
-    /// The next path that asks for its second hop. It waits for ever when there is none.
+    /// The next path that asks for a hop. It waits for ever when there is none.
     pub async fn next_second_hop(&mut self) -> Option<SecondHop> {
         self.asked.recv().await
     }
@@ -368,6 +409,52 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What the task of a request needs of the forwarder.
+pub(crate) struct Carrier {
+    shared: Arc<Mutex<Shared>>,
+    asking: mpsc::Sender<SecondHop>,
+    forwarding: Forwarding,
+    own: PeerId,
+    counts: ForwardingCounts,
+    /// Where the requester is.
+    address: Multiaddr,
+}
+
+impl Carrier {
+    /// The place of a path that `requester` asks for.
+    fn place(&self, requester: PeerId) -> Result<Place, HopCode> {
+        let mut shared = lock(&self.shared);
+        let now = Instant::now();
+        let place = shared.admission.arrive(requester, &self.address, now);
+        let refused = shared.admission.refused();
+        self.counts.refused.store(refused, Ordering::Relaxed);
+        place
+    }
+
+    fn path(self, place: Place) -> Path {
+        Path {
+            shared: self.shared,
+            asking: self.asking,
+            forwarding: self.forwarding,
+            own: self.own,
+            forwarded: self.counts.bytes,
+            place,
+        }
+    }
+
+    /// Answers the request `frame`, which the target of this node read already, to the end of
+    /// its path.
+    pub(crate) async fn answer(self, mut stream: BulkStream, frame: HopFrame) {
+        match self.place(stream.peer()) {
+            Ok(place) => self.path(place).carry_request(stream, Ok(frame)).await,
+            Err(code) => {
+                let within = self.forwarding.limits.handshake();
+                let _ = timeout(within, answer_and_close(&mut stream, code)).await;
+            }
+        }
+    }
+}
+
 /// One path, from its place to its end.
 struct Path {
     shared: Arc<Mutex<Shared>>,
@@ -379,15 +466,28 @@ struct Path {
 }
 
 impl Path {
-    /// Reads the frame of the requester, opens the second hop and copies until the path
-    /// ends.
-    async fn carry(mut self, mut requester: BulkStream) {
+    /// Reads the frame of the requester and carries the path that it asks for.
+    async fn carry(self, mut requester: BulkStream) {
         let within = self.forwarding.limits.handshake();
-        let answer = match read_hop(&mut requester, within).await {
-            Ok(frame) => self.second_hop(&frame).await,
+        let request = match read_hop(&mut requester, within).await {
+            Ok(frame) => Ok(frame),
             Err(HopReadError::Refused(error)) => Err(HopCode::from(error)),
             // Nobody waits for an answer.
             Err(HopReadError::TimedOut | HopReadError::Interrupted(_)) => return,
+        };
+        self.carry_request(requester, request).await;
+    }
+
+    /// Opens the second hop for `request` and copies until the path ends.
+    async fn carry_request(
+        mut self,
+        mut requester: BulkStream,
+        request: Result<HopFrame, HopCode>,
+    ) {
+        let within = self.forwarding.limits.handshake();
+        let answer = match request {
+            Ok(frame) => self.second_hop(&frame).await,
+            Err(code) => Err(code),
         };
         match answer {
             Ok(target) => {
@@ -418,10 +518,7 @@ impl Path {
         };
         let within = self.forwarding.limits.handshake();
         let asked = async {
-            let (answer, opened) = oneshot::channel();
-            let hop = SecondHop { connection, answer };
-            self.asking.send(hop).await.ok()?;
-            let mut target = opened.await.ok()?;
+            let mut target = ask_loop(&self.asking, connection).await?;
             let code = ask_hop(&mut target, &delivery, within).await.ok()?;
             (code == HopCode::Ok).then_some(target)
         };
@@ -443,7 +540,10 @@ impl PathMeter for Path {
 }
 
 /// Sends `code` as the last byte of this end.
-async fn answer_and_close(stream: &mut BulkStream, code: HopCode) -> std::io::Result<()> {
+pub(super) async fn answer_and_close(
+    stream: &mut BulkStream,
+    code: HopCode,
+) -> std::io::Result<()> {
     answer_hop(stream, code).await?;
     stream.close().await
 }
@@ -451,7 +551,7 @@ async fn answer_and_close(stream: &mut BulkStream, code: HopCode) -> std::io::Re
 /// Refuses a stream before its frame is looked at. The 40 bytes that its opener is
 /// sending are taken and thrown away: a stream that is dropped under them could take
 /// the answer with it.
-async fn refuse_unread(mut stream: BulkStream, code: HopCode, within: Duration) {
+pub(super) async fn refuse_unread(mut stream: BulkStream, code: HopCode, within: Duration) {
     let refusal = async {
         answer_and_close(&mut stream, code).await?;
         stream.read_exact(&mut [0; HOP_FRAME_BYTES]).await

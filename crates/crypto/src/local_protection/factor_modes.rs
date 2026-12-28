@@ -10,14 +10,18 @@
 //! the caller's rule (section 2.9 rule 1); the inputs fit the mode; only then
 //! the raw output and the factor (twice at creation, section 2.8 rule 2),
 //! before any Argon2, HKDF or AEAD. The engine and `write` check the pair again
-//! (defence in depth). Tier T1 goes through [`os_keychain`], over the same
-//! gate. Notes: ADR 0008 section 2.10.2, `local_protection/factor_modes.rs`.
+//! (defence in depth). Tier T1 goes through [`os_keychain`] and a hybrid key
+//! through [`hardware_key`], over the same gate. Notes: ADR 0008 section 2.10.2,
+//! `local_protection/factor_modes.rs`.
 
+mod existing_root_key;
+pub mod hardware_key;
 pub mod os_keychain;
 #[cfg(test)]
 mod tests;
 
 use pigeon_key_protection_charter::KeyProtectionCharter;
+use pigeon_keys::kem::KemSharedSecret;
 use pigeon_platform::capability::{NoPasswordCapability, Presence};
 use pigeon_platform::keystore::{FactorKind, FactorSource, KeyLocator};
 
@@ -78,9 +82,11 @@ impl GatedFactor {
 }
 
 /// Whether the factor is for a new wrap (asked twice) or for an existing one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Purpose {
+#[derive(Clone, Copy)]
+enum Purpose<'a> {
     Creation,
+    /// A hybrid key just made: each time its ML-KEM half must be this secret.
+    HybridCreation(&'a KemSharedSecret),
     Existing,
 }
 
@@ -100,7 +106,7 @@ fn gated_factor(
     wrap_mode: Mode,
     input_mode: Mode,
     kind: FactorKindId,
-    purpose: Purpose,
+    purpose: Purpose<'_>,
 ) -> Result<GatedFactor, LocalProtectionError> {
     if wrap_mode == Mode::PasswordOnly {
         // A password-only wrap takes no factor: nothing is asked of the adapter.
@@ -122,6 +128,12 @@ fn gated_factor(
         Purpose::Creation => {
             factor::derive_factor_for_creation(access.source, access.locator, expected)
         }
+        Purpose::HybridCreation(encapsulated) => factor::derive_hybrid_factor_for_creation(
+            access.source,
+            access.locator,
+            expected,
+            encapsulated,
+        ),
         Purpose::Existing => factor::derive_factor_of_kind(access.source, access.locator, expected),
     }?;
     Ok(GatedFactor { factor, presence })
@@ -151,9 +163,10 @@ fn secrets<'a>(password: Option<&'a Password>, factor: &'a GatedFactor) -> Secre
 /// [`Password::for_set`]; [`LocalProtectionError::ModeNotAllowed`] for a
 /// refused (mode, kind) pair, for example no password on the web or mobile,
 /// with T1 or `linux-tpm`, or with a key whose adapter does not report
-/// "presence enforced", and for an adapter of kind `os-keychain`, whose value
-/// only [`os_keychain::create_with_os_keychain`] draws and stores (asked
-/// nothing); [`LocalProtectionError::Factor`] for key loss, a
+/// "presence enforced", and for an adapter of kind `os-keychain` or of a hybrid
+/// kind, whose set-ups are [`os_keychain::create_with_os_keychain`] and
+/// [`hardware_key::create_with_new_hardware_key`] (asked nothing);
+/// [`LocalProtectionError::Factor`] for key loss, a
 /// temporary failure of the adapter, an adapter of kind `none`, or an adapter
 /// fault (wrong length, all zero bytes, two different factors); and as
 /// [`super::create_password_only`]. Nothing is returned to store on any error.
@@ -180,9 +193,9 @@ pub(crate) fn create_with_factor_ungated(
         return Err(LocalProtectionError::PasswordNotForSet);
     }
     let source_kind = access.source.kind();
-    if source_kind == FactorKind::OsKeychain {
-        // T1 values are made by `crypto` (ADR 0008 section 2.7 rule 3): only
-        // `os_keychain::create_with_os_keychain` draws one and stores it.
+    if source_kind == FactorKind::OsKeychain || factor::is_hybrid(source_kind) {
+        // `crypto` makes the T1 value and the ciphertext of a hybrid key itself
+        // (ADR 0008 sections 2.7 rule 3 and 2.8), never from a locator given here.
         return Err(LocalProtectionError::ModeNotAllowed);
     }
     let kind =

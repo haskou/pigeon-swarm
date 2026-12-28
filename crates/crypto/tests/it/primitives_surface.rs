@@ -101,13 +101,26 @@ const ALLOWED_PARAMETERS: &[Allowed] = &[
     },
     Allowed {
         shape: "&dyn FactorSource",
-        only_in: Some(&["factor::derive"]),
+        only_in: Some(&FACTOR_DERIVES),
         reason: "the sealed keystore port, which makes the raw output",
     },
     Allowed {
         shape: "&KeyLocator",
-        only_in: Some(&["factor::derive"]),
-        reason: "the state that finds the key, never a value of a derive",
+        only_in: Some(&FACTOR_DERIVES),
+        reason: "the state that finds the key; a hybrid derive binds the ciphertext in it",
+    },
+    Allowed {
+        shape: "&[u8;PEER_POINT_LEN]",
+        only_in: Some(&[
+            "factor::hybrid::derive",
+            "factor::hybrid::derive_for_creation",
+        ]),
+        reason: "the P-256 point of the kind, which the chip multiplies, never a key",
+    },
+    Allowed {
+        shape: "&KemSharedSecret",
+        only_in: Some(&["factor::hybrid::derive_for_creation"]),
+        reason: "the encapsulated secret the ML-KEM half is compared with, no input of the derive",
     },
     Allowed {
         shape: "HardwareInput<'_>",
@@ -345,6 +358,13 @@ const ALLOWED_PARAMETERS: &[Allowed] = &[
         ]),
         reason: "the record-set sum that the keys add to or subtract from, never a key or an element",
     },
+];
+
+/// The derives of a factor from the raw output of a source.
+const FACTOR_DERIVES: [&str; 3] = [
+    "factor::derive",
+    "factor::hybrid::derive",
+    "factor::hybrid::derive_for_creation",
 ];
 
 /// The functions that hedge a value with the hedge key (`derive_with` and

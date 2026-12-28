@@ -25,8 +25,8 @@ fn a_kind_change_away_from_t1_lists_the_old_name_once_the_new_key_file_is_durabl
 
     let changed = profile.files(&steps).change_kind(
         &mut lock,
-        &wrap_of_kind(0x01),
-        Some(&Locator::new(0x01, vec![1; 8]).unwrap()),
+        &wrap_of_kind(0x02),
+        Some(&Locator::new(0x02, vec![1; 8]).unwrap()),
         &source,
         &KeyProtectionCharter::mint(),
     );
@@ -34,7 +34,7 @@ fn a_kind_change_away_from_t1_lists_the_old_name_once_the_new_key_file_is_durabl
     assert_eq!(changed, Ok(KindChanged::Complete));
     assert_eq!(
         *steps.seen_at_record.borrow(),
-        [(Some((0x01, Some(0x01))), true)]
+        [(Some((0x02, Some(0x02))), true)]
     );
     assert_eq!(
         steps.order(),
@@ -122,7 +122,7 @@ fn a_kind_change_away_from_t1_refused_before_step_one_writes_nothing() {
         profile.t1_profile(1);
         let (source, expected) = match case {
             0 => (
-                ScriptedSource::of_kind(FactorKind::MacosSe),
+                ScriptedSource::of_kind(FactorKind::WindowsTpm),
                 StoreError::KeyFile(KeyFileError::KindMismatch),
             ),
             1 => {
@@ -195,7 +195,7 @@ fn a_kind_change_away_from_t1_never_fails_after_its_key_file() {
         assert_eq!(profile.kind(), 0x20, "{failing:?}");
     }
     let profile = Profile::new();
-    profile.profile_of_kind(0x01);
+    profile.profile_of_kind(0x02);
     let source = ScriptedSource::answering(&[]);
     assert_eq!(
         profile.change_to_t2(&Steps::failing(Step::OtherLocatorRemove), &source),
@@ -203,7 +203,7 @@ fn a_kind_change_away_from_t1_never_fails_after_its_key_file() {
     );
     assert_eq!(profile.kind(), 0x20);
     assert!(
-        profile.read(".locator-01").is_some(),
+        profile.read(".locator-02").is_some(),
         "the old locator is kept"
     );
 }
@@ -226,8 +226,8 @@ fn the_old_t1_name_is_on_the_disk_at_every_crash_point() {
 
         let _ = profile.files(&Steps::failing(failing)).change_kind(
             &mut lock,
-            &wrap_of_kind(0x01),
-            Some(&Locator::new(0x01, vec![1; 8]).unwrap()),
+            &wrap_of_kind(0x02),
+            Some(&Locator::new(0x02, vec![1; 8]).unwrap()),
             &source,
             &KeyProtectionCharter::mint(),
         );
@@ -244,7 +244,7 @@ fn the_old_t1_name_is_on_the_disk_at_every_crash_point() {
 /// even its kind, and leaves a stale locator-10 and the list as they were.
 #[test]
 fn a_kind_change_between_other_kinds_asks_the_source_nothing() {
-    let changes: [(u8, u8); 2] = [(0x20, 0x01), (0x01, 0x20)];
+    let changes: [(u8, u8); 2] = [(0x20, 0x02), (0x02, 0x20)];
     for (from, to) in changes {
         let profile = Profile::new();
         profile.profile_of_kind(from);

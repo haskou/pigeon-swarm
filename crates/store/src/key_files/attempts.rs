@@ -22,7 +22,7 @@ use pigeon_platform::keystore::{
 };
 use pigeon_platform::profile_lock::ProfileLock;
 
-use super::{KEY_FILE_MAX_LEN, KeyFile, KeyFiles, LOCATOR_MAX_LEN, Locator, check_pair};
+use super::{KEY_FILE_MAX_LEN, KeyFile, KeyFiles, Locator, check_pair, locator_max_len};
 use crate::error::{KeyFileError, StoreError};
 
 /// The factor kind id of tier T1, `os-keychain` (ADR 0008 section 2.8): the id
@@ -329,7 +329,7 @@ impl KeyFiles<'_> {
         }
         match self
             .files
-            .read_bounded(&self.locator_path(T1_KIND), LOCATOR_MAX_LEN)
+            .read_bounded(&self.locator_path(T1_KIND), locator_max_len(T1_KIND))
         {
             Ok(bytes) => Ok(Some(KeyLocator::new(
                 Locator::decode(T1_KIND, &bytes)?.payload().to_vec(),

@@ -1,0 +1,13 @@
+error[E0451]: fields `wrap`, `replaced`, `database_key` and `locator` of struct `ExistingRootKeyHardwareWrap` are private
+  --> tests/ui/fail/existing_root_key_hardware_wrap_has_no_struct_literal.rs:17:9
+   |
+16 |     ExistingRootKeyHardwareWrap {
+   |     --------------------------- in this type
+17 |         wrap,
+   |         ^^^^ private field
+18 |         replaced,
+   |         ^^^^^^^^ private field
+19 |         database_key,
+   |         ^^^^^^^^^^^^ private field
+20 |         locator,
+   |         ^^^^^^^ private field

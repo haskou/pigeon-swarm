@@ -175,7 +175,7 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
     };
     assert_eq!(token.id(), 0x10);
     let live_locator = std::fs::read(locator_path(&database, 0x10)).unwrap();
-    pigeon_test_support::files::write(locator_path(&database, 0x01), b"left by a crash").unwrap();
+    pigeon_test_support::files::write(locator_path(&database, 0x02), b"left by a crash").unwrap();
 
     files.remove_other_locators(&mut lock, token).unwrap();
 
@@ -183,7 +183,7 @@ fn a_live_t1_profile_keeps_its_locator_and_lists_nothing() {
         std::fs::read(locator_path(&database, 0x10)).unwrap(),
         live_locator
     );
-    assert!(!locator_path(&database, 0x01).exists());
+    assert!(!locator_path(&database, 0x02).exists());
     assert!(!list_path(&database).exists(), "nothing listed");
     assert!(keychain.removed().is_empty(), "the store is asked nothing");
 }
@@ -202,7 +202,7 @@ fn an_unusable_stray_t1_locator_is_not_listed_and_stays() {
         vec![1, 0x10],
         [vec![0, 0x10], t1_name(1)].concat(),
         [vec![2, 0x10], t1_name(1)].concat(),
-        [vec![1, 0x01], t1_name(1)].concat(),
+        [vec![1, 0x02], t1_name(1)].concat(),
         too_long,
     ];
     for bytes in unusable {
@@ -278,7 +278,7 @@ fn a_stale_token_lists_nothing() {
 }
 
 /// D11: a token of another kind (a real unlock of a T2 key file, for a
-/// `macos-se` profile) lists nothing.
+/// `windows-tpm` profile) lists nothing.
 #[test]
 fn a_token_of_another_kind_lists_nothing() {
     let directory = tempfile::tempdir().unwrap();
@@ -289,7 +289,7 @@ fn a_token_of_another_kind_lists_nothing() {
         .create(
             &mut lock,
             &hardware_key_file(),
-            Some(&Locator::new(0x01, vec![0x01; 284]).unwrap()),
+            Some(&Locator::new(0x02, vec![0x01; 284]).unwrap()),
             &KeyProtectionCharter::mint(),
         )
         .unwrap();

@@ -103,13 +103,6 @@ pub(crate) enum Requester {
         source: SourceKeys,
     },
     /// A peer behind another member, on a forwarded path. The forwarder pays nothing.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "a node does not take streams at the end of a path"
-        )
-    )]
     Forwarded {
         /// The peer that the inner channel of the path proved.
         peer: PeerId,

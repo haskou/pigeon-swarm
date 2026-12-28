@@ -16,7 +16,7 @@ Commands:
   answer-change              Answer one own-device change that the profile reported: `mine` or `not-mine`
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
-  add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  add-contact                Add the contact that a contact card or a full username names: check its records, store it unverified and print its safety number
   accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   end-network                End the use of one network on this device: it reads and sends nothing there
   use-network                Use a network again whose use `end-network` ended on this device
@@ -61,7 +61,7 @@ Commands:
   answer-change              Answer one own-device change that the profile reported: `mine` or `not-mine`
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
-  add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  add-contact                Add the contact that a contact card or a full username names: check its records, store it unverified and print its safety number
   accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   end-network                End the use of one network on this device: it reads and sends nothing there
   use-network                Use a network again whose use `end-network` ended on this device
@@ -113,7 +113,7 @@ Commands:
   answer-change              Answer one own-device change that the profile reported: `mine` or `not-mine`
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
-  add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  add-contact                Add the contact that a contact card or a full username names: check its records, store it unverified and print its safety number
   accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   end-network                End the use of one network on this device: it reads and sends nothing there
   use-network                Use a network again whose use `end-network` ended on this device
@@ -176,7 +176,7 @@ Commands:
   answer-change              Answer one own-device change that the profile reported: `mine` or `not-mine`
   unlock                     Unlock the profile with the local password (and the system key store factor, when the profile uses it) and say how its key is protected
   change-password            Change the local password of the profile
-  add-contact                Add the contact a contact card names: check its records on the card's nodes, store it unverified and print its safety number
+  add-contact                Add the contact that a contact card or a full username names: check its records, store it unverified and print its safety number
   accept-invitation          Keep the admission token of a public invitation, read from a file or from standard input, for the network it names
   end-network                End the use of one network on this device: it reads and sends nothing there
   use-network                Use a network again whose use `end-network` ended on this device

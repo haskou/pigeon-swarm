@@ -84,6 +84,9 @@ use pigeon_crypto::local_protection::database_key::{
     DatabaseKey, WrappedDatabaseKey, create_database_key, open_database_key,
 };
 use pigeon_crypto::local_protection::device_key_wrap::WrappedDeviceAuthKey;
+use pigeon_crypto::local_protection::factor_modes::hardware_key::{
+    ExistingRootKeyHardwareWrap, create_with_new_hardware_key, rewrap_onto_new_hardware_key,
+};
 use pigeon_crypto::local_protection::factor_modes::os_keychain::{
     ExistingRootKeyT1Wrap, create_with_os_keychain, rewrap_onto_os_keychain,
 };
@@ -1513,6 +1516,35 @@ fn every_factor_function_has_the_documented_signature() {
         ExistingRootKeyT1Wrap::database_key;
     let _: fn(ExistingRootKeyT1Wrap<'static>, &KeyProtectionCharter) -> RecordedAttempt<'static> =
         ExistingRootKeyT1Wrap::into_attempt;
+    // The set-up of a hybrid hardware key takes no locator and no attempt: the
+    // key is made inside, and its locator comes out only with the wrap.
+    let _: for<'a> fn(
+        &Password,
+        &dyn FactorSource,
+        &Seed,
+        &dyn Clock,
+        &UnlockEnvironment<'a>,
+        &KeyProtectionCharter,
+    ) -> Result<
+        (RootKey, WrappedRootKey, Protection, KeyLocator),
+        LocalProtectionError,
+    > = create_with_new_hardware_key;
+    let _: for<'a> fn(
+        &WrappedRootKey,
+        &WrappedDatabaseKey,
+        &Password,
+        &dyn FactorSource,
+        &UnlockEnvironment<'a>,
+        &KeyProtectionCharter,
+    ) -> Result<ExistingRootKeyHardwareWrap, LocalProtectionError> = rewrap_onto_new_hardware_key;
+    let _: for<'a> fn(&'a ExistingRootKeyHardwareWrap) -> &'a WrappedRootKey =
+        ExistingRootKeyHardwareWrap::wrap;
+    let _: for<'a> fn(&'a ExistingRootKeyHardwareWrap) -> &'a WrappedRootKey =
+        ExistingRootKeyHardwareWrap::replaced;
+    let _: for<'a> fn(&'a ExistingRootKeyHardwareWrap) -> &'a WrappedDatabaseKey =
+        ExistingRootKeyHardwareWrap::database_key;
+    let _: for<'a> fn(&'a ExistingRootKeyHardwareWrap) -> &'a KeyLocator =
+        ExistingRootKeyHardwareWrap::locator;
 }
 
 /// The functions of `node_keys` that draw, build, seal or open a node key:

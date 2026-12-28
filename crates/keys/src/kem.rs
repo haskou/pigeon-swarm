@@ -192,6 +192,63 @@ pub fn generate_pair<R: CryptoRng>(rng: &mut R) -> Result<(KemPublicKey, KemSecr
     Ok((public, secret))
 }
 
+/// Length of an ML-KEM-1024 ciphertext (FIPS 203 table 3), without the type
+/// byte that libsignal puts before it.
+pub const KEM_CIPHERTEXT_LEN: usize = 1568;
+
+/// Length of an ML-KEM-1024 shared secret (FIPS 203 table 3).
+pub const KEM_SHARED_SECRET_LEN: usize = 32;
+
+/// The shared secret of one [`encapsulate`] call in a locked, zeroizing block.
+///
+/// It leaves only as the answer of [`Self::matches`]: no byte getter, `Debug`,
+/// `Display`, `Clone`, `PartialEq`, `Serialize` or `Default`.
+pub struct KemSharedSecret(Secret<[u8; KEM_SHARED_SECRET_LEN]>);
+
+impl ZeroizeOnDrop for KemSharedSecret {}
+
+impl KemSharedSecret {
+    /// Whether `other` is this secret, compared in constant time; `false` for
+    /// any other length.
+    #[must_use]
+    pub fn matches(&self, other: &[u8]) -> bool {
+        self.0.expose().as_slice().ct_eq(other).into()
+    }
+}
+
+/// Encapsulates to `public` with the caller's generator `rng` (its draw path,
+/// ADR 0013) and returns the ciphertext as FIPS 203 writes it (no type byte)
+/// and the shared secret.
+///
+/// # Errors
+///
+/// [`KeysError::Internal`] if libsignal refuses the key or its own output has
+/// an unexpected form.
+pub fn encapsulate<R: CryptoRng>(
+    public: &KemPublicKey,
+    rng: &mut R,
+) -> Result<(Box<[u8; KEM_CIPHERTEXT_LEN]>, KemSharedSecret), KeysError> {
+    let key = public.to_libsignal_key().map_err(|_| KeysError::Internal)?;
+    let (shared, serialized) = key.encapsulate(rng).map_err(|_| KeysError::Internal)?;
+    let shared = Zeroizing::new(shared.into_vec());
+    let ciphertext = ciphertext_body(&serialized).ok_or(KeysError::Internal)?;
+    if shared.len() != KEM_SHARED_SECRET_LEN {
+        return Err(KeysError::Internal);
+    }
+    let mut secret = KemSharedSecret(Secret::zeroed());
+    secret.0.fill_in_place().copy_from_slice(&shared);
+    Ok((ciphertext, secret))
+}
+
+/// The ciphertext as FIPS 203 writes it, from the form libsignal writes: `None`
+/// unless `serialized` is the ML-KEM-1024 type byte and exactly one ciphertext.
+fn ciphertext_body(serialized: &[u8]) -> Option<Box<[u8; KEM_CIPHERTEXT_LEN]>> {
+    let body = serialized.strip_prefix(&[ML_KEM_1024_KEY_TYPE])?;
+    <[u8; KEM_CIPHERTEXT_LEN]>::try_from(body)
+        .ok()
+        .map(Box::new)
+}
+
 /// Whether the secret key embeds exactly the public key (the serialized form
 /// with its type byte), compared in constant time.
 fn embeds_public_key(
@@ -263,7 +320,9 @@ mod tests {
     use pigeon_crypto_base::test_support::assert_zeroize_on_drop;
 
     use super::*;
-    use crate::test_support::{real_kem_public_key_bytes, real_kyber1024_pair_bytes};
+    use crate::test_support::{
+        decapsulated_secret, real_kem_public_key_bytes, real_kyber1024_pair_bytes,
+    };
     use pigeon_crypto_primitives::random::AbortingRng;
 
     #[test]
@@ -537,5 +596,62 @@ mod tests {
         const _: fn(KemSecretKey) -> Secret<[u8; KEM_SECRET_KEY_LEN]> =
             |KemSecretKey(secret)| secret;
         assert_zeroize_on_drop::<KemSecretKey>();
+    }
+
+    /// The secret both sides hold: what [`encapsulate`] keeps is what the secret
+    /// key gets back, and no other value (one flipped bit at either end, a byte
+    /// less, a byte more, nothing) is taken for it.
+    #[test]
+    fn an_encapsulated_secret_matches_only_what_the_secret_key_decapsulates() {
+        let (public, secret) = pair();
+        let (ciphertext, shared) =
+            encapsulate(&public, &mut AbortingRng).expect("encapsulates to a real key");
+        let decapsulated = decapsulated_secret(secret.expose(), ciphertext.as_slice())
+            .expect("libsignal decapsulates");
+        assert_eq!(decapsulated.len(), KEM_SHARED_SECRET_LEN);
+        assert!(shared.matches(&decapsulated));
+        for at in [0, KEM_SHARED_SECRET_LEN - 1] {
+            let mut changed = decapsulated.to_vec();
+            changed[at] ^= 1;
+            assert!(!shared.matches(&changed), "byte {at}");
+        }
+        assert!(!shared.matches(&decapsulated[..KEM_SHARED_SECRET_LEN - 1]));
+        assert!(!shared.matches(&[decapsulated.as_slice(), &[0]].concat()));
+        assert!(!shared.matches(&[]));
+    }
+
+    /// Another type byte, a byte less or a byte more is no ML-KEM-1024
+    /// ciphertext, whatever libsignal hands over.
+    #[test]
+    fn a_ciphertext_of_another_type_or_length_is_refused() {
+        let mut serialized = vec![7; 1569];
+        serialized[0] = 0x0A;
+        let body = ciphertext_body(&serialized).expect("the form libsignal writes");
+        assert_eq!(body.as_slice(), [7; 1568]);
+        assert!(ciphertext_body(&serialized[..1568]).is_none());
+        assert!(ciphertext_body(&[serialized.as_slice(), &[7]].concat()).is_none());
+        serialized[0] = 0x08;
+        assert!(ciphertext_body(&serialized).is_none());
+    }
+
+    /// Two calls draw two messages: neither the ciphertext nor the secret
+    /// repeats for one key.
+    #[test]
+    fn two_encapsulations_to_one_key_share_nothing() {
+        let (public, secret) = pair();
+        let (first, first_shared) = encapsulate(&public, &mut AbortingRng).expect("first");
+        let (second, second_shared) = encapsulate(&public, &mut AbortingRng).expect("second");
+        assert_ne!(first, second);
+        let of_second = decapsulated_secret(secret.expose(), second.as_slice()).expect("libsignal");
+        assert!(second_shared.matches(&of_second));
+        assert!(!first_shared.matches(&of_second));
+    }
+
+    /// The marker is hand-written, so this binds the field type.
+    #[test]
+    fn a_kem_shared_secret_is_a_zeroize_on_drop_locked_block() {
+        const _: fn(KemSharedSecret) -> Secret<[u8; KEM_SHARED_SECRET_LEN]> =
+            |KemSharedSecret(secret)| secret;
+        assert_zeroize_on_drop::<KemSharedSecret>();
     }
 }

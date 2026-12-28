@@ -315,7 +315,7 @@ card-doc +crates:
 
 # Test temp dirs: `./dev` mounts a tmpfs at /tmp-tests and the card-tier
 # nextest runs with TMPDIR there (fsync on the disk was most of the test time: 83.6 s -> 22.1 s for 730 tests).
-# Only these two recipes use it: mutant copies, target dirs and the milestone gate (`just test`) stay on disk.
+# The pass `ci` of `just test` and the mutant passes use it too. Target dirs and the nested-cargo pass stay on disk.
 # The heavy-test group check and the prebuilt node come first, like `just test`; then nextest on `kind(<package>)`
 # for each package plus the always-on union. `kind` is `package` (owner: the named crates only), `rdeps` (review:
 # their dependents too, with --no-fail-fast and --no-tests=fail: one red test must not hide the rest and a filter
@@ -1502,8 +1502,8 @@ test:
     python3 -I tools/dev/nextest-groups-check.py
     {{ quote(just_executable()) }} node-prebuild
     {{ quote(just_executable()) }} test-split-check
-    cargo nextest run --workspace --locked --no-tests=pass -E '{{ ci_filter }}'
-    cargo nextest run --workspace --locked --no-tests=pass -E '{{ ui_filter }}'
+    if [ -d /tmp-tests ]; then export TMPDIR=/tmp-tests; fi; cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E '{{ ci_filter }}'
+    cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E '{{ ui_filter }}'
 
 # The product binaries (node, cli) are built the way the images build them, without
 # tests, benches or examples, so the `test-support` features of `pigeon-crypto` and

@@ -10,7 +10,8 @@
 //! password is optional, a platform capability that offers the mode
 //! ([`NoPasswordCapability`], which says it is unavailable on the web and on
 //! mobile) and an adapter that reports "presence enforced" for the key it uses
-//! ([`Presence`]). `0x04` (`linux-tpm`) never goes without a password.
+//! ([`Presence`]). `0x04` (`linux-tpm`) and `0x05` (`macos-se-hybrid`) never go
+//! without a password.
 
 use pigeon_platform::capability::{NoPasswordCapability, Presence};
 use pigeon_platform::keystore::FactorKind;
@@ -70,15 +71,13 @@ impl FactorKindId {
     pub(crate) const NONE: Self = Self(FactorKind::None.id());
 
     /// The T0 kinds that may go without a password when their key enforces
-    /// presence: `macos-se` (0x01), `windows-tpm` (0x02) and `windows-tpm-rsa`
-    /// (0x03, only with the Windows Hello presence policy). Not `linux-tpm`
-    /// (0x04): it has no presence prompt, and a TPM PIN is a password (ADR
-    /// 0008 section 2.9 rule 1).
-    const NO_PASSWORD_KINDS: [u8; 3] = [
-        FactorKind::MacosSe.id(),
-        FactorKind::WindowsTpm.id(),
-        FactorKind::WindowsTpmRsa.id(),
-    ];
+    /// presence: `windows-tpm` (0x02) and `windows-tpm-rsa` (0x03, only with the
+    /// Windows Hello presence policy). Not `linux-tpm` (0x04): it has no
+    /// presence prompt, and a TPM PIN is a password. Not `macos-se-hybrid`
+    /// (0x05): no way to read the policy of its key back is known (ADR 0008
+    /// section 2.9 rule 1).
+    const NO_PASSWORD_KINDS: [u8; 2] =
+        [FactorKind::WindowsTpm.id(), FactorKind::WindowsTpmRsa.id()];
 
     /// The kind of `byte`, or `None` for every byte outside the table, read
     /// from `FactorKind::from_id` so the ids exist once (ADR 0008 section 2.8).
@@ -131,9 +130,9 @@ pub(crate) struct NoPasswordConditions {
 /// [`LocalProtectionError::ModeNotAllowed`] for: no password where the
 /// password is mandatory (web) or where the platform capability has no
 /// no-password mode (web, mobile); no password with a T1 or T2 kind or with
-/// `0x04`; no password unless the adapter reports "presence enforced" (so
-/// `0x03` only with the Windows Hello presence policy); password only with any
-/// kind but `0x20`; `0x20` with any mode but password only.
+/// `0x04` or `0x05`; no password unless the adapter reports "presence
+/// enforced" (so `0x03` only with the Windows Hello presence policy); password
+/// only with any kind but `0x20`; `0x20` with any mode but password only.
 pub(crate) fn check_mode(
     conditions: NoPasswordConditions,
     mode: Mode,
@@ -171,7 +170,7 @@ mod tests {
     use super::*;
     use crate::local_protection::{factor_kind_has_locator, factor_kind_is_none};
 
-    const ALL_KINDS: [u8; 6] = [0x01, 0x02, 0x03, 0x04, 0x10, 0x20];
+    const ALL_KINDS: [u8; 6] = [0x02, 0x03, 0x04, 0x05, 0x10, 0x20];
 
     fn kind(byte: u8) -> FactorKindId {
         FactorKindId::from_byte(byte).expect("a kind of the table")
@@ -205,14 +204,14 @@ mod tests {
     /// ADR 0008 sections 2.8 and 2.10: the T0 kinds and T1 have a locator.
     #[test]
     fn the_t0_and_t1_kinds_have_a_locator() {
-        for byte in [0x01, 0x02, 0x03, 0x04, 0x10] {
+        for byte in [0x02, 0x03, 0x04, 0x05, 0x10] {
             assert!(factor_kind_has_locator(byte), "{byte:#04x}");
         }
     }
 
     #[test]
     fn none_and_the_bytes_outside_the_table_have_no_locator() {
-        for byte in (0..=u8::MAX).filter(|b| ![0x01, 0x02, 0x03, 0x04, 0x10].contains(b)) {
+        for byte in (0..=u8::MAX).filter(|b| ![0x02, 0x03, 0x04, 0x05, 0x10].contains(b)) {
             assert!(!factor_kind_has_locator(byte), "{byte:#04x}");
         }
     }
@@ -243,18 +242,18 @@ mod tests {
     #[test]
     fn only_the_pairs_of_the_table_pass() {
         let conditions = DESKTOP_WITH_PRESENCE;
-        for byte in [0x01, 0x02, 0x03, 0x04, 0x10] {
+        for byte in [0x02, 0x03, 0x04, 0x05, 0x10] {
             assert_eq!(
                 check_mode(conditions, Mode::PasswordAndFactor, kind(byte)),
                 Ok(())
             );
         }
         assert!(refused(conditions, Mode::PasswordAndFactor, 0x20));
-        for byte in [0x01, 0x02, 0x03] {
+        for byte in [0x02, 0x03] {
             assert_eq!(check_mode(conditions, Mode::NoPassword, kind(byte)), Ok(()));
         }
-        // No password with `linux-tpm`, at T1 or at T2.
-        for byte in [0x04, 0x10, 0x20] {
+        // No password with `linux-tpm` or a hybrid key, at T1 or at T2.
+        for byte in [0x04, 0x05, 0x10, 0x20] {
             assert!(refused(conditions, Mode::NoPassword, byte), "{byte:#04x}");
         }
         // Password only is 0x20 only.
@@ -262,7 +261,7 @@ mod tests {
             check_mode(conditions, Mode::PasswordOnly, FactorKindId::NONE),
             Ok(())
         );
-        for byte in [0x01, 0x02, 0x03, 0x04, 0x10] {
+        for byte in [0x02, 0x03, 0x04, 0x05, 0x10] {
             assert!(refused(conditions, Mode::PasswordOnly, byte));
         }
     }
@@ -272,6 +271,17 @@ mod tests {
     #[test]
     fn no_password_is_refused_for_linux_tpm_even_with_presence_enforced() {
         assert!(refused(DESKTOP_WITH_PRESENCE, Mode::NoPassword, 0x04));
+    }
+
+    /// `macos-se-hybrid` always asks for the password: no report of its adapter
+    /// changes that, while its password mode is allowed.
+    #[test]
+    fn no_password_is_refused_for_a_hybrid_key_even_with_presence_enforced() {
+        assert_eq!(
+            check_mode(DESKTOP_WITH_PRESENCE, Mode::PasswordAndFactor, kind(0x05)),
+            Ok(())
+        );
+        assert!(refused(DESKTOP_WITH_PRESENCE, Mode::NoPassword, 0x05));
     }
 
     /// ADR 0008 section 2.9 rule 1: `windows-tpm-rsa` goes without a
@@ -312,7 +322,7 @@ mod tests {
             rule: PasswordRule::Mandatory,
             ..DESKTOP_WITH_PRESENCE
         };
-        for byte in [0x01, 0x02, 0x03, 0x04] {
+        for byte in [0x02, 0x03, 0x04, 0x05] {
             assert!(refused(web, Mode::NoPassword, byte));
             assert_eq!(check_mode(web, Mode::PasswordAndFactor, kind(byte)), Ok(()));
         }
@@ -363,7 +373,7 @@ mod tests {
 
     /// Every combination of conditions and kinds: no password passes exactly
     /// for an optional password, a desktop capability, "presence enforced"
-    /// and a kind of 0x01-0x03.
+    /// and the kind 0x02 or 0x03.
     #[test]
     fn no_password_passes_only_when_every_condition_holds() {
         for rule in [PasswordRule::Optional, PasswordRule::Mandatory] {
@@ -378,8 +388,8 @@ mod tests {
                         presence,
                     };
                     for byte in ALL_KINDS {
-                        let expected = conditions == DESKTOP_WITH_PRESENCE
-                            && [0x01, 0x02, 0x03].contains(&byte);
+                        let expected =
+                            conditions == DESKTOP_WITH_PRESENCE && [0x02, 0x03].contains(&byte);
                         assert_eq!(
                             check_mode(conditions, Mode::NoPassword, kind(byte)).is_ok(),
                             expected,

@@ -26,7 +26,10 @@ use super::{
     driver::{self, Links},
     files,
 };
-use crate::{daily_bytes::Payer, node::SUMMARY_INTERVAL, node_proof::ConnectionClass};
+use crate::{
+    daily_bytes::Payer, node::SUMMARY_INTERVAL, node_proof::ConnectionClass,
+    nonce_source::NonceSource,
+};
 
 /// One of the two files of an object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,9 +177,14 @@ impl ObjectServing {
     }
 
     /// Makes the pulls that the owner orders, under his `cap`, forever: spawn it once every
-    /// network is there, and abort the task at shutdown.
-    pub fn pulls(&self, cap: StoreCap) -> impl Future<Output = ()> + Send + 'static {
-        driver::run(Arc::clone(&self.store), cap, self.links.clone())
+    /// network is there, and abort the task at shutdown. The random order in which a pull asks
+    /// other nodes for a path comes from `nonces`.
+    pub fn pulls(
+        &self,
+        cap: StoreCap,
+        nonces: Arc<dyn NonceSource>,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        driver::run(Arc::clone(&self.store), cap, self.links.clone(), nonces)
     }
 
     /// What serves the objects of `network`, with the budgets of that network.
@@ -190,7 +198,9 @@ impl ObjectServing {
     }
 }
 
-/// Serves the objects of one network inside its limits. Its budgets are full when it is made.
+/// Serves the objects of one network inside its limits. Its budgets are full when it is made,
+/// and its copies share them.
+#[derive(Clone)]
 pub(crate) struct ObjectServer(Arc<Serving>);
 
 struct Serving {

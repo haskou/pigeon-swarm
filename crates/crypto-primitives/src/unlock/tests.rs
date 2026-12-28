@@ -226,12 +226,12 @@ fn password_only_and_chain_rows_through_the_own_path() {
     );
     let chain = password_and_factor_block(
         &pw_key_one_mib,
-        &Factor::from_test_bytes(factor_kat("macos-se.factor")),
+        &Factor::from_test_bytes(factor_kat("windows-tpm.factor")),
     )
     .expect("hkdf");
     assert_eq!(
         *chain.expose(),
-        factor_kat("chain.A_1MiB.macos-se.unlock_v1.wrap_key")
+        factor_kat("chain.A_1MiB.windows-tpm.unlock_v1.wrap_key")
     );
 
     let _lock = exclusive_memory_lock();

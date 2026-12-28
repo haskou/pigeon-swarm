@@ -41,8 +41,8 @@ fn factor(byte: u8) -> GatedFactor {
     GatedFactor::from_test_bytes([byte; 32], Presence::Enforced)
 }
 
-fn macos_se() -> FactorKindId {
-    FactorKindId::from_byte(0x01).expect("a T0 kind")
+fn windows_tpm() -> FactorKindId {
+    FactorKindId::from_byte(0x02).expect("a T0 kind")
 }
 
 /// Two key files of the same kind under the same factor: the token of an
@@ -54,8 +54,8 @@ fn a_token_names_the_wrap_that_opened_and_no_other_wrap_of_the_same_kind() {
     let desktop = desktop(&gate);
     let factor = factor(0x46);
     let secrets = Secrets::NoPassword { factor: &factor };
-    let (_, opened) = engine::create(&secrets, macos_se(), &desktop).expect("desktop T0");
-    let (_, other_file) = engine::create(&secrets, macos_se(), &desktop).expect("desktop T0");
+    let (_, opened) = engine::create(&secrets, windows_tpm(), &desktop).expect("desktop T0");
+    let (_, other_file) = engine::create(&secrets, windows_tpm(), &desktop).expect("desktop T0");
 
     let token = engine::unlock(&opened, &secrets, RamPolicy::Checked, &desktop)
         .expect("the factor opens it")
@@ -81,7 +81,7 @@ fn a_token_does_not_name_an_edited_copy_of_the_wrap_that_opened() {
     let desktop = desktop(&gate);
     let factor = factor(0x47);
     let secrets = Secrets::NoPassword { factor: &factor };
-    let (_, opened) = engine::create(&secrets, macos_se(), &desktop).expect("desktop T0");
+    let (_, opened) = engine::create(&secrets, windows_tpm(), &desktop).expect("desktop T0");
     let token = engine::unlock(&opened, &secrets, RamPolicy::Checked, &desktop)
         .expect("the factor opens it")
         .kind();

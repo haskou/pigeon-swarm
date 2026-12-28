@@ -28,6 +28,9 @@ use crate::kdf::{RamPolicy, UnlockBudget};
 
 const NOT_ALLOWED: Option<LocalProtectionError> = Some(LocalProtectionError::ModeNotAllowed);
 
+/// The hybrid kind, `macos-se-hybrid`.
+const HYBRID: u8 = 0x05;
+
 /// A clock that never moves; the no-password mode never reads it and no test of this
 /// file advances it.
 static STOPPED_CLOCK: LazyLock<ManualMonotonicClock> = LazyLock::new(ManualMonotonicClock::stopped);
@@ -130,14 +133,41 @@ fn the_reader_refuses_a_crafted_authentic_linux_tpm_no_password_wrap() {
     );
 }
 
-/// Positive control for the crafted blob: the same construction with
-/// `macos-se` opens, so the refusal above is the gate and not the craft.
+/// A hybrid key never goes without a password, whatever its adapter reports:
+/// the writer makes no such wrap.
 #[test]
-fn a_crafted_macos_se_no_password_wrap_opens_with_presence_enforced() {
+fn the_writer_refuses_no_password_with_a_hybrid_key_that_claims_presence() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let factor = gated([0x05; 32], Presence::Enforced);
+    assert_eq!(
+        engine::create(&no_password(&factor), kind(HYBRID), &desktop).err(),
+        NOT_ALLOWED
+    );
+}
+
+/// The reader refuses an authentic one, sealed under the right factor.
+#[test]
+fn the_reader_refuses_a_crafted_authentic_hybrid_no_password_wrap() {
+    let gate = UpgradeGate::new();
+    let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
+    let (_, crafted) = crafted_authentic_wrap(HYBRID, [0x55; 32]);
+    let factor = gated([0x55; 32], Presence::Enforced);
+    let secrets = no_password(&factor);
+    assert_eq!(
+        engine::unlock(&crafted, &secrets, RamPolicy::Checked, &desktop).err(),
+        NOT_ALLOWED
+    );
+}
+
+/// Positive control for the crafted blob: the same construction with
+/// `windows-tpm` opens, so the refusal above is the gate and not the craft.
+#[test]
+fn a_crafted_windows_tpm_no_password_wrap_opens_with_presence_enforced() {
     let gate = UpgradeGate::new();
     let desktop = environment(rule_on(PlatformClass::Desktop), &gate);
     let factor = [0x45; 32];
-    let (root_key, crafted) = crafted_authentic_wrap(0x01, factor);
+    let (root_key, crafted) = crafted_authentic_wrap(0x02, factor);
     let secrets_factor = gated(factor, Presence::Enforced);
     let secrets = no_password(&secrets_factor);
     let unlocked = engine::unlock(&crafted, &secrets, RamPolicy::Checked, &desktop)
@@ -154,7 +184,7 @@ fn the_reader_refuses_an_edited_linux_tpm_kind_before_the_tag_is_checked() {
     let factor = [0x46; 32];
     let secrets_factor = gated(factor, Presence::Enforced);
     let secrets = no_password(&secrets_factor);
-    let (_, wrapped) = engine::create(&secrets, kind(0x01), &desktop).expect("macos-se");
+    let (_, wrapped) = engine::create(&secrets, kind(0x02), &desktop).expect("windows-tpm");
     let mut bytes = wrapped.to_bytes();
     bytes[2] = 0x04;
     let edited = WrappedRootKey::from_bytes(&bytes).expect("still well-formed");
@@ -213,7 +243,7 @@ fn every_kind_needs_presence_enforced_to_go_without_a_password() {
     let factor = [0x12; 32];
     let not_enforced_factor = gated(factor, Presence::NotEnforced);
     let not_enforced = no_password(&not_enforced_factor);
-    for byte in [0x01, 0x02, 0x03, 0x04] {
+    for byte in [0x02, 0x03, 0x04, 0x05] {
         assert_eq!(
             engine::create(&not_enforced, kind(byte), &desktop).err(),
             NOT_ALLOWED,
@@ -239,7 +269,7 @@ fn web_and_mobile_writers_and_readers_refuse_no_password() {
     for class in [PlatformClass::Web, PlatformClass::Mobile] {
         let gate = UpgradeGate::new();
         let platform = environment(rule_on(class), &gate);
-        for byte in [0x01, 0x02, 0x03, 0x04] {
+        for byte in [0x02, 0x03, 0x04, 0x05] {
             assert_eq!(
                 engine::create(&secrets, kind(byte), &platform).err(),
                 NOT_ALLOWED,
@@ -279,9 +309,10 @@ fn write_refuses_a_pair_the_gate_refuses_when_called_directly() {
     let root_key = RootKey::from_test_bytes([0x5a; 32]);
     let refused = [
         (0x04, Presence::Enforced, PasswordRule::Optional),
-        (0x01, Presence::NotEnforced, PasswordRule::Optional),
+        (0x02, Presence::NotEnforced, PasswordRule::Optional),
         (0x10, Presence::Enforced, PasswordRule::Optional),
-        (0x01, Presence::Enforced, PasswordRule::Mandatory),
+        (0x02, Presence::Enforced, PasswordRule::Mandatory),
+        (HYBRID, Presence::Enforced, PasswordRule::Optional),
     ];
     for (byte, presence, rule) in refused {
         let factor = gated([0x61; 32], presence);
@@ -316,7 +347,7 @@ fn write_seals_an_allowed_pair_when_called_directly() {
     let factor = gated([0x61; 32], Presence::Enforced);
     let parameters = Parameters {
         mode: Mode::NoPassword,
-        kind: kind(0x01),
+        kind: kind(0x02),
         memory_kib: 0,
         pinned: false,
     };
@@ -331,5 +362,5 @@ fn write_seals_an_allowed_pair_when_called_directly() {
     )
     .expect("an allowed pair");
     assert!(elapsed.is_none());
-    assert_eq!(wrapped.factor_kind_id(), 0x01);
+    assert_eq!(wrapped.factor_kind_id(), 0x02);
 }

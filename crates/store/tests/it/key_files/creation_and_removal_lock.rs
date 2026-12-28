@@ -46,7 +46,7 @@ fn profile_with_every_file(database: &Path) {
     for suffix in ["-wal", "-shm", "-journal"] {
         pigeon_test_support::files::write(sibling(database, suffix), b"sidecar").unwrap();
     }
-    pigeon_test_support::files::write(locator_path(database, 0x01), [1, 0x01, 7]).unwrap();
+    pigeon_test_support::files::write(locator_path(database, 0x02), [1, 0x02, 7]).unwrap();
 }
 
 /// The removal takes the database, its
@@ -121,10 +121,10 @@ fn the_database_files_go_first_then_the_key_file_then_every_locator() {
             "-shm",
             "-journal",
             ".rootkey",
-            ".locator-01",
             ".locator-02",
             ".locator-03",
             ".locator-04",
+            ".locator-05",
             ".locator-10",
         ]
     );
@@ -175,7 +175,7 @@ fn a_key_file_that_cannot_be_removed_keeps_every_locator() {
     );
     assert!(key_file_path(&database).exists());
     assert!(locator_path(&database, 0x10).exists());
-    assert!(locator_path(&database, 0x01).exists());
+    assert!(locator_path(&database, 0x02).exists());
 }
 
 /// A locator that cannot be removed does not stop the removal of the others;
@@ -186,14 +186,14 @@ fn a_locator_that_cannot_be_removed_does_not_keep_the_others() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("profile.db");
     profile_with_every_file(&database);
-    let recording = RecordingRemovals::failing(".locator-01");
+    let recording = RecordingRemovals::failing(".locator-02");
 
     let result = remove_through(&database, &recording);
 
     assert_eq!(result, Ok(ProfileRemoved::LocatorKept));
     assert!(!key_file_path(&database).exists());
     assert!(!locator_path(&database, 0x10).exists());
-    assert!(locator_path(&database, 0x01).exists());
+    assert!(locator_path(&database, 0x02).exists());
 }
 
 /// While a profile is removed, no second lock of its

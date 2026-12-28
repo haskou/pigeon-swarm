@@ -20,6 +20,8 @@ use crate::hex::{self, HexError};
 
 mod credentials;
 use credentials::{change_password, forget_key_store_attempts, unlock};
+mod contact;
+use contact::add_contact;
 mod devices;
 use devices::{
     contact_devices, device_profile, devices, publish_device_list, resend_first_publication,
@@ -55,6 +57,7 @@ pub(super) mod id {
     pub(in super::super) const MEMBER_FILE: &str = "member_file";
     pub(in super::super) const TO: &str = "to";
     pub(in super::super) const CARD: &str = "card";
+    pub(in super::super) const USERNAME: &str = "username";
     pub(in super::super) const CARD_OUT: &str = "card_out";
     pub(in super::super) const TIMEOUT_SECS: &str = "timeout_secs";
     pub(in super::super) const EXPECT_STDIN: &str = "expect_stdin";
@@ -155,40 +158,6 @@ fn allow_internal_addresses() -> Arg {
              typed with `--node` is dialled as typed",
         )
         .action(ArgAction::SetTrue)
-}
-
-/// `add-contact`: the contact a card names, stored unverified, and its safety
-/// number (spec section 3.2, "Verification"). It reaches the nodes the card names
-/// and takes no `--node`.
-fn add_contact() -> Command {
-    with_profile(Command::new("add-contact"))
-        .about(
-            "Add the contact a contact card names: check its records on the card's nodes, store \
-             it unverified and print its safety number",
-        )
-        .long_about(
-            "Add the contact a contact card names: check its records on the card's nodes, store \
-             it unverified and print its safety number.\n\n\
-             The card is only a claim. The command asks the card's nodes for the account's \
-             `IdentityDoc` and `DeviceList` and stores the contact only when the account is the \
-             hash of the verified identity key; a card whose records do not verify stores \
-             nothing and prints no number. The contact is added unverified: compare the 60 \
-             digits it prints with the contact over a channel you trust, such as a call. \
-             Nothing is sent to the contact.",
-        )
-        .arg(
-            path_arg(id::CARD, "card", "CARD")
-                .help("Contact card of the contact (written by their `--card-out`)")
-                .required(true),
-        )
-        .arg(
-            network(
-                "The network to ask the card's nodes in, and no other one, as the hexadecimal \
-                 of its id (1 to 255 bytes); the public network by default",
-            )
-            .required(false)
-            .default_value(PUBLIC_NETWORK_HEX),
-        )
 }
 
 /// `verify`: the user types the safety number of a held contact on standard
@@ -307,7 +276,7 @@ fn node_list() -> Arg {
         .value_parser(value_parser!(String))
 }
 
-/// `--node` of `create-identity` and `recover`: required, once.
+/// `--node` of a command that takes one node: required, once.
 fn single_node(help: &'static str) -> Arg {
     Arg::new(id::NODE)
         .long("node")

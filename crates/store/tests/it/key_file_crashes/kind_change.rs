@@ -15,12 +15,12 @@ use super::support::{
 use crate::key_files::{Keychain, key_file, locator, locator_path, wrap_of_kind};
 use pigeon_key_protection_charter::KeyProtectionCharter;
 
-/// The order of a kind change from `0x10` to `0x01`: the new locator, the new
+/// The order of a kind change from `0x10` to `0x02`: the new locator, the new
 /// key file (the commit), then the old locator removed. Its name is listed
 /// before the removal and its item removed after it, through the attempt
 /// list (`key_file_attempts`).
 const KIND_CHANGE_FROM_T1_TO_T0: [Operation; 3] = [
-    Operation::Replace(locator_of(0x01)),
+    Operation::Replace(locator_of(0x02)),
     Operation::Replace(KEY_FILE),
     Operation::Remove(locator_of(0x10)),
 ];
@@ -38,7 +38,7 @@ struct KindChangeRun {
     removals_asked: usize,
 }
 
-/// A profile of kind `0x10`, then its change to `0x01` through a file system
+/// A profile of kind `0x10`, then its change to `0x02` through a file system
 /// that crashes at `crash`.
 fn change_from_t1_to_t0_with_crash(crash: Crash) -> KindChangeRun {
     let (directory, database) = profile_directory();
@@ -48,8 +48,8 @@ fn change_from_t1_to_t0_with_crash(crash: Crash) -> KindChangeRun {
     let source = Keychain::deleting();
     let result = KeyFiles::new(&database, &crashing).unwrap().change_kind(
         &mut lock,
-        &wrap_of_kind(0x01),
-        Some(&locator(0x01)),
+        &wrap_of_kind(0x02),
+        Some(&locator(0x02)),
         &source,
         &KeyProtectionCharter::mint(),
     );
@@ -114,7 +114,7 @@ fn a_crash_of_a_kind_change_is_an_error_only_before_its_commit() {
 fn a_crash_at_any_step_of_a_kind_change_leaves_a_key_file_whose_kind_has_its_locator() {
     for crash in every_crash(KIND_CHANGE_FROM_T1_TO_T0.len()) {
         let run = change_from_t1_to_t0_with_crash(crash);
-        let expected_kind = if committed(crash) { 0x01 } else { 0x10 };
+        let expected_kind = if committed(crash) { 0x02 } else { 0x10 };
         let (read, found) = KeyFiles::new(&run.database, &PlatformFiles)
             .unwrap()
             .read_for_unlock()
@@ -134,7 +134,7 @@ fn a_crash_between_the_new_and_the_old_locator_leaves_the_stray_locator() {
     for crash in every_crash(KIND_CHANGE_FROM_T1_TO_T0.len()) {
         let run = change_from_t1_to_t0_with_crash(crash);
         let stray_left = matches!(crash, Crash::Before(1 | 2));
-        let other_kind = if committed(crash) { 0x10 } else { 0x01 };
+        let other_kind = if committed(crash) { 0x10 } else { 0x02 };
         assert_eq!(
             locator_path(&run.database, other_kind).exists(),
             stray_left,

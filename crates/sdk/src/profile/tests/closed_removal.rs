@@ -136,7 +136,7 @@ fn a_closed_profile_goes_whole_and_the_one_beside_it_stays_byte_for_byte() {
     let kept_items = store.item_names();
     let before = everything_in(directory.path());
     let gone = closed_profile(&store, directory.path(), "gone.db");
-    for suffix in ["-wal", "-shm", "-journal", ".locator-01"] {
+    for suffix in ["-wal", "-shm", "-journal", ".locator-02"] {
         files::write(sibling(&gone, suffix), b"left by a crash").unwrap();
     }
     assert_eq!(store.item_names().len(), 2, "each profile has its own item");
@@ -199,7 +199,7 @@ fn a_removal_stopped_at_any_file_is_finished_by_the_next_call() {
         TargetRole::Database,
         TargetRole::Sibling(SiblingFile::Wal),
         TargetRole::Sibling(SiblingFile::KeyFile),
-        TargetRole::Sibling(SiblingFile::Locator(0x01)),
+        TargetRole::Sibling(SiblingFile::Locator(0x02)),
         TargetRole::Sibling(SiblingFile::Locator(0x10)),
     ];
     for role in roles {
@@ -440,7 +440,7 @@ fn a_link_is_never_followed() {
     if !link_directory(&real.to_string_lossy(), &link) {
         return;
     }
-    for suffix in ["-wal", ".locator-01"] {
+    for suffix in ["-wal", ".locator-02"] {
         assert!(link_directory(
             &outside.to_string_lossy(),
             &sibling(&path, suffix)

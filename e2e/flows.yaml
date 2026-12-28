@@ -194,7 +194,7 @@ flows:
     title: "A large file (≥100 MB) is uploaded, replicated and downloaded from another node over the data plane; the relay counters confirm it did not go through the relay"
     milestone: M2
     card: PS-902
-    test: pending
+    test: f25_large_file
   - id: F26
     title: "A new node joins with only the addresses of an invitation (no public DHT, no mDNS); after a restart, it reconnects with only its peer cache"
     milestone: M2

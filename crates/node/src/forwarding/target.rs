@@ -121,8 +121,12 @@ impl TargetAdmission {
     }
 
     /// `connection` is a link of this node from now on: it holds a reservation
-    /// there, or it dialed it to a listed peer. Returns whether there was a place.
+    /// there, or it dialed it to a listed peer. Returns whether it is one: a link
+    /// that is told again keeps its one place, and another one needs a free place.
     pub fn link_opened(&mut self, connection: ConnectionId) -> bool {
+        if self.is_link(connection) {
+            return true;
+        }
         let has_place = below(self.links.len(), self.settings.links);
         if has_place {
             self.links.push(Link {
@@ -136,6 +140,12 @@ impl TargetAdmission {
     /// `connection` is no link any more.
     pub fn link_closed(&mut self, connection: ConnectionId) {
         self.links.retain(|link| link.connection != connection);
+    }
+
+    /// Whether this node takes paths over `connection`.
+    #[must_use]
+    pub fn is_link(&self, connection: ConnectionId) -> bool {
+        self.links.iter().any(|link| link.connection == connection)
     }
 
     /// A place for a stream that came on `connection`, before anything is read

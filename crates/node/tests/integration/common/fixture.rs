@@ -28,7 +28,7 @@ use pigeon_platform::locked_memory::LockedBytes;
 #[path = "../fixtures/node_identities.rs"]
 pub mod node_identities;
 
-use node_identities::FastIdentity;
+use node_identities::{FastIdentity, IdentityData};
 
 const NODE_SECRET_FILE: &str = "node-secret.public.v1";
 const IDENTITY_FILE: &str = "identity.public.v1";
@@ -187,10 +187,19 @@ pub fn seed_data_dir(data: &Path, fixture: Fixture) {
 }
 
 fn provision(data: &Path, fixture: Fixture) {
-    let identity = &fixture.data().keys;
+    provision_keys(data, &fixture.data().keys);
+}
+
+/// Puts an identity that no [`Fixture`] has into the existing and empty directory `data`, for a
+/// test that starts a third node process.
+pub fn provision_third(data: &Path) {
+    provision_keys(data, &node_identities::EXTRA[0]);
+}
+
+fn provision_keys(data: &Path, identity: &IdentityData) {
     write_private(&data.join(NODE_SECRET_FILE), &identity.node_secret());
     write_private(&data.join(IDENTITY_FILE), &identity.identity());
-    write_private(&data.join(PROOF_FILE), &fixture.floor_proof());
+    write_private(&data.join(PROOF_FILE), &identity.floor_proof());
 }
 
 fn write_private(path: &Path, bytes: &[u8]) {

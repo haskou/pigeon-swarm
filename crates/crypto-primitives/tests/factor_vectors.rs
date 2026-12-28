@@ -22,11 +22,10 @@ const VECTOR_PATH: &str = concat!(
 );
 
 /// The factor kinds of ADR 0008 section 2.8 that have a hardware or stored
-/// raw output, with their HKDF label, in the order of the kind table. Each
-/// label is written out (not formatted) so the registry scan of ADR 0001
-/// [A4] sees it.
-const FACTOR_LABELS: [(&str, &str); 5] = [
-    ("macos-se", "pigeon.factor.macos-se.v1"),
+/// raw output of one result, with their HKDF label, in the order of the kind
+/// table. Each label is written out (not formatted) so the registry scan of
+/// ADR 0001 [A4] sees it.
+const FACTOR_LABELS: [(&str, &str); 4] = [
     ("windows-tpm", "pigeon.factor.windows-tpm.v1"),
     ("windows-tpm-rsa", "pigeon.factor.windows-tpm-rsa.v1"),
     ("linux-tpm", "pigeon.factor.linux-tpm.v1"),
@@ -138,9 +137,9 @@ fn password_only_wrap_key_has_its_own_label_and_is_not_unlock_v1_with_a_zero_fac
 #[test]
 fn factor_feeds_the_adr_0002_unlock_label_after_the_password_key() {
     let mut input_key_material = from_hex(PW_KEY_A_1_MIB);
-    input_key_material.extend_from_slice(&from_hex(&value("macos-se.factor")));
+    input_key_material.extend_from_slice(&from_hex(&value("windows-tpm.factor")));
     assert_eq!(
         hkdf_32(&input_key_material, UNLOCK_LABEL),
-        value("chain.A_1MiB.macos-se.unlock_v1.wrap_key")
+        value("chain.A_1MiB.windows-tpm.unlock_v1.wrap_key")
     );
 }

@@ -3,15 +3,19 @@
 //! 2 and 3): the one type in the node that owns an `identity::Keypair`.
 //!
 //! It has no `Clone`, `Debug`, `Display` or `Serialize`. It offers the public
-//! part, a signature and one function that hands a single copy to the swarm
-//! builder, so while the swarm is built two copies live (the holder's and the
-//! builder's) and one afterwards.
+//! part, a signature, this node as an end of a forwarded path, and one function
+//! that hands a single copy to the swarm builder, so while the swarm is built two
+//! copies live (the holder's and the builder's) and one afterwards.
+
+use std::time::Duration;
 
 use libp2p::{
     PeerId,
     identity::{DecodingError, Keypair, PublicKey, SigningError},
+    tls::certificate::GenError,
 };
-use pigeon_crypto::node_keys::NodeIdentitySeed;
+use pigeon_crypto::{node_keys::NodeIdentitySeed, node_pow::PROOF_LEN};
+use pigeon_net::forwarding::InnerEnd;
 
 /// The libp2p key could not be built from the seed.
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +81,21 @@ impl NodeKeypair {
     /// The signature could not be made.
     pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, SigningError> {
         self.key.sign(message)
+    }
+
+    /// This node as an end of the forwarded paths of its network, with its node `proof` on
+    /// the public one. A handshake has `within`. It signs a certificate with the key here and
+    /// keeps that certificate and its own short-lived key, never a copy of this one.
+    ///
+    /// # Errors
+    ///
+    /// No certificate could be made.
+    pub(crate) fn path_end(
+        &self,
+        proof: Option<[u8; PROOF_LEN]>,
+        within: Duration,
+    ) -> Result<InnerEnd, GenError> {
+        InnerEnd::new(&self.key, proof, within)
     }
 
     /// The one copy of the key for the swarm builder, which takes it by value.

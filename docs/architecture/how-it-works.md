@@ -1592,15 +1592,16 @@ Source: `pigeon-store` `history`; `pigeon-sdk` `profile::history`, `handle::hist
 
 ### 6.1 Transport
 
-A node is one `libp2p` 0.57 swarm. It listens on TCP with TLS 1.3 (which authenticates the peer
-id) and Yamux. QUIC is built in, but the node listens on QUIC only on an address its owner
-passes to `--listen`, and warns once at start, because only a firewall rule on the host limits what
-a flood of QUIC handshakes from real addresses costs ([node guide](../guide/node.md#quic-listener)). A
-forged address gets no handshake: the node first asks a source to show that it receives there (a Retry
+A node is one `libp2p` 0.57 swarm. It listens on TCP with TLS 1.3 (which authenticates the peer id)
+and Yamux. QUIC is built in, but the node listens on QUIC only on an address its owner passes to
+`--listen`, and warns once at start, because only a firewall rule on the host limits what a flood of
+QUIC handshakes from real addresses costs ([node guide](../guide/node.md#quic-listener)). A forged
+address gets no handshake: the node first asks a source to show that it receives there (a Retry
 packet). QUIC handshakes have slots of their own, so a flood takes none of the TCP slots. The
 behaviours are the connection gate, `identify` (protocol version string `/pigeon/0`), the two
-request-response protocols (mailbox and directory), the notify streams, the circuit relay and, between nodes only,
-the bulk streams of the forwarding and of stored objects. The relay and both kinds of bulk streams run only when the
+request-response protocols (mailbox and directory), the notify streams, the circuit relay, hole
+punching between two nodes that meet through a relay and, between nodes only, the bulk streams of
+the forwarding and of stored objects. The relay and both kinds of bulk streams run only when the
 operator turns them on. A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
 handshake proves it reached the right node.
 
@@ -1616,9 +1617,10 @@ therefore the address stay the same across restarts. Peers come only from `--pee
 from the order of the owner; there is no discovery, no DHT and no replication.
 With `--member-forwarding true`, which is off by default, the node passes encrypted bulk bytes on between two
 other nodes of one network that cannot reach each other, inside limits and only over connections that are already there
-([ADR 0040](../adr/0040-member-node-forwarding.md)). The two ends of such a path are built (`pigeon-net` `forwarding`,
-`pigeon-node` `forwarding`) and no node runs them yet: a node that
-pulls an object uses direct connections only, and forwarding is not wired to it.
+([ADR 0040](../adr/0040-member-node-forwarding.md)). A node that pulls an object from one that it
+cannot reach directly goes through such a node: a relay that the address in the order names, or a member of the private
+network with a connection. A node with objects serves them on the paths that come over the connections of its relay places,
+or over those that it dialed in a private network (`pigeon-net` `forwarding`, `pigeon-node` `forwarding` and `objects`).
 
 Source: `pigeon-node` `node`, `node::swarm`, `private_network`, `networks`, `main`; `pigeon-libp2p-client` `transport`.
 
@@ -1809,8 +1811,8 @@ A node whose owner stores large objects also has `objects.db`, with one row for 
 with the ciphertext and the block proofs of each object as plain files
 ([ADR 0009](../adr/0009-data-plane.md#210-objects-of-a-node) section 2.10). The node serves them to the other nodes of
 the same network, inside the limits of that section. The owner can also order a pull on the host (`pigeon-node object
-pull`): the command writes the order into `objects.db`, and the running node fetches the object over direct connections
-from the nodes that the order names, checks each block and keeps it. No request of a peer starts a pull, and no node
+pull`): the command writes the order into `objects.db`, and the running node fetches the object
+from the nodes that the order names, over direct connections or through a node that forwards, checks each block and keeps it. No request of a peer starts a pull, and no node
 fetches an object without an order.
 
 The two blob databases and `objects.db` use `secure_delete`, a rollback journal and `synchronous = FULL`, and the

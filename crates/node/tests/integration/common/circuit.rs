@@ -32,7 +32,7 @@ use libp2p::{
     tcp, tls, yamux,
 };
 use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
-use pigeon_net::relayed::CircuitLimits;
+use pigeon_net::{blocks::protocol as blocks_protocol, relayed::CircuitLimits};
 use pigeon_node::{
     config::Config,
     node::{SwarmRelay, SwarmTimeouts},
@@ -190,6 +190,8 @@ pub struct Seen {
 pub struct Guest {
     /// The peer id of the node.
     pub id: PeerId,
+    /// The address at which it takes direct connections.
+    pub address: Multiaddr,
     /// The bytes of its connections through relays, as the node counts them.
     pub relayed_bytes: Arc<AtomicU64>,
     seen: watch::Receiver<Seen>,
@@ -204,7 +206,7 @@ impl Drop for Guest {
 
 impl Guest {
     /// A node that holds a reservation at `relay`, with `circuits` as the limits of one
-    /// connection through it.
+    /// connection through it. It offers the block protocol as a node with objects does.
     pub async fn at(relay: &FreeRelay, circuits: CircuitLimits) -> Self {
         let identity = next_node_identity();
         let config = Config::try_parse_from(["pigeon-node"]).unwrap();
@@ -225,6 +227,11 @@ impl Guest {
                 ..SwarmRelay::default()
             },
         );
+        swarm
+            .behaviour_mut()
+            .inner_mut()
+            .bulk
+            .offer(blocks_protocol());
         swarm.dial(relay.address.clone()).unwrap();
         let circuit = relay.address.clone().with(Protocol::P2pCircuit);
         tokio::time::timeout(WAIT, async {
@@ -241,6 +248,16 @@ impl Guest {
         })
         .await
         .expect("the relay gave no reservation");
+        swarm
+            .listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
+            .unwrap();
+        let address = loop {
+            if let SwarmEvent::NewListenAddr { address, .. } = swarm.select_next_some().await
+                && !address.iter().any(|part| part == Protocol::P2pCircuit)
+            {
+                break address.with(Protocol::P2p(identity.peer_id()));
+            }
+        };
         let (reports, seen) = watch::channel(Seen::default());
         let running = tokio::spawn(async move {
             loop {
@@ -259,6 +276,7 @@ impl Guest {
         });
         Self {
             id: identity.peer_id(),
+            address,
             relayed_bytes,
             seen,
             running,

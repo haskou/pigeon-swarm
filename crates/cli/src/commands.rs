@@ -28,6 +28,8 @@ mod forget_attempts;
 mod history;
 mod invitation;
 pub use contact_devices::contact_devices;
+#[cfg(test)]
+pub(crate) use contacts::{NODES_REMOVED, NODES_REPLACED, NODES_STORED};
 pub use contacts::{add_contact, reconfirm, verify};
 pub use invitation::accept_invitation;
 mod devices;
@@ -635,7 +637,7 @@ mod tests {
                 profile: adder.to_path_buf(),
                 password_file: None,
             },
-            card: card_file,
+            contact: crate::args::ContactSource::Card(card_file),
             network: crate::args::NetworkIdBytes(network.to_vec()),
         };
         let profile =
@@ -1190,6 +1192,7 @@ mod tests {
 
     mod accept_invitation;
     mod add_contact_network;
+    mod add_contact_username;
     mod device_commands;
     mod error_causes;
     mod linking;

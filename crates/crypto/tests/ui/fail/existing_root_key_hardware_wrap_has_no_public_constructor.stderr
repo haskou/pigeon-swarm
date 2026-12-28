@@ -1,0 +1,5 @@
+error[E0599]: no associated function or constant named `new` found for struct `ExistingRootKeyHardwareWrap` in the current scope
+  --> tests/ui/fail/existing_root_key_hardware_wrap_has_no_public_constructor.rs:17:34
+   |
+17 |     ExistingRootKeyHardwareWrap::new(wrap, replaced, database_key, locator)
+   |                                  ^^^ associated function or constant not found in `ExistingRootKeyHardwareWrap`

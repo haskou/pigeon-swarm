@@ -170,6 +170,7 @@ const CONTROLS: &[Control] = &[
         noun: "method",
         entries: &[
             "pigeon_platform::keystore::FactorSource::raw_output",
+            "pigeon_platform::keystore::FactorSource::hybrid_raw_output",
             "pigeon_platform::keystore::RawOutput::bytes",
         ],
         allowed_lint: None,

@@ -44,7 +44,7 @@ fn a_present_store() -> CountingKeyStore {
 fn profile_with_stray_locators(directory: &tempfile::TempDir) -> (PathBuf, Profile) {
     let path = database_path(directory);
     let profile = { Profile::open_or_create(&path, PASSWORD.as_bytes(), SEED).unwrap() };
-    files::write(sibling(&path, ".locator-01"), b"left by a crash").unwrap();
+    files::write(sibling(&path, ".locator-02"), b"left by a crash").unwrap();
     files::write(
         sibling(&path, ".locator-10"),
         [&[1, 0x10][..], T1_NAME].concat(),
@@ -212,7 +212,7 @@ fn a_database_file_that_cannot_be_removed_keeps_the_key_file_and_the_locators() 
         ))))
     ));
     assert!(sibling(&path, ".rootkey").exists());
-    assert!(sibling(&path, ".locator-01").exists());
+    assert!(sibling(&path, ".locator-02").exists());
     assert!(sibling(&path, ".locator-10").exists());
 }
 

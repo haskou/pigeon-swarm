@@ -430,8 +430,8 @@ fn a_database_key_of_another_root_key_is_refused_before_the_store_is_asked() {
 fn a_current_wrap_that_is_not_password_only_is_refused_before_the_kdf() {
     for (mode, kind) in [
         (Mode::PasswordAndFactor, 0x10),
-        (Mode::PasswordAndFactor, 0x01),
-        (Mode::NoPassword, 0x01),
+        (Mode::PasswordAndFactor, 0x02),
+        (Mode::NoPassword, 0x02),
     ] {
         let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
         let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
@@ -499,7 +499,7 @@ fn a_rewrap_never_asks_an_adapter_of_another_kind_to_create() {
     let (gate, probe) = (UpgradeGate::new(), ScriptedMemory::answering(&[None]));
     let environment = environment(&gate, &probe, &*STOPPED_CLOCK);
     let source = TestSource::new(
-        FactorKind::MacosSe,
+        FactorKind::WindowsTpm,
         Presence::Enforced,
         Behaviour::Fixed(vec![0x11; 32]),
     );

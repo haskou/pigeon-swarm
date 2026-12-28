@@ -17,6 +17,7 @@ mod doubles;
 mod draft;
 mod errors;
 mod handle;
+mod hardware_key;
 mod open_chain;
 mod plan;
 mod public_inventory;

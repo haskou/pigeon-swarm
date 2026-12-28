@@ -219,7 +219,7 @@ mod tests {
     fn no_password() -> Wrap {
         Wrap {
             mode: Mode::NoPassword,
-            kind: FactorKindId::from_byte(0x01).expect("macos-se"),
+            kind: FactorKindId::from_byte(0x02).expect("windows-tpm"),
             pinned: false,
             key_source: KeySource::NoPassword([9; SALT_LEN]),
             nonce: [1; NONCE_LEN],
@@ -249,7 +249,7 @@ mod tests {
         assert_eq!(&bytes[34..46], &[1; NONCE_LEN]);
         assert_eq!(&bytes[46..], &[2; SEALED_LEN]);
         let bytes = no_password().encode();
-        assert_eq!(&bytes[..4], &[1, 0x02, 0x01, 0x00]);
+        assert_eq!(&bytes[..4], &[1, 0x02, 0x02, 0x00]);
         assert_eq!(&bytes[4..20], &[9; SALT_LEN]);
     }
 
@@ -264,7 +264,7 @@ mod tests {
         assert_ne!(aad, password_only(false).aad());
         let aad = no_password().aad();
         assert_eq!(&aad[..16], &[9; SALT_LEN]);
-        assert_eq!(&aad[16..], &[1, 0x02, 0x01, 0x00]);
+        assert_eq!(&aad[16..], &[1, 0x02, 0x02, 0x00]);
     }
 
     #[test]
@@ -280,7 +280,7 @@ mod tests {
             (1, 0),
             (1, 4),
             (2, 0),
-            (2, 0x05),
+            (2, 0x01),
             (2, 0x11),
             (3, 0x02),
             (3, 0x80),
@@ -362,7 +362,7 @@ mod tests {
                 Mode::NoPassword,
                 Mode::PasswordOnly,
             ]),
-            prop::sample::select(vec![0x01_u8, 0x02, 0x03, 0x04, 0x10, 0x20]),
+            prop::sample::select(vec![0x02_u8, 0x03, 0x04, 0x05, 0x10, 0x20]),
             any::<bool>(),
             0..=(MEMORY_CAP_KIB - MEMORY_FLOOR_KIB) / MEMORY_STEP_KIB,
             any::<[u8; SALT_LEN]>(),

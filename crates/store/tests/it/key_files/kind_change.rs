@@ -53,7 +53,7 @@ fn a_kind_change_to_a_factor_without_its_locator_is_refused() {
     assert_eq!(
         files.change_kind(
             &mut profile_lock,
-            &wrap_of_kind(0x01),
+            &wrap_of_kind(0x02),
             None,
             &Keychain::never_asked(),
             &KeyProtectionCharter::mint()
@@ -71,16 +71,16 @@ fn a_move_from_password_only_to_a_factor_stores_the_factor_and_its_locator() {
     assert_eq!(
         files.change_kind(
             &mut profile_lock,
-            &wrap_of_kind(0x01),
-            Some(&locator(0x01)),
+            &wrap_of_kind(0x02),
+            Some(&locator(0x02)),
             &Keychain::never_asked(),
             &KeyProtectionCharter::mint()
         ),
         Ok(KindChanged::Complete)
     );
     let (read, found) = files.read_for_unlock().unwrap();
-    assert_eq!(read.factor_kind(), 0x01);
-    assert_eq!(found, Some(locator(0x01)));
+    assert_eq!(read.factor_kind(), 0x02);
+    assert_eq!(found, Some(locator(0x02)));
 }
 
 /// A move away from password-only has no old locator, so it asks the file
@@ -94,8 +94,8 @@ fn a_move_from_password_only_removes_no_file() {
     let recording = RecordingRemovals::failing(".locator-20");
     let result = KeyFiles::new(&database, &recording).unwrap().change_kind(
         &mut profile_lock,
-        &wrap_of_kind(0x01),
-        Some(&locator(0x01)),
+        &wrap_of_kind(0x02),
+        Some(&locator(0x02)),
         &Keychain::never_asked(),
         &KeyProtectionCharter::mint(),
     );
@@ -111,8 +111,8 @@ fn a_move_from_a_factor_back_to_password_only_removes_the_locator() {
     let source = Keychain::never_asked();
     let to_factor = files.change_kind(
         &mut profile_lock,
-        &wrap_of_kind(0x01),
-        Some(&locator(0x01)),
+        &wrap_of_kind(0x02),
+        Some(&locator(0x02)),
         &source,
         &KeyProtectionCharter::mint(),
     );
@@ -128,7 +128,7 @@ fn a_move_from_a_factor_back_to_password_only_removes_the_locator() {
         Ok(KindChanged::Complete)
     );
     assert_eq!(files.read_for_unlock().unwrap().1, None);
-    assert!(!locator_path(&database, 0x01).exists());
+    assert!(!locator_path(&database, 0x02).exists());
 }
 
 #[test]
@@ -189,8 +189,8 @@ fn a_kind_change_keeps_the_database_key() {
     assert_eq!(
         files.change_kind(
             &mut profile_lock,
-            &wrap_of_kind(0x01),
-            Some(&locator(0x01)),
+            &wrap_of_kind(0x02),
+            Some(&locator(0x02)),
             &Keychain::never_asked(),
             &KeyProtectionCharter::mint()
         ),

@@ -238,7 +238,7 @@ fn a_kind_change_onto_t1_refuses_the_lock_of_another_database_before_any_io() {
 #[test]
 fn a_kind_change_onto_t1_from_a_t0_key_file_is_refused_by_the_binding() {
     let profile = Profile::new();
-    profile.profile_of_kind(0x01);
+    profile.profile_of_kind(0x02);
     let key_file = real_t2_key_file();
     let steps = Steps::recording();
     let files = profile.files(&steps);
@@ -247,7 +247,7 @@ fn a_kind_change_onto_t1_from_a_t0_key_file_is_refused_by_the_binding() {
         .record_attempt(&mut lock, prepared(1), &KeyProtectionCharter::mint())
         .unwrap();
     let token = rewrap_token(&key_file, &MemoryKeychain::for_attempt(1), attempt);
-    let before = (profile.read(".rootkey"), profile.read(".locator-01"));
+    let before = (profile.read(".rootkey"), profile.read(".locator-02"));
 
     assert_eq!(
         files.change_kind_to_t1(token, &KeyProtectionCharter::mint()),
@@ -256,10 +256,10 @@ fn a_kind_change_onto_t1_from_a_t0_key_file_is_refused_by_the_binding() {
 
     assert!(steps.writes().is_empty(), "nothing written");
     assert_eq!(
-        (profile.read(".rootkey"), profile.read(".locator-01")),
+        (profile.read(".rootkey"), profile.read(".locator-02")),
         before
     );
-    assert_eq!(profile.kind(), 0x01);
+    assert_eq!(profile.kind(), 0x02);
     assert_eq!(listed(&profile.database), [name(1).bytes()]);
 }
 

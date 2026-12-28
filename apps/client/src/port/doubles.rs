@@ -31,6 +31,7 @@ use crate::port::notices::{
     AnswerFault, ChangePart, NoticesBackend, OwnAnswer, OwnChange, OwnChangeId, OwnChangeKind,
     OwnChanges, ThisDevice,
 };
+use crate::port::password::{BrokenRule, PasswordRules};
 use crate::port::pasted_seed::PastedCopy;
 use crate::port::username::{NameRefused, OwnName};
 use crate::secret::SecretText;
@@ -216,6 +217,8 @@ pub(crate) struct Script {
     pub(crate) node_removal: Result<(), NotRemoved>,
     /// The answer of `protection_offer`.
     pub(crate) offer: Result<Tier, ProtectRefusal>,
+    /// The answer of `broken_rule`.
+    pub(crate) rule: Option<BrokenRule>,
     /// The answer of `set_password`.
     pub(crate) password: Result<(), ProtectRefusal>,
     /// The answer of `reveal_seed`: the group asked back, or a fault.
@@ -287,6 +290,7 @@ impl Script {
             listed: None,
             node_removal: Ok(()),
             offer: Ok(Tier::PasswordOnly),
+            rule: None,
             password: Ok(()),
             reveal: Ok(group(7)),
             seed_text: planted_seed_text(),
@@ -567,6 +571,13 @@ impl NoticesBackend for ScriptedBackend {
     fn pause(&self, time: Duration) -> PortFuture<()> {
         self.pauses.borrow_mut().push(time);
         self.once(|script| script.pause_ends.then_some(()))
+    }
+}
+
+/// The check hands nothing on, so it is not one of the calls.
+impl PasswordRules for ScriptedBackend {
+    fn broken_rule(&self, _new: &SecretText) -> Option<BrokenRule> {
+        self.script.borrow().rule
     }
 }
 

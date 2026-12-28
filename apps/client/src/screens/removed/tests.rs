@@ -26,7 +26,7 @@ use crate::port::doubles::{Script, ScriptedBackend};
 use crate::port::first_run::Tier;
 use crate::screens::first_run::BackendHandle;
 use crate::screens::shell::handlers::{more_form, row_form};
-use crate::screens::shell::{ChatHandle, OffsetHandle, PreviewsHandle};
+use crate::screens::shell::{ChatHandle, OffsetHandle, PreviewsHandle, SendersHandle};
 use crate::test_probes::{
     Page, Region, assert_name_shows_text, assert_only_user_colours, assert_slot_shows_text,
     assert_takes_nothing_from_outside, catalogue, classes_of, english, escaped, has_rule_for,
@@ -43,6 +43,7 @@ use crate::text::{Key, Language, NoArgs};
 mod alike;
 mod deletion;
 mod previews;
+mod senders;
 mod unreadable_chats;
 
 /// The screens of a removed device over a double.
@@ -90,11 +91,13 @@ impl Run {
             folder,
             pause_ends,
             None,
+            None,
         )
     }
 
     /// As [`Run::with`], on a device with the protection `tier`, in a window that
-    /// keeps the choice about the last messages in `previews`.
+    /// keeps the choice about the last messages in `previews` and the one about the
+    /// senders in `senders`.
     fn protected(
         tier: Option<Tier>,
         script: ChatScript,
@@ -102,6 +105,7 @@ impl Run {
         folder: ProfileFolder,
         pause_ends: bool,
         previews: Option<PreviewsHandle>,
+        senders: Option<SendersHandle>,
     ) -> Self {
         let chat = Rc::new(ChatDouble::new(script));
         let backend = Rc::new(ScriptedBackend::new(Script {
@@ -121,6 +125,9 @@ impl Run {
                 use_context_provider(OffsetHandle::utc);
                 if let Some(previews) = previews.clone() {
                     use_context_provider(|| previews);
+                }
+                if let Some(senders) = senders.clone() {
+                    use_context_provider(|| senders);
                 }
                 let locked = Rc::clone(&locked);
                 let on_locked = Callback::new(move |note| locked.borrow_mut().push(note));
@@ -169,8 +176,25 @@ impl Run {
             ProfileFolder(None),
             true,
             Some(previews),
+            None,
         );
         run.press(RemovedControl::Read);
+        run
+    }
+
+    /// The first stored chat, open, with the choice about the senders in `senders`.
+    fn in_chat_over(script: ChatScript, senders: SendersHandle) -> Self {
+        let mut run = Self::protected(
+            Some(Tier::PasswordOnly),
+            script,
+            Language::DEFAULT,
+            ProfileFolder(None),
+            true,
+            None,
+            Some(senders),
+        );
+        run.press(RemovedControl::Read);
+        run.submit(&row_form(0));
         run
     }
 
@@ -857,6 +881,7 @@ fn a_removed_device_has_the_banner_that_its_protection_asks_for() {
             Language::DEFAULT,
             ProfileFolder(None),
             true,
+            None,
             None,
         )
         .html();

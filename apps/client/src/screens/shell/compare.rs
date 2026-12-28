@@ -83,7 +83,10 @@ pub fn Compare(
                     state,
                 }
                 if let Some(notice) = refused {
-                    NoticeBox { notice }
+                    // In a dialog it stands low, so the box that scrolls shows it.
+                    div { class: "asked-again",
+                        NoticeBox { notice }
+                    }
                 }
                 div { class: "compare-actions",
                     Button { kind: ButtonKind::Primary, label: words.plain(key::COMPARE), busy }

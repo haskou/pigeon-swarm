@@ -465,7 +465,7 @@ fn the_account_page_reads_the_profile_when_it_opens_and_draws_it() {
     assert!(run.press(ShellControl::PageAccount));
     assert_eq!(
         run.chat.calls(),
-        [ChatCall::NextEvent, ChatCall::OwnProfile]
+        [ChatCall::NextEvent, ChatCall::OwnProfile, ChatCall::OwnCard]
     );
     let html = run.html();
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
@@ -484,7 +484,7 @@ fn try_again_reads_the_profile_once_more() {
     assert!(run.press(ShellControl::ProfileRetry));
     assert_eq!(
         run.chat.calls(),
-        [ChatCall::NextEvent, ChatCall::OwnProfile]
+        [ChatCall::NextEvent, ChatCall::OwnProfile, ChatCall::OwnCard]
     );
     let html = run.html();
     assert!(html.contains("<bdi>Sam Rivera</bdi>"), "{html}");
@@ -492,13 +492,14 @@ fn try_again_reads_the_profile_once_more() {
 }
 
 #[test]
-fn edit_and_cancel_open_and_close_the_form_without_asking_the_port() {
+fn edit_and_cancel_open_and_close_the_form_and_ask_the_port_for_nothing_of_the_profile() {
     let mut run = Run::at(showing(Some(profile("Sam Rivera", "Coffee"))));
     assert!(run.press(ShellControl::ProfileEdit));
     assert!(run.html().contains("Edit your profile"));
     assert!(run.press(ShellControl::ProfileCancel));
     assert!(!run.html().contains("Edit your profile"));
-    assert_eq!(run.chat.calls(), [ChatCall::NextEvent]);
+    // The page itself makes the own card, once.
+    assert_eq!(run.chat.calls(), [ChatCall::NextEvent, ChatCall::OwnCard]);
 }
 
 #[test]

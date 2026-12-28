@@ -13,7 +13,8 @@
 //! is wiped when it is dropped.
 //!
 //! The checks of this module answer with a verdict that holds no character and
-//! no length, so a verdict can go into the model.
+//! no length, so a verdict can go into the model. The most it says is the place
+//! of a character that a new password cannot hold.
 //!
 //! The copies before the text arrives here: the form data of the event gives
 //! its values as a copy, so the text a [`SecretText`] wipes is that copy; the
@@ -26,6 +27,8 @@
 //! security rules of the client).
 
 use zeroize::Zeroizing;
+
+use crate::port::password::{BrokenRule, PasswordRules};
 
 /// A password, a seed group or a recovery seed as typed. Wiped when dropped.
 pub struct SecretText(Zeroizing<String>);
@@ -114,8 +117,12 @@ impl ChangeEntry {
 /// length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasswordVerdict {
-    /// The two fields are the same and neither end is a space.
+    /// The two fields are the same, the password breaks no rule and neither end
+    /// is a space.
     Ready,
+    /// The two fields are the same, and the password breaks this rule of the
+    /// account library.
+    Breaks(BrokenRule),
     /// The two fields are the same, and the password starts or ends with a
     /// space. Spaces are kept as typed, so the person is told once.
     EdgeSpace,
@@ -123,17 +130,20 @@ pub enum PasswordVerdict {
     Mismatch,
 }
 
-/// Compares the two fields and looks at the two ends of the password. A
-/// difference wins over a space at an end: the person types both again anyway.
+/// Compares the two fields, asks `rules` for a rule that the password breaks and
+/// looks at its two ends, in this order: a password that is typed in two ways
+/// has no one text to judge, and a space matters only in one that can be used.
 ///
-/// The password rules themselves (empty, too long, a character that is not
-/// assigned) are those of the account library, which answers when the password
-/// is set.
+/// The client has no rule of its own: `rules` asks the account library, which
+/// judges the password again when it is set.
 #[must_use]
-pub fn judge(entry: &PasswordEntry) -> PasswordVerdict {
+pub fn judge(entry: &PasswordEntry, rules: &dyn PasswordRules) -> PasswordVerdict {
     let password = entry.password.as_str();
     if password != entry.repeat.as_str() {
         return PasswordVerdict::Mismatch;
+    }
+    if let Some(rule) = rules.broken_rule(&entry.password) {
+        return PasswordVerdict::Breaks(rule);
     }
     let starts = password.chars().next().is_some_and(char::is_whitespace);
     let ends = password

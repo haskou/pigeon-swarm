@@ -4,8 +4,9 @@
 use super::{
     ConfigError, Key, Language, Limits, MAX_LEN, MAX_NODE_ADDRESSES, NodeListError,
     RECHECK_CEILING_MINUTES, Range, Settings, verified, with_chat_previews, with_language,
-    with_node_addresses,
+    with_node_addresses, with_sender_place,
 };
+use crate::port::senders::SenderPlace;
 
 /// A node address of the form the tests accept.
 const NODE: &str =
@@ -62,7 +63,7 @@ fn value_of(settings: &Settings, key: Key) -> Option<u32> {
         Key::RecheckMinMinutes => Some(settings.recheck_minutes().0),
         Key::RecheckMaxMinutes => Some(settings.recheck_minutes().1),
         Key::UnlockBudgetMs => Some(settings.unlock_budget_ms()),
-        Key::NodeAddresses | Key::Language | Key::ChatPreviews => None,
+        Key::NodeAddresses | Key::Language | Key::ChatPreviews | Key::SenderPlace => None,
     }
 }
 
@@ -88,7 +89,8 @@ fn the_keys_are_the_closed_list_of_the_decision() {
             "recheck_max_minutes",
             "unlock_budget_ms",
             "language",
-            "chat_previews"
+            "chat_previews",
+            "sender_place"
         ]
     );
 }
@@ -172,7 +174,8 @@ fn each_number_takes_both_ends_of_its_range() {
                 | Key::HistoryPageSize
                 | Key::UnlockBudgetMs
                 | Key::Language
-                | Key::ChatPreviews => {
+                | Key::ChatPreviews
+                | Key::SenderPlace => {
                     format!("{} = {value}", key.name())
                 }
             };
@@ -377,6 +380,60 @@ fn the_language_and_the_last_messages_are_each_written_without_the_other() {
     let read = Settings::parse(&spoken, &limits(), names_a_peer).unwrap();
     assert_eq!(read.language(), Some(Language::English));
     assert!(!read.chat_previews());
+}
+
+// ---- the sender in a chat ----
+
+fn bad_place() -> ConfigError {
+    ConfigError::BadSenderPlace {
+        key: Key::SenderPlace,
+        allowed: ["each", "first", "last"],
+    }
+}
+
+#[test]
+fn the_sender_stands_at_the_last_message_unless_the_file_names_another_place() {
+    for (text, place) in [
+        ("", SenderPlace::Last),
+        ("sender_place = \"each\"", SenderPlace::Each),
+        ("sender_place = \"first\"", SenderPlace::First),
+        ("sender_place = \"last\"", SenderPlace::Last),
+    ] {
+        let read = parse(text).map(|settings| settings.sender_place());
+        assert_eq!(read, Ok(place), "{text}");
+    }
+}
+
+#[test]
+fn every_other_spelling_of_a_place_is_refused_with_the_three_values() {
+    for value in ["Last", "LAST", "last ", " last", "", "all", "none"] {
+        let text = format!("sender_place = \"{value}\"");
+        assert_eq!(parse(&text), Err(bad_place()), "{text}");
+    }
+    let wrong = ConfigError::WrongKind {
+        key: Key::SenderPlace,
+    };
+    for value in ["1", "true", "[\"last\"]"] {
+        let text = format!("sender_place = {value}");
+        assert_eq!(parse(&text), Err(wrong), "{text}");
+    }
+}
+
+#[test]
+fn a_place_is_written_and_every_other_value_stays() {
+    let current = format!("{}chat_previews = false\n", full_file(Some("es")));
+    let before = parse(&current).unwrap();
+    for place in SenderPlace::ALL {
+        let bytes = Some(current.as_bytes());
+        let written = with_sender_place(bytes, place, &limits(), names_a_peer).unwrap();
+        let after = Settings::parse(&written, &limits(), names_a_peer).unwrap();
+        assert_eq!(after.sender_place(), place);
+        let expected = Settings {
+            sender_place: place,
+            ..before.clone()
+        };
+        assert_eq!(after, expected);
+    }
 }
 
 // ---- the language ----
@@ -761,6 +818,10 @@ fn every_error_says_its_rule_and_its_key_and_never_text_of_the_file() {
                 allowed: ["en", "es"],
             },
             "the setting language must be \"en\" or \"es\"".to_owned(),
+        ),
+        (
+            bad_place(),
+            "the setting sender_place must be \"each\", \"first\" or \"last\"".to_owned(),
         ),
     ];
     for (error, text) in cases {

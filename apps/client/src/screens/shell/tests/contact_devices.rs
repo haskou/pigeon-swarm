@@ -116,7 +116,7 @@ fn chat_with(trust: Trust, answer: Listed) -> Shell {
 }
 
 /// The chat with Ada after a list that gave `lines`.
-fn chat(lines: Vec<DeviceLine>) -> Shell {
+pub(super) fn chat(lines: Vec<DeviceLine>) -> Shell {
     chat_with(Trust::NotVerified, Ok(lines))
 }
 

@@ -66,7 +66,7 @@ pub fn SecurityView(
             Overview { change: password.state, tier, number }
         },
         SecurityPage::Password => rsx! {
-            PasswordView { change: password.state }
+            PasswordView { change: password.state, space_told: password.space_told }
         },
         SecurityPage::Compromised(_) => rsx! {
             CompromisedView { change: password.state }

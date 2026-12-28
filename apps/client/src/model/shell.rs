@@ -49,6 +49,7 @@ use crate::port::paper::{PaperCopy, PaperFault};
 use crate::port::password::{ChangeFault, PasswordChanged};
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::public_copy::NotCopied;
+use crate::port::senders::SenderPlace;
 use crate::port::space::{ClearFault, KeepFault, KeepNewest, Space, SpaceFault};
 use crate::port::username::{OwnName, TypedName, UsernameFault, UsernameWrite, Written};
 use crate::secret::PasswordVerdict;
@@ -90,6 +91,7 @@ pub mod qr;
 pub mod removal;
 pub mod requests;
 pub mod security;
+mod senders;
 pub mod settings;
 pub mod shown;
 pub mod spoken;
@@ -143,6 +145,7 @@ pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
 pub use requests::{Chosen, RequestAsk, Requests, RequestsPane, Said, Texts};
 pub use security::{NotRight, Opener, SecurityPage};
+pub use senders::Senders;
 pub use settings::{KeepPage, Page};
 pub use shown::Marks;
 pub use spoken::{SPOKEN_EVERY, Spoken};
@@ -248,6 +251,8 @@ pub struct Shell {
     pub strangers: Strangers,
     /// Whether the chat list shows the last messages.
     pub previews: Previews,
+    /// At which messages of a group a chat names the sender.
+    pub senders: Senders,
     /// The Nodes page of the settings: what it shows while it is open.
     pub nodes: NodesPage,
     /// The last press of a Copy button of the Nodes page, while its box is on
@@ -558,6 +563,14 @@ pub enum UserEvent {
     LanguageKept {
         /// The language that was chosen.
         language: Language,
+        /// The choice was written.
+        kept: bool,
+    },
+    /// A card of the accessibility page was pressed, and the place that keeps
+    /// the choice answered: `kept` is whether the write worked.
+    SendersKept {
+        /// Where a chat names the sender.
+        place: SenderPlace,
         /// The choice was written.
         kept: bool,
     },
@@ -1371,6 +1384,7 @@ impl Shell {
             retention: Retention::new(),
             strangers: Strangers::unread(),
             previews: Previews::new(true),
+            senders: Senders::new(SenderPlace::DEFAULT),
             nodes: NodesPage::closed(),
             node_copy: None,
             over_page: OverPage::NOTHING,
@@ -1412,6 +1426,16 @@ impl Shell {
     pub fn with_previews(self, shown: bool) -> Self {
         Self {
             previews: Previews::new(shown),
+            ..self
+        }
+    }
+
+    /// This shell with the choice `place` of where a chat names the sender, as
+    /// the device keeps it.
+    #[must_use]
+    pub fn with_senders(self, place: SenderPlace) -> Self {
+        Self {
+            senders: Senders::new(place),
             ..self
         }
     }
@@ -1470,6 +1494,7 @@ impl Shell {
         self.due_mark()
             .or_else(|| self.due_chats())
             .or_else(|| self.due_strangers())
+            .or_else(|| self.due_card())
             .or_else(|| self.due_request_texts())
             .or_else(|| self.due_devices())
             .unwrap_or((self, effect))
@@ -1509,6 +1534,10 @@ impl Shell {
     }
 
     /// The press `event`, on a shell that takes presses.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per press and no wildcard, so a press added to the closed set is not taken until it is listed here"
+    )]
     fn on_press(&self, event: UserEvent) -> Step {
         match event {
             UserEvent::RetryStartPressed => link::retry(self),
@@ -1609,6 +1638,7 @@ impl Shell {
             UserEvent::UsernameWayPressed(way) => username::way_on(self, way),
             UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
             UserEvent::PreviewsKept { shown, kept } => previews::kept(self, shown, kept),
+            UserEvent::SendersKept { place, kept } => senders::kept(self, place, kept),
         }
     }
 

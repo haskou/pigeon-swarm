@@ -47,6 +47,7 @@ pub const fn not_done(why: NotDone) -> Said {
     match why {
         NotDone::Mismatch => placed(protect::notice(ProtectNotice::Mismatch)),
         NotDone::EdgeSpace => placed(protect::notice(ProtectNotice::EdgeSpace)),
+        NotDone::Breaks(rule) => placed(protect::notice(ProtectNotice::Breaks(rule))),
         NotDone::Current(fault) => current(fault),
         NotDone::New(refusal) => new_password(refusal),
         NotDone::Other => Said::Notice(NOT_CHANGED),
@@ -92,7 +93,7 @@ const fn current(fault: UnlockFault) -> Said {
     Said::Notice(notice)
 }
 
-/// The words of the protect step for a new password that breaks a rule.
+/// The words of the protect step for a new password that the library refused.
 const fn new_password(refusal: ProtectRefusal) -> Said {
     match refusal {
         ProtectRefusal::PasswordTooShort

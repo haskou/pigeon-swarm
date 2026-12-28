@@ -371,10 +371,13 @@ impl Session {
     }
 }
 
-/// How many times the forms of the flow were replaced. A screen uses it as the
-/// key of a form with a secret field: a new value means a new, empty form. It
-/// moves on every submit of such a form, taken or refused, and on every change
-/// of stage.
+/// How many times a part of the page was replaced. A screen uses it as a key: a
+/// new value means a new element.
+///
+/// The flow has two. The one of the forms is the key of a form with a secret
+/// field: a new value gives a new, empty form. The one of the Show controls
+/// moves when a submit left the form, and what was typed, in the page: the
+/// controls are new and closed then, over the same fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormGeneration(u64);
 
@@ -389,7 +392,7 @@ impl FormGeneration {
         Self(self.0.wrapping_add(1))
     }
 
-    /// The number, for the key of a form.
+    /// The number, for the key of an element.
     #[must_use]
     pub const fn value(self) -> u64 {
         self.0

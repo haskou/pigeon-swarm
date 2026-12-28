@@ -35,7 +35,7 @@ pub(crate) fn ReachedFacts(
     children: Element,
 ) -> Element {
     let words = texts();
-    let rows = vec![Fact::new(
+    let rows = vec![Fact::node(
         words.plain(key::FACT_NAME),
         UserText::new(node.name_and_port().to_owned()),
     )];

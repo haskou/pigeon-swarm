@@ -8,10 +8,15 @@
 //!   size, taken from where the run starts to where it ends, and a step as high
 //!   as that size. The steps stand on each other from the end up, and the place
 //!   stands on the last one.
+//! - A run can change how high a message beside it is, for the name at that
+//!   message goes or comes. The style sheet measures the name too, where it is
+//!   drawn now.
 //! - All of it is empty, hidden and out of the flow, and it is in the page for
 //!   one answer of the end mark.
 
 use dioxus::prelude::*;
+
+use super::untrusted::classes;
 
 /// A run of text that was added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +33,36 @@ pub enum Added {
     Session,
 }
 
+/// What a run did to the name at a message beside it that was there before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameMove {
+    /// The name went away: that message is lower than it was.
+    Gone,
+    /// The name came: that message is higher than it was.
+    Come,
+}
+
+impl NameMove {
+    const fn class(self) -> &'static str {
+        match self {
+            Self::Gone => "name-gone",
+            Self::Come => "name-come",
+        }
+    }
+}
+
 impl Added {
+    /// The class of the drawn line of the name that says how high the one is
+    /// that went or came beside this run; more of a message moves none.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Text { .. } => None,
+            Self::Stored => Some("stored-name"),
+            Self::Session => Some("session-name"),
+        }
+    }
+
     /// The class of the element where the run starts: its first one, or for
     /// more of a message the last one that was there before.
     #[must_use]
@@ -68,11 +102,16 @@ impl Added {
 }
 
 /// The size of the run `added` and its step. It stands after the run, and
-/// before the one [`HoldPlace`] of the page.
+/// before the one [`HoldPlace`] of the page. `name` says that
+/// the name at a message beside the run went or came: the step is lower or
+/// higher by the height of it.
 #[component]
-pub fn AddedSize(added: Added) -> Element {
+pub fn AddedSize(added: Added, #[props(default)] name: Option<NameMove>) -> Element {
     rsx! {
-        div { class: added.size(), "aria-hidden": "true" }
+        div {
+            class: classes([Some(added.size()), name.map(NameMove::class)]),
+            "aria-hidden": "true",
+        }
         div { class: added.step(), "aria-hidden": "true" }
     }
 }

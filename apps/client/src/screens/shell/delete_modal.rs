@@ -64,6 +64,7 @@ fn Ask(
             on_escape: move |()| desk.press(ShellControl::DeleteCancel),
             step: u8::from(busy),
             about: WHO_ID,
+            scrolls: true,
             actions: rsx! {
                 LockWhile { waiting: busy }
                 ActionButton {

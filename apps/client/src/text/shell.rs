@@ -561,6 +561,25 @@ pub mod previews {
     }
 }
 
+/// The accessibility page of the settings.
+pub mod accessibility {
+    use crate::text::key::group;
+
+    group! {
+        TITLE = "shell-accessibility-title";
+        CARD = "shell-accessibility-card";
+        INTRO = "shell-accessibility-intro";
+        EACH_TITLE = "shell-accessibility-each-title";
+        EACH_TEXT = "shell-accessibility-each-text";
+        FIRST_TITLE = "shell-accessibility-first-title";
+        FIRST_TEXT = "shell-accessibility-first-text";
+        LAST_TITLE = "shell-accessibility-last-title";
+        LAST_TEXT = "shell-accessibility-last-text";
+        GROUP = "shell-accessibility-group";
+        READER = "shell-accessibility-reader";
+    }
+}
+
 /// The devices page of the settings.
 pub mod devices {
     use crate::text::key::group;
@@ -607,5 +626,6 @@ pub const GROUPS: &[&[crate::text::KeyInfo]] = &[
     nodes::ALL,
     account::ALL,
     previews::ALL,
+    accessibility::ALL,
     devices::ALL,
 ];

@@ -27,6 +27,7 @@ use super::chat::Findable;
 use super::deletion::LeftBehind;
 use super::deletion::RemainsFault;
 use super::notices::{NotRead, NoticesBackend, OwnChange, Unread};
+use super::password::PasswordRules;
 use super::pasted_seed::PastedCopy;
 use super::username::{NameRefused, OwnName, UsernameFault};
 use crate::secret::SecretText;
@@ -625,7 +626,7 @@ pub enum UnlockFault {
 /// One backend serves one flow, on the thread of the UI. A call that returns a
 /// [`PortFuture`] has started its work when it returns: the order of the calls
 /// is the order of the work.
-pub trait FirstRunBackend: NodeBackend + NoticesBackend {
+pub trait FirstRunBackend: NodeBackend + NoticesBackend + PasswordRules {
     /// What the profile folder holds. Every node check asked before it ends with
     /// [`NodeRefusal::Unreachable`]: the flow starts again.
     fn profile_start(&self) -> PortFuture<ProfileStart>;

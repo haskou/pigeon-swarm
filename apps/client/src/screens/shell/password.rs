@@ -2,10 +2,11 @@
 //! The change of the password: its form, what became of it, the notice of one
 //! that is not confirmed, and the page for an account that may be compromised.
 //!
-//! The three secret fields are in one form that is replaced at every submit and
-//! at every answer, so they are empty then. Every other button is in an empty
-//! form of its own; the one of the compromised account stands outside the form,
-//! so it sends no password. A field with a fault, or the first one under a
+//! The three secret fields are in one form. A change that starts replaces it, so
+//! they are empty at every answer; a new password that is refused before
+//! anything is sent stays in them, masked again. Every other button is in an
+//! empty form of its own; the one of the compromised account stands outside the
+//! form, so it sends no password. The field to correct, or the first one under a
 //! notice, takes the focus, and what the page says is its description. No page
 //! here has a status region: the one of the window says that a change is not
 //! confirmed while its page is not open.
@@ -62,17 +63,19 @@ pub fn use_password_news(unseen: bool) {
     });
 }
 
-/// The page of the change `change`.
+/// The page of the change `change`. `space_told` says that the notice of a space
+/// at an end was shown: the repeat field is a new, empty one from then on.
 #[component]
-pub fn PasswordView(change: ChangeState) -> Element {
+pub fn PasswordView(change: ChangeState, space_told: bool) -> Element {
     // One keyed item: a new key replaces the page, so the fields come back empty.
     let form_key = change.form_key();
     match change {
-        ChangeState::Form { revealed, last } => {
+        ChangeState::Form { revealed, last, .. } => {
+            let shows = last.map(|(op, _)| op.value());
             let last = last.map(|(_, why)| why);
             rsx! {
                 for form_key in form_key {
-                    ChangeForm { key: "{form_key}", revealed, last }
+                    ChangeForm { key: "{form_key}", revealed, last, shows, space_told }
                 }
                 Fixed { control: ShellControl::PasswordBack }
                 Fixed { control: ShellControl::CompromisedOpen }
@@ -119,9 +122,15 @@ fn new_help(words: &Texts, said: Option<Said>) -> Option<Message> {
     }
 }
 
-/// The form with three empty fields, after the try that said `last`.
+/// The form of the three fields, after the try that said `last`. `shows` is the
+/// key of their Show controls, and `space_told` the one of the repeat field.
 #[component]
-fn ChangeForm(revealed: Revealed, last: Option<NotDone>) -> Element {
+fn ChangeForm(
+    revealed: Revealed,
+    last: Option<NotDone>,
+    shows: Option<u64>,
+    space_told: bool,
+) -> Element {
     let desk = use_context::<Desk>();
     let words = texts();
     let said = last.map(not_done);
@@ -149,12 +158,15 @@ fn ChangeForm(revealed: Revealed, last: Option<NotDone>) -> Element {
         Some(Said::Character(_)) => Some(PasswordField::New),
         Some(Said::Notice(_) | Said::Memory(_)) | None => None,
     };
-    // The field with the fault, or the first one.
-    let focused = faulty.unwrap_or(PasswordField::Current);
-    let notes = match (&notice, last) {
-        (Some(_), _) => Some(SAID_AND_CLEARED),
-        (None, Some(_)) => Some(PASSWORD_CLEARED),
-        (None, None) => None,
+    let corrected = last.and_then(NotDone::to_correct);
+    let cleared = last.is_some() && corrected.is_none();
+    // The field to correct, the one with the fault, or the first one.
+    let focused = corrected.or(faulty).unwrap_or(PasswordField::Current);
+    let notes = match (notice.is_some(), cleared) {
+        (true, true) => Some(SAID_AND_CLEARED),
+        (true, false) => Some(PASSWORD_SAID),
+        (false, true) => Some(PASSWORD_CLEARED),
+        (false, false) => None,
     };
     let state = |field| {
         if faulty == Some(field) {
@@ -189,6 +201,7 @@ fn ChangeForm(revealed: Revealed, last: Option<NotDone>) -> Element {
                     state: state(PasswordField::Current),
                     notes: notes_of(PasswordField::Current),
                     autofocus: focused == PasswordField::Current,
+                    shows,
                 }
                 SecretField {
                     name: PASSWORD,
@@ -201,20 +214,25 @@ fn ChangeForm(revealed: Revealed, last: Option<NotDone>) -> Element {
                     state: state(PasswordField::New),
                     notes: notes_of(PasswordField::New),
                     autofocus: focused == PasswordField::New,
+                    shows,
                 }
-                SecretField {
-                    name: PASSWORD_REPEAT,
-                    label: words.plain(key::REPEAT),
-                    shape: SecretShape::Password,
-                    revealed: revealed.repeat,
-                    reveal_name: words.plain(protect_key::SHOW_REPEAT),
-                    ontoggle: move |()| toggle(PasswordField::Repeat),
-                    help: under(PasswordField::Repeat).map(|help| words.plain(help)),
-                    state: state(PasswordField::Repeat),
-                    notes: notes_of(PasswordField::Repeat),
-                    autofocus: focused == PasswordField::Repeat,
+                for space_told in std::iter::once(space_told) {
+                    SecretField {
+                        key: "{space_told}",
+                        name: PASSWORD_REPEAT,
+                        label: words.plain(key::REPEAT),
+                        shape: SecretShape::Password,
+                        revealed: revealed.repeat,
+                        reveal_name: words.plain(protect_key::SHOW_REPEAT),
+                        ontoggle: move |()| toggle(PasswordField::Repeat),
+                        help: under(PasswordField::Repeat).map(|help| words.plain(help)),
+                        state: state(PasswordField::Repeat),
+                        notes: notes_of(PasswordField::Repeat),
+                        autofocus: focused == PasswordField::Repeat,
+                        shows,
+                    }
                 }
-                if last.is_some() {
+                if cleared {
                     p { id: PASSWORD_CLEARED, class: "field-help", "{words.plain(key::CLEARED)}" }
                 }
                 Footer {

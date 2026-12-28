@@ -5,13 +5,15 @@
 //! The password itself never comes here. The submit handler reads the two
 //! fields into wiping types, judges them, and hands this model the verdict.
 //! The model answers with the effect that sends the password to the backend,
-//! or with a notice; either way the two fields are replaced by empty ones.
+//! and the two fields are replaced by empty ones; or it refuses the password
+//! with a notice, and the fields keep in the page what was typed there.
 
 use super::{
     Effect, Next, NodeStep, Refusal, Restore, SeedForm, SeedGate, SeedHistory, Session, Setup,
     Stage, Step,
 };
 use crate::port::first_run::{ProtectRefusal, Tier};
+use crate::port::password::BrokenRule;
 use crate::secret::PasswordVerdict;
 
 /// The protect step.
@@ -54,7 +56,8 @@ impl ProtectForm {
         }
     }
 
-    /// The form that shows `notice`: new fields, so both are masked.
+    /// The form that shows `notice`, with both fields masked: new ones, and
+    /// those that keep their text.
     const fn with_notice(notice: ProtectNotice) -> Self {
         Self {
             notice: Some(notice),
@@ -69,7 +72,8 @@ impl ProtectForm {
     pub const fn offers_lower_tier(self) -> bool {
         match self.notice {
             Some(ProtectNotice::Refused(refusal)) => offers_lower_tier(refusal),
-            Some(ProtectNotice::Mismatch | ProtectNotice::EdgeSpace) | None => false,
+            Some(ProtectNotice::Mismatch | ProtectNotice::EdgeSpace | ProtectNotice::Breaks(_))
+            | None => false,
         }
     }
 }
@@ -119,7 +123,7 @@ pub struct Reveal {
 }
 
 impl Reveal {
-    /// Both fields masked: the state of every new form.
+    /// Both fields masked: the state after every submit, and of every new form.
     const fn masked() -> Self {
         Self {
             password: false,
@@ -159,18 +163,32 @@ pub enum ProtectNotice {
     /// The password starts or ends with a space. Shown once; the next
     /// password with such a space is taken as typed.
     EdgeSpace,
-    /// The backend refused.
+    /// The password breaks this rule: said before it was handed on.
+    Breaks(BrokenRule),
+    /// The backend refused, also for a rule that only its own check found.
     Refused(ProtectRefusal),
 }
 
 impl ProtectNotice {
+    /// The field to correct, for a password that was refused before it was
+    /// handed on: its field keeps the text and takes the focus. `None` after an
+    /// answer of the backend: both fields are empty then.
+    #[must_use]
+    pub const fn to_correct(self) -> Option<RevealField> {
+        match self {
+            Self::Mismatch => Some(RevealField::Repeat),
+            Self::EdgeSpace | Self::Breaks(_) => Some(RevealField::Password),
+            Self::Refused(_) => None,
+        }
+    }
+
     /// `true` for the notices that a refused creation gives and that make the
     /// main button "Retry": the password is asked for again.
     #[must_use]
     pub const fn asks_for_the_password_again(self) -> bool {
         match self {
             Self::Refused(ProtectRefusal::MemoryShort { .. } | ProtectRefusal::AllocFailed) => true,
-            Self::Mismatch | Self::EdgeSpace | Self::Refused(_) => false,
+            Self::Mismatch | Self::EdgeSpace | Self::Breaks(_) | Self::Refused(_) => false,
         }
     }
 }
@@ -300,20 +318,24 @@ fn on_editing(form: ProtectForm, session: &Session, event: ProtectEvent) -> Step
     }
 }
 
-/// The submit of the two fields. The form is new afterwards in every case.
+/// The submit of the two fields. A password that goes on leaves a new form; one
+/// that is refused here stays in the form, to be corrected. The first space at
+/// an end empties the repeat field: [`Session::edge_space_warned`] is its key.
 fn on_submitted(verdict: PasswordVerdict, session: &Session) -> Next {
     let send = Effect::SetPassword(session.lower_tier());
     let checking = Next::to(Stage::Protect(Protect::Checking), session).then(send);
+    let refused = |notice, session: &Session| {
+        editing(ProtectForm::with_notice(notice), session).keeping_the_form()
+    };
     match verdict {
         PasswordVerdict::Ready => checking,
-        PasswordVerdict::Mismatch => {
-            editing(ProtectForm::with_notice(ProtectNotice::Mismatch), session)
-        }
+        PasswordVerdict::Mismatch => refused(ProtectNotice::Mismatch, session),
+        PasswordVerdict::Breaks(rule) => refused(ProtectNotice::Breaks(rule), session),
         PasswordVerdict::EdgeSpace if session.edge_space_warned() => checking,
         PasswordVerdict::EdgeSpace => {
             let mut warned = session.clone();
             warned.edge_space_warned = true;
-            editing(ProtectForm::with_notice(ProtectNotice::EdgeSpace), &warned)
+            refused(ProtectNotice::EdgeSpace, &warned)
         }
     }
 }

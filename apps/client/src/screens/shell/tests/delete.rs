@@ -223,3 +223,11 @@ fn a_question_about_a_contact_the_list_does_not_hold_draws_no_dialog() {
     let html = Run::at(shell).html();
     assert!(!html.contains("role=\"dialog\""), "{html}");
 }
+
+#[test]
+fn the_dialog_scrolls_inside_in_each_of_its_states() {
+    for (name, shell) in states() {
+        let html = Run::at(shell).html();
+        assert!(html.contains("class=\"dialog scrolls\""), "{name}: {html}");
+    }
+}

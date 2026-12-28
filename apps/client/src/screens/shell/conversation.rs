@@ -19,6 +19,8 @@
 //! - The messages stand in a box that starts at its end ([`ChatStream`]), with
 //!   the one status region of the page beside it, unless a dialog over the chat
 //!   has it. No name and no message is ever in that region.
+//! - The name, the avatar and the time stand at every message or at one of each
+//!   group, as the person chose (`super::grouping`).
 //! - Each avatar is filled with the colour of its account, and the name over
 //!   a message is written in the lighter shade of the colour of who wrote it,
 //!   the own account included. Decoration only: the name and the
@@ -34,6 +36,7 @@ use super::contact_devices::{
     DeviceNote, DeviceViews, DevicesUnread, Row, UNREAD_KEY, in_order, line_key,
 };
 use super::delivery::{DeliveryLine, NotKnownAbove, PendingLine};
+use super::grouping::{Grouped, SenderLine, grouped};
 use super::handlers::{ShellControl, more_form};
 use super::history::UnsavedNotice;
 use super::news::{NewLine, WayBack};
@@ -60,6 +63,7 @@ use crate::model::shell::{
 use crate::port::chat::{
     AddedBy, ContactLine, Direction, HistoryPosition, MessageText, RowKey, SendFault,
 };
+use crate::port::senders::SenderPlace;
 use crate::text::history::erase;
 use crate::text::shell::chat as text;
 use crate::text::shell::time as time_keys;
@@ -141,7 +145,8 @@ pub struct UnsentDelete {
 /// stored; `emptied` says that the history of the chat was just deleted from
 /// this device; `several_devices` says that the account has two or more active
 /// devices: the messages of the others are not shown here; `unread` is the
-/// number of new messages to draw for the chat; `speaks` says that the status
+/// number of new messages to draw for the chat; `senders` says at which messages
+/// of a group the sender is named; `speaks` says that the status
 /// region of the page is the one of the chat; `gate` says whether the chat
 /// takes a message; `mark` stands under the name in the head; `shared` says that
 /// another contact has a name like this one.
@@ -162,6 +167,7 @@ pub fn ConversationView(
     app_retries: bool,
     #[props(default)] several_devices: bool,
     #[props(default)] unread: u64,
+    #[props(default)] senders: SenderPlace,
     speaks: bool,
     mark: Option<ShortNumber>,
     shared: bool,
@@ -221,6 +227,7 @@ pub fn ConversationView(
                 Messages {
                     shown,
                     devices,
+                    senders,
                     me,
                     own,
                     name,
@@ -308,7 +315,8 @@ pub fn ChatHead(row: ContactLine, mark: Option<ShortNumber>, children: Element) 
 
 /// The messages `shown`, oldest first, between the person `me` of the colour
 /// `own` and the contact `name` of the colour `colour`, with the lines `devices`
-/// about the devices of the contact between them. `retry` says whether an
+/// about the devices of the contact between them. `senders` says at which messages
+/// of a group the sender is named, and `retry` whether an
 /// own message that failed may offer "Try again", `app_retries` whether the app
 /// sends the ones that wait again by itself, and `sends` whether this device
 /// can ever send one again; `message_box` is the one of the chat, if it has
@@ -317,6 +325,7 @@ pub fn ChatHead(row: ContactLine, mark: Option<ShortNumber>, children: Element) 
 pub fn Messages(
     shown: Vec<Shown>,
     #[props(default)] devices: DeviceViews,
+    #[props(default)] senders: SenderPlace,
     me: UserText,
     #[props(default)] own: Option<UserColour>,
     name: UserText,
@@ -333,7 +342,8 @@ pub fn Messages(
         .collect();
     let entries: Vec<(Shown, Option<RunPlace>)> = shown.into_iter().zip(places).collect();
     let rows = in_order(entries, devices, |(one, _)| one);
-    let rows = rows.into_iter().map(|row| match row {
+    let groups = grouped(&rows, senders);
+    let rows = rows.into_iter().zip(groups).map(|(row, group)| match row {
         Row::Message((one, place)) => rsx! {
             Message {
                 key: "{message_key(one.key)}",
@@ -345,6 +355,7 @@ pub fn Messages(
                 colour: if one.direction == Direction::Sent { own } else { Some(colour) },
                 one,
                 place,
+                group,
                 retry,
                 app_retries,
                 sends,
@@ -366,15 +377,18 @@ pub fn Messages(
 
 /// The place of a message in a run of new ones, while the view is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RunPlace {
-    run: Added,
-    first: bool,
-    last: bool,
+pub(super) struct RunPlace {
+    /// The run.
+    pub(super) run: Added,
+    /// The run starts at it.
+    pub(super) first: bool,
+    /// The run ends at it.
+    pub(super) last: bool,
 }
 
 /// The place of the message at `rank` of `shown` in its run; `None` when it is
 /// not new.
-fn run_place(shown: &[Shown], rank: usize) -> Option<RunPlace> {
+pub(super) fn run_place(shown: &[Shown], rank: usize) -> Option<RunPlace> {
     let run_at = |rank: usize| {
         let one = shown.get(rank)?;
         (one.growth == Growth::Whole).then_some(match one.stored {
@@ -572,10 +586,12 @@ pub(super) fn offset_after(
 
 /// One message, written by `writer` whose colour is `colour`. `place` is its
 /// place in a run of new ones: the run starts with its day line, if it has one.
+/// `group` says how its sender is drawn.
 #[component]
 fn Message(
     one: Shown,
     place: Option<RunPlace>,
+    group: Option<Grouped>,
     day: Option<crate::text::Message>,
     writer: UserText,
     colour: Option<UserColour>,
@@ -597,6 +613,10 @@ fn Message(
         Growth::Pieces { before } => Some(before),
         Growth::None | Growth::Whole => None,
     };
+    let sender = group.map_or(SenderLine::Over, |group| group.sender);
+    let name = group.and_then(|group| group.name);
+    let measured = group.and_then(|group| group.measured).and_then(Added::name);
+    let spoken = sender == SenderLine::Spoken;
     let again = one.stored.filter(|_| retry && !one.no_retry);
     rsx! {
         if let Some(day) = day {
@@ -608,9 +628,13 @@ fn Message(
             NewLine { fresh }
         }
         article { class,
-            Avatar { initial: initial_of(&writer), size: AvatarSize::Px40, colour }
-            div { class: "message-main",
-                p { class: "message-head",
+            if !spoken {
+                Avatar { initial: initial_of(&writer), size: AvatarSize::Px40, colour }
+            }
+            div { class: classes([Some("message-main"), sender.class()]),
+                // Before the text in each case, so a screen reader says who wrote
+                // it first. The style sheet puts it under the text.
+                p { class: classes([Some("message-head"), spoken.then_some("for-assistive"), measured]),
                     WriterName { writer, colour }
                     if let Some(time_ms) = one.time_ms {
                         span { class: "message-time", "{texts().words(time_keys::CLOCK, &clock(time_ms, one.offset))}" }
@@ -639,7 +663,7 @@ fn Message(
             NotKnownAbove {}
         }
         for place in place.filter(|place| place.last) {
-            AddedSize { added: place.run }
+            AddedSize { added: place.run, name }
         }
     }
 }
@@ -654,7 +678,7 @@ const fn more_place(one: &Shown) -> Option<u64> {
     }
 }
 
-/// The name over a message: in the lighter shade of `colour`, a named style
+/// The name at a message: in the lighter shade of `colour`, a named style
 /// property, else in the colour of the style sheet.
 #[component]
 fn WriterName(writer: UserText, colour: Option<UserColour>) -> Element {

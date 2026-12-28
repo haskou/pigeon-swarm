@@ -573,6 +573,8 @@ input {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  /* A notice can hold the name of a node, with no space in it. */
+  overflow-wrap: anywhere;
 }
 
 .note-title {
@@ -865,6 +867,12 @@ input {
   overflow-y: auto;
 }
 
+/* Inside its edge: the dialog cuts what lies out of it. */
+.dialog.scrolls .dialog-body:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .dialog.scrolls .dialog-head,
 .dialog.scrolls .dialog-foot {
   flex: none;
@@ -906,20 +914,21 @@ input {
 
 /* Something new stands low in a box that scrolls. While a node is asked, the text
    comes in above the buttons and moves them down, out of a low window. A question
-   that opens again after a refusal says why under its long text. So the box that
+   or a comparison that is refused says why under its long text. So the box that
    scrolls snaps to the end of the buttons, or of the reason with its form: that
    part is in sight. It asks for it for a moment only, and after it the person
    scrolls as before. */
 .window:has(.node-asking),
 .settings-main:has(.node-asking),
 .dialog-layer:has(.node-asking, .asked-again),
-.dialog.scrolls .dialog-body:has(.asked-again) {
+.dialog.scrolls .dialog-body:has(.node-asking, .asked-again) {
   scroll-padding-bottom: 8px;
   scroll-snap-type: y mandatory;
 }
 
 .node-asking + .actions,
 .dialog:has(.node-asking) .dialog-foot,
+.dialog.scrolls .node-asking,
 .asked-again {
   animation: way-back-in-sight 0.4s;
 }
@@ -962,6 +971,15 @@ input {
 
 .fact + .fact {
   border-top: 1px solid var(--border-soft);
+}
+
+/* The name of a node: on lines of its own, as wide as the list. */
+.fact.under {
+  display: block;
+}
+
+.fact.under > .fact-value {
+  text-align: start;
 }
 
 .fact-value {
@@ -1103,14 +1121,6 @@ input {
   width: 112px;
   height: 112px;
   object-fit: contain;
-}
-
-.fact-chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
 }
 
 /* The level of protection under the title of the unlock gate. */
@@ -1641,11 +1651,6 @@ input {
   background: var(--bg-hover);
 }
 
-.user-bar-mark {
-  flex: none;
-  color: var(--text-2);
-}
-
 /* The popover is in the top layer, where the browser fixes it to the window:
    it is placed from the window edges, over the user bar at the foot of the
    side column. */
@@ -2040,6 +2045,28 @@ input {
   color: var(--text-2);
 }
 
+/* The own card: the QR code and the words side by side, or one under the other
+   where the page is narrow. */
+.own-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 20px;
+}
+
+.own-card > .qr-tile {
+  align-self: flex-start;
+}
+
+.own-card-words {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
 /* The own card: text to select and copy with the keys of the system. */
 .card-column {
   display: flex;
@@ -2428,6 +2455,33 @@ input {
   font: var(--type-body);
 }
 
+/* The name at a message beside the run went away or came: the step is lower or
+   higher by the line of that name and the gap beside it, 4px. A line of the
+   same name is drawn in the group of that message, and is measured. */
+.message-head.stored-name {
+  anchor-name: --stored-name;
+}
+
+.message-head.session-name {
+  anchor-name: --session-name;
+}
+
+.added-size.stored.name-gone + .added-step {
+  height: calc(anchor-size(--added-size height) - anchor-size(--stored-name height) - 4px);
+}
+
+.added-size.stored.name-come + .added-step {
+  height: calc(anchor-size(--added-size height) + anchor-size(--stored-name height) + 4px);
+}
+
+.added-size.session.name-gone + .added-step {
+  height: calc(anchor-size(--added-size height) - anchor-size(--session-name height) - 4px);
+}
+
+.added-size.session.name-come + .added-step {
+  height: calc(anchor-size(--added-size height) + anchor-size(--session-name height) + 4px);
+}
+
 /* More of a message is a number of lines. The bottom of a part of a line is
    not the bottom of that line, so the height is taken to the nearest line. */
 .added-step.text {
@@ -2695,6 +2749,21 @@ input {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+/* The sender is not drawn: the text keeps its place, 40px and the gap, 14px. */
+.message-main.bare {
+  margin-inline-start: 54px;
+}
+
+/* The sender stands under the text, over the line of the delivery. */
+.message-main.tail > .message-body,
+.message-main.tail > .cut-note {
+  order: -1;
+}
+
+.message:has(> .message-main.tail) > .avatar {
+  align-self: flex-end;
 }
 
 .message-head {
@@ -3034,6 +3103,25 @@ input {
 .settings-item.on {
   background: var(--bg-active);
   color: var(--text-1);
+}
+
+/* An item with no page yet: its marker stands at the end of its line, or under
+   it when there is no room. */
+.settings-unbuilt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px 6px 0;
+}
+
+.settings-unbuilt > .settings-item {
+  color: var(--text-3);
+}
+
+/* Under the words of the item, when it stands under them. */
+.settings-unbuilt > :not(.settings-item) {
+  margin-inline-start: 12px;
 }
 
 /* A menu item whose page exists is a submit button: it is pressable. */

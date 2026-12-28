@@ -43,6 +43,7 @@ use crate::port::chat::{AccountKey, ChatBackend, ChatEvent, LinkState};
 use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
 use crate::port::previews::{PreviewStore, RunOnlyPreviews};
+use crate::port::senders::{RunOnlySenders, SenderStore};
 use crate::port::username::TypedName;
 use crate::screens::first_run::BackendHandle;
 use crate::screens::locking::LockingPage;
@@ -52,6 +53,7 @@ use crate::shell_secret::Asked;
 use crate::text::UserText;
 use crate::text::shell::bar;
 
+pub mod accessibility;
 pub mod account;
 pub mod add_modal;
 pub mod alias_modal;
@@ -65,6 +67,7 @@ pub mod delivery;
 pub mod details;
 pub mod devices;
 pub mod forms;
+mod grouping;
 pub mod handlers;
 pub mod history;
 pub mod home;
@@ -114,6 +117,22 @@ pub(crate) fn use_previews() -> Rc<dyn PreviewStore> {
     use_hook(|| {
         try_consume_context::<PreviewsHandle>().map_or_else(
             || Rc::new(RunOnlyPreviews::default()) as Rc<dyn PreviewStore>,
+            |handle| handle.0,
+        )
+    })
+}
+
+/// The place that keeps at which messages of a group a chat names the sender, as
+/// a value of the root context: it outlives a lock. Without one the choice is
+/// kept for this shell only.
+#[derive(Clone)]
+pub struct SendersHandle(pub Rc<dyn SenderStore>);
+
+/// The [`SendersHandle`] of the root context, or a place for this shell only.
+pub(crate) fn use_senders() -> Rc<dyn SenderStore> {
+    use_hook(|| {
+        try_consume_context::<SendersHandle>().map_or_else(
+            || Rc::new(RunOnlySenders::default()) as Rc<dyn SenderStore>,
             |handle| handle.0,
         )
     })
@@ -299,9 +318,11 @@ pub fn ShellScreen(
     #[props(default)] on_locked: Callback<LockNote>,
 ) -> Element {
     let previews = use_previews();
+    let senders = use_senders();
     let shell = use_signal(|| {
         Shell::new()
             .with_previews(previews.shown())
+            .with_senders(senders.place())
             .with_account_number(number)
             .with_typed_username(typed_username)
     });
@@ -348,6 +369,7 @@ pub fn ShellView(
         |handle| handle.0,
     );
     let previews = use_previews();
+    let senders = use_senders();
     use_hook({
         let backend = Rc::clone(&backend);
         let nodes = Rc::clone(&nodes);
@@ -389,10 +411,12 @@ pub fn ShellView(
                 perform(shell, locks, &backend, &nodes, effect);
                 return;
             }
-            let effect = if control == ShellControl::Previews {
-                handlers::switch_previews(&*previews, &mut shell.write())
-            } else {
-                handlers::handle(control, &mut shell.write())
+            let effect = match control {
+                ShellControl::Previews => handlers::switch_previews(&*previews, &mut shell.write()),
+                ShellControl::Senders(place) => {
+                    handlers::choose_senders(place, &*senders, &mut shell.write())
+                }
+                control => handlers::handle(control, &mut shell.write()),
             };
             match effect {
                 ShellEffect::CopyNodeId { op, id } => {
@@ -421,7 +445,7 @@ pub fn ShellView(
         let nodes = Rc::clone(&nodes);
         move |(form, data): (FieldForm, Rc<FormData>)| {
             focus.pressed(Some(form.form()));
-            let asked = handlers::submit(form, &data, &mut shell.write());
+            let asked = handlers::submit(form, &data, &mut shell.write(), backend.as_ref());
             perform(shell, locks, &backend, &nodes, asked);
         }
     });
@@ -483,6 +507,7 @@ pub fn ShellView(
         }
     });
     contact_devices::use_settling(shell, locks, &backend, &nodes);
+    card_column::use_own_card(shell);
 
     let state = shell.read().clone();
     password::use_password_news(state.unsure_unseen());
@@ -572,6 +597,7 @@ pub fn ShellView(
                         username_page: state.username.clone(),
                         strangers: state.strangers.clone(),
                         previews: state.previews,
+                        senders: state.senders,
                         tier,
                         pasted_copy,
                     } }
@@ -631,6 +657,7 @@ pub fn ShellView(
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                                 composer: state.composer(chat.with()),
                                 unread: state.unread(chat.with()),
+                                senders: state.senders.place,
                                 unsaved: state.unsaved_notice(&chat),
                                 emptied: state.deleted == Some(chat.with()),
                                 added_by: state.facts(chat.with()).added_by,
@@ -668,7 +695,6 @@ pub fn ShellView(
                     add_modal::AddModal {
                         flow,
                         card: state.card.clone(),
-                        lacks,
                         own: own_for_contacts,
                         compares: state.add_compares().is_some(),
                         says,

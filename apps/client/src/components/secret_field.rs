@@ -13,9 +13,10 @@
 //!   capitalisation, suggestions and the fill of password managers.
 //! - Copy and Cut are stopped on the field (their events carry no data either),
 //!   and its text cannot be dragged.
-//! - The component holds no value and has no `value` prop. The text is read
-//!   once, by the submit handler of the form the field sits in, and the screen
-//!   then replaces the form, so the field comes back empty.
+//! - The component holds no value and has no `value` prop. The text is read by
+//!   the submit handler of the form the field sits in. The screen then replaces
+//!   the form, so the field comes back empty, or keeps it, and the webview
+//!   keeps the typed text.
 //!
 //! The form of a secret field holds no other listener. A button of another
 //! action on the same screen belongs to an empty form of its own
@@ -77,7 +78,11 @@ impl SecretShape {
 ///   no Show control.
 /// - `notes`: the id of an element of the screen that says more about the
 ///   field, read after the help.
-/// - `autofocus`: the field takes the focus when it appears. Only for a field that is new and empty.
+/// - `autofocus`: the field takes the focus. Only for one that is new and empty,
+///   or that kept what was typed in it: an engine selects a text put there by
+///   the page.
+/// - `shows`: the key of the Show or Hide control. A screen that masks the field
+///   and keeps it gives a new one, because an open `details` stays open.
 #[component]
 pub fn SecretField(
     name: &'static str,
@@ -91,6 +96,7 @@ pub fn SecretField(
     #[props(default)] state: FieldState,
     #[props(default)] notes: Option<&'static str>,
     #[props(default)] autofocus: bool,
+    #[props(default)] shows: Option<u64>,
 ) -> Element {
     let help_id = format!("help-{name}");
     let described_by = match (&help, notes) {
@@ -135,9 +141,16 @@ pub fn SecretField(
                     oncut: move |event: ClipboardEvent| event.prevent_default(),
                 }
                 if !state.is_disabled() {
-                    details { class: "reveal", ontoggle: move |_| ontoggle.call(()),
-                        summary { class: "reveal-control", "aria-label": reveal_name,
-                            "{reveal_word}"
+                    // One keyed item: a new key gives a closed control, and the
+                    // field beside it stays. Setting `open` would fire `toggle`.
+                    for shows in std::iter::once(shows) {
+                        details {
+                            key: "{shows:?}",
+                            class: "reveal",
+                            ontoggle: move |_| ontoggle.call(()),
+                            summary { class: "reveal-control", "aria-label": reveal_name.clone(),
+                                "{reveal_word}"
+                            }
                         }
                     }
                 }

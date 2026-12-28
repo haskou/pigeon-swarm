@@ -76,6 +76,7 @@ fn Ask(with: Subject, trust: Trust, fault: Option<AliasFault>, busy: bool) -> El
             on_escape: move |()| desk.press(ShellControl::AliasCancel),
             step: u8::from(busy),
             about: WHO_ID,
+            scrolls: true,
             actions: rsx! {
                 LockWhile { waiting: busy }
                 ActionButton {

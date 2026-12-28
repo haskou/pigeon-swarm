@@ -404,6 +404,7 @@ pub mod protect {
                 keys::protect::EDGE_SPACE_TITLE,
                 keys::protect::EDGE_SPACE_TEXT,
             )),
+            ProtectNotice::Breaks(rule) => refused(rule.refusal()),
             ProtectNotice::Refused(refusal) => refused(refusal),
         }
     }
@@ -417,8 +418,9 @@ pub mod protect {
         }
     }
 
-    /// What the protect screen says after the backend refused. Not in the
-    /// design, but for the key store that cannot answer now.
+    /// What the protect screen says after a refusal of the backend, or of the
+    /// check before it. Not in the design, but for the key store that cannot
+    /// answer now.
     const fn refused(refusal: ProtectRefusal) -> Placed {
         match refusal {
             ProtectRefusal::ProfileExists => Placed::Note(FOLDER_TAKEN),

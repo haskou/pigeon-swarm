@@ -220,8 +220,12 @@ exposed (`SR-01`, `SR-03`, `SR-04`). `_nest/security_pages.py` draws them.
 else. Replacing the keys (`CP-02` to `CP-05`, `CP-09` to `CP-12b`) is a later
 design.
 
-- The form has three secret fields (`CP-01`). After every submit all three are
-  empty and a line says so, also when nothing was sent (`CP-08` to `CP-08d`).
+- The form has three secret fields (`CP-01`). After a submit that started a
+  change all three are empty and a line says so. After a refusal of the client
+  they stay, masked, but for the repeated one at a space at an end (`CP-08` to
+  `CP-08d`). The pictures of these states, and of the same ones when the
+  password is set for the first time (`CA`), still show empty fields and the
+  older sentences: the words win.
 - A wrong current password has the sentence of the unlock under its field
   (`CP-07`). Memory, key store and device key have the notices of the unlock
   (`CP-07b` to `CP-07f`).

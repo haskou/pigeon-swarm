@@ -5,11 +5,13 @@ use super::{
     CHARACTER_SEVEN, NODE, PROTECT_REFUSALS, flow, flow_with, form, moved, node_form, refused,
     take_node, with_node,
 };
+use crate::model::first_run::strings::protect;
 use crate::model::first_run::{
     Effect, Event, NodeFor, NodeStep, Protect, ProtectEvent, ProtectForm, ProtectNotice, Refusal,
     Reveal, RevealField, SeedGate, Session, Stage,
 };
 use crate::port::first_run::{LowerTierChoice, MemorySize, ProtectRefusal, Tier};
+use crate::port::password::BrokenRule;
 use crate::secret::PasswordVerdict;
 
 /// The protect stage with `form`.
@@ -29,13 +31,14 @@ fn store_cannot_answer(dialog: bool) -> ProtectForm {
 }
 
 /// Every event a person can cause on the protect step.
-const PERSON_EVENTS: [ProtectEvent; 9] = [
+const PERSON_EVENTS: [ProtectEvent; 10] = [
     ProtectEvent::BackPressed,
     ProtectEvent::RevealToggled(RevealField::Password),
     ProtectEvent::RevealToggled(RevealField::Repeat),
     ProtectEvent::Submitted(PasswordVerdict::Ready),
     ProtectEvent::Submitted(PasswordVerdict::EdgeSpace),
     ProtectEvent::Submitted(PasswordVerdict::Mismatch),
+    ProtectEvent::Submitted(PasswordVerdict::Breaks(BrokenRule::TooShort)),
     ProtectEvent::LowerTierAsked,
     ProtectEvent::LowerTierConfirmed,
     ProtectEvent::LowerTierCancelled,
@@ -134,8 +137,32 @@ fn two_different_passwords_are_not_sent_and_the_form_says_so() {
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Mismatch)),
     );
     assert_eq!(effect, Effect::None);
-    // The form is new: both fields are masked again.
+    // The form stays, and both fields are masked again.
     assert_eq!(flow.stage(), &editing(form(Some(ProtectNotice::Mismatch))));
+}
+
+#[test]
+fn a_password_that_breaks_a_rule_is_not_sent_and_the_masked_form_says_which() {
+    for rule in [
+        BrokenRule::TooShort,
+        BrokenRule::Character(CHARACTER_SEVEN),
+        BrokenRule::Refused,
+    ] {
+        let mut flow = flow(editing(ProtectForm {
+            reveal: Reveal {
+                password: true,
+                repeat: true,
+            },
+            ..form(None)
+        }));
+        let submit = Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Breaks(rule)));
+        assert_eq!(moved(&mut flow, submit), Effect::None);
+        let notice = ProtectNotice::Breaks(rule);
+        assert_eq!(flow.stage(), &editing(form(Some(notice))));
+        // The words are those of the same refusal of the backend.
+        let refused = ProtectNotice::Refused(rule.refusal());
+        assert_eq!(protect::notice(notice), protect::notice(refused));
+    }
 }
 
 #[test]
@@ -214,6 +241,7 @@ fn the_lower_level_is_offered_only_after_a_key_store_that_cannot_answer() {
         None,
         Some(ProtectNotice::Mismatch),
         Some(ProtectNotice::EdgeSpace),
+        Some(ProtectNotice::Breaks(BrokenRule::TooShort)),
     ];
     for refusal in PROTECT_REFUSALS {
         if refusal != ProtectRefusal::KeyStoreTemporary {
@@ -430,6 +458,7 @@ fn after_a_creation_without_memory_the_next_submit_is_the_retry_and_no_try_anywa
     for notice in [
         ProtectNotice::Mismatch,
         ProtectNotice::EdgeSpace,
+        ProtectNotice::Breaks(BrokenRule::TooShort),
         ProtectNotice::Refused(ProtectRefusal::PasswordTooShort),
         ProtectNotice::Refused(ProtectRefusal::PasswordRefused),
     ] {

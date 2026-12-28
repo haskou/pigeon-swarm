@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Account page of the settings: the own profile, the own username with the
-//! state of its publication, and the account number.
+//! state of its publication, the own contact card, and the account number.
 //!
 //! The profile is changed in the form of this page (`profile`), and the
 //! username on a page of its own (`username`); the account number never
@@ -12,6 +12,7 @@
 use dioxus::prelude::*;
 
 use super::Fixed;
+use super::card_column::ContactCard;
 use super::handlers::ShellControl;
 use super::profile::{EditView, ProfileHeader, form_open};
 use super::username::{HeldName, UsernameChip};
@@ -32,8 +33,9 @@ use crate::text::profile::page as profile_key;
 use crate::text::shell::{account as key, home};
 use crate::text::spoken::SpokenWords;
 
-/// The page: the own profile, the own username, then the account number; or
-/// the form that edits the profile.
+/// The page: the own profile, the own username and the contact card, the two ways
+/// for another person to add this one, then the account number; or the form that
+/// edits the profile.
 #[component]
 pub fn AccountView(
     number: Option<AccountNumber>,
@@ -52,6 +54,7 @@ pub fn AccountView(
             NoticeBox { notice }
         }
         UsernameCard { username }
+        section { class: "settings-card", ContactCard {} }
         NumberCard { number }
     }
 }

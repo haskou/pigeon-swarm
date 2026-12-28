@@ -116,9 +116,14 @@ fn publish_my_username_opens_the_page_of_the_username_and_reads_it() {
     let mut run = Run::at(open_with(unpublished(), vec![contact(1, "Ada")], 0));
     assert!(run.press(ShellControl::PublishUsername));
     assert!(run.model().username.open);
+    // The own card belongs to the Account page, which opens under it.
     assert_eq!(
         run.chat.calls(),
-        [ChatCall::NextEvent, ChatCall::OwnUsername]
+        [
+            ChatCall::NextEvent,
+            ChatCall::OwnUsername,
+            ChatCall::OwnCard
+        ]
     );
 }
 

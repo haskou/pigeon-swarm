@@ -3,9 +3,10 @@
 //!
 //! Each icon is one path on a 24 by 24 grid, drawn with a 2 px stroke and round
 //! caps and joins. The path data is the table of `design/client/_nest/icons.py`,
-//! copied; the stroke is set by the class `icon` of the style sheet. An icon is
-//! decoration: assistive technology does not see it, and the text beside it
-//! carries the meaning.
+//! copied, but for [`IconName::Card`], which was drawn for this file; the stroke
+//! is set by the class `icon` of the style sheet. An icon is decoration:
+//! assistive technology does not see it, and the text beside it carries the
+//! meaning.
 
 use dioxus::prelude::*;
 
@@ -54,8 +55,8 @@ pub enum IconName {
     Retry,
     /// A paper plane: send.
     Send,
-    /// Three dots: a menu.
-    More,
+    /// A card with a person and two lines of text on it: a contact card.
+    Card,
     /// An open tray: the message requests.
     Inbox,
     /// A head and shoulders: a person with no name.
@@ -86,7 +87,7 @@ impl IconName {
         Self::Panel,
         Self::Retry,
         Self::Send,
-        Self::More,
+        Self::Card,
         Self::Inbox,
         Self::User,
     ];
@@ -134,7 +135,9 @@ impl IconName {
                 "M23 4v6h-6M1 20v-6h6 M3.5 9a9 9 0 0 1 14.9-3.4L23 10M1 14l4.600 4.400A9 9 0 0 0 20.500 15"
             }
             Self::Send => "M22 2 l-7 20-4-9-9-4 20-7zM22 2 11 13",
-            Self::More => "M5 12h.01M12 12h.01M19 12h.01",
+            Self::Card => {
+                "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2z M6 9.5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z M5.500 16a2.500 2.500 0 0 1 5 0 M14.500 10h3.500M14.500 14h3.500"
+            }
             Self::Inbox => {
                 "M22 12h-6l-2 3h-4l-2-3H2 M5.500 5.100 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.500-6.900A2 2 0 0 0 16.800 4H7.200a2 2 0 0 0-1.700 1.100z"
             }

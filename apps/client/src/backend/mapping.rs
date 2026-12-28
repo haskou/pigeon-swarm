@@ -43,7 +43,7 @@ use crate::port::first_run::{
     ProtectRefusal, PublishFault, RemovedBecause, RestoreFault, SeedFault, SeedProblem,
     SendAgainFault, SessionFault, Tier, UnlockFault, Unsendable,
 };
-use crate::port::password::ChangeFault;
+use crate::port::password::{BrokenRule, ChangeFault};
 
 /// The first-run choice of the library for the choice of the person.
 pub(super) const fn first_run_choice(choice: LowerTierChoice) -> FirstRunChoice {
@@ -232,7 +232,7 @@ pub(super) const fn protect_refusal(error: &ProfileError) -> ProtectRefusal {
         }
         ProfileError::AlreadyOpen => ProtectRefusal::ProfileOpenElsewhere,
         ProfileError::TargetRefused(_) => ProtectRefusal::TargetRefused,
-        ProfileError::Password(_) => password_refusal(error),
+        ProfileError::Password(_) => password_rule(error).refusal(),
         ProfileError::PasswordEncoding => ProtectRefusal::PasswordRefused,
         _ => match error.unlock_refusal() {
             Some(UnlockRefusal::NotEnoughMemory(shortfall)) => {
@@ -260,18 +260,27 @@ pub(super) const fn protect_refusal(error: &ProfileError) -> ProtectRefusal {
 /// Which rule a refused new password broke, from the kind the library names.
 /// A character it cannot hold is told by its place; a password with nothing in
 /// it is as short as a password can be.
-const fn password_refusal(error: &ProfileError) -> ProtectRefusal {
+const fn password_rule(error: &ProfileError) -> BrokenRule {
     match error.password_refusal_kind() {
         Some(PasswordRefusalKind::CharacterNotAllowed) => {
             match error.refused_character_position() {
-                Some(position) => ProtectRefusal::PasswordCharacter(CharacterPlace::new(position)),
-                None => ProtectRefusal::PasswordRefused,
+                Some(position) => BrokenRule::Character(CharacterPlace::new(position)),
+                None => BrokenRule::Refused,
             }
         }
-        Some(PasswordRefusalKind::Empty | PasswordRefusalKind::TooShort) => {
-            ProtectRefusal::PasswordTooShort
-        }
-        Some(PasswordRefusalKind::TooLong) | None => ProtectRefusal::PasswordRefused,
+        Some(PasswordRefusalKind::Empty | PasswordRefusalKind::TooShort) => BrokenRule::TooShort,
+        Some(PasswordRefusalKind::TooLong) | None => BrokenRule::Refused,
+    }
+}
+
+/// The rule of a new password that `error` names, or `None` for an error that is
+/// not about the password.
+pub(super) const fn broken_rule(error: &HandleError) -> Option<BrokenRule> {
+    match error {
+        HandleError::PasswordUnchanged(
+            error @ (ProfileError::Password(_) | ProfileError::PasswordEncoding),
+        ) => Some(password_rule(error)),
+        _ => None,
     }
 }
 
@@ -281,7 +290,7 @@ const fn password_refusal(error: &ProfileError) -> ProtectRefusal {
 pub(super) const fn change_fault(error: &ProfileError) -> ChangeFault {
     match error {
         ProfileError::Password(_) | ProfileError::PasswordEncoding => {
-            ChangeFault::New(password_refusal(error))
+            ChangeFault::New(password_rule(error).refusal())
         }
         _ => match error.unlock_refusal() {
             Some(refusal) => ChangeFault::Current(classify(Some(refusal), OpenKind::Other)),

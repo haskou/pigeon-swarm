@@ -84,7 +84,8 @@ const TITLE_ID: &str = "dialog-title";
 ///   safe action stands in its body.
 /// - `foot_start`: the buttons of the foot stand at its start.
 /// - `scrolls`: the body scrolls inside the dialog, so its head and its foot
-///   stay in sight in a small window.
+///   stay in sight in a small window. A dialog that a notice can make taller
+///   sets it. The body takes the focus with Tab, so the arrow keys move it.
 #[component]
 pub fn Dialog(
     title: Message,
@@ -112,8 +113,8 @@ pub fn Dialog(
     rsx! {
         div {
             class: backdrop.class(),
-            // A press on plain text of the dialog puts the focus here, so the
-            // listener under it still hears Escape.
+            // A press on plain text of the dialog puts the focus here, or on the
+            // body when that scrolls. The listener under it hears Escape in both.
             tabindex: "-1",
             // The key listener of the dialog. Only Escape reaches it.
             onkeydown: move |event: KeyboardEvent| {
@@ -156,7 +157,13 @@ pub fn Dialog(
                         Icon { name: IconName::Close, size: IconSize::Px24 }
                     }
                 }
-                div { class: "dialog-body", {children} }
+                div {
+                    class: "dialog-body",
+                    role: scrolls.then_some("group"),
+                    tabindex: scrolls.then_some("0"),
+                    "aria-labelledby": scrolls.then_some(TITLE_ID),
+                    {children}
+                }
                 if let Some(actions) = actions {
                     footer { class: if foot_start { "dialog-foot at-start" } else { "dialog-foot" }, {actions} }
                 }

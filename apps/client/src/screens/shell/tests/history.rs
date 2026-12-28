@@ -8,10 +8,11 @@ use super::{Run, changed, held, open_with_two, say};
 use crate::model::shell::strings::history as strings;
 use crate::model::shell::{
     Choice, Composer, ComposerPhase, Erase, Form, Full, KeepPage, LanguageNote, Main, Op, Page,
-    Read, Save, Shell, Subject,
+    Read, Save, Senders, Shell, Subject,
 };
 use crate::port::chat::{MessageText, Trust};
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, key};
+use crate::port::senders::SenderPlace;
 use crate::port::space::{ClearFault, Fullness, KEEP_MAX, KEEP_MIN, KeepNewest, Space, SpaceFault};
 use crate::screens::shell::handlers::{
     FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl, erase_chat_form,
@@ -211,6 +212,7 @@ fn settings_states() -> Vec<(String, Shell)> {
         ),
     ]);
     states.extend(language_states());
+    states.extend(accessibility_states());
     for &fault in KEEP_FAULTS {
         states.push((
             format!("settings {fault:?}"),
@@ -221,6 +223,23 @@ fn settings_states() -> Vec<(String, Shell)> {
         ));
     }
     states
+}
+
+/// The states of the accessibility page, by name: each choice, with and without
+/// a write that failed.
+fn accessibility_states() -> Vec<(String, Shell)> {
+    SenderPlace::ALL
+        .into_iter()
+        .flat_map(|place| [false, true].map(|not_saved| Senders { place, not_saved }))
+        .map(|senders| {
+            let settings = KeepPage {
+                page: Page::Accessibility,
+                ..loaded(space(40, None))
+            };
+            let shell = changed(settings_page(settings), |shell| shell.senders = senders);
+            (format!("settings accessibility {senders:?}"), shell)
+        })
+        .collect()
 }
 
 /// The states of the language page, by name.
@@ -481,6 +500,35 @@ fn the_page_of_the_menu_that_is_not_built_has_the_one_marker() {
 }
 
 #[test]
+fn my_networks_says_beside_it_that_it_is_not_built() {
+    for (language, entry, marker) in [
+        (Language::ENGLISH, "My networks", "Not built yet"),
+        (Language::SPANISH, "Mis redes", "Aún no está hecho"),
+    ] {
+        let html = Run::speaking(settings_page(loaded(space(40, None))), language).html();
+        let start = html
+            .find("<div class=\"settings-unbuilt\">")
+            .expect("the entry with its marker");
+        let end = html[start..].find("</div>").expect("it ends");
+        let line = &html[start..start + end];
+        let (button, after) = line.split_once("</button>").expect("a button");
+        assert!(button.ends_with(&format!(">{entry}")), "{line}");
+        assert!(after.contains(marker), "{line}");
+        // It takes the focus, says that it cannot be pressed, and the marker is
+        // its description.
+        assert!(button.contains("type=\"button\""), "{line}");
+        assert!(button.contains("aria-disabled=\"true\""), "{line}");
+        assert!(!button.contains(" form="), "{line}");
+        let marked = "aria-describedby=\"shell-settings-pages-marker\"";
+        assert!(button.contains(marked), "{line}");
+        assert!(
+            after.contains(" id=\"shell-settings-pages-marker\""),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn the_space_is_a_meter_in_percent_that_turns_orange_when_nearly_full() {
     let html = Run::at(settings_page(loaded(space(97, None)))).html();
     assert!(html.contains("97% used"), "{html}");
@@ -707,4 +755,25 @@ fn the_free_note_and_the_help_stay_under_the_field() {
         html.contains("From 100 to 100,000. A chat with fewer messages is not changed."),
         "{html}"
     );
+}
+
+#[test]
+fn the_deletion_of_a_history_scrolls_inside_in_each_of_its_states() {
+    let asking = |fault| Erase::Asking {
+        with: Subject::of(&contact(1, "Ada")),
+        fault,
+    };
+    for erase in [
+        Erase::Choosing,
+        asking(None),
+        asking(Some(ClearFault::Damaged)),
+    ] {
+        let refused = matches!(erase, Erase::Asking { fault: Some(_), .. });
+        let shell = changed(open_with_two(), |shell| shell.erase = Some(erase));
+        let html = Run::at(shell).html();
+        assert!(html.contains("class=\"dialog scrolls\""), "{html}");
+        // The reason comes into sight.
+        let shown = html.contains("<div class=\"asked-again\"><div class=\"note");
+        assert_eq!(shown, refused, "{html}");
+    }
 }

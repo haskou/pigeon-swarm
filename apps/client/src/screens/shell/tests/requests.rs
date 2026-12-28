@@ -1878,3 +1878,35 @@ fn a_late_answer_after_the_page_was_left_draws_nothing() {
     let html = Run::at(shell).html();
     assert!(!html.contains(&say(accept::FAILED_TITLE)), "{html}");
 }
+
+#[test]
+fn the_line_about_the_people_of_the_list_stands_only_over_a_request() {
+    // The whole paragraph: the shorter text is the start of the longer one.
+    let intros = [list::INTRO, list::INTRO_COMPARED]
+        .map(|text| format!("<p class=\"requests-intro\">{}</p>", say(text)));
+    let shown = |list: RequestList| {
+        let html = Run::at(page_of(list)).html();
+        intros.clone().map(|intro| html.contains(&intro))
+    };
+    // With none, and with none that can be read.
+    assert_eq!(shown(request_list(vec![])), [false, false]);
+    assert_eq!(shown(unreadable(vec![])), [false, false]);
+    // Over one, with the words for a comparison only after one was made.
+    let one = |trust| request_list(vec![named(11, trust)]);
+    assert_eq!(shown(one(RequestTrust::NotCompared)), [true, false]);
+    assert_eq!(shown(one(RequestTrust::Compared)), [false, true]);
+}
+
+#[test]
+fn every_question_about_a_request_scrolls_inside_with_and_without_a_notice() {
+    let full = asked(RequestTrust::NotCompared, |line| RequestAsk::Accept {
+        line,
+        fault: Some(AcceptFault::HistoryFull),
+    });
+    let mut questions = each_question();
+    questions.push(("accept over a full history", full));
+    for (name, shell) in questions {
+        let html = Run::at(shell).html();
+        assert!(html.contains("class=\"dialog scrolls\""), "{name}: {html}");
+    }
+}

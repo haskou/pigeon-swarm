@@ -28,6 +28,7 @@ use crate::port::first_run::{
 use crate::port::notices::{NotRead, OwnChange, OwnChangeKind, OwnChanges, ThisDevice, Unread};
 use crate::port::username::TypedName;
 use crate::screens::first_run::BackendHandle;
+use crate::screens::shell::card_column::CopyKeys;
 use crate::screens::shell::handlers::ShellControl;
 use crate::screens::shell::{ChatHandle, OffsetHandle};
 use crate::start_refusal::RefusalNotice;
@@ -446,6 +447,7 @@ fn body_at(stage: Stage, chat: Rc<ChatDouble>) -> Page {
         let port: Rc<dyn ChatBackend> = chat.clone();
         use_context_provider(|| ChatHandle(port));
         use_context_provider(OffsetHandle::utc);
+        use_context_provider(|| CopyKeys::Control);
         let model = use_signal(|| FirstRun::at(stage.clone(), full_session()));
         rsx! {
             AppBody { model }

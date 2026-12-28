@@ -4,6 +4,7 @@
 use std::fmt::{Debug, Display};
 
 use super::{AnswerShape, PasswordEntry, PasswordVerdict, SecretText, accept, answer_shape, judge};
+use crate::port::password::{BrokenRule, PasswordRules};
 use crate::test_probes::implements;
 
 fn secret(text: &str) -> SecretText {
@@ -12,6 +13,20 @@ fn secret(text: &str) -> SecretText {
 
 fn entry(password: &str, repeat: &str) -> PasswordEntry {
     PasswordEntry::new(secret(password), secret(repeat))
+}
+
+/// Rules that give this answer to every password.
+struct Rules(Option<BrokenRule>);
+
+impl PasswordRules for Rules {
+    fn broken_rule(&self, _new: &SecretText) -> Option<BrokenRule> {
+        self.0
+    }
+}
+
+/// The verdict on the two fields, for a password that breaks no rule.
+fn judged(password: &str, repeat: &str) -> PasswordVerdict {
+    judge(&entry(password, repeat), &Rules(None))
 }
 
 #[test]
@@ -58,7 +73,7 @@ fn a_secret_text_lends_its_wiping_text_whole_and_uncopied() {
 #[test]
 fn two_equal_fields_are_ready() {
     assert_eq!(
-        judge(&entry("four random words", "four random words")),
+        judged("four random words", "four random words"),
         PasswordVerdict::Ready
     );
 }
@@ -66,23 +81,20 @@ fn two_equal_fields_are_ready() {
 #[test]
 fn two_different_fields_are_a_mismatch() {
     assert_eq!(
-        judge(&entry("four random words", "four random word")),
+        judged("four random words", "four random word"),
         PasswordVerdict::Mismatch
     );
 }
 
 #[test]
 fn a_difference_in_case_is_a_mismatch() {
-    assert_eq!(
-        judge(&entry("Password", "password")),
-        PasswordVerdict::Mismatch
-    );
+    assert_eq!(judged("Password", "password"), PasswordVerdict::Mismatch);
 }
 
 #[test]
 fn a_space_at_the_start_is_flagged() {
     assert_eq!(
-        judge(&entry(" four words", " four words")),
+        judged(" four words", " four words"),
         PasswordVerdict::EdgeSpace
     );
 }
@@ -90,38 +102,46 @@ fn a_space_at_the_start_is_flagged() {
 #[test]
 fn a_space_at_the_end_is_flagged() {
     assert_eq!(
-        judge(&entry("four words ", "four words ")),
+        judged("four words ", "four words "),
         PasswordVerdict::EdgeSpace
     );
 }
 
 #[test]
 fn a_tab_or_a_wide_space_at_an_end_is_flagged() {
+    assert_eq!(judged("words\t", "words\t"), PasswordVerdict::EdgeSpace);
     assert_eq!(
-        judge(&entry("words\t", "words\t")),
-        PasswordVerdict::EdgeSpace
-    );
-    assert_eq!(
-        judge(&entry("\u{3000}words", "\u{3000}words")),
+        judged("\u{3000}words", "\u{3000}words"),
         PasswordVerdict::EdgeSpace
     );
 }
 
 #[test]
 fn a_space_in_the_middle_is_not_flagged() {
-    assert_eq!(judge(&entry("a b", "a b")), PasswordVerdict::Ready);
+    assert_eq!(judged("a b", "a b"), PasswordVerdict::Ready);
 }
 
 #[test]
 fn a_mismatch_wins_over_a_space_at_an_end() {
-    assert_eq!(judge(&entry(" words", "words")), PasswordVerdict::Mismatch);
+    assert_eq!(judged(" words", "words"), PasswordVerdict::Mismatch);
+}
+
+#[test]
+fn a_difference_wins_over_a_broken_rule_and_a_broken_rule_over_a_space() {
+    let broken = Rules(Some(BrokenRule::TooShort));
+    let verdict = |password, repeat| judge(&entry(password, repeat), &broken);
+    assert_eq!(verdict("words", "word"), PasswordVerdict::Mismatch);
+    for typed in ["words", " words"] {
+        let breaks = PasswordVerdict::Breaks(BrokenRule::TooShort);
+        assert_eq!(verdict(typed, typed), breaks);
+    }
 }
 
 #[test]
 fn two_empty_fields_are_left_to_the_account_library() {
     // The client has no password rule of its own: the library refuses an
-    // empty password when it is set.
-    assert_eq!(judge(&entry("", "")), PasswordVerdict::Ready);
+    // empty password.
+    assert_eq!(judged("", ""), PasswordVerdict::Ready);
 }
 
 #[test]
@@ -176,7 +196,7 @@ fn a_sign_or_a_letter_outside_ascii_makes_an_answer_malformed() {
 
 #[test]
 fn a_verdict_holds_no_character_of_the_secret() {
-    let verdict = format!("{:?}", judge(&entry("zq9-planted", "zq9-planted")));
+    let verdict = format!("{:?}", judged("zq9-planted", "zq9-planted"));
     assert_eq!(verdict, "Ready");
     // Nor does it say which of the two forms was typed.
     for typed in ["zq9x", "zq9xk"] {

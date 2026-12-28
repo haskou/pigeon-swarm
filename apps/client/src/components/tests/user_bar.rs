@@ -70,10 +70,17 @@ fn the_whole_bar_is_one_button_that_opens_the_menu_and_is_described_by_the_statu
     let end = html.find("</button>").expect("the bar ends");
     assert!(html[..end].contains("user-bar-name"), "{html}");
     assert!(html[..end].contains("user-bar-status"), "{html}");
-    assert!(
-        html[..end].contains(&format!("d=\"{}\"", IconName::More.path())),
-        "{html}"
-    );
+}
+
+#[test]
+fn the_press_on_the_account_is_the_one_way_to_the_menu() {
+    let html = bar(LinkTone::Up);
+    assert_eq!(html.matches("popovertarget=").count(), 1, "{html}");
+    // The bar draws no second mark of a menu beside the account.
+    let end = html.find("</button>").expect("the bar ends");
+    assert!(!html[..end].contains("<svg"), "{html}");
+    // A button of the page: Tab reaches it, Enter and the space bar press it.
+    assert!(!html[..end].contains("tabindex"), "{html}");
 }
 
 #[test]

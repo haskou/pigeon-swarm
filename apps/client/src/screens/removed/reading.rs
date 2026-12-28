@@ -27,6 +27,7 @@ use crate::model::shell::strings::chat::history_fault;
 use crate::model::shell::strings::unreadable;
 use crate::model::shell::{Column, Conversation, ShortNumber};
 use crate::port::chat::{AccountKey, ContactLine, Me, StoredRequests};
+use crate::port::senders::SenderPlace;
 use crate::screens::notices::NoticeControl;
 use crate::screens::shell::OffsetHandle;
 use crate::screens::shell::conversation::{ChatHead, Messages, Shown, UnreadableUnsent, shown_of};
@@ -43,8 +44,14 @@ use crate::text::removed::reading as key;
 use crate::text::shell::{chat as chat_key, side};
 
 /// The page. `offsets` gives the local time of a stored message; without
-/// `previews` no row of a chat shows its last one.
-pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset, previews: bool) -> Element {
+/// `previews` no row of a chat shows its last one. `senders` says at which
+/// messages of a group the open chat names the sender.
+pub(super) fn reading_view(
+    state: &Removed,
+    offsets: &dyn LocalOffset,
+    previews: bool,
+    senders: SenderPlace,
+) -> Element {
     let me = name_or_you(state.me.as_ref());
     let own = state
         .me
@@ -63,6 +70,7 @@ pub(super) fn reading_view(state: &Removed, offsets: &dyn LocalOffset, previews:
                 row: row.clone(),
                 me,
                 own,
+                senders,
             }
         },
     };
@@ -245,7 +253,8 @@ fn NoChats() -> Element {
 }
 
 /// The chat `chat` with the contact `row`: its messages `shown`, between the
-/// person `me` of the colour `own` and the contact. `mark` stands under the name.
+/// person `me` of the colour `own` and the contact. `mark` stands under the name,
+/// and `senders` says at which messages of a group the sender is named.
 #[component]
 fn StoredChat(
     chat: Conversation,
@@ -254,6 +263,7 @@ fn StoredChat(
     shown: Vec<Shown>,
     me: UserText,
     #[props(default)] own: Option<UserColour>,
+    senders: SenderPlace,
 ) -> Element {
     let words = texts();
     let reader = use_context::<Reader>();
@@ -286,7 +296,7 @@ fn StoredChat(
                 if empty {
                     p { class: "chat-empty", "{words.plain(erase::EMPTY)}" }
                 }
-                Messages { shown, me, own, name, colour, retry: false, app_retries: false, sends: false, onmore }
+                Messages { shown, senders, me, own, name, colour, retry: false, app_retries: false, sends: false, onmore }
                 UnreadableUnsent { count: unreadable_count }
             }
             div { class: "composer-area",

@@ -7,7 +7,6 @@ use super::Act;
 use super::handlers::Control;
 use crate::components::action::ActionButton;
 use crate::components::button::ButtonKind;
-use crate::components::chip::{Chip, ChipKind};
 use crate::components::gate::{Align, GateCard, GateText, GateTitle, GateWidth};
 use crate::components::icon::IconName;
 use crate::components::logo::Logo;
@@ -53,10 +52,6 @@ pub fn WelcomeView(state: Welcome, deleted: Option<Deleted>) -> Element {
             div { class: "hero", Logo {} }
             GateTitle { text: words.plain(key::TITLE), align: Align::Centre }
             GateText { text: words.plain(key::BODY), align: Align::Centre }
-            div { class: "fact-chips",
-                Chip { kind: ChipKind::Info, label: words.plain(key::FACT_ENCRYPTED) }
-                Chip { kind: ChipKind::Info, label: words.plain(key::FACT_NO_PHONE) }
-            }
             if let Some(notice) = notice {
                 NoticeBox { notice }
             }

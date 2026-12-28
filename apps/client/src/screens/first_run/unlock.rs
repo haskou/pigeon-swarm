@@ -535,6 +535,7 @@ fn PasswordForm(
                     ontoggle: move |()| flow.toggle(Toggle::Unlock),
                     help: help.clone(),
                     state,
+                    autofocus: refused,
                 }
                 Button {
                     kind: ButtonKind::Primary,

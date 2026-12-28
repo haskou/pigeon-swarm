@@ -588,3 +588,17 @@ shell-devices-not-read-title = No se han podido leer tus dispositivos
 shell-devices-store-text = Pigeon Swarm no ha podido leer los datos guardados en este dispositivo. Inténtalo de nuevo. Si sigue pasando, comprueba que este dispositivo tiene espacio libre.
 shell-not-built-link-device = Vincular un dispositivo nuevo
 shell-not-built-remove-device = Quitar un dispositivo
+
+## La página de accesibilidad de los ajustes
+
+shell-accessibility-title = Accesibilidad
+shell-accessibility-card = Nombre y avatar en un chat
+shell-accessibility-intro = Elige dónde aparecen cuando una persona envía varios mensajes seguidos.
+shell-accessibility-each-title = En cada mensaje
+shell-accessibility-each-text = Encima de cada mensaje, con su hora.
+shell-accessibility-first-title = En el primer mensaje
+shell-accessibility-first-text = Encima del primer mensaje del grupo, con su hora.
+shell-accessibility-last-title = En el último mensaje
+shell-accessibility-last-text = Debajo del último mensaje del grupo, con su hora.
+shell-accessibility-group = Un mensaje de otra persona, otro día o un aviso en medio empiezan un grupo nuevo.
+shell-accessibility-reader = Un lector de pantalla dice el nombre en todos los mensajes, elijas lo que elijas.

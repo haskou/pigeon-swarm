@@ -293,6 +293,22 @@ impl Page {
         &self.last
     }
 
+    /// How many elements with the id `id` the last event made. An element that
+    /// stays gets no id again, and with it the webview keeps what was typed.
+    pub(crate) fn made_last(&self, id: &str) -> usize {
+        let made = |change: &&Mutation| {
+            matches!(change, Mutation::SetAttribute { name: "id", value, .. }
+                if *value == AttributeValue::Text(id.to_owned()))
+        };
+        self.last.iter().filter(made).count()
+    }
+
+    /// How many elements that listen for `kind` the last event made.
+    pub(crate) fn listening_last(&self, kind: &str) -> usize {
+        let made = |change: &&Mutation| matches!(change, Mutation::NewEventListener { name, .. } if name == kind);
+        self.last.iter().filter(made).count()
+    }
+
     /// How many times the page wrote the `inert` attribute.
     pub(crate) fn inert_write_count(&self) -> usize {
         self.inert_writes.len()

@@ -69,7 +69,7 @@ fn NewAccount(
         Tier::Hardware | Tier::PasswordOnly | Tier::Unrecognised => None,
     };
     let rows = vec![
-        Fact::new(
+        Fact::node(
             words.plain(key::NODE),
             UserText::new(node.text().to_owned()),
         ),

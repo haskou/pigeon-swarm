@@ -134,6 +134,7 @@ fn Choose(rows: Vec<ContactLine>) -> Element {
             backdrop: Backdrop::SeeThrough,
             dismiss: cancel_form(),
             on_escape: move |()| desk.press(ShellControl::EraseCancel),
+            scrolls: true,
             actions: rsx! {
                 ActionButton {
                     form: cancel_form(),
@@ -200,6 +201,7 @@ fn Ask(
             on_escape: move |()| desk.press(ShellControl::EraseCancel),
             step: u8::from(busy),
             about: WHO_ID,
+            scrolls: true,
             actions: rsx! {
                 LockWhile { waiting: busy }
                 ActionButton {
@@ -220,7 +222,10 @@ fn Ask(
             ContactWho { subject: with, trust }
             NameNoteBox { says }
             if let Some(fault) = fault {
-                NoticeBox { notice: clear_fault(fault) }
+                // Low in the body, so the box that scrolls shows it.
+                div { class: "asked-again",
+                    NoticeBox { notice: clear_fault(fault) }
+                }
             }
             Doing {
                 now: if busy {

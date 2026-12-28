@@ -54,7 +54,7 @@ use crate::port::devices::{
 };
 use crate::port::first_run::{AccountNumber, NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
-use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::password::{BrokenRule, ChangeFault, PasswordChanged};
 use crate::port::pasted_seed::PastedCopy;
 use crate::port::profile::{
     PictureState, ProfileBio, ProfileEntry, ProfileFault, ProfileName, ProfileView,
@@ -508,6 +508,8 @@ pub(crate) struct ChatScript {
     pub(crate) paper: Result<PaperCopy, PaperFault>,
     /// The answer of `pasted_copy`.
     pub(crate) pasted_copy: PastedCopy,
+    /// The answer of `broken_rule`.
+    pub(crate) rule: Option<BrokenRule>,
     /// The answer of `change_password`.
     pub(crate) change: Result<PasswordChanged, ChangeFault>,
     /// The answer of `contact_profile`.
@@ -580,6 +582,7 @@ impl ChatScript {
             },
             paper: Ok(PaperCopy::Match),
             pasted_copy: PastedCopy::Tried,
+            rule: None,
             change: Ok(PasswordChanged::Confirmed),
             contact_profile: Ok(None),
             person: Some(me("Sam Rivera", "sam")),

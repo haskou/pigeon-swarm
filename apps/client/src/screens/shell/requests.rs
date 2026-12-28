@@ -117,7 +117,10 @@ pub fn RequestsView(
                         Fixed { control: ShellControl::RequestDeleteMany(DeleteManyPress::All) }
                     }
                 }
-                p { class: "requests-intro", "{words.plain(intro(requests.any_compared()))}" }
+                // It speaks of the people of the rows.
+                if !rows.is_empty() {
+                    p { class: "requests-intro", "{words.plain(intro(requests.any_compared()))}" }
+                }
                 p { class: "note info", role: "note",
                     Icon { name: IconName::Info, size: IconSize::Px17 }
                     span { class: "note-text", "{words.plain(list::NO_NOTIFY)}" }

@@ -1000,6 +1000,11 @@ fn a_number_that_does_not_match_says_so() {
         html.contains("That is not the safety number for you and this person."),
         "{html}"
     );
+    // It stands low in the dialog and comes into sight.
+    assert!(
+        html.contains("<div class=\"asked-again\"><div class=\"note"),
+        "{html}"
+    );
     assert!(html.contains("class=\"field error\""), "{html}");
     assert!(html.contains(&say(trust::NUMBER_HELP)), "{html}");
 }
@@ -1504,4 +1509,31 @@ fn an_account_that_changed_while_its_number_was_compared_is_told_in_its_own_word
         assert!(html.contains(&escaped(&say(key))), "{html}");
     }
     assert!(!html.contains(&say(trust::RETRY_TITLE)), "{html}");
+}
+
+#[test]
+fn the_button_that_reads_a_card_draws_a_card() {
+    for (language, words) in [
+        (Language::ENGLISH, english()),
+        (Language::SPANISH, spanish()),
+    ] {
+        let html = Run::speaking(flow(Way::Card, AddPhase::Idle), language).html();
+        let end = html
+            .find(&format!(
+                "{}</button>",
+                escaped(&words.plain(text::READ_CARD).to_string())
+            ))
+            .expect("the button that reads the card");
+        let start = html[..end].rfind("<button").expect("its start");
+        let icon = format!("<path d=\"{}\">", IconName::Card.path());
+        assert!(html[start..end].contains(&icon), "{}", &html[start..end]);
+    }
+}
+
+#[test]
+fn the_dialog_scrolls_inside_in_each_state_of_the_flow() {
+    for shell in every_flow_state() {
+        let html = Run::at(shell).html();
+        assert!(html.contains("class=\"dialog scrolls\""), "{html}");
+    }
 }

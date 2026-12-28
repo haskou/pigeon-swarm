@@ -443,19 +443,36 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     ([ADR 0001 section 2.5.1](../adr/0001-seed-and-identity-derivation.md#251-the-seed-in-cratescrypto-api-display-confirmation-sealed-seed)
     names the client code a review point).
 
-15. **A secret field is read once, on submit, into a zeroizing type, and then cleared.** The value goes straight
-    to the entry point that takes it (`Password::for_set`, `Password::for_unlock`, the seed parser of the SDK). The
-    field is cleared after every submit, also a failed one, and when the screen is left
-    ([ADR 0002 section 2.10, R3](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks);
+15. **A secret field is read once at each submit, into a zeroizing type, and is cleared as soon as its text is handed
+    on.** The value goes straight to the entry point that takes it (`Password::for_set`, `Password::for_unlock`, the
+    seed parser of the SDK). A submit that hands the text on clears the field, whatever the answer; so does leaving
+    the screen ([ADR 0002 section 2.10, R3](../adr/0002-password-kdf.md#210-memory-hygiene-summary-and-accepted-risks);
     [client design notes](../../design/client/nest/NOTES.md#1-security-relevant-ui-claims), SEC-08 and SEC-11).
+    One text stays in its field: a new password that the client refuses before it hands anything on, because the two
+    fields differ, because it breaks a rule of a new password, or because it has a space at an end. The person then
+    corrects it instead of typing it again. The fields are masked again, the text is only in the page, as while it was
+    typed, and every copy that Rust code holds in the client process is wiped (what other code keeps there: section
+    5.1). At a space at an end the repeated password is cleared, so a second press cannot accept the space unread. In
+    the change of the password the current password stays with the new one. A kept text ends with the submit that
+    hands it on, with the way out of its screen, with a lock and with the app; it has no time limit. The rules of a
+    new password are asked of the account library in the submit handler, and the library checks them again when the
+    password is set. A password typed to unlock or to confirm a deletion, a recovery seed and a seed group are never
+    kept.
     Undo restores nothing of a cleared value. Measured on WKWebView (harness of the copy, 2026-12-06): the form is a
-    new element after every submit, as in the client; Undo sent to the webview after the submit leaves the new field
-    empty (control: Undo right after typing removes the typed text, so the action reaches the page). The same on
-    WebKitGTK 2.54.4, with the same control and with the key listener of a dialog mounted: the field was empty 0.08 s
-    after the submit.
-    The form of the change of the password is a new one after every submit, whatever the answer, and after a way out of
-    its page. The typed texts are wiped before the change waits for its turn behind a call that runs; the account
-    library holds its own copies, which it wipes, until the change ends.
+    new element after the submit, as in the client after a submit that hands the text on; Undo sent to the webview
+    after the submit leaves the new field empty (control: Undo right after typing removes the typed text, so the
+    action reaches the page). The same on WebKitGTK 2.54.4, with the same control and with the key listener of a
+    dialog mounted: the field was empty 0.08 s after the submit.
+    In a kept field Undo works on what the person typed there, as before the submit. The page has one list for Undo:
+    after the notice about a space, Undo in the new repeated field leaves that field empty and can take text out of
+    the kept password. Measured on WebKitGTK 2.54.4 with real keys, in the two forms that take a new password, at a
+    small and a large window: after a kept refusal and a later submit that hands the text on, Undo leaves every new
+    field empty (controls: Undo right after typing, and in a kept field, takes typed text out); the focus that comes
+    back to a kept field selects no text; typing and correcting send no request. Undo was the edit command of the page
+    there, because Ctrl+Z did nothing in the window. Not yet measured on WKWebView: the same after a kept refusal.
+    The form of the change of the password is a new one after every submit that starts a change, whatever the answer,
+    and after a way out of its page. The typed texts are wiped before the change waits for its turn behind a call that
+    runs; the account library holds its own copies, which it wipes, until the change ends.
     A typed recovery seed has the same path. The backend lends its text to the seed parser of the SDK. A refused text is
     wiped at once and nothing of it is kept but the reason: a place, the numbers of groups, or a kind. The text of an
     accepted seed is moved, not copied, to the clear of rule 28 where the client makes that call, and is wiped at once
@@ -472,7 +489,7 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     Held by: the pinned file list of the copy (`tools/guards/metadata_check.py`), and the list of allowed packages in
     `deny.toml`: the thread needs the library `x11-dl`, which is not in that list.
     Between the focus of a secret field and its submit, no request to `__events` carries a character of the field, a
-    key or composed text. The submit carries the value once. Measured on WebKitGTK 2.54.4 with the key listener of a
+    key or composed text. Each submit carries the value once. Measured on WebKitGTK 2.54.4 with the key listener of a
     dialog mounted: the only request in between was the one of an Escape, with no value, and the submit was one request
     with the value as hex in its body.
     The page script of the runtime (`serialize.ts` of `dioxus-interpreter-js`) serializes field content with these
@@ -541,16 +558,25 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
     **Why:** every crossing leaves copies of the secret in buffers that are not wiped (section 5.1), and each piece
     can reach the request dump of rule 33.
 
-    **Held by:** a wiring test of the submit handler (the value arrives once, the field is empty afterwards, a retry
-    asks again); for the typed seed `a_planted_seed_is_in_no_model_value_and_no_rendered_state_after_submit`,
+    **Held by:** a wiring test of the submit handler (the value arrives once, the field is a new empty one after a
+    submit that hands it on and the same one after a refusal of the client); for the typed seed
+    `a_planted_seed_is_in_no_model_value_and_no_rendered_state_after_submit`,
     `the_seed_travels_once_and_a_call_without_it_does_nothing`, `going_back_drops_the_seed`,
     `a_cancel_drops_the_seed_of_the_restore`, `a_flow_that_starts_again_after_a_lock_finds_no_seed` and
     `a_refused_seed_says_where_and_holds_nothing`; for the change of the password
-    `every_submit_gives_three_new_empty_fields` and `the_page_hears_only_what_a_secret_field_may`; a webview run that types
-    a planted secret made of characters that appear nowhere else in the run.
-    It lists every request to `__events` between focus and submit and compares the list with the closed list of open
-    decision 7. No request before the submit holds a single planted character in a header or in the body, and
-    exactly one request, the submit, holds the value. Then it submits and uses Undo: the field stays empty.
+    `every_change_that_the_port_refuses_gives_three_new_empty_fields` and
+    `the_page_hears_only_what_a_secret_field_may`; for a new password on the way in
+    `every_password_that_is_handed_on_leaves_two_new_empty_fields`; for the text that stays
+    `a_password_refused_before_it_is_handed_on_stays_in_its_masked_fields`,
+    `a_new_password_the_client_refuses_stays_in_its_masked_fields`,
+    `what_was_typed_and_said_goes_when_the_form_leaves_the_page`; for the rules, on both real backends,
+    `the_rules_are_those_of_the_account_library`,
+    `a_new_password_below_the_floor_is_refused_as_too_short_and_changes_no_file` and
+    `a_new_password_below_the_floor_is_named_before_a_change_is_asked`; a webview run that types a planted secret made
+    of characters that appear nowhere else in the run. It lists every request to `__events` between focus and submit
+    and compares the list with the closed list of open decision 7. No request before the submit holds a single planted
+    character in a header or in the body, and exactly one request, the submit, holds the value. Then it submits and
+    uses Undo: the field stays empty.
     Measured on WKWebView: one request to `__events` between focus and submit, the submit; it holds the planted
     text only as hex in the body, no header holds it, and the handler gets the exact text; Undo as above.
 
@@ -621,7 +647,7 @@ A secret here is a password, a recovery seed or any part of one, the answer to t
 ### 2.4 The settings file
 
 The file is `settings.toml` in the profile folder (rule 22), beside `profile.db`, on every
-operating system. It is a flat TOML table of at most 16 KiB (16384 bytes) of UTF-8 with the closed list of seven keys
+operating system. It is a flat TOML table of at most 16 KiB (16384 bytes) of UTF-8 with the closed list of eight keys
 of rule 20. The node has no configuration file (every node setting is a command-line flag, see the
 [node guide](../guide/node.md)), so no file format existed in the repository to reuse.
 
@@ -633,7 +659,8 @@ account worker builds, the re-check minutes into the re-check of the own device 
 every page read and send, and the language into the start of the window. A refused folder, file or value stops the
 start with the error text of rule 20. The language page writes the language through
 `SettingsLanguage` (`apps/client/src/backend/language.rs`), and the privacy page writes `chat_previews` through
-`SettingsPreviews` (`apps/client/src/backend/previews.rs`). The first run, the node step after an unlock and the
+`SettingsPreviews` (`apps/client/src/backend/previews.rs`). The accessibility page writes `sender_place` through
+`SettingsSenders` (`apps/client/src/backend/senders.rs`). The first run, the node step after an unlock and the
 Nodes page of the settings write `node_addresses` through `apps/client/src/backend/settings.rs` and
 `apps/client/src/backend/sdk_first_run/node.rs`. The node list is read again, under the same judgement, at each check of
 a node (its ids can refuse) and at an unlock of an account with no stored node (its first node is the start value); a
@@ -665,8 +692,8 @@ folder without one.
     reading it whole.
 
     `apps/client` cannot write a file itself (the file-ban block of `apps/client/clippy.toml`), so the write goes
-    through `pigeon-platform`, and the client writes only three keys: `language` (the language page),
-    `chat_previews` (the privacy page) and `node_addresses` (the first run, the node step after an unlock and the
+    through `pigeon-platform`, and the client writes only four keys: `language` (the language page),
+    `chat_previews` (the privacy page), `sender_place` (the accessibility page) and `node_addresses` (the first run, the node step after an unlock and the
     Nodes page). A write reads the current file
     under the same judgement and refuses it whole when it breaks a rule of rule 20 (no repair), sets only its key,
     renders the table again, checks that the result reads back as the same values with the new value, and refuses more
@@ -838,7 +865,7 @@ folder without one.
     its documented default; a missing file (`ENOENT` only) takes every default. A refusal of the folder, of the file
     (rule 19) or of a value stops the start before the profile opens and before any value is used. The error text
     carries no other content of the file.
-    The seven keys, and no other, with the type that validates each:
+    The eight keys, and no other, with the type that validates each:
 
     | Key | Validated by | Range | Default |
     |---|---|---|---|
@@ -848,9 +875,10 @@ folder without one.
     | `node_addresses` | `KnownNode::parse` of the SDK (`apps/client/src/backend/settings.rs`) | 1 to 4 distinct addresses, each exactly the text `KnownNode::address` writes: `/dns/<name>` or `/ip4/<address>`, `/tcp/<port>`, `/p2p/<peer id>` and nothing else, a name of at most 253 bytes in lower case, and at most `MAX_NODE_ADDRESS_BYTES` (255) bytes in binary form | none |
     | `language` | `Language` of `apps/client/src/model/settings.rs` | the string `"en"` or `"es"`, exactly: no trim, no case folding, no alias, no region | none: with no key the client uses the system language, and the system language never overrides a key that is present |
     | `chat_previews` | `Settings::parse` (`apps/client/src/model/settings.rs`) | the boolean `true` or `false` | `true`: the chat list shows the last message of each chat and its time (rule 21) |
+    | `sender_place` | `SenderPlace` of `apps/client/src/port/senders.rs` | the string `"each"`, `"first"` or `"last"`, exactly | `"last"`: the name, the avatar and the time stand at the last of the messages in a row of one sender (rule 21) |
 
     The upper end of the re-check is the widest interval that ADR 0027 states, so a setting can only tighten it. Only
-    `language`, `chat_previews` and `node_addresses` are written by the client; every other key is changed by hand. The stored form of
+    `language`, `chat_previews`, `sender_place` and `node_addresses` are written by the client; every other key is changed by hand. The stored form of
     a node keeps its `/p2p/<peer id>`: a text without it, in another order, with a component more, or that does not
     read back as the same text is refused whole, so one node has one text.
 
@@ -875,8 +903,8 @@ folder without one.
     list are read. In the list and in the variables alike the first name that is not empty decides, only its language
     part counts, and only `"en"` or `"es"` is accepted; a value that is not text or is longer than 64 bytes counts as
     empty and the next one decides; any other language falls to English. Neither source overrides a saved language,
-    and no name of either is shown, kept or sent; the file is written only by the language page, by the privacy page
-    and by the node pages of rule 19. The language is no protection switch: it changes words only. `chat_previews` is
+    and no name of either is shown, kept or sent; the file is written only by the language page, by the privacy page,
+    by the accessibility page and by the node pages of rule 19. The language is no protection switch: it changes words only. `chat_previews` is
     none either: it decides what the chat list of the unlocked app shows of a message that this device already holds,
     so that nobody beside the person reads it there. Nothing is encrypted, deleted or sent because of it, and whoever
     changes it in the file learns nothing without the password. The list shows the start of the last message on one
@@ -885,13 +913,16 @@ folder without one.
     requests shows the start of its first message either way. The unlock screen, the title of the window and the logs
     show no message either way, and a lock drops the list. With the switch off a row keeps the name, the number of new
     messages, the state of an own last message unless it is sent, that an own message was not sent, and that a
-    received one was not saved.
+    received one was not saved. `sender_place` is no protection switch either: it decides at which messages of a chat
+    the sender is drawn. In each choice every message names its sender to a screen reader, and own and other messages
+    are never of one group.
 
     **Why:** the file is not authenticated; anything it could weaken would be weakened by whoever can write it.
 
     **Held by:** a test over the closed list of keys (`the_keys_are_the_closed_list_of_the_decision`); for
     `chat_previews`, the tests of `apps/client/src/screens/shell/tests/previews.rs` and
-    `a_removed_device_hides_the_last_messages_as_the_open_app_does`; the source rule
+    `a_removed_device_hides_the_last_messages_as_the_open_app_does`; for `sender_place`, the tests of
+    `apps/client/src/screens/shell/tests/grouping.rs` and `a_removed_device_names_the_sender_where_the_open_app_does`; the source rule
     that the client reads the environment in two places only, both in `startup.rs`: the refusal of the webview
     switches and the locale (`the_client_reads_the_environment_only_in_its_start_up_guard`); the tests that a saved
     language wins over every locale, that the locale picks only `"en"` or `"es"` and that a value over 64 bytes counts
@@ -2365,14 +2396,16 @@ Every screen of the client meets all of these:
     the account stands over every page and is no region, so nothing that a node sends is read aloud by it.
 
     The change of the password has no region of its own (`apps/client/src/screens/shell/password.rs`). After a submit
-    that changed nothing, the field with the fault takes the focus, or the first one under a notice; it is empty and
-    masked, and what the page says is its description, with the line that the fields are empty again. While the change
-    runs, and after a change that is done or not confirmed, the title takes the focus. While it runs, and when it is not
-    confirmed, the title is described by the words that say which password to try first. The notice of a change that is
-    not confirmed also stands over the chats and over the page for an account that may be compromised, until "Done".
-    While the page of the change is not open, the region of the window, below, says the title of that notice. Any other
-    end that comes while that page is not open is said only by the card of the Security and recovery page, and nothing
-    reads it aloud.
+    that changed nothing, the field with the fault takes the focus, or the first one under a notice; it is masked, and
+    what the page says is its description. After an answer of the account library the fields are empty, and a line
+    says so. After a refusal of the client before it hands anything on, what was typed stays, with no such line, and
+    the focus goes to the field to correct: the repeated password when the two differ, else the new one. At a space at
+    an end only the repeated password is empty. While the change runs, and after a change that is done or not
+    confirmed, the title takes the focus. While it runs, and when it is not confirmed, the title is described by the
+    words that say which password to try first. The notice of a change that is not confirmed also stands over the
+    chats and over the page for an account that may be compromised, until "Done". While the page of the change is not
+    open, the region of the window, below, says the title of that notice. Any other end that comes while that page is
+    not open is said only by the card of the Security and recovery page, and nothing reads it aloud.
 
     The lines about the devices of a contact have no region (`role="status"`) and are not read aloud when they come or
     change, because a contact can cause them. After a press on "Got it" the focus goes to a sentence and never to such a
@@ -2904,8 +2937,8 @@ no decision; what it calls "not measured" is still to be measured. The numbers s
    scope (rule 15). Measured on WKWebView: rules 15 and 28, except a drag of a selection and the Escape filter.
    Measured on WebKitGTK 2.54.4: rule 15 with the Escape filter. Not measured: rule 28 on WebKitGTK, and the Escape
    filter on WKWebView.
-8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, seven keys, and the
-   client writes only `language`, `chat_previews` and `node_addresses`, through `pigeon-platform`. The file is read once at start
+8. **The settings file.** Decided and built (rules 18 to 21): `settings.toml` in the profile folder, eight keys, and the
+   client writes only `language`, `chat_previews`, `sender_place` and `node_addresses`, through `pigeon-platform`. The file is read once at start
    (`backend::start`, `apps/client/src/backend.rs`): a refused file or value stops the start, and the unlock budget,
    the history page size and the re-check bounds reach the library calls, and the language the file names is the
    language the window opens in (with no key: the language of the system when it is Spanish or English, else

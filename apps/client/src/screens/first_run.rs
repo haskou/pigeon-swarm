@@ -372,12 +372,13 @@ pub fn FirstRunFlow(model: Signal<FirstRun>, #[props(default)] on_close: Callbac
     use_context_provider(|| flow);
 
     let pasted_copy = backend.pasted_copy();
-    let (stage, session, generation, copy) = {
+    let (stage, session, generation, shows, copy) = {
         let state = model.read();
         (
             state.stage().clone(),
             state.session().clone(),
             state.forms().value(),
+            state.shows().value(),
             state.node_copy().cloned(),
         )
     };
@@ -404,6 +405,8 @@ pub fn FirstRunFlow(model: Signal<FirstRun>, #[props(default)] on_close: Callbac
                             protect::ProtectView {
                                 state,
                                 generation,
+                                shows,
+                                warned: session.edge_space_warned(),
                                 offered: session.offered_tier(),
                                 setup: session.setup(),
                             }

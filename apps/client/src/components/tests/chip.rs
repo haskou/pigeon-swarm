@@ -9,12 +9,8 @@ use crate::test_probes::{msg, render};
 
 #[test]
 fn a_chip_without_an_icon_is_its_label() {
-    let html =
-        render(|| rsx! { Chip { kind: ChipKind::Info, label: msg("End-to-end encrypted") } });
-    assert_eq!(
-        html,
-        "<span class=\"chip info\">End-to-end encrypted</span>"
-    );
+    let html = render(|| rsx! { Chip { kind: ChipKind::Info, label: msg("Verified") } });
+    assert_eq!(html, "<span class=\"chip info\">Verified</span>");
 }
 
 #[test]

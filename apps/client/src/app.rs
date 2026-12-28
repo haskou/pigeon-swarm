@@ -38,7 +38,7 @@ use crate::screens::removed::RemovedScreen;
 use crate::screens::removed::deletion::ProfileFolder;
 use crate::screens::shell::card_column::CopyKeys;
 use crate::screens::shell::{
-    ChatHandle, LanguageHandle, OffsetHandle, PreviewsHandle, ShellScreen,
+    ChatHandle, LanguageHandle, OffsetHandle, PreviewsHandle, SendersHandle, ShellScreen,
 };
 use crate::screens::start_refusal::StartRefusalView;
 use crate::start_refusal::RefusalNotice;
@@ -206,6 +206,7 @@ pub fn page(
         chat,
         language,
         previews,
+        senders,
         pasteboard,
         saved_nodes,
     } = backends;
@@ -219,6 +220,7 @@ pub fn page(
         .with_root_context(StartLanguage(start))
         .with_root_context(LanguageHandle(Rc::new(language)))
         .with_root_context(PreviewsHandle(Rc::new(previews)))
+        .with_root_context(SendersHandle(Rc::new(senders)))
         .with_root_context(PasteboardHandle(Rc::new(pasteboard)))
         .with_root_context(folder)
         .with_root_context(SavedNodesHandle(Rc::new(saved_nodes)))

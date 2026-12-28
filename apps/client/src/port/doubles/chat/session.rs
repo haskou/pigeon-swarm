@@ -9,11 +9,18 @@ use crate::port::chat::{
 use crate::port::devices::{DevicesFault, OwnDevices};
 use crate::port::first_run::{NodeRefusal, ReachedNode, SavedNode};
 use crate::port::paper::{PaperCopy, PaperFault};
-use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::password::{BrokenRule, ChangeFault, PasswordChanged, PasswordRules};
 use crate::port::pasted_seed::PastedCopy;
 use crate::port::profile::{ProfileEntry, ProfileFault, ProfileView};
 use crate::port::username::{OwnName, UsernameFault, UsernameWrite, Written};
 use crate::secret::{ChangeEntry, SecretText};
+
+/// The check hands nothing on, so it is not one of the calls.
+impl PasswordRules for ChatDouble {
+    fn broken_rule(&self, _new: &SecretText) -> Option<BrokenRule> {
+        self.script.borrow().rule
+    }
+}
 
 impl SessionPort for ChatDouble {
     fn start(&self) -> PortFuture<Result<StartReport, StartFault>> {

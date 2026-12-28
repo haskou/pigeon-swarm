@@ -181,6 +181,7 @@ fn Ask(
             on_escape: move |()| desk.press(ShellControl::RequestCancel),
             step: press as u8,
             about,
+            scrolls: true,
             actions: rsx! {
                 LockWhile { waiting: press == Press::Runs }
                 ActionButton {

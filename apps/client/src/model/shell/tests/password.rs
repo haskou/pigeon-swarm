@@ -11,7 +11,7 @@ use crate::model::shell::{
     SecurityPage, Shell, ShellEffect, ShellEvent, UserEvent,
 };
 use crate::port::first_run::{CharacterPlace, MemorySize, ProtectRefusal, UnlockFault};
-use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::password::{BrokenRule, ChangeFault, PasswordChanged};
 use crate::secret::PasswordVerdict;
 use crate::text::common::words::TRY_AGAIN;
 use crate::text::first_run::{protect as protect_key, unlock as unlock_key};
@@ -130,7 +130,7 @@ fn after(answer: Answer) -> Shell {
 /// Why the last submit changed nothing, if the form is shown and masked.
 fn last(shell: &Shell) -> Option<NotDone> {
     match &shell.password.state {
-        ChangeState::Form { revealed, last } if *revealed == Revealed::default() => {
+        ChangeState::Form { revealed, last, .. } if *revealed == Revealed::default() => {
             last.map(|(_, why)| why)
         }
         ChangeState::Form { .. }
@@ -211,6 +211,7 @@ fn the_main_button_asks_for_the_same_again_only_after_a_notice_of_a_cause() {
     for why in [
         NotDone::Mismatch,
         NotDone::EdgeSpace,
+        NotDone::Breaks(BrokenRule::TooShort),
         NotDone::Current(UnlockFault::WrongPasswordOrFactor),
         NotDone::New(ProtectRefusal::PasswordTooShort),
         NotDone::New(ProtectRefusal::PasswordCharacter(place())),
@@ -241,6 +242,23 @@ fn two_different_new_passwords_send_nothing() {
 }
 
 #[test]
+fn a_new_password_that_breaks_a_rule_sends_nothing_and_has_the_words_of_the_port() {
+    for rule in [
+        BrokenRule::TooShort,
+        BrokenRule::Character(place()),
+        BrokenRule::Refused,
+    ] {
+        let mut shell = typing();
+        let sent = user(UserEvent::PasswordSent(PasswordVerdict::Breaks(rule)));
+        assert_eq!(moved(&mut shell, sent), ShellEffect::None);
+        assert_eq!(last(&shell), Some(NotDone::Breaks(rule)));
+        let of_the_port = not_done(NotDone::New(rule.refusal()));
+        assert_eq!(not_done(NotDone::Breaks(rule)), of_the_port);
+        assert_eq!(told_after_a_lock(&shell), PasswordDoubt::Settled);
+    }
+}
+
+#[test]
 fn a_space_at_an_end_is_told_once() {
     let mut shell = typing();
     let sent = user(UserEvent::PasswordSent(PasswordVerdict::EdgeSpace));
@@ -258,11 +276,16 @@ fn a_space_at_an_end_is_told_once() {
 }
 
 #[test]
-fn every_submit_gives_a_new_masked_form() {
-    let local = [PasswordVerdict::Mismatch, PasswordVerdict::EdgeSpace];
+fn only_a_submit_that_was_sent_gives_a_new_form_and_each_one_masks_it() {
+    let local = [
+        PasswordVerdict::Mismatch,
+        PasswordVerdict::Breaks(BrokenRule::TooShort),
+        PasswordVerdict::EdgeSpace,
+        PasswordVerdict::Mismatch,
+    ];
     let mut shell = typing();
     let mut keys = vec![shell.password.state.form_key()];
-    let mut next = |shell: &mut Shell, submit: &dyn Fn(&mut Shell)| {
+    let mut next = |shell: &mut Shell, keeps: bool, submit: &dyn Fn(&mut Shell)| {
         for field in [
             PasswordField::Current,
             PasswordField::New,
@@ -274,17 +297,27 @@ fn every_submit_gives_a_new_masked_form() {
         assert_eq!(Some(&shell.password.state.form_key()), keys.last());
         submit(shell);
         assert!(last(shell).is_some(), "{shell:?}");
-        keys.push(shell.password.state.form_key());
+        let key = shell.password.state.form_key();
+        if keeps {
+            assert_eq!(Some(&key), keys.last(), "{shell:?}");
+        } else {
+            keys.push(key);
+        }
+    };
+    let refuse = |shell: &mut Shell, verdict| {
+        moved(shell, user(UserEvent::PasswordSent(verdict)));
     };
     for verdict in local {
-        next(&mut shell, &|shell| {
-            moved(shell, user(UserEvent::PasswordSent(verdict)));
-        });
+        next(&mut shell, true, &|shell| refuse(shell, verdict));
     }
     for (answer, _) in refusals() {
         for _ in 0..2 {
-            next(&mut shell, &|shell| change(shell, answer));
+            next(&mut shell, false, &|shell| change(shell, answer));
         }
+        // Also in a form that a change gave.
+        next(&mut shell, true, &|shell| {
+            refuse(shell, PasswordVerdict::Mismatch);
+        });
     }
     let all = keys.len();
     assert!(keys.iter().all(Option::is_some), "{keys:?}");
@@ -397,6 +430,7 @@ fn back_to_security(shell: &mut Shell) {
 fn leaving_the_page_keeps_the_change_and_coming_back_shows_it() {
     let refusal = |why| ChangeState::Form {
         revealed: Revealed::default(),
+        since: Some(Op::new(0)),
         last: Some((Op::new(0), why)),
     };
     for way in ways_out() {
@@ -550,6 +584,30 @@ fn back_from_the_compromised_page_returns_to_its_opener() {
         let state = &shell.password.state;
         assert_eq!(state, &typing().password.state, "{opener:?}");
     }
+}
+
+#[test]
+fn what_was_said_of_a_kept_text_ends_when_another_page_covers_the_form() {
+    let covered = |shell: &mut Shell| {
+        moved(shell, user(UserEvent::CompromisedPressed));
+        moved(shell, user(UserEvent::CompromisedLeft));
+        last(shell)
+    };
+    for verdict in [
+        PasswordVerdict::Mismatch,
+        PasswordVerdict::Breaks(BrokenRule::TooShort),
+        PasswordVerdict::EdgeSpace,
+    ] {
+        let mut shell = typing();
+        moved(&mut shell, user(UserEvent::PasswordSent(verdict)));
+        assert!(last(&shell).is_some(), "{verdict:?}");
+        assert_eq!(covered(&mut shell), None, "{verdict:?}");
+        // Nothing was sent, so no password is in doubt.
+        assert_eq!(told_after_a_lock(&shell), PasswordDoubt::Settled);
+    }
+    // The control: what the port said of a change stays.
+    let wrong = NotDone::Current(UnlockFault::WrongPasswordOrFactor);
+    assert_eq!(covered(&mut after(WRONG)), Some(wrong));
 }
 
 #[test]

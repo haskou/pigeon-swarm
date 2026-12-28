@@ -334,6 +334,7 @@ fn the_settings_have_a_way_to_lock_on_every_page() {
         ShellControl::PageSecurity,
         ShellControl::PagePrivacy,
         ShellControl::PageLanguage,
+        ShellControl::PageAccessibility,
         ShellControl::PageNodes,
     ] {
         assert!(run.press(page));

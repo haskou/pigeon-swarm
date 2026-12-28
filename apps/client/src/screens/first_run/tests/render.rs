@@ -210,21 +210,15 @@ fn welcome_is_the_narrow_card_with_the_logo_and_the_two_ways_in() {
         )),
         "{html}"
     );
+    // The two ways in come right after the text, with no label between them.
     assert!(
         html.contains(&format!(
-            "<p class=\"gate-text centered\">{}</p>",
+            "<p class=\"gate-text centered\">{}</p><div class=\"choices\">",
             "Private messages and communities, run by the people who use them."
         )),
         "{html}"
     );
-    assert!(
-        html.contains(&format!(
-            "<div class=\"fact-chips\"><span class=\"chip info\">{}</span><span class=\"chip info\">{}</span></div>",
-            "End-to-end encrypted",
-            "No phone number, no email"
-        )),
-        "{html}"
-    );
+    assert!(!html.contains("class=\"chip"), "{html}");
     let create = html
         .find("class=\"button primary wide\" form=\"welcome-create\">Create a new account</button>")
         .expect("the main button");
@@ -801,7 +795,8 @@ fn protect_places_each_notice_where_it_belongs() {
                 );
             }
         }
-        // A notice never brings the typed password back: both fields are empty.
+        // The page writes no text into a field: a password that stays is only in
+        // the webview.
         assert!(!html.contains(" value=\""), "{notice:?}: {html}");
         assert!(!html.contains("initial_value"), "{notice:?}: {html}");
     }
@@ -899,6 +894,29 @@ fn a_creation_without_memory_asks_for_the_password_again_and_offers_retry_only()
         html.contains("Your computer could not give Pigeon Swarm enough memory"),
         "{html}"
     );
+}
+
+#[test]
+fn protect_gives_the_focus_to_the_field_to_correct_and_to_no_field_after_the_backend() {
+    for language in [Language::ENGLISH, Language::SPANISH] {
+        for notice in protect_notices() {
+            let field = match notice {
+                ProtectNotice::Mismatch => Some("password-repeat"),
+                ProtectNotice::EdgeSpace | ProtectNotice::Breaks(_) => Some("password"),
+                ProtectNotice::Refused(_) => None,
+            };
+            let html = draw_in(language, protect(Some(notice)), with_node());
+            let asking: Vec<&str> = html
+                .split('<')
+                .filter(|tag| tag.contains(" autofocus=true"))
+                .collect();
+            assert_eq!(asking.len(), usize::from(field.is_some()), "{asking:?}");
+            if let (Some(field), [tag]) = (field, &asking[..]) {
+                let input = format!("input id=\"field-{field}\"");
+                assert!(tag.starts_with(&input), "{notice:?}: {tag}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -2484,7 +2502,7 @@ fn ready_shows_the_node_the_protection_and_the_account_number() {
         assert!(!html.contains("centered"), "{html}");
         assert!(
             html.contains(&format!(
-                "<dl class=\"facts\"><div class=\"fact\"><dt class=\"fact-key\">Node</dt><dd class=\"fact-value\"><bdi>{NODE}</bdi></dd></div><div class=\"fact\"><dt class=\"fact-key\">This device is protected by</dt><dd class=\"fact-value\"><bdi>{}</bdi></dd></div></dl>",
+                "<dl class=\"facts\"><div class=\"fact under\"><dt class=\"fact-key\">Node</dt><dd class=\"fact-value\"><bdi>{NODE}</bdi></dd></div><div class=\"fact\"><dt class=\"fact-key\">This device is protected by</dt><dd class=\"fact-value\"><bdi>{}</bdi></dd></div></dl>",
                 say(strings::ready::tier(tier))
             )),
             "{html}"

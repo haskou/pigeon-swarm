@@ -55,6 +55,7 @@ use pigeon_client::port::first_run::{
     SessionFault, Tier, Unfinished, UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
     UsernameText,
 };
+use pigeon_client::port::password::{BrokenRule, PasswordRules as _};
 use pigeon_client::port::space::{KEEP_MIN, KeepFault, KeepNewest};
 use pigeon_client::port::username::UsernameFault;
 use pigeon_client::secret::{AnswerShape, SecretText, answer_shape};
@@ -264,7 +265,11 @@ fn a_new_password_below_the_floor_is_refused_as_too_short_and_changes_no_file() 
     let dir = folder();
     let backend = start(dir.path());
     let password = SecretText::from_field("fourteen chars".to_owned());
+    let long_enough = SecretText::from_field(PASSWORD.to_owned());
 
+    // The submit handler asks this before it hands a password on.
+    assert_eq!(backend.broken_rule(&password), Some(BrokenRule::TooShort));
+    assert_eq!(backend.broken_rule(&long_enough), None);
     let refused = block_on(backend.set_password(password, LowerTierChoice::FollowSelection));
 
     assert_eq!(refused, Err(ProtectRefusal::PasswordTooShort));

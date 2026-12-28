@@ -22,6 +22,7 @@ use crate::port::first_run::{
     OpenAppFault, ProtectRefusal, PublishFault, RemovedBecause, RestoreFault, SeedFault,
     SeedProblem, SessionFault, Tier, Unsendable,
 };
+use crate::port::password::BrokenRule;
 use crate::port::pasted_seed::PastedCopy;
 use crate::port::username::{NodeFault, UsernameFault};
 use crate::test_probes::{english, spanish};
@@ -284,7 +285,13 @@ fn the_text_under_a_reached_node_depends_on_where_its_id_came_from() {
 
 #[test]
 fn every_notice_of_the_password_step_has_its_place_and_its_words() {
-    let mut notices = vec![ProtectNotice::Mismatch, ProtectNotice::EdgeSpace];
+    let mut notices = vec![
+        ProtectNotice::Mismatch,
+        ProtectNotice::EdgeSpace,
+        ProtectNotice::Breaks(BrokenRule::TooShort),
+        ProtectNotice::Breaks(BrokenRule::Character(CHARACTER_SEVEN)),
+        ProtectNotice::Breaks(BrokenRule::Refused),
+    ];
     notices.extend(PROTECT_REFUSALS.map(ProtectNotice::Refused));
     for notice in notices {
         match protect::notice(notice) {

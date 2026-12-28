@@ -442,7 +442,7 @@ fn the_form_says_what_to_do_and_offers_the_restore() {
     );
     assert!(
         !html.contains(&escaped(
-            "Could not unlock. Check your password and try again."
+            "Could not unlock. Check your password and try again. Press Show to see what you type."
         )),
         "{html}"
     );
@@ -464,7 +464,7 @@ fn a_refused_password_empties_the_field_and_says_so_under_it() {
     );
     assert!(
         form.contains(&escaped(
-            "Could not unlock. Check your password and try again."
+            "Could not unlock. Check your password and try again. Press Show to see what you type."
         )),
         "{form}"
     );
@@ -472,10 +472,40 @@ fn a_refused_password_empties_the_field_and_says_so_under_it() {
     // Announced through the status region too.
     assert!(
         status(&html).contains(&escaped(
-            "Could not unlock. Check your password and try again."
+            "Could not unlock. Check your password and try again. Press Show to see what you type."
         )),
         "{html}"
     );
+}
+
+#[test]
+fn after_a_wrong_password_the_new_empty_field_has_the_focus_and_before_it_none() {
+    let mut run = Run::with(
+        gate(None, UnlockState::Form { problem: None }),
+        Session::new(),
+        Script {
+            unlock: Err(UnlockFault::WrongPasswordOrFactor),
+            ..Script::all_good()
+        },
+    );
+    assert!(!run.html().contains("autofocus=true"), "{}", run.html());
+    let field = "field-password";
+    for _ in 0..2 {
+        run.page.toggle("Show password");
+        assert_eq!(run.page.made_last(field), 0, "Show keeps the field");
+        assert!(run.submit(Control::UnlockSubmit, &[(forms::PASSWORD, PLANTED)]));
+        assert_eq!(run.page.made_last(field), 1);
+        let html = run.html();
+        let form = password_form(&html).expect("the form");
+        let asking: Vec<&str> = html
+            .split('<')
+            .filter(|tag| tag.contains("autofocus=true"))
+            .collect();
+        assert_eq!(asking.len(), 1, "{asking:?}");
+        assert!(asking[0].starts_with("input id=\"field-password\""));
+        assert!(form.contains(" type=\"password\""), "{form}");
+        assert!(!html.contains(PLANTED), "{html}");
+    }
 }
 
 /// The markup from the status region to the password form of `html`: the
@@ -903,7 +933,7 @@ fn a_wrong_password_after_the_one_attempt_adds_its_line_and_keeps_the_restore() 
     assert!(html.contains(&escaped(spent)), "{html}");
     assert!(
         html.contains(&escaped(
-            "Could not unlock. Check your password and try again."
+            "Could not unlock. Check your password and try again. Press Show to see what you type."
         )),
         "{html}"
     );
@@ -1128,7 +1158,7 @@ fn a_cause_that_is_not_told_apart_keeps_the_form_and_says_so() {
     assert_notice_in(status(&html), text::not_opened(Why::NotKnown));
     // No guess at a class: none of the words of a told-apart state.
     for words in [
-        "Could not unlock. Check your password and try again.",
+        "Could not unlock. Check your password and try again. Press Show to see what you type.",
         &say(text::TEMPORARY.title),
         "Not enough free memory to check your password",
         "The device key is unavailable",

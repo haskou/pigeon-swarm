@@ -2,11 +2,11 @@
 //! The user bar at the foot of the side column: the own avatar and name, the
 //! state of the link to the node, and the user menu it opens.
 //!
-//! The whole bar is one button. It opens a native popover over the bar with
-//! two rows, "User settings" and "Lock". The browser keeps the popover: Esc
-//! and a click outside close it and the focus goes back to the bar, with no
-//! key or click listener (see [`super`]). Each row is the submit button of a
-//! form of its own, like every other control of the shell.
+//! The whole bar is one button, the one way to the menu. It opens a native
+//! popover over the bar with two rows, "User settings" and "Lock". The browser
+//! keeps the popover: Esc and a click outside close it and the focus goes back
+//! to the bar, with no key or click listener (see [`super`]). Each row is the
+//! submit button of a form of its own, like every other control of the shell.
 //!
 //! Not built yet: the arrow keys, Home and End do not move between the rows
 //! (they need a key listener); Tab does. For the same reason the popover has no
@@ -91,9 +91,6 @@ pub fn UserBar(
                     span { class: "status-dot", "aria-hidden": "true" }
                     span { "{status}" }
                 }
-            }
-            span { class: "user-bar-mark",
-                Icon { name: IconName::More, size: IconSize::Px24 }
             }
         }
         div {

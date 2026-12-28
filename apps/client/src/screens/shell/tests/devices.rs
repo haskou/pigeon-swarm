@@ -486,6 +486,7 @@ fn no_other_page_says_that_a_removal_waits() {
         Page::Security,
         Page::Privacy,
         Page::Language,
+        Page::Accessibility,
         Page::Nodes,
     ] {
         let mut shell = at(waiting(RemovalWait::Refused));

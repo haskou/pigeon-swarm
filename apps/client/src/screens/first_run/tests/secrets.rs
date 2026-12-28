@@ -6,13 +6,15 @@
 
 use dioxus::html::SerializedClipboardData;
 
-use super::{Run, check, every_state, gate, protect, with_node};
+use super::{NODE, PROTECT_REFUSALS, Run, check, every_state, gate, protect, with_node};
 use crate::driver::Carried;
 use crate::model::first_run::{
-    CheckNotes, MismatchStep, ProtectNotice, SeedGate, SeedHistory, SeedShown, Stage,
+    CheckNotes, MismatchStep, ProtectNotice, SeedGate, SeedHistory, SeedShown, Session, Setup,
+    Stage,
 };
-use crate::port::doubles::{Call, PLANTED_CHECK_LETTERS, Script, group};
+use crate::port::doubles::{CHARACTER_SEVEN, Call, PLANTED_CHECK_LETTERS, Script, group};
 use crate::port::first_run::{GroupCheck, LowerTierChoice, ProtectRefusal, SeedFault};
+use crate::port::password::BrokenRule;
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::seed_slot::SeedSlot;
 use crate::screens::first_run::{BackendHandle, FLOW_ROOT, Job};
@@ -101,6 +103,7 @@ fn two_passwords_that_differ_reach_nothing() {
     assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, OTHER_PASSWORD)));
     assert_eq!(run.backend.calls(), []);
     assert_eq!(run.stage(), protect(Some(ProtectNotice::Mismatch)));
+    assert_eq!(new_fields(&run), [0, 0]);
     assert_nowhere(&run, PASSWORD);
     assert_nowhere(&run, OTHER_PASSWORD);
 }
@@ -138,6 +141,11 @@ fn a_password_with_a_space_at_an_end_is_held_back_once_and_then_sent_as_typed() 
     assert_eq!(run.backend.calls(), []);
     assert_eq!(run.stage(), protect(Some(ProtectNotice::EdgeSpace)));
     assert_nowhere(&run, PASSWORD);
+    // The repeat field is a new, empty one. A second press sends nothing.
+    assert_eq!(new_fields(&run), [0, 1]);
+    assert!(run.submit(Control::ProtectContinue, &fields(&spaced, "")));
+    assert_eq!(run.backend.calls(), []);
+    assert_eq!(new_fields(&run), [0, 0]);
     assert!(run.submit(Control::ProtectContinue, &fields(&spaced, &spaced)));
     assert_eq!(
         run.backend.calls(),
@@ -176,25 +184,117 @@ fn a_refused_password_is_not_kept_and_the_next_submit_sends_the_new_one() {
     assert_nowhere(&run, OTHER_PASSWORD);
 }
 
+/// How many new elements the last event gave the password field and the repeat
+/// field. A new one is empty; one that stays keeps what was typed.
+fn new_fields(run: &Run) -> [usize; 2] {
+    ["field-password", "field-password-repeat"].map(|id| run.page.made_last(id))
+}
+
+/// The accessible names of the two Show controls of the protect step.
+const SHOWS: [&str; 2] = ["Show password", "Show repeated password"];
+
+/// The two ways to the protect step.
+fn both_setups() -> [Session; 2] {
+    [Setup::NewAccount, Setup::Restore].map(|setup| with_node().setup_set(setup))
+}
+
 #[test]
-fn every_submit_of_the_password_form_replaces_the_form() {
-    // Taken or refused, a submit gives a new form with empty fields: the key
-    // of the form moves, so the page drops the old one and what it held.
-    let mut run = Run::with(
-        protect(None),
-        with_node(),
-        script(|script| script.password = Err(ProtectRefusal::Unclassified)),
-    );
-    let first = run.model().forms();
+fn every_password_that_is_handed_on_leaves_two_new_empty_fields() {
+    // The backend may refuse for a rule that the check before it missed.
+    for refusal in PROTECT_REFUSALS {
+        for session in both_setups() {
+            let mut run = Run::with(
+                protect(None),
+                session,
+                script(|script| script.password = Err(refusal)),
+            );
+            for _ in 0..2 {
+                assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, PASSWORD)));
+                assert_eq!(new_fields(&run), [1, 1], "{refusal:?}");
+                let stage = protect(Some(ProtectNotice::Refused(refusal)));
+                assert_eq!(run.stage(), stage);
+                assert_nowhere(&run, PASSWORD);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_password_refused_before_it_is_handed_on_stays_in_its_masked_fields() {
+    let broken = [
+        BrokenRule::TooShort,
+        BrokenRule::Character(CHARACTER_SEVEN),
+        BrokenRule::Refused,
+    ];
+    let spaced = format!("{PASSWORD} ");
+    let cases = broken
+        .map(|rule| (fields(PASSWORD, PASSWORD), Some(rule), [0, 0]))
+        .into_iter()
+        .chain([
+            (fields(PASSWORD, OTHER_PASSWORD), None, [0, 0]),
+            (fields(&spaced, &spaced), None, [0, 1]),
+        ]);
+    for (typed, rule, renewed) in cases {
+        for session in both_setups() {
+            let mut run = Run::with(protect(None), session, script(|script| script.rule = rule));
+            for show in SHOWS {
+                run.page.toggle(show);
+            }
+            assert!(run.submit(Control::ProtectContinue, &typed));
+            assert_eq!(new_fields(&run), renewed, "{rule:?}");
+            assert_eq!(run.backend.calls(), [], "{rule:?}");
+            let changes = format!("{:?}", run.page.last_changes());
+            let later = format!("{:?}", run.page.redraw());
+            for secret in [PASSWORD, OTHER_PASSWORD] {
+                assert_nowhere(&run, secret);
+                assert!(!changes.contains(secret), "{changes}");
+                assert!(!later.contains(secret), "{later}");
+            }
+            let html = run.html();
+            assert_eq!(html.matches(" type=\"password\"").count(), 2, "{html}");
+            // The page holds no new kind of listener, and the corrected text
+            // arrives once.
+            let kinds: Vec<&str> = run.page.listener_kinds().into_iter().collect();
+            assert_eq!(kinds, ["copy", "cut", "submit", "toggle"]);
+            run.backend.rewrite(|script| script.rule = None);
+            assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, PASSWORD)));
+            let sent = Call::SetPassword(PASSWORD.to_owned(), LowerTierChoice::FollowSelection);
+            assert_eq!(run.backend.calls(), [sent]);
+        }
+    }
+}
+
+#[test]
+fn show_after_a_kept_password_is_a_new_control_that_shows_the_same_field() {
+    let mut run = Run::at(protect(None), with_node());
+    for show in SHOWS {
+        run.page.toggle(show);
+    }
+    // Twice: the same refusal gives new controls too.
+    for _ in 0..2 {
+        assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, OTHER_PASSWORD)));
+        assert_eq!(run.page.listening_last("toggle"), 2);
+        assert_eq!(new_fields(&run), [0, 0]);
+        for (place, show) in SHOWS.into_iter().enumerate() {
+            run.page.toggle(show);
+            assert_eq!(new_fields(&run), [0, 0], "{show}");
+            assert_eq!(run.page.listening_last("toggle"), 0, "{show}");
+            let shown = run.html().matches(" type=\"text\"").count();
+            assert_eq!(shown, place + 1, "{show}");
+        }
+    }
+}
+
+#[test]
+fn back_after_a_kept_password_leaves_a_new_empty_form_with_no_notice() {
+    let mut run = Run::at(protect(None), with_node());
     assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, OTHER_PASSWORD)));
-    let second = run.model().forms();
-    assert_ne!(second, first);
-    assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, PASSWORD)));
-    let third = run.model().forms();
-    assert_ne!(third, second);
-    assert_ne!(third, first);
-    // The new form is a new element: the page set its id again each time.
-    assert!(run.page.shows_id(Control::ProtectContinue.form()));
+    let kept = run.model().forms();
+    assert!(run.press(Control::ProtectBack));
+    run.take_node(NODE);
+    assert_eq!(new_fields(&run), [1, 1]);
+    assert_eq!(run.stage(), protect(None));
+    assert_ne!(run.model().forms(), kept);
     assert_nowhere(&run, PASSWORD);
 }
 

@@ -32,6 +32,7 @@ use crate::port::first_run::{
     SessionFault, Tier, Unfinished, UnlockFault, Unlocked, Unsendable,
 };
 use crate::port::notices::Unread;
+use crate::port::password::BrokenRule;
 use crate::secret::{AnswerShape, PasswordVerdict};
 
 /// The number of stages, and of event groups.
@@ -579,6 +580,7 @@ fn early_events() -> Vec<Event> {
             ProtectEvent::Submitted(PasswordVerdict::Ready),
             ProtectEvent::Submitted(PasswordVerdict::EdgeSpace),
             ProtectEvent::Submitted(PasswordVerdict::Mismatch),
+            ProtectEvent::Submitted(PasswordVerdict::Breaks(BrokenRule::TooShort)),
             ProtectEvent::PasswordSet(Ok(())),
             ProtectEvent::PasswordSet(Err(ProtectRefusal::KeyStoreTemporary)),
             ProtectEvent::LowerTierAsked,
@@ -938,12 +940,31 @@ fn the_lower_level_is_chosen_only_by_the_answer_to_its_question() {
     assert_eq!(seen, 2);
 }
 
+/// Whether the step at `trial` refuses a new password by itself: the one submit
+/// after which the typed text stays in its fields.
+fn keeps_the_form(trial: &Trial) -> bool {
+    let warned = trial.before.session().edge_space_warned();
+    let typing = matches!(trial.before.stage(), Stage::Protect(Protect::Editing(_)));
+    let Event::Protect(ProtectEvent::Submitted(verdict)) = &trial.event else {
+        return false;
+    };
+    let refused = match verdict {
+        PasswordVerdict::Mismatch | PasswordVerdict::Breaks(_) => true,
+        PasswordVerdict::EdgeSpace => !warned,
+        PasswordVerdict::Ready => false,
+    };
+    typing && refused
+}
+
 #[test]
-fn the_submit_of_a_form_with_a_secret_replaces_the_form_whatever_comes_of_it() {
+fn the_submit_of_a_form_with_a_secret_replaces_the_form_unless_the_step_keeps_a_new_password() {
     let submits = [
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Ready)),
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::EdgeSpace)),
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Mismatch)),
+        Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Breaks(
+            BrokenRule::TooShort,
+        ))),
         Event::Check(CheckEvent::Submitted(AnswerShape::WholeGroup)),
         Event::Check(CheckEvent::Submitted(AnswerShape::Malformed)),
         Event::Unlock(UnlockEvent::Submitted),
@@ -955,19 +976,24 @@ fn the_submit_of_a_form_with_a_secret_replaces_the_form_whatever_comes_of_it() {
             typed: false,
         })),
     ];
-    let mut seen = 0;
+    let (mut seen, mut kept) = (0, 0);
     for trial in trials() {
+        let keeps = keeps_the_form(&trial);
+        // Only the Show controls are new over a form that stays.
+        assert_eq!(trial.after.shows() != trial.before.shows(), keeps);
         if submits.contains(&trial.event) {
             // Taken or refused, matched stage or not: the typed text is gone.
-            assert_ne!(trial.after.forms(), trial.before.forms());
+            assert_eq!(trial.after.forms() == trial.before.forms(), keeps);
             seen += 1;
+            kept += usize::from(keeps);
         }
     }
     assert_eq!(seen, submits.len() * stages().len());
+    assert!(kept >= 2, "{kept}");
 }
 
 #[test]
-fn a_change_of_stage_replaces_the_forms_and_nothing_else_does() {
+fn a_change_of_stage_and_a_submit_that_keeps_nothing_replace_the_forms_and_nothing_else_does() {
     for trial in trials() {
         let submit = matches!(
             trial.event,
@@ -982,7 +1008,7 @@ fn a_change_of_stage_replaces_the_forms_and_nothing_else_does() {
         let replaced = trial.after.forms() != trial.before.forms();
         assert_eq!(
             replaced,
-            submit || changed,
+            (submit && !keeps_the_form(&trial)) || changed,
             "{:?} with {:?}",
             trial.before.stage(),
             trial.event

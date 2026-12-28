@@ -202,7 +202,7 @@ fn EntryCard(node: SavedNode, check: NodeCheck, copy: Option<NodeCopy>) -> Eleme
     let notice = words_of::not_answering(&check);
     let different = matches!(check, NodeCheck::Different(_));
     let saved = node.id().clone();
-    let mut rows = vec![Fact::new(
+    let mut rows = vec![Fact::node(
         words.plain(first::FACT_NAME),
         UserText::new(node.name_and_port().to_owned()),
     )];
@@ -470,6 +470,7 @@ fn UseNewDialog(question: UseNew, can_remove: bool, copy: Option<NodeCopy>) -> E
             dismiss: keep,
             on_escape: move |()| desk.press(ShellControl::NodeQuestion(QuestionPress::KeepSaved)),
             step: u8::from(saving),
+            scrolls: true,
             actions: rsx! {
                 LockWhile { waiting: saving }
                 // The button that was pressed goes off while the node is asked, so
@@ -512,7 +513,8 @@ fn UseNewDialog(question: UseNew, can_remove: bool, copy: Option<NodeCopy>) -> E
                 AskingText { takes_focus: false }
             }
             if let Some(refusal) = question.problem {
-                div { tabindex: "-1", autofocus: true,
+                // It has the focus, so the box that scrolls shows it.
+                div { class: "asked-again", tabindex: "-1", autofocus: true,
                     RefusedBox { refusal, can_remove }
                 }
             }

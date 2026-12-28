@@ -33,6 +33,7 @@ pub mod chat;
 mod connector;
 pub mod language;
 mod mapping;
+mod new_password;
 mod node_calls;
 mod notices;
 mod opening;
@@ -42,6 +43,7 @@ pub mod previews;
 pub mod public_copy;
 pub mod saved_nodes;
 pub mod sdk_first_run;
+pub mod senders;
 pub mod settings;
 mod standing;
 mod worker;
@@ -65,6 +67,9 @@ pub struct Backends {
     /// The same file as the place that keeps whether the chat list shows the
     /// last messages.
     pub previews: previews::SettingsPreviews,
+    /// The same file as the place that keeps at which messages a chat names the
+    /// sender.
+    pub senders: senders::SettingsSenders,
     /// The system pasteboard, for a public value the person copies.
     pub pasteboard: public_copy::SystemPasteboard,
     /// The nodes the settings file named, for the list of the unlock screen.
@@ -78,8 +83,9 @@ pub struct Backends {
 /// once, here, and its values reach the library calls and the start language;
 /// it is written when the person chooses a language
 /// ([`language::SettingsLanguage`]), hides or shows the last messages of the
-/// chat list ([`previews::SettingsPreviews`]), or saves or removes a node, and
-/// no folder is made.
+/// chat list ([`previews::SettingsPreviews`]), chooses where a chat names the
+/// sender ([`senders::SettingsSenders`]), or saves or removes a node, and no
+/// folder is made.
 ///
 /// # Errors
 /// [`BackendStartError`] when the settings file is refused or breaks a rule,
@@ -103,6 +109,7 @@ pub fn start_with_environment(
     let (settings, library) = sdk_first_run::read_settings(&profile_dir)?;
     let language = language::SettingsLanguage::new(profile_dir.clone(), &settings);
     let previews = previews::SettingsPreviews::new(profile_dir.clone(), &settings);
+    let senders = senders::SettingsSenders::new(profile_dir.clone(), &settings);
     let saved_nodes = saved_nodes::SettingsNodes::new(profile_dir.clone(), &settings);
     let (chat, inbox) = chat::start(library, pasted_seed::for_this_system())?;
     let first_run = sdk_first_run::SdkFirstRunBackend::start_with(
@@ -116,6 +123,7 @@ pub fn start_with_environment(
         chat,
         language,
         previews,
+        senders,
         pasteboard: public_copy::SystemPasteboard::new(),
         saved_nodes,
     })

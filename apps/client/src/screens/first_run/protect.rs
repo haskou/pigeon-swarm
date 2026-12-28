@@ -4,10 +4,11 @@
 //! which count those of a new account.
 //!
 //! The two fields are secret fields in one form. Nothing is heard while the
-//! person types: the form is read once, when it is submitted, and then
-//! replaced by a new one with empty fields, whatever came of the submit. The
-//! other buttons of the screen belong to empty forms of their own, so pressing
-//! them sends no field.
+//! person types: the form is read at each submit. A password that goes on
+//! leaves a new form with empty fields, whatever the backend answers. One that
+//! the submit itself refuses stays in its fields, masked again, to be
+//! corrected. The other buttons of the screen belong to empty forms of their
+//! own, so pressing them sends no field.
 
 use dioxus::prelude::*;
 
@@ -25,7 +26,7 @@ use crate::components::secret_field::{SecretField, SecretShape};
 use crate::components::texts::texts;
 use crate::model::first_run::strings::protect::{self as notices, Placed};
 use crate::model::first_run::strings::{self, SetupStep};
-use crate::model::first_run::{Protect, ProtectNotice, Setup};
+use crate::model::first_run::{Protect, ProtectNotice, RevealField, Setup};
 use crate::port::first_run::Tier;
 use crate::text::common::words as common;
 use crate::text::first_run::{protect as key, steps, unlock as unlock_key};
@@ -76,13 +77,17 @@ const fn field_state(busy: bool, refused: bool) -> FieldState {
 }
 
 /// The screen in the state `state`. `generation` is the key of the password
-/// form: a new value gives a new form with empty fields. `offered` is the
-/// protection the device offered when the step opened: the chip shows it, and
-/// no chip is drawn while it is not known.
+/// form: a new value gives a new form with empty fields. `shows` is the key of
+/// the Show controls over a form that stays, and `warned` the key of the repeat
+/// field: the notice of a space at an end empties that field alone. `offered` is
+/// the protection the device offered when the step opened: the chip shows it,
+/// and no chip is drawn while it is not known.
 #[component]
 pub fn ProtectView(
     state: Protect,
     generation: u64,
+    shows: u64,
+    warned: bool,
     offered: Option<Tier>,
     setup: Setup,
 ) -> Element {
@@ -117,6 +122,7 @@ pub fn ProtectView(
             (words.plain(key::PASSWORD_HELP), false)
         }
     };
+    let corrected = notice.and_then(ProtectNotice::to_correct);
     // After a creation that found no memory the password is asked for again,
     // and the main button says Retry.
     let asks_again = notice.is_some_and(ProtectNotice::asks_for_the_password_again);
@@ -171,17 +177,24 @@ pub fn ProtectView(
                         ontoggle: move |()| flow.toggle(Toggle::Password),
                         help: password_help.clone(),
                         state: field_state(busy, password_refused),
+                        autofocus: corrected == Some(RevealField::Password),
+                        shows,
                     }
-                    SecretField {
-                        name: forms::PASSWORD_REPEAT,
-                        label: words.plain(key::REPEAT_LABEL),
-                        shape: SecretShape::Password,
-                        revealed: show_repeat,
-                        reveal_name: words.plain(key::SHOW_REPEAT),
-                        ontoggle: move |()| flow.toggle(Toggle::Repeat),
-                        placeholder: words.plain(key::REPEAT_PLACEHOLDER),
-                        help: repeat_refused.map(|help| words.plain(help)),
-                        state: field_state(busy, repeat_refused.is_some()),
+                    for warned in std::iter::once(warned) {
+                        SecretField {
+                            key: "{warned}",
+                            name: forms::PASSWORD_REPEAT,
+                            label: words.plain(key::REPEAT_LABEL),
+                            shape: SecretShape::Password,
+                            revealed: show_repeat,
+                            reveal_name: words.plain(key::SHOW_REPEAT),
+                            ontoggle: move |()| flow.toggle(Toggle::Repeat),
+                            placeholder: words.plain(key::REPEAT_PLACEHOLDER),
+                            help: repeat_refused.map(|help| words.plain(help)),
+                            state: field_state(busy, repeat_refused.is_some()),
+                            autofocus: corrected == Some(RevealField::Repeat),
+                            shows,
+                        }
                     }
                     if asks_again {
                         GateText { text: words.plain(unlock_key::RETRY_LINE) }

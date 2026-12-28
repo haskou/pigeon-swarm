@@ -816,3 +816,18 @@ fn a_refusal_of_the_backend_is_shown_on_the_form() {
         })
     );
 }
+
+#[test]
+fn the_question_about_a_new_node_scrolls_inside_to_what_comes_new_in_it() {
+    let html = Run::at(at_question()).html();
+    assert!(html.contains("class=\"dialog scrolls\""), "{html}");
+    assert!(!html.contains("asked-again"), "{html}");
+    let mut refused = question();
+    if let Some(NodeQuestion::UseNew(question)) = refused.dialog.as_deref_mut() {
+        question.problem = Some(NodeRefusal::Unreachable);
+    }
+    let html = Run::at(at(refused)).html();
+    // The reason has the focus.
+    let reason = "<div class=\"asked-again\" tabindex=\"-1\" autofocus=true><div class=\"note";
+    assert!(html.contains(reason), "{html}");
+}

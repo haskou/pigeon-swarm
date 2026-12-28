@@ -7,8 +7,8 @@
 //! retention each keep their own.
 
 use super::{
-    EditState, Form, LanguageNote, NodesPage, Previews, Read, Refusal, Save, Shell, ShellEffect,
-    Step, UsernamePage, devices, keep, nodes, profile,
+    EditState, Form, LanguageNote, NodesPage, Previews, Read, Refusal, Save, Senders, Shell,
+    ShellEffect, Step, UsernamePage, devices, keep, nodes, profile,
 };
 
 /// The page of the settings that is open.
@@ -26,6 +26,8 @@ pub enum Page {
     Privacy,
     /// The language page.
     Language,
+    /// The accessibility page: where a chat names the sender.
+    Accessibility,
     /// The nodes of the account, and the way to use another.
     Nodes,
 }
@@ -98,6 +100,7 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
     next.username.leave();
     next.leave_security();
     next.previews = Previews::new(next.previews.shown);
+    next.senders = Senders::new(next.senders.place);
     if let Some(open) = next.settings.as_mut() {
         open.page = page;
         // What a Cancel or a refused number left is dropped with the page; a
@@ -120,6 +123,7 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
         return Ok(nodes::open(&next));
     }
     if page == Page::Account && (settings.page != Page::Account || username_open) {
+        next.card = next.card.at_open();
         return Ok(profile::open(&next));
     }
     // The settings may have opened at another page: the space is read when the
@@ -147,5 +151,6 @@ pub(super) fn close(shell: &Shell) -> Step {
     next.username.leave();
     next.leave_security();
     next.previews = Previews::new(next.previews.shown);
+    next.senders = Senders::new(next.senders.place);
     Ok((next, ShellEffect::None))
 }

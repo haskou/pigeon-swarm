@@ -291,6 +291,34 @@ fn show_changes_the_type_of_the_field_and_keeps_the_field() {
 }
 
 #[test]
+fn a_new_key_of_the_show_control_gives_a_new_control_beside_the_same_field() {
+    let key = Rc::new(Cell::new(0_u64));
+    let read = Rc::clone(&key);
+    let mut page = Page::open(move || {
+        rsx! {
+            SecretField {
+                name: "password",
+                label: msg("Password"),
+                shape: SecretShape::Password,
+                revealed: false,
+                reveal_name: msg("Show password"),
+                ontoggle: |()| {},
+                shows: read.get(),
+            }
+        }
+    });
+    page.redraw();
+    assert_eq!(page.listener_count("toggle"), 1);
+    key.set(1);
+    page.redraw();
+    assert_eq!(page.listener_count("toggle"), 2);
+    // The field was not made again.
+    assert_eq!(page.listener_count("copy"), 1);
+    // The control opens closed: the page never writes `open`.
+    assert!(!page.html().contains(" open"), "{}", page.html());
+}
+
+#[test]
 fn a_whole_seed_has_no_shape_the_webview_checks() {
     // The account library is the one reader of a seed.
     assert_eq!(SecretShape::WholeSeed.shortest(), None);

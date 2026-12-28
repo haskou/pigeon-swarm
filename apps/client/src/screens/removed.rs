@@ -27,7 +27,7 @@ use crate::removed_driver;
 use crate::screens::first_run::forms::take_password;
 use crate::screens::first_run::top_row;
 use crate::screens::locking::LockingPage;
-use crate::screens::shell::{ChatHandle, OffsetHandle, use_previews};
+use crate::screens::shell::{ChatHandle, OffsetHandle, use_previews, use_senders};
 use crate::shell_secret::{Asked, ShellCarried};
 
 pub mod deletion;
@@ -227,6 +227,7 @@ pub fn RemovedView(
     let backend = use_context::<ChatHandle>().0;
     let offsets = use_context::<OffsetHandle>().0;
     let previews = use_previews().shown();
+    let senders = use_senders().place();
     // The run takes the place of the question, which can come back after it.
     let open = matches!(
         removed.read().deletion,
@@ -288,7 +289,7 @@ pub fn RemovedView(
                 (Deletion::Running(_), _) => rsx! { deletion::DeletingPage {} },
                 (Deletion::Ended(end), _) => rsx! { deletion::EndedPage { end } },
                 (_, Page::Reading) => {
-                    reading::reading_view(&state, offsets.as_ref(), previews)
+                    reading::reading_view(&state, offsets.as_ref(), previews, senders)
                 },
                 (deletion, Page::Notice) => rsx! {
                     notice::RemovedNotice { unreadable, question: deletion.question() }

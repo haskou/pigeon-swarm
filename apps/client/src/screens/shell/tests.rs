@@ -3,6 +3,7 @@
 //! each control does, what the page listens for, the quit, and the planted
 //! payloads of every text slot.
 
+mod accessibility;
 mod account;
 mod add;
 mod alias;
@@ -17,6 +18,7 @@ mod details;
 mod devices;
 mod dialogs;
 mod drafts;
+mod grouping;
 mod history;
 mod keyboard;
 mod language;

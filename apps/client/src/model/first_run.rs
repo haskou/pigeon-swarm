@@ -92,6 +92,8 @@ pub struct FirstRun {
     session: Session,
     /// The generation of the forms.
     forms: FormGeneration,
+    /// The generation of the Show controls, over a form that stays.
+    shows: FormGeneration,
     /// The last press of a Copy button, while its page is on screen.
     copy: Option<NodeCopy>,
     /// The number the next press of a Copy button takes. It never starts
@@ -169,7 +171,8 @@ pub enum Event {
 
 impl Event {
     /// `true` for the submit of a form that has a secret field. The fields of
-    /// such a form are replaced after every submit, whatever came of it.
+    /// such a form are replaced after the submit, but for a new password that
+    /// the step itself refuses ([`Next::keeping_the_form`]).
     const fn submits_a_secret_form(&self) -> bool {
         match self {
             Self::Protect(event) => event.submits_the_form(),
@@ -323,6 +326,8 @@ struct Next {
     effect: Effect,
     /// The press of a Copy button that stays: only the Copy events keep one.
     copy: Option<NodeCopy>,
+    /// The submit handed nothing on, and what was typed stays in its fields.
+    keeps_the_form: bool,
 }
 
 impl Next {
@@ -333,7 +338,15 @@ impl Next {
             session: session.clone(),
             effect: Effect::None,
             copy: None,
+            keeps_the_form: false,
         }
+    }
+
+    /// This step, on which the submitted form stays with what was typed in it.
+    /// Only for a new password that was refused before anything was handed on.
+    const fn keeping_the_form(mut self) -> Self {
+        self.keeps_the_form = true;
+        self
     }
 
     /// This step with the session `session`.
@@ -366,6 +379,7 @@ impl FirstRun {
             stage: Stage::Welcome(Welcome::Idle),
             session: Session::new(),
             forms: FormGeneration::first(),
+            shows: FormGeneration::first(),
             copy: None,
             next_copy: 0,
         }
@@ -380,6 +394,7 @@ impl FirstRun {
             stage: Stage::Welcome(Welcome::Idle),
             session: Session::after_lock(note),
             forms: FormGeneration::first(),
+            shows: FormGeneration::first(),
             copy: None,
             next_copy: 0,
         }
@@ -403,6 +418,7 @@ impl FirstRun {
             stage,
             session,
             forms: FormGeneration::first(),
+            shows: FormGeneration::first(),
             copy: None,
             next_copy: 0,
         }
@@ -509,15 +525,25 @@ impl FirstRun {
         self.forms
     }
 
+    /// The generation of the Show controls: their key, over a form that stays.
+    #[must_use]
+    pub const fn shows(&self) -> FormGeneration {
+        self.shows
+    }
+
     /// Takes an event. The only way the state changes.
     ///
     /// On [`Outcome::Refused`] the stage and the session are as before. The
     /// generation of the forms moves on every submit of a form with a secret
-    /// field, also a refused one, and on every change of stage.
+    /// field, also a refused one, and on every change of stage. One submit
+    /// leaves it: a new password that the protect step refuses by itself moves
+    /// the generation of the Show controls instead.
     pub fn apply(&mut self, event: Event) -> Outcome {
-        let replaces_the_form = event.submits_a_secret_form();
+        let submits = event.submits_a_secret_form();
+        let mut keeps_the_form = false;
         let (outcome, stage_changed) = match self.step(event) {
             Ok(next) => {
+                keeps_the_form = next.keeps_the_form;
                 let changed = discriminant(&next.stage) != discriminant(&self.stage);
                 self.stage = next.stage;
                 self.session = next.session;
@@ -529,7 +555,10 @@ impl FirstRun {
             }
             Err(refusal) => (Outcome::Refused(refusal), false),
         };
-        if replaces_the_form || stage_changed {
+        if keeps_the_form {
+            self.shows = self.shows.next();
+        }
+        if (submits && !keeps_the_form) || stage_changed {
             self.forms = self.forms.next();
         }
         outcome

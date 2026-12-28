@@ -26,6 +26,7 @@ use crate::components::button::{Button, ButtonKind};
 use crate::components::dialog::{Backdrop, Dialog};
 use crate::components::doing::{Doing, Work};
 use crate::components::field::{Field, FieldState};
+use crate::components::icon::IconName;
 use crate::components::note::{NoteKind, NoteLine, NoticeBox};
 use crate::components::texts::texts;
 use crate::components::user_colour::UserColour;
@@ -45,13 +46,12 @@ use crate::text::shell::{add as text, chat, trust};
 /// `compares` when the add was refused until the number of the person is
 /// compared, and there is a place to compare it. `says` is the note on the name
 /// before the add, and `shared` that another contact has a name like the one of
-/// the contact just added. `lacks` as in [`CardColumn`].
+/// the contact just added.
 #[component]
 pub fn AddModal(
     flow: AddFlow,
     card: OwnCard,
     own: Option<UserText>,
-    lacks: bool,
     #[props(default)] compares: bool,
     says: NoteSays,
     shared: bool,
@@ -85,6 +85,7 @@ pub fn AddModal(
             on_escape: move |()| desk.press(ShellControl::CloseAdd),
             focus_close: true,
             step,
+            scrolls: true,
             about: if tells_nodes {
                 Some(WHO_AND_NODES)
             } else {
@@ -141,7 +142,7 @@ pub fn AddModal(
                     Doing { now }
                 }
                 if with_card {
-                    CardColumn { card, lacks }
+                    CardColumn {}
                 }
             }
         }
@@ -441,7 +442,12 @@ fn PastePart(phase: AddPhase) -> Element {
                 state,
             }
             div { id: STEP_ID,
-                Button { kind: ButtonKind::Primary, label: words.plain(text::READ_CARD), busy }
+                Button {
+                    kind: ButtonKind::Primary,
+                    label: words.plain(text::READ_CARD),
+                    busy,
+                    icon: IconName::Card,
+                }
             }
         }
         if refused.is_some() {

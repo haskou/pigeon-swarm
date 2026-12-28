@@ -446,3 +446,26 @@ fn a_control_outside_a_flow_takes_no_focus() {
     });
     assert!(!html.contains("autofocus"), "{html}");
 }
+
+#[test]
+fn a_body_that_scrolls_is_reached_with_tab_and_named_by_the_title() {
+    let html = render(|| {
+        rsx! {
+            Dialog {
+                title: msg("Delete this contact?"),
+                backdrop: Backdrop::SeeThrough,
+                dismiss: "keep",
+                on_escape: |()| {},
+                scrolls: true,
+                p { "The chat goes too." }
+            }
+        }
+    });
+    assert!(html.contains("class=\"dialog scrolls\""), "{html}");
+    assert!(
+        html.contains(
+            "<div class=\"dialog-body\" role=\"group\" tabindex=\"0\" aria-labelledby=\"dialog-title\"><p>The chat goes too.</p></div>"
+        ),
+        "{html}"
+    );
+}

@@ -525,7 +525,11 @@ fn a_page_that_could_not_be_read_offers_to_read_again() {
     assert!(run.press(ShellControl::UsernameRetry));
     assert_eq!(
         run.chat.calls(),
-        [ChatCall::NextEvent, ChatCall::OwnUsername]
+        [
+            ChatCall::NextEvent,
+            ChatCall::OwnUsername,
+            ChatCall::OwnCard
+        ]
     );
     assert!(run.html().contains(FULL), "{}", run.html());
 }

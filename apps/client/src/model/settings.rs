@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings file of a profile, from its bytes to typed values and back for
-//! the three keys the client writes (`docs/security/desktop-client.md` section
+//! the four keys the client writes (`docs/security/desktop-client.md` section
 //! 2.4).
 //!
 //! The file is a flat TOML table of at most [`MAX_LEN`] bytes of UTF-8, with a
@@ -8,8 +8,9 @@
 //! is given: it does no I/O, and it holds no secret, because no secret may ever
 //! be in the file (no password, seed, key, derivation cost, protection level or
 //! switch). The client writes `language` ([`with_language`]), `chat_previews`
-//! ([`with_chat_previews`]) and `node_addresses` ([`with_node_addresses`]); a
-//! rewrite keeps every other value and drops the comments.
+//! ([`with_chat_previews`]), `sender_place` ([`with_sender_place`]) and
+//! `node_addresses` ([`with_node_addresses`]); a rewrite keeps every other value
+//! and drops the comments.
 //!
 //! Rules of this module:
 //!
@@ -28,6 +29,8 @@
 use std::ops::RangeInclusive;
 
 use thiserror::Error;
+
+use crate::port::senders::SenderPlace;
 
 /// The most bytes a settings file may have: the limit of the platform reader
 /// and writer.
@@ -144,11 +147,13 @@ pub enum Key {
     Language,
     /// `chat_previews`: whether the chat list shows the last message of a chat.
     ChatPreviews,
+    /// `sender_place`: at which messages of a group a chat names the sender.
+    SenderPlace,
 }
 
 impl Key {
     /// Every key, in the order of the documentation.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::NodeAddresses,
         Self::HistoryPageSize,
         Self::RecheckMinMinutes,
@@ -156,6 +161,7 @@ impl Key {
         Self::UnlockBudgetMs,
         Self::Language,
         Self::ChatPreviews,
+        Self::SenderPlace,
     ];
 
     /// The name of the key in the file.
@@ -169,6 +175,7 @@ impl Key {
             Self::UnlockBudgetMs => "unlock_budget_ms",
             Self::Language => "language",
             Self::ChatPreviews => "chat_previews",
+            Self::SenderPlace => "sender_place",
         }
     }
 
@@ -238,6 +245,17 @@ pub enum ConfigError {
         /// The two values the key may hold.
         allowed: [&'static str; 2],
     },
+    /// The place of the sender is none of the three the file may name.
+    #[error(
+        "the setting {} must be \"{}\", \"{}\" or \"{}\"",
+        .key.name(), .allowed[0], .allowed[1], .allowed[2]
+    )]
+    BadSenderPlace {
+        /// The key.
+        key: Key,
+        /// The three values the key may hold.
+        allowed: [&'static str; 3],
+    },
 }
 
 /// Why the list of node addresses was not changed: a rule that the file broke
@@ -293,6 +311,7 @@ pub struct Settings {
     unlock_budget_ms: u32,
     language: Option<Language>,
     chat_previews: bool,
+    sender_place: SenderPlace,
 }
 
 impl Settings {
@@ -308,6 +327,7 @@ impl Settings {
             unlock_budget_ms: limits.unlock_budget_ms.default,
             language: None,
             chat_previews: true,
+            sender_place: SenderPlace::DEFAULT,
         }
     }
 
@@ -346,6 +366,12 @@ impl Settings {
     #[must_use]
     pub const fn chat_previews(&self) -> bool {
         self.chat_previews
+    }
+
+    /// At which messages of a group a chat names the sender.
+    #[must_use]
+    pub const fn sender_place(&self) -> SenderPlace {
+        self.sender_place
     }
 
     /// Reads the settings from the bytes of the file, each number within its
@@ -393,6 +419,7 @@ impl Settings {
                     settings.chat_previews =
                         value.as_bool().ok_or(ConfigError::WrongKind { key })?;
                 }
+                Key::SenderPlace => settings.sender_place = sender_place(value)?,
             }
         }
         if settings.recheck_min_minutes > settings.recheck_max_minutes {
@@ -452,6 +479,32 @@ pub fn with_chat_previews(
         limits,
         address_ok,
         |new| new.chat_previews = shown,
+    )
+}
+
+/// The bytes of the file `current` (`None`: no file) that says at which messages
+/// of a group a chat names the sender (`place`), with every other value as it
+/// was, all within `limits`.
+///
+/// # Errors
+///
+/// As `with_value`.
+pub fn with_sender_place(
+    current: Option<&[u8]>,
+    place: SenderPlace,
+    limits: &Limits,
+    address_ok: impl Fn(&str) -> bool,
+) -> Result<Vec<u8>, ConfigError> {
+    let value = toml::Value::String(place.tag().to_owned());
+    with_value(
+        current,
+        Key::SenderPlace,
+        value,
+        limits,
+        address_ok,
+        |new| {
+            new.sender_place = place;
+        },
     )
 }
 
@@ -540,6 +593,16 @@ fn language(value: &toml::Value) -> Result<Language, ConfigError> {
     Language::from_tag(text).ok_or(ConfigError::BadLanguage {
         key: Key::Language,
         allowed: Language::ALL.map(Language::tag),
+    })
+}
+
+/// The place of the sender of `value`: exactly one of the three tags of the file.
+fn sender_place(value: &toml::Value) -> Result<SenderPlace, ConfigError> {
+    let key = Key::SenderPlace;
+    let text = value.as_str().ok_or(ConfigError::WrongKind { key })?;
+    SenderPlace::from_tag(text).ok_or(ConfigError::BadSenderPlace {
+        key,
+        allowed: SenderPlace::ALL.map(SenderPlace::tag),
     })
 }
 

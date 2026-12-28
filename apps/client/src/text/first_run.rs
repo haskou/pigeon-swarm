@@ -47,8 +47,6 @@ pub mod welcome {
     group! {
         TITLE = "first-run-welcome-title";
         BODY = "first-run-welcome-body";
-        FACT_ENCRYPTED = "first-run-welcome-fact-encrypted";
-        FACT_NO_PHONE = "first-run-welcome-fact-no-phone";
         CREATE = "first-run-welcome-create";
         EXISTING = "first-run-welcome-existing";
         INTERRUPTED_TITLE = "first-run-welcome-interrupted-title";

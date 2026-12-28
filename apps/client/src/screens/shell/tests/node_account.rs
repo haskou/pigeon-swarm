@@ -506,7 +506,7 @@ fn the_way_back_and_the_reason_of_a_refusal_come_into_sight() {
         (
             ".window:has(.node-asking),\n.settings-main:has(.node-asking),\n\
              .dialog-layer:has(.node-asking, .asked-again),\n\
-             .dialog.scrolls .dialog-body:has(.asked-again) {",
+             .dialog.scrolls .dialog-body:has(.node-asking, .asked-again) {",
             "scroll-snap-type: y mandatory;",
         ),
         (
@@ -516,7 +516,7 @@ fn the_way_back_and_the_reason_of_a_refusal_come_into_sight() {
         // For a moment only: the person scrolls freely after it.
         (
             ".node-asking + .actions,\n.dialog:has(.node-asking) .dialog-foot,\n\
-             .asked-again {",
+             .dialog.scrolls .node-asking,\n.asked-again {",
             "animation: way-back-in-sight 0.4s;",
         ),
         ("@keyframes way-back-in-sight {", "scroll-snap-align: end;"),

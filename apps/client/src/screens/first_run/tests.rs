@@ -32,6 +32,7 @@ use crate::port::first_run::{
     ProtectRefusal, PublishFailure, PublishFault, RemovedBecause, RestoreFault, RestoreLeft,
     SeedFault, SeedProblem, SessionFault, Tier, UnlockFault, Unsendable, UsernameText,
 };
+use crate::port::password::BrokenRule;
 use crate::port::username::{NodeFault, OwnName, UsernameFault};
 use crate::screens::removed::deletion::ProfileFolder;
 use crate::test_probes::{Page, english};
@@ -1115,9 +1116,18 @@ const PROTECT_REFUSALS: [ProtectRefusal; 11] = [
     ProtectRefusal::Unclassified,
 ];
 
+/// Every notice about a password that was not handed on.
+const KEPT_NOTICES: [ProtectNotice; 5] = [
+    ProtectNotice::Mismatch,
+    ProtectNotice::EdgeSpace,
+    ProtectNotice::Breaks(BrokenRule::TooShort),
+    ProtectNotice::Breaks(BrokenRule::Character(CHARACTER_SEVEN)),
+    ProtectNotice::Breaks(BrokenRule::Refused),
+];
+
 /// Every notice of the protect step.
 fn protect_notices() -> Vec<ProtectNotice> {
-    let mut notices = vec![ProtectNotice::Mismatch, ProtectNotice::EdgeSpace];
+    let mut notices = KEPT_NOTICES.to_vec();
     notices.extend(PROTECT_REFUSALS.map(ProtectNotice::Refused));
     notices
 }

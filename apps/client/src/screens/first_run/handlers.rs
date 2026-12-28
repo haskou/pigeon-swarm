@@ -492,7 +492,7 @@ fn dispatch(
     texts: &Texts,
 ) -> Job {
     match control {
-        Control::ProtectContinue => protect_continue(model, form),
+        Control::ProtectContinue => protect_continue(model, form, backend),
         Control::SeedShow => seed_show(model, backend, slot, texts),
         Control::SeedContinue => press(
             model,
@@ -708,12 +708,13 @@ const fn on_the_way_out(event: DeletionEvent) -> Event {
 }
 
 /// "Continue" of the protect step. The two fields are read into wiping types
-/// and judged; the model learns the verdict only. The password goes on beside
-/// the effect that sends it to the backend, and is dropped here when the model
-/// asks for no such effect. The repeated copy is dropped here in every case.
-fn protect_continue(model: &mut FirstRun, form: &FormData) -> Job {
+/// and judged, with the rules of `backend`; the model learns the verdict only.
+/// The password goes on beside the effect that sends it to the backend, and is
+/// dropped here when the model asks for no such effect. The repeated copy is
+/// dropped here in every case.
+fn protect_continue(model: &mut FirstRun, form: &FormData, backend: &dyn FirstRunBackend) -> Job {
     let entry = forms::take_passwords(form);
-    let verdict = secret::judge(&entry);
+    let verdict = secret::judge(&entry, backend);
     match model.apply(Event::Protect(ProtectEvent::Submitted(verdict))) {
         Outcome::Moved(effect @ Effect::SetPassword(_)) => Job {
             effect,

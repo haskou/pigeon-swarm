@@ -66,7 +66,7 @@ use pigeon_client::port::first_run::{
     UnlockAnswer, UnlockFault, UnlockPolicy, Unlocked,
 };
 use pigeon_client::port::paper::PaperCopy;
-use pigeon_client::port::password::{ChangeFault, PasswordChanged};
+use pigeon_client::port::password::{BrokenRule, ChangeFault, PasswordChanged, PasswordRules as _};
 use pigeon_client::port::profile::{BioText, PictureState, ProfileEntry, ProfileFault};
 use pigeon_client::port::username::{
     FullNameText, HeldNow, NodeFault, OwnName, Standing, TypedName as TypedUsername, UsernameFault,
@@ -160,6 +160,19 @@ fn open_app_with_no_open_account_hands_nothing_over() {
         Err(OpenAppFault::NotOpen)
     );
     assert_eq!(block_on(backends.chat.start()), Err(StartFault::NotOpen));
+    drop(backends);
+}
+
+#[test]
+fn a_new_password_below_the_floor_is_named_before_a_change_is_asked() {
+    let dir = folder();
+    let backends = start(dir.path());
+    let rule_of = |new: &str| {
+        let new = SecretText::from_field(new.to_owned());
+        backends.chat.broken_rule(&new)
+    };
+    assert_eq!(rule_of("fourteen chars"), Some(BrokenRule::TooShort));
+    assert_eq!(rule_of(PASSWORD), None);
     drop(backends);
 }
 

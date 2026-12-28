@@ -153,7 +153,7 @@ fn SignedFor(node: NodeAddress) -> Element {
     let words = texts();
     rsx! {
         Facts {
-            rows: vec![Fact::new(
+            rows: vec![Fact::node(
                 words.plain(ready::NODE),
                 UserText::new(node.text().to_owned()),
             )],

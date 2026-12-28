@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The settings pages: the privacy page with the card of the message requests
 //! (`strangers`), the one of the last messages in the chat list (`previews`)
-//! and its message history card, the language page, the Nodes page (`nodes`),
+//! and its message history card, the language page, the accessibility page
+//! (`accessibility`), the Nodes page (`nodes`),
 //! the Account page (`account`) with the page of the own username over it
 //! (`username`), the Devices page (`devices`), and the Security and recovery
 //! page (`security`), which draws its own title.
 //!
-//! Six pages exist; the other page of the menu is a not-built marker. The
+//! Seven pages exist; the other page of the menu is a not-built marker. The
 //! privacy card shows how full the history is, and one form with the choice
 //! (keep every message, or the newest ones of each chat) and the number. The
 //! form is read when Save is pressed, so a number out of range is refused on
@@ -18,6 +19,7 @@
 
 use dioxus::prelude::*;
 
+use super::accessibility::AccessibilityView;
 use super::account::AccountView;
 use super::devices::DevicesView;
 use super::handlers::{FieldForm, KEEP_ALL, KEEP_CHOICE, KEEP_NEWEST, ShellControl};
@@ -46,7 +48,7 @@ use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
 use crate::model::shell::{
     Choice, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, PasswordPage, Previews,
-    ProfilePage, Read, Save, SecurityPage, Strangers, UsernamePage,
+    ProfilePage, Read, Save, SecurityPage, Senders, Strangers, UsernamePage,
 };
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::pasted_seed::PastedCopy;
@@ -56,6 +58,7 @@ use crate::text::UserText;
 use crate::text::arguments::{Figured, Limits, Percent};
 use crate::text::history::{erase, keep, settings as page};
 use crate::text::profile::page as profile_key;
+use crate::text::shell::accessibility;
 use crate::text::shell::language as choice;
 use crate::text::shell::nodes as node_key;
 use crate::text::shell::side;
@@ -101,6 +104,8 @@ pub struct Pages {
     pub strangers: Strangers,
     /// Whether the chat list shows the last messages, for the privacy page.
     pub previews: Previews,
+    /// Where a chat names the sender, for the accessibility page.
+    pub senders: Senders,
     /// The protection of this device, for the Devices page and the Security and
     /// recovery page.
     pub tier: Option<Tier>,
@@ -124,6 +129,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         username_page,
         strangers,
         previews,
+        senders,
         tier,
         pasted_copy,
     } = pages;
@@ -146,6 +152,7 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
         Page::Security => None,
         Page::Privacy => Some(page::MENU_PRIVACY),
         Page::Language => Some(choice::PAGE_TITLE),
+        Page::Accessibility => Some(accessibility::TITLE),
         Page::Nodes if form_open(&nodes) => Some(node_key::USE_ANOTHER),
         Page::Nodes => Some(node_key::TITLE),
     };
@@ -201,6 +208,9 @@ pub fn SettingsPage(settings: KeepPage, pages: Pages) -> Element {
                     Page::Language => rsx! {
                         LanguageCard { note: settings.language }
                     },
+                    Page::Accessibility => rsx! {
+                        AccessibilityView { senders }
+                    },
                     Page::Nodes => rsx! {
                         NodesView { page: nodes, copy: node_copy.clone() }
                     },
@@ -232,8 +242,6 @@ fn Menu(current: Page) -> Element {
     rsx! {
         nav { class: "settings-items",
             p { class: "settings-heading", "{words.plain(choice::MENU_HEADING)}" }
-            // Not built yet: the networks.
-            Unbuilt { part: SETTINGS_PAGES, anchor: PAGES_MARKER }
             PageItem {
                 label: words.plain(page::MENU_ACCOUNT),
                 control: ShellControl::PageAccount,
@@ -259,12 +267,21 @@ fn Menu(current: Page) -> Element {
                 control: ShellControl::PageLanguage,
                 on: current == Page::Language,
             }
-            button {
-                r#type: "button",
-                class: "settings-item",
-                "aria-disabled": "true",
-                "aria-describedby": PAGES_MARKER,
-                "{words.plain(page::MENU_NETWORKS)}"
+            PageItem {
+                label: words.plain(accessibility::TITLE),
+                control: ShellControl::PageAccessibility,
+                on: current == Page::Accessibility,
+            }
+            // Not built yet: the networks.
+            div { class: "settings-unbuilt",
+                button {
+                    r#type: "button",
+                    class: "settings-item",
+                    "aria-disabled": "true",
+                    "aria-describedby": PAGES_MARKER,
+                    "{words.plain(page::MENU_NETWORKS)}"
+                }
+                Unbuilt { part: SETTINGS_PAGES, anchor: PAGES_MARKER }
             }
             PageItem {
                 label: words.plain(page::MENU_NODE),
@@ -277,6 +294,7 @@ fn Menu(current: Page) -> Element {
         Fixed { control: ShellControl::PageSecurity }
         Fixed { control: ShellControl::PagePrivacy }
         Fixed { control: ShellControl::PageLanguage }
+        Fixed { control: ShellControl::PageAccessibility }
         Fixed { control: ShellControl::PageNodes }
     }
 }

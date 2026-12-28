@@ -258,14 +258,12 @@ pub(super) fn open(shell: &Shell) -> Step {
         return Err(Refusal::Unexpected);
     }
     let mut next = with_flow(shell, AddFlow::at(Way::Username, AddPhase::Idle));
-    let effect = match shell.card {
-        OwnCard::Idle | OwnCard::Failed(_) => {
-            next.card = OwnCard::Loading;
-            ShellEffect::LoadCard
-        }
-        OwnCard::Loading | OwnCard::Shown { .. } => ShellEffect::None,
-    };
-    Ok((next, effect))
+    next.card = next.card.at_open();
+    if next.card != OwnCard::Idle {
+        return Ok((next, ShellEffect::None));
+    }
+    next.card = OwnCard::Loading;
+    Ok((next, ShellEffect::LoadCard))
 }
 
 /// A segment: the other way, from an empty form.

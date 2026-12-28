@@ -61,7 +61,7 @@ pub(crate) fn AccountQuestion(
                 }
                 Button { kind: ButtonKind::Danger, label: words.plain(key::QUESTION_USE), form }
             },
-            Facts { rows: vec![Fact::new(words.plain(first::FACT_NAME), name)] }
+            Facts { rows: vec![Fact::node(words.plain(first::FACT_NAME), name)] }
             div { id: ABOUT_ID, class: "node-account-about",
                 p { class: "node-account-why", "{words.plain(first_sentence(why))}" }
                 p { "{words.plain(key::QUESTION_TEXT)}" }

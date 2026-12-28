@@ -521,3 +521,11 @@ fn a_long_name_stays_inside_the_dialog() {
         );
     }
 }
+
+#[test]
+fn the_dialog_scrolls_inside_in_each_of_its_states() {
+    for (name, shell) in states() {
+        let html = Run::at(shell).html();
+        assert!(html.contains("class=\"dialog scrolls\""), "{name}: {html}");
+    }
+}

@@ -27,8 +27,10 @@ use crate::port::chat::{
 };
 use crate::port::first_run::{DisplayName, NodeEntry};
 use crate::port::language::LanguageStore;
+use crate::port::password::PasswordRules;
 use crate::port::previews::PreviewStore;
 use crate::port::profile::{BioText, ProfileEntry};
+use crate::port::senders::{SenderPlace, SenderStore};
 use crate::port::username::TypedName;
 use crate::screens::first_run::forms::{
     CURRENT_PASSWORD, DISPLAY_NAME, FINDABLE, RECOVERY_SEED, USERNAME, findable_of, take_change,
@@ -218,6 +220,8 @@ pub enum ShellControl {
     PagePrivacy,
     /// "Language" in the menu of the settings.
     PageLanguage,
+    /// "Accessibility" in the menu of the settings.
+    PageAccessibility,
     /// "Nodes" in the menu of the settings.
     PageNodes,
     /// "Nodes" on the banner that says another node answered.
@@ -292,11 +296,13 @@ pub enum ShellControl {
     ChooseEnglish,
     /// The card of Spanish on the language page.
     ChooseSpanish,
+    /// A card of the accessibility page: where a chat names the sender.
+    Senders(SenderPlace),
 }
 
 impl ShellControl {
     /// Every control with a form of a fixed id.
-    pub const FIXED: [Self; 104] = [
+    pub const FIXED: [Self; 108] = [
         Self::Home,
         Self::RetryStart,
         Self::AddContact,
@@ -354,6 +360,7 @@ impl ShellControl {
         Self::PageSecurity,
         Self::PagePrivacy,
         Self::PageLanguage,
+        Self::PageAccessibility,
         Self::PageNodes,
         Self::BannerNodes,
         Self::NodeChange,
@@ -401,6 +408,9 @@ impl ShellControl {
         Self::UsernameWay(WayOn::TakeBack),
         Self::ChooseEnglish,
         Self::ChooseSpanish,
+        Self::Senders(SenderPlace::Each),
+        Self::Senders(SenderPlace::First),
+        Self::Senders(SenderPlace::Last),
     ];
 
     /// The id of the form of the control; a row has a form of its own,
@@ -462,6 +472,7 @@ impl ShellControl {
             Self::PageSecurity => Some("shell-page-security"),
             Self::PagePrivacy => Some("shell-page-privacy"),
             Self::PageLanguage => Some("shell-page-language"),
+            Self::PageAccessibility => Some("shell-page-accessibility"),
             Self::PageNodes => Some("shell-page-nodes"),
             Self::BannerNodes => Some("shell-banner-nodes"),
             Self::NodeChange => Some("shell-node-change"),
@@ -494,6 +505,7 @@ impl ShellControl {
             Self::UsernameWay(way) => Some(username_way_form(way)),
             Self::ChooseEnglish => Some("shell-language-english"),
             Self::ChooseSpanish => Some("shell-language-spanish"),
+            Self::Senders(place) => Some(senders_form(place)),
             Self::OpenChat(_)
             | Self::OpenRequest(_)
             | Self::Pick(_)
@@ -836,6 +848,7 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::PageSecurity => UserEvent::SettingsPagePressed(Page::Security),
         ShellControl::PagePrivacy => UserEvent::SettingsPagePressed(Page::Privacy),
         ShellControl::PageLanguage => UserEvent::SettingsPagePressed(Page::Language),
+        ShellControl::PageAccessibility => UserEvent::SettingsPagePressed(Page::Accessibility),
         ShellControl::PageNodes => UserEvent::SettingsPagePressed(Page::Nodes),
         ShellControl::BannerNodes => UserEvent::NodesPressed,
         ShellControl::NodeChange => UserEvent::NodeChangePressed,
@@ -862,10 +875,11 @@ const fn event_of(control: ShellControl) -> Option<UserEvent> {
         ShellControl::UsernameDismiss => UserEvent::UsernameDismissed,
         ShellControl::UsernameConfirm => UserEvent::UsernameConfirmed,
         ShellControl::UsernameWay(way) => UserEvent::UsernameWayPressed(way),
-        // The place that keeps a choice writes it first: `choose_language` and
-        // `switch_previews` take these.
+        // The place that keeps a choice writes it first: `choose_language`,
+        // `choose_senders` and `switch_previews` take these.
         ShellControl::ChooseEnglish
         | ShellControl::ChooseSpanish
+        | ShellControl::Senders(_)
         | ShellControl::Previews
         // Not built yet: scan a code.
         | ShellControl::Scan
@@ -910,6 +924,27 @@ pub fn choose_language(
     (kept, effect)
 }
 
+/// The id of the form of the card that names the sender at `place`.
+const fn senders_form(place: SenderPlace) -> &'static str {
+    match place {
+        SenderPlace::Each => "shell-senders-each",
+        SenderPlace::First => "shell-senders-first",
+        SenderPlace::Last => "shell-senders-last",
+    }
+}
+
+/// The choice of `place` for the names in a chat: `store` writes it first, and
+/// the model is told how that went. Gives the effect the driver performs after
+/// it, as [`choose_language`].
+pub fn choose_senders(
+    place: SenderPlace,
+    store: &dyn SenderStore,
+    shell: &mut Shell,
+) -> ShellEffect {
+    let kept = store.keep(place).is_ok();
+    apply(shell, UserEvent::SendersKept { place, kept })
+}
+
 /// The press of the switch of the last messages in the chat list: `store` writes
 /// the other choice first, and the model is told how that went. Gives the effect
 /// the driver performs after it, as [`choose_language`].
@@ -926,8 +961,14 @@ pub fn handle(control: ShellControl, shell: &mut Shell) -> ShellEffect {
 }
 
 /// What the submit of the form `form`, which carried `data`, does to
-/// `shell`, and what the driver performs after it.
-pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> Asked {
+/// `shell`, and what the driver performs after it. `rules` judges a new
+/// password before it goes on.
+pub fn submit(
+    form: FieldForm,
+    data: &FormData,
+    shell: &mut Shell,
+    rules: &dyn PasswordRules,
+) -> Asked {
     let text = || forms::take(data, form.field());
     let event = match form {
         FieldForm::Search => UserEvent::SearchSubmitted(SearchText::new(text())),
@@ -958,7 +999,7 @@ pub fn submit(form: FieldForm, data: &FormData, shell: &mut Shell) -> Asked {
             findable: findable_of(&forms::take(data, FINDABLE)),
         },
         FieldForm::PaperCopy => return submit_paper(data, shell),
-        FieldForm::Password => return submit_password(data, shell),
+        FieldForm::Password => return submit_password(data, shell, rules),
     };
     apply(shell, event).into()
 }
@@ -978,12 +1019,13 @@ fn submit_paper(data: &FormData, shell: &mut Shell) -> Asked {
 }
 
 /// The submit of the form that changes the password. The two new ones are
-/// compared here and one of them is dropped: the model learns how they look.
-/// The current and the new one go on only beside the effect that takes them;
-/// after any other answer of the model they are dropped here.
-fn submit_password(data: &FormData, shell: &mut Shell) -> Asked {
+/// compared here, `rules` judges them and one of them is dropped: the model
+/// learns how they look. The current and the new one go on only beside the
+/// effect that takes them; after any other answer of the model they are dropped
+/// here.
+fn submit_password(data: &FormData, shell: &mut Shell, rules: &dyn PasswordRules) -> Asked {
     let (current, new) = take_change(data);
-    let verdict = secret::judge(&new);
+    let verdict = secret::judge(&new, rules);
     let new = secret::accept(new);
     match apply(shell, UserEvent::PasswordSent(verdict)) {
         effect @ ShellEffect::ChangePassword { .. } => Asked {

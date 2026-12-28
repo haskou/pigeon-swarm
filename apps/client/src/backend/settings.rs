@@ -13,7 +13,7 @@
 //!
 //! The file is read and rewritten only through the two functions of
 //! `pigeon-platform` ([`load`], and `rewrite` for [`save_language`],
-//! [`save_chat_previews`], [`save_node_addresses`] and
+//! [`save_chat_previews`], [`save_sender_place`], [`save_node_addresses`] and
 //! [`remove_node_address`]); the client names no file call itself.
 
 use std::io;
@@ -39,8 +39,9 @@ use pigeon_sdk::{MIN_RETENTION_ROWS, RecheckSettings, UnlockBudget};
 
 use crate::model::settings::{
     ConfigError, Language, Limits, NodeListError, Range, Settings, with_chat_previews,
-    with_language, with_node_addresses,
+    with_language, with_node_addresses, with_sender_place,
 };
+use crate::port::senders::SenderPlace;
 
 /// Why the settings of a profile could not be loaded.
 #[derive(Debug, Error)]
@@ -132,6 +133,19 @@ pub fn save_language(profile_dir: &Path, language: Language) -> Result<(), SaveE
 pub fn save_chat_previews(profile_dir: &Path, shown: bool) -> Result<(), SaveError> {
     rewrite(profile_dir, |current| {
         with_chat_previews(current, shown, &LIMITS, node_address_ok)
+    })
+    .map_err(|error| save_error(error, broken_file))
+}
+
+/// Saves at which messages of a group a chat names the sender in the settings
+/// file of the profile folder and keeps every other value.
+///
+/// # Errors
+///
+/// [`SaveError`], as [`save_language`].
+pub fn save_sender_place(profile_dir: &Path, place: SenderPlace) -> Result<(), SaveError> {
+    rewrite(profile_dir, |current| {
+        with_sender_place(current, place, &LIMITS, node_address_ok)
     })
     .map_err(|error| save_error(error, broken_file))
 }

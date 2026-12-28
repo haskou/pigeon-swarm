@@ -3,9 +3,9 @@
 //!
 //! [`ChatBackend`] is the port: the sum of [`SessionPort`], [`ContactsPort`],
 //! [`ContactDevicesPort`], [`RequestsPort`], [`TalkPort`], [`HistoryPort`] and
-//! [`StoredPort`]. Its value types and its typed outcomes are plain Rust of the
-//! client: no type of the account library, of the transport, of the async
-//! runtime or of the UI runtime is named here.
+//! [`StoredPort`], with [`PasswordRules`]. Its value types and its typed
+//! outcomes are plain Rust of the client: no type of the account library, of the
+//! transport, of the async runtime or of the UI runtime is named here.
 //!
 //! The runtime runs on a thread of the backend. After the first run handed it
 //! the open account, [`SessionPort::start`] opens the inbox and starts the
@@ -36,6 +36,7 @@ use crate::port::account_at::OwnNodeSays;
 use crate::port::devices::RemovalWait;
 use crate::port::first_run::{AccountNumber, NodeAddress};
 use crate::port::length_only::{length_only, typed_text};
+use crate::port::password::PasswordRules;
 use crate::port::username::OwnName;
 use crate::text::names::{first_visible, reads_as_account_number};
 
@@ -1160,12 +1161,20 @@ pub enum AliasFault {
     Unclassified,
 }
 
-/// What the app shell asks of the chat runtime: the seven ports in one.
+/// What the app shell asks of the chat runtime: its seven ports in one, and the
+/// rules of a new password.
 ///
 /// One backend serves one shell, on the thread of the UI. A call that returns
 /// a [`PortFuture`] has started its work when it returns.
 pub trait ChatBackend:
-    SessionPort + ContactsPort + ContactDevicesPort + RequestsPort + TalkPort + HistoryPort + StoredPort
+    SessionPort
+    + ContactsPort
+    + ContactDevicesPort
+    + RequestsPort
+    + TalkPort
+    + HistoryPort
+    + StoredPort
+    + PasswordRules
 {
 }
 
@@ -1177,6 +1186,7 @@ impl<T> ChatBackend for T where
         + TalkPort
         + HistoryPort
         + StoredPort
+        + PasswordRules
 {
 }
 

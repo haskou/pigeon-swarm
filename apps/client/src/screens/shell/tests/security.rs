@@ -247,6 +247,7 @@ fn no_control_adds_or_removes_a_password() {
         ShellControl::PageSecurity,
         ShellControl::PagePrivacy,
         ShellControl::PageLanguage,
+        ShellControl::PageAccessibility,
         ShellControl::PageNodes,
         ShellControl::SecurityDevices,
         ShellControl::PaperOpen,
@@ -258,9 +259,9 @@ fn no_control_adds_or_removes_a_password() {
         assert_eq!(run.shown(), own, "{tier:?}");
         for language in [Language::ENGLISH, Language::SPANISH] {
             let html = drawn(SecurityPage::Overview, tier, language);
-            // The seven items of the menu with its two buttons, and the four of
+            // The eight items of the menu with its two buttons, and the four of
             // the page.
-            assert_eq!(html.matches("<button").count(), 13, "{html}");
+            assert_eq!(html.matches("<button").count(), 14, "{html}");
             let (_, main) = html.split_once("<main").expect("the page");
             assert_eq!(main.matches("<button").count(), 4, "{main}");
             assert_eq!(main.matches("todo-").count(), 0, "{main}");

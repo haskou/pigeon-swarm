@@ -14,9 +14,10 @@ use crate::model::shell::{
     ChangeState, NotDone, Op, Opener, Page, PasswordField, PortAnswer, Revealed, SecurityPage,
     Shell, ShellEvent, UserEvent,
 };
+use crate::port::doubles::CHARACTER_SEVEN;
 use crate::port::doubles::chat::{ChatCall, ChatScript, Waits};
 use crate::port::first_run::{MemorySize, ProtectRefusal, Tier, UnlockFault};
-use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::password::{BrokenRule, ChangeFault, PasswordChanged};
 use crate::screens::first_run::forms::{CURRENT_PASSWORD, PASSWORD, PASSWORD_REPEAT};
 use crate::screens::notices::NoticeControl;
 use crate::screens::notices::guide::assert_guide;
@@ -58,9 +59,12 @@ const SHORT: UnlockFault = UnlockFault::MemoryShort {
 };
 
 /// Every kind of thing the form says of a try that changed nothing.
-const REFUSED: [NotDone; 11] = [
+const REFUSED: [NotDone; 14] = [
     NotDone::Mismatch,
     NotDone::EdgeSpace,
+    NotDone::Breaks(BrokenRule::TooShort),
+    NotDone::Breaks(BrokenRule::Character(CHARACTER_SEVEN)),
+    NotDone::Breaks(BrokenRule::Refused),
     NotDone::Current(UnlockFault::WrongPasswordOrFactor),
     NotDone::Current(SHORT),
     NotDone::Current(UnlockFault::AllocFailed),
@@ -72,10 +76,20 @@ const REFUSED: [NotDone; 11] = [
     NotDone::Other,
 ];
 
+/// Whether nothing was handed on when `why` was said, so the typed texts stay in
+/// their fields.
+const fn is_kept(why: NotDone) -> bool {
+    matches!(
+        why,
+        NotDone::Mismatch | NotDone::EdgeSpace | NotDone::Breaks(_)
+    )
+}
+
 /// The form after a try that said `last`.
 fn form(last: Option<NotDone>) -> ChangeState {
     ChangeState::Form {
         revealed: Revealed::default(),
+        since: last.filter(|why| !is_kept(*why)).map(|_| Op::new(1)),
         last: last.map(|why| (Op::new(1), why)),
     }
 }
@@ -132,6 +146,7 @@ pub(super) fn states() -> Vec<(String, Shell)> {
                 new: true,
                 repeat: true,
             },
+            since: None,
             last: None,
         }),
     )];
@@ -243,8 +258,11 @@ fn every_kind_of_refusal_gives_the_focus_to_one_field_and_describes_it() {
                 Said::Under(PasswordField::Current, _) => (0, false),
                 Said::Under(PasswordField::New, _) | Said::Character(_) => (1, false),
                 Said::Under(PasswordField::Repeat, _) => (2, false),
+                // A space at an end is corrected in the new password.
+                Said::Notice(_) if why == NotDone::EdgeSpace => (1, true),
                 Said::Notice(_) | Said::Memory(_) => (0, true),
             };
+            let emptied = !is_kept(why);
             assert_eq!(html.matches("autofocus=true").count(), 1, "{why:?}: {html}");
             for (place, name) in FIELDS.into_iter().enumerate() {
                 let field = field_of(&html, name);
@@ -255,11 +273,14 @@ fn every_kind_of_refusal_gives_the_focus_to_one_field_and_describes_it() {
                 let fault = own && !notice;
                 assert_eq!(field.contains("aria-invalid"), fault, "{why:?}: {field}");
                 let cleared = field.contains("password-cleared\"");
-                assert_eq!(cleared, own, "{why:?}: {field}");
-                let told = field.contains(" aria-describedby=\"password-said password-cleared\"");
+                assert_eq!(cleared, own && emptied, "{why:?}: {field}");
+                let told = field.contains("password-said");
                 assert_eq!(told, own && notice, "{why:?}: {field}");
+                let both = field.contains(" aria-describedby=\"password-said password-cleared\"");
+                assert_eq!(both, told && emptied, "{why:?}: {field}");
             }
-            assert!(html.contains(&words(key::CLEARED, language)), "{html}");
+            let cleared = html.contains(&words(key::CLEARED, language));
+            assert_eq!(cleared, emptied, "{why:?}: {html}");
             if let Said::Under(_, line) = said {
                 let line = words(line, language);
                 assert!(html.contains(&line), "{why:?}: {line} in {html}");
@@ -556,20 +577,105 @@ fn asked_for_the_focus(run: &Run) -> usize {
     run.page.last_changes().iter().filter(asks).count()
 }
 
+/// How many new elements the last event gave each of the three fields. A new one
+/// is empty; one that stays keeps what was typed.
+fn new_fields(run: &Run) -> [usize; 3] {
+    FIELDS.map(|name| run.page.made_last(&format!("field-{name}")))
+}
+
+/// Checks that the three fields of `html` are masked and hold no text.
+#[track_caller]
+fn assert_masked(html: &str) {
+    for name in FIELDS {
+        let field = field_of(html, name);
+        assert!(field.contains(" type=\"password\""), "{field}");
+        assert!(!field.contains(" value="), "{field}");
+    }
+}
+
 #[test]
-fn every_submit_gives_three_new_empty_fields() {
+fn a_new_password_the_client_refuses_stays_in_its_masked_fields() {
+    let broken = [
+        BrokenRule::TooShort,
+        BrokenRule::Character(CHARACTER_SEVEN),
+        BrokenRule::Refused,
+    ];
+    let spaced = format!("{NEW} ");
+    // What is typed, the rule it breaks, the new fields and the one to correct.
+    let cases = broken
+        .map(|rule| ([NEW, NEW], Some(rule), [0, 0, 0], PASSWORD))
+        .into_iter()
+        .chain([
+            ([NEW, OTHER], None, [0, 0, 0], PASSWORD_REPEAT),
+            ([&*spaced, &*spaced], None, [0, 0, 1], PASSWORD),
+        ]);
+    for ([new, repeat], rule, renewed, to_correct) in cases {
+        let mut run = form_over(Ok(PasswordChanged::Confirmed), Waits::None);
+        run.chat.rewrite(|script| script.rule = rule);
+        for show in shows() {
+            run.page.toggle(&show);
+        }
+        send(&mut run, OLD, new, repeat);
+        assert_eq!(new_fields(&run), renewed, "{rule:?}");
+        assert_eq!(asked_for_the_focus(&run), 1, "{rule:?}");
+        // The Show controls are new and closed, over the same fields.
+        assert_eq!(run.page.listening_last("toggle"), 3, "{rule:?}");
+        assert_no_piece(&format!("{:?}", run.page.last_changes()), "the changes");
+        assert_eq!(changes(&run), 0, "{rule:?}");
+        let html = run.html();
+        assert_masked(&html);
+        assert!(!html.contains(&escaped(&say(key::CLEARED))), "{html}");
+        assert_eq!(html.matches("autofocus=true").count(), 1, "{html}");
+        assert!(field_of(&html, to_correct).contains(" autofocus=true"));
+        assert_no_piece(&html, "the page");
+        assert_no_piece(&format!("{:?}", run.model()), "the model");
+        assert_no_piece(&format!("{:?}", run.page.redraw()), "a later draw");
+        // One press shows each field again, and keeps it.
+        for (name, show) in FIELDS.into_iter().zip(shows()) {
+            run.page.toggle(&show);
+            assert_eq!(new_fields(&run), [0, 0, 0], "{name}");
+            assert!(field_of(&run.html(), name).contains(" type=\"text\""));
+        }
+        // The corrected one arrives once.
+        run.chat.rewrite(|script| script.rule = None);
+        send(&mut run, OLD, NEW, NEW);
+        assert_eq!(run.chat.typed_passwords(), [[OLD, NEW]], "{rule:?}");
+    }
+}
+
+#[test]
+fn what_was_typed_and_said_goes_when_the_form_leaves_the_page() {
+    let line = escaped(&say(protect_key::MISMATCH_HELP));
+    for (away, back) in [
+        (ShellControl::CompromisedOpen, ShellControl::CompromisedBack),
+        (ShellControl::PasswordBack, ShellControl::PasswordOpen),
+    ] {
+        let mut run = form_over(Ok(PasswordChanged::Confirmed), Waits::None);
+        send(&mut run, OLD, NEW, OTHER);
+        assert!(run.html().contains(&line), "{}", run.html());
+        assert!(run.press(away));
+        assert!(!run.html().contains("<input"), "{}", run.html());
+        assert!(run.press(back));
+        assert_eq!(new_fields(&run), [1, 1, 1], "{away:?}");
+        assert!(!run.html().contains(&line), "{}", run.html());
+    }
+    let mut run = form_over(Ok(PasswordChanged::Confirmed), Waits::None);
+    send(&mut run, OLD, NEW, OTHER);
+    assert!(run.press(ShellControl::Lock));
+    assert!(!run.html().contains("<input id=\"field-password"));
+    assert_no_piece(&format!("{:?}", run.model()), "the model");
+}
+
+#[test]
+fn every_change_that_the_port_refuses_gives_three_new_empty_fields() {
     let refusals = [
         ChangeFault::Current(UnlockFault::WrongPasswordOrFactor),
         ChangeFault::Current(UnlockFault::KeyStoreTemporary),
         ChangeFault::New(ProtectRefusal::PasswordTooShort),
         ChangeFault::NotChanged,
     ];
-    // Different new ones, a space at an end, then what the port refuses. Each
-    // one twice: the same answer gives new fields too.
-    for (repeat, new, answer) in [(OTHER, NEW, refusals[0]), (" space", " space", refusals[0])]
-        .into_iter()
-        .chain(refusals.map(|refusal| (NEW, NEW, refusal)))
-    {
+    // Each one twice: the same answer gives new fields too.
+    for answer in refusals {
         let mut run = form_over(Err(answer), Waits::None);
         for _ in 0..2 {
             let ids = FIELDS.map(|name| format!("field-{name}"));
@@ -581,20 +687,16 @@ fn every_submit_gives_three_new_empty_fields() {
             assert_eq!(ids.clone().map(|id| run.page.element(&id)), before);
             assert_eq!(asked_for_the_focus(&run), 0);
             let form = run.model().password.state.form_key();
-            let sent = changes(&run);
-            send(&mut run, OLD, new, repeat);
+            send(&mut run, OLD, NEW, NEW);
             assert_ne!(run.model().password.state.form_key(), form);
+            assert_eq!(new_fields(&run), [1, 1, 1], "{answer:?}");
             let html = run.html();
-            for name in FIELDS {
-                let field = field_of(&html, name);
-                assert!(field.contains(" type=\"password\""), "{answer:?}: {field}");
-                assert!(!field.contains(" value="), "{answer:?}: {field}");
-            }
+            assert_masked(&html);
+            assert!(html.contains(&escaped(&say(key::CLEARED))), "{html}");
             // The new field asks for the focus, after the title of the page of
-            // the running change if there was one.
+            // the running change.
             assert_eq!(html.matches("autofocus=true").count(), 1, "{html}");
-            let asked = 1 + usize::from(changes(&run) > sent);
-            assert_eq!(asked_for_the_focus(&run), asked, "{answer:?}");
+            assert_eq!(asked_for_the_focus(&run), 2, "{answer:?}");
         }
     }
 }
@@ -635,6 +737,10 @@ fn different_new_passwords_and_the_first_space_at_an_end_ask_no_port() {
     assert!(run.html().contains(&line), "{}", run.html());
     assert_eq!(changes(&run), 0);
     assert_no_piece(&run.html(), "the page");
+    // The repeat field is empty now, so a second press sends nothing either.
+    assert_eq!(new_fields(&run), [0, 0, 1]);
+    send(&mut run, OLD, &spaced, "");
+    assert_eq!(changes(&run), 0);
     // The second one is taken as typed.
     send(&mut run, OLD, &spaced, &spaced);
     assert_eq!(run.chat.typed_passwords(), [[OLD, &*spaced]]);
@@ -674,6 +780,7 @@ fn the_page_hears_only_what_a_secret_field_may() {
     for show in shows() {
         run.page.toggle(&show);
     }
+    send(&mut run, OLD, NEW, OTHER);
     send(&mut run, OLD, NEW, NEW);
     assert!(run.press(ShellControl::CompromisedOpen));
     assert!(run.press(ShellControl::CompromisedBack));

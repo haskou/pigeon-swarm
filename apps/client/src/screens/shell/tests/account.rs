@@ -4,14 +4,17 @@
 //! and the notice of the development build that the settings keep showing.
 
 use super::history::{loaded, settings_page, space};
-use super::{Run, changed, open_with_two, say};
+use dioxus::html::SerializedClipboardData;
+
+use super::{Run, changed, held, open_with_two, say};
 use crate::model::shell::{KeepPage, Page, Shell};
-use crate::port::chat::{Findable, Me};
+use crate::port::chat::{CardFault, Findable, Me};
 use crate::port::doubles::account_number;
-use crate::port::doubles::chat::{ChatCall, me, own_name};
+use crate::port::doubles::chat::{ChatCall, ChatScript, me, own_name};
+use crate::screens::shell::card_column::CARD_TEXT;
 use crate::screens::shell::handlers::ShellControl;
 use crate::test_probes::assert_name_shows_text;
-use crate::text::shell::account as key;
+use crate::text::shell::{account as key, add as add_key};
 
 /// The number of the tests, as the first run gives it.
 const NUMBER: &str = "4HTD 9P2K XW6M R3QA";
@@ -166,14 +169,83 @@ fn a_username_with_markup_is_shown_as_text_in_its_isolate() {
 }
 
 #[test]
-fn the_account_page_reads_only_the_profile_from_the_port() {
+fn the_account_page_reads_the_profile_and_then_the_own_card() {
     let mut run = Run::at(settings_page(loaded(space(40, None))));
     assert!(run.press(ShellControl::PageAccount));
     assert_eq!(run.model().settings.expect("open").page, Page::Account);
     assert_eq!(
         run.chat.calls(),
-        [ChatCall::NextEvent, ChatCall::OwnProfile]
+        [ChatCall::NextEvent, ChatCall::OwnProfile, ChatCall::OwnCard]
     );
+}
+
+/// The part of `html` that is the own card, up to the end of its form.
+fn card_of(html: &str) -> &str {
+    let start = html.find("<div class=\"own-card\">").expect("the own card");
+    let end = html[start..].find("</form>").expect("its form");
+    &html[start..start + end]
+}
+
+#[test]
+fn the_account_page_shows_the_own_card_after_the_username_as_the_add_flow_does() {
+    let mut run = Run::at(settings_page(loaded(space(40, None))));
+    assert!(run.press(ShellControl::PageAccount));
+    let page = run.html();
+    let username = page.find(&say(key::HANDLE_LABEL)).expect("the username");
+    let card = page.find("class=\"own-card\"").expect("the card");
+    let number = page.find(&say(key::NUMBER_MISSING)).expect("the number");
+    assert!(username < card && card < number, "{page}");
+
+    let mut run = Run::at(open_with_two());
+    assert!(run.press(ShellControl::AddContact));
+    let add = run.html();
+    // One component. Its heading follows the place: a section of the page, or a
+    // part of the dialog.
+    let words = say(add_key::YOUR_CARD);
+    let on_the_page = format!("<h2 class=\"settings-card-title\">{words}</h2>");
+    let in_the_dialog = format!("<h3 class=\"card-title\">{words}</h3>");
+    assert_eq!(card_of(&page).matches(&on_the_page).count(), 1, "{page}");
+    let as_in_the_dialog = card_of(&page).replace(&on_the_page, &in_the_dialog);
+    assert_eq!(as_in_the_dialog, card_of(&add));
+    assert!(card_of(&page).contains(">02ab</div>"), "{page}");
+    // Scanning is of the add flow alone.
+    assert!(add.contains(&say(add_key::SCAN)), "{add}");
+    assert!(!page.contains(&say(add_key::SCAN)), "{page}");
+}
+
+#[test]
+fn a_copy_of_the_card_on_the_account_page_says_copied_and_is_never_stopped() {
+    let mut run = Run::at(settings_page(loaded(space(40, None))));
+    assert!(run.press(ShellControl::PageAccount));
+    let stopped = run
+        .page
+        .send_to(CARD_TEXT, "copy", SerializedClipboardData {});
+    assert!(!stopped, "the copy is the webview's");
+    assert!(run.html().contains(&say(add_key::COPIED)), "{}", run.html());
+}
+
+#[test]
+fn a_card_that_failed_on_the_account_page_is_made_again_by_try_again() {
+    let mut run = Run::with(
+        settings_page(loaded(space(40, None))),
+        ChatScript {
+            card: Err(CardFault::Unreachable),
+            ..held()
+        },
+        None,
+    );
+    assert!(run.press(ShellControl::PageAccount));
+    let asked = |run: &Run| {
+        let calls = run.chat.calls();
+        calls
+            .iter()
+            .filter(|call| **call == ChatCall::OwnCard)
+            .count()
+    };
+    assert_eq!(asked(&run), 1);
+    assert!(!run.html().contains(CARD_TEXT), "{}", run.html());
+    assert!(run.press(ShellControl::RetryCard));
+    assert_eq!(asked(&run), 2);
 }
 
 #[test]

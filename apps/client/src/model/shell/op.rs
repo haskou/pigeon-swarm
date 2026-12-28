@@ -25,9 +25,9 @@ impl Op {
         Self(number)
     }
 
-    /// The number, for a test that needs another one.
-    #[cfg(test)]
-    pub(crate) const fn value(self) -> u64 {
+    /// The number, for the key of an element.
+    #[must_use]
+    pub const fn value(self) -> u64 {
         self.0
     }
 }

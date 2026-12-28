@@ -22,6 +22,7 @@ pub mod previews;
 pub mod profile;
 pub mod public_copy;
 pub mod saved_nodes;
+pub mod senders;
 pub mod space;
 pub mod username;
 

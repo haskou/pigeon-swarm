@@ -3,7 +3,9 @@
 //!
 //! The typed passwords are never here: the model learns how the two new ones
 //! look, and the texts travel beside the effect ([`crate::shell_secret`]).
-//! Every submit empties the three fields, also one that sent nothing.
+//! A submit that starts a change empties the three fields. A new password that
+//! is refused before anything is sent stays in them, to be corrected; at the
+//! first space at an end the repeated one is emptied.
 //!
 //! The change does not belong to its page. It goes on when the person leaves,
 //! and its end waits until it was read. Beside it stands the doubt: while it is
@@ -16,7 +18,7 @@ use super::settings::require_page;
 use super::{Op, Page, Refusal, SecurityPage, Shell, ShellEffect, Step};
 use crate::model::first_run::PasswordDoubt;
 use crate::port::first_run::{ProtectRefusal, UnlockFault};
-use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::port::password::{BrokenRule, ChangeFault, PasswordChanged};
 use crate::secret::PasswordVerdict;
 
 /// The change of the password, and what is known of the password.
@@ -27,7 +29,8 @@ pub struct PasswordPage {
     /// Which password opens the account.
     pub doubt: PasswordDoubt,
     /// The page said that a new password has a space at an end. The next one
-    /// that has it is taken as typed.
+    /// that has it is taken as typed. It is also the key of the repeat field,
+    /// which is a new, empty one from then on.
     pub space_told: bool,
 }
 
@@ -38,6 +41,9 @@ pub enum ChangeState {
     Form {
         /// The fields whose text is shown.
         revealed: Revealed,
+        /// The change whose end gave this form its new, empty fields; `None`
+        /// for the fields of the first form.
+        since: Option<Op>,
         /// The submit that ended last and why nothing was changed; `None`
         /// before the first.
         last: Option<(Op, NotDone)>,
@@ -87,37 +93,60 @@ pub enum NotDone {
     Mismatch,
     /// The new password has a space at an end. Nothing was sent.
     EdgeSpace,
+    /// The new password breaks this rule. Nothing was sent.
+    Breaks(BrokenRule),
     /// The current password did not open the key file, or nothing could.
     Current(UnlockFault),
-    /// The new password breaks a rule.
+    /// The library refused the new password when it was handed on.
     New(ProtectRefusal),
     /// A cause with no words of its own.
     Other,
 }
 
+impl NotDone {
+    /// The field to correct, for a submit that sent nothing: what was typed
+    /// stays in the fields, and this one takes the focus. `None` after an answer
+    /// of the port: the three fields are empty then.
+    #[must_use]
+    pub const fn to_correct(self) -> Option<PasswordField> {
+        match self {
+            Self::Mismatch => Some(PasswordField::Repeat),
+            Self::EdgeSpace | Self::Breaks(_) => Some(PasswordField::New),
+            Self::Current(_) | Self::New(_) | Self::Other => None,
+        }
+    }
+}
+
 impl ChangeState {
-    /// The form with empty, masked fields, after the submit `last`.
-    const fn form(last: Option<(Op, NotDone)>) -> Self {
+    /// The form with the fields it has since the change `since`, masked, after
+    /// the submit `last`.
+    const fn form(since: Option<Op>, last: Option<(Op, NotDone)>) -> Self {
         Self::Form {
             revealed: Revealed {
                 current: false,
                 new: false,
                 repeat: false,
             },
+            since,
             last,
         }
     }
 
-    /// What tells one drawing of the form from the next: every submit gives a
-    /// new form, so what was typed stays in none of them. Show and Hide keep
-    /// it. `None` where there is no form.
+    /// The first form, with nothing typed and nothing said.
+    const fn first() -> Self {
+        Self::form(None, None)
+    }
+
+    /// What tells one drawing of the form from the next: a change that ended
+    /// gives a new form, so what was typed for it stays in none of them. Show
+    /// and Hide keep the form, and so does a submit that sent nothing. `None`
+    /// where there is no form.
     #[must_use]
     pub fn form_key(&self) -> Option<String> {
         match self {
-            Self::Form { last: None, .. } => Some("first".to_owned()),
+            Self::Form { since: None, .. } => Some("first".to_owned()),
             Self::Form {
-                last: Some((op, _)),
-                ..
+                since: Some(op), ..
             } => Some(format!("after-{op:?}")),
             Self::Working { .. } | Self::Done | Self::Unsure { .. } => None,
         }
@@ -128,7 +157,7 @@ impl PasswordPage {
     /// No change was asked for, and the password is known.
     pub(super) const fn new() -> Self {
         Self {
-            state: ChangeState::form(None),
+            state: ChangeState::first(),
             doubt: PasswordDoubt::Settled,
             space_told: false,
         }
@@ -153,20 +182,21 @@ impl PasswordPage {
                 SecurityPage::Password | SecurityPage::Compromised(Opener::Password)
             )
         {
-            self.state = ChangeState::form(None);
+            self.state = ChangeState::first();
             self.space_told = false;
         }
     }
 
     /// The form shows no text any more: another page covers it, and its fields
-    /// are gone.
+    /// are gone. What it said of a text that stayed in them goes too: the fields
+    /// are empty when the page comes back.
     pub(super) const fn cover(&mut self) {
-        if let ChangeState::Form { revealed, .. } = &mut self.state {
-            *revealed = Revealed {
-                current: false,
-                new: false,
-                repeat: false,
+        if let ChangeState::Form { since, last, .. } = self.state {
+            let last = match last {
+                Some((_, why)) if why.to_correct().is_some() => None,
+                emptied => emptied,
             };
+            self.state = ChangeState::form(since, last);
         }
     }
 }
@@ -220,7 +250,8 @@ pub(super) fn leave(shell: &Shell) -> Step {
 /// Show or Hide on `field`.
 pub(super) fn reveal(shell: &Shell, field: PasswordField) -> Step {
     require_open(shell)?;
-    let ChangeState::Form { mut revealed, last } = shell.password.state.clone() else {
+    let mut next = shell.clone();
+    let ChangeState::Form { revealed, .. } = &mut next.password.state else {
         return Err(Refusal::Unexpected);
     };
     let shown = match field {
@@ -229,33 +260,31 @@ pub(super) fn reveal(shell: &Shell, field: PasswordField) -> Step {
         PasswordField::Repeat => &mut revealed.repeat,
     };
     *shown = !*shown;
-    Ok((
-        at(shell, ChangeState::Form { revealed, last }),
-        ShellEffect::None,
-    ))
+    Ok((next, ShellEffect::None))
 }
 
-/// "Change password" on the form. Two different new passwords, and the first
-/// one with a space at an end, are told and not sent. Otherwise the passwords
-/// are on their way beside the effect, and from now on nobody knows which one
-/// opens the account.
+/// "Change password" on the form. Two different new passwords, one that breaks
+/// a rule and the first one with a space at an end are told and not sent, and
+/// the form stays. Otherwise the passwords are on their way beside the effect,
+/// and from now on nobody knows which one opens the account.
 pub(super) fn submit(shell: &Shell, verdict: PasswordVerdict) -> Step {
     require_open(shell)?;
-    match shell.password.state {
-        ChangeState::Form { .. } => {}
+    let since = match shell.password.state {
+        ChangeState::Form { since, .. } => since,
         ChangeState::Working { .. } => return Err(Refusal::Busy),
         ChangeState::Done | ChangeState::Unsure { .. } => return Err(Refusal::Unexpected),
-    }
+    };
     let mut next = shell.clone();
     let op = next.take_op();
     let not_sent = match verdict {
         PasswordVerdict::Mismatch => Some(NotDone::Mismatch),
+        PasswordVerdict::Breaks(rule) => Some(NotDone::Breaks(rule)),
         PasswordVerdict::EdgeSpace if !shell.password.space_told => Some(NotDone::EdgeSpace),
         PasswordVerdict::EdgeSpace | PasswordVerdict::Ready => None,
     };
     if let Some(why) = not_sent {
         next.password.space_told |= why == NotDone::EdgeSpace;
-        next.password.state = ChangeState::form(Some((op, why)));
+        next.password.state = ChangeState::form(since, Some((op, why)));
         return Ok((next, ShellEffect::None));
     }
     next.password.state = ChangeState::Working {
@@ -280,7 +309,7 @@ pub(super) fn answered(
         | ChangeState::Done
         | ChangeState::Unsure { .. } => return Err(Refusal::Unexpected),
     };
-    let refused = |why| (ChangeState::form(Some((op, why))), before);
+    let refused = |why| (ChangeState::form(Some(op), Some((op, why))), before);
     let unsure = |closed| {
         (
             ChangeState::Unsure { closed },
@@ -310,7 +339,7 @@ pub(super) fn end_read(shell: &Shell) -> Step {
         | ChangeState::Form { .. }
         | ChangeState::Working { .. } => return Err(Refusal::Unexpected),
     }
-    let mut next = at(shell, ChangeState::form(None));
+    let mut next = at(shell, ChangeState::first());
     next.password.space_told = false;
     if next.security == SecurityPage::Password {
         next.security = SecurityPage::Overview;

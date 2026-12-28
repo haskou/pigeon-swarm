@@ -8,15 +8,19 @@
 //! A private network keeps handshake slots for the addresses of its `--private-peer`
 //! list ([`ListedSources`]): two for each address, TCP only, outside the shares of a
 //! prefix (ADR 0021 section 2.0). Everyone else shares the slots that are left.
+//! A connection that a peer made this node open counts as an incoming one
+//! (ADR 0034 section 2.4).
 //!
-//! Not bounded here: what a QUIC Initial costs before the swarm learns of it (ADR 0003
+//! Not bounded here: what a QUIC handshake costs before the swarm learns of it (ADR 0003
 //! section 3.3.1; the firewall rule of `docs/guide/node.md` bounds that). A spoofed Initial
-//! takes a QUIC slot for up to `--handshake-timeout-secs`, never a TCP one nor a share of
-//! the address it claims. Threat model 2.9, "Residual, QUIC listener turned on by its
-//! owner"; ADR 0021 section 2.0.
+//! gets a Retry packet from the transport and never comes here; a silent source with a real
+//! address holds a QUIC slot for up to `--handshake-timeout-secs`. Threat model 2.9,
+//! "Residual, QUIC listener turned on by its owner"; ADR 0021 section 2.0.
 
 mod ledger;
 mod listed_sources;
+mod opened_by;
+mod relayed;
 mod source_levels;
 mod source_prefix;
 
@@ -35,9 +39,14 @@ use libp2p::{
     },
 };
 
+pub(crate) use ledger::below;
 pub use ledger::{ConnectionLedger, GateLimits, Refusal};
 pub(crate) use listed_sources::HANDSHAKE_SLOTS_PER_LISTED_ADDRESS;
 pub use listed_sources::ListedSources;
+pub(crate) use opened_by::OpenedBy;
+#[cfg(test)]
+pub(crate) use opened_by::test_support::punched;
+pub use relayed::ConnectionPath;
 #[cfg(test)]
 pub(crate) use source_levels::test_support::native_source;
 pub(crate) use source_levels::{Level, LevelCaps, SourceLevels, has_key, prefix_at};
@@ -82,15 +91,6 @@ impl ConnectionGate {
         }
     }
 
-    /// A gate with no connection yet, under `limits`, with the reserve of
-    /// established slots for `configured_peers` and no handshake slot kept for anyone.
-    #[must_use]
-    pub fn new(limits: GateLimits, configured_peers: HashSet<PeerId>) -> Self {
-        Self {
-            ledger: ConnectionLedger::new(limits, configured_peers),
-        }
-    }
-
     /// The connections the gate counts, for tests and status.
     #[must_use]
     pub const fn ledger(&self) -> &ConnectionLedger {
@@ -131,17 +131,37 @@ impl NetworkBehaviour for ConnectionGate {
         Ok(dummy::ConnectionHandler)
     }
 
+    /// A dial that a peer asked for does not start when no place is left for one
+    /// more incoming connection. It takes no handshake slot.
+    fn handle_pending_outbound_connection(
+        &mut self,
+        _connection_id: ConnectionId,
+        maybe_peer: Option<PeerId>,
+        _addresses: &[Multiaddr],
+        effective_role: Endpoint,
+    ) -> Result<Vec<Multiaddr>, ConnectionDenied> {
+        if !opened_by::is_own_dial(effective_role) {
+            self.ledger
+                .check_incoming_total(maybe_peer.as_ref())
+                .map_err(deny)?;
+        }
+        Ok(Vec::new())
+    }
+
     fn handle_established_outbound_connection(
         &mut self,
         connection_id: ConnectionId,
         peer: PeerId,
-        _addr: &Multiaddr,
-        _role_override: Endpoint,
+        addr: &Multiaddr,
+        role_override: Endpoint,
         _port_use: PortUse,
     ) -> Result<THandler<Self>, ConnectionDenied> {
-        self.ledger
-            .admit_established_outbound(connection_id, peer)
-            .map_err(deny)?;
+        let admitted = if opened_by::is_own_dial(role_override) {
+            self.ledger.admit_established_outbound(connection_id, peer)
+        } else {
+            self.ledger.admit_dialed_for_peer(connection_id, peer, addr)
+        };
+        admitted.map_err(deny)?;
         Ok(dummy::ConnectionHandler)
     }
 
@@ -175,3 +195,8 @@ impl NetworkBehaviour for ConnectionGate {
         Poll::Pending
     }
 }
+
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;

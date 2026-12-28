@@ -91,3 +91,6 @@ pub(super) const ACCEPTED_POW_DIFFICULTY: &str = "accepted_pow_difficulty";
 pub(super) const PROOF_DEADLINE_SECS: &str = "proof_deadline_secs";
 pub(super) const PEER_CACHE_ENTRIES: &str = "peer_cache_entries";
 pub(super) const ALLOW_INTERNAL_ADDRESSES: &str = "allow_internal_addresses";
+pub(super) const RELAY_SERVER: &str = "relay_server";
+pub(super) const MAX_RELAY_RESERVATIONS: &str = "max_relay_reservations";
+pub(super) const MAX_RELAY_CIRCUITS: &str = "max_relay_circuits";

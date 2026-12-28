@@ -19,7 +19,8 @@ use super::{
     invitation_source, mailbox_admission::MailboxAdmissionArgs, mailbox_budgets::MailboxBudgetArgs,
     mailbox_jobs::MailboxJobArgs, network_member_command, node_proof::NodeProofArgs,
     notify_limits::NotifyArgs, peer_cache::PeerCacheArgs, port_range::PortRangeArgs,
-    private_networks::PrivateNetworkArgs, verification_limits::VerificationArgs, write::WriteArgs,
+    private_networks::PrivateNetworkArgs, relay::RelayArgs, verification_limits::VerificationArgs,
+    write::WriteArgs,
 };
 
 /// The whole program: `pigeon-node` and its `health`, `admission-token`, `network-member`,
@@ -101,6 +102,7 @@ pub(super) fn command() -> ClapCommand {
                 .multiple(true)
                 .args([id::ALLOW_INTERNAL_ADDRESSES]),
         )
+        .group(RelayArgs::group())
         .args(serving::arguments())
         .args(MailboxAdmissionArgs::arguments())
         .args(IdentityAdmissionArgs::arguments())
@@ -118,13 +120,21 @@ pub(super) fn command() -> ClapCommand {
         .args(NodeProofArgs::arguments())
         .args(PeerCacheArgs::arguments())
         .args(DialArgs::arguments())
+        .args(RelayArgs::arguments())
         .args(status_arguments())
         .arg(invitation_source::argument())
-        .subcommand(health())
-        .subcommand(admission_token_command::definition())
-        .subcommand(network_member_command::definition())
-        .subcommand(invitation_command::definition())
-        .subcommand(operator_key())
+        .subcommands(subcommands())
+}
+
+/// The commands beside running the node.
+fn subcommands() -> [ClapCommand; 5] {
+    [
+        health(),
+        admission_token_command::definition(),
+        network_member_command::definition(),
+        invitation_command::definition(),
+        operator_key(),
+    ]
 }
 
 /// `pigeon-node health`: it takes no argument of its own, only the global flags.

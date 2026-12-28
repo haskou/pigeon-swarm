@@ -12,7 +12,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
-    collections::HashSet,
     convert::Infallible,
     io::Write as _,
     net::{SocketAddr, TcpStream},
@@ -33,26 +32,21 @@ use libp2p::{
     },
     tcp, tls, yamux,
 };
-use pigeon_node::connection_gate::{ConnectionGate, GateLimits, PrefixLengths};
+use pigeon_node::connection_gate::{ConnectionGate, GateConfig, GateLimits};
+
+use crate::common::small_gate;
 
 const WAIT: Duration = Duration::from_secs(20);
 
 fn limits() -> GateLimits {
-    GateLimits {
-        max_pending_incoming: 8,
-        max_pending_quic: 8,
-        max_established_incoming: 8,
-        max_established_per_peer: 8,
-        max_incoming_per_prefix: 8,
-        max_pending_per_prefix: 8,
-        max_pending_per_ipv6_48: 8,
-        max_incoming_per_ipv6_48: 8,
-        max_pending_per_ipv6_32: 8,
-        max_incoming_per_ipv6_32: 8,
-        peer_reserved_slots: 0,
-        handshake_timeout: Duration::from_secs(5),
-        prefixes: PrefixLengths::new(24, 56).unwrap(),
-    }
+    small_gate().limits
+}
+
+fn gate(limits: GateLimits) -> ConnectionGate {
+    ConnectionGate::from_config(GateConfig {
+        limits,
+        ..small_gate()
+    })
 }
 
 /// A swarm over TCP and TLS; `behaviour` decides what it does with
@@ -77,9 +71,7 @@ fn swarm_with<B: libp2p::swarm::NetworkBehaviour>(
 
 /// A server that only runs the gate, listening on loopback.
 async fn gate_server(limits: GateLimits) -> (Swarm<ConnectionGate>, Multiaddr) {
-    let mut server = swarm_with(crate::common::test_keypair(), || {
-        ConnectionGate::new(limits, HashSet::new())
-    });
+    let mut server = swarm_with(crate::common::test_keypair(), || gate(limits));
     server
         .listen_on("/ip4/127.0.0.1/tcp/0".parse().unwrap())
         .unwrap();
@@ -434,7 +426,7 @@ struct Gated {
 
 fn gated(limits: GateLimits, veto: Veto) -> Swarm<Gated> {
     swarm_with(crate::common::test_keypair(), || Gated {
-        gate: ConnectionGate::new(limits, HashSet::new()),
+        gate: gate(limits),
         veto,
     })
 }

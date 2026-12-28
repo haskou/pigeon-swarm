@@ -24,7 +24,12 @@ use pigeon_node::{
 use pigeon_proto::mailbox_v1::ErrorCode;
 use tokio::{net::UdpSocket, task::JoinHandle};
 
-use super::{WAIT, client_swarm::node_swarm, fixture::next_node_identity};
+use super::{
+    WAIT,
+    client_swarm::node_swarm,
+    fixture::next_node_identity,
+    quic_wire::{Datagram, PacketKind},
+};
 
 /// The connections that the gate of a driven node refused because the TCP slots, the QUIC
 /// slots or the handshake share of a source were full.
@@ -166,19 +171,29 @@ pub fn ipv4_socket_address(address: &Multiaddr) -> SocketAddr {
     }
 }
 
-/// A relay on `127.0.0.1` that forwards every datagram it gets to `node` and
-/// drops every answer of the node (they come back to the relay's own port). A
-/// client that dials the relay port sends its Initial to the node from a source
-/// of its own and never sees the node's handshake flight, so its handshake never
-/// completes. Returns the relay port.
+/// A relay on `127.0.0.1` that forwards every datagram it gets to `node`, hands
+/// the first Retry of the node back and drops every other answer (they come back
+/// to the relay's own port). A client that dials the relay port shows the node
+/// that its address is real, from a source of its own, and never sees the node's
+/// handshake flight, so its handshake never completes. Returns the relay port.
 pub async fn silent_relay(node: SocketAddr) -> (u16, JoinHandle<()>) {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let port = socket.local_addr().unwrap().port();
     let task = tokio::spawn(async move {
         let mut datagram = vec![0_u8; 65_536];
+        let mut client = None;
+        let mut retried = false;
         while let Ok((length, from)) = socket.recv_from(&mut datagram).await {
+            let bytes = &datagram[..length];
             if from != node {
-                let _ = socket.send_to(&datagram[..length], node).await;
+                client = Some(from);
+                let _ = socket.send_to(bytes, node).await;
+            } else if let Some(client) = client
+                && !retried
+                && Datagram::read(bytes).kind == PacketKind::Retry
+            {
+                retried = true;
+                let _ = socket.send_to(bytes, client).await;
             }
         }
     });

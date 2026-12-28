@@ -18,6 +18,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod admission_token_process;
+mod block_download;
 mod challenge_prefix;
 mod client_networks;
 mod command_lock;
@@ -74,6 +75,7 @@ mod private_network_process;
 mod process_guards;
 mod registration;
 mod registry_lookup_work;
+mod relay_server;
 mod request_log;
 mod startup;
 mod store_failure;

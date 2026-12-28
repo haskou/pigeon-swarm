@@ -17,9 +17,10 @@
 //! `oneof` envelope; [`session_binding`], the CB1 statement (ADR 0011 section
 //! 2.6); [`network_access`], the statement of a `ProveAccess` (ADR 0039 section
 //! 2.1); [`object_manifest`], the manifest and the block arithmetic of a large
-//! object (ADR 0009 section 2.1); [`member_file`], the records of an account that
-//! joins a private network (ADR 0038 section 2.2); [`payload_envelope`] (ADR 0012
-//! section 10.2 row V21);
+//! object (ADR 0009 section 2.1); [`block_protocol`], the requests and answers of
+//! `/pigeon/blocks/1` (ADR 0009 section 2.9); [`member_file`], the records of an
+//! account that joins a private network (ADR 0038 section 2.2);
+//! [`payload_envelope`] (ADR 0012 section 10.2 row V21);
 //! [`signing_domain`], a domain typed with the kind of the key that signs it; and
 //! `signing_domains` (tests only), the registry check that no two signing
 //! domains are equal or prefix-related, across every signing key: the device
@@ -28,6 +29,7 @@
 //! 0011 section 2.6.8, `crates/proto/src/lib.rs`.
 
 pub mod address_class;
+pub mod block_protocol;
 pub mod challenge;
 pub mod crockford;
 pub mod directory;

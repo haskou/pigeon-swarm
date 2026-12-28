@@ -18,8 +18,9 @@
 use std::{sync::Arc, time::Duration};
 
 use libp2p::{
-    Multiaddr, Swarm, SwarmBuilder, identify,
+    Multiaddr, Swarm, SwarmBuilder, identify, relay as circuit_relay,
     request_response::{self, ProtocolSupport},
+    swarm::behaviour::toggle::Toggle,
     tcp, tls,
 };
 use pigeon_crypto::node_pow::NodeProof;
@@ -37,6 +38,7 @@ use crate::{
     identity::NodeKeypair,
     node_proof::NodeProofGate,
     port_registry::PortError,
+    relay::server::RelayServer,
 };
 
 /// Protocol version announced by `identify`.
@@ -107,9 +109,10 @@ mod behaviour {
     #![allow(missing_docs)]
 
     use super::{
-        ConnectionGate, DirectoryCodec, MailboxV1Codec, NotifyBehaviour, identify, request_response,
+        ConnectionGate, DirectoryCodec, MailboxV1Codec, NotifyBehaviour, Toggle, identify,
+        request_response,
     };
-    use libp2p::swarm::NetworkBehaviour;
+    use libp2p::{relay, swarm::NetworkBehaviour};
 
     /// The behaviours of the node.
     #[derive(NetworkBehaviour)]
@@ -130,6 +133,8 @@ mod behaviour {
         /// and holds a full window of a peer that withholds its own (ADR 0021 section
         /// 2.14, "transport windows").
         pub identify: identify::Behaviour,
+        /// The circuit relay, on a node that runs one (networks design section 4.3.5).
+        pub relay: Toggle<relay::Behaviour>,
     }
 }
 
@@ -159,38 +164,47 @@ pub struct SwarmProof {
     pub own: NodeProof,
 }
 
+/// The two times of a swarm that come from the configuration as they are.
+#[derive(Debug, Clone, Copy)]
+pub struct SwarmTimeouts {
+    /// The bound on one mailbox request (up to a 256 KiB blob).
+    pub request: Duration,
+    /// How long an idle connection is kept.
+    pub idle_connection: Duration,
+}
+
 /// Builds a swarm with the key of `identity`, the one copy that
 /// `NodeKeypair::for_swarm` hands out (ADR 0031 section 5.5 requirement 3). The
 /// builder drops its own copy when it returns, and the swarm keeps the `PeerId`.
 ///
-/// `request_timeout` bounds one mailbox request (up to a 256 KiB blob);
-/// `idle_connection_timeout` is how long an idle connection is kept;
+/// `timeouts` are the times of a request and of an idle connection;
 /// `gate` caps connections and names the configured peers that hold the reserve
 /// of established slots (see [`crate::connection_gate`]); its handshake timeout
 /// ends a connection that has not finished its handshake, on TCP and on QUIC;
 /// `max_streams_per_connection` caps the request streams of one connection for
 /// each of the two protocols separately (spec section 4.5, "Streams per
 /// connection"): a stream over it is dropped before its request is read. All
-/// four come from the validated [`Config`](crate::config::Config).
+/// three come from the validated [`Config`](crate::config::Config).
 /// `budgets` are the budgets of request bytes in flight that the codecs reserve
 /// from after the first byte of a request (ADR 0021 section 2.14). The same cap
 /// sets the transport stream limit (`pigeon_net::transport::transport_stream_limit`).
 /// `proof` is what the gate around the behaviours needs: no stream of a node
 /// protocol opens on a connection before a proof verified on it (ADR 0034
-/// section 2.4).
+/// section 2.4). `relay` is the circuit relay of a node that runs one: it offers its
+/// protocol once the swarm has an external address.
 ///
 /// # Errors
 /// [`NodeError::StreamCap`] when `max_streams_per_connection` is not in 1 to
 /// [`MAX_STREAMS_PER_CONNECTION`]; [`NodeError::Build`] when a transport cannot
-/// be initialized.
+/// be initialized or the relay library refuses a limit.
 pub fn build_swarm_with_identity(
     identity: &NodeKeypair,
-    request_timeout: Duration,
-    idle_connection_timeout: Duration,
+    timeouts: SwarmTimeouts,
     gate: GateConfig,
     max_streams_per_connection: usize,
     budgets: ReadBudgets,
     proof: SwarmProof,
+    relay: Option<RelayServer>,
 ) -> Result<NodeSwarm, NodeError> {
     // `Config::validate` refuses the same values at start; a caller of this
     // function that did not come through `Config` is refused here, so no code
@@ -202,12 +216,16 @@ pub fn build_swarm_with_identity(
             cap: max_streams_per_connection,
         });
     }
+    let relay = relay
+        .map(RelayServer::into_config)
+        .transpose()
+        .map_err(NodeError::build)?;
     // One value for each behaviour: the library counts the streams of a
     // behaviour on its own, and a cap summed over both would need a handler of
     // our own. The node opens no stream, so the count is inbound streams.
     let protocol_config = || {
         request_response::Config::default()
-            .with_request_timeout(request_timeout)
+            .with_request_timeout(timeouts.request)
             .with_max_concurrent_streams(max_streams_per_connection)
     };
     let stream_limit = transport_stream_limit(max_streams_per_connection);
@@ -226,6 +244,9 @@ pub fn build_swarm_with_identity(
             // connection holds one of them for this long.
             config.handshake_timeout = handshake_timeout;
             config.max_incoming = Some(max_waiting_quic);
+            // A source shows that it receives at its address before the node pays for
+            // its handshake (ADR 0003 section 3.3.1, E2). A decision, not a setting.
+            config.retry_unvalidated_sources = true;
             config
         })
         .with_behaviour(|key| {
@@ -256,6 +277,9 @@ pub fn build_swarm_with_identity(
                         )
                         .with_agent_version(agent_version()),
                     ),
+                    relay: Toggle::from(relay.map(|config| {
+                        circuit_relay::Behaviour::new(key.public().to_peer_id(), config)
+                    })),
                 },
                 proof.policy,
                 proof.own,
@@ -267,7 +291,7 @@ pub fn build_swarm_with_identity(
         // the largest caps `V` is above 128, so a valid request could wait behind
         // stalled negotiations that the limit already admits.
         .with_swarm_config(|cfg| {
-            cfg.with_idle_connection_timeout(idle_connection_timeout)
+            cfg.with_idle_connection_timeout(timeouts.idle_connection)
                 .with_max_negotiating_inbound_streams(stream_limit)
         })
         // The library wraps the whole transport, TCP and QUIC, in a timeout on the
@@ -317,8 +341,10 @@ mod tests {
     fn built_with_identity(cap: usize) -> Result<NodeSwarm, NodeError> {
         build_swarm_with_identity(
             &test_node_keypair(),
-            Duration::from_secs(30),
-            Duration::from_secs(60),
+            SwarmTimeouts {
+                request: Duration::from_secs(30),
+                idle_connection: Duration::from_secs(60),
+            },
             limits(),
             cap,
             ReadBudgets {
@@ -326,6 +352,7 @@ mod tests {
                 directory: ByteBudget::new(1 << 20),
             },
             proof(),
+            None,
         )
     }
 

@@ -13,59 +13,58 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "integration/common/quic_wire.rs"]
+mod quic_wire;
 #[path = "quic_patch/retry_socket.rs"]
 mod retry_socket;
 
 use std::{
     fmt::Debug,
     future::poll_fn,
+    io::{self, IoSliceMut},
     net::SocketAddr,
     pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    task::{Context, Poll},
     time::Duration,
 };
 
 use libp2p::{
     Multiaddr, PeerId, Swarm, SwarmBuilder,
     core::{
-        Endpoint, Transport,
+        Transport,
         multiaddr::Protocol,
         muxing::StreamMuxer,
-        transport::{DialOpts, ListenerId, PortUse, TransportEvent},
+        transport::{ListenerId, TransportEvent},
     },
     futures::{AsyncWriteExt, FutureExt, StreamExt},
     identity::Keypair,
-    quic::{self, CongestionController},
+    quic::{
+        self, CongestionController,
+        quinn::{
+            AsyncUdpSocket, UdpPoller,
+            udp::{RecvMeta, Transmit, UdpSocketState},
+        },
+    },
     swarm::{self, DialError, SwarmEvent, dummy},
 };
 use tokio::{net::UdpSocket, task::JoinHandle, time};
 
-/// The longest any exchange of this file may take; a handshake ends well before it.
-const WAIT_LIMIT: Duration = Duration::from_secs(30);
+use quic_wire::{
+    DATAGRAM_LIMIT, Datagram, Handshake, PacketKind, QuicTransport, SMALLEST_INITIAL, WAIT_LIMIT,
+    dial, loopback_socket, quic_address, unknown_version_packet,
+    until_the_listener_read_everything, within,
+};
+
 /// The handshake limit of the test transports, above the 5 s of the release: a busy machine
 /// must not turn a handshake into a timeout.
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(20);
-/// The largest UDP payload.
-const DATAGRAM_LIMIT: usize = 65_535;
-/// The smallest datagram a server answers (RFC 9000 section 14.1).
-const SMALLEST_INITIAL: usize = 1_200;
-
 const LISTENER_KEY: u8 = 1;
 const DIALER_KEY: u8 = 2;
 const OTHER_KEY: u8 = 3;
-
-type QuicTransport = quic::tokio::Transport;
-type Handshake = Result<(PeerId, quic::Connection), quic::Error>;
-
-/// Runs `future` and fails the test instead of hanging.
-async fn within<T>(future: impl Future<Output = T>) -> T {
-    time::timeout(WAIT_LIMIT, future)
-        .await
-        .expect("the exchange did not finish in time")
-}
 
 /// The identity of one role; the tests need distinct keys, not unpredictable ones.
 fn keypair(role: u8) -> Keypair {
@@ -85,12 +84,6 @@ fn transport(role: u8, settings: impl FnOnce(&mut quic::Config)) -> QuicTranspor
 
 /// Every setting as the release has it.
 fn as_released(_: &mut quic::Config) {}
-
-fn quic_address(address: SocketAddr) -> Multiaddr {
-    format!("/ip4/{}/udp/{}/quic-v1", address.ip(), address.port())
-        .parse()
-        .unwrap()
-}
 
 fn socket_address(address: &Multiaddr) -> SocketAddr {
     let mut parts = address.iter();
@@ -144,17 +137,6 @@ impl Listener {
     }
 }
 
-fn dial(
-    transport: &mut QuicTransport,
-    address: Multiaddr,
-) -> impl Future<Output = Handshake> + Send + use<> {
-    let options = DialOpts {
-        role: Endpoint::Dialer,
-        port_use: PortUse::New,
-    };
-    transport.dial(address, options).unwrap()
-}
-
 /// Both ends of one dial, driven until each has its result.
 async fn connect(
     dialer: &mut QuicTransport,
@@ -170,87 +152,14 @@ fn peer(handshake: &Handshake) -> Result<PeerId, &quic::Error> {
     handshake.as_ref().map(|(peer, _)| *peer)
 }
 
-/// What the unencrypted bits of the first packet of a datagram say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PacketKind {
-    VersionNegotiation,
-    Initial,
-    ZeroRtt,
-    Handshake,
-    Retry,
-    Short,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Datagram {
-    kind: PacketKind,
-    length: usize,
-}
-
-impl Datagram {
-    fn read(bytes: &[u8]) -> Self {
-        let kind = match (bytes[0] & 0x80, bytes.get(1..5), bytes[0] & 0x30) {
-            (0, _, _) => PacketKind::Short,
-            (_, Some([0, 0, 0, 0]), _) => PacketKind::VersionNegotiation,
-            (_, _, 0x00) => PacketKind::Initial,
-            (_, _, 0x10) => PacketKind::ZeroRtt,
-            (_, _, 0x20) => PacketKind::Handshake,
-            (_, _, _) => PacketKind::Retry,
-        };
-        Self {
-            kind,
-            length: bytes.len(),
-        }
-    }
-}
-
-async fn loopback_socket() -> UdpSocket {
-    UdpSocket::bind("127.0.0.1:0").await.unwrap()
-}
-
-/// The first datagram of a real dial that nothing answers: an Initial with a connection id and
-/// a client hello of its own.
+/// The first datagram of a real dial that nothing answers.
 async fn first_datagram_of_a_dial() -> Vec<u8> {
-    first_datagram_of_a_dial_to(&loopback_socket().await).await
+    quic_wire::first_datagram_of_a_dial(&mut transport(DIALER_KEY, as_released)).await
 }
 
-/// The same for a dial to `silent`. The dial sends more to that port when it ends, so a test with
-/// many sources keeps the socket: a later one on a freed port would read those packets.
+/// The same for a dial to `silent`, a socket that the test keeps.
 async fn first_datagram_of_a_dial_to(silent: &UdpSocket) -> Vec<u8> {
-    let address = quic_address(silent.local_addr().unwrap());
-    let dialled = tokio::spawn(dial(&mut transport(DIALER_KEY, as_released), address));
-    let mut bytes = vec![0_u8; DATAGRAM_LIMIT];
-    let (length, _) = within(silent.recv_from(&mut bytes)).await.unwrap();
-    dialled.abort();
-    bytes.truncate(length);
-    assert_eq!(Datagram::read(&bytes).kind, PacketKind::Initial);
-    bytes
-}
-
-/// A packet of a version that no endpoint speaks.
-fn unknown_version_packet() -> Vec<u8> {
-    let mut packet = vec![0_u8; SMALLEST_INITIAL];
-    // Long header, version 0x0a1a2a3a, then two connection ids of eight zero bytes.
-    packet[..6].copy_from_slice(&[0xc0, 0x0a, 0x1a, 0x2a, 0x3a, 8]);
-    packet[14] = 8;
-    packet
-}
-
-/// Returns when the listener has read every datagram that was sent to it before the call. The
-/// endpoint answers a packet of an unknown version from its receive loop, in order, and whether
-/// or not anything polls the listener.
-async fn until_the_listener_read_everything(listener: SocketAddr) {
-    let socket = loopback_socket().await;
-    socket
-        .send_to(&unknown_version_packet(), listener)
-        .await
-        .unwrap();
-    let mut answer = [0_u8; SMALLEST_INITIAL];
-    let length = within(socket.recv(&mut answer)).await.unwrap();
-    assert_eq!(
-        Datagram::read(&answer[..length]).kind,
-        PacketKind::VersionNegotiation
-    );
+    quic_wire::first_datagram_of_a_dial_to(&mut transport(DIALER_KEY, as_released), silent).await
 }
 
 /// A UDP relay between one dialer and one listener. It forwards every datagram unchanged, notes
@@ -815,6 +724,92 @@ async fn a_dial_that_names_its_peer_keeps_the_settings_of_the_transport() {
         sent > BETWEEN_THE_FIRST_WINDOWS,
         "the connection sent {sent} bytes, the window of Cubic"
     );
+}
+
+// ---- One packet, one read ----
+
+/// The real socket of a listener, which notes the source and the size of every read.
+#[derive(Debug)]
+struct NotingSocket {
+    inner: Arc<dyn AsyncUdpSocket>,
+    reads: Arc<Mutex<Vec<(SocketAddr, usize)>>>,
+}
+
+impl AsyncUdpSocket for NotingSocket {
+    fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
+        Arc::clone(&self.inner).create_io_poller()
+    }
+
+    fn try_send(&self, transmit: &Transmit<'_>) -> io::Result<()> {
+        self.inner.try_send(transmit)
+    }
+
+    fn poll_recv(
+        &self,
+        cx: &mut Context<'_>,
+        bufs: &mut [IoSliceMut<'_>],
+        meta: &mut [RecvMeta],
+    ) -> Poll<io::Result<usize>> {
+        let read = self.inner.poll_recv(cx, bufs, meta);
+        if let Poll::Ready(Ok(count)) = read {
+            let sizes = meta[..count].iter().map(|read| (read.addr, read.len));
+            self.reads.lock().unwrap().extend(sizes);
+        }
+        read
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.inner.local_addr()
+    }
+
+    fn max_receive_segments(&self) -> usize {
+        self.inner.max_receive_segments()
+    }
+}
+
+/// A firewall rule sees packets that the kernel merged as one, and the kernel merges them for a
+/// socket that asks for it. One send of eight packets shows whether the listener asks; a system
+/// that cannot send them at once merges none either.
+#[tokio::test]
+async fn the_kernel_merges_no_packets_for_a_listener() {
+    const PACKETS: usize = 8;
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let of_the_socket = Arc::clone(&reads);
+    let listener = Listener::start(LISTENER_KEY, |config| {
+        retry(config);
+        config.listener_socket = Some(Arc::new(move |inner| {
+            Arc::new(NotingSocket {
+                inner,
+                reads: Arc::clone(&of_the_socket),
+            })
+        }));
+    })
+    .await;
+
+    let source = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let sender = UdpSocketState::new((&source).into()).unwrap();
+    let at_once = sender.max_gso_segments().min(PACKETS);
+    let packets = unknown_version_packet().repeat(PACKETS);
+    for contents in packets.chunks(at_once * SMALLEST_INITIAL) {
+        let batch = Transmit {
+            destination: listener.address,
+            ecn: None,
+            contents,
+            segment_size: Some(SMALLEST_INITIAL),
+            src_ip: None,
+        };
+        sender.try_send((&source).into(), &batch).unwrap();
+    }
+    until_the_listener_read_everything(listener.address).await;
+
+    let source = source.local_addr().unwrap();
+    let reads = reads.lock().unwrap();
+    let sizes: Vec<usize> = reads
+        .iter()
+        .filter(|(from, _)| *from == source)
+        .map(|(_, size)| *size)
+        .collect();
+    assert_eq!(sizes, [SMALLEST_INITIAL; PACKETS]);
 }
 
 // ---- The defaults ----

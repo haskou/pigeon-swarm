@@ -30,6 +30,7 @@ use super::{
     peer_cache::PeerCacheArgs,
     port_range::PortRangeArgs,
     private_networks::PrivateNetworkArgs,
+    relay::RelayArgs,
     verification_limits::VerificationArgs,
     write::WriteArgs,
 };
@@ -118,6 +119,7 @@ pub(super) fn config(matches: &mut ArgMatches) -> Result<Config, ExtractError> {
         node_proof: NodeProofArgs::from_matches(matches)?,
         peer_cache: PeerCacheArgs::from_matches(matches)?,
         dial: DialArgs::from_matches(matches)?,
+        relay: RelayArgs::from_matches(matches)?,
         status_interval_secs: required::<u64>(matches, id::STATUS_INTERVAL_SECS)?,
         status_max_age_secs: required::<u64>(matches, id::STATUS_MAX_AGE_SECS)?,
     })

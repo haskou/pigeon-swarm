@@ -425,6 +425,7 @@ async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let sweeping = tokio::spawn(run_expiry_sweep(mailbox_v1.intro, sweep_interval));
 
     let (events, report) = mpsc::unbounded_channel();
+    let publisher = publisher.counting_relayed(node.relayed_bytes());
     let publishing = tokio::spawn(publisher.run(report, |event| {
         if let NodeEvent::Listening(addr) = event {
             println!("LISTEN {addr}");

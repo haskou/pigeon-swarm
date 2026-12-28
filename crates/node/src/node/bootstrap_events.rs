@@ -55,7 +55,9 @@ impl Node {
                 let changed = self.bootstrap.identified(connection_id, peer_id, &info);
                 Self::report_authenticated(changed, events);
             }
-            GateEvent::Inner(BehaviourEvent::Identify(_) | BehaviourEvent::Gate(_)) => {}
+            GateEvent::Inner(
+                BehaviourEvent::Identify(_) | BehaviourEvent::Gate(_) | BehaviourEvent::Relay(_),
+            ) => {}
         }
     }
 }

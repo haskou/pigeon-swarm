@@ -12,7 +12,8 @@
 #
 # The rule is loaded in the network namespace of the node, by a sidecar that shares
 # it; no rule of the host is read or changed. The floods come from loopback addresses of
-# that namespace, which pass the same hook as the packets of the network.
+# that namespace, which pass the same hook as the packets of the network. The packets that
+# the kernel can merge come from a container of their own, over a virtual cable to the node.
 #
 # Exit code: 0 every case passed, 1 a case failed, 2 a setup problem.
 set -eu
@@ -29,11 +30,17 @@ m2_load
 QF_IMAGE="${E2E_NFTABLES_IMAGE:-pigeon-e2e-nftables:e2e}"
 QF_SIDECAR=$F01_PREFIX-filter
 QF_ALONE=$F01_PREFIX-alone
+QF_FAR=$F01_PREFIX-far
+# The two ends of the cable, from the range for tests between networks (RFC 2544).
+QF_NODE_END=198.18.0.1
+QF_FAR_END=198.18.0.2
 QF_SHARE=$F01_PREFIX-share
 QF_NODE=$(m2_container pub1)
 # The limits of the rule, which the cases hold it to.
 SOURCE_RATE=50
 SOURCE_BURST=100
+# A free port of the node, for the control with a receiver that asks for merged packets.
+MERGED_PORT=4002
 # The longest text of a message; a run that sends one takes about 70 packets.
 MESSAGE_BYTES=60000
 MESSAGES=80
@@ -78,10 +85,11 @@ qf_count() {
 
 # qf_drops: every drop counter of the node, in one line.
 qf_drops() {
-  echo "$(qf_count "$QF_SIDECAR" fragments) $(qf_count "$QF_SIDECAR" over_source_rate) $(qf_count "$QF_SIDECAR" over_port_rate)"
+  echo "$(qf_count "$QF_SIDECAR" fragments) $(qf_count "$QF_SIDECAR" over_source_rate)"
 }
 
 qf_packets() { docker exec "$QF_SIDECAR" python3 /usr/local/bin/quic_packets.py "$@"; }
+qf_far_packets() { docker exec "$QF_FAR" python3 /usr/local/bin/quic_packets.py "$@"; }
 qf_flood_start() { docker exec -d "$QF_SIDECAR" python3 /usr/local/bin/quic_packets.py flood "$@"; }
 
 # qf_rises <counter>: the counter of the node goes up within 5 s.
@@ -140,11 +148,13 @@ qf_connects() {
 # qf_one_source <packets> <argument of quic_packets.py>...: that many Initials from one
 # source against a fresh rule. 0 when each was counted as an Initial, as one whole
 # packet, and only the share of one source passed.
-qf_one_source() {
-  qo_sent=$1; shift
+qf_one_source() { qf_one_source_by qf_packets "$@"; }
+# qf_one_source_by <sender> <packets> <argument of quic_packets.py>...
+qf_one_source_by() {
+  qo_by=$1; qo_sent=$2; shift 2
   qf_load "$QF_SIDECAR" "$QF_RULE"
   qo_start=$(date +%s)
-  qf_packets "$@" >"$F01_DIR/one-source.txt" || die "the packets were not sent"
+  "$qo_by" "$@" >"$F01_DIR/one-source.txt" || die "the packets were not sent"
   qo_seconds=$(($(date +%s) - qo_start + 1))
   qf_one_source_figures "$qo_sent"
   [ "$qo_seen" -eq "$qo_sent" ] || return 1
@@ -170,6 +180,21 @@ qf_unmatched() {
   [ "$qo_dropped" -eq 0 ]
 }
 
+# qf_merged: the control of E6. A receiver that asks for merged packets listens on a free port
+# of the node: a changed rule for that port sees nearly none of the Initials.
+qf_merged() {
+  qf_load "$QF_SIDECAR" "$QF_RULE"
+  docker exec -d "$QF_SIDECAR" python3 /usr/local/bin/quic_packets.py receive-merged "$MERGED_PORT"
+  f01_wait_for "the receiver of merged packets" 5 qf_receives || return 1
+  qf_far_packets bursts "$QF_NODE_END" "$MERGED_PORT" 20 >"$F01_DIR/merged.txt" || die "the packets were not sent"
+  qf_one_source_figures 980
+  [ "$(cat "$F01_DIR/merged.txt")" = "sent=980" ] || return 1
+  # The kernel can end a burst early and start a second packet, which begins with an Initial.
+  [ "$qo_seen" -le 20 ] || return 1
+  [ "$qo_dropped" -eq 0 ]
+}
+qf_receives() { docker exec "$QF_SIDECAR" grep -q -i ":$(printf '%04X' "$MERGED_PORT") " /proc/net/udp; }
+
 # qf_member: the member sends its messages on connections that the rule never touches.
 qf_member() {
   qf_load "$QF_SIDECAR" "$QF_RULE"
@@ -184,10 +209,12 @@ qf_member() {
   qm_other=$(($(qf_count "$QF_SIDECAR" to_port quic_filter_probe) - qm_all - qm_initials))
   qm_drops=$(qf_drops)
   QF_FIGURES="$MESSAGES messages: $qm_other other packets, $qm_initials Initials for $qm_connects connections, drops $qm_drops"
-  [ "$qm_drops" = "0 0 0" ] || return 1
+  [ "$qm_drops" = "0 0" ] || return 1
   [ "$qm_other" -gt 5000 ] || return 1
-  # A connection takes 2 Initials for its opening message and at most 3 more.
-  [ "$qm_initials" -ge $((2 * qm_connects)) ] || return 1
+  # A connection takes 5 Initials: 2 for its opening message, the same 2 after the Retry of the
+  # node, and 1 more. On one host each pair is sent as one packet and counts once, which leaves
+  # 3; without the Retry it is 2.
+  [ "$qm_initials" -ge $((3 * qm_connects)) ] || return 1
   [ "$qm_connects" -gt 0 ] || return 1
   [ "$qm_initials" -le $((5 * qm_connects)) ]
 }
@@ -220,20 +247,6 @@ qf_fragments() {
   [ "$qg_dropped" -eq "$2" ]
 }
 
-# qf_many_sources: 250 sources, each under its own limit, are over the limit in all;
-# a new account is made over TCP from start to end of that flood.
-qf_many_sources() {
-  qf_load "$QF_SIDECAR" "$QF_RULE"
-  qf_flood_start c3 250 600000 10000
-  qf_rises over_port_rate || return 1
-  F01_ADDR=$QF_TCP_ADDR
-  f01_create "$F01_DIR/create-flooded" "$F01_SERVED_HEX" c.db
-  F01_ADDR=$QF_QUIC_ADDR
-  if [ "$F01_RC" -ne 0 ]; then cat "$F01_DIR/create-flooded/stderr" >&2; return 1; fi
-  qf_rises over_port_rate || return 1
-  QF_FIGURES="$(qf_count "$QF_SIDECAR" over_port_rate) Initials over the limit in all, $(qf_count "$QF_SIDECAR" over_source_rate) over that of a source, and an account was made over TCP"
-}
-
 # qf_flood_over: no flood of an earlier case runs.
 qf_flood_over() {
   if docker exec "$QF_SIDECAR" pkill -f quic_packets.py; then sleep 1; fi
@@ -254,7 +267,7 @@ qf_case() {
 cleanup_run() {
   cr_rc=0
   {
-    m2_cleanup_owned QUIC-filter "$QF_SIDECAR $QF_ALONE" "" || cr_rc=1
+    m2_cleanup_owned QUIC-filter "$QF_FAR $QF_SIDECAR $QF_ALONE" "" || cr_rc=1
     m2_cleanup_extra || cr_rc=1
     m2_cleanup_owned QUIC-filter "" "$QF_SHARE" || cr_rc=1
     f01_cleanup || cr_rc=1
@@ -271,13 +284,29 @@ teardown() {
   exit "$rc"
 }
 
-# qf_sidecar <name> <network>: a container that loads rules and sends packets there.
+# qf_sidecar <name> <network> [process namespace]: a container that loads rules and sends packets there.
 qf_sidecar() {
   docker run -d --name "$1" --network "$2" --init --read-only \
     --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW --security-opt no-new-privileges:true \
-    --pids-limit 64 --memory 256m "$QF_IMAGE" >"$F01_DIR/$1-run.log" 2>&1 \
+    --pids-limit 64 --memory 256m ${3:+--pid "$3"} "$QF_IMAGE" >"$F01_DIR/$1-run.log" 2>&1 \
     || { cat "$F01_DIR/$1-run.log" >&2; die "cannot start $1"; }
   f01_own "$1"
+}
+
+# qf_cable: a cable from the far container to the namespace of the node, which is that of
+# process 1 there. As between two machines, the sender puts single packets on it, and the end of
+# the node merges those of one source when their receiver asks for it. Without `tso off` a
+# virtual cable never offers its packets for merging; the network of Docker never does.
+qf_cable() {
+  {
+    docker exec "$QF_FAR" ip link add cable type veth peer name cable netns 1 \
+      && docker exec "$QF_FAR" ip address add "$QF_FAR_END/30" dev cable \
+      && docker exec "$QF_FAR" ethtool -K cable tx-udp-segmentation off gso off tso off \
+      && docker exec "$QF_FAR" ip link set cable up \
+      && docker exec "$QF_SIDECAR" ip address add "$QF_NODE_END/30" dev cable \
+      && docker exec "$QF_SIDECAR" ethtool -K cable gro on \
+      && docker exec "$QF_SIDECAR" ip link set cable up
+  } >"$F01_DIR/cable.log" 2>&1 || { cat "$F01_DIR/cable.log" >&2; die "cannot make the cable"; }
 }
 
 f01_prefix_ok "$F01_PREFIX" || die "E2E_QUIC_FILTER_PREFIX='$F01_PREFIX' is not usable (reason above)"
@@ -292,6 +321,7 @@ mkdir "$F01_DIR" || die "cannot create $F01_DIR"
 qf_rule_of_guide docs/guide/node.md >"$F01_DIR/rule.nft" || die "docs/guide/node.md does not hold the rule exactly once"
 qf_variant fixed-bit-only 's/& 0xb0 == 0x80/\& 0xf0 == 0xc0/'
 qf_variant no-fragment-lines '/counter name fragments drop/d'
+qf_variant merged-port "s/^define quic_port = .*/define quic_port = $MERGED_PORT/"
 
 trap teardown EXIT
 trap 'exit 130' INT TERM
@@ -320,6 +350,8 @@ QF_MESSAGE=$(f01_random 'A-Za-z0-9' "$MESSAGE_BYTES")
 
 qf_sidecar "$QF_SIDECAR" "container:$QF_NODE"
 qf_sidecar "$QF_ALONE" none
+qf_sidecar "$QF_FAR" none "container:$QF_SIDECAR"
+qf_cable
 # Counts every packet to the port, before the rule: the table of the test, not of the guide.
 printf 'table inet quic_filter_probe {\n  counter to_port { }\n  chain prerouting {\n    type filter hook prerouting priority -310; policy accept;\n    udp dport %s counter name to_port\n  }\n}\n' "$F01_PORT" \
   | docker exec -i "$QF_SIDECAR" nft -f - || die "nft refused the counter of the test (reason above)"
@@ -332,14 +364,15 @@ qf_case "E3 the packets of a connected member never match" "$GUIDE_RULE" qf_memb
 qf_case "E4 a member connects and sends while another source floods" "$GUIDE_RULE" qf_second_source
 qf_case "E5 fragments are dropped" "$GUIDE_RULE" qf_fragments 0 300
 qf_case "E5 fragments that the host puts together are held to the share of their source" "$GUIDE_RULE" qf_one_source 300 fragments-unheard 300
-qf_case "E6 many sources meet the limit in all, and TCP still works" "$GUIDE_RULE" qf_many_sources
+qf_case "E6 Initials behind a packet of an open connection are held to the share of their source" "$GUIDE_RULE" qf_one_source_by qf_far_packets 980 bursts "$QF_NODE_END" "$F01_PORT" 20
 qf_case "E7 control of E2: a match that wants the fixed bit set sees none of them" "$F01_DIR/fixed-bit-only.nft" qf_unmatched
 qf_case "E7 control of E5: without the fragment lines all arrive" "$F01_DIR/no-fragment-lines.nft" qf_fragments 300 0
+qf_case "E7 control of E6: for a receiver that asks for merged packets the rule sees nearly none of them" "$F01_DIR/merged-port.nft" qf_merged
 
 trap - EXIT
 cleanup_run || exit 2
 if [ "$FAILS" -gt 0 ]; then
-  log "$FAILS of 9 cases failed; artifacts in $ART"
+  log "$FAILS of 10 cases failed; artifacts in $ART"
   exit 1
 fi
-log "9 cases passed; artifacts in $ART"
+log "10 cases passed; artifacts in $ART"

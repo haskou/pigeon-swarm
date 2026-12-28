@@ -10,7 +10,12 @@ use libp2p::{
 use pigeon_net::dial_filter::DialPolicy;
 
 use super::VerifiedOutbound;
-use crate::{identity::test_keypair, node_proof::ConnectionClass, peer_cache::address::dialable};
+use crate::{
+    connection_gate::punched,
+    identity::test_keypair,
+    node_proof::ConnectionClass,
+    peer_cache::{address::dialable, test_builders::dialer},
+};
 
 fn address(host: u8, peer: PeerId) -> Multiaddr {
     Multiaddr::empty()
@@ -57,4 +62,24 @@ fn record_addresses_pinned_elsewhere_are_dropped_and_repeats_join_once() {
     )
     .unwrap();
     assert_eq!(success.addresses, vec![address(1, peer), address(3, peer)]);
+}
+
+#[test]
+fn a_connection_that_the_peer_made_this_node_open_proves_no_dial() {
+    let keypair = test_keypair();
+    let peer = keypair.public().to_peer_id();
+    let record = PeerRecord::new(&keypair, vec![]).unwrap();
+    let is_success = |point: &ConnectedPoint| {
+        VerifiedOutbound::new(
+            point,
+            peer,
+            ConnectionClass::Node,
+            &record,
+            DialPolicy::Public,
+        )
+        .is_some()
+    };
+
+    assert!(is_success(&dialer(address(1, peer))), "an own dial");
+    assert!(!is_success(&punched(address(1, peer))));
 }

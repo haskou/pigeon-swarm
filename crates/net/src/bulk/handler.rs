@@ -151,6 +151,13 @@ impl BulkHandler {
     }
 }
 
+impl Drop for BulkHandler {
+    /// The connection is gone. The inbound streams do the same for themselves.
+    fn drop(&mut self) {
+        self.outbound.end_with_connection();
+    }
+}
+
 impl ConnectionHandler for BulkHandler {
     type FromBehaviour = BulkCommand;
     type ToBehaviour = BulkEvent;

@@ -5,8 +5,8 @@
 //! Byte 0 of an input picks the decoder of the family (modulo the number of decoders), the rest is
 //! the input that decoder reads. Each decoder must keep the oracles below that apply to it; the
 //! families `yamux_frames` and `tls_certificate` hold oracles of their own instead (C7 to C11, in
-//! their modules), and a certificate has more than one accepted encoding, so C1 does not hold
-//! there. A decoder must
+//! their modules), `blocks_wire` holds one beside them (C12, in its module), and a certificate has
+//! more than one accepted encoding, so C1 does not hold there. A decoder must
 //! - never panic, on any input (any panic aborts under libFuzzer and writes the artifact);
 //! - re-encode an input it accepts to the same bytes with the product's own encoder (oracle C1):
 //!   one value, one encoding;
@@ -42,6 +42,7 @@ use pigeon_proto::identity_records::IDENTITY_PQ_PUBLIC_KEY_BYTES;
 
 use crate::breach::{Breach, harness_fault};
 
+pub mod blocks_wire;
 pub mod contact_card;
 pub mod directory_wire;
 pub mod grants_and_proofs;

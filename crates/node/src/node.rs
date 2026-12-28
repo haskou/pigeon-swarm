@@ -17,7 +17,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicU64},
     time::{Duration, Instant},
 };
 
@@ -47,6 +47,7 @@ use crate::{
     peer_cache::PeerCache,
     port_registry::{PortLease, PortRegistry},
     registry::rate::RegisterLimiter,
+    relay::server::{RelayAddresses, RelayServer},
 };
 
 mod bootstrap_events;
@@ -60,6 +61,7 @@ mod mailbox_jobs;
 mod mailbox_v1_events;
 mod network_events;
 mod notify_events;
+mod relay_events;
 mod request_policy;
 mod response_budget;
 mod swarm;
@@ -70,7 +72,7 @@ pub(crate) use listen_port::reserve as reserve_listen_port;
 use mailbox_jobs::MailboxJobs;
 use request_policy::RequestPolicy;
 pub use swarm::{
-    Behaviour, BehaviourEvent, NodeError, NodeSwarm, ReadBudgets, SwarmProof,
+    Behaviour, BehaviourEvent, NodeError, NodeSwarm, ReadBudgets, SwarmProof, SwarmTimeouts,
     build_swarm_with_identity,
 };
 pub(crate) use swarm::{IDENTIFY_PROTOCOL_VERSION, agent_version};
@@ -126,6 +128,10 @@ pub struct Node {
     /// The peer cache, the addresses of the invitation the node was started
     /// with, and the rounds of dials that join them (ADR 0010).
     bootstrap: Bootstrap,
+    /// The addresses of the circuit relay, on a node that runs one.
+    relay: Option<RelayAddresses>,
+    /// The bytes that the circuit relay passed on; stays 0 on a node that runs none.
+    relayed_bytes: Arc<AtomicU64>,
     /// The port of each listener, held in the registry for as long as the
     /// listener lives.
     port_leases: HashMap<ListenerId, PortLease>,
@@ -149,9 +155,9 @@ fn swarm_proof(
     })
 }
 
-/// Warns once for every listen address that is not plain TCP: only a firewall rule of
-/// the host bounds what spoofed QUIC Initials cost the node, so an owner who turns QUIC on
-/// is told where the rule is. Called at start, never per connection: no network input
+/// Warns once for every listen address that is not plain TCP: only a firewall rule of the
+/// host bounds what QUIC handshakes from real addresses cost the node, so an owner who
+/// turns QUIC on is told where the rule is. Called at start, never per connection: no network input
 /// writes this line, and it holds the owner's own address and no secret.
 fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
     for address in addresses
@@ -160,7 +166,8 @@ fn warn_about_udp_listeners(addresses: &[Multiaddr]) {
     {
         tracing::warn!(
             "QUIC listener on {address}: this node cannot limit what a flood of QUIC handshakes \
-             costs it; load the firewall rule of docs/guide/node.md, QUIC listener, on the host"
+             from real addresses costs it; load the firewall rule of docs/guide/node.md, \
+             QUIC listener, on the host"
         );
     }
 }
@@ -212,10 +219,24 @@ impl Node {
             config.parking_limits().total,
         );
         let proof = swarm_proof(config, identity, own)?;
+        let relayed_bytes = Arc::default();
+        let relay = config
+            .relay_limits()
+            .map_err(NodeError::build)?
+            .map(|limits| RelayServer {
+                limits,
+                prefixes: gate.limits.prefixes,
+                relayed_bytes: Arc::clone(&relayed_bytes),
+            });
+        let relay_addresses = relay
+            .is_some()
+            .then(|| RelayAddresses::new(config.dial_policy()));
         let mut swarm = build_swarm_with_identity(
             identity,
-            config.request_timeout(),
-            config.idle_connection_timeout(),
+            SwarmTimeouts {
+                request: config.request_timeout(),
+                idle_connection: config.idle_connection_timeout(),
+            },
             gate.clone(),
             config.streams_per_connection_cap(),
             ReadBudgets {
@@ -223,6 +244,7 @@ impl Node {
                 directory: ByteBudget::new(directory_budgets.read_bytes()),
             },
             proof,
+            relay,
         )?;
         warn_about_udp_listeners(&config.listen);
         let mut port_leases = HashMap::new();
@@ -253,6 +275,8 @@ impl Node {
             networks: None,
             connected: HashSet::new(),
             bootstrap: Bootstrap::idle(gate.limits.handshake_timeout + proof.policy.deadline),
+            relay: relay_addresses,
+            relayed_bytes,
             port_leases,
         })
     }
@@ -332,6 +356,7 @@ impl Node {
                 _ = redial.tick() => {
                     self.dial_missing_peers();
                     self.dial_bootstrap();
+                    self.say_if_the_relay_stays_off();
                 }
                 _ = summary.tick() => self.flush_summaries(),
                 event = self.swarm.select_next_some() => self.on_swarm_event(event, &events),
@@ -379,11 +404,13 @@ impl Node {
     ) {
         match event {
             SwarmEvent::NewListenAddr { address, .. } => {
+                self.relay_listens(&address);
                 let full = with_local_peer_id(address, self.local_peer_id());
                 tracing::info!(addr = %full, "listening");
                 let _ = events.send(NodeEvent::Listening(full));
             }
             SwarmEvent::ExpiredListenAddr { address, .. } => {
+                self.relay_stops_listening(&address);
                 let full = with_local_peer_id(address, self.local_peer_id());
                 tracing::warn!(addr = %full, "listen address expired");
                 let _ = events.send(NodeEvent::StoppedListening(full));
@@ -397,6 +424,7 @@ impl Node {
                 // (a QUIC listener turned off, networks design section 4.2.3 rule 9).
                 self.port_leases.remove(&listener_id);
                 for address in addresses {
+                    self.relay_stops_listening(&address);
                     let full = with_local_peer_id(address, self.local_peer_id());
                     tracing::warn!(addr = %full, "listener closed");
                     let _ = events.send(NodeEvent::StoppedListening(full));

@@ -7,6 +7,8 @@
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol};
 
+use crate::connection_gate::ConnectionPath;
+
 /// Why an address is not the direct TCP address of the expected peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AddressRefusal {
@@ -40,10 +42,7 @@ pub fn check_tcp_address(
     address: &Multiaddr,
     expected_peer: Option<PeerId>,
 ) -> Result<(), AddressRefusal> {
-    if address
-        .iter()
-        .any(|component| component == Protocol::P2pCircuit)
-    {
+    if ConnectionPath::outbound(address) == ConnectionPath::Relayed {
         return Err(AddressRefusal::Relayed);
     }
     let mut components = address.iter();

@@ -58,6 +58,11 @@ exclude = ["spikes", "tools", "vendor"]
 # F10, F11 and section 3.3.1, E2) and a socket that keeps a refused Retry: see
 # `vendor/libp2p-quic/PIGEON-PATCH.md`.
 #
+# `libp2p-relay` 0.22.0 is vendored with an exact byte cap and a byte counter, with
+# the places at the relay given by the program that runs it, with one clock for a
+# circuit, and without the panics and foreign addresses that a peer or a relay could
+# cause: see `vendor/libp2p-relay/PIGEON-PATCH.md`. Only `pigeon-node` turns it on.
+#
 # `dioxus-desktop` 0.7.10 is vendored with code removed and its page closed (no
 # socket for the UI, own-page checks, a content security policy, a closed list of
 # files, no data on disk): see `vendor/dioxus-desktop/PIGEON-PATCH.md` and ADR
@@ -75,6 +80,7 @@ exclude = ["spikes", "tools", "vendor"]
 yamux = { path = "vendor/yamux" }
 libp2p-tls = { path = "vendor/libp2p-tls" }
 libp2p-quic = { path = "vendor/libp2p-quic" }
+libp2p-relay = { path = "vendor/libp2p-relay" }
 dioxus-desktop = { path = "vendor/dioxus-desktop" }
 dioxus-interpreter-js = { path = "vendor/dioxus-interpreter-js" }
 muda = { path = "vendor/muda" }

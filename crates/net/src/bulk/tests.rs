@@ -8,7 +8,7 @@ mod bench;
 mod clock;
 mod consumer;
 mod limits;
-mod network;
+pub(crate) mod network;
 mod outbound;
 mod places;
 mod relay;
@@ -26,13 +26,13 @@ const STALL: Duration = Duration::from_secs(30);
 const LATE: Duration = Duration::from_secs(29);
 
 const SECOND: Duration = Duration::from_secs(1);
-const MILLISECOND: Duration = Duration::from_millis(1);
+pub(crate) const MILLISECOND: Duration = Duration::from_millis(1);
 
 const PROTOCOL: StreamProtocol = StreamProtocol::new("/bulk-test/one");
 const OTHER_PROTOCOL: StreamProtocol = StreamProtocol::new("/bulk-test/two");
 
 /// The last moment before `time`.
-fn just_before(time: Duration) -> Duration {
+pub(crate) fn just_before(time: Duration) -> Duration {
     time.checked_sub(MILLISECOND).expect("a millisecond")
 }
 

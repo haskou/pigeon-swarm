@@ -392,10 +392,10 @@ does: `rusqlite` with `bundled-sqlcipher-vendored-openssl` makes `libsqlite3-sys
    The UI runtime draws no random number at run time and holds no key: the copy has no socket to protect.
 7. **Security advisories cover the patched copies too.** `cargo-deny` matches an advisory only against a package that
    comes from a registry, and Cargo gives a path package no source, so its run over the product graph passes over
-   `vendor/yamux`, `vendor/libp2p-tls`, `vendor/libp2p-quic`, `vendor/dioxus-desktop`, `vendor/dioxus-interpreter-js` and
-   `vendor/muda`. `vendor/released.json` names the crates.io release that each copy is made from, and `just deny` checks
+   `vendor/yamux`, `vendor/libp2p-tls`, `vendor/libp2p-quic`, `vendor/libp2p-relay`, `vendor/dioxus-desktop`,
+   `vendor/dioxus-interpreter-js` and `vendor/muda`. `vendor/released.json` names the crates.io release that each copy is made from, and `just deny` checks
    those releases in a run of its own, with the `[advisories]` section of `deny.toml` and without a network. The file is a
-   `cargo metadata` document written by hand: it adds nothing to `Cargo.lock`, and the check downloads none of the six
+   `cargo metadata` document written by hand: it adds nothing to `Cargo.lock`, and the check downloads none of the seven
    crates. The recipe is red when a release has a published advisory (a vulnerability, unsound code or an unmaintained crate), when the
    version in the file differs from the manifest of the copy, and when a copy is missing from the file. An advisory
    names the release, not the copy, so a copy that already carries the fix is red as well until it moves to the fixed

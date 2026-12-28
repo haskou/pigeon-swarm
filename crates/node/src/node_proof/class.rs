@@ -17,6 +17,7 @@ use pigeon_net::{
 use pigeon_proto::mailbox_v1::notify::NotifyKind;
 
 use super::codec::PROTOCOL_ID;
+use crate::connection_gate::ConnectionPath;
 
 /// The class of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,21 +143,27 @@ pub enum Outbound {
 /// | node | client, other | refuse | forward | forward | open | none |
 /// | client | client | refuse | forward | refuse | drop | none |
 /// | closed | nothing | refuse | refuse | refuse | drop | none |
+///
+/// A connection through a relay offers no other stream and never takes one, so nobody asks
+/// this node for a relay over a relay.
 #[derive(Debug, Clone, Copy)]
 pub struct ClassState {
     inbound_connection: bool,
     role: ProofRole,
+    path: ConnectionPath,
     class: ConnectionClass,
 }
 
 impl ClassState {
     /// A connection that was just established: `inbound_connection` is whether
-    /// the remote end dialed this node, `role` the proof role of this end.
+    /// the remote end dialed this node, `role` the proof role of this end, `path` whether
+    /// the connection runs through a relay.
     #[must_use]
-    pub const fn new(inbound_connection: bool, role: ProofRole) -> Self {
+    pub const fn new(inbound_connection: bool, role: ProofRole, path: ConnectionPath) -> Self {
         Self {
             inbound_connection,
             role,
+            path,
             class: ConnectionClass::Undecided,
         }
     }
@@ -173,10 +180,33 @@ impl ClassState {
         self.role
     }
 
+    /// Whether the connection runs through a relay.
+    #[must_use]
+    pub const fn path(&self) -> ConnectionPath {
+        self.path
+    }
+
+    /// Whether a connection with this path carries inbound streams of `kind` at all.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    const fn path_carries(self, kind: StreamKind) -> bool {
+        match (self.path, kind) {
+            (
+                ConnectionPath::Direct,
+                StreamKind::Proof | StreamKind::Client | StreamKind::Other,
+            )
+            | (ConnectionPath::Relayed, StreamKind::Proof | StreamKind::Client) => true,
+            (ConnectionPath::Relayed, StreamKind::Other) => false,
+        }
+    }
+
     /// Whether the handler offers protocols of `kind` to a new inbound stream.
     #[must_use]
-    #[deny(clippy::wildcard_enum_match_arm)]
     pub const fn listens_for(&self, kind: StreamKind) -> bool {
+        self.path_carries(kind) && self.class_listens_for(kind)
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
+    const fn class_listens_for(self, kind: StreamKind) -> bool {
         match self.class {
             ConnectionClass::Undecided => match (self.role, kind) {
                 (ProofRole::Answers, StreamKind::Proof) => true,
@@ -213,6 +243,15 @@ impl ClassState {
     /// earlier class, so every stream is judged again here.
     #[deny(clippy::wildcard_enum_match_arm)]
     pub const fn on_inbound(&mut self, kind: StreamKind) -> Inbound {
+        let fate = self.class_on_inbound(kind);
+        match fate {
+            Inbound::Forward | Inbound::Hold if !self.path_carries(kind) => Inbound::Refuse,
+            Inbound::Forward | Inbound::Hold | Inbound::Refuse | Inbound::Close => fate,
+        }
+    }
+
+    #[deny(clippy::wildcard_enum_match_arm)]
+    const fn class_on_inbound(&mut self, kind: StreamKind) -> Inbound {
         match self.class {
             ConnectionClass::Undecided => self.first_stream(kind),
             ConnectionClass::NodePending => match (self.role, kind) {

@@ -2,16 +2,15 @@
 //! The handshake slots kept for listed addresses: two for each address, that nobody else
 //! can take or use up, outside the shares of a source prefix until the handshake is done.
 
-use std::{
-    collections::HashSet,
-    net::{IpAddr, Ipv4Addr},
-    time::Duration,
-};
+use std::net::{IpAddr, Ipv4Addr};
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol, swarm::ConnectionId};
 
-use super::{ConnectionLedger, GateConfig, GateLimits, ListedSources, Refusal};
-use crate::connection_gate::source_prefix::PrefixLengths;
+use super::{ConnectionLedger, GateConfig, GateLimits, Refusal};
+use crate::connection_gate::{
+    ListedSources,
+    test_support::{WIDE_BY_IPV4_24, gate_config},
+};
 
 /// The defaults of the node, with an IPv4 prefix of 24 bits, so that a listed IPv4
 /// address has strangers in its prefix too.
@@ -26,12 +25,7 @@ const LIMITS: GateLimits = GateLimits {
     max_incoming_per_ipv6_48: 16,
     max_pending_per_ipv6_32: 32,
     max_incoming_per_ipv6_32: 64,
-    peer_reserved_slots: 0,
-    handshake_timeout: Duration::from_secs(5),
-    prefixes: match PrefixLengths::new(24, 56) {
-        Ok(prefixes) => prefixes,
-        Err(_) => panic!("valid prefix lengths"),
-    },
+    ..WIDE_BY_IPV4_24
 };
 
 /// The one listed address of most tests.
@@ -67,10 +61,8 @@ fn list(hosts: &[&str]) -> ListedSources {
 
 fn ledger(limits: GateLimits, listed: &[&str]) -> ConnectionLedger {
     ConnectionLedger::from_config(GateConfig {
-        limits,
-        configured_peers: HashSet::new(),
         listed_sources: list(listed),
-        max_waiting_quic: 256,
+        ..gate_config(limits, [])
     })
 }
 
@@ -471,10 +463,8 @@ fn the_list_prints_its_length_and_no_address() {
     let listed = list(&[LISTED, LISTED_IPV6]);
     assert_eq!(format!("{listed:?}"), "ListedSources(2 addresses)");
     let gate = GateConfig {
-        limits: LIMITS,
-        configured_peers: HashSet::new(),
         listed_sources: listed,
-        max_waiting_quic: 256,
+        ..gate_config(LIMITS, [])
     };
     let shown = format!("{gate:?}");
     let ipv4: IpAddr = Ipv4Addr::new(203, 0, 113, 7).into();

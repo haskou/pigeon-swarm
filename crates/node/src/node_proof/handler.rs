@@ -43,6 +43,7 @@ use super::{
     exchange::{self, Outcome},
     upgrade::{Admitted, Dialed, GateInbound, GateOutbound, Listen},
 };
+use crate::connection_gate::ConnectionPath;
 
 /// What the handler tells the behaviour.
 #[derive(Debug)]
@@ -174,6 +175,12 @@ impl<H: ConnectionHandler> ProofHandler<H> {
     #[must_use]
     pub const fn role(&self) -> ProofRole {
         self.state.role()
+    }
+
+    /// Whether the connection runs through a relay.
+    #[must_use]
+    pub const fn path(&self) -> ConnectionPath {
+        self.state.path()
     }
 
     /// The class of the connection now.

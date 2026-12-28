@@ -159,7 +159,10 @@ verified, the node therefore offers the client and node protocols on that connec
 arrives, and holds it unread: nothing reads it and no behaviour sees it. When the exchange verifies, the held streams
 go to their behaviours; when it is refused or the deadline passes, they are dropped with the connection. The held
 streams are bounded by the stream limit of the transport and by the deadline. A connection that was dialed with the
-listener role (a hole-punch) is the answering end: it offers the proof protocol and nothing else. A stream another
+listener role (a hole-punch) is the answering end: it offers the proof protocol and nothing else.
+A connection that this node opened in the listener role counts as an incoming one everywhere: limits, bootstrap,
+peer cache, request shares. It holds no handshake slot: the gate checks the total before the dial, and every limit
+of an established connection once it is open. A stream another
 behaviour wants to open waits until the class is node; on a client-class or closed connection it is refused. The class belongs to the connection, never to the `PeerId`: a second connection of a peer that has a proof
 elsewhere is undecided, and the replica treatment and the request-rate exemption of a configured peer apply only on a
 node-class connection.

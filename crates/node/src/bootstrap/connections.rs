@@ -17,7 +17,7 @@ use libp2p::{
     swarm::ConnectionId,
 };
 
-use crate::peer_cache::pinned_peer;
+use crate::{connection_gate::OpenedBy, peer_cache::pinned_peer};
 
 /// A connection that has all its facts, handed over once.
 pub(super) struct Authenticated {
@@ -47,9 +47,9 @@ impl Facts {
         }
     }
 
-    /// Whether this node dialled the connection and it is counted.
+    /// Whether this node chose to dial the connection and it is counted.
     fn dialed_and_counted(&self) -> bool {
-        self.counted && matches!(self.point, ConnectedPoint::Dialer { .. })
+        self.counted && matches!(OpenedBy::of(&self.point), OpenedBy::ThisNode { .. })
     }
 }
 
@@ -101,7 +101,8 @@ impl Connections {
     }
 
     /// Whether this node dialled an authenticated connection to `peer`. A
-    /// connection the peer opened proves nothing of the way to it.
+    /// connection the peer opened, or made this node open, proves nothing of the
+    /// way to it.
     pub(super) fn holds_dialed(&self, peer: PeerId) -> bool {
         self.open
             .values()

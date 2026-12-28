@@ -8,7 +8,16 @@
 //! the status file whenever the listen set changes and on every interval. A
 //! node that hangs or dies stops refreshing, so its status goes stale.
 
-use std::{collections::HashSet, num::NonZeroU64, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    num::NonZeroU64,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use libp2p::Multiaddr;
 use pigeon_crypto::clock::Clock;
@@ -41,6 +50,8 @@ pub struct StatusPublisher {
     registered_mailboxes: u64,
     /// Whether the last count read failed, to log a change once.
     count_was_readable: bool,
+    /// The bytes that the node passed on as a relay.
+    relayed_bytes: Arc<AtomicU64>,
 }
 
 impl StatusPublisher {
@@ -68,7 +79,15 @@ impl StatusPublisher {
             store_was_writable: true,
             registered_mailboxes: 0,
             count_was_readable: true,
+            relayed_bytes: Arc::default(),
         }
+    }
+
+    /// Reports the bytes that `relayed` counts as the bytes the node passed on as a relay.
+    #[must_use]
+    pub fn counting_relayed(mut self, relayed: Arc<AtomicU64>) -> Self {
+        self.relayed_bytes = relayed;
+        self
     }
 
     /// Updates the set of listen addresses and the count of authenticated
@@ -113,6 +132,7 @@ impl StatusPublisher {
             registered_mailboxes: self.read_registered_mailboxes(),
             max_mailboxes,
             authenticated_peers: self.authenticated_peers,
+            relay_bytes: self.relayed_bytes.load(Ordering::Relaxed),
         }
     }
 
@@ -322,6 +342,19 @@ mod tests {
         let text = std::fs::read_to_string(dir.path().join(STATUS_FILE)).unwrap();
         assert_eq!(NodeStatus::parse(&text).unwrap().authenticated_peers, 2);
         assert!(publisher.observe(&NodeEvent::AuthenticatedPeers(0)));
+    }
+
+    #[test]
+    fn the_relayed_bytes_of_the_node_reach_the_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let relayed = Arc::new(AtomicU64::new(0));
+        let mut publisher =
+            publisher(&dir, SwitchableStore::new()).counting_relayed(Arc::clone(&relayed));
+        assert_eq!(publisher.snapshot(1).relay_bytes, 0);
+
+        relayed.store(65_536, std::sync::atomic::Ordering::SeqCst);
+
+        assert_eq!(publisher.snapshot(2).relay_bytes, 65_536);
     }
 
     #[test]

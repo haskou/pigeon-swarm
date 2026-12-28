@@ -284,6 +284,10 @@ impl<P: Provider> Transport for GenTransport<P> {
             let endpoint = Self::new_endpoint(endpoint_config, Some(server_config), socket)?;
             (endpoint, None)
         };
+        // pigeon: Q-G, after the endpoint, because `quinn` turns merging on when it takes the
+        // socket. Both handles are one socket for the kernel.
+        #[cfg(target_os = "linux")]
+        take_packets_unmerged(&socket_c).map_err(Self::Error::from)?;
         let listener = Listener::new(
             listener_id,
             socket_c,
@@ -781,6 +785,21 @@ fn ip_to_listenaddr(
     }
     let socket_addr = SocketAddr::new(ip, endpoint_addr.port());
     Some(socketaddr_to_multiaddr(&socket_addr, version))
+}
+
+// pigeon: Q-G, a firewall rule sees merged packets as one packet and reads the first only.
+/// Has the kernel hand over each packet as it came, and not many of one source as one.
+#[cfg(target_os = "linux")]
+fn take_packets_unmerged(socket: &UdpSocket) -> io::Result<()> {
+    use nix::{
+        errno::Errno,
+        sys::socket::{setsockopt, sockopt::UdpGroSegment},
+    };
+    match setsockopt(socket, UdpGroSegment, &false) {
+        // A kernel that does not know the option merges nothing for a socket.
+        Ok(()) | Err(Errno::ENOPROTOOPT) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Tries to turn a QUIC multiaddress into a UDP [`SocketAddr`]. Returns None if the format

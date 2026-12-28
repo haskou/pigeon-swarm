@@ -2,12 +2,23 @@
 //! When a connection counts as authenticated: the handshake, the node proof
 //! and the signed record of the same peer, in any order, once.
 
+use std::{sync::Arc, time::Duration};
+
 use libp2p::{PeerId, core::PeerRecord, identity::Keypair, swarm::ConnectionId};
+use pigeon_net::dial_filter::DialPolicy;
+use pigeon_platform::clock::ManualClock;
 
 use super::Connections;
 use crate::{
+    bootstrap::{
+        Bootstrap, Dial,
+        test_support::{envelope_of, info_of},
+    },
+    connection_gate::punched,
     identity::test_keypair,
-    peer_cache::test_builders::{dial_address, dialer, listener, tcp_address},
+    peer_cache::test_builders::{
+        DAY_MS, NOW_MS, cache_of, dial_address, dialer, entry, listener, peer, tcp_address,
+    },
 };
 
 fn connection(n: usize) -> ConnectionId {
@@ -187,4 +198,41 @@ fn only_a_connection_the_node_dialled_counts_as_dialled() {
     assert!(connections.holds_any_dialed());
     connections.closed(connection(2));
     assert!(!connections.holds_any_dialed());
+}
+
+#[test]
+fn a_peer_that_made_this_node_dial_it_is_counted_and_never_as_dialled() {
+    let key = test_keypair();
+    let peer = peer_of(&key);
+    let mut connections = Connections::default();
+    connections.opened(connection(1), peer, punched(dial_address(IP, peer)));
+    connections.node_verified(connection(1));
+    connections.identified(connection(1), record_of(&key));
+
+    assert_eq!(connections.authenticated_peers(), 1);
+    assert!(!connections.holds_dialed(peer));
+    assert!(!connections.holds_any_dialed());
+}
+
+#[test]
+fn a_peer_that_made_this_node_dial_it_does_not_end_the_bootstrap_rounds() {
+    let (cached, visitor) = (peer(), peer());
+    let cache = cache_of(
+        vec![entry(cached.id, IP, NOW_MS - DAY_MS, 0)],
+        DialPolicy::Public,
+    );
+    let mut bootstrap = Bootstrap::idle(Duration::from_secs(15))
+        .with_clock(Arc::new(ManualClock::at_unix_secs(NOW_MS / 1_000)))
+        .starting_from(cache, "/dev/null/peer-cache.bin".into(), vec![]);
+    let address = dial_address([60, 1, 0, 1], visitor.id);
+    bootstrap.opened(connection(1), visitor.id, &punched(address));
+    bootstrap.node_verified(connection(1));
+    let info = info_of(&visitor.key, Some(envelope_of(&visitor.key)));
+    let count = bootstrap.identified(connection(1), visitor.id, &info);
+    assert_eq!(count, Some(1), "the status still counts the visitor");
+
+    let dials = bootstrap.tick();
+
+    let dialled: Vec<PeerId> = dials.iter().map(Dial::peer).collect();
+    assert_eq!(dialled, vec![cached.id]);
 }

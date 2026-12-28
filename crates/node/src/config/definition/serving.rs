@@ -41,7 +41,7 @@ fn address_arguments() -> [Arg; 4] {
         .action(ArgAction::Append)
         .value_delimiter(',')
         .value_parser(value_parser!(Multiaddr))
-        // TCP only: nothing in the node bounds what spoofed QUIC Initials cost it, so
+        // TCP only: nothing in the node bounds what QUIC handshakes from real addresses cost it, so
         // an owner turns the listener on knowingly (threat model section 2.9,
         // "Residual, QUIC listener turned on by its owner").
         .default_values(["/ip4/0.0.0.0/tcp/0"]),
@@ -243,8 +243,9 @@ fn connection_arguments() -> [Arg; 5] {
             "max-incoming-per-prefix",
             "MAX_INCOMING_PER_PREFIX",
             "PIGEON_MAX_INCOMING_PER_PREFIX",
-            "Most incoming connections, pending and established, from one source prefix \
-             (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections`",
+            "Most incoming connections from one source prefix: TCP from its first packet, QUIC \
+             once its handshake is done (ADR 0021 section 2.0). Must not exceed \
+             `--max-incoming-connections`",
         )
         .value_parser(value_parser!(u32))
         .default_value("16"),
@@ -286,8 +287,8 @@ fn handshake_arguments() -> [Arg; 3] {
             "HANDSHAKE_TIMEOUT_SECS",
             "PIGEON_HANDSHAKE_TIMEOUT_SECS",
             "Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR \
-             0021 section 2.0): the time a silent or spoofed connection holds a handshake \
-             slot. 2 to 10",
+             0021 section 2.0): the time a silent connection holds a handshake slot. \
+             2 to 10",
         )
         .value_parser(value_parser!(u32))
         .default_value("5"),
@@ -345,8 +346,9 @@ fn ipv6_arguments() -> [Arg; 4] {
             "max-incoming-per-ipv6-48",
             "MAX_INCOMING_PER_IPV6_48",
             "PIGEON_MAX_INCOMING_PER_IPV6_48",
-            "Most incoming connections, pending and established, from one IPv6 /48 (ADR 0021 \
-             section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32`",
+            "Most incoming connections from one IPv6 /48: TCP from its first packet, QUIC \
+             once its handshake is done (ADR 0021 section 2.0). From \
+             `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32`",
         )
         .value_parser(value_parser!(u32))
         .default_value("16"),
@@ -366,8 +368,9 @@ fn ipv6_arguments() -> [Arg; 4] {
             "max-incoming-per-ipv6-32",
             "MAX_INCOMING_PER_IPV6_32",
             "PIGEON_MAX_INCOMING_PER_IPV6_32",
-            "Most incoming connections, pending and established, from one IPv6 /32 (ADR 0021 \
-             section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-connections`",
+            "Most incoming connections from one IPv6 /32: TCP from its first packet, QUIC \
+             once its handshake is done (ADR 0021 section 2.0). From \
+             `--max-incoming-per-prefix` to `--max-incoming-connections`",
         )
         .value_parser(value_parser!(u32))
         .default_value("64"),

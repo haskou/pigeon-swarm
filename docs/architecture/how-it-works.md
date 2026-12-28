@@ -1595,10 +1595,11 @@ Source: `pigeon-store` `history`; `pigeon-sdk` `profile::history`, `handle::hist
 A node is one `libp2p` 0.57 swarm. It listens on TCP with TLS 1.3 (which authenticates the peer
 id) and Yamux. QUIC is built in, but the node listens on QUIC only on an address its owner
 passes to `--listen`, and warns once at start, because only a firewall rule on the host limits what
-a flood of QUIC handshakes costs ([node guide](../guide/node.md#quic-listener)). QUIC handshakes have
-slots of their own, so such a flood takes none of the TCP slots. The
-behaviours are `identify` (protocol version string `/pigeon/0`), `ping` and the two
-request-response protocols. A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
+a flood of QUIC handshakes from real addresses costs ([node guide](../guide/node.md#quic-listener)). A
+forged address gets no handshake: the node first asks a source to show that it receives there (a Retry
+packet). QUIC handshakes have slots of their own, so a flood takes none of the TCP slots. The
+behaviours are the connection gate, `identify` (protocol version string `/pigeon/0`), the two
+request-response protocols (mailbox and directory) and the notify streams. A client must dial an address that ends in `/p2p/<peer-id>`, so the TLS
 handshake proves it reached the right node.
 
 For each private network that its owner lists, the node runs one more swarm, with an identity, a port and

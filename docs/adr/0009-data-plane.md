@@ -6,11 +6,11 @@
   known gap, not a pass. As decided on 2026-10-23 (ADR 0003 section 6): QUIC on a private network is optional per
   network, off by default, and turning it on shows a warning of what it reveals; the default "off" stands (2.4).
 - Amended 2026-12-10: the block protocol also carries the holder probe `Have` and the 69-byte capacity challenge
-  request with its 32-byte answer; their rules are sections 2.1 and 2.4 of
+  request with its 32-byte answer, each as a request kind of its own; their rules are sections 2.1 and 2.4 of
   [ADR 0033](0033-swarm-placement-capacity-and-loss.md) (Accepted, not built).
-- Spec: the block-protocol configuration is not built yet and its design is not published yet. The conditions are in
-  section 2.5, the E1 host rule and the other DoS limits in ADR 0003 section 3.3.1, and the QUIC switch and its default in
-  ADR 0003 section 3.6.
+- Spec: the block protocol and the download from several nodes at once are section 2.9. The conditions are in section
+  2.5, the E1 host rule and the other DoS limits in ADR 0003 section 3.3.1, and the QUIC switch and its default in ADR
+  0003 section 3.6.
 - Inputs: spike S7 report (not in the public tree; its section 5 is the proposal this ADR adopts), the membership gate
   (ADR 0003 section 3.3, not built yet), ADR 0003 section 3.3.1 (the residual), ADR 0003 section 3.6, spike S3 report
 - Evidence: spike code `spikes/s7/` (throwaway, not in the public tree, never imported by a product crate), raw results
@@ -60,12 +60,12 @@ spread) Cubic QUIC would be 1.7x and only BBR would pass.
 ### 2.1 The protocol
 
 The winner is **our own block protocol on a libp2p stream** (the first candidate of section 1). The verification
-of each block and the manifest are built (below). The request and response are not built yet and their design is not
-published yet; the work is planned for milestone M2.
+of each block, the manifest, the request and answer and the download from several nodes (section 2.9) are built. No
+node serves blocks yet.
 
 - It is an application protocol on a libp2p stream. Parallel download takes ranges from a shared queue over **one
-  connection per replica** with several streams each. The range size and the number of streams are the
-  configuration S7 measured, **not** decided values (not built yet); the block size has a fixed range (below).
+  connection per replica** with several streams each. The range size and the number of streams are in
+  section 2.9; the block size has a fixed range (below).
 - It runs on whatever transport the network has (not built yet): QUIC where the node's QUIC listener is on, and
   TCP with TLS and Yamux otherwise, which is the default `--listen` until the distributed DoS run of
   milestone M5 ([decision row](0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)); in private networks by default, TCP with `pnet`, TLS and Yamux. One stack, one
@@ -140,32 +140,32 @@ follows. The choice of winner does not change.
    a measurement of it is needed (not built yet).
 2. Enable QUIC per network by policy, as ADR 0003 section 3.6 already allows (accepted 2026-10-23, ADR 0003 section 6,
    question 1). The switch is **not offered in the UI, CLI or SDK until the precondition of ADR 0003 section 3.6 is met**:
-   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (all three are built, with Retry still off).
-3. Revisit the default after the upstream pull request and a run with Retry on (2.5 b and c), through a new
+   conditions 2.5 b, c and f: the vendored patch built, the Retry connect failures closed, and E1 on Initials built (all three hold: the patch and E1 are built, E1 for senders on other machines, the node runs with Retry on, and the run in row c shows the failures closed).
+3. Revisit the default after the upstream pull request (2.5 b; the run with Retry on is in 2.5 c), through a new
    decision row of ADR 0003. Until then the default is off (decided 2026-10-23, with ADR 0003 section 6, question 3).
 
 ### 2.5 Required work, in order (the conditions of the S7 verdict)
 
-Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. Rows b and f are
-built: the patch is in the product, its pull request is prepared, not sent, and the node sets `max_incoming`. The fix of
-row c is in that patch; the node does not turn Retry on yet.
+Each row is a condition of the configuration S7 measured, with the finding behind it and what must be built. Rows b, c and f
+are built: the patch is in the product, its pull request is prepared, not sent, and the node sets `max_incoming` and turns
+Retry on.
 
 | # | Finding | Condition |
 |---|---|---|
 | a | `libp2p-stream 0.5.0-alpha` drops inbound streams when its accept channel is full (`mpsc::channel(0)`, capacity 1; "Channel is full, dropping inbound stream"; 0 to 8 of 256 requests per GiB in S7) | The product uses its own `ConnectionHandler` for the stream protocol, with a bounded queue and backpressure, and a test that floods inbound streams and loses none. Built: section 2.8; the node does not use it yet |
-| b | libp2p-quic: Cubic is the released default and collapses on every loss event | A vendored, pinned patch of libp2p-quic (a selectable congestion controller such as BBR, Retry or an incoming-connection filter, `max_incoming`, the expected PeerId of a dial) with its own tests, and an upstream pull request prepared |
-| c | 6 of 36 member connects fail while a transfer keeps the server's send buffer full. Cause: `quinn` offers a Retry to the socket once and drops it when the buffer is full, while the transfer waits for room and fills it again | The fix is built: a listener with Retry on keeps up to 160 refused Retry packets and sends one before each send of a connection and up to 20 in each of its own polls (`vendor/libp2p-quic/PIGEON-PATCH.md`, change Q-R). Retry is still off. It is not relied on until the member connects pass with it on beside a transfer |
+| b | libp2p-quic: Cubic is the released default and collapses on every loss event | A vendored, pinned patch of libp2p-quic (a selectable congestion controller such as BBR, Retry or an incoming-connection filter, `max_incoming`, the expected PeerId of a dial) with its own tests, and an upstream pull request prepared. Built; the node keeps Cubic |
+| c | 6 of 36 member connects fail while a transfer keeps the server's send buffer full. Cause: `quinn` offers a Retry to the socket once and drops it when the buffer is full, while the transfer waits for room and fills it again | Built, and Retry is on: the listener keeps up to 160 refused Retry packets and sends one before each send of a connection and up to 20 in each of its own polls (`vendor/libp2p-quic/PIGEON-PATCH.md`, change Q-R). Measured with the hybrid key exchange beside a transfer between containers of one host, on a link shaped to 1 Gbit/s: 0 of 36 QUIC connects failed without a flood, and 0 of 36 under 10 000 spoofed Initials a second, with the transfer at 943 and 944 Mbit/s. On the same rig with Retry on and without the fix, 8 of 12 failed with no flood. At 40 000 a second, recorded in one run and not a bound, 0 of 36 failed and the transfer ran at 927 Mbit/s |
 | d | Not tested in S7; measured on 2026-12-26 on the listener of a private network: the threat model, section 2.9, has the figures | Test TCP+pnet for a cap on pending connections, held-open connections, a stall after the `pnet` nonce and many sources |
 | e | Not measured (2.4, item 1); the CPU-bound cases come from a shared 4-vCPU VM (3) | Measure several TCP+pnet connections per peer under loss, and re-measure the CPU-bound cases on hardware without foreign load |
-| f | A per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit, so E1 matches Initials only | Built: the E1 host rule in the [node guide](../guide/node.md#quic-listener), matching Initials only, with its positive and negative controls in `e2e/harness/quic_filter.sh`; `max_incoming` and the QUIC handshake slots at 256 each, measured in one run at that point (the threat model, section 2.9, "Residual, QUIC listener turned on by its owner", has the figures) |
+| f | A per-packet limit would meet a member's own 90 000 packets per second at 1 Gbit, so E1 matches Initials only | Built: the E1 host rule in the [node guide](../guide/node.md#quic-listener), matching Initials only and with a limit for each source, with its positive and negative controls in `e2e/harness/quic_filter.sh`; the listener does not ask the kernel to merge packets, so the rule sees each one from another machine, and a sender on the same machine passes it (ADR 0003 section 3.3.1, E1); `max_incoming` and the QUIC handshake slots at 256 each, measured at that point (the threat model, section 2.9, "Residual, QUIC listener turned on by its owner", has the figures) |
 
 ### 2.6 Constraints for the implementation
 
 - The gate used in S7 is the allow-list behaviour (`libp2p-allow-block-list`), not the membership gate of ADR 0003
   section 3.3 (no governance log, canonical-form checks or generation counters); its decision cost was 19 to 25 ns,
   independent of the set size. The real gate is that membership gate (not built yet).
-- Block and range sizes, queue depths and stream counts are configuration values, never constants. The number of bulk
-  streams is built (section 2.8); block and range sizes are not.
+- The number of streams (section 2.8) and what a node asks for (section 2.9) are configuration values; the most bytes
+  of a range are part of the protocol.
 - Docker's `--internal` networks drop packets whose source address is outside the subnet. A spoofed-flood lab on such
   a network needs the spoof space inside the subnet (S7 used 100.64.0.0/10 plus a static route).
 
@@ -192,9 +192,9 @@ them.
 | Bulk streams that one network of the node has accepted | the limit above x (the incoming connections of that network + 10), 512 on a node with the default settings and no private network | at least the limit of one connection, at most 65 536 |
 | Time without progress after which a stream is closed | 30 s | 10 to 120 s |
 
-A stream counts from the moment the node accepts it until it ends. Progress is a finished piece of work: a
-whole request, or a whole block. Single bytes do not count, so a peer that wants to hold a stream has to move
-at least one block every 30 seconds.
+A stream counts from the moment the node accepts it until it ends. Progress is the first whole request of a
+stream and then finished blocks, counted in steps of at least 64 KiB, so a peer that wants to hold a stream has
+to move at least that much every 30 seconds.
 
 **When the node is full,** a new stream is not refused. It waits, and the node reads nothing from it, so the
 sender can send at most 256 KiB before it has to stop. When a place is free, the next stream in line is
@@ -219,6 +219,85 @@ a bulk stream, whichever side dialed.
 **Limits of this design.** One peer can fill its own connection and slow only itself. An attacker who holds
 all connections of a node can hold all bulk streams too; that costs no more than it does without them.
 
+### 2.9 The block protocol: request, answer and download
+
+The protocol is `/pigeon/blocks/1`, on a bulk stream (section 2.8, which also gives the number of streams). A
+stream carries one request after the other.
+
+| Request | Bytes |
+|---|---|
+| Manifest of an object | `0x01`, object root (32) |
+| Range of blocks | `0x02`, object root (32), first block (8, big-endian), number of blocks (1) |
+
+A range has 1 to 64 blocks and at most 4 MiB. This is the same at every node, so no request fails because of a
+setting of the other side. A reader knows the length of a request from its first byte.
+
+An answer starts with a code. For a manifest, `0x00` is followed by one length byte (1 to 64) and the manifest.
+For a range, every block comes as `0x00`, its proof, the block. No answer carries a block number, the length of a
+block or an end mark: the reader takes them from the manifest it has checked. Any other code ends the answer, also
+in the middle of a range.
+
+| Code | Meaning |
+|---|---|
+| `0x00` | a manifest or a block follows |
+| `0x01` | busy: a limit of the node, another node may serve now |
+| `0x02` | the request is not understood; the stream ends |
+| `0x03` | the node does not serve this object. It does not say why |
+| `0x04` | the range is empty, too long or outside the object |
+
+A stream that ends before the first byte of an answer also means busy.
+
+**The serving node** checks the form of a request, then its limits, then looks the object up. It copies a block
+through a buffer of 64 KiB and never holds a whole one, and it hashes nothing. A stream keeps its place only
+while blocks move: at least 64 KiB in 30 seconds. The first whole request of a stream counts once, also when it
+is refused; after it only finished blocks count.
+
+**The asking node** checks each block before it keeps it or reads the next one. One wrong block, or a code that
+does not fit the request, and that node is left out for this object.
+
+**Several nodes at once.** The ranges of an object lie in one queue, and every free stream takes the next one, so a
+fast node serves more. A node starts with one stream and gets up to four after its first whole range. What a node
+did not deliver goes back to the front of the queue, without the blocks that were good. A node that is busy or
+silent pauses for 10 seconds and is left out after three failed tries in a row. Streams to one node that were
+ordered side by side and fail one after the other are one failed try, because one outage ends them all. A stream
+that ends or falls silent after at least one whole range is no failed try, unless the node says that it is busy:
+that is the normal end of a path (ADR 0040 section 2.9).
+
+At the end of a download, a range that runs for more than 30 seconds and has given at least one block moves to a
+node that has nothing to do. That needs a node that is free, not in a pause and without a failed try. When there is
+none, or while a range still waits in the queue, a node that gives each block just under every 30 seconds keeps its
+range for up to 8 minutes (16 blocks; 128 minutes at the highest settings). A stream that does not open holds back a
+piece at the end of a download in the same way, for as long as its way to the node lets it wait, and at most 120
+seconds (the time to give up); then it is a failed try. This costs time and nothing else.
+
+| Limit | Default | Range |
+|---|---|---|
+| Blocks that a node asks for at once | 16 | 1 to 64, at most 4 MiB |
+| Connections to one node | 1 | 1 to 2 |
+| Streams of one download | 12 | 1 to 64 |
+| Wait for the first byte of an answer | 10 s | 5 to 30 s |
+| Wait for each block | 30 s | 10 to 120 s |
+| Failed tries in a row | 3 | 1 to 10 |
+| Pause after a failed try | 10 s | 1 to 60 s |
+| Time without any block after which a download gives up | 120 s | 100 to 600 s, above the wait for each block |
+
+A download ends with all blocks or with the typed error `ObjectUnavailable`, which names the object and the number of
+nodes asked. It gives up when no node is left, or when no block came for 120 seconds and every node had a try. A try
+that this node refused itself, because its own places were taken, counts for that but not as a node asked, so a
+download whose places stay full ends with 0 nodes asked. The time that the receiver of the blocks takes to keep one
+is not the time of a node and does not count towards the 120 seconds, so nothing ends a receiver that never answers.
+A download has no time limit in all: whoever wants one drops it.
+
+The blocks received so far stay valid, and a later download asks only for the others. One download holds at most one
+block for each stream: 3 MiB with blocks of 256 KiB, 12 MiB with blocks of 1 MiB.
+
+**What a node learns.** Who asks, for which object, which blocks and when. It does not learn the content. A node
+that does not hold the object learns its root and could fetch the ciphertext elsewhere, so a reader asks the nodes
+that should hold it, and not everybody.
+
+**Limits of this design.** The numbers without a measurement behind them are the tries, the pause and the time to
+give up. A line that moves less than one block in 30 seconds cannot download; with blocks of 256 KiB that is 70 kbit/s.
+
 ## 3. Consequences
 
 Positive:
@@ -236,7 +315,13 @@ Negative / accepted:
   here**: the vendored patch makes it selectable (built; the node keeps the default, Cubic) and the choice is made with its measurements.
 - A vendored patch of libp2p-quic is a maintenance burden until an upstream release carries the hooks.
 - Our own `ConnectionHandler` is code we own (2.5 a).
-- The reject cost on QUIC is unbounded without E1 and Retry; against many or spoofed sources E1 has only its limit in all, which members meet too.
+- The reject cost on QUIC is bounded for spoofed sources by Retry and for each real source on another machine by E1; against many real sources it is not bounded.
+- The QUIC listener does not let the kernel merge the packets it receives (2.5 f), which costs speed over a fast link:
+  on uploads to a node, and on what a node with a QUIC listener downloads, because it dials from the port of that
+  listener. Measured on 2026-12-28 with a test server that has the transport of the node, on one machine, between
+  containers, the median of 3 passes of 20 s: on a link shaped to 1 Gbit/s 950 Mbit/s before and after, with 0.22 and
+  0.26 processor cores of the server; with no link limit 3929 Mbit/s before and 3225 after, 18% less, with 0.9 cores
+  each.
 - TCP+pnet needs about 5 round trips to be usable (271 ms at 50 ms RTT against 55 ms for QUIC).
 - CPU-bound results come from a shared 4-vCPU aarch64 VM; x86-64 servers would shift them.
 

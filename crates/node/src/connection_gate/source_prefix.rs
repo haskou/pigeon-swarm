@@ -7,8 +7,8 @@
 //! prefix (an IPv6 customer gets at least a /64) rotates addresses inside it.
 //! The limit therefore counts per *prefix*, whose lengths are configuration.
 //! A prefix is only as good as the remote address: it is the address the
-//! transport saw, which a spoofing attacker controls on UDP before any handshake
-//! completes (ADR 0003 §3, ADR 0009 §2.5 f); the QUIC Initial flood is a separate limit.
+//! transport saw. On TCP the accept proves it, on QUIC the Retry of the listener
+//! (ADR 0003 section 3.3.1, E2); the QUIC Initial flood is a separate limit.
 //!
 //! An IPv6 source that embeds an IPv4 address is counted as that address; any other is
 //! also counted per `/48` and per `/32` (ADR 0021 section 2.0, "Source prefix grouping").

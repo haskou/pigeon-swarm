@@ -393,7 +393,7 @@ fn one_ipv6_32_never_holds_the_stranger_slots_beside_three_networks_and_two_do()
         let config = parsed(&arguments);
         config.validate().unwrap();
         let gate = config.gate_config().unwrap();
-        let mut ledger = ConnectionLedger::new(gate.limits, gate.configured_peers);
+        let mut ledger = ConnectionLedger::from_config(gate);
         // 64 of 118 is 37 of 70.
         let first = fill_from_one_ipv6_32(&mut ledger, 0);
         assert_eq!(first, (37, Refusal::PerAllocation), "{count} peers");

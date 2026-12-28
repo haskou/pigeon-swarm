@@ -172,6 +172,7 @@ fn publish_healthy_status(data_dir: &Path) {
         registered_mailboxes: 3,
         max_mailboxes: 250,
         authenticated_peers: 0,
+        relay_bytes: 0,
     };
     write_status(data_dir, &status).unwrap();
 }

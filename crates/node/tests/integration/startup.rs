@@ -9,6 +9,7 @@
 use pigeon_platform::data_dir::private_tempdir;
 use std::{
     io::Read as _,
+    net::SocketAddr,
     num::NonZeroU64,
     path::Path,
     process::{Command, Stdio},
@@ -16,16 +17,18 @@ use std::{
 };
 
 use clap::Parser as _;
-use libp2p::{
-    Multiaddr, PeerId, futures::StreamExt as _, multiaddr::Protocol, quic, swarm::SwarmEvent,
-};
+use libp2p::{Multiaddr, PeerId, multiaddr::Protocol, quic};
 use pigeon_node::{
     config::Config,
     connection_gate::{ConnectionLedger, GateConfig},
+    node::NodeSwarm,
     registry::{AdmissionPolicy, MailboxRegistry as _},
     store::{MIN_MAILBOX_BYTES, SqliteMailboxStore, StoreLimits},
 };
-use tokio::{net::TcpSocket, task::JoinHandle};
+use tokio::{
+    net::{TcpSocket, UdpSocket},
+    task::JoinHandle,
+};
 
 use crate::common::{
     NodeProcess, TestClient,
@@ -38,8 +41,8 @@ use crate::common::{
     mailbox_owner::{Owner, seed_blob},
     probe_request,
     quic_wire::{
-        QuicTransport, first_datagram_of_a_dial, loopback_socket,
-        until_the_listener_read_everything, within,
+        DATAGRAM_LIMIT, Datagram, PacketKind, QuicTransport, first_datagram_of_a_dial_to,
+        loopback_socket, until_the_listener_read_everything, within,
     },
     test_keypair,
 };
@@ -493,9 +496,9 @@ async fn an_owner_quic_address_is_listened_on_served_and_warned_once() {
     );
 }
 
-// The handshake slots under silent QUIC Initials (the 52 a second and the 5 s of
-// the signed row). The sources are real libp2p QUIC dials, so the node pays the
-// real server handshake before the gate sees the connection.
+// The handshake slots under silent QUIC sources (the 52 a second and the 5 s of the
+// signed row). A source that echoes the token of the Retry holds a slot, and the node
+// has paid the real server handshake before the gate sees it; any other holds none.
 
 /// The gate of a node started without flags.
 fn default_gate() -> GateConfig {
@@ -505,8 +508,8 @@ fn default_gate() -> GateConfig {
         .unwrap()
 }
 
-/// QUIC clients of `127.0.0.1` whose handshakes the node starts and never ends:
-/// one relay for each, so each Initial reaches the node from a port of its own.
+/// QUIC clients of `127.0.0.1` that echo the token of the Retry, whose handshakes the
+/// node starts and never ends: one relay for each, so each comes from a port of its own.
 /// The dials end by their own handshake timeout, unanswered.
 struct SilentQuicClients {
     tasks: Vec<JoinHandle<()>>,
@@ -538,7 +541,7 @@ impl Drop for SilentQuicClients {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_handshake_timeout_ends_a_silent_tcp_connection_and_a_silent_quic_initial_alike() {
+async fn the_handshake_timeout_ends_a_silent_tcp_connection_and_a_silent_quic_handshake_alike() {
     // 2 s is the least the setting allows. Held at 1 s on both transports, and
     // both free by 4 s: with the library defaults, TCP would still hold its slot
     // for 10 s and QUIC for 5 s.
@@ -573,7 +576,7 @@ async fn the_handshake_timeout_ends_a_silent_tcp_connection_and_a_silent_quic_in
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn silent_quic_initials_fill_the_quic_slots_for_five_seconds_and_tcp_still_connects() {
+async fn silent_quic_handshakes_fill_the_quic_slots_for_five_seconds_and_tcp_still_connects() {
     const SLOTS: u32 = 16;
     let slots = usize::try_from(SLOTS).unwrap();
     let mut gate = default_gate();
@@ -586,7 +589,7 @@ async fn silent_quic_initials_fill_the_quic_slots_for_five_seconds_and_tcp_still
     let node_id = *node.local_peer_id();
     let mut refused = Refused::default();
 
-    // Every Initial took a slot of QUIC.
+    // Every handshake of a source that echoed the token took a slot of QUIC.
     let started = Instant::now();
     let _clients = SilentQuicClients::start(slots, node_id, &quic).await;
     until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
@@ -644,7 +647,7 @@ async fn silent_quic_initials_fill_the_quic_slots_for_five_seconds_and_tcp_still
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn quic_initials_from_the_address_of_a_tcp_client_do_not_stop_that_client() {
+async fn quic_initials_take_no_share_and_handshakes_of_one_source_stop_at_theirs() {
     // The defaults: 8 handshakes of one source. All of this comes from 127.0.0.1.
     let gate = default_gate();
     let share = usize::try_from(gate.limits.max_pending_per_prefix).unwrap();
@@ -652,76 +655,155 @@ async fn quic_initials_from_the_address_of_a_tcp_client_do_not_stop_that_client(
     let node_id = *node.local_peer_id();
     let mut refused = Refused::default();
 
-    let _flood = SilentQuicClients::start(2 * share, node_id, &quic).await;
+    // Twice the share of one source, and no source of them echoes the token.
+    let listener = ipv4_socket_address(&quic);
+    for _ in 0..2 * share {
+        let (source, initial) = source_with_an_initial().await;
+        source.send_to(&initial, listener).await.unwrap();
+        answer_to(&mut node, &mut refused, &source, listener).await;
+    }
+    assert_eq!(
+        (ledger(&node).pending_quic(), refused.share),
+        (0, 0),
+        "the slots that the Initials hold, and those that met a full share"
+    );
+
+    for address in [&tcp, &quic] {
+        let address = address.clone().with_p2p(node_id).unwrap();
+        let mut client = TestClient::new();
+        let connected = with_node(&mut node, &mut refused, client.try_connect(&address)).await;
+        assert!(connected, "the Initials stopped a client over {address}");
+    }
+
+    // Sources that echo the token stop at the share, and TCP has a share of its own.
+    let _silent = SilentQuicClients::start(2 * share, node_id, &quic).await;
     until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
         ledger.pending_quic() == share
     })
     .await;
-
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while refused.share == 0 {
+        assert!(Instant::now() < deadline, "no handshake met a full share");
+        drive(
+            &mut node,
+            Instant::now() + Duration::from_millis(50),
+            &mut refused,
+        )
+        .await;
+    }
     let mut client = TestClient::new();
     let address = tcp.with_p2p(node_id).unwrap();
     let connected = with_node(&mut node, &mut refused, client.try_connect(&address)).await;
-    assert!(connected, "the flood used up the TCP share of its address");
+    assert!(connected, "a full QUIC share refused a TCP client");
+}
+
+/// The kind of the answer of `listener` that waits at `source`, if there is one.
+fn waiting_answer(source: &UdpSocket, listener: SocketAddr) -> Option<PacketKind> {
+    let mut answer = vec![0_u8; DATAGRAM_LIMIT];
+    while let Ok((length, from)) = source.try_recv_from(&mut answer) {
+        if from == listener {
+            return Some(Datagram::read(&answer[..length]).kind);
+        }
+    }
+    None
+}
+
+/// Polls `node` until its answer to `source` is there, and returns the kind.
+async fn answer_to(
+    node: &mut NodeSwarm,
+    refused: &mut Refused,
+    source: &UdpSocket,
+    listener: SocketAddr,
+) -> PacketKind {
+    let answered = async {
+        loop {
+            source.readable().await.unwrap();
+            if let Some(kind) = waiting_answer(source, listener) {
+                return kind;
+            }
+        }
+    };
+    within(with_node(node, refused, answered)).await
+}
+
+/// A source at `127.0.0.1` with one Initial of its own, which it has not sent.
+async fn source_with_an_initial() -> (UdpSocket, Vec<u8>) {
+    let source = loopback_socket().await;
+    let mut dialer = QuicTransport::new(quic::Config::new(&test_keypair()));
+    let initial = first_datagram_of_a_dial_to(&mut dialer, &source).await;
+    (source, initial)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unvalidated_initial_takes_no_slot_and_a_real_client_connects() {
+    let (mut node, _tcp, quic) = node_on_tcp_and_quic(default_gate()).await;
+    let node_id = *node.local_peer_id();
+    let listener = ipv4_socket_address(&quic);
+    let mut refused = Refused::default();
+
+    // This source never echoes the token of the Retry.
+    let (source, initial) = source_with_an_initial().await;
+    source.send_to(&initial, listener).await.unwrap();
+    let answer = answer_to(&mut node, &mut refused, &source, listener).await;
+    assert_eq!(
+        (answer, ledger(&node).pending_quic()),
+        (PacketKind::Retry, 0),
+        "the answer to the Initial and the slots it holds"
+    );
+
+    let mut client = TestClient::new();
+    let address = quic.with_p2p(node_id).unwrap();
+    let connected = with_node(&mut node, &mut refused, client.try_connect(&address)).await;
+    assert!(connected, "a client that echoes the token did not connect");
     until_ledger(&mut node, &mut refused, Duration::from_secs(3), |ledger| {
         ledger.established_incoming() == 1
     })
     .await;
-    assert!(refused.share >= 1, "the flood did not fill a share");
 }
 
-/// Sends the first datagram of three dials, from a source each, to a node that
-/// nothing polls, then polls it until it reports two connections, sends a fourth
-/// and polls until one more. Returns which source each connection came from.
-async fn connections_of_three_waiting_attempts(max_waiting_quic: usize) -> Vec<Option<usize>> {
+/// Sends one Initial from each of three sources to a node that nothing polls, then
+/// polls it, and sends the Initial of a fourth source once the first two have their
+/// answer. Returns the answer that each source got.
+async fn answers_to_three_waiting_initials(max_waiting_quic: usize) -> Vec<Option<PacketKind>> {
     let mut gate = default_gate();
     gate.max_waiting_quic = max_waiting_quic;
     let (mut node, _tcp, quic) = node_on_tcp_and_quic(gate).await;
     let listener = ipv4_socket_address(&quic);
-    let mut attempts = Vec::new();
+    let mut refused = Refused::default();
+    let mut sources = Vec::new();
     for _ in 0..4 {
-        let mut dialer = QuicTransport::new(quic::Config::new(&test_keypair()));
-        let initial = first_datagram_of_a_dial(&mut dialer).await;
-        attempts.push((loopback_socket().await, initial));
+        sources.push(source_with_an_initial().await);
     }
-    let sources: Vec<_> = attempts
-        .iter()
-        .map(|(socket, _)| socket.local_addr().unwrap())
-        .collect();
 
-    for (socket, initial) in &attempts[..3] {
-        socket.send_to(initial, listener).await.unwrap();
+    for (source, initial) in &sources[..3] {
+        source.send_to(initial, listener).await.unwrap();
     }
     until_the_listener_read_everything(listener).await;
-    let mut connections = Vec::new();
-    while connections.len() < 3 {
-        if connections.len() == 2 {
-            let (socket, initial) = &attempts[3];
-            socket.send_to(initial, listener).await.unwrap();
-        }
-        let source = within(async {
-            loop {
-                if let SwarmEvent::IncomingConnection { send_back_addr, .. } =
-                    node.select_next_some().await
-                {
-                    return ipv4_socket_address(&send_back_addr);
-                }
-            }
-        })
-        .await;
-        connections.push(sources.iter().position(|address| *address == source));
+    let mut answers = Vec::new();
+    for (source, _) in &sources[..2] {
+        answers.push(Some(
+            answer_to(&mut node, &mut refused, source, listener).await,
+        ));
     }
-    connections
+    let (last, initial) = &sources[3];
+    last.send_to(initial, listener).await.unwrap();
+    let last_answer = answer_to(&mut node, &mut refused, last, listener).await;
+    // The node answers in order, so an answer to the third is there by now.
+    answers.push(waiting_answer(&sources[2].0, listener));
+    answers.push(Some(last_answer));
+    answers
 }
 
 #[tokio::test]
-async fn an_initial_beyond_the_waiting_cap_never_reaches_accept_in_the_node() {
+async fn an_initial_beyond_the_waiting_cap_gets_no_answer_from_the_node() {
+    let retry = Some(PacketKind::Retry);
     assert_eq!(
-        connections_of_three_waiting_attempts(2).await,
-        [Some(0), Some(1), Some(3)]
+        answers_to_three_waiting_initials(2).await,
+        [retry, retry, None, retry]
     );
-    // The same three attempts all wait where the cap has room for them.
+    // The same three all wait where the cap has room for them.
     assert_eq!(
-        connections_of_three_waiting_attempts(3).await,
-        [Some(0), Some(1), Some(2)]
+        answers_to_three_waiting_initials(3).await,
+        [retry, retry, retry, retry]
     );
 }

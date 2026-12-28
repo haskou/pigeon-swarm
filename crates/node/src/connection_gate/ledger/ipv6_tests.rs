@@ -3,32 +3,26 @@
 //! the order of the checks, that a refusal charges nothing, and that an IPv6 source
 //! which embeds an IPv4 address is counted as that address alone.
 
-use std::{collections::HashSet, net::Ipv6Addr, time::Duration};
+use std::net::Ipv6Addr;
 
 use libp2p::{Multiaddr, PeerId, multiaddr::Protocol, swarm::ConnectionId};
 
 use super::{ConnectionLedger, GateLimits, Refusal};
-use crate::connection_gate::source_prefix::PrefixLengths;
+use crate::connection_gate::{
+    source_prefix::PrefixLengths,
+    test_support::{WIDE, gate_config},
+};
 
 /// Small caps that all differ: 2 per `/56`, 3 handshakes and 4 connections per `/48`,
 /// 5 handshakes and 6 connections per `/32`.
 const LIMITS: GateLimits = GateLimits {
-    max_pending_incoming: 100,
-    max_pending_quic: 100,
-    max_established_incoming: 100,
-    max_established_per_peer: 100,
     max_incoming_per_prefix: 2,
     max_pending_per_prefix: 2,
     max_pending_per_ipv6_48: 3,
     max_incoming_per_ipv6_48: 4,
     max_pending_per_ipv6_32: 5,
     max_incoming_per_ipv6_32: 6,
-    peer_reserved_slots: 0,
-    handshake_timeout: Duration::from_secs(5),
-    prefixes: match PrefixLengths::new(32, 56) {
-        Ok(prefixes) => prefixes,
-        Err(_) => panic!("valid prefix lengths"),
-    },
+    ..WIDE
 };
 
 fn id(n: usize) -> ConnectionId {
@@ -57,7 +51,7 @@ fn native(allocation: u16, site: u16, slash_56: u8) -> Multiaddr {
 }
 
 fn ledger(limits: GateLimits) -> ConnectionLedger {
-    ConnectionLedger::new(limits, HashSet::new())
+    ConnectionLedger::from_config(gate_config(limits, []))
 }
 
 /// Moves connection `n` from its handshake to established, with a fresh peer.

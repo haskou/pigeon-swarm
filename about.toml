@@ -292,6 +292,31 @@ checksum = "a7bd8b6ddeb52e8e75e637175c3204501b39b08e105106b5493b33550bb04b5a"
 start = "// Copyright"
 end = "// DEALINGS IN THE SOFTWARE."
 
+# Three files, for the same reason.
+[libp2p-relay.clarify]
+license = "MIT"
+
+[[libp2p-relay.clarify.files]]
+path = "src/behaviour.rs"
+license = "MIT"
+checksum = "40a40ae74266f5355060f28b21a16da0ae18329e56be87c28eaefca31bba2404"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[[libp2p-relay.clarify.files]]
+path = "src/copy_future.rs"
+license = "MIT"
+checksum = "cf2001a8b0e38957b0868c07c860cc6bed90183ba8efd458b794db421e379b4d"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
+[[libp2p-relay.clarify.files]]
+path = "src/lib.rs"
+license = "MIT"
+checksum = "57fda7ffc52f7e20c5ad339f4253ccbb09b56d6f7c65dd7bf8adb572b3a77e95"
+start = "// Copyright"
+end = "// DEALINGS IN THE SOFTWARE."
+
 [libp2p-tls.clarify]
 license = "MIT"
 

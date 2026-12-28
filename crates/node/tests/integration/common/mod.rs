@@ -31,6 +31,7 @@ use pigeon_crypto::{
 };
 use pigeon_net::budget::ByteBudget;
 use pigeon_node::{
+    connection_gate::{GateConfig, GateLimits, ListedSources, PrefixLengths},
     identity::NodeKeypair,
     nonce_source::{NonceSource, SystemNonceSource},
 };
@@ -54,6 +55,7 @@ pub mod quic_wire;
 pub mod raw_streams;
 pub mod raw_v1;
 pub mod records;
+pub mod relay_peer;
 pub mod scripted_peer;
 pub mod served;
 pub mod stall;
@@ -75,6 +77,31 @@ pub fn test_keypair() -> Keypair {
     seed[..8].copy_from_slice(&u64::from(std::process::id()).to_be_bytes());
     seed[8..16].copy_from_slice(&COUNTER.fetch_add(1, Ordering::Relaxed).to_be_bytes());
     Keypair::ed25519_from_bytes(seed).unwrap()
+}
+
+/// A gate of eight of everything, with an IPv4 prefix of 24 bits and nobody configured or
+/// listed: a test lowers the limit it is about.
+pub fn small_gate() -> GateConfig {
+    GateConfig {
+        limits: GateLimits {
+            max_pending_incoming: 8,
+            max_pending_quic: 8,
+            max_established_incoming: 8,
+            max_established_per_peer: 8,
+            max_incoming_per_prefix: 8,
+            max_pending_per_prefix: 8,
+            max_pending_per_ipv6_48: 8,
+            max_incoming_per_ipv6_48: 8,
+            max_pending_per_ipv6_32: 8,
+            max_incoming_per_ipv6_32: 8,
+            peer_reserved_slots: 0,
+            handshake_timeout: Duration::from_secs(5),
+            prefixes: PrefixLengths::new(24, 56).unwrap(),
+        },
+        configured_peers: HashSet::new(),
+        listed_sources: ListedSources::default(),
+        max_waiting_quic: 8,
+    }
 }
 
 /// A private directory holding the operator key file [`OPERATOR_KEY_BYTES`]

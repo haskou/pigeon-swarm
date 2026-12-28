@@ -45,6 +45,8 @@ at all (see "The `log` bridge").
 | `libp2p-identify` 0.48.0 | `handler.rs`, `tracing::warn!("Dropping inbound stream because we are at capacity")` | A fixed text, no peer data; one line for every inbound identify stream over the 10 per connection (`MAX_CONCURRENT_STREAMS_PER_CONNECTION`) | **Flood.** The library drops the stream before the node is told, so the node cannot count it, and a peer that opens identify streams in a loop would write one `WARN` line each at `RUST_LOG=info`. Capped at `ERROR` (see "What the node does"). |
 | `libp2p-request-response` 0.30.0 | `handler.rs`, `tracing::warn!("Dropping inbound stream because we are at capacity")` | A fixed text, no peer data; one line for every inbound stream a peer opens over `--max-streams-per-connection` | **Flood.** The library drops the stream before the node is told, so the node cannot count it, and a peer that opens streams in a loop would write one `WARN` line each at `RUST_LOG=info`. Capped at `ERROR` (see "What the node does"). |
 | `libp2p-request-response` 0.30.0 | `debug!`/`trace!` and the other `warn!` calls | Request ids and errors, never a request | No secret. Hidden above `ERROR` by the cap of the row above. |
+| `libp2p-relay` 0.22.0 (`vendor/libp2p-relay`) | `behaviour/handler.rs` and `priv_client/handler.rs`, `tracing::warn!("Dropping inbound stream because we are at capacity")` | A fixed text, no peer data; one line for every inbound relay stream over the 10 per connection (`MAX_CONCURRENT_STREAMS_PER_CONNECTION`) | **Flood.** The library drops the stream before the node is told, so the node cannot count it, and a peer that opens relay streams in a loop would write one `WARN` line each at `RUST_LOG=info`. Capped at `ERROR` (see "What the node does"). |
+| `libp2p-relay` 0.22.0 (`vendor/libp2p-relay`) | `debug!`/`trace!` and the other `warn!` calls | Peer ids, error values, fixed texts; never a relayed byte | No secret. Hidden above `ERROR` by the cap of the row above. |
 | `libp2p-swarm`, `-core`, `-tcp`, `-quic`, `-ping`, `-yamux` | `debug!`/`trace!` calls | Peer ids, multiaddrs, connection ids, error values, protocol names, round-trip times | Safe. No cap. |
 | `quinn` 0.11.12 | `error!`, `debug!` | I/O errors | Safe. |
 | `quinn-udp` 0.5.16 | `lib.rs`, `log_sendmsg_error`, `warn!("sendmsg error: {:?}, Transmit: ...")` for the first failed send of a socket, then at most once every 60 seconds | The destination and the source address of the send that failed | **Address of a dial at the default level.** A node name can resolve to an address that the host has no route to. Capped at `ERROR`. |
@@ -86,8 +88,8 @@ keeps its yamux assertion adapted to that cap.
   `RUST_LOG` value (`trace`, `quinn_proto=trace`) can raise it.
 - `LOG_CAPS` (`pigeon_platform::log_caps`, one table for the node and the CLI):
   `libsignal` and `signal_crypto` at `WARN`, `quinn_proto` at `DEBUG`,
-  `quinn_udp` at `ERROR`, `libp2p_request_response` at `ERROR` and
-  `libp2p_identify` at `ERROR`. Each
+  `quinn_udp` at `ERROR`, `libp2p_request_response` at `ERROR`,
+  `libp2p_identify` at `ERROR` and `libp2p_relay` at `ERROR`. Each
   entry carries its reason and the call site found by the audit. A prefix covers the
   sub-modules (and, as a side effect, crates whose names start the same way,
   which only makes the cap stricter).
@@ -108,6 +110,11 @@ keeps its yamux assertion adapted to that cap.
   The library drops the stream before the node is told, so the node cannot count
   it. The cap also hides the `trace` line of the peer's `Info` and the other
   `WARN` lines of that crate, the price of the ceiling.
+- `libp2p_relay` is held at `ERROR` for the same reason. The call sites are
+  `behaviour/handler.rs` (the relay) and `priv_client/handler.rs` (its client),
+  `tracing::warn!("Dropping inbound stream because we are at capacity")`, which
+  runs once for every inbound relay stream a peer opens over the 10 the library
+  accepts per connection. The cap also hides the other `WARN` lines of that crate.
 - The node's own per-request lines that a peer could multiply are not logged one
   by one either: a request dropped for its connection's rate and a response that
   could not be sent because the requester went away are counted

@@ -34,9 +34,12 @@ use crate::transport::{transport_stream_limit, yamux_config};
 /// Rounds without rest after which a network is taken to spin for ever.
 const MOST_ROUNDS: usize = 100_000;
 
+/// Streams on one network after which a test is taken to open them for ever.
+const MOST_STREAMS: usize = 1000;
+
 /// The settings of one end.
 #[derive(Clone)]
-pub(super) struct Setup {
+pub(crate) struct Setup {
     limits: BulkLimits,
     /// `--max-streams-per-connection`, which sets the transport stream limit.
     cap: usize,
@@ -45,7 +48,7 @@ pub(super) struct Setup {
 
 impl Setup {
     /// An end of `per_connection` and `in_all` places under a cap of `cap`.
-    pub(super) fn new(per_connection: usize, in_all: usize, cap: usize) -> Self {
+    pub(crate) fn new(per_connection: usize, in_all: usize, cap: usize) -> Self {
         Self {
             limits: limits(per_connection, in_all, cap),
             cap,
@@ -54,12 +57,12 @@ impl Setup {
     }
 
     /// A sender with as many places as its cap.
-    pub(super) fn sender(places: usize) -> Self {
+    pub(crate) fn sender(places: usize) -> Self {
         Self::new(places, 512, places)
     }
 
     /// The same end, serving another protocol.
-    pub(super) fn serving(self, protocol: StreamProtocol) -> Self {
+    pub(crate) fn serving(self, protocol: StreamProtocol) -> Self {
         Self { protocol, ..self }
     }
 
@@ -148,14 +151,16 @@ impl Wake for Bell {
 }
 
 /// A receiver with one connection from each sender.
-pub(super) struct Network {
+pub(crate) struct Network {
     receiver: End,
     senders: Vec<End>,
     bell: Arc<Bell>,
+    /// The streams that were asked for so far.
+    asked: usize,
 }
 
 impl Network {
-    pub(super) async fn connect(receiver: &Setup, senders: &[Setup]) -> Self {
+    pub(crate) async fn connect(receiver: &Setup, senders: &[Setup]) -> Self {
         let mut network = Self {
             receiver: End::new(receiver, 1),
             senders: (2..)
@@ -163,6 +168,7 @@ impl Network {
                 .map(|(seed, setup)| End::new(setup, seed))
                 .collect(),
             bell: Arc::default(),
+            asked: 0,
         };
         network
             .receiver
@@ -181,7 +187,7 @@ impl Network {
 
     /// Runs every swarm, and `future` with them, until the future ends or
     /// nothing can go on before the clock moves (`None`).
-    pub(super) async fn drive<F: Future>(&mut self, future: F) -> Option<F::Output> {
+    pub(crate) async fn drive<F: Future>(&mut self, future: F) -> Option<F::Output> {
         let mut future = pin!(future);
         let waker = Waker::from(Arc::clone(&self.bell));
         for _ in 0..MOST_ROUNDS {
@@ -204,19 +210,21 @@ impl Network {
     }
 
     /// Runs every swarm until nothing is left to do at this time.
-    pub(super) async fn settle(&mut self) {
+    pub(crate) async fn settle(&mut self) {
         let rest = self.drive(std::future::pending::<()>()).await;
         assert!(rest.is_none());
     }
 
     /// Moves the clock, then lets everything that is due happen.
-    pub(super) async fn advance(&mut self, time: Duration) {
+    pub(crate) async fn advance(&mut self, time: Duration) {
         tokio::time::advance(time).await;
         self.settle().await;
     }
 
     /// The sender asks for `count` streams, and the network comes to rest.
-    pub(super) async fn open(&mut self, sender: usize, count: usize) {
+    pub(crate) async fn open(&mut self, sender: usize, count: usize) {
+        self.asked += count;
+        assert!(self.asked <= MOST_STREAMS, "streams without an end");
         let end = &mut self.senders[sender];
         let (peer, connection) = end.connections[0];
         for _ in 0..count {
@@ -228,7 +236,7 @@ impl Network {
     }
 
     /// The sender asks for one stream, gets it, and gives it out.
-    pub(super) async fn open_one(&mut self, sender: usize) -> BulkStream {
+    pub(crate) async fn open_one(&mut self, sender: usize) -> BulkStream {
         self.open(sender, 1).await;
         self.senders[sender]
             .opened
@@ -237,22 +245,22 @@ impl Network {
     }
 
     /// The streams the sender opened since the last call.
-    pub(super) fn take_opened(&mut self, sender: usize) -> Vec<BulkStream> {
+    pub(crate) fn take_opened(&mut self, sender: usize) -> Vec<BulkStream> {
         self.senders[sender].opened.drain(..).collect()
     }
 
     /// The refusals and failures the sender saw since the last call.
-    pub(super) fn take_failures(&mut self, sender: usize) -> Vec<OpenFailure> {
+    pub(crate) fn take_failures(&mut self, sender: usize) -> Vec<OpenFailure> {
         std::mem::take(&mut self.senders[sender].failures)
     }
 
     /// The streams the receiver accepted since the last call.
-    pub(super) fn take_accepted(&mut self) -> Vec<BulkStream> {
+    pub(crate) fn take_accepted(&mut self) -> Vec<BulkStream> {
         self.receiver.inbound.drain(..).collect()
     }
 
     /// The connection of a sender, as the receiver names it.
-    pub(super) fn connection_of(&self, sender: usize) -> ConnectionId {
+    pub(crate) fn connection_of(&self, sender: usize) -> ConnectionId {
         let peer = self.senders[sender].swarm.local_peer_id();
         self.receiver
             .connections
@@ -263,18 +271,25 @@ impl Network {
     }
 
     /// The streams that the receiver counts for one sender.
-    pub(super) fn held(&self, sender: usize) -> usize {
+    pub(crate) fn held(&self, sender: usize) -> usize {
         let connection = self.connection_of(sender);
         self.receiver.swarm.behaviour().held(connection)
     }
 
     /// The accepted streams that the receiver counts in all.
-    pub(super) fn held_in_all(&self) -> usize {
+    pub(crate) fn held_in_all(&self) -> usize {
         self.receiver.swarm.behaviour().held_in_all()
     }
 
-    /// Ends the connection of a sender.
-    pub(super) async fn disconnect(&mut self, sender: usize) {
+    /// The receiver ends the connection of a sender.
+    pub(crate) async fn disconnect_by_receiver(&mut self, sender: usize) {
+        let connection = self.connection_of(sender);
+        assert!(self.receiver.swarm.close_connection(connection));
+        self.settle().await;
+    }
+
+    /// Ends the connection of a sender, which closes it.
+    pub(crate) async fn disconnect(&mut self, sender: usize) {
         let end = &mut self.senders[sender];
         let (_, connection) = end.connections[0];
         assert!(end.swarm.close_connection(connection));
@@ -282,12 +297,12 @@ impl Network {
     }
 
     /// The connections that ended, counted at both of their ends.
-    pub(super) fn closed(&self) -> usize {
+    pub(crate) fn closed(&self) -> usize {
         self.receiver.closed + self.senders.iter().map(|end| end.closed).sum::<usize>()
     }
 
     /// Reads one byte, as far as that goes at this time.
-    pub(super) async fn read(&mut self, stream: &mut BulkStream) -> Read {
+    pub(crate) async fn read(&mut self, stream: &mut BulkStream) -> Read {
         let mut byte = [0; 1];
         match self.drive(stream.read(&mut byte)).await {
             None => Read::Open,
@@ -299,7 +314,7 @@ impl Network {
 
 /// What a read of one byte finds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Read {
+pub(crate) enum Read {
     /// Nothing yet: the stream is open.
     Open,
     /// This byte.
@@ -309,13 +324,13 @@ pub(super) enum Read {
 }
 
 /// Writes `bytes` to a stream that stays open.
-pub(super) async fn send(stream: &mut BulkStream, bytes: &[u8]) -> io::Result<()> {
+pub(crate) async fn send(stream: &mut BulkStream, bytes: &[u8]) -> io::Result<()> {
     stream.write_all(bytes).await?;
     stream.flush().await
 }
 
 /// Writes a whole body, then reads the whole answer.
-pub(super) async fn ask(mut stream: BulkStream, body: Vec<u8>) -> io::Result<Vec<u8>> {
+pub(crate) async fn ask(mut stream: BulkStream, body: Vec<u8>) -> io::Result<Vec<u8>> {
     stream.write_all(&body).await?;
     stream.close().await?;
     let mut answer = Vec::new();
@@ -324,7 +339,7 @@ pub(super) async fn ask(mut stream: BulkStream, body: Vec<u8>) -> io::Result<Vec
 }
 
 /// Reads a whole body and answers with the same bytes.
-pub(super) async fn answer(mut stream: BulkStream) -> io::Result<()> {
+pub(crate) async fn answer(mut stream: BulkStream) -> io::Result<()> {
     let mut body = Vec::new();
     stream.read_to_end(&mut body).await?;
     stream.progress();

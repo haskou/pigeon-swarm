@@ -305,9 +305,10 @@ The node does not listen on QUIC unless you ask for it. The default `--listen`
 is TCP only, and it stays so until a distributed DoS run in milestone M5 shows
 that the node holds up under a flood of QUIC Initials ([ADR 0003 section
 6.1](../adr/0003-private-network-transport.md#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)).
-A limit in the node cannot bound what a flood costs, because the node pays for a
-handshake before it knows whether the source address is real; a firewall rule on
-the host can. Load the one below before you turn QUIC on.
+The node asks a new source to show first that it receives at its address, with a
+small answer (a Retry packet), so a flood with forged addresses costs it little.
+A source with a real address still makes it pay for every handshake, and only a
+firewall rule on the host limits that. Load the one below before you turn QUIC on.
 Dialling out over QUIC (`--peer` with a `quic-v1` address) is not affected: a
 node with no QUIC listener answers no QUIC handshake. When another node answers
 at the address of a peer, the dial fails before your node has shown its ID.
@@ -319,9 +320,9 @@ and publish the UDP port yourself (`-p 4001:4001/udp` in Docker). The node
 prints one warning at start for each address that is not plain TCP.
 
 The cost you accept, as the threat model states this residual risk (section 2.9, "Residual, QUIC listener turned on by its owner"):
-"QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, the node starts a handshake for every Initial before it knows whether the source address is real, and a whole opening message makes it pay an X25519 key agreement, an ML-KEM-768 encapsulation and a P-256 signature; the node does not cap that cost, the firewall rule of the node guide does, at 50 Initials a second (burst 100) from one IPv4 address or IPv6 /56 and 2 000 a second in all; without the rule, 10 000 spoofed Initials a second cut a running transfer from 943 to 900 Mbit/s and made 36 of 36 QUIC connects fail, as it does with the rule; with the rule the transfer kept 937 Mbit/s; QUIC handshakes have 256 slots of their own, 8 for each source, each held for up to 5 s, so about 52 spoofed Initials a second (about 62 KB/s) from 32 or more addresses refuse nearly every new QUIC connection, with or without the rule, and 8 every 5 s that carry the address of one client refuse the new QUIC connections of that client; no spoofed Initial takes a TCP slot or a TCP share, so new TCP connections are still accepted, more slowly when the flood uses up the processor; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood; limit numbers are the defaults, the 52 a second, the 32 addresses and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured"
+"QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, the node answers each Initial of a source that has not shown that it receives at its address with one Retry packet and does nothing more, so a spoofed Initial costs the node one short answer, no key exchange, no signature and no handshake slot: at 10 000 a second 0.4 processor cores, a running transfer at 944 Mbit/s and 0 of 36 QUIC connects failed; the answers take at most 15 bytes of upload for each 100 bytes of the flood, about 12 Mbit/s at 10 000 a second over IPv4, and while the upload is full at most 160 of them wait and the oldest gives way to a new one, so on an upload below about 50 Mbit/s that a transfer fills, such a flood makes some new QUIC connects fail; a source with a real address still makes the node pay an X25519 key agreement, an ML-KEM-768 encapsulation and a P-256 signature for each handshake, and only the firewall rule of the node guide limits that, at 50 Initials a second (burst 100) from one IPv4 address or IPv6 /56, but not for a sender on the same machine, whose packets can pass the rule as one; QUIC handshakes have 256 slots of their own, 8 for each source, each held for up to 5 s, so 32 real addresses that open about 52 connections a second refuse nearly every new QUIC connection; they take no TCP slot, so new TCP connections are still accepted; up to 256 Initials wait to be answered and the ones above that are dropped, so a member may have to send its first packet again; to a source it has not checked the node sends less than it received; open connections keep working; limit numbers are the defaults, the 15 bytes, the 12 and 50 Mbit/s, the 52 a second, the 32 addresses and the 5 s are computed, the 10 000 a second numbers are measured"
 
-Measured on a machine with 8 processor cores, over a 1 Gbit/s link, with the hybrid key exchange: the flood took 1.5 cores of the node without the rule and 0.5 with it, so a host with fewer cores loses more of the transfer than these figures show; with the rule 36 of 36 QUIC connects failed, and none of the 36 TCP connects of any case failed.
+Measured on one machine with 8 processor cores, between containers on a link shaped to 1 Gbit/s, with a test server that has the transport and the connection gate of the node, the hybrid key exchange and the firewall rule loaded: it used 0.4 cores under the flood, so a host with fewer cores loses more of the transfer than these figures show, and 0 of the 36 TCP connects failed.
 
 **The firewall rule.** It limits QUIC Initials, the packets that open a connection,
 and nothing else: the packets of an open connection never match it. Save it as
@@ -338,13 +339,11 @@ table inet pigeon_quic {
   counter fragments { }
   counter initials { }
   counter over_source_rate { }
-  counter over_port_rate { }
 
   chain initials_in {
     counter name initials
     update @sources_v4 { ip saddr limit rate over 50/second burst 100 packets } counter name over_source_rate drop
     update @sources_v6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over 50/second burst 100 packets } counter name over_source_rate drop
-    limit rate over 2000/second burst 2000 packets counter name over_port_rate drop
   }
 
   chain prerouting {
@@ -358,22 +357,27 @@ table inet pigeon_quic {
 
 - **Load it on the host, not in the container**, with the published port. The rule runs
   before the port mapping of Docker.
-- **What it lets through:** 50 Initials a second with a burst of 100 from one IPv4 address
-  or one IPv6 `/56`, and 2 000 a second in all. A connect takes about 3 of them, so one
-  source can open about 30 connections at once and 16 a second, more than the node gives
-  one source. Fragments to the port are dropped, because QUIC never sends any. A host that
-  tracks connections (one that runs Docker does) puts fragments together before the rule
-  sees them; the whole packet then counts as the Initial it is.
-- **What it does not save.** During a flood nearly every new QUIC connection fails; a client
-  or a peer that also has a TCP address of the node connects over TCP. Give both.
+- **What it lets through:** 50 Initials a second with a burst of 100 from one IPv4 address or
+  one IPv6 `/56`. A connect takes about 5 of them, so one source can open about 20 connections
+  at once and 10 a second, more than the node gives one source. Fragments to the port are
+  dropped, because QUIC never sends any. A host that tracks connections (one that runs Docker
+  does) puts fragments together before the rule sees them; the whole packet then counts as the
+  Initial it is.
+- **Packets that arrive as one.** The kernel can merge packets of one sender before the rule
+  sees them; the rule then counts one and reads the first only. The node does not ask for that,
+  so each packet from another machine is counted, in a container or on the network of the host.
+  Two cases are left. A sender on the same machine, in a container too, can hand over many
+  packets as one, and the rule does not limit it: run nothing there that you do not trust with
+  the processor. And a network device with `rx-gro-list` or `rx-udp-gro-forwarding` on merges
+  packets that nobody asked for: the kernel leaves both off, but the system of the host can turn them on;
+  `ethtool -k <device>` shows them.
 - **More than about 13 000 new sources a second** fill the list of sources (65 536 entries
-  of 5 s). A source that is not on the list then passes with no limit of its own, and only
-  the limit of 2 000 a second in all holds.
-- **Connection tracking.** On a host that tracks connections (one that runs Docker does)
-  each Initial that passes adds an entry for 30 s, so a flood adds about 60 000 entries
-  (computed, not measured). A full table drops new TCP connections too: raise
-  `net.netfilter.nf_conntrack_max` to well above that, or run the node on the host network
-  and exempt the port from tracking.
+  of 5 s). A source that is not on the list then passes with no limit.
+- **Connection tracking.** On a host that tracks connections (one that runs Docker does) each
+  new source that passes adds an entry for 30 s, so a flood of 10 000 forged addresses a second
+  adds about 300 000 entries (computed, not measured). A full table drops new TCP connections
+  too: raise `net.netfilter.nf_conntrack_max` to well above that, or run the node on the host
+  network and exempt the port from tracking.
 - **To load it again**, for example with another port, first run
   `nft delete table inet pigeon_quic`. A second load without that adds the rules a second
   time: each Initial counts twice, and an old port stays limited.
@@ -381,6 +385,20 @@ table inet pigeon_quic {
 
 There is no pf rule: pf cannot match a byte of a UDP payload, and a limit on all packets would
 stop your own members. On a host that has only pf, leave QUIC off.
+
+## Nodes behind a router, and the circuit relay
+
+A node behind a home router usually cannot be reached from outside. Another node can pass signalling to it for a moment, so that two nodes agree on a direct connection. Such a node is called a relay, and the node behind the router is its guest. No files, messages or directory requests go through a relay.
+
+This node can be a relay for others with `--relay-server true`. It does not ask another relay for a place itself yet. The settings are `--relay-server`, `--max-relay-reservations` and `--max-relay-circuits` (see [Settings](#settings)). Only the public network has a relay, never a private one.
+
+**Being a relay.** Each guest holds one incoming connection of your node for as long as it stays, so 32 guests leave 86 of the 118 for everybody else. A circuit, which is one signalling connection through the relay, lasts at most 30 seconds and 64 KiB. The memory it needs is below 20 MiB in the worst case (computed, not measured). You learn which nodes talk to your guests and when, never what they say. It is off by default because nobody has measured yet what a distributed attack costs a node that offers it.
+
+The relay needs an address that others can reach: a listen address of the node that is not a loopback or an internal one. With `--allow-internal-addresses` an internal one counts too, a loopback one never. Without one it stays off, the node runs on, and the log says so once. It needs `--max-streams-per-connection` of 3 or more, and the node refuses to start below that.
+
+Only a node that connected directly and proved its proof of work gets a place or a circuit. One node gets one place. One source prefix gets an eighth of the places and an eighth of the circuits, at the defaults 4 places and 2 circuits; one guest takes 2 circuits at a time, and one source prefix 1 circuit to one guest.
+
+The status file has `relay_bytes`, the bytes that went through the relay of this node since it started, both directions together.
 
 ## Invitations
 
@@ -478,6 +496,9 @@ meaning and what validation refuses.
 | `--max-connections-per-peer <n>` | `PIGEON_MAX_CONNECTIONS_PER_PEER` | 4 | Most established connections to one peer, both directions. At least 1, at most `--max-incoming-connections`. |
 | `--max-incoming-per-prefix <n>` | `PIGEON_MAX_INCOMING_PER_PREFIX` | 16 | Most incoming connections from one source prefix. At least 1, at most `--max-incoming-connections`. Lowering it needs a lower `--max-pending-per-prefix` and `--peer-reserved-slots` too, which must stay within it. |
 | `--max-streams-per-connection <n>` | `PIGEON_MAX_STREAMS_PER_CONNECTION` | 4 | Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, so 8 in all (see the paragraph after this table and [Memory a node needs](#memory-a-node-needs)). 1 to 99: the node refuses to start with 0 or 100 or more, because 100 is the default of its networking library. |
+| `--relay-server <bool>` | `PIGEON_RELAY_SERVER` | false | Be a relay for nodes of the public network that nobody can reach: `true` or `false` (see [Nodes behind a router, and the circuit relay](#nodes-behind-a-router-and-the-circuit-relay)). |
+| `--max-relay-reservations <n>` | `PIGEON_MAX_RELAY_RESERVATIONS` | 32 | Guests of the relay at once. 1 to 64, and with the relay on at most half of the incoming connections of the public network. |
+| `--max-relay-circuits <n>` | `PIGEON_MAX_RELAY_CIRCUITS` | 16 | Circuits of the relay at once, over all guests. 1 to 64. |
 | `--ipv4-prefix-bits <n>` | `PIGEON_IPV4_PREFIX_BITS` | 32 | Bits of an IPv4 address that form its source prefix. 1 to 32. |
 | `--ipv6-prefix-bits <n>` | `PIGEON_IPV6_PREFIX_BITS` | 56 | Bits of an IPv6 address that form its source prefix. 1 to 128. |
 | `--requests-per-second <n>` | `PIGEON_REQUESTS_PER_SECOND` | 10 | Requests per second, mailbox and directory together, that one connection may sustain (one bucket for both protocols, [ADR 0014 section 2.1.1](../adr/0014-identity-record-transport.md#211-values-and-rules)); over it, a request is dropped unanswered. Greater than zero. |
@@ -516,7 +537,7 @@ meaning and what validation refuses.
 
 **Read challenges.** The node counts an open challenge under the source prefix of the connection that carried the request (the cut that the connection limits use, IPv4 /32 and IPv6 /56 by default, and one shared key for a connection with no IP address, which is never exempt), and also under the peer. Issuing a challenge neither scans the open ones nor depends on how many others hold. At `--max-challenges-per-prefix` the node drops the oldest challenge of that prefix; at the total limit it drops the oldest challenge of the prefix that holds the most (fair share; among prefixes with the same count, the one whose oldest challenge is oldest), not the oldest overall. `--max-challenges-per-peer` stays as a backstop, and a challenge can be used only by the peer it was issued to, never by another peer of the same prefix. **The real bound** (`C` = open-challenge limit, `T` = time to live): a reader with one open challenge is displaced before `T` only when all `C` open challenges belong to different source prefixes and its own is the oldest. That takes `C - 1` challenges from `C - 1` distinct source prefixes, all arriving inside the reader's own window between getting its challenge and using it (using it removes it); the window is at most `T` and normally one round trip, so the flood needs at least `(C - 1) / window` distinct source prefixes per second (about 2184 per second even for a whole `T` of 30 s, with the defaults), however many peer ids each prefix uses. The request rate per source prefix (see "Request buckets of closed connections" below, which states the bound of `k x (burst + rate x t)` requests that a prefix with `k` slots is served over `t`) bounds each prefix as well. **The cost for a shared prefix:** the 16 open challenges of a prefix are shared by everyone behind it (one NAT, one VPN exit), so a co-tenant that asks often evicts the others' oldest challenges, who ask again; and a prefix is scarcer than a peer id but not unforgeable (an IPv6 attacker holds many /56 prefixes), so the count raises the price of a flood and does not forbid it.
 
-**The connection gate** is the first behaviour of the swarm, so a refused connection costs no stream, buffer or task; it acts after the transport accepted the connection, so it does not bound what a flood of QUIC Initials costs the processor; the firewall rule does (see [QUIC listener](#quic-listener)).
+**The connection gate** is the first behaviour of the swarm, so a refused connection costs no stream, buffer or task; it acts after the transport accepted the connection, so it does not bound what a flood of QUIC handshakes from real addresses costs the processor; the firewall rule does (see [QUIC listener](#quic-listener)).
 
 **Configured peers.** The exemption works only on the node that lists the sender: if A replicates to B, B must list A, otherwise B limits A's replicas like any other connection. A configured peer stays bound by the connection limits (4 connections per peer by default).
 
@@ -812,10 +833,10 @@ A connection that has not finished its handshake holds a slot until it does or u
 | TCP | 128 (`--max-pending-incoming`) | 8 (`--max-pending-per-prefix`) | 16 | 128 / 5 = 25.6 |
 | QUIC | 256 (`--max-pending-quic-incoming`) | 8, counted apart from TCP | 32 | 256 / 5 = 51.2 |
 
-The address of a QUIC packet can be forged until its handshake ends. So a QUIC handshake takes
-no TCP slot and nothing of the TCP share of its address, and it counts against
-`--max-incoming-per-prefix` only when it is done. A TCP connection counts against it from its
-first packet.
+A QUIC packet with a forged address takes no slot: the node first asks the source to show that
+it receives at its address. A QUIC handshake takes no TCP slot and nothing of the TCP share of
+its address either, and it counts against `--max-incoming-per-prefix` only when it is done. A
+TCP connection counts against it from its first packet.
 
 The established slots (`--max-incoming-connections`) are shared by everyone, so
 `--peer-reserved-slots` holds some back for the nodes you list with `--peer`. The
@@ -1407,6 +1428,7 @@ answer.
 - No configuration file. The node makes and stores its own proof of work and checks the proof of every peer that opens node protocols; the DHT-only class of connection is not built yet.
 - Bootstrap has only two sources: the peer cache and the invitation. There is
   no mDNS, no public DHT and no peer exchange yet.
+- No hole punching, no automatic check whether the node can be reached from outside, and the node asks no relay for a place.
 - No replication: the node forwards nothing to its peers, and nothing sends it
   a replica yet. There is no discovery beyond the two sources above and no swarm storage.
 - In a private network, no replication; the desktop client names only the public network (see

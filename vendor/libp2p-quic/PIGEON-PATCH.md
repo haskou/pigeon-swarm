@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 # Pigeon Swarm patch of `libp2p-quic` 0.14.0
 
-`vendor/libp2p-quic` is the crates.io release `libp2p-quic` 0.14.0 with five changes of behaviour:
-three settings of `Config` that are off by default, a socket that keeps refused Retry packets, and a
-check of the peer that a dial names. A helper macro of one test file changes too (Q-M). The root
+`vendor/libp2p-quic` is the crates.io release `libp2p-quic` 0.14.0 with six changes of behaviour:
+three settings of `Config` that are off by default, a socket that keeps refused Retry packets, a
+listener that takes its packets unmerged, and a check of the peer that a dial names. A helper macro of one test file changes too (Q-M). The root
 manifest and `fuzz/Cargo.toml` point `[patch.crates-io]` at this folder, so the node and the client
 use this copy and no other. The patch reads no environment variable.
 
@@ -20,7 +20,7 @@ holds the reviewed sha256 of `SHA256SUMS`; a changed file fails `just guards-sca
   the patched files keep it.
 - To read only the changed lines, unpack the `.crate` beside this folder and run
   `diff -ru libp2p-quic-0.14.0 vendor/libp2p-quic`. Each change carries a comment
-  `pigeon: Q-C|Q-R|Q-I|Q-P|Q-M, <reason>`; `src/retry_socket.rs`, `PIGEON-PATCH.md` and
+  `pigeon: Q-C|Q-R|Q-G|Q-I|Q-P|Q-M, <reason>`; `src/retry_socket.rs`, `PIGEON-PATCH.md` and
   `SHA256SUMS` are the added files.
 
 ## Every changed place
@@ -34,6 +34,8 @@ holds the reviewed sha256 of `SHA256SUMS`; a changed file fails `just guards-sca
 | Q-R | `src/retry_socket.rs` | the socket that keeps the Retry packets that the send buffer refuses, and their turn in a poll of the listener |
 | Q-R | `src/lib.rs` | the module `retry_socket` |
 | Q-R, for the tests | `src/config.rs`, `src/transport.rs`, `src/lib.rs` | the hidden field `Config::listener_socket` and its type `ListenerSocket`; the hidden re-export of `quinn` |
+| Q-G | `src/transport.rs` | `take_packets_unmerged`, and its call in `GenTransport::listen_on` after the endpoint is made |
+| Q-G | `Cargo.toml` | the dependency `nix` on Linux, with `net` and `socket` |
 | Q-I | `src/config.rs` | the field `Config::max_incoming`, its default, and the call on the server config |
 | Q-P | `src/config.rs` | `client_certificate` in `Config` and `QuinnConfig`, the shared `transport` in `QuinnConfig`, `STAND_IN_SEED` and `QuinnConfig::client_config_for` |
 | Q-P | `src/transport.rs` | the client config of a dial in `GenTransport::dial` |
@@ -80,12 +82,28 @@ The queue is locked for one send at a time. Its `Debug` text is the count, becau
 the addresses and tokens of sources. A Retry has no age limit: an old one costs its source one
 ignored packet, and at most 160 of 132 bytes wait.
 
-With the setting off, a listener has the socket of the release. With it on, a client pays one more
-round trip. Nothing in Pigeon turns the setting on yet.
+With the setting off, a listener has the socket of the release but for change Q-G. With it on, a client pays one more
+round trip. The node of Pigeon turns the setting on (`crates/node/src/node/swarm.rs`).
 
 The field `Config::listener_socket` puts a layer between the real socket and this one. Only the
 tests set it, to refuse packets on command; it is hidden, it is `None` by default, and it does
 nothing with the setting off. The re-export of `quinn` gives those tests the types.
+
+## Change Q-G: a listener takes its packets unmerged
+
+`quinn-udp` 0.5.16 asks the kernel to merge packets (`UDP_GRO`) for every socket that it takes, and
+has no setting for it. The kernel then joins up to 64 packets of one source before a firewall rule
+sees them, and the rule counts one and reads the first byte only, so one address passed the limit of
+the node guide (ADR 0003 section 3.3.1, E1). The listener turns the option off, through the second
+handle that it keeps of the same socket, right after `quinn` took the socket.
+
+- **Always on, Linux only.** No setting turns it off. A kernel that does not know the option merges
+  nothing; any other refusal of the call stops the listener with an error.
+- **What keeps the release:** a dial has a socket of its own, unless it goes out from the port of a
+  listener. Sending is unchanged: batches leave as one send.
+- **Between the two calls** packets can still arrive merged; `quinn` cuts them, as in the release.
+- **Not covered.** A sender on the same machine hands over many packets as one whatever the socket
+  asks, and so does a device with `rx-gro-list` or `rx-udp-gro-forwarding` on (threat model 2.9).
 
 ## Change Q-I: the cap of waiting attempts is a setting
 
@@ -140,6 +158,7 @@ under the listener. Q-M has no test: `just census` fails without it.
 | Q-R, beside a connection | `waiting_retries_leave_one_before_each_datagram_of_a_connection`, `a_waiting_retry_that_fails_is_dropped_and_the_connection_goes_on`, `a_stream_arrives_whole_while_retries_wait_and_every_second_send_is_refused`, `a_datagram_behind_a_refused_retry_stays_with_its_connection` |
 | Q-R, the turn of the listener | `the_listener_sends_twenty_waiting_retries_in_one_poll_and_goes_on_by_itself`, `a_socket_that_says_writable_and_refuses_does_not_hold_the_listener`, `a_queue_longer_than_one_poll_leaves_a_turn_to_the_waiting_retries` |
 | Q-R, the setting off | `without_the_setting_a_listener_sends_no_retry` |
+| Q-G | `the_kernel_merges_no_packets_for_a_listener` |
 | Q-I | `an_attempt_beyond_max_incoming_never_reaches_accept` |
 | Q-P | `a_dial_that_expects_another_peer_fails_in_the_handshake_and_shows_no_identity`, `the_expected_peer_belongs_to_its_own_dial_only`, `a_swarm_that_dials_a_peer_stops_at_another_one_before_the_handshake_ends` |
 | Q-P, the certificate and the settings of a named dial | `a_dial_that_expects_the_peer_that_answers_connects_under_its_own_identity`, `a_dial_that_names_its_peer_keeps_the_settings_of_the_transport` |
@@ -162,6 +181,7 @@ Remove this folder, its row of `VENDORED_PACKAGES`, its rows of `deny.toml` and
 - the congestion controller and `max_incoming` are settings;
 - unvalidated sources can get a Retry, with a bound on the work of one poll;
 - a Retry that the socket refuses is sent when there is room;
+- a listener can leave `UDP_GRO` off;
 - a dial that names its peer checks it in the handshake;
 - the transport keeps no identity key after it is built;
 - `crates/node/tests/quic_patch.rs` passes with nothing but renamed settings.

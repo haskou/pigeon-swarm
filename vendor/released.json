@@ -18,6 +18,7 @@
       { "name": "dioxus-desktop", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
       { "name": "dioxus-interpreter-js", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
       { "name": "libp2p-quic", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
+      { "name": "libp2p-relay", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
       { "name": "libp2p-tls", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
       { "name": "muda", "req": "*", "optional": false, "uses_default_features": true, "features": [] },
       { "name": "yamux", "req": "*", "optional": false, "uses_default_features": true, "features": [] }
@@ -25,6 +26,7 @@
     { "name": "dioxus-desktop", "version": "0.7.10", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/dioxus-desktop#0.0.0", "manifest_path": "vendor/dioxus-desktop/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
     { "name": "dioxus-interpreter-js", "version": "0.7.10", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/dioxus-interpreter-js#0.0.0", "manifest_path": "vendor/dioxus-interpreter-js/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
     { "name": "libp2p-quic", "version": "0.14.0", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/libp2p-quic#0.0.0", "manifest_path": "vendor/libp2p-quic/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
+    { "name": "libp2p-relay", "version": "0.22.0", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/libp2p-relay#0.0.0", "manifest_path": "vendor/libp2p-relay/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
     { "name": "libp2p-tls", "version": "0.7.0", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/libp2p-tls#0.0.0", "manifest_path": "vendor/libp2p-tls/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
     { "name": "muda", "version": "0.17.2", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/muda#0.0.0", "manifest_path": "vendor/muda/Cargo.toml", "targets": [], "features": {}, "dependencies": [] },
     { "name": "yamux", "version": "0.14.1", "source": "registry+https://github.com/rust-lang/crates.io-index", "id": "vendor/yamux#0.0.0", "manifest_path": "vendor/yamux/Cargo.toml", "targets": [], "features": {}, "dependencies": [] }
@@ -36,6 +38,7 @@
         { "name": "dioxus_desktop", "pkg": "vendor/dioxus-desktop#0.0.0", "dep_kinds": [{ "kind": null }] },
         { "name": "dioxus_interpreter_js", "pkg": "vendor/dioxus-interpreter-js#0.0.0", "dep_kinds": [{ "kind": null }] },
         { "name": "libp2p_quic", "pkg": "vendor/libp2p-quic#0.0.0", "dep_kinds": [{ "kind": null }] },
+        { "name": "libp2p_relay", "pkg": "vendor/libp2p-relay#0.0.0", "dep_kinds": [{ "kind": null }] },
         { "name": "libp2p_tls", "pkg": "vendor/libp2p-tls#0.0.0", "dep_kinds": [{ "kind": null }] },
         { "name": "muda", "pkg": "vendor/muda#0.0.0", "dep_kinds": [{ "kind": null }] },
         { "name": "yamux", "pkg": "vendor/yamux#0.0.0", "dep_kinds": [{ "kind": null }] }
@@ -43,6 +46,7 @@
       { "id": "vendor/dioxus-desktop#0.0.0", "dependencies": [] },
       { "id": "vendor/dioxus-interpreter-js#0.0.0", "dependencies": [] },
       { "id": "vendor/libp2p-quic#0.0.0", "dependencies": [] },
+      { "id": "vendor/libp2p-relay#0.0.0", "dependencies": [] },
       { "id": "vendor/libp2p-tls#0.0.0", "dependencies": [] },
       { "id": "vendor/muda#0.0.0", "dependencies": [] },
       { "id": "vendor/yamux#0.0.0", "dependencies": [] }

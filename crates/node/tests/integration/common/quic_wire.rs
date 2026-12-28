@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! QUIC connection attempts as datagrams: one packet of a real dial, sent once
 //! from a socket of its own, and the sign that a listener has read what was sent
-//! to it. The form, type and fixed bits of a QUIC packet are never encrypted
-//! (RFC 9000 section 17, RFC 9001 section 5.4.1).
+//! to it. The form and type bits of a QUIC packet are never encrypted (RFC 9000
+//! section 17, RFC 9001 section 5.4.1).
 
 use std::{net::SocketAddr, time::Duration};
 
@@ -68,7 +68,6 @@ pub enum PacketKind {
 #[derive(Debug, Clone, Copy)]
 pub struct Datagram {
     pub kind: PacketKind,
-    pub fixed_bit: bool,
     pub length: usize,
 }
 
@@ -84,7 +83,6 @@ impl Datagram {
         };
         Self {
             kind,
-            fixed_bit: bytes[0] & 0x40 != 0,
             length: bytes.len(),
         }
     }
@@ -93,7 +91,15 @@ impl Datagram {
 /// The first datagram of a real dial of `dialer` that nothing answers: an Initial with a
 /// connection id and a client hello of its own.
 pub async fn first_datagram_of_a_dial(dialer: &mut QuicTransport) -> Vec<u8> {
-    let silent = loopback_socket().await;
+    first_datagram_of_a_dial_to(dialer, &loopback_socket().await).await
+}
+
+/// The same for a dial to `silent`. The dial sends more to that port when it ends, so a test with
+/// many sources keeps the socket: a later one on a freed port would read those packets.
+pub async fn first_datagram_of_a_dial_to(
+    dialer: &mut QuicTransport,
+    silent: &UdpSocket,
+) -> Vec<u8> {
     let address = quic_address(silent.local_addr().unwrap());
     let dialled = tokio::spawn(dial(dialer, address));
     let mut bytes = vec![0_u8; DATAGRAM_LIMIT];
@@ -104,16 +110,24 @@ pub async fn first_datagram_of_a_dial(dialer: &mut QuicTransport) -> Vec<u8> {
     bytes
 }
 
-/// Returns when the listener has read every datagram that was sent to it before the call. The
-/// probe has a version that no endpoint speaks; the endpoint answers it from its receive loop,
-/// in order, and whether or not anything polls the listener.
-pub async fn until_the_listener_read_everything(listener: SocketAddr) {
-    let mut probe = vec![0_u8; SMALLEST_INITIAL];
+/// A packet of a version that no endpoint speaks.
+pub fn unknown_version_packet() -> Vec<u8> {
+    let mut packet = vec![0_u8; SMALLEST_INITIAL];
     // Long header, version 0x0a1a2a3a, then two connection ids of eight zero bytes.
-    probe[..6].copy_from_slice(&[0xc0, 0x0a, 0x1a, 0x2a, 0x3a, 8]);
-    probe[14] = 8;
+    packet[..6].copy_from_slice(&[0xc0, 0x0a, 0x1a, 0x2a, 0x3a, 8]);
+    packet[14] = 8;
+    packet
+}
+
+/// Returns when the listener has read every datagram that was sent to it before the call. The
+/// endpoint answers a packet of an unknown version from its receive loop, in order, and whether
+/// or not anything polls the listener.
+pub async fn until_the_listener_read_everything(listener: SocketAddr) {
     let socket = loopback_socket().await;
-    socket.send_to(&probe, listener).await.unwrap();
+    socket
+        .send_to(&unknown_version_packet(), listener)
+        .await
+        .unwrap();
     let mut answer = [0_u8; SMALLEST_INITIAL];
     let length = within(socket.recv(&mut answer)).await.unwrap();
     assert_eq!(

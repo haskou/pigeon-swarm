@@ -15,9 +15,9 @@ use pigeon_crypto::handle::name::HandleNameError;
 use pigeon_crypto::identity_records::handle_entry::{HandleEntryError, PendingHandleEntry};
 use pigeon_fuzz::decoders::opened_payload::{self, pair::Origin};
 use pigeon_fuzz::decoders::{
-    self, Verdict, contact_card, directory_wire, grants_and_proofs, identity_records, linking,
-    mailbox_wire, message_layers, notify_wire, session_message, tls_certificate, webp_image,
-    yamux_frames,
+    self, Verdict, blocks_wire, contact_card, directory_wire, grants_and_proofs, identity_records,
+    linking, mailbox_wire, message_layers, notify_wire, session_message, tls_certificate,
+    webp_image, yamux_frames,
 };
 use pigeon_fuzz::key_files;
 use pigeon_proto::directory::handle_limits::DEFAULT_MAX_CLOCK_SKEW_SECONDS;
@@ -36,7 +36,7 @@ struct Family {
     seeds: fn() -> Vec<Vec<u8>>,
 }
 
-const FAMILIES: [Family; 14] = [
+const FAMILIES: [Family; 15] = [
     Family {
         name: "mailbox_wire",
         decoders: &mailbox_wire::DECODERS,
@@ -120,6 +120,12 @@ const FAMILIES: [Family; 14] = [
         decoders: &tls_certificate::DECODERS,
         run: tls_certificate::run,
         seeds: tls_certificate::seeds,
+    },
+    Family {
+        name: "blocks_wire",
+        decoders: &blocks_wire::DECODERS,
+        run: blocks_wire::run,
+        seeds: blocks_wire::seeds,
     },
 ];
 
@@ -472,6 +478,43 @@ fn the_forgery_oracle_raises_on_an_opened_message() {
 #[test]
 fn the_forgery_oracle_passes_a_refused_message() {
     decoders::check_not_opened("control", false);
+}
+
+#[test]
+fn the_received_block_oracle_passes_the_block_of_its_place() {
+    let block = blocks_wire::first_of_two_blocks().expect("the first block of a whole answer");
+    let (_, blocks) = blocks_wire::two_blocks();
+    blocks_wire::check_block("control", &block, 0, &blocks);
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C12 breached")]
+fn the_received_block_oracle_raises_on_another_place() {
+    let block = blocks_wire::first_of_two_blocks().expect("the first block of a whole answer");
+    let (_, blocks) = blocks_wire::two_blocks();
+    blocks_wire::check_block(
+        "control",
+        &block,
+        1,
+        &[blocks[0].clone(), blocks[0].clone()],
+    );
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C12 breached")]
+fn the_received_block_oracle_raises_on_other_bytes() {
+    let block = blocks_wire::first_of_two_blocks().expect("the first block of a whole answer");
+    let (_, mut blocks) = blocks_wire::two_blocks();
+    blocks[0][65_535] ^= 0x01;
+    blocks_wire::check_block("control", &block, 0, &blocks);
+}
+
+#[test]
+#[should_panic(expected = "HIGH oracle C12 breached")]
+fn the_received_block_oracle_raises_on_a_wrong_last_flag() {
+    let block = blocks_wire::first_of_two_blocks().expect("the first block of a whole answer");
+    let (_, blocks) = blocks_wire::two_blocks();
+    blocks_wire::check_block("control", &block, 0, &blocks[..1]);
 }
 
 /// Finding D1 (`docs/security/fuzzing.md`, "Findings"), the first crash of `directory_wire`: an

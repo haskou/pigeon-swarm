@@ -167,7 +167,7 @@ fn remote() -> Remote {
 fn handler(inbound: bool, role: Endpoint, window: Duration) -> ProofHandler<Probe> {
     ProofHandler::new(
         Probe::default(),
-        ClassState::new(inbound, proof_role(role)),
+        ClassState::new(inbound, proof_role(role), ConnectionPath::Direct),
         remote(),
         window,
     )
@@ -562,7 +562,7 @@ async fn poll_inner_hands_an_event_of_the_inner_handler_to_the_swarm() {
     };
     let mut handler = ProofHandler::new(
         inner,
-        ClassState::new(true, proof_role(Endpoint::Listener)),
+        ClassState::new(true, proof_role(Endpoint::Listener), ConnectionPath::Direct),
         remote(),
         Duration::from_secs(5),
     );
@@ -596,7 +596,7 @@ async fn a_poll_that_has_more_steps_than_its_bound_yields_and_asks_to_be_polled_
     };
     let mut handler = ProofHandler::new(
         inner,
-        ClassState::new(true, proof_role(Endpoint::Listener)),
+        ClassState::new(true, proof_role(Endpoint::Listener), ConnectionPath::Direct),
         remote(),
         Duration::from_secs(5),
     );

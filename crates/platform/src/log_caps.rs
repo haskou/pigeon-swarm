@@ -55,7 +55,7 @@ pub struct LogCap {
 ///
 /// `rustls` is not here: its log macros are compiled out in this build (its `logging` feature
 /// is off) and it logs through `log`, not `tracing`.
-pub const LOG_CAPS: [LogCap; 6] = [
+pub const LOG_CAPS: [LogCap; 7] = [
     LogCap {
         target: "libsignal",
         ceiling: LogLevel::UpToWarn,
@@ -98,6 +98,15 @@ pub const LOG_CAPS: [LogCap; 6] = [
                  and a peer could write a line per stream; the cap hides the other warnings and \
                  the `trace` of the peer's `Info` of this crate too",
     },
+    LogCap {
+        target: "libp2p_relay",
+        ceiling: LogLevel::UpToError,
+        reason: "`warn!(\"Dropping inbound stream because we are at capacity\")` in \
+                 behaviour/handler.rs and priv_client/handler.rs fires once for every relay \
+                 stream a peer opens over the 10 the library accepts per connection, before the \
+                 node is told, so the node cannot count it and a peer could write a line per \
+                 stream; the cap hides the other warnings of this crate too",
+    },
 ];
 
 #[cfg(test)]
@@ -127,6 +136,7 @@ mod tests {
                 ("quinn_udp", LogLevel::UpToError),
                 ("libp2p_request_response", LogLevel::UpToError),
                 ("libp2p_identify", LogLevel::UpToError),
+                ("libp2p_relay", LogLevel::UpToError),
             ]
         );
     }

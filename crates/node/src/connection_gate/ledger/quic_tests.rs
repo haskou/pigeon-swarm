@@ -3,32 +3,23 @@
 //! its own, because its source address is a claim until the handshake ends, and
 //! it meets the combined share of its source only then.
 
-use std::{collections::HashSet, time::Duration};
-
 use libp2p::{Multiaddr, PeerId, swarm::ConnectionId};
 
 use super::{ConnectionLedger, GateLimits, Refusal};
-use crate::connection_gate::source_prefix::PrefixLengths;
+use crate::connection_gate::test_support::{WIDE, gate_config};
 
 /// The shares of the defaults, with a pool for each transport that no share fills
 /// alone, and no limit per peer in the way.
 const LIMITS: GateLimits = GateLimits {
     max_pending_incoming: 40,
     max_pending_quic: 50,
-    max_established_incoming: 100,
-    max_established_per_peer: 100,
     max_incoming_per_prefix: 16,
     max_pending_per_prefix: 8,
     max_pending_per_ipv6_48: 8,
     max_incoming_per_ipv6_48: 16,
     max_pending_per_ipv6_32: 32,
     max_incoming_per_ipv6_32: 64,
-    peer_reserved_slots: 0,
-    handshake_timeout: Duration::from_secs(5),
-    prefixes: match PrefixLengths::new(32, 56) {
-        Ok(prefixes) => prefixes,
-        Err(_) => panic!("valid prefix lengths"),
-    },
+    ..WIDE
 };
 
 const TCP: &str = "tcp/40000";
@@ -39,7 +30,11 @@ fn id(n: usize) -> ConnectionId {
 }
 
 fn ledger() -> ConnectionLedger {
-    ConnectionLedger::new(LIMITS, HashSet::new())
+    ledger_with(LIMITS)
+}
+
+fn ledger_with(limits: GateLimits) -> ConnectionLedger {
+    ConnectionLedger::from_config(gate_config(limits, []))
 }
 
 /// The address `host` over `transport`.
@@ -295,7 +290,7 @@ fn a_quic_handshake_gives_its_slot_back_when_it_ends_fails_or_is_refused() {
             Refusal::PerPeer,
         ),
     ] {
-        let mut refused = ConnectionLedger::new(limits, HashSet::new());
+        let mut refused = ledger_with(limits);
         assert_eq!(
             establish_quic(&mut refused, 1, "/ip4/203.0.113.7"),
             Err(refusal)

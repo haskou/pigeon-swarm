@@ -112,6 +112,15 @@ default-features = false
 [dependencies.tracing]
 version = "0.1"
 
+# pigeon: Q-G, `UdpGroSegment` is the socket option with a safe call.
+[target.'cfg(target_os = "linux")'.dependencies.nix]
+version = "0.30.1"
+features = [
+    "net",
+    "socket",
+]
+default-features = false
+
 [dev-dependencies.libp2p-identity]
 version = "0.3.0"
 features = ["rand"]

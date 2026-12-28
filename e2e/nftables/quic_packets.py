@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Packets for the firewall rule of a QUIC listener, sent over the loopback device.
+"""Packets for the firewall rule of a QUIC listener, sent over the loopback device or, with
+`bursts`, to another container.
 
 quic_packets.py flood <first byte, hex> <sources> <packets> <packets a second>
     UDP packets that start with the byte, in turn from <sources> addresses of
@@ -9,6 +10,11 @@ quic_packets.py fragments <packets>
     prints how many arrived. It needs a namespace where nothing listens on the port.
 quic_packets.py fragments-unheard <packets>
     The same packets with no receiver, for a namespace where a node listens.
+quic_packets.py bursts <address> <port> <bursts>
+    Bursts of 50 packets of one size from one source: a packet of an open connection,
+    then 49 Initials. The kernel of the receiver can merge each burst into one packet.
+quic_packets.py receive-merged <port>
+    A receiver that asks the kernel to merge packets; it runs until it is stopped.
 
 A packet is an Initial by its first byte only: the rule reads no more than that.
 """
@@ -22,6 +28,9 @@ TARGET = ("127.0.0.1", 4001)
 PAYLOAD_BYTES = 1200
 UDP_HEADER_BYTES = 8
 MORE_FRAGMENTS = 0x2000
+INITIALS_IN_A_BURST = 49
+UDP_SEGMENT = 103  # linux/udp.h
+UDP_GRO = 104
 
 
 def flood(first_byte, sources, packets, per_second):
@@ -88,6 +97,26 @@ def fragments(packets):
     print(f"arrived={arrived}")
 
 
+def bursts(address, port, count):
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sender.setsockopt(socket.IPPROTO_UDP, UDP_SEGMENT, PAYLOAD_BYTES)
+    of_a_connection = bytes([0x43]) + bytes(PAYLOAD_BYTES - 1)
+    initial = bytes([0xC3]) + bytes(PAYLOAD_BYTES - 1)
+    for _ in range(count):
+        sender.sendto(of_a_connection + initial * INITIALS_IN_A_BURST, (address, port))
+        # The queue of the receiving device holds a few bursts, and a lost packet is no drop.
+        time.sleep(0.005)
+    print(f"sent={count * INITIALS_IN_A_BURST}")
+
+
+def receive_merged(port):
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.setsockopt(socket.IPPROTO_UDP, UDP_GRO, 1)
+    receiver.bind(("0.0.0.0", port))
+    while True:
+        receiver.recv(65535)
+
+
 def main(arguments):
     match arguments:
         case ["flood", first_byte, sources, packets, per_second]:
@@ -96,6 +125,10 @@ def main(arguments):
             fragments(int(packets))
         case ["fragments-unheard", packets]:
             fragments_unheard(int(packets))
+        case ["bursts", address, port, count]:
+            bursts(address, int(port), int(count))
+        case ["receive-merged", port]:
+            receive_merged(int(port))
         case _:
             sys.exit(__doc__)
 

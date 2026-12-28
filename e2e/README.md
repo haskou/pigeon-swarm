@@ -206,13 +206,13 @@ is read or changed.
 
 | Case | What it shows |
 | --- | --- |
-| E1 | one source that floods gets the burst of 100 and 50 Initials a second, no more |
+| E1 | one source that floods gets the burst of 100 and 50 Initials a second, no more, when each arrives as a packet of its own |
 | E2 | an Initial with the fixed bit cleared is counted and dropped as well |
 | E3 | a client that sends thousands of packets over QUIC loses none to the rule; only its connects count as Initials |
 | E4 | a second source connects and sends over QUIC during the flood of E1 |
 | E5 | a first fragment that ends before the byte the rule reads is dropped (in a namespace of its own); in the namespace of the node, where the address translation of Docker puts fragments together before the rule sees them, the whole Initials meet the limit of their source |
-| E6 | 250 sources above 2 000 a second meet the limit in all, and a TCP client connects meanwhile |
-| E7 | the controls: a match that wants the fixed bit set counts none of the packets of E2, and without the fragment lines all of the fragmented Initials of E5 arrive |
+| E6 | Initials in bursts over a cable from another container, each burst led by a packet of an open connection, are each seen and held to the share of their source; the device of the node merges packets here, as a network card can, and the listener does not ask for it |
+| E7 | the controls: a match that wants the fixed bit set counts none of the packets of E2, without the fragment lines all of the fragmented Initials of E5 arrive, and for a receiver that asks for merged packets the rule sees nearly none of the Initials of E6 |
 
 It needs Docker and Python 3, builds its images and then takes about ten minutes. No gate runs it:
 run it by hand after a change of the rule or of the script. The last line of each case is `PASS` or

@@ -19,7 +19,7 @@ mod limits;
 mod outbound;
 mod stream;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use behaviour::BulkBehaviour;
 pub use event::{BulkEvent, OpenFailure};

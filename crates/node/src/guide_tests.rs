@@ -740,7 +740,7 @@ fn a_guide_without_the_floor_or_a_named_fix_is_reported() {
 /// the two documents that hold it must read the same word for word; a change
 /// here is a change of the signed text. The signature marker and its date stand
 /// outside it, in the surrounding text.
-const SIGNED_QUIC_RESIDUAL: &str = "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, the node starts a handshake for every Initial before it knows whether the source address is real, and a whole opening message makes it pay an X25519 key agreement, an ML-KEM-768 encapsulation and a P-256 signature; the node does not cap that cost, the firewall rule of the node guide does, at 50 Initials a second (burst 100) from one IPv4 address or IPv6 /56 and 2 000 a second in all; without the rule, 10 000 spoofed Initials a second cut a running transfer from 943 to 900 Mbit/s and made 36 of 36 QUIC connects fail, as it does with the rule; with the rule the transfer kept 937 Mbit/s; QUIC handshakes have 256 slots of their own, 8 for each source, each held for up to 5 s, so about 52 spoofed Initials a second (about 62 KB/s) from 32 or more addresses refuse nearly every new QUIC connection, with or without the rule, and 8 every 5 s that carry the address of one client refuse the new QUIC connections of that client; no spoofed Initial takes a TCP slot or a TCP share, so new TCP connections are still accepted, more slowly when the flood uses up the processor; to each spoofed source the node sends at most three times the bytes it received; open connections keep working, slower under the flood; limit numbers are the defaults, the 52 a second, the 32 addresses and the 5 s are computed and pinned by tests, the 10 000 a second numbers are measured";
+const SIGNED_QUIC_RESIDUAL: &str = "QUIC listens only on an address its owner passes to --listen; with a QUIC listener on, the node answers each Initial of a source that has not shown that it receives at its address with one Retry packet and does nothing more, so a spoofed Initial costs the node one short answer, no key exchange, no signature and no handshake slot: at 10 000 a second 0.4 processor cores, a running transfer at 944 Mbit/s and 0 of 36 QUIC connects failed; the answers take at most 15 bytes of upload for each 100 bytes of the flood, about 12 Mbit/s at 10 000 a second over IPv4, and while the upload is full at most 160 of them wait and the oldest gives way to a new one, so on an upload below about 50 Mbit/s that a transfer fills, such a flood makes some new QUIC connects fail; a source with a real address still makes the node pay an X25519 key agreement, an ML-KEM-768 encapsulation and a P-256 signature for each handshake, and only the firewall rule of the node guide limits that, at 50 Initials a second (burst 100) from one IPv4 address or IPv6 /56, but not for a sender on the same machine, whose packets can pass the rule as one; QUIC handshakes have 256 slots of their own, 8 for each source, each held for up to 5 s, so 32 real addresses that open about 52 connections a second refuse nearly every new QUIC connection; they take no TCP slot, so new TCP connections are still accepted; up to 256 Initials wait to be answered and the ones above that are dropped, so a member may have to send its first packet again; to a source it has not checked the node sends less than it received; open connections keep working; limit numbers are the defaults, the 15 bytes, the 12 and 50 Mbit/s, the 52 a second, the 32 addresses and the 5 s are computed, the 10 000 a second numbers are measured";
 
 /// The documents that hold [`SIGNED_QUIC_RESIDUAL`] verbatim, by path from the
 /// repository root.
@@ -785,7 +785,7 @@ fn a_changed_or_repeated_signed_text_is_reported() {
         1,
         "a hard wrap is not a change"
     );
-    let changed = signed.replacen("three times", "four times", 1);
+    let changed = signed.replacen("one short answer", "two short answers", 1);
     assert_ne!(
         changed, signed,
         "the negative control must change something"
@@ -806,13 +806,11 @@ table inet pigeon_quic {
   counter fragments { }
   counter initials { }
   counter over_source_rate { }
-  counter over_port_rate { }
 
   chain initials_in {
     counter name initials
     update @sources_v4 { ip saddr limit rate over 50/second burst 100 packets } counter name over_source_rate drop
     update @sources_v6 { ip6 saddr & ffff:ffff:ffff:ff00:: limit rate over 50/second burst 100 packets } counter name over_source_rate drop
-    limit rate over 2000/second burst 2000 packets counter name over_port_rate drop
   }
 
   chain prerouting {

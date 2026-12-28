@@ -6,7 +6,6 @@
 //! cover what only a swarm shows: which callbacks run, and what is dialled.
 
 use std::{
-    collections::HashSet,
     convert::Infallible,
     io::ErrorKind,
     net::TcpListener,
@@ -27,12 +26,11 @@ use libp2p::{
     },
     tcp, tls, yamux,
 };
-use pigeon_node::{
-    connection_gate::{GateConfig, GateLimits, ListedSources, PrefixLengths},
-    private_network::{AddressRefusal, Denial, DenyGate, PrivateBehaviour, PrivateBehaviourEvent},
+use pigeon_node::private_network::{
+    AddressRefusal, Denial, DenyGate, PrivateBehaviour, PrivateBehaviourEvent,
 };
 
-use crate::common::test_keypair;
+use crate::common::{small_gate, test_keypair};
 
 const WAIT: Duration = Duration::from_secs(20);
 const TCP_LISTEN: &str = "/ip4/127.0.0.1/tcp/0";
@@ -278,29 +276,7 @@ async fn an_address_that_a_later_behaviour_adds_is_never_dialled() {
 }
 
 fn private(key: PublicKey) -> PrivateBehaviour {
-    PrivateBehaviour::new(
-        key,
-        GateConfig {
-            limits: GateLimits {
-                max_pending_incoming: 8,
-                max_pending_quic: 8,
-                max_established_incoming: 8,
-                max_established_per_peer: 8,
-                max_incoming_per_prefix: 8,
-                max_pending_per_prefix: 8,
-                max_pending_per_ipv6_48: 8,
-                max_incoming_per_ipv6_48: 8,
-                max_pending_per_ipv6_32: 8,
-                max_incoming_per_ipv6_32: 8,
-                peer_reserved_slots: 0,
-                handshake_timeout: Duration::from_secs(5),
-                prefixes: PrefixLengths::new(24, 56).unwrap(),
-            },
-            configured_peers: HashSet::new(),
-            listed_sources: ListedSources::default(),
-            max_waiting_quic: 8,
-        },
-    )
+    PrivateBehaviour::new(key, small_gate())
 }
 
 #[tokio::test]

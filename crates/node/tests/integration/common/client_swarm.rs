@@ -29,8 +29,12 @@ use pigeon_net::{
 use pigeon_node::{
     config::Config,
     connection_gate::GateConfig,
-    node::{BehaviourEvent, NodeSwarm, ReadBudgets, SwarmProof, build_swarm_with_identity},
+    node::{
+        BehaviourEvent, NodeSwarm, ReadBudgets, SwarmProof, SwarmTimeouts,
+        build_swarm_with_identity,
+    },
     node_proof::GateEvent,
+    relay::server::RelayServer,
 };
 
 use super::{client_read_budget, fixture::NodeIdentity};
@@ -48,11 +52,25 @@ pub fn node_swarm(
     gate: GateConfig,
     max_streams_per_connection: usize,
 ) -> NodeSwarm {
+    let timeouts = SwarmTimeouts {
+        request: request_timeout,
+        idle_connection: idle_connection_timeout,
+    };
+    relay_swarm(identity, timeouts, gate, max_streams_per_connection, None)
+}
+
+/// Like [`node_swarm`], and with `relay` as its circuit relay.
+pub fn relay_swarm(
+    identity: &NodeIdentity,
+    timeouts: SwarmTimeouts,
+    gate: GateConfig,
+    max_streams_per_connection: usize,
+    relay: Option<RelayServer>,
+) -> NodeSwarm {
     let config = Config::try_parse_from(["pigeon-node"]).unwrap();
     build_swarm_with_identity(
         &identity.keypair,
-        request_timeout,
-        idle_connection_timeout,
+        timeouts,
         gate,
         max_streams_per_connection,
         ReadBudgets {
@@ -63,6 +81,7 @@ pub fn node_swarm(
             policy: config.node_proof_policy().unwrap(),
             own: identity.own.proof(),
         },
+        relay,
     )
     .unwrap()
 }

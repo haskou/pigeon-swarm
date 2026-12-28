@@ -74,6 +74,21 @@ impl RawClient {
         Self::connect(transport, addr).await
     }
 
+    /// Connects over TCP to `addr` with the key `keypair`, and hands out the streams that
+    /// the node opens instead of dropping them.
+    pub async fn connect_tcp_taking(
+        addr: &Multiaddr,
+        keypair: &Keypair,
+    ) -> (Self, mpsc::UnboundedReceiver<SubstreamBox>) {
+        let transport = tcp::tokio::Transport::new(tcp::Config::default())
+            .upgrade(Version::V1Lazy)
+            .authenticate(tls::Config::new(keypair).unwrap())
+            .multiplex(yamux::Config::default())
+            .map(|(peer, muxer), _| (peer, StreamMuxerBox::new(muxer)))
+            .boxed();
+        Self::connect_taking(transport, addr).await
+    }
+
     /// Connects over TCP to `addr` like [`RawClient::connect_tcp`], but flushes
     /// what `yamux` writes at most every [`FLUSH_AFTER`] instead of after every
     /// frame ([`LazyFlush`]). The node sees the same `yamux` frames, one byte
@@ -120,9 +135,17 @@ impl RawClient {
     }
 
     async fn connect(
-        mut transport: libp2p::core::transport::Boxed<(PeerId, StreamMuxerBox)>,
+        transport: libp2p::core::transport::Boxed<(PeerId, StreamMuxerBox)>,
         addr: &Multiaddr,
     ) -> Self {
+        // With the receiver gone, each stream of the node is dropped as it arrives.
+        Self::connect_taking(transport, addr).await.0
+    }
+
+    async fn connect_taking(
+        mut transport: libp2p::core::transport::Boxed<(PeerId, StreamMuxerBox)>,
+        addr: &Multiaddr,
+    ) -> (Self, mpsc::UnboundedReceiver<SubstreamBox>) {
         let mut addr = addr.clone();
         if matches!(
             addr.iter().last(),
@@ -147,18 +170,20 @@ impl RawClient {
         let (closed_sender, closed) = watch::channel(false);
         let inbound = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&inbound);
+        let (taking, taken) = mpsc::unbounded_channel();
         tokio::spawn(async move {
             // The transport stays alive as long as the connection: a QUIC
             // endpoint is owned by it.
             let _transport = transport;
-            drive(muxer, requests, &seen).await;
+            drive(muxer, requests, &seen, &taking).await;
             let _ = closed_sender.send(true);
         });
-        Self {
+        let client = Self {
             open,
             closed,
             inbound,
-        }
+        };
+        (client, taken)
     }
 
     /// Opens a substream. Waits for as long as the transport has no room for one
@@ -202,12 +227,13 @@ impl RawClient {
 }
 
 /// Runs the muxer until the connection ends: answers the requests to open a
-/// substream, drops the substreams the node opens (`identify`) and polls the
-/// connection itself.
+/// substream, hands the substreams the node opens (`identify`) to `taking` and polls
+/// the connection itself.
 async fn drive(
     mut muxer: StreamMuxerBox,
     mut requests: mpsc::UnboundedReceiver<OpenReply>,
     inbound: &AtomicUsize,
+    taking: &mpsc::UnboundedSender<SubstreamBox>,
 ) {
     let mut opening: Option<OpenReply> = None;
     let ended = poll_fn(|cx| {
@@ -234,7 +260,7 @@ async fn drive(
             match muxer.poll_inbound_unpin(cx) {
                 Poll::Ready(Ok(stream)) => {
                     inbound.fetch_add(1, Ordering::Relaxed);
-                    drop(stream);
+                    let _ = taking.send(stream);
                     progressed = true;
                 }
                 Poll::Ready(Err(_)) => return Poll::Ready(()),

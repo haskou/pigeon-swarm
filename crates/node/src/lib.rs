@@ -50,6 +50,7 @@ pub mod read_auth;
 pub mod records;
 pub mod registration;
 pub mod registry;
+pub mod relay;
 pub mod request_limiter;
 pub mod status;
 pub mod status_file;

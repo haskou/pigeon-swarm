@@ -92,6 +92,7 @@ mod tests {
         registered_mailboxes: 0,
         max_mailboxes: 0,
         authenticated_peers: 0,
+        relay_bytes: 0,
     };
 
     #[test]

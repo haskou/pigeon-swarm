@@ -42,6 +42,7 @@ pub mod operator_key;
 mod peer_cache;
 mod port_range;
 mod private_networks;
+mod relay;
 mod stored_shares;
 mod verification_limits;
 mod write;
@@ -73,6 +74,7 @@ pub use port_range::{
 pub use private_networks::{
     MAX_PRIVATE_PEERS, PrivateNetwork, PrivateNetworkArgs, PrivateNetworksError,
 };
+pub use relay::RelayArgs;
 pub use stored_shares::{SetLimits, SetLimitsError};
 pub use verification_limits::VerificationArgs;
 pub use write::WriteArgs;
@@ -250,8 +252,8 @@ pub struct Config {
     /// 2.0). Must not exceed `--max-incoming-connections`.
     pub max_connections_per_peer: u32,
 
-    /// Most incoming connections, pending and established, from one source
-    /// prefix (ADR 0021 section 2.0). Must not exceed
+    /// Most incoming connections from one source prefix: TCP from its first
+    /// packet, QUIC once its handshake is done (ADR 0021 section 2.0). Must not exceed
     /// `--max-incoming-connections`.
     pub max_incoming_per_prefix: u32,
 
@@ -269,7 +271,7 @@ pub struct Config {
     /// Default 8.
     pub max_pending_per_ipv6_48: u32,
 
-    /// Most incoming connections, pending and established, from one IPv6 `/48`
+    /// Most incoming connections from one IPv6 `/48`, counted as for a source prefix
     /// (ADR 0021 section 2.0). From `--max-incoming-per-prefix` up, at most
     /// `--max-incoming-per-ipv6-32`. Default 16.
     pub max_incoming_per_ipv6_48: u32,
@@ -280,7 +282,7 @@ pub struct Config {
     /// `--max-incoming-per-ipv6-32`. Default 32.
     pub max_pending_per_ipv6_32: u32,
 
-    /// Most incoming connections, pending and established, from one IPv6 `/32`
+    /// Most incoming connections from one IPv6 `/32`, counted as for a source prefix
     /// (ADR 0021 section 2.0). From `--max-incoming-per-prefix` up, at most
     /// `--max-incoming-connections`. Default 64.
     pub max_incoming_per_ipv6_32: u32,
@@ -396,6 +398,10 @@ pub struct Config {
     /// Whether the dial filter admits the private ranges (ADR 0015 "What the
     /// gateway dials").
     pub dial: DialArgs,
+
+    /// Whether this node is a circuit relay for others, and how many places it has
+    /// (networks design section 4.3.5).
+    pub relay: RelayArgs,
 
     /// Seconds between refreshes of the health status the node publishes.
     pub status_interval_secs: u64,
@@ -527,6 +533,7 @@ impl Config {
         self.node_proof_policy()
             .map_err(|error| error.to_string())?;
         self.peer_cache_cap().map_err(|error| error.to_string())?;
+        self.relay_limits().map_err(|error| chain_text(&error))?;
         if self.status_interval_secs == 0 {
             return Err("--status-interval-secs must be greater than zero".to_owned());
         }
@@ -686,6 +693,9 @@ mod dial_policy_tests;
 
 #[cfg(test)]
 mod port_range_tests;
+
+#[cfg(test)]
+mod relay_tests;
 
 #[cfg(test)]
 mod verification_limits_tests;

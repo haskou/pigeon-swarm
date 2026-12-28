@@ -3,12 +3,10 @@
 //! share of the handshake pool that one source prefix may hold, and the
 //! established slots that stay free for the configured peers.
 
-use std::time::Duration;
-
 use libp2p::{Multiaddr, PeerId, swarm::ConnectionId};
 
 use super::{ConnectionLedger, GateLimits, Refusal};
-use crate::connection_gate::source_prefix::PrefixLengths;
+use crate::connection_gate::test_support::{WIDE, gate_config};
 
 /// The defaults of the node: a pool of 128 handshakes and 128 established
 /// slots, 16 connections and 8 handshakes per source prefix, a reserve of 15.
@@ -24,11 +22,7 @@ const DEFAULTS: GateLimits = GateLimits {
     max_pending_per_ipv6_32: 32,
     max_incoming_per_ipv6_32: 64,
     peer_reserved_slots: 15,
-    handshake_timeout: Duration::from_secs(5),
-    prefixes: match PrefixLengths::new(32, 56) {
-        Ok(prefixes) => prefixes,
-        Err(_) => panic!("valid prefix lengths"),
-    },
+    ..WIDE
 };
 
 /// A small gate: 4 established slots, a reserve of up to 2, 4 per prefix.
@@ -58,7 +52,7 @@ fn peers(count: usize) -> Vec<PeerId> {
 }
 
 fn ledger_with(limits: GateLimits, configured: &[PeerId]) -> ConnectionLedger {
-    ConnectionLedger::new(limits, configured.iter().copied().collect())
+    ConnectionLedger::from_config(gate_config(limits, configured.iter().copied()))
 }
 
 /// Admits a connection from source `n` that completes its handshake as `peer`.

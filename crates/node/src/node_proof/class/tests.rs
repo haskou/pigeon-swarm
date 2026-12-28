@@ -25,15 +25,15 @@ const NODE_PROTOCOLS: [&str; 4] = [
 ];
 
 fn inbound() -> ClassState {
-    ClassState::new(true, ProofRole::Answers)
+    ClassState::new(true, ProofRole::Answers, ConnectionPath::Direct)
 }
 
 fn outbound_opener() -> ClassState {
-    ClassState::new(false, ProofRole::Opens)
+    ClassState::new(false, ProofRole::Opens, ConnectionPath::Direct)
 }
 
 fn outbound_answerer() -> ClassState {
-    ClassState::new(false, ProofRole::Answers)
+    ClassState::new(false, ProofRole::Answers, ConnectionPath::Direct)
 }
 
 fn verified(mut state: ClassState) -> ClassState {
@@ -165,6 +165,47 @@ fn a_proof_stream_negotiated_after_the_client_class_is_refused() {
     state.on_inbound(StreamKind::Client);
     assert_eq!(state.on_inbound(StreamKind::Proof), Inbound::Refuse);
     assert_eq!(state.class(), ConnectionClass::Client);
+}
+
+/// A connection in each state that a proof role can bring it to.
+fn every_state_of(path: ConnectionPath) -> Vec<ClassState> {
+    let mut states = Vec::new();
+    for (inbound, role) in [
+        (true, ProofRole::Answers),
+        (false, ProofRole::Answers),
+        (false, ProofRole::Opens),
+    ] {
+        let new = ClassState::new(inbound, role, path);
+        let mut pending = new;
+        pending.on_proof_opened();
+        pending.on_inbound(StreamKind::Proof);
+        let mut node = pending;
+        node.on_proof(true);
+        let mut refused = pending;
+        refused.on_proof(false);
+        states.extend([new, pending, node, refused]);
+    }
+    states
+}
+
+#[test]
+fn a_relayed_connection_never_offers_nor_takes_the_protocol_that_asks_a_relay() {
+    let hop = stream_kind("/libp2p/circuit/relay/0.2.0/hop");
+    let taken = |state: &ClassState| {
+        let mut judged = *state;
+        state.listens_for(hop) || matches!(judged.on_inbound(hop), Inbound::Forward | Inbound::Hold)
+    };
+
+    let relayed = every_state_of(ConnectionPath::Relayed);
+    let direct = every_state_of(ConnectionPath::Direct);
+
+    for state in &relayed {
+        assert!(!taken(state), "{state:?}");
+    }
+    assert!(
+        direct.iter().any(taken),
+        "a direct node connection takes it"
+    );
 }
 
 #[test]

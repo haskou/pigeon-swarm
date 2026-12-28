@@ -7,8 +7,8 @@
 //!
 //! The text format is tiny and strict (no `serde`): the header `pigeon-node-status
 //! v1`, then `updated_unix_secs`, `listen_addresses`, `store_writable`, `admission`,
-//! `registered_mailboxes`, `max_mailboxes` and `authenticated_peers`, one `key=value`
-//! line each.
+//! `registered_mailboxes`, `max_mailboxes`, `authenticated_peers` and `relay_bytes`, one
+//! `key=value` line each.
 //! `admission` is `open` or `closed` (spec §4.5) and `max_mailboxes` is `0` exactly
 //! when it is closed. Every key appears once; an unknown key, a duplicate, a blank
 //! line or a wrong header is an error, so a stale or foreign file never reads as
@@ -21,7 +21,7 @@ use crate::{config::MailboxAdmissionMode, millis::unix_secs};
 /// Name of the status file inside the data directory.
 pub const STATUS_FILE: &str = "node-status.txt";
 
-/// Largest status file `health` will read. A real status is under 100 bytes;
+/// Largest status file `health` will read. A real status is under 300 bytes;
 /// the bound keeps a corrupt or hostile file from being loaded whole.
 pub const MAX_STATUS_BYTES: u64 = 1024;
 
@@ -33,6 +33,7 @@ const KEY_ADMISSION: &str = "admission";
 const KEY_REGISTERED: &str = "registered_mailboxes";
 const KEY_MAX_MAILBOXES: &str = "max_mailboxes";
 const KEY_AUTHENTICATED: &str = "authenticated_peers";
+const KEY_RELAY_BYTES: &str = "relay_bytes";
 
 /// What the node reports about itself at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,9 @@ pub struct NodeStatus {
     /// the `PeerId`, whose node proof verified and whose Identify signed peer
     /// record verified. The count holds no identity.
     pub authenticated_peers: u32,
+    /// How many bytes the node passed on as a circuit relay since it started, in both
+    /// directions.
+    pub relay_bytes: u64,
 }
 
 /// Why a status text could not be read. Never quotes the text, which is
@@ -106,7 +110,7 @@ impl NodeStatus {
         format!(
             "{HEADER}\n{KEY_UPDATED}={}\n{KEY_LISTEN}={}\n{KEY_STORE}={}\n\
              {KEY_ADMISSION}={}\n{KEY_REGISTERED}={}\n{KEY_MAX_MAILBOXES}={}\n\
-             {KEY_AUTHENTICATED}={}\n",
+             {KEY_AUTHENTICATED}={}\n{KEY_RELAY_BYTES}={}\n",
             self.updated_unix_secs,
             self.listen_addresses,
             self.store_writable,
@@ -114,6 +118,7 @@ impl NodeStatus {
             self.registered_mailboxes,
             self.max_mailboxes,
             self.authenticated_peers,
+            self.relay_bytes,
         )
     }
 
@@ -150,6 +155,7 @@ impl NodeStatus {
         let mut registered = None;
         let mut max_mailboxes = None;
         let mut authenticated = None;
+        let mut relay_bytes = None;
         for (index, text_line) in lines.enumerate() {
             let line = index + 2;
             let (key, value) = text_line
@@ -178,6 +184,9 @@ impl NodeStatus {
                 KEY_AUTHENTICATED => {
                     set_once(&mut authenticated, parse_number(value), invalid, duplicate)?;
                 }
+                KEY_RELAY_BYTES => {
+                    set_once(&mut relay_bytes, parse_number(value), invalid, duplicate)?;
+                }
                 _ => return Err(StatusParseError::UnknownKey { line }),
             }
         }
@@ -194,6 +203,9 @@ impl NodeStatus {
         let authenticated_peers = authenticated.ok_or(StatusParseError::MissingKey {
             key: KEY_AUTHENTICATED,
         })?;
+        let relay_bytes = relay_bytes.ok_or(StatusParseError::MissingKey {
+            key: KEY_RELAY_BYTES,
+        })?;
         if admission.admits() != (max_mailboxes > 0) {
             return Err(StatusParseError::InconsistentAdmission);
         }
@@ -205,6 +217,7 @@ impl NodeStatus {
             registered_mailboxes,
             max_mailboxes,
             authenticated_peers,
+            relay_bytes,
         })
     }
 }
@@ -262,6 +275,7 @@ mod tests {
         registered_mailboxes: 3,
         max_mailboxes: 250,
         authenticated_peers: 2,
+        relay_bytes: 4_096,
     };
 
     #[test]
@@ -294,6 +308,7 @@ mod tests {
             registered_mailboxes: 0,
             max_mailboxes: 0,
             authenticated_peers: 0,
+            relay_bytes: 0,
         };
         assert_eq!(NodeStatus::parse(&down.render()), Ok(down));
     }
@@ -308,9 +323,10 @@ mod tests {
             registered_mailboxes: u64::MAX,
             max_mailboxes: u64::MAX,
             authenticated_peers: u32::MAX,
+            relay_bytes: u64::MAX,
         };
         let text = widest.render();
-        assert!(text.len() as u64 <= MAX_STATUS_BYTES / 4, "{}", text.len());
+        assert!(text.len() as u64 <= MAX_STATUS_BYTES / 2, "{}", text.len());
         assert!(text.is_ascii());
     }
 
@@ -353,21 +369,22 @@ mod tests {
     #[test]
     fn unknown_duplicate_and_malformed_lines_are_rejected_with_their_line() {
         let body = GOOD.render();
+        let line = body.lines().count() + 1;
         assert_eq!(
             parse_err(&format!("{body}extra=1\n")),
-            StatusParseError::UnknownKey { line: 9 }
+            StatusParseError::UnknownKey { line }
         );
         assert_eq!(
             parse_err(&format!("{body}listen_addresses=3\n")),
-            StatusParseError::DuplicateKey { line: 9 }
+            StatusParseError::DuplicateKey { line }
         );
         assert_eq!(
             parse_err(&format!("{body}no equals sign\n")),
-            StatusParseError::MalformedLine { line: 9 }
+            StatusParseError::MalformedLine { line }
         );
         assert_eq!(
             parse_err(&format!("{body}\n")),
-            StatusParseError::MalformedLine { line: 9 }
+            StatusParseError::MalformedLine { line }
         );
     }
 
@@ -413,6 +430,49 @@ mod tests {
                     Err(StatusParseError::InvalidValue { line: 4 })
                 ),
                 "store_writable={value:?}"
+            );
+        }
+    }
+
+    /// A status text with `lines` in the place of the line of the relayed bytes.
+    fn with_relay_lines(lines: &str) -> String {
+        let status: String = GOOD
+            .render()
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("relay_bytes"))
+            .collect();
+        format!("{status}{lines}")
+    }
+
+    #[test]
+    fn the_status_has_the_relayed_bytes_exactly_once() {
+        assert_eq!(GOOD.render(), with_relay_lines("relay_bytes=4096\n"));
+        for bytes in [0, u64::MAX] {
+            assert_eq!(
+                NodeStatus::parse(&with_relay_lines(&format!("relay_bytes={bytes}\n"))),
+                Ok(NodeStatus {
+                    relay_bytes: bytes,
+                    ..GOOD
+                })
+            );
+        }
+        assert_eq!(
+            parse_err(&with_relay_lines("relay_bytes=1\nrelay_bytes=1\n")),
+            StatusParseError::DuplicateKey { line: 10 }
+        );
+        assert_eq!(
+            parse_err(&with_relay_lines("")),
+            StatusParseError::MissingKey { key: "relay_bytes" }
+        );
+    }
+
+    #[test]
+    fn a_relayed_count_that_is_not_a_canonical_number_is_refused() {
+        for value in ["", "01", "00", "+1", "-1", "18446744073709551616"] {
+            assert_eq!(
+                parse_err(&with_relay_lines(&format!("relay_bytes={value}\n"))),
+                StatusParseError::InvalidValue { line: 9 },
+                "{value:?}"
             );
         }
     }

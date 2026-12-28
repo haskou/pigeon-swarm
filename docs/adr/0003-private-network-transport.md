@@ -107,10 +107,10 @@ The same gate covers TCP+pnet, QUIC and every other path into the swarm (3.3).
     libp2p QUIC identifies the host as a Pigeon private-network node, not just as some libp2p node.
 - Risks:
   - **Custom construction** (gate + its relation to governance state) → security review.
-  - **Asymmetric crypto for anyone, not bounded today.** Every inbound QUIC Initial costs the node an
+  - **Asymmetric crypto for anyone with a real address.** Every inbound QUIC handshake costs the node an
     ECDHE plus a signature before anything of ours runs (F10). `libp2p-connection-limits` and any per-IP
-    limit inside the swarm only cap concurrency **after** that cost is paid, and spoofed source addresses
-    bypass per-IP limits. Real enforcement points and what stays unprotected: 3.3.1.
+    limit inside the swarm only cap concurrency **after** that cost is paid; Retry keeps spoofed source
+    addresses out of it. Real enforcement points and what stays unprotected: 3.3.1.
   - **Governance skew.** A node whose log is behind denies a newly admitted member on both transports
     (false deny) until the admission reaches it through log replication between admitted peers; it may
     also still admit a just-expelled node until the revocation reaches it (the same window as the PSK
@@ -134,7 +134,7 @@ The same gate covers TCP+pnet, QUIC and every other path into the swarm (3.3).
 | Passive observer can tag a network's traffic | no | no |
 | Outsider can enumerate a network's nodes | no | no |
 | Cost to reject a non-member | XSalsa20 setup | full TLS 1.3 handshake |
-| Reject path reachable from spoofed sources | no (TCP handshake first) | **yes, until upstream Retry** (F10) |
+| Reject path reachable from spoofed sources | no (TCP handshake first) | no with Retry on (3.3.1, E2); yes in the release (F10) |
 | Data plane | TCP + Yamux (HoL) | QUIC; TCP+pnet fallback |
 | Hole punching | TCP only | QUIC + TCP |
 | In-band resync after a missed PSK rotation | no | yes, over QUIC |
@@ -208,41 +208,48 @@ and during PSK rotation (3.4); the DoS enforcement points (3.3.1).
 ### 3.3.1 Denial of service on QUIC
 
 The gate cannot limit the cost of rejecting a non-member: by the time any `NetworkBehaviour` runs, the node has
-done its key exchange and a signature (F10). Limits apply only at three points. E1 and E3 are built for the public
-instance, the only one that can listen on QUIC. Of E2, Retry is in the vendored libp2p-quic, turned off, because connects
-fail with it (ADR 0009 section 2.5, row c).
+done its key exchange and a signature (F10). Limits apply only at three points, all built for the public instance, the
+only one that can listen on QUIC.
 
 - **E1, the host.** The firewall rule of the node guide, "QUIC listener": an nftables table in front of the process that
   matches QUIC Initial packets only (ADR 0009 section 2.5, row f) and lets through 50 a second with a burst of 100 from one
-  IPv4 address or IPv6 `/56`, and 2 000 a second in all.
+  IPv4 address or IPv6 `/56`.
   - *The match* is the long header with type 0, whatever the fixed bit says (first byte 0x80 to 0x8f and 0xc0 to 0xcf),
     because an Initial with that bit cleared is still an Initial. No packet of an open connection matches it.
   - *Fragments* to the port are dropped: a first fragment can end before the byte that the rule reads, and QUIC never
     fragments. A host that tracks connections (every Docker host) puts fragments together before the rule sees them: the
-    whole packet then matches as an Initial and meets the same limits.
-  - *The limit in all* bounds the CPU, and it also drops the Initials of members during a flood. It stands while Retry is
-    off: then a spoofed source has no other limit.
+    whole packet then matches as an Initial and meets the same limit.
+  - *Merged packets* would pass it: the kernel can join packets of one sender before the rule sees them, and the rule
+    then counts one and reads the first byte only. The kernel does that for a socket that asks for it, as the one of
+    `quinn` does; the listener turns it off through the vendored patch (`vendor/libp2p-quic/PIGEON-PATCH.md`, change
+    Q-G), so each packet from another machine is counted. A sender on the same machine still passes the rule, and a
+    device option of the host, off by default, has the same effect (threat model section 2.9).
+  - *No limit over all sources:* in a flood it would drop the Initials of members too, and E2 stops spoofed sources.
   - The rule stops floods from few real addresses, not a distributed flood.
-- **E2, the transport.** QUIC address validation (Retry) or a filter on incoming connections, through the vendored,
-  pinned patch of libp2p-quic and an upstream pull request. The same patch exposes quinn's `max_incoming` and passes the
-  expected PeerId of a dial to the TLS client config (F11). It stops spoofed sources, which never receive the Retry
-  token. It does not stop floods from real sources.
+- **E2, the transport.** QUIC address validation (Retry), through the vendored, pinned patch of libp2p-quic and an
+  upstream pull request. The node has it on, and there is no setting to turn it off: an Initial of a source that has
+  not shown that it receives at its address gets one Retry packet, no key exchange, no signature and no handshake
+  slot. A Retry that the send buffer refuses waits for room (ADR 0009 section 2.5, row c). The same patch exposes
+  quinn's `max_incoming` and passes the expected PeerId of a dial to the TLS client config (F11). It stops spoofed
+  sources, which never receive the Retry token. It does not stop floods from real sources.
 - **E3, caps.** quinn's `max_incoming` (`--max-waiting-quic-incoming`, 256) caps the attempts that wait for the node; the
   connection gate caps the QUIC handshakes in progress (`--max-pending-quic-incoming`, 256, with a share for each source).
   They bound memory and task growth, not the crypto cost: the node takes up an attempt, and pays, before the gate sees it.
   QUIC handshakes take no slot and no share of TCP ([ADR 0021 section
   2.0](0021-mailbox-write-permission.md#20-the-node-and-its-mailboxes-the-head-rules), "QUIC handshakes"),
-  because a source address is a claim until its handshake ends, and charging a claim lets anyone lock out its real owner.
+  so a flood of one transport leaves the other its slots, and the count does not rely on E2: charging an address that
+  nobody checked would let anyone lock out its real owner.
 
-**Residual (accepted).** What stays unprotected in v1 until E2 is released upstream and adopted: a flood of
-spoofed-source Initials makes the node pay one key exchange and one signature each, limited only by E1's limit in all and
-the CPU, and the CPU is shared by every network of the process. A node that listens on QUIC for the public
-network exposes the same cost on that port (the baseline of S7 measurement M4, ADR 0009 section 1.2); since the default `--listen` is TCP only until
-the M5 distributed DoS run ([decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)), that exposure exists only where the owner
-turned the QUIC listener on. QUIC on a private network adds that exposure to a node that is private only. This is
-the main reason for the default in 3.6. TCP+pnet has no such path (option 1). Closers: Retry, once connects no longer fail
-with it, the upstream PR of the vendored patch, and the distributed DoS run of M5; threat model section 3.1 states the
-risk.
+**Residual (accepted).** What stays unprotected: a flood from real addresses makes the node pay one key exchange and
+one signature for each handshake, limited only by E1 for each address of another machine and by the CPU, and the CPU is shared by every
+network of the process. A spoofed Initial costs one Retry packet; on an upload below about 50 Mbit/s that a transfer
+fills, a flood of them makes some new QUIC connects fail (threat model section 2.9). A node that listens on QUIC for
+the public network exposes the same cost on that port (the baseline of S7 measurement M4, ADR 0009 section 1.2); since
+the default `--listen` is TCP only until the M5 distributed DoS run ([decision row in section
+6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run)), that exposure exists only where the owner
+turned the QUIC listener on. QUIC on a private network adds that exposure to a node that is private only. This is the
+main reason for the default in 3.6. TCP+pnet has no such path (option 1). Closers: the upstream PR of the vendored
+patch, and the distributed DoS run of M5; threat model section 3.1 states the risk.
 
 ### 3.4 Dialing, fallback and stale governance
 
@@ -278,19 +285,19 @@ default is **off**. It becomes **on** only through a new decision row (an amendm
 thresholds, misses them **and** the cost of rejecting non-members on QUIC (S7 measurement M4) is bounded; if TCP+pnet
 misses and that cost is not bounded, the S7 fail path applies (ADR 0009 section 2.4).
 
-- **Why off.** The reject cost of QUIC is not bounded against spoofed sources with libp2p-quic 0.14.0 (F10,
-  3.3.1). TCP+pnet is held to the **full** S7 thresholds because it decides the default.
+- **Why off.** The reject cost of QUIC is not bounded against spoofed sources with libp2p-quic 0.14.0 as released
+  (F10), and against many real sources not with Retry either (3.3.1). TCP+pnet is held to the **full** S7 thresholds
+  because it decides the default.
 - **S7 outcome** (ADR 0009 sections 1.2 and 2.4): TCP+pnet misses the loss threshold and the reject cost is not bounded
   as released, so the default stays **off** (decided 2026-10-23, section 6) and the S7 fail path
   applies to private networks: several TCP+pnet connections per peer, QUIC per network by policy,
-  and a new look at the default after the upstream pull request and the Retry defect.
+  and a new look at the default after the upstream pull request.
 - **The cost of off is known and stated:** no in-band recovery after a missed rotation (3.4), weaker hole
   punching, one data plane candidate for private networks.
 - **Precondition for offering the switch.** It is not offered in the UI, CLI or SDK until all three hold: the vendored
-  QUIC patch (ADR 0009 section 2.5, row b), E1 on Initials (row f) and the close of row c. Row c is closed when the Retry
-  connect failures are fixed or shown to be a lab artefact, in which case Retry is on, or when a recorded decision keeps
-  Retry off and the E1 global Initial cap holds the port. Retry is never on while row c is open. E1 alone is not enough.
-  Turning it on shows a warning first (section 4).
+  QUIC patch (ADR 0009 section 2.5, row b), E1 on Initials (row f) and the close of row c, which is that the connect
+  failures with Retry are fixed and Retry is on. All three hold, E1 for senders on other machines (3.3.1); the switch itself
+  is not built yet. Turning it on shows a warning first (section 4).
 - **The node-wide listener default** is separate: the [decision row in section 6.1](#61-quic-stays-off-by-default-until-the-m5-distributed-dos-run). The vendored patch and E1 on Initials ship QUIC behind
   the operator setting, default off; the default listener stays TCP only.
 
@@ -320,8 +327,8 @@ Negative / accepted:
   dialer's PeerId (F11). Threat model section 2 says so. Turning QUIC on shows a clear warning of exactly these
   three leaks (stable per-network PeerId, port-pair fingerprint, dialer PeerId at a hijacked address). Not built yet: the warning
   ships with the per-network QUIC switch (milestone M4), and its design is not published yet.
-- With QUIC on, unauthenticated parties, including spoofed sources, can make the node do TLS
-  handshakes; only host limits bound it until the upstream PR lands (3.3.1).
+- With QUIC on, unauthenticated parties with a real address can make the node do TLS
+  handshakes; only the host limit bounds it (3.3.1).
 - With QUIC off, a node that misses a PSK rotation needs an out-of-band path or re-admission (3.4).
 - Two ports (TCP + UDP) per private network with QUIC on; N networks → N port forwards on NAT routers.
 - One more custom construction in the threat model section 3 list (the gate).
@@ -332,9 +339,9 @@ As built (checked in the code). `libp2p` is pinned with the `tcp`, `quic`, `tls`
 (root `Cargo.toml`); `pigeon-node` alone adds `pnet`. Of the crates of `libp2p`, `[patch.crates-io]` holds `yamux`,
 `libp2p-tls` and `libp2p-quic`. libp2p-pnet is used unmodified. The copy of libp2p-quic (`vendor/libp2p-quic`) checks the
 PeerId of a dialled address in the handshake (F11) and has the settings of E2 and E3; the node sets `max_incoming` and
-leaves Retry off (3.3.1). Not built, with the milestone that closes each gap:
+turns Retry on (3.3.1). Not built, with the milestone that closes each gap:
 - the certificate half of the membership gate: M3, after governance;
-- Retry turned on in the node: M2; the upstream PR of libp2p-quic is prepared, not sent;
+- the upstream PR of libp2p-quic: prepared, not sent;
 - the WebRTC-direct endpoint and its browser test: M4;
 - the `SSLKEYLOGFILE` refusal (rule 10) is built in `pigeon-node` and `pigeon-cli`
   (`pigeon_platform::refuse_key_log_env`, empty value included); the native client and `sdk-node` come in M4.
@@ -432,8 +439,7 @@ Open points for other work:
   (3.4). Not in v1; the security review judges a design that announces the new PeerId in the log first.
 - Recovery of a node that missed a PSK rotation when QUIC is off: out-of-band key delivery to the
   owner identity or re-admission (governance work, milestone M3).
-- The Retry defect of the vendored libp2p-quic patch, and the upstream PR of that patch and its adoption (3.3.1,
-  E2); until then, E1 is the only bound on the cost of a spoofed flood.
+- The upstream PR of the vendored libp2p-quic patch and its adoption (3.3.1, E2).
 - Hole punching TCP vs QUIC in the e2e harness (S7 has no NAT topology; follow-up).
 - Browser data plane throughput over WebRTC data channels (criteria still to be set; the browser test or a
   follow-up).

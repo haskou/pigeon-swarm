@@ -2,7 +2,7 @@
 //! The log filter of the node. The operator's `RUST_LOG` picks the levels, but the
 //! targets in [`LOG_CAPS`] are held at a ceiling whatever it says: the audit in
 //! `docs/security/logging.md` found that the `trace` events of one can carry bearer
-//! tokens and that two others write a warning for every stream a peer opens over a
+//! tokens and that three others write a warning for every stream a peer opens over a
 //! cap. The caps are a second filter every event must also pass, so no `RUST_LOG`
 //! value can raise them. The table is shared with the CLI
 //! (`pigeon_platform::log_caps`); this module keeps the node's default level and its

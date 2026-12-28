@@ -42,7 +42,7 @@ use pigeon_crypto::node_pow::{PowDifficulty, verify_node_proof};
 use pigeon_net::mailbox_v1::protocol as mailbox_v1_protocol;
 use pigeon_node::{
     config::Config,
-    connection_gate::{ConnectionLedger, PrefixLengths, Refusal, SourcePrefix},
+    connection_gate::{ConnectionLedger, GateConfig, PrefixLengths, Refusal, SourcePrefix},
     node::{Node, NodeEvent, NodeSwarm},
     node_proof::NodeProofGate,
 };
@@ -161,14 +161,17 @@ fn one_ipv6_slash_48_is_256_source_prefixes_and_6to4_folds_to_its_ipv4_address()
 
 /// A ledger of the default limits.
 fn default_ledger() -> ConnectionLedger {
-    ConnectionLedger::new(default_config().gate_limits().unwrap(), HashSet::new())
+    default_ledger_with_peers(0)
 }
 
 /// A ledger of the default limits whose `--peer` list holds `peers` nodes, so that
 /// the strangers have the established slots less the reserve.
 fn default_ledger_with_peers(peers: usize) -> ConnectionLedger {
-    let configured = (0..peers).map(|_| PeerId::random()).collect();
-    ConnectionLedger::new(default_config().gate_limits().unwrap(), configured)
+    let configured_peers = (0..peers).map(|_| PeerId::random()).collect();
+    ConnectionLedger::from_config(GateConfig {
+        configured_peers,
+        ..default_config().gate_config().unwrap()
+    })
 }
 
 /// Admits a handshake of a fresh connection id from `address`.

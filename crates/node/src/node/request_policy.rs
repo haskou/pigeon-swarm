@@ -10,7 +10,7 @@ use libp2p::{PeerId, core::ConnectedPoint, request_response, swarm::ConnectionId
 use super::drop_summary::{DropSummary, Protocol};
 use crate::{
     config::Config,
-    connection_gate::{GateLimits, PrefixLengths, SourceKeys},
+    connection_gate::{GateLimits, OpenedBy, PrefixLengths, SourceKeys},
     node_proof::ConnectionClass,
     request_limiter::RequestLimiter,
 };
@@ -48,18 +48,16 @@ impl RequestPolicy {
     }
 
     /// Starts the request bucket of a new connection. An incoming connection
-    /// is grouped by the prefix of the address it came from; one we dialed has
-    /// no source to group by.
+    /// is grouped by the prefix of the address it came from, and one that a peer
+    /// made us open by the address we dialed; one we chose to dial has no source.
     pub(super) fn connection_opened(
         &mut self,
         connection: ConnectionId,
         endpoint: &ConnectedPoint,
     ) {
-        let source = match endpoint {
-            ConnectedPoint::Listener { send_back_addr, .. } => {
-                self.prefixes.keys_of_multiaddr(send_back_addr)
-            }
-            ConnectedPoint::Dialer { .. } => None,
+        let source = match OpenedBy::of(endpoint) {
+            OpenedBy::Peer { source } => self.prefixes.keys_of_multiaddr(source),
+            OpenedBy::ThisNode { .. } => None,
         };
         if let Some(keys) = source {
             self.sources.insert(connection, keys);
@@ -68,7 +66,7 @@ impl RequestPolicy {
     }
 
     /// The keys of the source `connection` came from; `None` for a connection we
-    /// dialed or an address with no IP component (such a requester is never
+    /// chose to dial or an address with no IP component (such a requester is never
     /// given a one-time prekey, ADR 0014 section 2.7).
     pub(super) fn source_of(&self, connection: ConnectionId) -> Option<SourceKeys> {
         self.sources.get(&connection).copied()
@@ -145,7 +143,7 @@ impl RequestPolicy {
 mod tests {
     use super::*;
     use crate::config::test_support::parse;
-    use crate::connection_gate::SourcePrefix;
+    use crate::connection_gate::{SourcePrefix, punched};
     use crate::logging::{subscriber, test_support::Capture};
 
     /// The class of a connection where a proof of work verified.
@@ -251,6 +249,28 @@ mod tests {
         assert_eq!(policy.source_of(named), None);
         policy.connection_closed(dialed);
         assert_eq!(policy.source_of(dialed), None);
+    }
+
+    #[test]
+    fn a_peer_that_makes_this_node_dial_it_again_gets_its_drained_bucket_back() {
+        let mut policy = policy(&[]);
+        let address: libp2p::Multiaddr = "/ip4/10.0.0.7/tcp/4001".parse().unwrap();
+        let point = punched(address.clone());
+        let (first, second) = (connection(1), connection(2));
+        policy.connection_opened(first, &point);
+        assert_eq!(
+            policy.source_of(first),
+            policy.prefixes.keys_of_multiaddr(&address)
+        );
+        let peer = PeerId::random();
+        assert!(admitted_of_hundred(&mut policy, &peer, first, NODE) >= 20);
+        policy.connection_closed(first);
+        assert_eq!(policy.parked_buckets(), 1);
+
+        policy.connection_opened(second, &point);
+
+        assert_eq!(policy.parked_buckets(), 0, "the kept bucket was not taken");
+        assert!(admitted_of_hundred(&mut policy, &peer, second, NODE) < 20);
     }
 
     #[test]

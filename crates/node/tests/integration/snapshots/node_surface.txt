@@ -49,13 +49,13 @@ Options:
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
           Most established connections to one peer, in both directions (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
-          Most incoming connections, pending and established, from one source prefix (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+          Most incoming connections from one source prefix: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
       --max-pending-per-prefix <MAX_PENDING_PER_PREFIX>
           Most incoming connections still in their handshake from one source prefix, for TCP and for QUIC each (ADR 0021 section 2.0): a share of `--max-pending-incoming` that keeps fewer than 8 prefixes from holding it. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_PREFIX=] [default: 8]
       --peer-reserved-slots <PEER_RESERVED_SLOTS>
           Established incoming slots held back for the nodes of the `--peer` list (ADR 0021 section 2.0), by the peer id that the handshake authenticated: other peers are admitted only while they hold fewer than `--max-incoming-connections` less the reserve, which is this value or the number of distinct peers in `--peer` when that is fewer. 0 to `--max-incoming-per-prefix` less 1 [env: PIGEON_PEER_RESERVED_SLOTS=] [default: 15]
       --handshake-timeout-secs <HANDSHAKE_TIMEOUT_SECS>
-          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent or spoofed connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
+          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
       --max-pending-quic-incoming <MAX_PENDING_QUIC_INCOMING>
           Most incoming QUIC connections still in their handshake over all sources (ADR 0021 section 2.0): slots of their own, so a flood of QUIC opening packets takes none of `--max-pending-incoming`. Above 8 times `--max-pending-per-prefix` and 8 times `--max-pending-per-ipv6-48`, at least `--max-pending-per-ipv6-32`, at most 4096 [env: PIGEON_MAX_PENDING_QUIC_INCOMING=] [default: 256]
       --max-waiting-quic-incoming <MAX_WAITING_QUIC_INCOMING>
@@ -63,11 +63,11 @@ Options:
       --max-pending-per-ipv6-48 <MAX_PENDING_PER_IPV6_48>
           Most incoming connections still in their handshake from one IPv6 /48, for TCP and for QUIC each (ADR 0021 section 2.0). From `--max-pending-per-prefix` to the least of `--max-pending-per-ipv6-32`, `--max-incoming-per-ipv6-48` and the largest value that has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_IPV6_48=] [default: 8]
       --max-incoming-per-ipv6-48 <MAX_INCOMING_PER_IPV6_48>
-          Most incoming connections, pending and established, from one IPv6 /48 (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_INCOMING_PER_IPV6_48=] [default: 16]
+          Most incoming connections from one IPv6 /48: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_INCOMING_PER_IPV6_48=] [default: 16]
       --max-pending-per-ipv6-32 <MAX_PENDING_PER_IPV6_32>
           Most incoming connections still in their handshake from one IPv6 /32, for TCP and for QUIC each (ADR 0021 section 2.0). From `--max-pending-per-prefix` to the least of `--max-pending-incoming` and `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_PENDING_PER_IPV6_32=] [default: 32]
       --max-incoming-per-ipv6-32 <MAX_INCOMING_PER_IPV6_32>
-          Most incoming connections, pending and established, from one IPv6 /32 (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_IPV6_32=] [default: 64]
+          Most incoming connections from one IPv6 /32: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_IPV6_32=] [default: 64]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
           Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (ADR 0021 section 2.0). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
@@ -184,6 +184,12 @@ Options:
           Entries the peer cache holds: the peers this node proved on connections it opened, kept in a file of the data directory so a restart has somewhere to dial; validated at start. 256 to 4096. One group of source networks may hold a 32nd of it [env: PIGEON_PEER_CACHE_ENTRIES=] [default: 256]
       --allow-internal-addresses
           Dial and cache RFC 1918, unique local (ULA) and CGNAT addresses that this node learns from the network, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and `--peer` is not filtered [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --relay-server <BOOL>
+          Be a circuit relay of the public network: keep places for nodes that nobody can reach, and pass signalling to them. Off by default. It needs an address that others can reach and `--max-streams-per-connection` of 3 or more [env: PIGEON_RELAY_SERVER=] [default: false] [possible values: true, false]
+      --max-relay-reservations <MAX_RELAY_RESERVATIONS>
+          Nodes that hold a place at this relay at once, over all sources. Each one holds one incoming connection for as long as it stays. 1 to 64, and at most half of the incoming connections of the public network [env: PIGEON_MAX_RELAY_RESERVATIONS=] [default: 32]
+      --max-relay-circuits <MAX_RELAY_CIRCUITS>
+          Circuits that this relay carries at once, over all sources. A circuit ends after 30 seconds or 64 KiB. 1 to 64 [env: PIGEON_MAX_RELAY_CIRCUITS=] [default: 16]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -249,13 +255,13 @@ Options:
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
           Most established connections to one peer, in both directions (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
-          Most incoming connections, pending and established, from one source prefix (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+          Most incoming connections from one source prefix: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
       --max-pending-per-prefix <MAX_PENDING_PER_PREFIX>
           Most incoming connections still in their handshake from one source prefix, for TCP and for QUIC each (ADR 0021 section 2.0): a share of `--max-pending-incoming` that keeps fewer than 8 prefixes from holding it. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_PREFIX=] [default: 8]
       --peer-reserved-slots <PEER_RESERVED_SLOTS>
           Established incoming slots held back for the nodes of the `--peer` list (ADR 0021 section 2.0), by the peer id that the handshake authenticated: other peers are admitted only while they hold fewer than `--max-incoming-connections` less the reserve, which is this value or the number of distinct peers in `--peer` when that is fewer. 0 to `--max-incoming-per-prefix` less 1 [env: PIGEON_PEER_RESERVED_SLOTS=] [default: 15]
       --handshake-timeout-secs <HANDSHAKE_TIMEOUT_SECS>
-          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent or spoofed connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
+          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
       --max-pending-quic-incoming <MAX_PENDING_QUIC_INCOMING>
           Most incoming QUIC connections still in their handshake over all sources (ADR 0021 section 2.0): slots of their own, so a flood of QUIC opening packets takes none of `--max-pending-incoming`. Above 8 times `--max-pending-per-prefix` and 8 times `--max-pending-per-ipv6-48`, at least `--max-pending-per-ipv6-32`, at most 4096 [env: PIGEON_MAX_PENDING_QUIC_INCOMING=] [default: 256]
       --max-waiting-quic-incoming <MAX_WAITING_QUIC_INCOMING>
@@ -263,11 +269,11 @@ Options:
       --max-pending-per-ipv6-48 <MAX_PENDING_PER_IPV6_48>
           Most incoming connections still in their handshake from one IPv6 /48, for TCP and for QUIC each (ADR 0021 section 2.0). From `--max-pending-per-prefix` to the least of `--max-pending-per-ipv6-32`, `--max-incoming-per-ipv6-48` and the largest value that has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_IPV6_48=] [default: 8]
       --max-incoming-per-ipv6-48 <MAX_INCOMING_PER_IPV6_48>
-          Most incoming connections, pending and established, from one IPv6 /48 (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_INCOMING_PER_IPV6_48=] [default: 16]
+          Most incoming connections from one IPv6 /48: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_INCOMING_PER_IPV6_48=] [default: 16]
       --max-pending-per-ipv6-32 <MAX_PENDING_PER_IPV6_32>
           Most incoming connections still in their handshake from one IPv6 /32, for TCP and for QUIC each (ADR 0021 section 2.0). From `--max-pending-per-prefix` to the least of `--max-pending-incoming` and `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_PENDING_PER_IPV6_32=] [default: 32]
       --max-incoming-per-ipv6-32 <MAX_INCOMING_PER_IPV6_32>
-          Most incoming connections, pending and established, from one IPv6 /32 (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_IPV6_32=] [default: 64]
+          Most incoming connections from one IPv6 /32: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_IPV6_32=] [default: 64]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
           Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (ADR 0021 section 2.0). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
@@ -384,6 +390,12 @@ Options:
           Entries the peer cache holds: the peers this node proved on connections it opened, kept in a file of the data directory so a restart has somewhere to dial; validated at start. 256 to 4096. One group of source networks may hold a 32nd of it [env: PIGEON_PEER_CACHE_ENTRIES=] [default: 256]
       --allow-internal-addresses
           Dial and cache RFC 1918, unique local (ULA) and CGNAT addresses that this node learns from the network, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and `--peer` is not filtered [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --relay-server <BOOL>
+          Be a circuit relay of the public network: keep places for nodes that nobody can reach, and pass signalling to them. Off by default. It needs an address that others can reach and `--max-streams-per-connection` of 3 or more [env: PIGEON_RELAY_SERVER=] [default: false] [possible values: true, false]
+      --max-relay-reservations <MAX_RELAY_RESERVATIONS>
+          Nodes that hold a place at this relay at once, over all sources. Each one holds one incoming connection for as long as it stays. 1 to 64, and at most half of the incoming connections of the public network [env: PIGEON_MAX_RELAY_RESERVATIONS=] [default: 32]
+      --max-relay-circuits <MAX_RELAY_CIRCUITS>
+          Circuits that this relay carries at once, over all sources. A circuit ends after 30 seconds or 64 KiB. 1 to 64 [env: PIGEON_MAX_RELAY_CIRCUITS=] [default: 16]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -465,13 +477,13 @@ Options:
       --max-connections-per-peer <MAX_CONNECTIONS_PER_PEER>
           Most established connections to one peer, in both directions (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_CONNECTIONS_PER_PEER=] [default: 4]
       --max-incoming-per-prefix <MAX_INCOMING_PER_PREFIX>
-          Most incoming connections, pending and established, from one source prefix (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
+          Most incoming connections from one source prefix: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). Must not exceed `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_PREFIX=] [default: 16]
       --max-pending-per-prefix <MAX_PENDING_PER_PREFIX>
           Most incoming connections still in their handshake from one source prefix, for TCP and for QUIC each (ADR 0021 section 2.0): a share of `--max-pending-incoming` that keeps fewer than 8 prefixes from holding it. 1 to the largest value that is at most `--max-incoming-per-prefix` and has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_PREFIX=] [default: 8]
       --peer-reserved-slots <PEER_RESERVED_SLOTS>
           Established incoming slots held back for the nodes of the `--peer` list (ADR 0021 section 2.0), by the peer id that the handshake authenticated: other peers are admitted only while they hold fewer than `--max-incoming-connections` less the reserve, which is this value or the number of distinct peers in `--peer` when that is fewer. 0 to `--max-incoming-per-prefix` less 1 [env: PIGEON_PEER_RESERVED_SLOTS=] [default: 15]
       --handshake-timeout-secs <HANDSHAKE_TIMEOUT_SECS>
-          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent or spoofed connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
+          Seconds a connection may stay in its handshake, one value for TCP and QUIC (ADR 0021 section 2.0): the time a silent connection holds a handshake slot. 2 to 10 [env: PIGEON_HANDSHAKE_TIMEOUT_SECS=] [default: 5]
       --max-pending-quic-incoming <MAX_PENDING_QUIC_INCOMING>
           Most incoming QUIC connections still in their handshake over all sources (ADR 0021 section 2.0): slots of their own, so a flood of QUIC opening packets takes none of `--max-pending-incoming`. Above 8 times `--max-pending-per-prefix` and 8 times `--max-pending-per-ipv6-48`, at least `--max-pending-per-ipv6-32`, at most 4096 [env: PIGEON_MAX_PENDING_QUIC_INCOMING=] [default: 256]
       --max-waiting-quic-incoming <MAX_WAITING_QUIC_INCOMING>
@@ -479,11 +491,11 @@ Options:
       --max-pending-per-ipv6-48 <MAX_PENDING_PER_IPV6_48>
           Most incoming connections still in their handshake from one IPv6 /48, for TCP and for QUIC each (ADR 0021 section 2.0). From `--max-pending-per-prefix` to the least of `--max-pending-per-ipv6-32`, `--max-incoming-per-ipv6-48` and the largest value that has 8 times it below `--max-pending-incoming` (15 at the defaults) [env: PIGEON_MAX_PENDING_PER_IPV6_48=] [default: 8]
       --max-incoming-per-ipv6-48 <MAX_INCOMING_PER_IPV6_48>
-          Most incoming connections, pending and established, from one IPv6 /48 (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_INCOMING_PER_IPV6_48=] [default: 16]
+          Most incoming connections from one IPv6 /48: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_INCOMING_PER_IPV6_48=] [default: 16]
       --max-pending-per-ipv6-32 <MAX_PENDING_PER_IPV6_32>
           Most incoming connections still in their handshake from one IPv6 /32, for TCP and for QUIC each (ADR 0021 section 2.0). From `--max-pending-per-prefix` to the least of `--max-pending-incoming` and `--max-incoming-per-ipv6-32` [env: PIGEON_MAX_PENDING_PER_IPV6_32=] [default: 32]
       --max-incoming-per-ipv6-32 <MAX_INCOMING_PER_IPV6_32>
-          Most incoming connections, pending and established, from one IPv6 /32 (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_IPV6_32=] [default: 64]
+          Most incoming connections from one IPv6 /32: TCP from its first packet, QUIC once its handshake is done (ADR 0021 section 2.0). From `--max-incoming-per-prefix` to `--max-incoming-connections` [env: PIGEON_MAX_INCOMING_PER_IPV6_32=] [default: 64]
       --max-streams-per-connection <MAX_STREAMS_PER_CONNECTION>
           Most request streams one connection may hold open at once, for each of the two protocols (mailbox and directory) separately, 1 to 99; default 4 (ADR 0021 section 2.0). A stream over it is dropped before its request is read. The cap bounds concurrent streams, not memory [env: PIGEON_MAX_STREAMS_PER_CONNECTION=] [default: 4]
       --ipv4-prefix-bits <IPV4_PREFIX_BITS>
@@ -600,6 +612,12 @@ Options:
           Entries the peer cache holds: the peers this node proved on connections it opened, kept in a file of the data directory so a restart has somewhere to dial; validated at start. 256 to 4096. One group of source networks may hold a 32nd of it [env: PIGEON_PEER_CACHE_ENTRIES=] [default: 256]
       --allow-internal-addresses
           Dial and cache RFC 1918, unique local (ULA) and CGNAT addresses that this node learns from the network, for a network that is private by construction. Off unless set. Loopback, link-local, multicast, the unspecified address, port 0 and IPv4-mapped addresses stay refused, and `--peer` is not filtered [env: PIGEON_ALLOW_INTERNAL_ADDRESSES=]
+      --relay-server <BOOL>
+          Be a circuit relay of the public network: keep places for nodes that nobody can reach, and pass signalling to them. Off by default. It needs an address that others can reach and `--max-streams-per-connection` of 3 or more [env: PIGEON_RELAY_SERVER=] [default: false] [possible values: true, false]
+      --max-relay-reservations <MAX_RELAY_RESERVATIONS>
+          Nodes that hold a place at this relay at once, over all sources. Each one holds one incoming connection for as long as it stays. 1 to 64, and at most half of the incoming connections of the public network [env: PIGEON_MAX_RELAY_RESERVATIONS=] [default: 32]
+      --max-relay-circuits <MAX_RELAY_CIRCUITS>
+          Circuits that this relay carries at once, over all sources. A circuit ends after 30 seconds or 64 KiB. 1 to 64 [env: PIGEON_MAX_RELAY_CIRCUITS=] [default: 16]
       --status-interval-secs <STATUS_INTERVAL_SECS>
           Seconds between refreshes of the health status the node publishes [env: PIGEON_STATUS_INTERVAL_SECS=] [default: 5]
       --status-max-age-secs <STATUS_MAX_AGE_SECS>
@@ -2005,6 +2023,33 @@ error: invalid value 'maybe' for '--allow-internal-addresses'
   [possible values: true, false]
 
 For more information, try '--help'.
+
+--- end ---
+=== PIGEON_RELAY_SERVER=maybe pigeon-node health
+exit: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'maybe' for '--relay-server <BOOL>'
+  [possible values: true, false]
+
+For more information, try '--help'.
+
+--- end ---
+=== PIGEON_MAX_RELAY_RESERVATIONS=65 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-relay-reservations must be 1 to 64
+
+--- end ---
+=== PIGEON_MAX_RELAY_CIRCUITS=0 pigeon-node health
+exit: 1
+--- stdout ---
+
+--- stderr ---
+pigeon-node health: --max-relay-circuits must be 1 to 64
 
 --- end ---
 === PIGEON_STATUS_INTERVAL_SECS=0 pigeon-node health

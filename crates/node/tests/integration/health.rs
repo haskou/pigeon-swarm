@@ -4,7 +4,7 @@
 //!
 //! The first group feeds the binary status files that a node could publish and
 //! checks the exit code for each; the second runs a real node and follows its
-//! health through start, a crash and a clean stop.
+//! health through start, a crash and a clean stop, and as a relay out of reach.
 
 // Integration tests are separate crates, so the `allow-*-in-tests` keys of
 // `clippy.toml` do not reach their helper functions: a failed setup
@@ -72,6 +72,7 @@ fn publish(dir: &Path, listen_addresses: u32, store_writable: bool, age_secs: u6
         registered_mailboxes: 3,
         max_mailboxes: 250,
         authenticated_peers: 0,
+        relay_bytes: 0,
     };
     write_status(dir, &status).unwrap();
 }
@@ -279,4 +280,29 @@ fn a_running_node_reports_its_admission_and_mailbox_counts_in_health() {
         &["--mailbox-admission", "open", "--max-mailboxes", "5"],
         "healthy admission=open mailboxes=0/5",
     );
+}
+
+#[test]
+fn a_running_relay_that_nobody_can_reach_is_healthy_and_says_once_that_it_stays_off() {
+    let data = private_tempdir().unwrap();
+    let mut node = NodeProcess::spawn(
+        data.path(),
+        &[
+            "--listen",
+            "/ip4/127.0.0.1/tcp/0",
+            "--relay-server",
+            "true",
+            "--redial-secs",
+            "1",
+            "--status-interval-secs",
+            &NODE_INTERVAL_SECS.to_string(),
+        ],
+    );
+    node.wait_log(&["WARN", "the relay stays off"]);
+    wait_for_health_exit(data.path(), 0);
+
+    // Two more turns of the loop that said it.
+    std::thread::sleep(Duration::from_millis(2_500));
+    let (_, log) = node.stop_and_collect_output();
+    assert!(!log.contains("the relay stays off"), "{log}");
 }

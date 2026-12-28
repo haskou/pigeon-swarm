@@ -36,7 +36,7 @@ use super::{
     handler::{Event, ProofHandler, Remote},
     peer_key::node_key_of,
 };
-use crate::config::NodeProofPolicy;
+use crate::{config::NodeProofPolicy, connection_gate::ConnectionPath};
 
 /// What the gate reports to the swarm: an event of the gated behaviours, or the
 /// proof of a connection.
@@ -105,10 +105,8 @@ impl<B> NodeProofGate<B> {
         peer: PeerId,
         key: [u8; 32],
         inner: H,
-        inbound_connection: bool,
-        role: ProofRole,
+        state: ClassState,
     ) -> ProofHandler<H> {
-        let state = ClassState::new(inbound_connection, role);
         self.classes.insert(connection, state.class());
         let remote = Remote {
             peer,
@@ -156,7 +154,9 @@ impl<B: NetworkBehaviour> NetworkBehaviour for NodeProofGate<B> {
             local_addr,
             remote_addr,
         )?;
-        Ok(self.handler(connection_id, peer, key, inner, true, ProofRole::Answers))
+        let path = ConnectionPath::inbound(local_addr);
+        let state = ClassState::new(true, ProofRole::Answers, path);
+        Ok(self.handler(connection_id, peer, key, inner, state))
     }
 
     fn handle_pending_outbound_connection(
@@ -190,14 +190,9 @@ impl<B: NetworkBehaviour> NetworkBehaviour for NodeProofGate<B> {
             role_override,
             port_use,
         )?;
-        Ok(self.handler(
-            connection_id,
-            peer,
-            key,
-            inner,
-            false,
-            proof_role(role_override),
-        ))
+        let path = ConnectionPath::outbound(addr);
+        let state = ClassState::new(false, proof_role(role_override), path);
+        Ok(self.handler(connection_id, peer, key, inner, state))
     }
 
     fn on_swarm_event(&mut self, event: FromSwarm) {

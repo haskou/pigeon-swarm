@@ -24,6 +24,7 @@ fuzz/Cargo.lock
 vendor/yamux/Cargo.lock
 vendor/libp2p-tls/Cargo.lock
 vendor/libp2p-quic/Cargo.lock
+vendor/libp2p-relay/Cargo.lock
 vendor/dioxus-interpreter-js/Cargo.lock
 vendor/muda/Cargo.lock
 .gitignore
@@ -89,6 +90,7 @@ fuzz/Cargo.toml
 vendor/yamux/Cargo.toml
 vendor/libp2p-tls/Cargo.toml
 vendor/libp2p-quic/Cargo.toml
+vendor/libp2p-relay/Cargo.toml
 vendor/dioxus-desktop/Cargo.toml
 vendor/dioxus-interpreter-js/Cargo.toml
 vendor/muda/Cargo.toml

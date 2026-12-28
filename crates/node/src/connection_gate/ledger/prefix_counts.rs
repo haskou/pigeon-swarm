@@ -193,26 +193,7 @@ impl PrefixCounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connection_gate::source_prefix::{PrefixLengths, SourcePrefix};
-
-    const LIMITS: GateLimits = GateLimits {
-        max_pending_incoming: 100,
-        max_pending_quic: 100,
-        max_established_incoming: 100,
-        max_established_per_peer: 100,
-        max_incoming_per_prefix: 100,
-        max_pending_per_prefix: 100,
-        max_pending_per_ipv6_48: 100,
-        max_incoming_per_ipv6_48: 100,
-        max_pending_per_ipv6_32: 100,
-        max_incoming_per_ipv6_32: 100,
-        peer_reserved_slots: 0,
-        handshake_timeout: std::time::Duration::from_secs(5),
-        prefixes: match PrefixLengths::new(32, 56) {
-            Ok(prefixes) => prefixes,
-            Err(_) => panic!("valid prefix lengths"),
-        },
-    };
+    use crate::connection_gate::{source_prefix::SourcePrefix, test_support::WIDE};
 
     fn keys(base: u128) -> SourceKeys {
         SourceKeys {
@@ -243,7 +224,7 @@ mod tests {
 
     #[test]
     fn counters_with_only_combined_entries_are_not_empty() {
-        let mut counts = PrefixCounts::new(&LIMITS);
+        let mut counts = PrefixCounts::new(&WIDE);
         assert!(counts.is_empty());
         counts.charge_combined(keys(16));
         assert!(!counts.is_empty());
@@ -255,7 +236,7 @@ mod tests {
     fn counters_are_not_empty_while_any_one_level_holds_an_entry() {
         for transport in [Transport::Tcp, Transport::Quic] {
             for kept in ["base", "site", "allocation"] {
-                let mut counts = PrefixCounts::new(&LIMITS);
+                let mut counts = PrefixCounts::new(&WIDE);
                 counts.charge_handshake(keys(16), transport);
                 counts.release_handshake(all_but(keys(16), kept), transport);
                 assert!(

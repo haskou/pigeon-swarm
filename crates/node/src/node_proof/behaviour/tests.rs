@@ -165,6 +165,35 @@ fn an_inbound_connection_answers() {
     assert_eq!(handler.unwrap().role(), ProofRole::Answers);
 }
 
+#[test]
+fn a_handler_knows_a_circuit_by_the_local_address_inbound_and_by_the_dialed_one_outbound() {
+    let mut gate = gate();
+    let peer = FAST_153.peer_id();
+    let circuit: Multiaddr = format!("/ip4/203.0.114.7/tcp/4001/p2p/{peer}/p2p-circuit")
+        .parse()
+        .unwrap();
+    let mut path = |id, came_in, at: &Multiaddr| {
+        let id = ConnectionId::new_unchecked(id);
+        let handler = if came_in {
+            gate.handle_established_inbound_connection(id, peer, at, &address())
+        } else {
+            gate.handle_established_outbound_connection(
+                id,
+                peer,
+                at,
+                Endpoint::Dialer,
+                PortUse::New,
+            )
+        };
+        handler.unwrap().path()
+    };
+
+    assert_eq!(path(30, true, &circuit), ConnectionPath::Relayed);
+    assert_eq!(path(31, false, &circuit), ConnectionPath::Relayed);
+    assert_eq!(path(32, true, &address()), ConnectionPath::Direct);
+    assert_eq!(path(33, false, &address()), ConnectionPath::Direct);
+}
+
 /// An inner behaviour that refuses every pending inbound connection and adds
 /// one address to every pending outbound one: what the gate must pass on. It
 /// counts the established connections that reach it.

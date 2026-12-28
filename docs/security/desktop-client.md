@@ -658,17 +658,15 @@ caller (`apps/client/src/backend/settings.rs`). The file is read once at start (
 `read_settings` in `apps/client/src/backend/sdk_first_run.rs`): the unlock budget goes into every environment the
 account worker builds, the re-check minutes into the re-check of the own device list, the history page size into
 every page read and send, and the language into the start of the window. A refused folder, file or value stops the
-start with the error text of rule 20. The language page writes the language through
-`SettingsLanguage` (`apps/client/src/backend/language.rs`), and the privacy page writes `chat_previews` through
-`SettingsPreviews` (`apps/client/src/backend/previews.rs`). The accessibility page writes `sender_place` through
-`SettingsSenders` (`apps/client/src/backend/senders.rs`). The first run, the node step after an unlock and the
-Nodes page of the settings write `node_addresses` through `apps/client/src/backend/settings.rs` and
+start with the error text of rule 20. The language page writes the language through `SettingsLanguage`
+(`apps/client/src/backend/language.rs`), the privacy page writes `chat_previews` and the accessibility page
+`sender_place`, both through `SettingsChoice` (`apps/client/src/backend/choice.rs`). The first run, the node step after
+an unlock and the Nodes page of the settings write `node_addresses` through `apps/client/src/backend/settings.rs` and
 `apps/client/src/backend/sdk_first_run/node.rs`. The node list is read again, under the same judgement, at each check of
 a node (its ids can refuse) and at an unlock of an account with no stored node (its first node is the start value); a
-file that is refused then gives no node. The reader and the writer answer `Unsupported` before any
-file call off unix; on Linux and macOS they judge the folder and the file by the mode bits, and on macOS also refuse
-an extended ACL allow entry on the folder, its ancestors, its entries or the file, and write a new file only in a
-folder without one.
+file that is refused then gives no node. The reader and the writer answer `Unsupported` before any file call off unix;
+on Linux and macOS they judge the folder and the file by the mode bits, and on macOS also refuse an extended ACL allow
+entry on the folder, its ancestors, its entries or the file, and write a new file only in a folder without one.
 
 18. **The location is built in one place, from the profile folder.** The path is the profile folder after the folder
     checks of `data_dir::check` joined with the constant `SETTINGS_FILE_NAME` (`judged_file_path` in

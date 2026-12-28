@@ -8,7 +8,7 @@ use super::{Run, changed, held, open_with_two, say};
 use crate::model::shell::strings::history as strings;
 use crate::model::shell::{
     Choice, Composer, ComposerPhase, Erase, Form, Full, KeepPage, LanguageNote, Main, Op, Page,
-    Read, Save, Senders, Shell, Subject,
+    Read, Save, Shell, StoredChoice, Subject,
 };
 use crate::port::chat::{MessageText, Trust};
 use crate::port::doubles::chat::{ChatCall, ChatScript, contact, key};
@@ -230,7 +230,7 @@ fn settings_states() -> Vec<(String, Shell)> {
 fn accessibility_states() -> Vec<(String, Shell)> {
     SenderPlace::ALL
         .into_iter()
-        .flat_map(|place| [false, true].map(|not_saved| Senders { place, not_saved }))
+        .flat_map(|value| [false, true].map(|not_saved| StoredChoice { value, not_saved }))
         .map(|senders| {
             let settings = KeepPage {
                 page: Page::Accessibility,

@@ -9,6 +9,7 @@
 
 pub mod account_at;
 pub mod chat;
+pub mod choice;
 pub mod deletion;
 pub mod devices;
 pub mod first_run;
@@ -18,7 +19,6 @@ pub mod notices;
 pub mod paper;
 pub mod password;
 pub mod pasted_seed;
-pub mod previews;
 pub mod profile;
 pub mod public_copy;
 pub mod saved_nodes;

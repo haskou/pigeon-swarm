@@ -3,7 +3,10 @@
 
 use std::fmt::{Debug, Display};
 
-use super::{AnswerShape, PasswordEntry, PasswordVerdict, SecretText, accept, answer_shape, judge};
+use super::{
+    AnswerShape, PasswordEntry, PasswordRefusal, PasswordVerdict, SecretText, accept, answer_shape,
+    judge,
+};
 use crate::port::password::{BrokenRule, PasswordRules};
 use crate::test_probes::implements;
 
@@ -134,6 +137,22 @@ fn a_difference_wins_over_a_broken_rule_and_a_broken_rule_over_a_space() {
     for typed in ["words", " words"] {
         let breaks = PasswordVerdict::Breaks(BrokenRule::TooShort);
         assert_eq!(verdict(typed, typed), breaks);
+    }
+}
+
+#[test]
+fn a_refused_password_names_its_field_and_a_space_at_an_end_is_refused_once() {
+    let rule = BrokenRule::TooShort;
+    let field = |why: PasswordRefusal| (why, why.to_correct("new", "repeat"));
+    for space_told in [false, true] {
+        let refused = |verdict: PasswordVerdict| verdict.refusal(space_told).map(field);
+        let mismatch = Some((PasswordRefusal::Mismatch, "repeat"));
+        assert_eq!(refused(PasswordVerdict::Mismatch), mismatch);
+        let breaks = Some((PasswordRefusal::Breaks(rule), "new"));
+        assert_eq!(refused(PasswordVerdict::Breaks(rule)), breaks);
+        let space = (!space_told).then_some((PasswordRefusal::EdgeSpace, "new"));
+        assert_eq!(refused(PasswordVerdict::EdgeSpace), space);
+        assert_eq!(refused(PasswordVerdict::Ready), None);
     }
 }
 

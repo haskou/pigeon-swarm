@@ -9,7 +9,7 @@ use super::handlers::ShellControl;
 use super::strangers::Switch;
 use crate::components::note::{NoteKind, NoteLine};
 use crate::components::texts::texts;
-use crate::model::shell::Previews;
+use crate::model::shell::StoredChoice;
 use crate::text::requests::setting;
 use crate::text::shell::previews as text;
 
@@ -21,7 +21,7 @@ const TEXT_ID: &str = "previews-text";
 
 /// The card, with the setting `previews`.
 #[component]
-pub fn PreviewsCard(previews: Previews) -> Element {
+pub fn PreviewsCard(previews: StoredChoice<bool>) -> Element {
     let words = texts();
     rsx! {
         section { class: "settings-card",
@@ -33,7 +33,7 @@ pub fn PreviewsCard(previews: Previews) -> Element {
                 }
                 Switch {
                     control: ShellControl::Previews,
-                    on: previews.shown,
+                    on: previews.value,
                     title: TITLE_ID,
                     text: TEXT_ID,
                 }

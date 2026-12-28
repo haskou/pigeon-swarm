@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use super::Run;
 use crate::port::chat::{ChatPage, Direction};
+use crate::port::choice::{ChoiceStore, RunOnlyChoice};
 use crate::port::doubles::chat::{ChatScript, chat_row, contact};
-use crate::port::previews::{PreviewStore, RunOnlyPreviews};
 use crate::screens::shell::PreviewsHandle;
 
 /// A message that is in no text of ours.
@@ -14,9 +14,9 @@ const SAID: &str = "Zorro sale a las nueve";
 
 /// The stored chats of a removed device, with the choice `shown`.
 fn reading(shown: bool) -> String {
-    let previews = RunOnlyPreviews::default();
+    let previews = RunOnlyChoice::new(true);
     assert_eq!(previews.keep(shown), Ok(()));
-    let previews: Rc<dyn PreviewStore> = Rc::new(previews);
+    let previews: Rc<dyn ChoiceStore<bool>> = Rc::new(previews);
     let row = chat_row(contact(2, "Bruno"), Direction::Received, SAID, 1_000);
     Run::reading_over(
         ChatScript {

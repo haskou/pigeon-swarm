@@ -2,7 +2,6 @@
 //! The last message of each chat in the list: how its text is drawn, what is
 //! left of a row when the person hides the messages, and the switch.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
@@ -14,13 +13,12 @@ use super::chats::{every_delivery, heard, row_at, with_chats, wrote};
 use super::history::{loaded, settings_page, space};
 use super::requests::chosen_with;
 use super::strangers::switch_named;
-use super::{NOW_MS, Run, changed, held, say};
+use super::{ChoiceDouble, NOW_MS, Run, changed, held, say};
 use crate::model::shell::{Shell, Texts};
 use crate::port::chat::{ChatBackend, ChatPage, ChatRowLine, Delivery, RequestTrust};
+use crate::port::choice::ChoiceStore;
 use crate::port::doubles::chat::{ChatDouble, ChatScript, request_texts};
 use crate::port::first_run::Tier;
-use crate::port::language::NotKept;
-use crate::port::previews::PreviewStore;
 use crate::screens::shell::handlers::ShellControl;
 use crate::screens::shell::side::last_line;
 use crate::screens::shell::{ChatHandle, OffsetHandle, PreviewsHandle, ShellScreen, ShellView};
@@ -136,40 +134,13 @@ fn a_request_shows_no_part_of_its_message_in_the_list() {
     }
 }
 
-/// A place that keeps the choice, or fails to.
-struct Store {
-    shown: Cell<bool>,
-    works: bool,
-}
-
-impl Store {
-    fn new(shown: bool, works: bool) -> Rc<Self> {
-        let shown = Cell::new(shown);
-        Rc::new(Self { shown, works })
-    }
-}
-
-impl PreviewStore for Store {
-    fn shown(&self) -> bool {
-        self.shown.get()
-    }
-
-    fn keep(&self, shown: bool) -> Result<(), NotKept> {
-        if !self.works {
-            return Err(NotKept);
-        }
-        self.shown.set(shown);
-        Ok(())
-    }
-}
-
 /// The privacy page over the chat with Bruno, in a window that keeps the choice
 /// in `store`.
-fn run_with(store: &Rc<Store>) -> Run {
+fn run_with(store: &Rc<ChoiceDouble<bool>>) -> Run {
     let start = changed(settings_page(loaded(space(40, None))), |shell| {
         shell.chats.rows = vec![heard(SAID)];
     })
-    .with_previews(store.shown());
+    .with_previews(store.value());
     let chat = Rc::new(ChatDouble::new(held()));
     let seen = Rc::new(std::cell::RefCell::new(start.clone()));
     let mut page = TestPage::open({
@@ -206,34 +177,34 @@ fn is_on(html: &str) -> bool {
 
 #[test]
 fn the_switch_hides_the_messages_and_shows_them_again() {
-    let store = Store::new(true, true);
+    let store = ChoiceDouble::new(true, true);
     let mut run = run_with(&store);
     assert!(is_on(&run.html()));
     for shown in [false, true] {
         assert!(run.press(ShellControl::Previews));
-        assert_eq!(store.shown(), shown);
+        assert_eq!(store.value(), shown);
         let html = run.html();
         assert_eq!(is_on(&html), shown, "{html}");
         assert!(!html.contains(&say(NOT_SAVED)), "{html}");
-        assert_eq!(run.model().previews.shown, shown);
+        assert_eq!(run.model().previews.value, shown);
     }
 }
 
 #[test]
 fn a_choice_that_was_not_written_says_so_and_changes_nothing() {
-    let store = Store::new(true, false);
+    let store = ChoiceDouble::new(true, false);
     let mut run = run_with(&store);
     assert!(run.press(ShellControl::Previews));
     let html = run.html();
     assert!(is_on(&html), "{html}");
     assert!(html.contains(&say(NOT_SAVED)), "{html}");
-    assert!(run.model().previews.shown);
+    assert!(run.model().previews.value);
 }
 
 #[test]
 fn a_new_shell_after_a_lock_starts_from_the_choice_that_was_kept() {
     for shown in [true, false] {
-        let store = Store::new(shown, true);
+        let store = ChoiceDouble::new(shown, true);
         let chat = Rc::new(ChatDouble::new(ChatScript {
             chats: Ok(ChatPage {
                 rows: vec![heard(SAID)],

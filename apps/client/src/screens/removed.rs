@@ -226,8 +226,8 @@ pub fn RemovedView(
     let mut removed = removed;
     let backend = use_context::<ChatHandle>().0;
     let offsets = use_context::<OffsetHandle>().0;
-    let previews = use_previews().shown();
-    let senders = use_senders().place();
+    let previews = use_previews().value();
+    let senders = use_senders().value();
     // The run takes the place of the question, which can come back after it.
     let open = matches!(
         removed.read().deletion,

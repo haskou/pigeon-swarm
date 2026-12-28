@@ -18,8 +18,8 @@ use super::settings::require_page;
 use super::{Op, Page, Refusal, SecurityPage, Shell, ShellEffect, Step};
 use crate::model::first_run::PasswordDoubt;
 use crate::port::first_run::{ProtectRefusal, UnlockFault};
-use crate::port::password::{BrokenRule, ChangeFault, PasswordChanged};
-use crate::secret::PasswordVerdict;
+use crate::port::password::{ChangeFault, PasswordChanged};
+use crate::secret::{PasswordRefusal, PasswordVerdict};
 
 /// The change of the password, and what is known of the password.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,12 +89,8 @@ pub struct Revealed {
 /// Why a submit changed nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotDone {
-    /// The two new passwords are different. Nothing was sent.
-    Mismatch,
-    /// The new password has a space at an end. Nothing was sent.
-    EdgeSpace,
-    /// The new password breaks this rule. Nothing was sent.
-    Breaks(BrokenRule),
+    /// The new password was refused before anything was sent.
+    NotSent(PasswordRefusal),
     /// The current password did not open the key file, or nothing could.
     Current(UnlockFault),
     /// The library refused the new password when it was handed on.
@@ -110,8 +106,7 @@ impl NotDone {
     #[must_use]
     pub const fn to_correct(self) -> Option<PasswordField> {
         match self {
-            Self::Mismatch => Some(PasswordField::Repeat),
-            Self::EdgeSpace | Self::Breaks(_) => Some(PasswordField::New),
+            Self::NotSent(why) => Some(why.to_correct(PasswordField::New, PasswordField::Repeat)),
             Self::Current(_) | Self::New(_) | Self::Other => None,
         }
     }
@@ -276,15 +271,9 @@ pub(super) fn submit(shell: &Shell, verdict: PasswordVerdict) -> Step {
     };
     let mut next = shell.clone();
     let op = next.take_op();
-    let not_sent = match verdict {
-        PasswordVerdict::Mismatch => Some(NotDone::Mismatch),
-        PasswordVerdict::Breaks(rule) => Some(NotDone::Breaks(rule)),
-        PasswordVerdict::EdgeSpace if !shell.password.space_told => Some(NotDone::EdgeSpace),
-        PasswordVerdict::EdgeSpace | PasswordVerdict::Ready => None,
-    };
-    if let Some(why) = not_sent {
-        next.password.space_told |= why == NotDone::EdgeSpace;
-        next.password.state = ChangeState::form(since, Some((op, why)));
+    if let Some(why) = verdict.refusal(shell.password.space_told) {
+        next.password.space_told |= why == PasswordRefusal::EdgeSpace;
+        next.password.state = ChangeState::form(since, Some((op, NotDone::NotSent(why))));
         return Ok((next, ShellEffect::None));
     }
     next.password.state = ChangeState::Working {

@@ -18,6 +18,7 @@ use crate::port::password::BrokenRule;
 use crate::screens::first_run::handlers::Control;
 use crate::screens::first_run::seed_slot::SeedSlot;
 use crate::screens::first_run::{BackendHandle, FLOW_ROOT, Job};
+use crate::secret::PasswordRefusal;
 use crate::test_probes::implements;
 
 /// A planted password. No text of the client holds these words.
@@ -102,7 +103,10 @@ fn two_passwords_that_differ_reach_nothing() {
     let mut run = Run::at(protect(None), with_node());
     assert!(run.submit(Control::ProtectContinue, &fields(PASSWORD, OTHER_PASSWORD)));
     assert_eq!(run.backend.calls(), []);
-    assert_eq!(run.stage(), protect(Some(ProtectNotice::Mismatch)));
+    assert_eq!(
+        run.stage(),
+        protect(Some(ProtectNotice::NotSent(PasswordRefusal::Mismatch)))
+    );
     assert_eq!(new_fields(&run), [0, 0]);
     assert_nowhere(&run, PASSWORD);
     assert_nowhere(&run, OTHER_PASSWORD);
@@ -139,7 +143,10 @@ fn a_password_with_a_space_at_an_end_is_held_back_once_and_then_sent_as_typed() 
     let mut run = Run::at(protect(None), with_node());
     assert!(run.submit(Control::ProtectContinue, &fields(&spaced, &spaced)));
     assert_eq!(run.backend.calls(), []);
-    assert_eq!(run.stage(), protect(Some(ProtectNotice::EdgeSpace)));
+    assert_eq!(
+        run.stage(),
+        protect(Some(ProtectNotice::NotSent(PasswordRefusal::EdgeSpace)))
+    );
     assert_nowhere(&run, PASSWORD);
     // The repeat field is a new, empty one. A second press sends nothing.
     assert_eq!(new_fields(&run), [0, 1]);

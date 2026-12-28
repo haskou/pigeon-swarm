@@ -5,8 +5,9 @@ use std::rc::Rc;
 
 use super::{Run, stored};
 use crate::port::chat::Direction;
+use crate::port::choice::{ChoiceStore, RunOnlyChoice};
 use crate::port::doubles::chat::{contact, line, slice};
-use crate::port::senders::{RunOnlySenders, SenderPlace, SenderStore};
+use crate::port::senders::SenderPlace;
 use crate::screens::shell::SendersHandle;
 
 #[test]
@@ -16,9 +17,9 @@ fn a_removed_device_names_the_sender_where_the_open_app_does() {
         (SenderPlace::First, [1, 0, 1]),
         (SenderPlace::Last, [0, 1, 1]),
     ] {
-        let senders = RunOnlySenders::default();
+        let senders = RunOnlyChoice::new(SenderPlace::DEFAULT);
         assert_eq!(senders.keep(place), Ok(()));
-        let senders: Rc<dyn SenderStore> = Rc::new(senders);
+        let senders: Rc<dyn ChoiceStore<SenderPlace>> = Rc::new(senders);
         let lines = (0..2)
             .map(|at| line(at, Direction::Received, "hola", 1_000))
             .collect();

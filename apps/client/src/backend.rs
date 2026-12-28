@@ -30,6 +30,7 @@
 
 mod account_at;
 pub mod chat;
+pub mod choice;
 mod connector;
 pub mod language;
 mod mapping;
@@ -39,11 +40,9 @@ mod notices;
 mod opening;
 mod own_thread;
 pub mod pasted_seed;
-pub mod previews;
 pub mod public_copy;
 pub mod saved_nodes;
 pub mod sdk_first_run;
-pub mod senders;
 pub mod settings;
 mod standing;
 mod worker;
@@ -52,6 +51,7 @@ use pigeon_sdk::new_device_draft::ProfileEnvironment;
 
 pub use sdk_first_run::BackendStartError;
 
+use crate::port::senders::SenderPlace;
 use crate::start_folder::StartFolder;
 
 /// The two backends of the window, and what goes with them.
@@ -66,10 +66,10 @@ pub struct Backends {
     pub language: language::SettingsLanguage,
     /// The same file as the place that keeps whether the chat list shows the
     /// last messages.
-    pub previews: previews::SettingsPreviews,
+    pub previews: choice::SettingsChoice<bool>,
     /// The same file as the place that keeps at which messages a chat names the
     /// sender.
-    pub senders: senders::SettingsSenders,
+    pub senders: choice::SettingsChoice<SenderPlace>,
     /// The system pasteboard, for a public value the person copies.
     pub pasteboard: public_copy::SystemPasteboard,
     /// The nodes the settings file named, for the list of the unlock screen.
@@ -83,9 +83,9 @@ pub struct Backends {
 /// once, here, and its values reach the library calls and the start language;
 /// it is written when the person chooses a language
 /// ([`language::SettingsLanguage`]), hides or shows the last messages of the
-/// chat list ([`previews::SettingsPreviews`]), chooses where a chat names the
-/// sender ([`senders::SettingsSenders`]), or saves or removes a node, and no
-/// folder is made.
+/// chat list or chooses where a chat names the sender
+/// ([`choice::SettingsChoice`]), or saves or removes a node, and no folder is
+/// made.
 ///
 /// # Errors
 /// [`BackendStartError`] when the settings file is refused or breaks a rule,
@@ -108,8 +108,8 @@ pub fn start_with_environment(
     let profile_dir = folder.path().to_owned();
     let (settings, library) = sdk_first_run::read_settings(&profile_dir)?;
     let language = language::SettingsLanguage::new(profile_dir.clone(), &settings);
-    let previews = previews::SettingsPreviews::new(profile_dir.clone(), &settings);
-    let senders = senders::SettingsSenders::new(profile_dir.clone(), &settings);
+    let previews = choice::SettingsChoice::previews(profile_dir.clone(), &settings);
+    let senders = choice::SettingsChoice::senders(profile_dir.clone(), &settings);
     let saved_nodes = saved_nodes::SettingsNodes::new(profile_dir.clone(), &settings);
     let (chat, inbox) = chat::start(library, pasted_seed::for_this_system())?;
     let first_run = sdk_first_run::SdkFirstRunBackend::start_with(

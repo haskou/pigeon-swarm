@@ -7,8 +7,8 @@
 //! retention each keep their own.
 
 use super::{
-    DeviceNaming, EditState, Form, LanguageNote, NodesPage, Previews, Read, Refusal, Save, Senders,
-    Shell, ShellEffect, Step, UsernamePage, devices, keep, nodes, profile,
+    DeviceNaming, EditState, Form, LanguageNote, NodesPage, Read, Refusal, Save, Shell,
+    ShellEffect, Step, UsernamePage, devices, keep, nodes, profile,
 };
 
 /// The page of the settings that is open.
@@ -79,6 +79,19 @@ impl KeepPage {
     }
 }
 
+impl Shell {
+    /// The open page of the settings is left, for another one or with the
+    /// settings: what it says of the last press is dropped. A call that runs, and
+    /// each choice, stay.
+    fn leave_page(&mut self) {
+        self.username.leave();
+        self.device_naming = self.device_naming.left();
+        self.leave_security();
+        self.previews = self.previews.left();
+        self.senders = self.senders.left();
+    }
+}
+
 /// Whether `page` is the page of the settings that is open.
 pub(super) fn require_page(shell: &Shell, page: Page) -> Result<(), Refusal> {
     match &shell.settings {
@@ -103,11 +116,7 @@ pub(super) fn show(shell: &Shell, page: Page) -> Step {
     let settings = shell.settings.as_ref().ok_or(Refusal::Unexpected)?;
     let mut next = shell.clone();
     let username_open = shell.username.open;
-    next.username.leave();
-    next.device_naming = next.device_naming.left();
-    next.leave_security();
-    next.previews = Previews::new(next.previews.shown);
-    next.senders = Senders::new(next.senders.place);
+    next.leave_page();
     if let Some(open) = next.settings.as_mut() {
         open.page = page;
         // What a Cancel or a refused number left is dropped with the page; a
@@ -155,10 +164,6 @@ pub(super) fn close(shell: &Shell) -> Step {
     if !matches!(next.profile.edit, EditState::Publishing { .. }) {
         next.profile.edit = EditState::Closed;
     }
-    next.username.leave();
-    next.device_naming = next.device_naming.left();
-    next.leave_security();
-    next.previews = Previews::new(next.previews.shown);
-    next.senders = Senders::new(next.senders.place);
+    next.leave_page();
     Ok((next, ShellEffect::None))
 }

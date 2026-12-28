@@ -36,6 +36,7 @@ use crate::port::first_run::{
 };
 use crate::port::username::{NameRefused, NodeFault, TypedName, UsernameFault};
 use crate::screens::first_run::handlers::Control;
+use crate::secret::PasswordRefusal;
 use crate::test_probes::{
     Region, assert_takes_nothing_from_outside, classes_of, declarations, escaped, has_rule_for,
     marked_parts, regions_of, rule_body, without_comments,
@@ -901,8 +902,10 @@ fn protect_gives_the_focus_to_the_field_to_correct_and_to_no_field_after_the_bac
     for language in [Language::ENGLISH, Language::SPANISH] {
         for notice in protect_notices() {
             let field = match notice {
-                ProtectNotice::Mismatch => Some("password-repeat"),
-                ProtectNotice::EdgeSpace | ProtectNotice::Breaks(_) => Some("password"),
+                ProtectNotice::NotSent(PasswordRefusal::Mismatch) => Some("password-repeat"),
+                ProtectNotice::NotSent(PasswordRefusal::EdgeSpace | PasswordRefusal::Breaks(_)) => {
+                    Some("password")
+                }
                 ProtectNotice::Refused(_) => None,
             };
             let html = draw_in(language, protect(Some(notice)), with_node());

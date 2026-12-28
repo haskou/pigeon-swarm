@@ -33,6 +33,7 @@ use crate::port::first_run::{
 };
 use crate::port::username::{NodeFault, UsernameFault};
 use crate::screens::first_run::handlers::Control;
+use crate::secret::PasswordRefusal;
 use crate::test_probes::key_press;
 
 /// The account number the scripted backend answers with.
@@ -1283,7 +1284,10 @@ fn every_press_in_every_state_is_stopped_before_the_webview_navigates() {
 
 #[test]
 fn a_notice_of_the_protect_step_goes_away_with_the_next_submit() {
-    let mut run = Run::at(protect(Some(ProtectNotice::Mismatch)), with_node());
+    let mut run = Run::at(
+        protect(Some(ProtectNotice::NotSent(PasswordRefusal::Mismatch))),
+        with_node(),
+    );
     assert!(run.submit(
         Control::ProtectContinue,
         &[

@@ -45,9 +45,7 @@ pub enum Said {
 #[must_use]
 pub const fn not_done(why: NotDone) -> Said {
     match why {
-        NotDone::Mismatch => placed(protect::notice(ProtectNotice::Mismatch)),
-        NotDone::EdgeSpace => placed(protect::notice(ProtectNotice::EdgeSpace)),
-        NotDone::Breaks(rule) => placed(protect::notice(ProtectNotice::Breaks(rule))),
+        NotDone::NotSent(why) => placed(protect::notice(ProtectNotice::NotSent(why))),
         NotDone::Current(fault) => current(fault),
         NotDone::New(refusal) => new_password(refusal),
         NotDone::Other => Said::Notice(NOT_CHANGED),

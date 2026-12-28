@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The place that keeps where the name and the avatar of a sender stand in a
-//! chat, said in types of the client.
-//!
-//! As the choice of language ([`crate::port::language`]), it is written before
-//! the chat changes, and a write that fails changes nothing.
-
-use std::cell::Cell;
-
-use super::language::NotKept;
+//! Where the name and the avatar of a sender stand in a chat, said in types of
+//! the client.
 
 /// At which messages of a group the name and the avatar of the sender are
 /// drawn. A group is messages in a row of one sender.
@@ -49,33 +42,5 @@ impl SenderPlace {
 impl Default for SenderPlace {
     fn default() -> Self {
         Self::DEFAULT
-    }
-}
-
-/// Where the choice about the senders of a chat is kept.
-pub trait SenderStore {
-    /// The choice.
-    fn place(&self) -> SenderPlace;
-
-    /// Keeps `place` as the choice of this device.
-    ///
-    /// # Errors
-    /// [`NotKept`] when the choice could not be written; nothing changed.
-    fn keep(&self, place: SenderPlace) -> Result<(), NotKept>;
-}
-
-/// Keeps the choice for this run only. The shell falls back to it when the root
-/// context has no place that keeps the choice.
-#[derive(Debug, Default)]
-pub struct RunOnlySenders(Cell<SenderPlace>);
-
-impl SenderStore for RunOnlySenders {
-    fn place(&self) -> SenderPlace {
-        self.0.get()
-    }
-
-    fn keep(&self, place: SenderPlace) -> Result<(), NotKept> {
-        self.0.set(place);
-        Ok(())
     }
 }

@@ -25,6 +25,7 @@ use crate::port::first_run::{
 use crate::port::password::BrokenRule;
 use crate::port::pasted_seed::PastedCopy;
 use crate::port::username::{NodeFault, UsernameFault};
+use crate::secret::PasswordRefusal;
 use crate::test_probes::{english, spanish};
 use crate::text::first_run as keys;
 use crate::text::look::{ChipTone, Line};
@@ -286,11 +287,13 @@ fn the_text_under_a_reached_node_depends_on_where_its_id_came_from() {
 #[test]
 fn every_notice_of_the_password_step_has_its_place_and_its_words() {
     let mut notices = vec![
-        ProtectNotice::Mismatch,
-        ProtectNotice::EdgeSpace,
-        ProtectNotice::Breaks(BrokenRule::TooShort),
-        ProtectNotice::Breaks(BrokenRule::Character(CHARACTER_SEVEN)),
-        ProtectNotice::Breaks(BrokenRule::Refused),
+        ProtectNotice::NotSent(PasswordRefusal::Mismatch),
+        ProtectNotice::NotSent(PasswordRefusal::EdgeSpace),
+        ProtectNotice::NotSent(PasswordRefusal::Breaks(BrokenRule::TooShort)),
+        ProtectNotice::NotSent(PasswordRefusal::Breaks(BrokenRule::Character(
+            CHARACTER_SEVEN,
+        ))),
+        ProtectNotice::NotSent(PasswordRefusal::Breaks(BrokenRule::Refused)),
     ];
     notices.extend(PROTECT_REFUSALS.map(ProtectNotice::Refused));
     for notice in notices {
@@ -312,7 +315,7 @@ fn every_notice_of_the_password_step_has_its_place_and_its_words() {
         }
     }
     assert!(matches!(
-        protect::notice(ProtectNotice::Mismatch),
+        protect::notice(ProtectNotice::NotSent(PasswordRefusal::Mismatch)),
         protect::Placed::RepeatHelp(_)
     ));
     assert!(matches!(

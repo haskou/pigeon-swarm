@@ -49,10 +49,11 @@ use crate::model::shell::strings::history::keep_fault;
 use crate::model::shell::strings::language as language_strings;
 use crate::model::shell::{
     Choice, DeviceNaming, DevicesPage, KeepPage, LanguageNote, NodesPage, Page, PasswordPage,
-    Previews, ProfilePage, Read, Save, SecurityPage, Senders, Strangers, UsernamePage,
+    ProfilePage, Read, Save, SecurityPage, StoredChoice, Strangers, UsernamePage,
 };
 use crate::port::first_run::{AccountNumber, Tier};
 use crate::port::pasted_seed::PastedCopy;
+use crate::port::senders::SenderPlace;
 use crate::port::space::{KEEP_MAX, KEEP_MIN};
 use crate::text::Language;
 use crate::text::UserText;
@@ -106,9 +107,9 @@ pub struct Pages {
     /// The setting that refuses strangers, for the privacy page.
     pub strangers: Strangers,
     /// Whether the chat list shows the last messages, for the privacy page.
-    pub previews: Previews,
+    pub previews: StoredChoice<bool>,
     /// Where a chat names the sender, for the accessibility page.
-    pub senders: Senders,
+    pub senders: StoredChoice<SenderPlace>,
     /// The protection of this device, for the Devices page and the Security and
     /// recovery page.
     pub tier: Option<Tier>,

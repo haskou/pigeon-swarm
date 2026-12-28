@@ -130,6 +130,45 @@ pub enum PasswordVerdict {
     Mismatch,
 }
 
+impl PasswordVerdict {
+    /// Why the password is not handed on; `None` when it is. The person is told
+    /// of a space at an end once: with `space_told` it is taken as typed.
+    #[must_use]
+    pub const fn refusal(self, space_told: bool) -> Option<PasswordRefusal> {
+        match self {
+            Self::Mismatch => Some(PasswordRefusal::Mismatch),
+            Self::Breaks(rule) => Some(PasswordRefusal::Breaks(rule)),
+            Self::EdgeSpace if !space_told => Some(PasswordRefusal::EdgeSpace),
+            Self::EdgeSpace | Self::Ready => None,
+        }
+    }
+}
+
+/// Why a new password was not handed on. What was typed stays in its fields, to
+/// be corrected; only the first space at an end empties the repeated one. It
+/// holds no character and no length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordRefusal {
+    /// The two fields are different.
+    Mismatch,
+    /// The password starts or ends with a space. Told once.
+    EdgeSpace,
+    /// The password breaks this rule.
+    Breaks(BrokenRule),
+}
+
+impl PasswordRefusal {
+    /// The field to correct, which takes the focus: `new` or `repeat`, as the
+    /// form names its two fields.
+    #[must_use]
+    pub const fn to_correct<F: Copy>(self, new: F, repeat: F) -> F {
+        match self {
+            Self::Mismatch => repeat,
+            Self::EdgeSpace | Self::Breaks(_) => new,
+        }
+    }
+}
+
 /// Compares the two fields, asks `rules` for a rule that the password breaks and
 /// looks at its two ends, in this order: a password that is typed in two ways
 /// has no one text to judge, and a space matters only in one that can be used.

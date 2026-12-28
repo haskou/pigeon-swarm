@@ -25,12 +25,12 @@ use crate::port::chat::{
     AccountKey, DeviceLineId, DeviceLineKind, HistoryPosition, LocalNameText, MessageText,
     PastedCard, RowKey, SearchText, TypedNumber,
 };
+use crate::port::choice::ChoiceStore;
 use crate::port::first_run::{DisplayName, NodeEntry};
 use crate::port::language::LanguageStore;
 use crate::port::password::PasswordRules;
-use crate::port::previews::PreviewStore;
 use crate::port::profile::{BioText, ProfileEntry};
-use crate::port::senders::{SenderPlace, SenderStore};
+use crate::port::senders::SenderPlace;
 use crate::port::username::TypedName;
 use crate::screens::first_run::forms::{
     CURRENT_PASSWORD, DISPLAY_NAME, FINDABLE, RECOVERY_SEED, USERNAME, findable_of, take_change,
@@ -994,7 +994,7 @@ const fn senders_form(place: SenderPlace) -> &'static str {
 /// it, as [`choose_language`].
 pub fn choose_senders(
     place: SenderPlace,
-    store: &dyn SenderStore,
+    store: &dyn ChoiceStore<SenderPlace>,
     shell: &mut Shell,
 ) -> ShellEffect {
     let kept = store.keep(place).is_ok();
@@ -1004,8 +1004,8 @@ pub fn choose_senders(
 /// The press of the switch of the last messages in the chat list: `store` writes
 /// the other choice first, and the model is told how that went. Gives the effect
 /// the driver performs after it, as [`choose_language`].
-pub fn switch_previews(store: &dyn PreviewStore, shell: &mut Shell) -> ShellEffect {
-    let shown = !shell.previews.shown;
+pub fn switch_previews(store: &dyn ChoiceStore<bool>, shell: &mut Shell) -> ShellEffect {
+    let shown = !shell.previews.value;
     let kept = store.keep(shown).is_ok();
     apply(shell, UserEvent::PreviewsKept { shown, kept })
 }

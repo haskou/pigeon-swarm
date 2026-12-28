@@ -22,6 +22,7 @@ use crate::screens::first_run::forms::{CURRENT_PASSWORD, PASSWORD, PASSWORD_REPE
 use crate::screens::notices::NoticeControl;
 use crate::screens::notices::guide::assert_guide;
 use crate::screens::shell::handlers::{FieldForm, ShellControl};
+use crate::secret::PasswordRefusal;
 use crate::test_probes::{catalogue, escaped, regions_of, texts_in};
 use crate::text::common::words as common;
 use crate::text::first_run::start_line::StartLine;
@@ -60,11 +61,13 @@ const SHORT: UnlockFault = UnlockFault::MemoryShort {
 
 /// Every kind of thing the form says of a try that changed nothing.
 const REFUSED: [NotDone; 14] = [
-    NotDone::Mismatch,
-    NotDone::EdgeSpace,
-    NotDone::Breaks(BrokenRule::TooShort),
-    NotDone::Breaks(BrokenRule::Character(CHARACTER_SEVEN)),
-    NotDone::Breaks(BrokenRule::Refused),
+    NotDone::NotSent(PasswordRefusal::Mismatch),
+    NotDone::NotSent(PasswordRefusal::EdgeSpace),
+    NotDone::NotSent(PasswordRefusal::Breaks(BrokenRule::TooShort)),
+    NotDone::NotSent(PasswordRefusal::Breaks(BrokenRule::Character(
+        CHARACTER_SEVEN,
+    ))),
+    NotDone::NotSent(PasswordRefusal::Breaks(BrokenRule::Refused)),
     NotDone::Current(UnlockFault::WrongPasswordOrFactor),
     NotDone::Current(SHORT),
     NotDone::Current(UnlockFault::AllocFailed),
@@ -81,7 +84,9 @@ const REFUSED: [NotDone; 14] = [
 const fn is_kept(why: NotDone) -> bool {
     matches!(
         why,
-        NotDone::Mismatch | NotDone::EdgeSpace | NotDone::Breaks(_)
+        NotDone::NotSent(
+            PasswordRefusal::Mismatch | PasswordRefusal::EdgeSpace | PasswordRefusal::Breaks(_)
+        )
     )
 }
 
@@ -259,7 +264,7 @@ fn every_kind_of_refusal_gives_the_focus_to_one_field_and_describes_it() {
                 Said::Under(PasswordField::New, _) | Said::Character(_) => (1, false),
                 Said::Under(PasswordField::Repeat, _) => (2, false),
                 // A space at an end is corrected in the new password.
-                Said::Notice(_) if why == NotDone::EdgeSpace => (1, true),
+                Said::Notice(_) if why == NotDone::NotSent(PasswordRefusal::EdgeSpace) => (1, true),
                 Said::Notice(_) | Said::Memory(_) => (0, true),
             };
             let emptied = !is_kept(why);
@@ -322,7 +327,7 @@ fn the_word_of_the_main_button_says_what_to_do() {
     for (why, label) in [
         (NotDone::Current(SHORT), unlock_key::RETRY),
         (NotDone::Other, common::TRY_AGAIN),
-        (NotDone::Mismatch, key::TITLE),
+        (NotDone::NotSent(PasswordRefusal::Mismatch), key::TITLE),
     ] {
         let html = drawn(page(form(Some(why))), None, Language::ENGLISH);
         let button = format!(">{}</button>", say(label));
@@ -958,7 +963,11 @@ fn compromised_page_on(start: StartLine) {
 
 #[test]
 fn the_button_of_the_compromised_page_stands_outside_the_form_of_the_passwords() {
-    for last in [None, Some(NotDone::Other), Some(NotDone::Mismatch)] {
+    for last in [
+        None,
+        Some(NotDone::Other),
+        Some(NotDone::NotSent(PasswordRefusal::Mismatch)),
+    ] {
         let html = drawn(page(form(last)), None, Language::ENGLISH);
         let (_, rest) = html
             .split_once("<form id=\"shell-password\"")

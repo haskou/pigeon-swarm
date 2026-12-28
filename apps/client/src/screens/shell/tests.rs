@@ -73,8 +73,10 @@ use crate::port::chat::{
     ChatBackend, ContactPage, ContactsCursor, Findable, HistoryFault, HistoryPosition,
     HistorySlice, LinkState, Me, StartReport,
 };
+use crate::port::choice::ChoiceStore;
 use crate::port::doubles::chat::{ChatDouble, ChatScript, contact, me, names_of, own_name};
 use crate::port::first_run::Tier;
+use crate::port::language::NotKept;
 use crate::screens::notices::tests::UnderNews;
 use crate::test_probes::{Page, english, user, without_comments};
 use crate::text::first_run::start_line::StartLine;
@@ -354,6 +356,33 @@ fn with_names(mut start: Shell) -> Shell {
         start.names = Names::of(names_of(&start.held()));
     }
     start
+}
+
+/// A place that keeps a choice of the settings, or fails to.
+struct ChoiceDouble<T> {
+    value: Cell<T>,
+    works: bool,
+}
+
+impl<T> ChoiceDouble<T> {
+    fn new(value: T, works: bool) -> Rc<Self> {
+        let value = Cell::new(value);
+        Rc::new(Self { value, works })
+    }
+}
+
+impl<T: Copy> ChoiceStore<T> for ChoiceDouble<T> {
+    fn value(&self) -> T {
+        self.value.get()
+    }
+
+    fn keep(&self, value: T) -> Result<(), NotKept> {
+        if !self.works {
+            return Err(NotKept);
+        }
+        self.value.set(value);
+        Ok(())
+    }
 }
 
 /// A script whose runtime keeps running with no event.

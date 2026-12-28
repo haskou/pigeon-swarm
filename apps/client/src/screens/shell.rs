@@ -40,10 +40,10 @@ use crate::model::shell::{
     EndPlace, Link, Main, Outcome, Page, Shell, ShellEffect, ShellEvent, Whose,
 };
 use crate::port::chat::{AccountKey, ChatBackend, ChatEvent, LinkState};
+use crate::port::choice::{ChoiceStore, RunOnlyChoice};
 use crate::port::first_run::{AccountNumber, NoNodes, NodeBackend, Tier};
 use crate::port::language::{LanguageStore, RunOnlyLanguage};
-use crate::port::previews::{PreviewStore, RunOnlyPreviews};
-use crate::port::senders::{RunOnlySenders, SenderStore};
+use crate::port::senders::SenderPlace;
 use crate::port::username::TypedName;
 use crate::screens::first_run::BackendHandle;
 use crate::screens::locking::LockingPage;
@@ -112,15 +112,13 @@ pub struct LanguageHandle(pub Rc<dyn LanguageStore>);
 /// value of the root context: it outlives a lock. Without one the choice is kept
 /// for this shell only.
 #[derive(Clone)]
-pub struct PreviewsHandle(pub Rc<dyn PreviewStore>);
+pub struct PreviewsHandle(pub Rc<dyn ChoiceStore<bool>>);
 
 /// The [`PreviewsHandle`] of the root context, or a place for this shell only.
-pub(crate) fn use_previews() -> Rc<dyn PreviewStore> {
+pub(crate) fn use_previews() -> Rc<dyn ChoiceStore<bool>> {
     use_hook(|| {
-        try_consume_context::<PreviewsHandle>().map_or_else(
-            || Rc::new(RunOnlyPreviews::default()) as Rc<dyn PreviewStore>,
-            |handle| handle.0,
-        )
+        let place = try_consume_context().map(|PreviewsHandle(place)| place);
+        kept_or(place, true)
     })
 }
 
@@ -128,16 +126,22 @@ pub(crate) fn use_previews() -> Rc<dyn PreviewStore> {
 /// a value of the root context: it outlives a lock. Without one the choice is
 /// kept for this shell only.
 #[derive(Clone)]
-pub struct SendersHandle(pub Rc<dyn SenderStore>);
+pub struct SendersHandle(pub Rc<dyn ChoiceStore<SenderPlace>>);
 
 /// The [`SendersHandle`] of the root context, or a place for this shell only.
-pub(crate) fn use_senders() -> Rc<dyn SenderStore> {
+pub(crate) fn use_senders() -> Rc<dyn ChoiceStore<SenderPlace>> {
     use_hook(|| {
-        try_consume_context::<SendersHandle>().map_or_else(
-            || Rc::new(RunOnlySenders::default()) as Rc<dyn SenderStore>,
-            |handle| handle.0,
-        )
+        let place = try_consume_context().map(|SendersHandle(place)| place);
+        kept_or(place, SenderPlace::DEFAULT)
     })
+}
+
+/// The place `kept`, or one for this shell only that starts with `value`.
+fn kept_or<T: Copy + 'static>(
+    kept: Option<Rc<dyn ChoiceStore<T>>>,
+    value: T,
+) -> Rc<dyn ChoiceStore<T>> {
+    kept.unwrap_or_else(|| Rc::new(RunOnlyChoice::new(value)))
 }
 
 /// The source of the local UTC offset, as a value of the root context: the
@@ -325,8 +329,8 @@ pub fn ShellScreen(
     let senders = use_senders();
     let shell = use_signal(|| {
         Shell::new()
-            .with_previews(previews.shown())
-            .with_senders(senders.place())
+            .with_previews(previews.value())
+            .with_senders(senders.value())
             .with_account_number(number)
             .with_typed_username(typed_username)
     });
@@ -621,7 +625,7 @@ pub fn ShellView(
                     link: state.link,
                     open: open_row,
                     today,
-                    previews: state.previews.shown,
+                    previews: state.previews.value,
                     entry: rsx! {
                         requests::Entry {
                             requests: state.requests.clone(),
@@ -662,7 +666,7 @@ pub fn ShellView(
                                 own: state.me.as_ref().map(|me| UserColour::of(me.account.bytes())),
                                 composer: state.composer(chat.with()),
                                 unread: state.unread(chat.with()),
-                                senders: state.senders.place,
+                                senders: state.senders.value,
                                 unsaved: state.unsaved_notice(&chat),
                                 emptied: state.deleted == Some(chat.with()),
                                 added_by: state.facts(chat.with()).added_by,

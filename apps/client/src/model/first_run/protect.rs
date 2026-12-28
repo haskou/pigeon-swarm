@@ -13,8 +13,7 @@ use super::{
     Stage, Step,
 };
 use crate::port::first_run::{ProtectRefusal, Tier};
-use crate::port::password::BrokenRule;
-use crate::secret::PasswordVerdict;
+use crate::secret::{PasswordRefusal, PasswordVerdict};
 
 /// The protect step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,8 +71,7 @@ impl ProtectForm {
     pub const fn offers_lower_tier(self) -> bool {
         match self.notice {
             Some(ProtectNotice::Refused(refusal)) => offers_lower_tier(refusal),
-            Some(ProtectNotice::Mismatch | ProtectNotice::EdgeSpace | ProtectNotice::Breaks(_))
-            | None => false,
+            Some(ProtectNotice::NotSent(_)) | None => false,
         }
     }
 }
@@ -158,13 +156,8 @@ pub enum RevealField {
 /// What the protect screen tells the person after a submit that did not go on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtectNotice {
-    /// The two fields were different.
-    Mismatch,
-    /// The password starts or ends with a space. Shown once; the next
-    /// password with such a space is taken as typed.
-    EdgeSpace,
-    /// The password breaks this rule: said before it was handed on.
-    Breaks(BrokenRule),
+    /// The password was refused before it was handed on.
+    NotSent(PasswordRefusal),
     /// The backend refused, also for a rule that only its own check found.
     Refused(ProtectRefusal),
 }
@@ -176,8 +169,7 @@ impl ProtectNotice {
     #[must_use]
     pub const fn to_correct(self) -> Option<RevealField> {
         match self {
-            Self::Mismatch => Some(RevealField::Repeat),
-            Self::EdgeSpace | Self::Breaks(_) => Some(RevealField::Password),
+            Self::NotSent(why) => Some(why.to_correct(RevealField::Password, RevealField::Repeat)),
             Self::Refused(_) => None,
         }
     }
@@ -188,7 +180,7 @@ impl ProtectNotice {
     pub const fn asks_for_the_password_again(self) -> bool {
         match self {
             Self::Refused(ProtectRefusal::MemoryShort { .. } | ProtectRefusal::AllocFailed) => true,
-            Self::Mismatch | Self::EdgeSpace | Self::Breaks(_) | Self::Refused(_) => false,
+            Self::NotSent(_) | Self::Refused(_) => false,
         }
     }
 }
@@ -322,22 +314,17 @@ fn on_editing(form: ProtectForm, session: &Session, event: ProtectEvent) -> Step
 /// that is refused here stays in the form, to be corrected. The first space at
 /// an end empties the repeat field: [`Session::edge_space_warned`] is its key.
 fn on_submitted(verdict: PasswordVerdict, session: &Session) -> Next {
-    let send = Effect::SetPassword(session.lower_tier());
-    let checking = Next::to(Stage::Protect(Protect::Checking), session).then(send);
-    let refused = |notice, session: &Session| {
-        editing(ProtectForm::with_notice(notice), session).keeping_the_form()
+    let Some(why) = verdict.refusal(session.edge_space_warned()) else {
+        let send = Effect::SetPassword(session.lower_tier());
+        return Next::to(Stage::Protect(Protect::Checking), session).then(send);
     };
-    match verdict {
-        PasswordVerdict::Ready => checking,
-        PasswordVerdict::Mismatch => refused(ProtectNotice::Mismatch, session),
-        PasswordVerdict::Breaks(rule) => refused(ProtectNotice::Breaks(rule), session),
-        PasswordVerdict::EdgeSpace if session.edge_space_warned() => checking,
-        PasswordVerdict::EdgeSpace => {
-            let mut warned = session.clone();
-            warned.edge_space_warned = true;
-            refused(ProtectNotice::EdgeSpace, &warned)
-        }
-    }
+    let mut session = session.clone();
+    session.edge_space_warned |= why == PasswordRefusal::EdgeSpace;
+    editing(
+        ProtectForm::with_notice(ProtectNotice::NotSent(why)),
+        &session,
+    )
+    .keeping_the_form()
 }
 
 /// Opens or closes the question "Use password only?". It exists only while

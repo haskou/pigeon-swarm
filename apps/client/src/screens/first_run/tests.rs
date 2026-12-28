@@ -35,6 +35,7 @@ use crate::port::first_run::{
 use crate::port::password::BrokenRule;
 use crate::port::username::{NodeFault, OwnName, UsernameFault};
 use crate::screens::removed::deletion::ProfileFolder;
+use crate::secret::PasswordRefusal;
 use crate::test_probes::{Page, english};
 use crate::text::first_run::start_line::StartLine;
 use crate::text::{Catalogue, Key, Language, NoArgs};
@@ -1118,11 +1119,13 @@ const PROTECT_REFUSALS: [ProtectRefusal; 11] = [
 
 /// Every notice about a password that was not handed on.
 const KEPT_NOTICES: [ProtectNotice; 5] = [
-    ProtectNotice::Mismatch,
-    ProtectNotice::EdgeSpace,
-    ProtectNotice::Breaks(BrokenRule::TooShort),
-    ProtectNotice::Breaks(BrokenRule::Character(CHARACTER_SEVEN)),
-    ProtectNotice::Breaks(BrokenRule::Refused),
+    ProtectNotice::NotSent(PasswordRefusal::Mismatch),
+    ProtectNotice::NotSent(PasswordRefusal::EdgeSpace),
+    ProtectNotice::NotSent(PasswordRefusal::Breaks(BrokenRule::TooShort)),
+    ProtectNotice::NotSent(PasswordRefusal::Breaks(BrokenRule::Character(
+        CHARACTER_SEVEN,
+    ))),
+    ProtectNotice::NotSent(PasswordRefusal::Breaks(BrokenRule::Refused)),
 ];
 
 /// Every notice of the protect step.

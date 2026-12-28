@@ -12,7 +12,7 @@ use crate::model::first_run::{
 };
 use crate::port::first_run::{LowerTierChoice, MemorySize, ProtectRefusal, Tier};
 use crate::port::password::BrokenRule;
-use crate::secret::PasswordVerdict;
+use crate::secret::{PasswordRefusal, PasswordVerdict};
 
 /// The protect stage with `form`.
 const fn editing(form: ProtectForm) -> Stage {
@@ -83,7 +83,9 @@ fn show_and_hide_switch_one_field_and_leave_the_other() {
 
 #[test]
 fn show_and_hide_keep_the_notice_of_the_form() {
-    let mut flow = flow(editing(form(Some(ProtectNotice::Mismatch))));
+    let mut flow = flow(editing(form(Some(ProtectNotice::NotSent(
+        PasswordRefusal::Mismatch,
+    )))));
     moved(
         &mut flow,
         Event::Protect(ProtectEvent::RevealToggled(RevealField::Password)),
@@ -91,7 +93,10 @@ fn show_and_hide_keep_the_notice_of_the_form() {
     let Stage::Protect(Protect::Editing(form)) = flow.stage() else {
         panic!("the form stays");
     };
-    assert_eq!(form.notice, Some(ProtectNotice::Mismatch));
+    assert_eq!(
+        form.notice,
+        Some(ProtectNotice::NotSent(PasswordRefusal::Mismatch))
+    );
 }
 
 #[test]
@@ -138,7 +143,12 @@ fn two_different_passwords_are_not_sent_and_the_form_says_so() {
     );
     assert_eq!(effect, Effect::None);
     // The form stays, and both fields are masked again.
-    assert_eq!(flow.stage(), &editing(form(Some(ProtectNotice::Mismatch))));
+    assert_eq!(
+        flow.stage(),
+        &editing(form(Some(ProtectNotice::NotSent(
+            PasswordRefusal::Mismatch
+        ))))
+    );
 }
 
 #[test]
@@ -157,7 +167,7 @@ fn a_password_that_breaks_a_rule_is_not_sent_and_the_masked_form_says_which() {
         }));
         let submit = Event::Protect(ProtectEvent::Submitted(PasswordVerdict::Breaks(rule)));
         assert_eq!(moved(&mut flow, submit), Effect::None);
-        let notice = ProtectNotice::Breaks(rule);
+        let notice = ProtectNotice::NotSent(PasswordRefusal::Breaks(rule));
         assert_eq!(flow.stage(), &editing(form(Some(notice))));
         // The words are those of the same refusal of the backend.
         let refused = ProtectNotice::Refused(rule.refusal());
@@ -173,7 +183,12 @@ fn a_space_at_an_end_is_warned_about_once_and_not_sent() {
         Event::Protect(ProtectEvent::Submitted(PasswordVerdict::EdgeSpace)),
     );
     assert_eq!(effect, Effect::None);
-    assert_eq!(flow.stage(), &editing(form(Some(ProtectNotice::EdgeSpace))));
+    assert_eq!(
+        flow.stage(),
+        &editing(form(Some(ProtectNotice::NotSent(
+            PasswordRefusal::EdgeSpace
+        ))))
+    );
     assert!(flow.session().edge_space_warned());
 }
 
@@ -239,9 +254,11 @@ fn a_press_waits_while_the_password_is_checked() {
 fn the_lower_level_is_offered_only_after_a_key_store_that_cannot_answer() {
     let mut notices = vec![
         None,
-        Some(ProtectNotice::Mismatch),
-        Some(ProtectNotice::EdgeSpace),
-        Some(ProtectNotice::Breaks(BrokenRule::TooShort)),
+        Some(ProtectNotice::NotSent(PasswordRefusal::Mismatch)),
+        Some(ProtectNotice::NotSent(PasswordRefusal::EdgeSpace)),
+        Some(ProtectNotice::NotSent(PasswordRefusal::Breaks(
+            BrokenRule::TooShort,
+        ))),
     ];
     for refusal in PROTECT_REFUSALS {
         if refusal != ProtectRefusal::KeyStoreTemporary {
@@ -456,9 +473,9 @@ fn after_a_creation_without_memory_the_next_submit_is_the_retry_and_no_try_anywa
         }
     }
     for notice in [
-        ProtectNotice::Mismatch,
-        ProtectNotice::EdgeSpace,
-        ProtectNotice::Breaks(BrokenRule::TooShort),
+        ProtectNotice::NotSent(PasswordRefusal::Mismatch),
+        ProtectNotice::NotSent(PasswordRefusal::EdgeSpace),
+        ProtectNotice::NotSent(PasswordRefusal::Breaks(BrokenRule::TooShort)),
         ProtectNotice::Refused(ProtectRefusal::PasswordTooShort),
         ProtectNotice::Refused(ProtectRefusal::PasswordRefused),
     ] {

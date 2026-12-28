@@ -10,7 +10,7 @@ use super::handlers::ShellControl;
 use crate::components::note::{NoteKind, NoteLine};
 use crate::components::radio::ChoiceCard;
 use crate::components::texts::texts;
-use crate::model::shell::Senders;
+use crate::model::shell::StoredChoice;
 use crate::port::senders::SenderPlace;
 use crate::text::requests::setting;
 use crate::text::shell::accessibility as text;
@@ -30,7 +30,7 @@ const fn words_of(place: SenderPlace) -> (Key<NoArgs>, Key<NoArgs>) {
 
 /// The page, with the setting `senders`.
 #[component]
-pub fn AccessibilityView(senders: Senders) -> Element {
+pub fn AccessibilityView(senders: StoredChoice<SenderPlace>) -> Element {
     let words = texts();
     let cards = SenderPlace::ALL.into_iter().map(|place| {
         let (title, text) = words_of(place);
@@ -41,7 +41,7 @@ pub fn AccessibilityView(senders: Senders) -> Element {
                 form,
                 title: words.plain(title),
                 text: words.plain(text),
-                chosen: senders.place == place,
+                chosen: senders.value == place,
             }
         }
     });

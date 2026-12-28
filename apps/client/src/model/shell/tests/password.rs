@@ -12,7 +12,7 @@ use crate::model::shell::{
 };
 use crate::port::first_run::{CharacterPlace, MemorySize, ProtectRefusal, UnlockFault};
 use crate::port::password::{BrokenRule, ChangeFault, PasswordChanged};
-use crate::secret::PasswordVerdict;
+use crate::secret::{PasswordRefusal, PasswordVerdict};
 use crate::text::common::words::TRY_AGAIN;
 use crate::text::first_run::{protect as protect_key, unlock as unlock_key};
 use crate::text::password::{busy, end, form as key};
@@ -209,9 +209,9 @@ fn an_answer_that_never_came_does_not_say_nothing_was_changed() {
 fn the_main_button_asks_for_the_same_again_only_after_a_notice_of_a_cause() {
     assert_eq!(again(None), key::TITLE);
     for why in [
-        NotDone::Mismatch,
-        NotDone::EdgeSpace,
-        NotDone::Breaks(BrokenRule::TooShort),
+        NotDone::NotSent(PasswordRefusal::Mismatch),
+        NotDone::NotSent(PasswordRefusal::EdgeSpace),
+        NotDone::NotSent(PasswordRefusal::Breaks(BrokenRule::TooShort)),
         NotDone::Current(UnlockFault::WrongPasswordOrFactor),
         NotDone::New(ProtectRefusal::PasswordTooShort),
         NotDone::New(ProtectRefusal::PasswordCharacter(place())),
@@ -235,7 +235,10 @@ fn two_different_new_passwords_send_nothing() {
     let mut shell = typing();
     let sent = user(UserEvent::PasswordSent(PasswordVerdict::Mismatch));
     assert_eq!(moved(&mut shell, sent), ShellEffect::None);
-    assert_eq!(last(&shell), Some(NotDone::Mismatch));
+    assert_eq!(
+        last(&shell),
+        Some(NotDone::NotSent(PasswordRefusal::Mismatch))
+    );
     assert_eq!(told_after_a_lock(&shell), PasswordDoubt::Settled);
     // The control: equal ones are sent.
     send(&mut shell, PasswordVerdict::Ready);
@@ -251,9 +254,15 @@ fn a_new_password_that_breaks_a_rule_sends_nothing_and_has_the_words_of_the_port
         let mut shell = typing();
         let sent = user(UserEvent::PasswordSent(PasswordVerdict::Breaks(rule)));
         assert_eq!(moved(&mut shell, sent), ShellEffect::None);
-        assert_eq!(last(&shell), Some(NotDone::Breaks(rule)));
+        assert_eq!(
+            last(&shell),
+            Some(NotDone::NotSent(PasswordRefusal::Breaks(rule)))
+        );
         let of_the_port = not_done(NotDone::New(rule.refusal()));
-        assert_eq!(not_done(NotDone::Breaks(rule)), of_the_port);
+        assert_eq!(
+            not_done(NotDone::NotSent(PasswordRefusal::Breaks(rule))),
+            of_the_port
+        );
         assert_eq!(told_after_a_lock(&shell), PasswordDoubt::Settled);
     }
 }
@@ -263,7 +272,10 @@ fn a_space_at_an_end_is_told_once() {
     let mut shell = typing();
     let sent = user(UserEvent::PasswordSent(PasswordVerdict::EdgeSpace));
     assert_eq!(moved(&mut shell, sent.clone()), ShellEffect::None);
-    assert_eq!(last(&shell), Some(NotDone::EdgeSpace));
+    assert_eq!(
+        last(&shell),
+        Some(NotDone::NotSent(PasswordRefusal::EdgeSpace))
+    );
     // The next one is taken as typed, also after a refusal.
     for answer in [WRONG, Err(ChangeFault::NotChanged)] {
         let op = send(&mut shell, PasswordVerdict::EdgeSpace);

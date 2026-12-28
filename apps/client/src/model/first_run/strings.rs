@@ -34,6 +34,7 @@ use crate::port::first_run::{
     RestoreFault, SeedFault, SeedProblem, SessionFault, Tier, Unsendable,
 };
 use crate::port::pasted_seed::PastedCopy;
+use crate::secret::PasswordRefusal;
 use crate::text::arguments::{Amount, Counted, Figured, Memory, Numbered, Position};
 use crate::text::first_run as keys;
 use crate::text::look::ChipTone;
@@ -375,7 +376,8 @@ pub mod node {
 pub mod protect {
     use super::{
         CharacterPlace, FOLDER_TAKEN, Figured, KEY_STORE_LOST, Key, Memory, NO_KEY_STORE_NOW,
-        NoArgs, Notice, OPEN_ELSEWHERE, ProtectNotice, ProtectRefusal, TARGET_REFUSED, keys,
+        NoArgs, Notice, OPEN_ELSEWHERE, PasswordRefusal, ProtectNotice, ProtectRefusal,
+        TARGET_REFUSED, keys,
     };
 
     /// Where the protect screen says what a submit gave.
@@ -399,12 +401,14 @@ pub mod protect {
     #[must_use]
     pub const fn notice(notice: ProtectNotice) -> Placed {
         match notice {
-            ProtectNotice::Mismatch => Placed::RepeatHelp(keys::protect::MISMATCH_HELP),
-            ProtectNotice::EdgeSpace => Placed::Note(Notice::warn(
+            ProtectNotice::NotSent(PasswordRefusal::Mismatch) => {
+                Placed::RepeatHelp(keys::protect::MISMATCH_HELP)
+            }
+            ProtectNotice::NotSent(PasswordRefusal::EdgeSpace) => Placed::Note(Notice::warn(
                 keys::protect::EDGE_SPACE_TITLE,
                 keys::protect::EDGE_SPACE_TEXT,
             )),
-            ProtectNotice::Breaks(rule) => refused(rule.refusal()),
+            ProtectNotice::NotSent(PasswordRefusal::Breaks(rule)) => refused(rule.refusal()),
             ProtectNotice::Refused(refusal) => refused(refusal),
         }
     }

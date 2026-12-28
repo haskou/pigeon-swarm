@@ -86,17 +86,16 @@ pub mod op;
 pub mod own_node;
 pub mod password;
 pub mod pending;
-mod previews;
 pub mod profile;
 pub mod qr;
 pub mod removal;
 pub mod requests;
 pub mod security;
-mod senders;
 pub mod settings;
 pub mod shown;
 pub mod spoken;
 pub mod stored;
+mod stored_choice;
 pub mod strangers;
 pub mod strings;
 pub mod subject;
@@ -141,17 +140,16 @@ pub use password::{ChangeState, NotDone, PasswordField, PasswordPage, Revealed};
 pub use pending::{
     Composer, ComposerPhase, Excess, FieldWord, Outgoing, Pending, SendTicket, TextOf,
 };
-pub use previews::Previews;
 pub use profile::{EditState, ProfilePage, ProfileRead};
 pub use qr::{Qr, QrMatrix};
 pub use removal::Removal;
 pub use requests::{Chosen, RequestAsk, Requests, RequestsPane, Said, Texts};
 pub use security::{NotRight, Opener, SecurityPage};
-pub use senders::Senders;
 pub use settings::{KeepPage, Page};
 pub use shown::Marks;
 pub use spoken::{SPOKEN_EVERY, Spoken};
 pub use stored::{Kept, Stored};
+pub use stored_choice::StoredChoice;
 pub use strangers::{Setting, Strangers};
 pub use subject::Subject;
 pub use unsaved::Unsaved;
@@ -253,9 +251,9 @@ pub struct Shell {
     /// The setting that refuses the first messages of strangers.
     pub strangers: Strangers,
     /// Whether the chat list shows the last messages.
-    pub previews: Previews,
+    pub previews: StoredChoice<bool>,
     /// At which messages of a group a chat names the sender.
-    pub senders: Senders,
+    pub senders: StoredChoice<SenderPlace>,
     /// The Nodes page of the settings: what it shows while it is open.
     pub nodes: NodesPage,
     /// The last press of a Copy button of the Nodes page, while its box is on
@@ -1418,8 +1416,8 @@ impl Shell {
             settings: None,
             retention: Retention::new(),
             strangers: Strangers::unread(),
-            previews: Previews::new(true),
-            senders: Senders::new(SenderPlace::DEFAULT),
+            previews: StoredChoice::new(true),
+            senders: StoredChoice::new(SenderPlace::DEFAULT),
             nodes: NodesPage::closed(),
             node_copy: None,
             over_page: OverPage::NOTHING,
@@ -1462,7 +1460,7 @@ impl Shell {
     #[must_use]
     pub fn with_previews(self, shown: bool) -> Self {
         Self {
-            previews: Previews::new(shown),
+            previews: StoredChoice::new(shown),
             ..self
         }
     }
@@ -1472,7 +1470,7 @@ impl Shell {
     #[must_use]
     pub fn with_senders(self, place: SenderPlace) -> Self {
         Self {
-            senders: Senders::new(place),
+            senders: StoredChoice::new(place),
             ..self
         }
     }
@@ -1676,8 +1674,16 @@ impl Shell {
             UserEvent::UsernameDismissed => username::dismiss(self),
             UserEvent::UsernameWayPressed(way) => username::way_on(self, way),
             UserEvent::LanguageKept { language, kept } => language::kept(self, language, kept),
-            UserEvent::PreviewsKept { shown, kept } => previews::kept(self, shown, kept),
-            UserEvent::SendersKept { place, kept } => senders::kept(self, place, kept),
+            UserEvent::PreviewsKept { shown, kept } => {
+                stored_choice::kept(self, Page::Privacy, |next| &mut next.previews, shown, kept)
+            }
+            UserEvent::SendersKept { place, kept } => stored_choice::kept(
+                self,
+                Page::Accessibility,
+                |next| &mut next.senders,
+                place,
+                kept,
+            ),
         }
     }
 
